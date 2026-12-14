@@ -1094,7 +1094,11 @@ def _row_facility_terms(row: dict[str, str]) -> tuple[_RateKind, dict[str, Decim
     commitment = _signed(row.get("Commitment", ""))
     with localcontext(cp2g._EXACT):
         kind, rates = _row_facility_rates(row)
-        undrawn = commitment - drawn if commitment is not None and drawn is not None else None
+        undrawn = (
+            max(commitment - drawn, Decimal(0))
+            if commitment is not None and drawn is not None
+            else None
+        )
         if drawn is not None and drawn < 0:
             undrawn = None
     return kind, {
@@ -1133,9 +1137,7 @@ def _facility_term_issue(
     if correction is None:
         printed = _printed_percent if percent else _printed
         return None if printed(cp1_text, written) else f"{stated} is not printed in CP-1"
-    conflict = f"{stated} disagrees with its CP-1 debt row: write {field} as {correction}{suffix}"
-    basis = " (commitment less drawn, before letters of credit)" if field == "undrawn" else ""
-    return conflict + basis
+    return f"{stated} disagrees with its CP-1 debt row: write {field} as {correction}{suffix}"
 
 
 def _facility_schema_issue(
@@ -1146,17 +1148,16 @@ def _facility_schema_issue(
 ) -> str | None:
     """When the row's figure cannot be written, do not offer it as a repair."""
     amount_pattern = _THOUSANDS if scale == 1000 else re.compile(cp2g.AMOUNT_PATTERN)
-    for field in ("balance", "undrawn"):
-        amount = corrections.get(field)
-        if (
-            written[field] is not None
-            and amount is not None
-            and not amount_pattern.fullmatch(amount)
-        ):
-            return (
-                f"CP-1 debt row {field} {amount} does not fit the facility amount format: "
-                "leave the facility out"
-            )
+    amount = corrections.get("balance")
+    if (
+        written["balance"] is not None
+        and amount is not None
+        and not amount_pattern.fullmatch(amount)
+    ):
+        return (
+            f"CP-1 debt row balance {amount} does not fit the facility amount format: "
+            "leave the facility out"
+        )
     for field, ceiling in _CEILINGS:
         if (
             field == "floor_pct"
@@ -1173,24 +1174,12 @@ def _facility_schema_issue(
 def _expiry_row_issue(
     written: dict[str, str | None], corrections: dict[str, str | None]
 ) -> str | None:
-    balance, undrawn = corrections.get("balance"), corrections.get("undrawn")
+    balance = corrections.get("balance")
     if balance is not None and Decimal(balance) > 0:
-        amounts = f"write balance as {balance}"
-        stated_undrawn = written["undrawn"]
-        if (
-            undrawn is not None
-            and stated_undrawn is not None
-            and Decimal(undrawn) != Decimal(stated_undrawn)
-        ):
-            amounts += f", undrawn as {undrawn}"
         return (
-            f"balance {written['balance']} disagrees with its CP-1 debt row: {amounts} and state "
-            "`repaid` or `refinanced`: `expires` is only for a facility with nothing drawn"
-        )
-    if balance is not None and undrawn is not None and Decimal(balance) == Decimal(undrawn) == 0:
-        return (
-            f"undrawn {written['undrawn']} is unsupported because its CP-1 debt row shows nothing "
-            "undrawn: leave the facility out"
+            f"balance {written['balance']} disagrees with its CP-1 debt row: write balance as "
+            f"{balance} and state `repaid` or `refinanced`: `expires` is only for a facility "
+            "with nothing drawn"
         )
     return None
 
@@ -1240,43 +1229,43 @@ def _facility_gap(name: str, terms: list[str], rows: int, unusable: bool) -> str
     return f"{name}: {table} has {row} of that name, so its {listed} {verb} not checked."
 
 
-def _after_letters_of_credit(
-    inputs: ForecastInputs,
-    facilities: tuple[Facility, ...],
-    expected: list[Decimal | None],
-) -> tuple[str, bool] | None:
-    """CP-1's base undrawn, in the block's unit, when the debt rows' commitments less drawn add up
-    to more than it (so it is after letters of credit), and whether the stated amounts add up to
-    it to one unit in its last place; None when the rows do not add up to more."""
-    amount = inputs.base["undrawn"].amount
-    if amount is None:
-        return None
-    base, scale = Decimal(amount), inputs.scale or 1
-    with localcontext(cp2g._EXACT):
-        stated = [Decimal(f.undrawn or 0) for f in facilities]
-        rows = sum(
-            (s if e is None else e / scale for s, e in zip(stated, expected, strict=True)),
-            Decimal(0),
+_ASK_ONE = (
+    "Write the amount CP-1 gives as available for this facility, after letters of credit and "
+    "other limits, or null if it gives none or base undrawn does not count the facility."
+)
+
+
+def _undrawn_issue(term: str, row: Decimal, cp1_text: str) -> str | None:
+    """A facility's undrawn is at most its debt row's commitment less drawn; a lower amount, other
+    than 0, must be printed in CP-1."""
+    value = Decimal(term)
+    if value > row:
+        return (
+            f"undrawn {term} is more than its commitment less drawn, {_plain_amount(row)}, in "
+            f"CP-1's debt table. {_ASK_ONE}"
         )
-        if rows <= base:
-            return None
-        one = Decimal(1).scaleb(min(0, int(base.as_tuple().exponent)))
-        return _plain_amount(base * scale), abs(sum(stated, Decimal(0)) - base) <= one
+    if 0 < value < row and not _printed(cp1_text, term):
+        return f"undrawn {term} is not printed in CP-1. {_ASK_ONE}"
+    return None
 
 
-def _low_undrawn_issue(
-    letters: tuple[str, bool], term: str, value: Decimal, correction: str, cp1_text: str
+def _field_issue(
+    field: str, term: str | None, value: Decimal | None, correction: str | None, cp1_text: str
 ) -> str | None:
-    """An undrawn below its debt row is the facility's own amount after letters of credit when
-    CP-1's base undrawn is on that basis and the stated amounts add up to it; else the issue."""
-    base, adds_up = letters
-    if adds_up and Decimal(term) < value and _printed(cp1_text, term):
-        return None
-    return (
-        f"undrawn {term} disagrees with its CP-1 debt row, {correction} before letters of credit. "
-        f"Base undrawn {base} is after them: write each facility's own amount as CP-1 prints it, "
-        f"none above its commitment less drawn, so that they total {base}"
-    )
+    if field == "undrawn" and value is not None and term is not None:
+        return _undrawn_issue(term, value, cp1_text)
+    return _facility_term_issue(field, term, correction, cp1_text)
+
+
+def _facility_rows(
+    facilities: tuple[Facility, ...], rows: dict[str, list[dict[str, str]]]
+) -> list[tuple[list[dict[str, str]], _RateKind, dict[str, Decimal | None]]]:
+    """Each facility's matching debt rows, and the one row's rate kind and terms when it is the
+    only match (the row's `undrawn` is its commitment less drawn, 0 if over-drawn)."""
+    matched = [
+        rows.get(_facility_key(f.name), []) if f.treatment is not None else [] for f in facilities
+    ]
+    return [(m, *(_row_facility_terms(m[0]) if len(m) == 1 else ("unknown", {}))) for m in matched]
 
 
 def _check_facility_terms(
@@ -1284,20 +1273,12 @@ def _check_facility_terms(
     cp1_text: str,
     stated: dict[str, str],
     rows: dict[str, list[dict[str, str]]],
-    inputs: ForecastInputs,
+    scale: int | None,
 ) -> list[str]:
-    scale = inputs.scale
     limits: list[str] = []
     refusals: list[str] = []
-    matched = [
-        rows.get(_facility_key(f.name), []) if f.treatment is not None else [] for f in facilities
-    ]
-    row_terms = [_row_facility_terms(m[0]) if len(m) == 1 else ("unknown", {}) for m in matched]
-    letters = _after_letters_of_credit(
-        inputs, facilities, [expected.get("undrawn") for _, expected in row_terms]
-    )
-    for number, (facility, matches, (kind, expected)) in enumerate(
-        zip(facilities, matched, row_terms, strict=True), 1
+    for number, (facility, (matches, kind, expected)) in enumerate(
+        zip(facilities, _facility_rows(facilities, rows), strict=True), 1
     ):
         written: dict[str, str | None] = {
             field: stated.get(f"facility {number} {field}", getattr(facility, field))
@@ -1324,12 +1305,7 @@ def _check_facility_terms(
             if value is not None and term is not None and Decimal(term) == value:
                 continue  # The handoff already supplied this value and passed schema validation.
             correction = corrections.get(field)
-            issue = (
-                _low_undrawn_issue(letters, term, value, correction, cp1_text)
-                if letters and field == "undrawn" and value is not None and term and correction
-                else _facility_term_issue(field, term, correction, cp1_text)
-            )
-            if issue:
+            if issue := _field_issue(field, term, value, correction, cp1_text):
                 refusals.append(f"facility {facility.name} {issue}")
                 if facility.treatment is None:
                     break  # legacy validation reports the first unprinted term
@@ -1401,12 +1377,12 @@ def _check_facilities(
     code = _facility_currency(inputs, cp1_text)
     _check_facility_currencies(facilities, cp1_text, code)
     rows = _facility_term_rows(cp1_text) if any(f.treatment for f in facilities) else {}
-    limits = _check_facility_terms(facilities, cp1_text, stated, rows, inputs)
+    limits = _check_facility_terms(facilities, cp1_text, stated, rows, inputs.scale)
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
     spans = _spans(inputs)
     plan = schedule(facilities, spans)
-    _check_undrawn(inputs, facilities, plan.removed_undrawn, divided)
+    _check_undrawn(inputs, facilities, stated, spans)
     if debt is not None:
         with localcontext(cp2g._EXACT):
             total = sum((Decimal(f.balance) for f in facilities), Decimal(0))
@@ -1439,22 +1415,43 @@ def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
 def _check_undrawn(
     inputs: ForecastInputs,
     facilities: tuple[Facility, ...],
-    removed: tuple[Decimal, ...],
-    divided: str,
+    stated: dict[str, str],
+    spans: list[tuple[date, date]],
 ) -> None:
-    """When the forecast deducts a commitment, all stated amounts must fit the base undrawn."""
+    """The facilities that leave inside the forecast total at most base undrawn, each amount and
+    base undrawn allowed half of its last written place (in the block's unit) for rounding. Only
+    amounts above 0 count, in the total and in the allowance; a total above base undrawn is
+    refused when it reaches base plus the allowance, and any amount above 0 when base is 0."""
     amount = inputs.base["undrawn"].amount
-    if amount is None or max(removed) <= 0:
+    texts = [
+        stated.get(f"facility {number} undrawn", f.undrawn)
+        for number, f in enumerate(facilities, 1)
+        if f.treatment in ("repaid", "expires")
+        and f.undrawn is not None
+        and Decimal(stated.get(f"facility {number} undrawn", f.undrawn)) > 0
+        and f.maturity is not None
+        and year_index(date.fromisoformat(f.maturity), spans) is not None
+    ]
+    if amount is None or not texts:
         return
-    base = Decimal(amount)
+    base_text = stated.get("base undrawn", amount)
     with localcontext(cp2g._EXACT):
-        total = sum((Decimal(f.undrawn) for f in facilities if f.undrawn is not None), Decimal(0))
-    if total > base:
+        total = sum((Decimal(t) for t in texts), Decimal(0))
+        half = sum(
+            (
+                Decimal(5).scaleb(int(Decimal(t).as_tuple().exponent) - 1)
+                for t in [base_text, *texts]
+            ),
+            Decimal(0),
+        )
+        base = Decimal(base_text)
+    if total > base and (base == 0 or total >= base + half):
         raise ValueError(
-            f"CP-2G: stated facility undrawn amounts total {_plain_amount(total)}, more than "
-            f"base undrawn {_plain_amount(base)}{divided}. State each facility's own amount, "
-            "after letters of credit where base undrawn is, so that they total no more than base "
-            "undrawn; write null only for one that base undrawn does not count."
+            f"CP-2G: the facilities that leave have undrawn amounts totalling "
+            f"{_plain_amount(total)}, more than base undrawn {_plain_amount(base)}. "
+            "Write the amount CP-1 gives as available for each, after letters of credit and "
+            "other limits, or null where it gives none or base undrawn does not count the "
+            "facility."
         )
 
 
@@ -1604,7 +1601,7 @@ def _plain_amount(amount: Decimal) -> str:
 
 
 def _facility_detail(
-    inputs: ForecastInputs, facilities: tuple[Facility, ...], plan: Schedule
+    inputs: ForecastInputs, facilities: tuple[Facility, ...], plan: Schedule, cp1_text: str
 ) -> tuple[dict[str, object], list[str]]:
     """The published facility keys and the three appended scope limits."""
     per_facility = [
@@ -1637,7 +1634,7 @@ def _facility_detail(
             f"Stated facility balances exceed base debt by {_plain_amount(-unallocated)}; "
             "interest is computed on the stated balances."
         )
-    limits.extend(_maturity_limits(inputs, facilities))
+    limits.extend(_maturity_limits(inputs, facilities, cp1_text))
     return {
         "facilities": [f.model_dump(mode="json", exclude=_unstated(f)) for f in facilities],
         "facility_schedule": per_facility,
@@ -1653,34 +1650,44 @@ def _unstated(facility: Facility) -> set[str]:
     return {key for key in ("treatment", "undrawn") if getattr(facility, key) is None}
 
 
-def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
+def _maturity_limits(
+    inputs: ForecastInputs, facilities: tuple[Facility, ...], cp1_text: str
+) -> list[str]:
     spans = _spans(inputs)
     has_base_undrawn = inputs.base["undrawn"].amount is not None
+    debt_rows = _facility_rows(facilities, _facility_term_rows(cp1_text))
     limits: list[str] = []
-    for facility in facilities:
+    for facility, (_, _, expected) in zip(facilities, debt_rows, strict=True):
         if facility.maturity is None:
             continue
         due = date.fromisoformat(facility.maturity)
         index = year_index(due, spans)
         if index is not None:
             before = due < spans[0][0]
+            row = expected.get("undrawn")
+            with localcontext(cp2g._EXACT):  # the row is in the block's unit, the line in millions
+                in_millions = None if row is None else row / (inputs.scale or 1)
             limits.append(
-                _maturity_limit(facility, inputs.years[index].year, before, has_base_undrawn)
+                _maturity_limit(
+                    facility, inputs.years[index].year, before, has_base_undrawn, in_millions
+                )
             )
     return limits
 
 
-def _maturity_limit(facility: Facility, year: int, before: bool, has_base_undrawn: bool) -> str:
+def _maturity_limit(
+    facility: Facility, year: int, before: bool, has_base_undrawn: bool, row: Decimal | None
+) -> str:
     name, due = facility.name, facility.maturity
     if facility.treatment == "repaid":
         stem = (
             f"{name} is repaid at maturity {due} (FY{year}), as the forward credit model states; "
             "that year bears a full year's interest"
         )
-        return _maturity_liquidity_limit(stem, facility, year, has_base_undrawn)
+        return _maturity_liquidity_limit(stem, facility, year, has_base_undrawn, row)
     if facility.treatment == "expires":
         return _maturity_liquidity_limit(
-            f"{name} expires on {due}", facility, year, has_base_undrawn
+            f"{name} expires on {due}", facility, year, has_base_undrawn, row
         )
     if facility.treatment == "refinanced":
         when = (
@@ -1704,23 +1711,63 @@ def _maturity_limit(facility: Facility, year: int, before: bool, has_base_undraw
 
 
 def _maturity_liquidity_limit(
-    stem: str, facility: Facility, year: int, has_base_undrawn: bool
+    stem: str, facility: Facility, year: int, has_base_undrawn: bool, row: Decimal | None
 ) -> str:
+    """The facility's sentence, then (base undrawn stated, a readable debt row with something
+    undrawn, or 0 stated with no readable row) what the amount removed rests on: the full row,
+    less, or nothing. `row` None is no readable row; 0 is nothing undrawn, without a sentence."""
     if facility.undrawn is None:
         return (
             f"{stem}. No undrawn commitment is stated for it, "
             "so none is removed from accessible liquidity."
         )
     undrawn = Decimal(facility.undrawn)
+    unread_zero = row is None and undrawn == 0
+    sentence = (
+        _row_sentence(undrawn, row)
+        if has_base_undrawn and (unread_zero or (row is not None and row > 0))
+        else ""
+    )
     if undrawn == 0:
-        return f"{stem}."
+        return f"{stem}.{sentence}"
     amount = _plain_amount(undrawn)
     if not has_base_undrawn:
         return (
             f"{stem}. Its undrawn {amount} is not deducted, because the base undrawn is not stated."
         )
     wording = "; its" if facility.treatment == "expires" else ". Its"
-    return f"{stem}{wording} undrawn {amount} leaves accessible liquidity from the end of FY{year}."
+    return (
+        f"{stem}{wording} undrawn {amount} leaves accessible liquidity from the end of "
+        f"FY{year}.{sentence}"
+    )
+
+
+def _row_sentence(undrawn: Decimal, row: Decimal | None) -> str:
+    """What the amount removed rests on, against the debt row's commitment less drawn; with no
+    readable row (None), only the sentence for a stated 0."""
+    if row is None:
+        return (
+            " The forward credit model states nothing undrawn for it, so none is removed from "
+            "accessible liquidity."
+        )
+    shown = _plain_amount(row)
+    if undrawn == 0:
+        return (
+            " The forward credit model states nothing undrawn for it, so none is removed from "
+            f"accessible liquidity. Its commitment less what is drawn is {shown}; if the starting "
+            "liquidity counts any of that, too little is removed."
+        )
+    if undrawn == row:
+        return (
+            " That is its full commitment less what is drawn. If letters of credit or other "
+            "limits reduce what can be borrowed, or the starting liquidity does not count this "
+            "facility, too much is removed."
+        )
+    return (
+        f" Its commitment less what is drawn is {shown}. Letters of credit or other limits may "
+        f"explain the difference; if {_plain_amount(undrawn)} is not the amount the starting "
+        "liquidity counts for it, the wrong amount is removed."
+    )
 
 
 def _sha(raw: bytes) -> str:
@@ -1858,7 +1905,7 @@ def model_files(
     detail, limits = (
         ({}, [])
         if facilities is None or plan is None
-        else _facility_detail(inputs, facilities, plan)
+        else _facility_detail(inputs, facilities, plan, cp1_text)
     )
     exact = _json(
         {

@@ -252,7 +252,6 @@ def _with(index: int, **changes: Any) -> list[dict[str, Any]]:
 
 C2_REFUSALS = [
     pytest.param(_with(2, balance="100"), "Revolving Credit Facility", id="expires-drawn"),
-    pytest.param(_with(2, undrawn=None), "Revolving Credit Facility", id="expires-without-undrawn"),
     pytest.param(_with(1, maturity=None), "Senior Notes", id="treatment-without-maturity"),
     pytest.param(
         _with(0, maturity=BEFORE_FORECAST), "Term Loan A", id="repaid-before-the-forecast"
@@ -266,6 +265,12 @@ def test_c2_a_facility_that_breaks_its_treatment_is_refused_naming_it(
 ) -> None:
     with pytest.raises(ValueError, match=name):
         _exact(facilities)
+
+
+def test_c2_expires_without_undrawn_is_accepted_and_removes_none() -> None:
+    """D1010 (was a refusal): null is always accepted; the revolver's 50 stays in liquidity."""
+    exact = _exact(_with(2, undrawn=None))
+    assert _reference(exact, "undrawn") == [Decimal(50), Decimal(50), Decimal(50)]
 
 
 def test_c3_expiring_undrawn_above_the_base_undrawn_is_refused() -> None:

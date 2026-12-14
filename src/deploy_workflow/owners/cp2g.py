@@ -573,7 +573,10 @@ def forecast(
         for t in range(3):
             if undrawn_removed is not None:
                 gone = undrawn_removed[t]
-                opening = (*opening[:3], _apply(lambda u, g=gone: u - g, operands.undrawn))
+                opening = (
+                    *opening[:3],
+                    _apply(lambda u, g=gone: max(u - g, Decimal(0)), operands.undrawn),
+                )
             opening_debt = opening[1].amount
             if (
                 schedule is None
