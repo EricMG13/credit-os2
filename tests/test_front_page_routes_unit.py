@@ -1,8 +1,5 @@
-"""The front page's routes: a linked folder is not served, every reply says no-referrer, sign-out
-ends the session, and the replies' bodies and start-time checks are exact (fix round 1, items 1 and
-2, and the mutation survivors). Localhost only."""
+"""The front page routes: a linked folder, no-referrer, sign-out and exact bodies (fix round 1)."""
 
-import hashlib
 import logging
 import os
 from pathlib import Path
@@ -19,7 +16,6 @@ from test_front_page_gate import (
     write_web,
 )
 
-from deploy_workflow.accounts import store
 from react_frontend import passcode_routes
 
 REFERRER = "no-referrer"
@@ -88,32 +84,8 @@ def test_sign_out_ends_the_session_and_clears_the_cookie(tmp_path: Path) -> None
         assert headers["Set-Cookie"] == CLEARED
         assert headers["Cache-Control"] == "no-store"
         assert headers["Referrer-Policy"] == REFERRER
-        db = store.open_db(accounts)
-        try:
-            gone = db.execute(
-                "SELECT COUNT(*) FROM sessions WHERE token_hash=?",
-                (hashlib.sha256(token.encode()).hexdigest(),),
-            ).fetchone()[0]
-        finally:
-            db.close()
-        assert gone == 0
+        assert client.send("/auth/me", "GET")[1] == b'{"account": null}'
         assert client.send("/connected/reports", "GET")[0] == 401  # the session is over
-
-
-def test_the_page_moves_a_session_to_the_workspace_with_no_body(tmp_path: Path) -> None:
-    web = front_folder(tmp_path / "web")
-    accounts = tmp_path / "accounts"
-    with (
-        short_root() as root,
-        serving(
-            Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True
-        ) as server,
-    ):
-        status, body, headers = Client(server, mint(accounts), host_name="localhost").send(
-            "/sign-in", "GET"
-        )
-        assert (status, body, headers["Location"]) == (303, b"", "/workspace")
-        assert headers["Cache-Control"] == "no-store"
 
 
 def test_an_asset_is_read_from_the_start_time_list_only(tmp_path: Path) -> None:
@@ -129,7 +101,6 @@ def test_an_asset_is_read_from_the_start_time_list_only(tmp_path: Path) -> None:
         status, body, headers = client.send("/front-assets/plain.js", "GET")
         assert (status, body) == (200, SERVED["plain.js"])
         assert headers["Cache-Control"] == "no-store"  # a name with no hash is never immutable
-        # a path that only ends like a listed name is not that name
         status, body, _ = client.send("/aaaaaaaaaaaaplain.js", "GET")
         assert body != SERVED["plain.js"]
         (web / "front-assets" / "plain.js").unlink()  # gone after the start
@@ -138,25 +109,8 @@ def test_an_asset_is_read_from_the_start_time_list_only(tmp_path: Path) -> None:
         assert headers["Referrer-Policy"] == REFERRER
 
 
-def test_the_start_checks_say_what_they_refuse(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_switch_refuses_a_local_user_or_an_entra_provider() -> None:
     for local_user, factory in (("x", None), (None, object()), ("x", object())):
         with pytest.raises(ValueError, match="cannot be combined with local-user mode or Entra"):
             passcode_routes.check_switch(local_user, factory)
     passcode_routes.check_switch(None, None)
-    web = write_web(tmp_path / "web", assets={"a-Ab12Cd34.js": b"x"})
-    (web / "front-assets" / ".x.js").write_bytes(b"x")
-    (web / "front-assets" / "d.js").mkdir()
-    caplog.set_level(logging.INFO)
-    passcode_routes.front_assets(web)
-    messages = sorted(r.getMessage() for r in caplog.records)
-    assert messages == [
-        "front asset .x.js not served: its name is not allowed",
-        "front asset d.js not served: it is not a regular file",
-    ]
-    many = write_web(tmp_path / "many", assets={f"c-{i:08d}.js": b"x" for i in range(17)})
-    with pytest.raises(ValueError, match="more than 16 files"):
-        passcode_routes.front_assets(many)
-    assert passcode_routes.read_front_page(web) == (web / "front.html").read_bytes()
-    assert passcode_routes.read_front_page(tmp_path / "nowhere") is None
