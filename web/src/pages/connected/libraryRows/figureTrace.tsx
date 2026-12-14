@@ -11,7 +11,7 @@ import {
 } from "../publishedReport";
 import { headlineSources } from "../reportView";
 import { traceForLine } from "../ReportContent";
-import { useReturnFocus, type LoadSnapshot } from "./rowSnapshot";
+import type { LoadSnapshot } from "./rowSnapshot";
 
 function metricIdentity(metric: CatalogueRun["metrics"][string] | undefined) {
   const { value = null, unit = null, period = null } = metric ?? {};
@@ -101,17 +101,19 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
   const scope = `${catalogue.id}:${JSON.stringify(catalogue.metrics)}`;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const isOpen = Boolean(lookup?.scope === scope && lookup.trace && lookup.href);
-  const triggerRef = useReturnFocus(isOpen);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusRaf = useRef(0);
   useEffect(
     () => () => {
       controller.current?.abort();
+      cancelAnimationFrame(focusRaf.current);
     },
     [scope],
   );
   const request = useCallback(
     async (key: string, name: string, direct?: DirectSource) => {
       controller.current?.abort();
+      cancelAnimationFrame(focusRaf.current);
       const own = new AbortController();
       controller.current = own;
       setLookup({ scope, key, name });
@@ -157,17 +159,29 @@ export function useFigureTrace(catalogue: CatalogueRun, load: LoadSnapshot) {
           </p>
         </div>
       )}
-      {active?.trace && active.href && (
-        <TraceDrawer
-          trace={active.trace}
-          evidenceHref={active.href}
-          isOpen
-          cleanSheet
-          onClose={() => {
-            setLookup({ scope });
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={active?.trace ?? null}
+        evidenceHref={active?.href}
+        isOpen={Boolean(active?.trace && active.href)}
+        cleanSheet
+        onClose={() => {
+          setLookup({ scope });
+        }}
+        onDismissed={() => {
+          const target = triggerRef.current;
+          if (!target) return;
+          cancelAnimationFrame(focusRaf.current);
+          focusRaf.current = requestAnimationFrame(() => {
+            if (
+              target.isConnected &&
+              !document.querySelector('[role="dialog"]') &&
+              (!document.activeElement || document.activeElement === document.body)
+            ) {
+              target.focus({ preventScroll: true });
+            }
+          });
+        }}
+      />
     </>
   );
   return { button, notes, request, triggerRef };

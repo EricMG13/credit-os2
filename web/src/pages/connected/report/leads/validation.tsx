@@ -248,7 +248,7 @@ function IssueList({
                     )}
                     <div className="flex min-w-0 max-w-[72ch] flex-1 flex-col gap-0.5">
                       <p className="text-small text-text-primary text-pretty wrap-anywhere">
-                        <span className="text-caption font-medium text-text-tertiary">
+                        <span className="text-caption font-medium text-text-small-strong">
                           {`${KIND_WORD[issue.kind]} · `}
                         </span>
                         {issueWords(issue.text) ?? "Not stated"}
@@ -498,18 +498,20 @@ function SeverityChips({
           </button>
         ))}
       </div>
-      {open !== null && (
-        <TraceDrawer
-          trace={{
-            ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
-            statement: shown.length ? "" : `No ${open} gaps are listed.`,
-          }}
-          isOpen
-          onClose={() => {
-            setOpen(null);
-          }}
-        />
-      )}
+      <TraceDrawer
+        trace={
+          open === null
+            ? null
+            : {
+                ...localTrace(`${open} gaps`, { gaps: shown.map(({ reason }) => reason) }),
+                statement: shown.length ? "" : `No ${open} gaps are listed.`,
+              }
+        }
+        isOpen={open !== null}
+        onClose={() => {
+          setOpen(null);
+        }}
+      />
     </>
   );
 }
@@ -532,7 +534,9 @@ function ClearanceStatus({
           </span>
         )}
         {verdict.scope && (
-          <p className="min-w-0 basis-60 flex-1 text-caption text-text-tertiary">{verdict.scope}</p>
+          <p className="min-w-0 basis-60 flex-1 text-caption text-text-small-strong">
+            {verdict.scope}
+          </p>
         )}
       </div>
       {verdict.evaluated && (
@@ -608,7 +612,7 @@ function remediationSlot(props: LeadProps): ModuleSlotContent {
           props={props}
           span={12}
           label={title}
-          kicker={moduleName(entry.output.module, props.run.pathway)}
+          kicker=""
           title={title}
           line={line}
           source="the gap action register"
@@ -652,7 +656,7 @@ function RemediationTile({ lead, line, list }: { lead: LeadProps; line: number; 
               <IssueMark kind="gap" severity={issue.severity} counted={false} />
             )}
             <div className="flex min-w-0 max-w-[72ch] flex-1 flex-col gap-0.5">
-              <p className="text-caption font-medium text-text-tertiary wrap-anywhere">
+              <p className="text-caption font-medium text-text-small-strong wrap-anywhere">
                 {issue.severity.word}
               </p>
               {issue.action?.kind === "text" ? (
@@ -712,14 +716,14 @@ const SLOTS: readonly ModuleSlot[] = [
   { id: "clearance", size: "list", label: "Clearance", title: "Clearance", read: clearanceSlot },
   {
     id: "remediation",
-    size: "table",
+    size: "list",
     label: REMEDIATION,
     title: REMEDIATION,
     read: remediationSlot,
   },
   {
     id: "support-map",
-    size: "chart",
+    size: "table",
     label: "Support map",
     title: MAP_TITLE,
     read: supportMapSlot,

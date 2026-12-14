@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import cast, get_args
 
 from deploy_vii.business_context import Category
+from deploy_vii.cp6_committee import SIZING_POSTURES
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.context import RunContext
@@ -180,6 +181,10 @@ _VOICE_HEAD = (
     "Write a range with the unit on both ends (`100 bp to 150 bp`). This overrides any method "
     "rule against bare figures or for `{ref|unit}` references in text fields: those belong to "
     "the JSON transport.\n"
+    "- Write a negative figure with a minus sign. Do not put a figure alone in brackets unless "
+    "it is a period such as FY2024 or Q3 2024, or a percentage or multiple directly after "
+    "an amount, as in EUR 50 million (12.5%); otherwise put words inside the brackets, as "
+    "in (of EUR 50 million).\n"
     "- Every figure in a reader passage must also appear in the handoff's tables or "
     "`## Calculations` with the same sign, unit and scale. Reader passages may use institutional "
     "scale-equivalent shorthand (`$29.5bn`, `USD 29.5bn`, or `€29.5bn` when tables hold "
@@ -994,10 +999,7 @@ CP3_DESK_VIEW_BLOCK = (
 # CP-6 on every pathway that runs it (owner, 2026-11-15: "module cp-6A within cp-6 should be fully
 # functional"; ruling 2026-11-15-full-assessment-cp3c-cp6a.md). Where the absorbed CP-6A phase's
 # decision goes; `posture_issues` refuses a handoff without it. The method itself is unchanged.
-POSTURES = (
-    *("Include", "Avoid", "Resize-Reduce", "Resize-Increase", "Maintain-Hold"),
-    "Requires More Work",
-)
+POSTURES = SIZING_POSTURES
 POSTURE_HEADING = "Portfolio posture"
 CP6A_BLOCK = (
     "Portfolio debate: the method's absorbed CP-6A phase is part of this run. Write its "

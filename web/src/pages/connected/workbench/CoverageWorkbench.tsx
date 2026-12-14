@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
+import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { deskBands, ReportBands } from "@/utils/creditColour";
@@ -112,7 +113,7 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full Screener →</LinkBtn>}
+          {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full screener →</LinkBtn>}
           <Button
             size="sm"
             color="tertiary"
@@ -133,7 +134,10 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
         {...scrollRegion(true, "Scope summary table")}
         hidden={collapsed}
       >
-        <table className="cs-cov-table tabular-nums" aria-label="Monitor Summary Table">
+        <table
+          className="cs-cov-table cs-cov-summary tabular-nums"
+          aria-label="Monitor Summary Table"
+        >
           <thead>
             <tr>
               {SUMMARY_GROUPS.map(([t, s]) => (
@@ -159,13 +163,15 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 aria-current={row.key === issuer || undefined}
               >
                 <td>
-                  <input
-                    aria-label={`Select ${written(row.name)}`}
-                    type="checkbox"
-                    className="size-4 accent-current"
-                    checked={selected.has(row.key)}
-                    onChange={toggleRow.bind(null, row.key)}
-                  />
+                  <label className="inline-flex size-8 cursor-pointer items-center justify-center">
+                    <span className="sr-only">Select {written(row.name)}</span>
+                    <input
+                      type="checkbox"
+                      className="size-4 cursor-pointer accent-current"
+                      checked={selected.has(row.key)}
+                      onChange={toggleRow.bind(null, row.key)}
+                    />
+                  </label>
                 </td>
                 <th scope="row" className="wrap-anywhere whitespace-normal">
                   <span className="inline-flex flex-wrap items-center gap-1">
@@ -198,7 +204,9 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 <th scope="row" colSpan={4}>
                   Cohort median · computed · n = {stats.count}
                 </th>
-                <td>{serviceText(displayNumber(stats.median, "x", "grid"))}</td>
+                <td className="px-3 text-right">
+                  {serviceText(displayNumber(stats.median, "x", "grid"))}
+                </td>
                 <td colSpan={showRec ? 4 : 3} />
               </tr>
             </tfoot>
@@ -458,7 +466,9 @@ function useMonitorInspector({
     id: string;
     revision: string;
     localTrace?: LocalTrace;
+    insideInspector?: boolean;
   } | null>(null);
+  const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(trace);
   const loadIssuer = useCallback(
     (signal: AbortSignal) => {
       if (!inspector || !snapshotRevision) return Promise.resolve(undefined);
@@ -491,21 +501,23 @@ function useMonitorInspector({
     retry();
     return true;
   };
-  const openTrace = (id: string) => {
-    if (snapshotRevision) setTrace({ id, revision: snapshotRevision });
+  const openTrace = (id: string, insideInspector: boolean) => {
+    if (snapshotRevision) setTrace({ id, revision: snapshotRevision, insideInspector });
   };
-  const drawer = trace && (
+  const drawer = shownTrace && (
     <TraceDrawer
-      key={`${trace.revision}:${trace.id}`}
-      traceId={trace.id}
-      snapshotRevision={trace.revision}
-      localTrace={trace.localTrace}
-      issuerInHeading={Boolean(trace.localTrace)}
+      isOpen={trace !== null}
+      traceId={shownTrace.id}
+      snapshotRevision={shownTrace.revision}
+      localTrace={shownTrace.localTrace}
+      issuerInHeading={Boolean(shownTrace.localTrace)}
       peers={rows}
       onClose={setTrace.bind(null, null)}
+      onDismissed={clearTrace}
     />
   );
   const dw = {
+    isOpen: inspector !== null,
     load: loadIssuer,
     periodKey,
     showRec,
@@ -517,10 +529,21 @@ function useMonitorInspector({
     onPeer: setInspector,
     queryError: failure?.message || error,
     onRetry,
-    onTrace: openTrace,
-    overlay: drawer,
+    onTrace: (id: string) => {
+      openTrace(id, true);
+    },
+    overlay: shownTrace?.insideInspector ? drawer : null,
   };
-  return { inspector, setInspector, setTrace, openTrace, drawer, dw };
+  return {
+    inspector,
+    setInspector,
+    setTrace,
+    openTrace: (id: string) => {
+      openTrace(id, false);
+    },
+    drawer: shownTrace?.insideInspector ? null : drawer,
+    dw,
+  };
 }
 
 function MonitorBanners({
@@ -814,7 +837,8 @@ function Monitor({
           ins.setTrace({ id, revision: rev, localTrace });
         }}
       />
-      {ins.inspector ? <IssuerInspector {...ins.dw} /> : ins.drawer}
+      <IssuerInspector {...ins.dw} />
+      {ins.drawer}
     </>
   );
 }

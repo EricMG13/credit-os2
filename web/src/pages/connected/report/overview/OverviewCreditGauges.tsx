@@ -87,7 +87,7 @@ function CovenantTest({
     <div
       data-covenant
       data-trace-item
-      className="relative flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card"
+      className="relative flex min-w-0 flex-col gap-2 rounded-ds-md border border-border-hairline bg-surface-card p-3"
     >
       <div className="flex items-start justify-between gap-2">
         <span className="text-small font-medium text-text-small-strong">{label}</span>
@@ -115,20 +115,20 @@ function CovenantTest({
         </span>
       </div>
       <div className="flex items-center gap-2">
-        <span className="text-h1 tabular-nums">{values.covenant ?? "–"}</span>
+        <span className="text-h2 tabular-nums">{values.covenant ?? "–"}</span>
         {mark && (
           <Tooltip title={mark.band}>
             <TooltipTrigger
               data-temperature={mark.level}
               data-band={mark.band}
               aria-label={temperatureName(mark.level, mark.band)}
-              className={`size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
+              className={`size-8 flex-none rounded-ds-full bg-clip-content p-3 outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 ${mark.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink"}`}
             />
           </Tooltip>
         )}
       </div>
       {limit !== null && (
-        <div className="flex flex-col gap-1 text-small text-text-secondary">
+        <div className="flex flex-col gap-1 text-small text-text-small-strong">
           <span>
             {test?.label} · level {values.limit}
           </span>
@@ -181,8 +181,8 @@ export function OverviewCreditGauges({ snapshot, run, view }: RowProps) {
   const period = (reading: Reading) => periodLabel(reading.latest?.period ?? "");
   const basis = (reading: Reading) => basisTag(reading.latest?.basis) || null;
   return (
-    <Tile span={12} head="small" title="Credit gauges" label="Credit gauges">
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-(--bento-gap)">
+    <Tile span={12} head="small" title="Credit gauges" label="Credit gauges" className="@container">
+      <div className="cs-credit-gauges grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-(--bento-gap)">
         <MetricTile
           label="Gross leverage"
           value={values.gross}

@@ -184,11 +184,80 @@
   gap: var(--cs-gap-card);
 }
 
+/* A fixed slot can supply its own title or let its tile draw the heading and controls. */
+[data-bento-expandable] > button + :not([id^="module-slot-"]),
+[data-bento-expandable] > [id^="module-slot-"] > :first-child:not(.cs-report-tile),
+[data-bento-expandable] > [id^="module-slot-"] > .cs-report-tile:first-child > :first-child {
+  @apply pr-10;
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > :not(button),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > :not(button) {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > .min-w-48,
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > .min-w-48 {
+  flex-basis: min(12rem, 100%);
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > div:not(:first-child),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > div:not(:first-child) {
+  flex-wrap: wrap;
+}
+
+/* Pair the narrative tiles only when each has room for the full contrary heading. */
+.cs-bento:has(> .cs-mod-findings-pair) {
+  container-type: inline-size;
+}
+
+@media (width >= 64rem) {
+  @container (width >= 61rem) {
+    .cs-bento > .cs-mod-findings-pair {
+      grid-column: span 6 / span 6;
+    }
+  }
+}
+
+/* Five gauges fit as one row or as three above two equal-width tiles. */
+@container (width >= 34rem) and (width < 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > * {
+    grid-column: span 2;
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@container (width >= 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 34rem) and (width < 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
 @layer utilities {
   .cs-root .cs-report-chip {
-    border-color: var(--cs-border);
-    background-color: var(--cs-surface-muted);
     color: var(--color-text-small-strong);
+  }
+
+  .cs-root .cs-report-chip + .cs-report-chip::before {
+    margin-inline-end: 0.5rem;
+    content: "·" / "";
   }
 
   .cs-root .cs-report-tile {
@@ -211,7 +280,10 @@
   .cs-root .cs-report-tile[data-tone="counter"] {
     background-color: var(--cs-surface-well);
     border-color: var(--cs-border);
-    border-left: 3px solid var(--cs-ink-secondary);
+    background-image: linear-gradient(var(--cs-ink-secondary), var(--cs-ink-secondary));
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 3px calc(100% - var(--cs-radius-card) * 2);
   }
 
   .cs-root .cs-report-tile[data-tone="gap"] {
@@ -284,44 +356,22 @@ html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
   }
 }
 
-@supports (anchor-name: --a) {
-  .report-nav {
-    position: relative;
-  }
-  .report-nav > a[aria-current="page"] {
-    anchor-name: --report-tab;
-    border-bottom-color: transparent;
-  }
-  .report-nav::after {
-    content: "";
-    position: absolute;
-    position-anchor: --report-tab;
-    left: anchor(left);
-    right: anchor(right);
-    bottom: anchor(bottom);
-    height: 2px;
-    background: var(--color-pastel-blue-ink);
-    print-color-adjust: exact;
-    pointer-events: none;
-  }
-  @media (forced-colors: active) {
-    .report-nav::after {
-      background: CanvasText;
-      forced-color-adjust: none;
-    }
-  }
-  /* History tab: no current section */
-  .report-nav:not(:has(> a[aria-current="page"]))::after {
-    display: none;
-  }
+.report-nav-marker {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 2px;
+  border-bottom: 2px solid var(--color-pastel-blue-ink);
+  pointer-events: none;
 }
-@media (prefers-reduced-motion: no-preference) {
-  @supports (anchor-name: --a) {
-    .report-nav::after {
-      transition-property: left, right, bottom;
-      transition-duration: 200ms;
-      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
-    }
+@media (forced-colors: active) {
+  .report-nav > a {
+    border-bottom-color: Canvas;
+  }
+
+  .report-nav-marker {
+    border-color: Highlight;
+    forced-color-adjust: none;
   }
 }
 

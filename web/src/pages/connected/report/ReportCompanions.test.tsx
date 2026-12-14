@@ -195,7 +195,7 @@ it("embeds ScopedSignalStrip and ResourcesRail on Overview, gates preview, and c
   fireEvent.click(sig.getByRole("button", { name: "Show previews" }));
   expect(sig.getByText("Term loan repriced")).toBeVisible();
   expect(sig.queryByText("Other news")).toBeNull();
-  const rail = within(screen.getByRole("navigation", { name: "Resources & Downloads" }));
+  const rail = within(screen.getByRole("navigation", { name: "Resources & downloads" }));
   const cs = rail.getByRole("link", { name: /Credit Snapshot/ });
   expect(cs).toHaveAttribute("href", "#deliverables");
   fireEvent.click(rail.getByRole("link", { name: /Open Deliverables/ }));
@@ -204,6 +204,6 @@ it("embeds ScopedSignalStrip and ResourcesRail on Overview, gates preview, and c
   stub({ ...snap, preview: { reason: "Preview" } });
   h.replaceState(null, "", url);
   render(<ReportReader id="acme" mode="live" />);
-  await screen.findByRole("navigation", { name: "Resources & Downloads" });
+  await screen.findByRole("navigation", { name: "Resources & downloads" });
   expect(screen.queryByRole("region", { name: "Scoped Signal" })).toBeNull();
 });

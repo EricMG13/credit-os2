@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { serviceText } from "../api";
 import { dec } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
@@ -319,8 +320,7 @@ function TransitionDatedTraces({
   onTrace?: TraceAction;
 }) {
   return (
-    <details className="motion-none">
-      <summary className="cursor-pointer">Dated rating values and traces</summary>
+    <Expanding summary="Dated rating values and traces">
       <ul>
         {pts.map((pt) => (
           <li key={pt.date}>
@@ -349,7 +349,7 @@ function TransitionDatedTraces({
           </li>
         ))}
       </ul>
-    </details>
+    </Expanding>
   );
 }
 

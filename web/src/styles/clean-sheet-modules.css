@@ -58,6 +58,23 @@
     @apply flex flex-col gap-2;
   }
 
+  .cs-mod-narrative-rows {
+    @apply flex min-w-0 flex-col divide-y divide-border-hairline;
+  }
+
+  .cs-mod-narrative-rows > :not(:first-child) {
+    @apply pt-3;
+  }
+
+  .cs-mod-narrative-rows > :not(:last-child) {
+    @apply pb-3;
+  }
+
+  .cs-module-single-gap > [data-trace-state]::after {
+    @apply text-caption font-semibold text-text-small-strong tabular-nums;
+    content: "1" / "";
+  }
+
   .cs-root .cs-forecast-studio .cs-num,
   .cs-root .cs-forecast-studio table {
     font-variant-numeric: tabular-nums lining-nums;
@@ -91,6 +108,18 @@
 .cs-root :is(.cs-mod-card, .cs-mod-rail) {
   padding: var(--cs-pad-card);
 }
+
+/* Fixed slots own the frame, including when a lead inserts layout wrappers around its tile. */
+.cs-root
+  [data-bento-card]
+  :is(.cs-mod-card, .cs-report-tile, .cs-report-card, section.rounded-ds-lg),
+.cs-root [data-bento-card] .cs-report-card > section {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .cs-root .cs-mod-frame {
   gap: var(--cs-gap-card);
 }
@@ -109,11 +138,6 @@
 }
 
 @layer utilities {
-  .cs-counter-panel {
-    border-left-width: 3px;
-    border-left-color: var(--cs-ink-secondary);
-  }
-
   .cs-severity-ink {
     @apply inline-flex items-center gap-1.5 rounded-[var(--cs-radius-chip)] border border-[var(--cs-border-strong)] bg-[var(--cs-surface)] px-2 py-0.5 font-medium text-[var(--cs-ink)];
   }

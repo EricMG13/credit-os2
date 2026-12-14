@@ -436,7 +436,7 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
         : [];
     });
     const reasons = measure.values.flatMap((value) =>
-      value.cell?.kind === "number"
+      value.cell === null || value.cell.kind === "number"
         ? []
         : wrap(`${value.label}: ${cellWords(value.cell)}`, panelWidth, SIZE.label),
     );
