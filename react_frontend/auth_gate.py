@@ -104,7 +104,7 @@ def sets_session_cookie(reply: http_base.Reply, name: str) -> bool:
     ``Set-Cookie`` header of any letter case. The renewed cookie is added only when it does not."""
     values = [*reply.cookies]
     values += [v for key, v in reply.headers.items() if key.lower() == "set-cookie"]
-    return any(value.startswith(f"{name}=") for value in values)
+    return any(value.lstrip().startswith(f"{name}=") for value in values)
 
 
 def session_account(
@@ -141,8 +141,9 @@ def _failed(error: Exception) -> None:
 def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
     the store was written, else None. The store is read first and opened for writing only when a
-    refresh is due. ``sqlite3.OperationalError`` (a locked store) fails open: logged, the request
-    goes on, and the session is still valid by its stored expiry. Any other error is not caught."""
+    refresh is due. Store and OS errors (``sqlite3.Error``, ``OSError``, ``store.StoreError``)
+    fail open: logged, the request goes on, and the session is still valid by its stored expiry.
+    Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
     if account is None or (
         handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
@@ -162,7 +163,7 @@ def renew(handler: http_base.Handler, folder: Path, account: store.Account | Non
             return token if sessions.refresh(db, token, now=now) else None
         finally:
             db.close()
-    except sqlite3.OperationalError as error:
+    except (sqlite3.Error, OSError, store.StoreError) as error:
         _failed(error)
         return None
 
