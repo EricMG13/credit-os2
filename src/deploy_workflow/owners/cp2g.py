@@ -558,17 +558,22 @@ def forecast(
     drivers: Drivers,
     shock: tuple[Decimal, Decimal] | None,
     schedule: tuple[tuple[Decimal, Decimal], ...] | None = None,
+    undrawn_removed: Triple | None = None,
 ) -> CaseForecast:
     """One case's three years. `shock` is None (base) or CP-2A's (decline, increase), applied
     to every year: EBITDA x (1 - decline), rate x (1 + increase), everything else held.
     `schedule` (three (interest, repayment) pairs) replaces the interest-rate and repayment
-    drivers."""
+    drivers. `undrawn_removed` (one amount per year) is taken off the base undrawn in that year
+    (expired commitments); a missing base undrawn stays missing with its reason."""
     if schedule is not None and len(schedule) != 3:
         raise ValueError("a schedule states exactly three (interest, repayment) pairs")
     opening = (operands.revenue, operands.debt, operands.cash, operands.undrawn)
     years: list[Year] = []
     with _exact_digits("the base case forecast" if shock is None else "the downside case forecast"):
         for t in range(3):
+            if undrawn_removed is not None:
+                gone = undrawn_removed[t]
+                opening = (*opening[:3], _apply(lambda u, g=gone: u - g, operands.undrawn))
             opening_debt = opening[1].amount
             if (
                 schedule is None

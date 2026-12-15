@@ -1009,7 +1009,9 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # to 1,710,655 bytes (-378).
     # 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text), merged with number style:
     # measured 1,705,034 characters (+303), 1,710,958 bytes (was 1,710,655, +303).
-    assert total <= 1_710_958
+    # QA root cause S6a (#660): +334 characters and +334 bytes (ASCII text) on main's totals above:
+    # 1,705,368 characters, 1,711,292 bytes.
+    assert total <= 1_711_292
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

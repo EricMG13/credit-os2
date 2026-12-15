@@ -632,8 +632,9 @@ def _scale_refusal(document: dict[str, Any]) -> str:
 def _slots(document: dict[str, Any]) -> Iterator[tuple[str, Any, Any]]:
     """`(name, holder, key)` of every amount slot the document's shape allows: the base operands,
     the dividends and debt repayment drivers of the base and the two cases, and each facility's
-    balance and annual amortisation. A slot the model left out is no slot: the schema refuses the
-    missing key with its usual message. Ratios, shares, rates and dates are never slots."""
+    balance, annual amortisation and undrawn. A slot the model left out is no slot: the schema
+    refuses the missing key with its usual message. Ratios, shares, rates and dates are never
+    slots."""
     base = document.get("base")
     if isinstance(base, dict):
         for key, operand in base.items():
@@ -650,7 +651,8 @@ def _slots(document: dict[str, Any]) -> Iterator[tuple[str, Any, Any]]:
                 yield f"{case} {name} year {i + 1}", values, i
     facilities = document.get("facilities")
     for number, facility in enumerate(facilities if isinstance(facilities, list) else (), 1):
-        for field in ("balance", "annual_amortisation") if isinstance(facility, dict) else ():
+        fields = ("balance", "annual_amortisation", "undrawn")
+        for field in fields if isinstance(facility, dict) else ():
             if field in facility:
                 yield f"facility {number} {field}", facility, field
 
@@ -988,6 +990,11 @@ def _check_facilities(
             raise ValueError(
                 f"CP-2G: facility {facility.name} balance {balance} is not printed in CP-1"
             )
+        undrawn = stated.get(f"facility {number} undrawn", facility.undrawn)
+        if undrawn is not None and not _printed(cp1_text, undrawn):
+            raise ValueError(
+                f"CP-2G: facility {facility.name} undrawn {undrawn} is not printed in CP-1"
+            )
         for field in ("fixed_rate_pct", "spread_pct", "floor_pct"):
             value = getattr(facility, field)
             if value is not None and not _printed_percent(cp1_text, value):
@@ -996,11 +1003,13 @@ def _check_facilities(
                 )
     debt = inputs.base["debt"].amount
     divided = f", in {code} millions after dividing by scale 1000" if inputs.scale == 1000 else ""
+    plan = schedule(facilities, _spans(inputs))
+    _check_undrawn(inputs, facilities, plan.removed_undrawn, divided)
     if debt is not None:
         with localcontext(cp2g._EXACT):
             total = sum((Decimal(f.balance) for f in facilities), Decimal(0))
             too_much = total > Decimal("1.25") * Decimal(debt)
-            repaid = sum((r for _, r in schedule(facilities).totals()), Decimal(0))
+            repaid = sum((r for _, r in plan.totals()), Decimal(0))
             over_debt = repaid > Decimal(debt)
         if too_much:
             raise ValueError(
@@ -1018,6 +1027,31 @@ def _check_facilities(
             raise ValueError(
                 f"CP-2G: {name} states debt_repayment, which is not used when facilities are stated"
             )
+
+
+def _spans(inputs: ForecastInputs) -> list[tuple[date, date]]:
+    return [(date.fromisoformat(s.start), date.fromisoformat(s.end)) for s in inputs.years]
+
+
+def _check_undrawn(
+    inputs: ForecastInputs,
+    facilities: tuple[Facility, ...],
+    removed: tuple[Decimal, ...],
+    divided: str,
+) -> None:
+    """When the forecast deducts a commitment, all stated amounts must fit the base undrawn."""
+    amount = inputs.base["undrawn"].amount
+    if amount is None or max(removed) <= 0:
+        return
+    base = Decimal(amount)
+    with localcontext(cp2g._EXACT):
+        total = sum((Decimal(f.undrawn) for f in facilities if f.undrawn is not None), Decimal(0))
+    if total > base:
+        raise ValueError(
+            f"CP-2G: stated facility undrawn amounts total {_plain_amount(total)}, more than "
+            f"base undrawn {_plain_amount(base)}{divided}. State each facility's own amount, "
+            "or null for one that base undrawn does not count."
+        )
 
 
 def _cp1_currency(cp1_text: str) -> str | None:
@@ -1199,30 +1233,89 @@ def _facility_detail(
             f"Stated facility balances exceed base debt by {_plain_amount(-unallocated)}; "
             "interest is computed on the stated balances."
         )
-    spans = [(date.fromisoformat(s.start), date.fromisoformat(s.end), s.year) for s in inputs.years]
-    for facility in facilities:
-        if facility.maturity is None:
-            continue
-        due = date.fromisoformat(facility.maturity)
-        if due < spans[0][0]:
-            limits.append(
-                f"{facility.name} has a stated maturity of {facility.maturity}, before the "
-                "forecast; it is assumed refinanced and no repayment at maturity is modelled."
-            )
-        elif due <= spans[2][1]:
-            year = next(y for start, end, y in spans if start <= due <= end)
-            limits.append(
-                f"{facility.name} matures in FY{year} and is assumed refinanced; "
-                "no repayment at maturity is modelled."
-            )
+    limits.extend(_maturity_limits(inputs, facilities))
     return {
-        "facilities": [f.model_dump(mode="json") for f in facilities],
+        "facilities": [f.model_dump(mode="json", exclude=_unstated(f)) for f in facilities],
         "facility_schedule": per_facility,
         "unallocated_debt": {
             "amount": None if unallocated is None else format(unallocated, "f"),
             "reason": debt.reason if unallocated is None else None,
         },
     }, limits
+
+
+def _unstated(facility: Facility) -> set[str]:
+    """The D659 keys a facility does not state, left out of what is published (byte-identity)."""
+    return {key for key in ("treatment", "undrawn") if getattr(facility, key) is None}
+
+
+def _maturity_limits(inputs: ForecastInputs, facilities: tuple[Facility, ...]) -> list[str]:
+    spans = [(date.fromisoformat(s.start), date.fromisoformat(s.end), s.year) for s in inputs.years]
+    has_base_undrawn = inputs.base["undrawn"].amount is not None
+    limits: list[str] = []
+    for facility in facilities:
+        if facility.maturity is None:
+            continue
+        due = date.fromisoformat(facility.maturity)
+        if due > spans[2][1]:
+            continue
+        before = due < spans[0][0]
+        year = spans[0][2] if before else next(y for _, end, y in spans if due <= end)
+        limits.append(_maturity_limit(facility, year, before, has_base_undrawn))
+    return limits
+
+
+def _maturity_limit(facility: Facility, year: int, before: bool, has_base_undrawn: bool) -> str:
+    name, due = facility.name, facility.maturity
+    if facility.treatment == "repaid":
+        stem = (
+            f"{name} is repaid at maturity {due} (FY{year}), as the forward credit model states; "
+            "that year bears a full year's interest"
+        )
+        return _maturity_liquidity_limit(stem, facility, year, has_base_undrawn)
+    if facility.treatment == "expires":
+        return _maturity_liquidity_limit(
+            f"{name} expires on {due}", facility, year, has_base_undrawn
+        )
+    if facility.treatment == "refinanced":
+        when = (
+            f"has a stated maturity of {due}, before the forecast"
+            if before
+            else (f"matures in FY{year}")
+        )
+        return (
+            f"{name} {when} and is refinanced, as the forward credit model states; "
+            "its balance is carried."
+        )
+    if before:
+        return (
+            f"{name} has a stated maturity of {due}, before the "
+            "forecast; it is assumed refinanced and no repayment at maturity is modelled."
+        )
+    return (
+        f"{name} matures in FY{year} and is assumed refinanced; "
+        "no repayment at maturity is modelled."
+    )
+
+
+def _maturity_liquidity_limit(
+    stem: str, facility: Facility, year: int, has_base_undrawn: bool
+) -> str:
+    if facility.undrawn is None:
+        return (
+            f"{stem}. No undrawn commitment is stated for it, "
+            "so none is removed from accessible liquidity."
+        )
+    undrawn = Decimal(facility.undrawn)
+    if undrawn == 0:
+        return f"{stem}."
+    amount = _plain_amount(undrawn)
+    if not has_base_undrawn:
+        return (
+            f"{stem}. Its undrawn {amount} is not deducted, because the base undrawn is not stated."
+        )
+    wording = "; its" if facility.treatment == "expires" else ". Its"
+    return f"{stem}{wording} undrawn {amount} leaves accessible liquidity from the end of FY{year}."
 
 
 def _sha(raw: bytes) -> str:
@@ -1292,7 +1385,8 @@ def _computed(
             stress_basis,
             (Decimal(shock.ebitda_decline), Decimal(shock.rate_increase)),
         )
-    plan = None if inputs.facilities is None else schedule(inputs.facilities)
+    plan = None if inputs.facilities is None else schedule(inputs.facilities, _spans(inputs))
+    removed = None if plan is None or not any(plan.removed_undrawn) else plan.removed_undrawn
     totals = None if plan is None else plan.totals()
     remainder = _unallocated(operands.debt.amount, inputs.facilities)
     results = {}
@@ -1303,6 +1397,7 @@ def _computed(
             drivers=drivers,
             shock=shock_pair,
             schedule=_with_remainder(totals, remainder, drivers.interest_rate),
+            undrawn_removed=removed,
         )
     return operands, results, plan
 
