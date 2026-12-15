@@ -89,9 +89,10 @@ def _register(
         if not fields.get("invited", False):
             credentials.write_passcode_in(db, made.id, PASSCODE_HASH, now=now)
             db.execute("DELETE FROM invites WHERE account_id=?", (made.id,))
-        for column in ("given_name", "family_name"):
-            if column in fields:  # written only when passed; else the invite path's own value stays
-                db.execute(f"UPDATE accounts SET {column}=? WHERE id=?", (fields[column], made.id))
+        db.execute(
+            "UPDATE accounts SET given_name=?, family_name=? WHERE id=?",
+            (fields.get("given_name"), fields.get("family_name"), made.id),
+        )
         if identity is not None:
             db.execute("UPDATE accounts SET identity_key=? WHERE id=?", (identity, made.id))
     written = store.account_by_id(db, made.id)
