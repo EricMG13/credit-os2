@@ -3,12 +3,32 @@
 // canvasDouble.ts and adds the order of the calls and what the dot pass reads.
 import { vi } from "vitest";
 
-export type Call = [string, unknown[]];
+type Call = [string, unknown[]];
 export type GlLog = Call[];
 
 const ARRAY_BUFFER = 34962;
 const POINTS = 0;
 const DRAW_POINTS = /^drawArrays(Instanced)?$/;
+
+/** The bytes an upload sends, copied at the call (WebGL2: srcOffset and length count elements; 0 or none is to the end). */
+function sent(data: unknown, srcOffset: unknown, length: unknown): unknown {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data.slice(0));
+  if (!ArrayBuffer.isView(data)) return data; // a size, or null
+  const unit =
+    data instanceof DataView
+      ? 1
+      : (data as unknown as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT;
+  const from = data.byteOffset + Number(srcOffset ?? 0) * unit;
+  const end =
+    Number(length ?? 0) > 0 ? from + Number(length) * unit : data.byteOffset + data.byteLength;
+  return new Uint8Array(data.buffer.slice(from, end));
+}
+const snapshot = (name: string, args: unknown[]): unknown[] =>
+  name === "bufferData"
+    ? [args[0], sent(args[1], args[3], args[4]), ...args.slice(2)]
+    : name === "bufferSubData"
+      ? [args[0], args[1], sent(args[2], args[3], args[4]), ...args.slice(3)]
+      : args;
 
 /** A context whose every call is logged, in order, with its arguments, and passed on to the double. */
 export function recordGl(real: WebGL2RenderingContext) {
@@ -18,7 +38,7 @@ export function recordGl(real: WebGL2RenderingContext) {
       const value = (target as unknown as Record<string, unknown>)[name as string];
       return typeof value === "function" && typeof name === "string"
         ? (...args: unknown[]) => {
-            log.push([name, args]);
+            log.push([name, snapshot(name, args)]);
             return (value as (...a: unknown[]) => unknown)(...args);
           }
         : value;
@@ -36,7 +56,9 @@ export function recordContexts() {
   const logs = new Map<HTMLCanvasElement, GlLog>();
   const calls2d: string[] = [];
   const wrapped = new WeakMap<object, unknown>();
-  const real = HTMLCanvasElement.prototype.getContext as unknown as (...a: unknown[]) => object | null;
+  const real = Reflect.get(HTMLCanvasElement.prototype, "getContext") as (
+    ...a: unknown[]
+  ) => object | null;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
     this: HTMLCanvasElement,
     ...args: [string]
@@ -53,11 +75,11 @@ export function recordContexts() {
           context,
           new Proxy(context, {
             get(target, name, receiver) {
-              const value = Reflect.get(target, name, receiver);
+              const value: unknown = Reflect.get(target, name, receiver);
               return typeof value === "function" && typeof name === "string"
                 ? (...a: unknown[]) => {
                     calls2d.push(name);
-                    return value(...a);
+                    return (value as (...b: unknown[]) => unknown)(...a);
                   }
                 : value;
             },
@@ -78,9 +100,9 @@ interface Pointer {
 const bytesOf = (data: unknown): Uint8Array =>
   typeof data === "number"
     ? new Uint8Array(data)
-    : ArrayBuffer.isView(data)
-      ? new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
-      : new Uint8Array(data instanceof ArrayBuffer ? data.slice(0) : 0);
+    : data instanceof Uint8Array
+      ? data.slice()
+      : new Uint8Array(0);
 
 /**
  * What the last point draw of the log (the dot pass) read: one Float32Array per attribute of the bound
@@ -98,7 +120,8 @@ export function dotReads(log: GlLog, upto = log.length): Float32Array[] {
   for (const [name, args] of log.slice(0, upto)) {
     if (name === "bindBuffer" && args[0] === ARRAY_BUFFER) array = args[1] as object | null;
     else if (name === "bindVertexArray") vao = args[0] as object | null;
-    else if (name === "bufferData" && args[0] === ARRAY_BUFFER && array) data.set(array, bytesOf(args[1]));
+    else if (name === "bufferData" && args[0] === ARRAY_BUFFER && array)
+      data.set(array, bytesOf(args[1]));
     else if (name === "bufferSubData" && args[0] === ARRAY_BUFFER && array)
       data.get(array)?.set(bytesOf(args[2]), Number(args[1]));
     else if (name === "vertexAttribPointer") {

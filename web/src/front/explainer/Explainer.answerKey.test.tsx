@@ -31,7 +31,15 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draws, env, installDoubles, pendingNow, step, stillDraws, wellFormed } from "../field/canvasDouble";
+import {
+  draws,
+  env,
+  installDoubles,
+  pendingNow,
+  step,
+  stillDraws,
+  wellFormed,
+} from "../field/canvasDouble";
 import { DotField } from "../field/DotField";
 import { dotReads, recordContexts, sameReads } from "../field/glRecorder";
 import type { Picture } from "../field/scenes";
@@ -42,10 +50,16 @@ import { Explainer } from "./Explainer";
 
 installDoubles();
 
-const W3_STRINGS = copy.strings.slice(0, copy.strings.indexOf("Every figure leads back to its page"));
-const W3_NAV = copy.nav.slice(0, 2).map(([, label]) => label as string); // W4 adds trace, parts and gain
-const flowNames = copy.stages.map(([name]) => name as string);
-const stepNames = copy.steps.map(([name]) => name);
+const stages = copy.stages as [name: string, rows: string[], sentence: string][];
+const steps = copy.steps as [name: string, sentence: string][];
+const nav = copy.nav as [key: string, label: string][];
+const W3_STRINGS = copy.strings.slice(
+  0,
+  copy.strings.indexOf("Every figure leads back to its page"),
+);
+const W3_NAV = nav.slice(0, 2).map(([, label]) => label); // W4 adds trace, parts and gain
+const flowNames = stages.map(([name]) => name);
+const stepNames = steps.map(([name]) => name);
 const DEFAULT: Picture = { scene: "symbol", step: 0 };
 const BANNER = /^What is Credit OS\?/;
 const EXPLAINER_TOP = 1234;
@@ -81,17 +95,27 @@ afterEach(() => {
 function install(target: object, name: string, value: unknown) {
   const before = Object.getOwnPropertyDescriptor(target, name);
   Object.defineProperty(target, name, { configurable: true, writable: true, value });
-  undo.push(() => (before ? Object.defineProperty(target, name, before) : Reflect.deleteProperty(target, name)));
+  undo.push(() =>
+    before ? Object.defineProperty(target, name, before) : Reflect.deleteProperty(target, name),
+  );
 }
 /** Test-owned stand-ins for every way a page can scroll; each records [target, options]. */
 function watchScrolls() {
   const calls: Scroll[] = [];
   const record = function (this: unknown, ...args: unknown[]) {
-    const options = typeof args[0] === "object" && args[0] !== null ? (args[0] as { behavior?: string; top?: number }) : undefined;
-    calls.push({ target: this, behavior: options?.behavior, top: options?.top ?? (typeof args[1] === "number" ? args[1] : undefined) });
+    const options =
+      typeof args[0] === "object" && args[0] !== null
+        ? (args[0] as { behavior?: string; top?: number })
+        : undefined;
+    calls.push({
+      target: this,
+      behavior: options?.behavior,
+      top: options?.top ?? (typeof args[1] === "number" ? args[1] : undefined),
+    });
   };
   for (const name of ["scrollTo", "scroll", "scrollBy"]) install(window, name, record);
-  for (const name of ["scrollTo", "scroll", "scrollBy", "scrollIntoView"]) install(Element.prototype, name, record);
+  for (const name of ["scrollTo", "scroll", "scrollBy", "scrollIntoView"])
+    install(Element.prototype, name, record);
   return calls;
 }
 function scrollAt(y: number) {
@@ -109,15 +133,32 @@ function open() {
   render(<Harness pictures={pictures} onSignIn={onSignIn} />);
   const root = document.getElementById("explainer") as HTMLElement;
   install(root, "offsetTop", EXPLAINER_TOP);
-  install(root, "getBoundingClientRect", () => ({ top: EXPLAINER_TOP, y: EXPLAINER_TOP, left: 0, right: 0, bottom: EXPLAINER_TOP, width: 0, height: 0, x: 0, toJSON: () => ({}) }));
+  install(root, "getBoundingClientRect", () => ({
+    top: EXPLAINER_TOP,
+    y: EXPLAINER_TOP,
+    left: 0,
+    right: 0,
+    bottom: EXPLAINER_TOP,
+    width: 0,
+    height: 0,
+    x: 0,
+    toJSON: () => ({}),
+  }));
   step(16);
   return { pictures, onSignIn, scrolls, rec };
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-const current = (names: string[]) => names.filter((n) => button(n).getAttribute("aria-current") === "step");
+const current = (names: string[]) =>
+  names.filter((n) => button(n).getAttribute("aria-current") === "step");
 
 const norm = (s: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
-const ownText = (el: Element) => norm([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(""));
+const ownText = (el: Element) =>
+  norm(
+    [...el.childNodes]
+      .filter((n) => n.nodeType === 3)
+      .map((n) => n.textContent)
+      .join(""),
+  );
 /** Visible elements that read exactly `wanted`: by their own text (a sentence beside a <b>) or by all of it (a label with an icon or a span). */
 const holders = (wanted: string) =>
   [...document.body.querySelectorAll("*")].filter(
@@ -138,13 +179,13 @@ describe("KW3.1: every string of the W3 entries is in the DOM at once", () => {
     // Wrong: a step's sentence only while it is current; a label that is only a substring of another string.
     open();
     expect(W3_STRINGS).toHaveLength(6);
-    expect(copy.nav.slice(0, 2).map(([key]) => key)).toEqual(["flow", "ai"]);
+    expect(nav.slice(0, 2).map(([key]) => key)).toEqual(["flow", "ai"]);
     const all = [
       ...W3_NAV,
       ...W3_STRINGS,
       ...copy.lanes,
-      ...copy.stages.flatMap(([name, rows, sentence]) => [name, ...(rows as string[]), sentence as string]),
-      ...copy.steps.flat(),
+      ...stages.flatMap(([name, rows, sentence]) => [name, ...rows, sentence]),
+      ...steps.flat(),
     ];
     const missing = all.filter((wanted) => holders(wanted).length === 0);
     expect(missing).toEqual([]);
@@ -154,52 +195,66 @@ describe("KW3.1: every string of the W3 entries is in the DOM at once", () => {
     open();
     fireEvent.click(button(flowNames[4] ?? ""));
     fireEvent.click(button(stepNames[6] ?? ""));
-    const missing = [...copy.stages.map((s) => s[2]), ...copy.steps.map((s) => s[1])].filter((s) => holders(s as string).length === 0);
+    const missing = [...stages.map((s) => s[2]), ...steps.map((s) => s[1])].filter(
+      (s) => holders(s).length === 0,
+    );
     expect(missing).toEqual([]);
   });
 });
 
 describe("KW3.2: steps are list items holding a button", () => {
   const chapters = [
-    { label: "flow", names: flowNames, sentences: copy.stages.map((s) => s[2] as string), scene: "flow" },
-    { label: "ai", names: stepNames, sentences: copy.steps.map((s) => s[1]), scene: "lanes" },
+    { label: "flow", names: flowNames, sentences: stages.map((s) => s[2]), scene: "flow" },
+    { label: "ai", names: stepNames, sentences: steps.map((s) => s[1]), scene: "lanes" },
   ] as const;
 
-  it.each(chapters)("$label: every step is a native button in an <li> of its own, with its own sentence and no other's", ({ names, sentences }) => {
-    // Wrong: all the buttons in one <li>; a sentence outside the list.
-    open();
-    const items = names.map((name) => {
-      const control = button(name);
-      expect(control.tagName).toBe("BUTTON"); // a native button is what Tab, Enter and Space act on
-      expect(control).toBeEnabled();
-      expect(control.tabIndex).toBeGreaterThanOrEqual(0);
-      const item = control.closest("li");
-      expect(item, name).not.toBeNull();
-      expect(["UL", "OL"]).toContain(item?.parentElement?.tagName);
-      return item as HTMLLIElement;
-    });
-    expect(new Set(items).size).toBe(names.length);
-    items.forEach((item, i) => {
-      const own = norm(item.textContent);
-      expect(own, names[i]).toContain(sentences[i]);
-      sentences.forEach((other, j) => j !== i && expect(own, `${names[i]} holds the sentence of ${names[j]}`).not.toContain(other));
-    });
-  });
+  it.each(chapters)(
+    "$label: every step is a native button in an <li> of its own, with its own sentence and no other's",
+    ({ names, sentences }) => {
+      // Wrong: all the buttons in one <li>; a sentence outside the list.
+      open();
+      const items = names.map((name) => {
+        const control = button(name);
+        expect(control.tagName).toBe("BUTTON"); // a native button is what Tab, Enter and Space act on
+        expect(control).toBeEnabled();
+        expect(control.tabIndex).toBeGreaterThanOrEqual(0);
+        const item = control.closest("li");
+        expect(item, name).not.toBeNull();
+        expect(["UL", "OL"]).toContain(item?.parentElement?.tagName);
+        return item as HTMLLIElement;
+      });
+      expect(new Set(items).size).toBe(names.length);
+      items.forEach((item, i) => {
+        const own = norm(item.textContent);
+        expect(own, names[i]).toContain(sentences[i]);
+        for (const [j, other] of sentences.entries())
+          if (j !== i) {
+            const message = `${names[i] ?? ""} holds the sentence of ${names[j] ?? ""}`;
+            expect(own, message).not.toContain(other);
+          }
+      });
+    },
+  );
 
-  it.each(chapters)("$label: activating one sets aria-current=step on it and clears the one before", ({ names, scene }) => {
-    const { pictures } = open();
-    for (const index of [2, 5, 0]) {
-      const name = names[index] ?? "";
-      fireEvent.click(button(name)); // what Enter and Space do on a native button
-      expect(current([...names]), name).toEqual([name]);
-      expect(pictures.at(-1)).toEqual({ scene, step: index });
-    }
-  });
+  it.each(chapters)(
+    "$label: activating one sets aria-current=step on it and clears the one before",
+    ({ names, scene }) => {
+      const { pictures } = open();
+      for (const index of [2, 5, 0]) {
+        const name = names[index] ?? "";
+        fireEvent.click(button(name)); // what Enter and Space do on a native button
+        expect(current([...names]), name).toEqual([name]);
+        expect(pictures.at(-1)).toEqual({ scene, step: index });
+      }
+    },
+  );
 
   it("has no aria-live, role=status, role=alert or role=log anywhere in the explainer, before or after", () => {
     open();
     const none = () =>
-      expect(document.querySelectorAll("[aria-live], [role='status'], [role='alert'], [role='log']")).toHaveLength(0);
+      expect(
+        document.querySelectorAll("[aria-live], [role='status'], [role='alert'], [role='log']"),
+      ).toHaveLength(0);
     none();
     fireEvent.click(button(flowNames[3] ?? ""));
     fireEvent.click(button(stepNames[3] ?? ""));
@@ -211,12 +266,13 @@ describe("KW3.2: steps are list items holding a button", () => {
     const { onSignIn } = open();
     const bar = document.querySelector("header") as HTMLElement;
     expect(bar).toHaveAttribute("inert");
+    scrollAt(env.height); // past 0.75 of the window's height: the bar can be used
+    expect(bar).not.toHaveAttribute("inert");
     expect(within(bar).getByRole("button", { name: /^Credit OS$/ })).toBeEnabled();
-    for (const label of W3_NAV) expect(within(bar).getByRole("button", { name: label })).toBeEnabled();
+    for (const label of W3_NAV)
+      expect(within(bar).getByRole("button", { name: label })).toBeEnabled();
     fireEvent.click(within(bar).getByRole("button", { name: "Sign in" }));
     expect(onSignIn).toHaveBeenCalledTimes(1);
-    scrollAt(env.height); // past 0.75 of the window's height
-    expect(bar).not.toHaveAttribute("inert");
     scrollAt(0);
     expect(bar).toHaveAttribute("inert");
   });
@@ -227,7 +283,10 @@ describe("KW3.2: steps are list items holding a button", () => {
     expect(before.length).toBeGreaterThan(0);
     fireEvent.click(button(flowNames[2] ?? ""));
     step(16);
-    expect(sameReads(dotReads(rec.glLog()), before), "the dot pass reads what it read before").toBe(false);
+    expect(
+      sameReads(dotReads(rec.glLog()), before),
+      "the dot pass reads what it read before",
+    ).toBe(false);
     expect(wellFormed()).toEqual([0, 0, 0]);
   });
 
@@ -235,15 +294,18 @@ describe("KW3.2: steps are list items holding a button", () => {
     env.webgl2 = false;
     open();
     const before = stillDraws();
+    expect(before).toBeGreaterThan(0);
     fireEvent.click(button(flowNames[2] ?? ""));
     step(16);
     expect(stillDraws()).toBeGreaterThan(before);
+    expect(pendingNow()).toBe(0); // a still is redrawn once, not by a frame loop
   });
 
   it("under reduced motion a step's activation draws the new picture once, with no frame loop queued", () => {
     env.reduced = true;
     const { rec } = open();
     const [framesBefore, readsBefore] = [draws(), dotReads(rec.glLog())];
+    expect(readsBefore.length).toBeGreaterThan(0);
     fireEvent.click(button(stepNames[3] ?? ""));
     step(16);
     expect(draws()).toBeGreaterThan(framesBefore);
@@ -253,25 +315,31 @@ describe("KW3.2: steps are list items holding a button", () => {
 });
 
 describe("KW3.3: the canvas holds no text", () => {
-  it.each([true, false])("webgl2 %s: aria-hidden canvases, nothing inside, no fillText or strokeText", (webgl2) => {
-    env.webgl2 = webgl2;
-    const { rec } = open();
-    for (const name of [flowNames[1], stepNames[4], flowNames[5], stepNames[1]]) {
-      fireEvent.click(button(name ?? ""));
-      step(16);
-    }
-    const canvases = [...document.querySelectorAll("canvas")];
-    expect(canvases.length).toBeGreaterThan(0);
-    for (const canvas of canvases) {
-      expect(canvas).toHaveAttribute("aria-hidden", "true");
-      expect(canvas.childNodes).toHaveLength(0);
-      expect(canvas.textContent).toBe("");
-    }
-    const drawn = [...rec.calls2d, ...[...rec.logs.values()].flatMap((log) => log.map(([name]) => name))];
-    expect(drawn.length).toBeGreaterThan(0); // the recorder saw the field draw
-    expect(drawn.filter((n) => /^(fillText|strokeText)$/.test(n))).toEqual([]);
-    expect(document.querySelector("#explainer canvas")).toBeNull(); // no picture of words inside the text
-  });
+  it.each([true, false])(
+    "webgl2 %s: aria-hidden canvases, nothing inside, no fillText or strokeText",
+    (webgl2) => {
+      env.webgl2 = webgl2;
+      const { rec } = open();
+      for (const name of [flowNames[1], stepNames[4], flowNames[5], stepNames[1]]) {
+        fireEvent.click(button(name ?? ""));
+        step(16);
+      }
+      const canvases = [...document.querySelectorAll("canvas")];
+      expect(canvases.length).toBeGreaterThan(0);
+      for (const canvas of canvases) {
+        expect(canvas).toHaveAttribute("aria-hidden", "true");
+        expect(canvas.childNodes).toHaveLength(0);
+        expect(canvas.textContent).toBe("");
+      }
+      const drawn = [
+        ...rec.calls2d,
+        ...[...rec.logs.values()].flatMap((log) => log.map(([name]) => name)),
+      ];
+      expect(drawn.length).toBeGreaterThan(0); // the recorder saw the field draw
+      expect(drawn.filter((n) => /^(fillText|strokeText)$/.test(n))).toEqual([]);
+      expect(document.querySelector("#explainer canvas")).toBeNull(); // no picture of words inside the text
+    },
+  );
 });
 
 describe("KW3.4: reduced motion, the scroll behavior", () => {
@@ -286,19 +354,23 @@ describe("KW3.4: reduced motion, the scroll behavior", () => {
     ["step", () => button(stepNames[5] ?? "")],
   ] as const;
 
-  it.each([true, false])("reduced=%s: every control starts a scroll, and its behavior is auto when reduced", (reduced) => {
-    env.reduced = reduced;
-    const { scrolls } = open();
-    const seen: string[] = [];
-    for (const [label, find] of controls()) {
-      const before = scrolls.length;
-      fireEvent.click(find());
-      expect(scrolls.length, `${label} starts a scroll`).toBeGreaterThan(before);
-      seen.push(...scrolls.slice(before).map((s) => s.behavior ?? "unset"));
-    }
-    if (reduced) expect(new Set(seen)).toEqual(new Set(["auto"]));
-    else expect(seen).toContain("smooth"); // the test can tell the two apart
-  });
+  it.each([true, false])(
+    "reduced=%s: every control starts a scroll, and its behavior is auto when reduced",
+    (reduced) => {
+      env.reduced = reduced;
+      const { scrolls } = open();
+      scrollAt(env.height); // the bar is usable only past the hero
+      const seen: string[] = [];
+      for (const [label, find] of controls()) {
+        const before = scrolls.length;
+        fireEvent.click(find());
+        expect(scrolls.length, `${label} starts a scroll`).toBeGreaterThan(before);
+        seen.push(...scrolls.slice(before).map((s) => s.behavior ?? "unset"));
+      }
+      if (reduced) expect(new Set(seen)).toEqual(new Set(["auto"]));
+      else expect(seen).toContain("smooth"); // the test can tell the two apart
+    },
+  );
 
   it("the banner scrolls to #explainer, by scrollIntoView on it or by a scroll to its top", () => {
     const { scrolls } = open();
@@ -312,12 +384,17 @@ describe("the forbidden terms", () => {
   it("none appears in the rendered text or in any label, title or alt, at the start and on every step", () => {
     open();
     const hits = (where: string) => {
-      const attributes = [...document.querySelectorAll("[aria-label], [title], [alt]")].flatMap((el) =>
+      const marked = [...document.querySelectorAll("[aria-label], [title], [alt]")];
+      const attributes = marked.flatMap((el) =>
         ["aria-label", "title", "alt"].map((a) => el.getAttribute(a) ?? ""),
       );
-      const words = [spaced(), norm(document.body.textContent), ...attributes].join(" ").toLowerCase();
+      const words = [spaced(), norm(document.body.textContent), ...attributes]
+        .join(" ")
+        .toLowerCase();
       expect(words).toContain(copy.strings[0]?.toLowerCase());
-      return forbidden.terms.filter((term) => words.includes(term.toLowerCase())).map((term) => `${term} (${where})`);
+      return forbidden.terms
+        .filter((term) => words.includes(term.toLowerCase()))
+        .map((term) => `${term} (${where})`);
     };
     const found = hits("start");
     for (const name of [...flowNames, ...stepNames]) {

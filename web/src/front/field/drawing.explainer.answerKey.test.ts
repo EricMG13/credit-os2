@@ -56,8 +56,8 @@ describe("the two passes blend", () => {
     const premultiplied = [gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA];
     for (const at of [dots, symbol]) {
       const state = blendBefore(log, at, gl);
-      expect(state.on, `blend enabled at call ${at}`).toBe(true);
-      expect(state.func, `blend function at call ${at}`).toEqual(premultiplied);
+      expect(state.on, `blend enabled at call ${String(at)}`).toBe(true);
+      expect(state.func, `blend function at call ${String(at)}`).toEqual(premultiplied);
     }
   });
 
@@ -65,6 +65,8 @@ describe("the two passes blend", () => {
     // Wrong (origin/main): the symbol pass ignores hero, so it covers the dots whatever the strength.
     const symbolPass = (hero: number) => {
       const { log, dots, symbol } = frameAt(hero);
+      expect(dots, `hero ${String(hero)}: the dot pass`).toBeGreaterThan(-1);
+      expect(symbol, `hero ${String(hero)}: the symbol pass after it`).toBeGreaterThan(dots);
       return JSON.stringify(log.slice(dots + 1, symbol).filter(([n]) => n.startsWith("uniform")));
     };
     expect(symbolPass(0.5)).not.toBe(symbolPass(1));
@@ -76,8 +78,11 @@ describe("the two passes blend", () => {
       const { state, drawing } = recorded();
       state.draws = [];
       drawing?.draw({ ...START, hero });
-      expect(state.draws.map((d) => d.count).sort((a, b) => b - a)[0], `hero ${hero}`).toBe(DOT_COUNT);
-      expect(new Set(state.draws.map((d) => d.program)).size, `hero ${hero}`).toBe(2);
+      expect(
+        state.draws.map((d) => d.count).sort((a, b) => b - a)[0],
+        `hero ${String(hero)}`,
+      ).toBe(DOT_COUNT);
+      expect(new Set(state.draws.map((d) => d.program)).size, `hero ${String(hero)}`).toBe(2);
     }
   });
 
@@ -114,21 +119,26 @@ describe("dispose", () => {
 describe("a scene change", () => {
   // What is drawn decides, not how it got to the card: an upload, bufferSubData or binding another
   // pre-uploaded buffer all pass (glRecorder.dotReads replays them). Wrong: setScene that does nothing.
-  it.each(SCENES.slice(1))("setScene(%s): the dot pass reads other positions, the next frame is still two draws, and dispose frees all", (scene) => {
-    const { log, state, drawing } = recorded();
-    drawing?.draw(START);
-    const before = dotReads(log);
-    expect(before.length).toBeGreaterThan(0); // the dot pass was drawn and read something
-    drawing?.setScene(scene);
-    state.draws = [];
-    drawing?.draw(START);
-    expect(sameReads(dotReads(log), before), "the dot pass reads what it read before").toBe(false);
-    expect(state.draws).toHaveLength(2);
-    expect(wellFormed()).toEqual([0, 0, 0]);
-    drawing?.dispose();
-    for (const kind of ["program", "buffer", "vertexArray", "texture"])
-      expect(state.of(kind).filter((o) => !state.deleted.has(o))).toEqual([]);
-  });
+  it.each(SCENES.slice(1))(
+    "setScene(%s): the dot pass reads other positions, the next frame is still two draws, and dispose frees all",
+    (scene) => {
+      const { log, state, drawing } = recorded();
+      drawing?.draw(START);
+      const before = dotReads(log);
+      expect(before.length).toBeGreaterThan(0); // the dot pass was drawn and read something
+      drawing?.setScene(scene);
+      state.draws = [];
+      drawing?.draw(START);
+      expect(sameReads(dotReads(log), before), "the dot pass reads what it read before").toBe(
+        false,
+      );
+      expect(state.draws).toHaveLength(2);
+      expect(wellFormed()).toEqual([0, 0, 0]);
+      drawing?.dispose();
+      for (const kind of ["program", "buffer", "vertexArray", "texture"])
+        expect(state.of(kind).filter((o) => !state.deleted.has(o))).toEqual([]);
+    },
+  );
 });
 
 /**
@@ -140,15 +150,28 @@ describe("a scene change", () => {
  */
 function problemsOf(dots: Float32Array, width: number, height: number, picture: boolean) {
   const count = { nonFinite: 0, outside: 0, light: 0 };
-  const lit = { n: 0, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, cells: new Set<number>() };
+  const lit = {
+    n: 0,
+    x0: Infinity,
+    x1: -Infinity,
+    y0: Infinity,
+    y1: -Infinity,
+    cells: new Set<number>(),
+  };
   for (let i = 0; i < dots.length; i += 4) {
-    const [x, y, light, phase] = [dots[i], dots[i + 1], dots[i + 2], dots[i + 3]] as number[];
+    const [x, y, light, phase] = [
+      dots[i] ?? NaN,
+      dots[i + 1] ?? NaN,
+      dots[i + 2] ?? NaN,
+      dots[i + 3] ?? NaN,
+    ];
     if (![x, y, light, phase].every(Number.isFinite)) {
       count.nonFinite += 1;
       continue;
     }
     // A figure may run off the right edge by part of a page (the mock's pages do); nothing is far away.
-    if (x < -0.05 * width || x > 1.2 * width || y < -0.05 * height || y > 1.05 * height) count.outside += 1;
+    if (x < -0.05 * width || x > 1.2 * width || y < -0.05 * height || y > 1.05 * height)
+      count.outside += 1;
     if (light < 0 || light > 1.3) count.light += 1;
     if (light >= 0.3) {
       lit.n += 1;
@@ -160,14 +183,19 @@ function problemsOf(dots: Float32Array, width: number, height: number, picture: 
     }
   }
   const out: string[] = [];
-  if (count.nonFinite) out.push(`${count.nonFinite} dots with a value that is not finite`);
-  if (count.outside) out.push(`${count.outside} dots outside x -0.05W..1.2W, y -0.05H..1.05H`);
-  if (count.light) out.push(`${count.light} dots with light outside 0..1.3`);
+  if (count.nonFinite) out.push(`${String(count.nonFinite)} dots with a value that is not finite`);
+  if (count.outside)
+    out.push(`${String(count.outside)} dots outside x -0.05W..1.2W, y -0.05H..1.05H`);
+  if (count.light) out.push(`${String(count.light)} dots with light outside 0..1.3`);
   if (picture) {
-    if (lit.n < 300) out.push(`only ${lit.n} lit dots, at least 300 wanted`);
-    if (lit.x1 - lit.x0 < 0.45 * width || lit.y1 - lit.y0 < 0.25 * height)
-      out.push(`lit dots span ${((lit.x1 - lit.x0) / width).toFixed(2)}W x ${((lit.y1 - lit.y0) / height).toFixed(2)}H, at least 0.45W x 0.25H wanted`);
-    if (lit.cells.size < 10) out.push(`lit dots in ${lit.cells.size} of 64 cells, at least 10 wanted`);
+    if (lit.n < 300) out.push(`only ${String(lit.n)} lit dots, at least 300 wanted`);
+    if (lit.x1 - lit.x0 < 0.45 * width || lit.y1 - lit.y0 < 0.25 * height) {
+      const spanW = ((lit.x1 - lit.x0) / width).toFixed(2);
+      const spanH = ((lit.y1 - lit.y0) / height).toFixed(2);
+      out.push(`lit dots span ${spanW}W x ${spanH}H, at least 0.45W x 0.25H wanted`);
+    }
+    if (lit.cells.size < 10)
+      out.push(`lit dots in ${String(lit.cells.size)} of 64 cells, at least 10 wanted`);
   }
   return out;
 }
@@ -177,13 +205,16 @@ describe.each([
   [1024, 640],
 ] as const)("the dots of each scene at %i x %i", (width, height) => {
   // Wrong: dots on one point (the span and cell checks), too few lit, a NaN, a figure far off the window.
-  it.each(SCENES)("%s: 17,000 dots of x, y, light, phase, all finite, in the window's range and lit as the mock's, the same every time", (scene) => {
-    const dots = sceneDots(scene, width, height);
-    expect(dots).toBeInstanceOf(Float32Array);
-    expect(dots).toHaveLength(DOT_COUNT * 4);
-    expect(problemsOf(dots, width, height, scene !== "symbol"), scene).toEqual([]);
-    expect(sceneDots(scene, width, height)).toEqual(dots);
-  });
+  it.each(SCENES)(
+    "%s: 17,000 dots of x, y, light, phase, all finite, in the window's range and lit as the mock's, the same every time",
+    (scene) => {
+      const dots = sceneDots(scene, width, height);
+      expect(dots).toBeInstanceOf(Float32Array);
+      expect(dots).toHaveLength(DOT_COUNT * 4);
+      expect(problemsOf(dots, width, height, scene !== "symbol"), scene).toEqual([]);
+      expect(sceneDots(scene, width, height)).toEqual(dots);
+    },
+  );
 
   it("the four scenes are four different pictures, the symbol one being symbolDots", () => {
     const pictures = SCENES.map((scene) => sceneDots(scene, width, height));
