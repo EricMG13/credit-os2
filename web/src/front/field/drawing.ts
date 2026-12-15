@@ -48,6 +48,7 @@ export function createDrawing(
   width: number,
   height: number,
 ): Drawing | null {
+  if (!(width > 0) || !(height > 0)) return null;
   const dots = link(gl, [DOT_VERTEX, DOT_FRAGMENT]);
   const symbol = link(gl, [SYMBOL_VERTEX, SYMBOL_FRAGMENT]);
   if (!dots || !symbol) {
@@ -59,6 +60,15 @@ export function createDrawing(
   // Ordinary vertex buffers: the dots (x, y, light, phase) and one hash each, fixed for this size.
   const vertices = gl.createVertexArray();
   const buffers = [gl.createBuffer(), gl.createBuffer()];
+  if (!vertices || !buffers[0] || !buffers[1]) {
+    gl.deleteProgram(dots);
+    gl.deleteProgram(symbol);
+    buffers.forEach((b) => {
+      if (b) gl.deleteBuffer(b);
+    });
+    if (vertices) gl.deleteVertexArray(vertices);
+    return null;
+  }
   gl.bindVertexArray(vertices);
   const upload = (buffer: WebGLBuffer, data: Float32Array, at: number, size: number) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -66,9 +76,9 @@ export function createDrawing(
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
   };
-  upload(buffers[0] as WebGLBuffer, symbolDots(width, height), 0, 4);
+  upload(buffers[0], symbolDots(width, height), 0, 4);
   upload(
-    buffers[1] as WebGLBuffer,
+    buffers[1],
     Float32Array.from({ length: DOT_COUNT }, (_, i) => hash(i)),
     1,
     1,
@@ -90,6 +100,8 @@ export function createDrawing(
 
   return {
     draw({ seconds, sweep, pointer }) {
+      // A lost context or an empty buffer has nothing to draw on; the page draws again after a restore.
+      if (gl.isContextLost() || !gl.drawingBufferWidth || !gl.drawingBufferHeight) return;
       const pixels = [gl.drawingBufferWidth, gl.drawingBufferHeight] as const;
       gl.viewport(0, 0, pixels[0], pixels[1]);
       gl.clearColor(0, 0, 0, 0);

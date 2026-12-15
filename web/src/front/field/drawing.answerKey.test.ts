@@ -82,3 +82,59 @@ describe("failure and cleaning up", () => {
       expect(state.of(kind).filter((o) => !state.deleted.has(o))).toEqual([]);
   });
 });
+
+describe("an object the context cannot create", () => {
+  it.each(["vertexArray", "buffer"])(
+    "gives null, not an exception, when %s comes back null, and leaves nothing behind",
+    (kind) => {
+      env.nullKind = kind;
+      const { state, drawing } = open();
+      expect(drawing).toBeNull();
+      expect(state.of("program")).toHaveLength(2);
+      for (const k of ["program", "buffer", "vertexArray", "texture"])
+        expect(state.of(k).filter((o) => !state.deleted.has(o))).toEqual([]);
+    },
+  );
+
+  it("gives null for a width or height that is not positive", () => {
+    for (const [width, height] of [
+      [0, 900],
+      [1440, 0],
+      [-1440, 900],
+      [1440, -900],
+    ] as const) {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl2") as WebGL2RenderingContext;
+      expect(createDrawing(gl, width, height)).toBeNull();
+    }
+  });
+});
+
+describe("a draw with nothing to draw on", () => {
+  it("draws nothing, sets no uniform, while the context is lost", () => {
+    const { state, drawing } = open();
+    state.lost = true;
+    state.draws = [];
+    state.uniforms = [];
+    drawing?.draw(START);
+    expect(state.draws).toEqual([]);
+    expect(state.uniforms).toEqual([]);
+    expect(state.drawsWhileLost).toBe(0);
+  });
+
+  it.each(["width", "height"] as const)(
+    "draws nothing, sets no uniform, when the drawing buffer's %s is 0",
+    (side) => {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl2") as WebGL2RenderingContext;
+      const state = glStateOf(canvas);
+      const drawing = createDrawing(gl, 1440, 900);
+      canvas[side] = 0;
+      state.draws = [];
+      state.uniforms = [];
+      drawing?.draw(START);
+      expect(state.draws).toEqual([]);
+      expect(state.uniforms).toEqual([]);
+    },
+  );
+});
