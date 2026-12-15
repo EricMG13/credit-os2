@@ -13,6 +13,11 @@ const onSignedIn = () => {
   window.location.assign("/workspace");
 };
 
+// A page restored by Back would keep its locked form: load it again, as a fresh sign-in form.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) window.location.reload();
+});
+
 createRoot(root).render(
   <StrictMode>
     <main className="ground">

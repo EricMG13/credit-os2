@@ -14,10 +14,16 @@ async function errorText(response: Response): Promise<string> {
   return "";
 }
 
+// A reply that does not come within this is "no reply" (an invite may wait twice for a 30 s lock);
+// a redirect is never followed, so a reply from somewhere else is never taken for the service's.
+const REPLY_WITHIN_MS = 75_000;
+const ask = (path: string, init: RequestInit) =>
+  fetch(path, { ...init, redirect: "error", signal: AbortSignal.timeout(REPLY_WITHIN_MS) });
+
 async function post(path: "/auth/sign-in" | "/auth/invite", fields: object): Promise<PostReply> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await ask(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(fields),
@@ -27,7 +33,7 @@ async function post(path: "/auth/sign-in" | "/auth/invite", fields: object): Pro
     // shown, and nothing from the request is kept.
     return { kind: "no-reply" };
   }
-  if (response.ok) return { kind: "signed-in" };
+  if (response.status === 200) return { kind: "signed-in" };
   return { kind: "refused", status: response.status, error: await errorText(response) };
 }
 
@@ -43,12 +49,14 @@ export function redeemInvite(email: string, code: string, passcode: string): Pro
 // kept; a reply with no `account` member at all is not an answer to the question.
 export async function confirmAccount(): Promise<Confirmation> {
   try {
-    const response = await fetch("/auth/me", { cache: "no-store" });
-    if (!response.ok) return "no-reply";
+    const response = await ask("/auth/me", { cache: "no-store" });
+    if (response.status !== 200) return "no-reply";
     const body: unknown = await response.json();
     if (typeof body !== "object" || body === null || !("account" in body)) return "no-reply";
     if (body.account === null) return "none";
-    return typeof body.account === "object" ? "account" : "no-reply";
+    return typeof body.account === "object" && !Array.isArray(body.account)
+      ? "account"
+      : "no-reply";
   } catch {
     return "no-reply";
   }
