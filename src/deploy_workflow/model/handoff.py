@@ -53,6 +53,8 @@ from deploy_vii.model.metrics import _ratio
 from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
 from deploy_vii.preparation import (
     NS,
+    OCR_MISSING,
+    OCR_UNAVAILABLE,
     REL,
     WorkbookBudget,
     ocr_pdf_pages,
@@ -835,6 +837,18 @@ def _all_words_search(pages: Sequence[str], query: str) -> str:
     return "\n".join(["no phrase match; pages with all words:", *hits])
 
 
+def _cacheable_pages(raw: bytes, pages: Sequence[str]) -> bool:
+    if not raw.startswith(b"%PDF"):
+        return True
+    if not any(page.strip() for page in pages):
+        return False
+    return not any(
+        marker in page
+        for page in pages
+        for marker in (OCR_MISSING, OCR_UNAVAILABLE, "OCR failed:")
+    )
+
+
 def _pages(name: str, raw: bytes) -> list[str]:
     """The pages of a source, read once for the same bytes; a failure to read is not kept."""
     key = (hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv"))
@@ -844,11 +858,12 @@ def _pages(name: str, raw: bytes) -> list[str]:
             _PAGE_TEXT.move_to_end(key)
             return list(kept)
     pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
-    with _PAGE_TEXT_LOCK:
-        _PAGE_TEXT[key] = pages
-        chars = sum(len(page) for texts in _PAGE_TEXT.values() for page in texts)
-        while chars > _PAGE_TEXT_CHARS and len(_PAGE_TEXT) > 1:
-            chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
+    if _cacheable_pages(raw, pages):
+        with _PAGE_TEXT_LOCK:
+            _PAGE_TEXT[key] = pages
+            chars = sum(len(page) for texts in _PAGE_TEXT.values() for page in texts)
+            while chars > _PAGE_TEXT_CHARS and len(_PAGE_TEXT) > 1:
+                chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
     return list(pages)
 
 

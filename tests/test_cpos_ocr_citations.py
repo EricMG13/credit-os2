@@ -249,3 +249,60 @@ def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
     task = SimpleNamespace(prior_issues=None, sources={NAME: _make_pdf([b""] * 25)})
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 21.") == ()
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 20.") != ()
+
+
+def test_marked_ocr_is_checked_per_table_cell(task: SimpleNamespace) -> None:
+    """`read by OCR` in another cell on the same row must not excuse an unmarked citation cell."""
+    assert cpos_launch._ocr_citation_issues(
+        task, f"| read by OCR | Net debt | 4,003.0 | {NAME}, page 2 |"
+    ) == (ISSUE,)
+    assert cpos_launch._ocr_citation_issues(
+        task, f"| Net debt | 4,003.0 | {NAME}, page 2 | Other.pdf, page 1; read by OCR |"
+    ) == (ISSUE,)
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, f"| Net debt | 4,003.0 | {NAME}, page 2; read by OCR |"
+        )
+        == ()
+    )
+
+
+def test_table_row_source_citations_of_ocr_pages_are_flagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Table rows naming a PDF in col 0 or `source_id` resolve bare `page N` citations."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    ocr_pdf = _make_pdf([b""])
+    text_pdf = _make_pdf([_text_stream(FOOTER)])
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
+    expected = (
+        "`a.pdf` page 1 was read by OCR, so its figures may be misread: check each figure taken "
+        "from it against the original's arithmetic or another page, then add `; read by OCR` as "
+        "its own item after the citation in the Basis line or Source cell, as in "
+        "`a.pdf, page 1; read by OCR`.",
+    )
+    assert cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | page 1 |") == (
+        expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, "| a.pdf | Net debt | 4,003.0 | page 1; read by OCR |"
+        )
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf, page 1 |")
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |")
+        == ()
+    )
+    table = "\n".join(
+        [
+            "| Metric | Value | source_id | Page |",
+            "| --- | --- | --- | --- |",
+            "| Net debt | 4,003.0 | a.pdf | page 1 |",
+        ]
+    )
+    assert cpos_launch._ocr_citation_issues(task, table) == expected

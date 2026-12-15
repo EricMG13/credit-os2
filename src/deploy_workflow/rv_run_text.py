@@ -121,8 +121,9 @@ def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     numbers = list(rows)
     for row in _header_rows(rows):
         if {"index", "index id"} <= {_fold(_heading(span)) for _, span in rows[row]}:
+            first_col, last_col = rows[row][0][0], rows[row][-1][0]
             last = row
-            while last + 1 in rows:
+            while any(first_col <= col <= last_col for col, _ in rows.get(last + 1, ())):
                 last += 1
             below = any(number > last for number in numbers)
             return Omission(

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
+import zlib
 from pathlib import Path
 
 import pytest
+from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import pdf_text, preparation
 from deploy_workflow.model import handoff
@@ -195,3 +198,69 @@ def test_run_start_and_launch_refuse_a_long_scan_alike_without_ocr(
             with pytest.raises(cpos_launch.LaunchRefused) as refused:
                 cpos_launch._issuer_files(folder, tmp_path / ".no", tmp_path, cover_only=cover_only)
             assert str(refused.value) == message
+
+
+def test_failed_or_unavailable_ocr_is_not_cached_in_page_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient OCR tool absence or timeout must not poison subsequent `_pages` reads."""
+    handoff._PAGE_TEXT.clear()
+    mixed = _make_pdf([_text_stream(FOOTER), b""])
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
+    assert handoff._pages("report.pdf", mixed)[1] == f"[{preparation.OCR_UNAVAILABLE}]"
+    assert handoff._PAGE_TEXT == {}
+
+    _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
+    assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
+    assert handoff._PAGE_TEXT == {}
+
+    _mock_ocr(monkeypatch, "Revenue 1,003.0 2025\n")
+    got = handoff._pages("report.pdf", mixed)
+    assert got[1] == NO_LAYER + pdf_text.lines_to_markdown("Revenue 1,003.0 2025\n")
+    assert len(handoff._PAGE_TEXT) == 1
+
+    handoff._PAGE_TEXT.clear()
+    scan = _make_pdf([b"", b""])
+    _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
+    assert handoff._pages("scan.pdf", scan) == ["", ""]
+    assert handoff._PAGE_TEXT == {}
+
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    assert handoff._pages("scan.pdf", scan) == [
+        NO_LAYER + pdf_text.lines_to_markdown("Net debt 4,003.0 2025\n")
+    ] * 2
+    assert len(handoff._PAGE_TEXT) == 1
+
+
+def test_ocr_pdf_pages_enforces_max_pdf_text_chars(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _make_pdf([b""])
+    _mock_ocr(monkeypatch, "Revenue 1,003.0 2025\n")
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 10)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        preparation.ocr_pdf_pages(raw, [""])
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PyPdfError("bad pdf"),
+        DependencyError("cryptography missing"),
+        NotImplementedError("unsupported filter"),
+        zlib.error("bad deflate"),
+        RecursionError("self reference"),
+        ValueError("bad value"),
+    ],
+)
+def test_ocr_pdf_pages_skips_malformed_pdf_with_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise error
+
+    monkeypatch.setattr(preparation, "PdfReader", boom)
+    pages = [""]
+    with caplog.at_level(logging.WARNING, logger=preparation.LOGGER.name):
+        assert preparation.ocr_pdf_pages(b"%PDF-1.4\n", pages) == pages
+    assert "OCR fallback skipped" in caplog.text

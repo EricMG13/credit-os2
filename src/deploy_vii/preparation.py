@@ -28,6 +28,7 @@ from pydantic import model_validator
 from pypdf import PageObject, PdfReader
 from pypdf.errors import DependencyError, PyPdfError
 
+from deploy_vii import pdf_text
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
@@ -461,6 +462,19 @@ def pdf_content(raw: bytes) -> Extraction:
         return _pdf_pages(pages, ocr)
 
 
+_OCR_PDF_READER_ERRORS = (
+    PyPdfError,
+    DependencyError,
+    NotImplementedError,
+    zlib.error,
+    RecursionError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+)
+
+
 def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
     handoffs, which have no coverage records: a page with no text gets its OCR text under a
@@ -472,36 +486,56 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     try:
-        objects = PdfReader(io.BytesIO(raw)).pages
+        objects = list(PdfReader(io.BytesIO(raw)).pages)
         if len(objects) != len(pages):
             raise ValueError(f"{len(objects)} pages, {len(pages)} read")
-    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+    except _OCR_PDF_READER_ERRORS as error:
         LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
         return pages
     ocr = _Ocr(raw)
+    read: list[tuple[str, str | None]] = []
+    ocr_chars = 0
     with closing(ocr):
-        read = [
-            _ocr_text(ocr, index, text, page)
-            for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1)
-        ]
+        for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1):
+            remaining = max(0, pdf_text.MAX_PDF_TEXT_CHARS - ocr_chars)
+            page_text, unread, added_chars = _ocr_page_result(
+                ocr, index, text, page, max_chars=remaining
+            )
+            ocr_chars += added_chars
+            if ocr_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+                raise ValueError("extracted PDF text exceeds limit")
+            read.append((page_text, unread))
     if not any(text.strip() for text, _ in read):
         return [text for text, _ in read]
     return [f"[{unread}]" if unread else text for text, unread in read]
 
 
-def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> tuple[str, str | None]:
-    """The page's handoff text and, for a page with no text that was not read, the reason."""
+def _ocr_page_result(
+    ocr: _Ocr, index: int, text: str, page: PageObject, *, max_chars: int
+) -> tuple[str, str | None, int]:
+    """The page's handoff text, any unread reason, and the OCR markdown character count added."""
     locator = f"page:{index}"
     if not text.strip():
         kept, note = ocr.page(locator, index, page)
         if kept is None:
-            return text, None if note == EMPTY_PAGE else note
-        return f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}", None
+            return text, (None if note == EMPTY_PAGE else note), 0
+        md = lines_to_markdown(kept, max_chars=max_chars)
+        return f"[{note}]\n{md}", None, len(md)
     if not _mostly_image(text, page):
-        return text, None
+        return text, None, 0
     added, note = ocr.image_page(locator, index, page)
-    tail = "" if added is None else f"\n{lines_to_markdown(added, max_chars=None)}"
-    return f"{text}\n\n[{note}]{tail}", None
+    if added is None:
+        return f"{text}\n\n[{note}]", None, 0
+    md = lines_to_markdown(added, max_chars=max_chars)
+    return f"{text}\n\n[{note}]\n{md}", None, len(md)
+
+
+def _ocr_text(
+    ocr: _Ocr, index: int, text: str, page: PageObject, *, max_chars: int | None = None
+) -> tuple[str, str | None]:
+    """The page's handoff text and, for a page with no text that was not read, the reason."""
+    limit = pdf_text.MAX_PDF_TEXT_CHARS if max_chars is None else max_chars
+    return _ocr_page_result(ocr, index, text, page, max_chars=limit)[:2]
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:

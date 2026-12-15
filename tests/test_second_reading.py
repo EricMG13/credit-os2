@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
+import os
 import shutil
 import subprocess
+import zlib
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pypdf.errors import DependencyError
 
 from deploy_vii import preparation, second_reading
 from deploy_vii.contracts import Run
@@ -209,7 +214,11 @@ def test_real_second_reading_of_a_text_page(tmp_path: Path) -> None:
         ("(  1,003.0) (12    ) (   $  5   )", {"-1003.0": 1, "-12": 1, "-5": 1}),
         (".5 -.6 (.7) $.8 -$.9", {".5": 1, "-.6": 1, "-.7": 1, ".8": 1, "-.9": 1}),
         ("p.12 No.5 ...4", {"12": 1, "5": 1, "4": 1}),
-        ("$12-$15 (12m) 1.2x-$3", {"12": 2, "15": 1, "1.2": 1, "3": 1}),
+        ("$12-$15 (12m) 1.2x-$3", {"12": 1, "-12": 1, "15": 1, "1.2": 1, "3": 1}),
+        (
+            "(USD 1,003.0) (EUR 12.5) (CAD$12m) (12m) (12mo)",
+            {"-1003.0": 1, "-12.5": 1, "-12": 2, "12": 1},
+        ),
     ],
 )
 def test_figures_keep_every_digit_group_and_the_sign(text: str, expected: dict[str, int]) -> None:
@@ -315,3 +324,92 @@ def test_a_page_with_no_parser_text_is_marked(
         ("page:1", True),
         ("page:2", False),
     ]
+
+
+def test_unready_and_encrypted_sources_skip_pdfreader_and_ocr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Encrypted and status!='ready' PDFs never reach pdftoppm and do not drop ready sources."""
+    root = tmp_path / "in"
+    root.mkdir()
+    (root / "bad.pdf").write_bytes(b"%PDF-not-valid")
+    (root / "good.pdf").write_bytes(_make_pdf([_text_stream("Page 1")]))
+    request = PreparationRequest(
+        run=_RUN,
+        sources=(
+            SourceRequest(source_id="bad", path="bad.pdf", media_type="application/pdf"),
+            SourceRequest(source_id="good", path="good.pdf", media_type="application/pdf"),
+        ),
+    )
+    destination = tmp_path / "pack"
+    preparation.prepare(request, root, destination)
+    _ocr(monkeypatch, {1: "Page 1"})
+    orig_reader = second_reading.PdfReader
+    seen_bytes: list[bytes] = []
+
+    def tracking_reader(stream: io.BytesIO) -> second_reading.PdfReader:
+        seen_bytes.append(stream.getvalue())
+        return orig_reader(stream)
+
+    monkeypatch.setattr(second_reading, "PdfReader", tracking_reader)
+    second_reading.write(destination)
+    found = json.loads((destination / SECOND_READING_FILE).read_text(encoding="utf-8"))
+    bad_entry, good_entry = found["sources"]
+    assert "not_checked" in bad_entry
+    assert good_entry["pages"][0]["locator"] == "page:1"
+    assert len(seen_bytes) == 1
+
+    encrypted = _make_pdf([_text_stream("Secret")], user_password="pw")
+    ready_source = preparation.load_pack(destination).sources[1]
+    enc_entry = second_reading.read_source(ready_source, encrypted, Limits(), deadline=99999.0)
+    assert enc_entry["not_checked"] == "PDF not readable: ValueError"
+    assert enc_entry["pages"] == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        zlib.error("corrupt"),
+        EOFError("truncated"),
+        IndexError("bad xref"),
+        DependencyError("cryptography"),
+        RecursionError("loop"),
+        NotImplementedError("unsupported"),
+    ],
+)
+def test_read_source_and_write_handle_broad_pdf_errors_per_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    destination = _pack(tmp_path, _make_pdf([_text_stream("Page 1")]))
+    pack = preparation.load_pack(destination)
+
+    def fail_dpis(_raw: bytes) -> list[int | str]:
+        raise error
+
+    def fail_record(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        raise error
+
+    monkeypatch.setattr(second_reading, "_dpis", fail_dpis)
+    entry = second_reading.read_source(pack.sources[0], b"%PDF", Limits(), deadline=99999.0)
+    assert entry["not_checked"] == f"PDF not readable: {type(error).__name__}"
+
+    monkeypatch.setattr(second_reading, "record", fail_record)
+    second_reading.write(destination)
+    assert not (destination / SECOND_READING_FILE).exists()
+
+
+def test_write_replaces_atomically_and_cleans_temp_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _pack(tmp_path, _make_pdf([_text_stream("Page 1")]))
+    target = destination / SECOND_READING_FILE
+    target.write_text('{"prior": true}\n', encoding="utf-8")
+    _ocr(monkeypatch, {1: "Page 1"})
+
+    def fail_replace(_src: object, _dst: object) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    second_reading.write(destination)
+    assert json.loads(target.read_text(encoding="utf-8")) == {"prior": True}
+    assert list(destination.glob(f".{SECOND_READING_FILE}.*.tmp")) == []
