@@ -1,6 +1,7 @@
-// Boot of the standalone Credit Snapshot. A minimal shell until SnapshotApp is wired in.
-import { StrictMode, type ReactNode } from "react";
+// Boot of the standalone Credit Snapshot.
+import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { SnapshotApp } from "./SnapshotApp";
 import type { AnalystState, SnapshotPayload } from "./types";
 import "./snapshot.css";
 
@@ -36,36 +37,45 @@ function readAnalyst(): AnalystState | null {
 }
 
 // A file that cannot be read says so on the page and in the console; nothing is drawn from it.
-function shell() {
-  try {
-    const { meta, schema } = readPayload();
-    const saved = readAnalyst();
-    return (
-      <main className="p-6">
-        <h1 className="snap-display-title text-2xl text-text-primary">{meta.issuer}</h1>
-        <p className="text-sm text-text-secondary">
-          Data ready ({schema}){saved === null ? "" : ", with saved analyst edits"}
-        </p>
-      </main>
-    );
-  } catch (error) {
+function unreadable(error: unknown) {
+  return (
+    <main className="p-6" role="alert">
+      <h1 className="snap-display-title text-2xl text-text-primary">
+        This report could not be opened
+      </h1>
+      <p className="text-sm text-text-secondary">
+        {error instanceof Error ? error.message : String(error)}
+      </p>
+    </main>
+  );
+}
+
+// Run data of the right schema can still be malformed further down, which only shows when it is
+// drawn. React logs nothing of ours then, so this logs and shows the same page.
+class DrawBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  override state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  override componentDidCatch(error: Error) {
     console.error("Credit Snapshot could not be read", error);
-    return (
-      <main className="p-6" role="alert">
-        <h1 className="snap-display-title text-2xl text-text-primary">
-          This report could not be opened
-        </h1>
-        <p className="text-sm text-text-secondary">
-          {error instanceof Error ? error.message : String(error)}
-        </p>
-      </main>
-    );
+  }
+  override render() {
+    return this.state.error === null ? this.props.children : unreadable(this.state.error);
   }
 }
 
-// Holds the delivered document for Save HTML; SnapshotApp takes this prop when it is wired in.
-function BootShell({ children }: { pristineDocHtml: string; children: ReactNode }) {
-  return children;
+function app(pristineDocHtml: string) {
+  try {
+    const payload = readPayload();
+    const saved = readAnalyst();
+    return (
+      <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
+    );
+  } catch (error) {
+    console.error("Credit Snapshot could not be read", error);
+    return unreadable(error);
+  }
 }
 
 function boot() {
@@ -75,7 +85,7 @@ function boot() {
   if (rootEl === null) throw new Error("The document has no #root element");
   createRoot(rootEl).render(
     <StrictMode>
-      <BootShell pristineDocHtml={pristineDocHtml}>{shell()}</BootShell>
+      <DrawBoundary>{app(pristineDocHtml)}</DrawBoundary>
     </StrictMode>,
   );
 }

@@ -1,0 +1,44 @@
+// Six headline figures, typography only.
+import type { SnapshotPayload } from "../types";
+import { orDash } from "./Panel";
+import { TraceButton } from "./TraceButton";
+
+const TILES = [
+  ["creditScore", "Credit score"],
+  ["valuation", "Valuation"],
+  ["ltmAdjEbitda", "LTM Adj. EBITDA"],
+  ["ltmNetLeverage", "LTM Net leverage"],
+  ["ltmInterestCover", "LTM Interest cover"],
+  ["liquidity", "Liquidity"],
+] as const;
+
+export function KpiStrip({ kpis }: { kpis: SnapshotPayload["kpis"] }) {
+  return (
+    <section
+      aria-label="Key figures"
+      className="grid grid-cols-3 divide-x divide-border-hairline rounded-ds-sm border border-border-container bg-surface-card lg:grid-cols-6"
+    >
+      {TILES.map(([key, label]) => {
+        const card = kpis[key];
+        // CS-10: the Valuation tile is the score alone, never a recommendation word.
+        const shown = key === "valuation" ? card.value : card.value === null ? null : card.display;
+        return (
+          <div key={key} className="p-3">
+            <div className="flex items-center justify-between gap-1">
+              <h2 className="text-xs font-medium text-text-secondary">{label}</h2>
+              <TraceButton traceId={card.traceId} label={label} />
+            </div>
+            <p data-testid={`kpi-${key}`} className="text-2xl font-semibold text-text-primary">
+              {orDash(shown)}
+            </p>
+            {card.subline.map((line) => (
+              <p key={line} className="text-xs text-text-secondary">
+                {line}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
