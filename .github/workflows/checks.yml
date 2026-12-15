@@ -148,7 +148,7 @@ jobs:
         run: npm --prefix web run proof:connected
       - name: run the signed-out front page in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
-        run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --dist dist --out ../proof-artifacts/front
+        run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
       - name: run the development dashboard in live ${{ matrix.brand }}
         if: steps.browser.outputs.dashboard == 'true'
         env:
