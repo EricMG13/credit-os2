@@ -140,7 +140,16 @@ def test_outage_pins_fit_the_caller_deadline(
 def test_reader_never_submits_a_third_wedged_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reader, release = sp.SignalProjectionReader(), Event()
+    reader, release, hold = sp.SignalProjectionReader(), Event(), Event()
+    started = (Event(), Event())
+
+    def block(running: Event) -> None:
+        running.set()
+        hold.wait(5)
+
+    # Occupy both workers through the real executor before the reads are counted.
+    for running in started:
+        reader._executor.submit(block, running)
     submit = Mock(wraps=reader._executor.submit)
     monkeypatch.setattr(reader._executor, "submit", submit)
 
@@ -148,12 +157,14 @@ def test_reader_never_submits_a_third_wedged_read(
         release.wait(2)
 
     try:
+        assert all(running.wait(2) for running in started)
         assert reader.read(tmp_path, deadline_s=0.040, reader_fn=load).state == "locked"
         assert submit.call_count == 0
         for _ in range(4):
             assert reader.read(tmp_path, deadline_s=0.1, reader_fn=load).state == "locked"
         assert submit.call_count == 2
     finally:
+        hold.set()
         release.set()
         reader.close()
 
