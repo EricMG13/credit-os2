@@ -179,7 +179,7 @@ npm --prefix web test
 ```
 
 - Fast tests are not in CI (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
-  merges, `tools/fast_tests.sh` passes on its head commit, locally or in a cloud worker: the tests
+  merges, `tools/fast_tests.sh` passes on its head commit, in a cloud worker, never on the owner's Mac ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)): the tests
   marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
   `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
   Signal's included. It needs `npm --prefix web ci` first.
@@ -196,9 +196,10 @@ npm --prefix web test
   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
   `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
 - On a pull request, `tools/ci_scope.py` skips the web suite when every changed file is documentation; anything else or a rename runs it, as does the merge group or a manual run.
-- Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
-  steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
-  check, which builds first). While working, run only the affected test files. A local pass never
+- On the owner's Mac nothing here runs ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)); every command in this file is for a cloud sub-session or Codespace.
+- Recommended skips: once the `web` job has passed on your latest commit, do not repeat its
+  steps. Run only `npm --prefix web run gates:local` (audit, then the browser file
+  check, which builds first). While working, run only the affected test files. A cloud-worker pass never
   replaces a CI job.
 - `weekly-tests.yml`, every Sunday at 01:00 UTC and by hand: the whole suite, slow files
   included, with the same markers and deselections and the web dependencies installed (as for the

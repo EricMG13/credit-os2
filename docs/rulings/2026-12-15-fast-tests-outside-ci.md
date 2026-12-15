@@ -4,5 +4,5 @@
 **By:** owner.
 
 - `checks.yml` no longer runs the fast tests (the shard, narrow and "fast tests and page logic" jobs are removed). The web test shards and every other check stay.
-- Before a code PR merges, `tools/fast_tests.sh` passes on its head commit, run locally or in a cloud worker (GitHub Codespace). The PR body records the command, the commit and exit 0. A new commit needs a new run. Docs and config-only PRs are exempt.
+- Before a code PR merges, `tools/fast_tests.sh` passes on its head commit, run in a cloud worker (GitHub Codespace); never on the owner's Mac ([ruling](2026-12-15-nothing-heavy-runs-locally.md)). The PR body records the command, the commit and exit 0. A new commit needs a new run. Docs and config-only PRs are exempt.
 - GitHub cannot verify this. The PR manager checks the record before merge.
