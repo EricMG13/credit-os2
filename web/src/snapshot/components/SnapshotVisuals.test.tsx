@@ -658,8 +658,9 @@ const css = (Array.isArray(out) ? out : [out])
 process.stdout.write(css.join("\\n"));
 `;
 
-function lightRoot(): Map<string, string> {
-  const css = execFileSync(
+let cssCache: string | undefined;
+function builtSnapshotCss(): string {
+  cssCache ??= execFileSync(
     process.execPath,
     [
       "--input-type=module",
@@ -670,6 +671,11 @@ function lightRoot(): Map<string, string> {
     ],
     { cwd: WEB_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
+  return cssCache;
+}
+
+function lightRoot(): Map<string, string> {
+  const css = builtSnapshotCss();
   const vars = new Map<string, string>();
   for (const block of css.matchAll(/(?:^|[{};])\s*:root(?:\s*,\s*:host)?\s*\{([^}]*)\}/gu))
     for (const decl of (block[1] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+)/gu))
@@ -689,8 +695,59 @@ function resolves(vars: Map<string, string>, name: string): boolean {
   return false;
 }
 
+// Evaluate the compiled stylesheet's single-class grid-template-columns rules at a width.
+const toPx = (value: string): number =>
+  Number.parseFloat(value) * (value.trim().endsWith("rem") ? 16 : 1);
+
+function mediaApplies(prelude: string, width: number): boolean {
+  const min = /min-width\s*:\s*([\d.]+(?:rem|px))/u.exec(prelude)?.[1];
+  const range = /width\s*>=\s*([\d.]+(?:rem|px))/u.exec(prelude)?.[1];
+  const bound = min ?? range;
+  return bound !== undefined && width >= toPx(bound);
+}
+
+function gridTracks(css: string, tokens: string[], width: number): number | null {
+  const wanted = new Set(tokens.map((t) => `.${t}`));
+  const stack: string[] = [];
+  let tracks: number | null = null;
+  for (const m of css.matchAll(/([^{};]*)\{|\}|([^{};]+);?/gu)) {
+    if (m[0] === "}") stack.pop();
+    else if (m[1] !== undefined) stack.push(m[1].trim());
+    else {
+      const decl = /^\s*grid-template-columns\s*:\s*repeat\(\s*(\d+)/u.exec(m[2] ?? "");
+      const selector = (stack.at(-1) ?? "").replaceAll(/\\(.)/gu, "$1");
+      const medias = stack.slice(0, -1).filter((p) => p.startsWith("@media"));
+      if (decl && wanted.has(selector) && medias.every((p) => mediaApplies(p, width)))
+        tracks = Number(decl[1]);
+    }
+  }
+  return tracks;
+}
+
 const tokensOf = (text: string) =>
   [...text.matchAll(/var\(\s*(--[\w-]+)/gu)].map((m) => m[1] ?? "");
+
+describe("W12a fix round 2", () => {
+  it("Risk rubric grid is 6 / 9 / 17 tracks wide at the compiled breakpoints", () => {
+    const { container } = draw(() => undefined);
+    const button = container.querySelector('button[aria-pressed][aria-label*="level"]');
+    const grid = button?.parentElement;
+    expect(grid).toBeTruthy();
+    const tokens = (grid?.className ?? "").split(/\s+/u);
+    const css = builtSnapshotCss();
+    const widths = [639, 640, 1024, 1280, 1399, 1400, 1440, 1600];
+    expect(Object.fromEntries(widths.map((w) => [w, gridTracks(css, tokens, w)]))).toEqual({
+      639: 6,
+      640: 9,
+      1024: 9,
+      1280: 9,
+      1399: 9,
+      1400: 17,
+      1440: 17,
+      1600: 17,
+    });
+  }, 120_000);
+});
 
 describe("W2b fix round 2", () => {
   it("F1: every colour token the Snapshot draws survives into the compiled Light :root", () => {

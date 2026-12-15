@@ -56,7 +56,9 @@ function Portfolio({
         <TraceButton traceId={portfolio.traceId} label={name} />
       </div>
       <p className="text-xs text-text-secondary">As of {orDash(portfolio.asOf)}</p>
-      <p className="text-lg font-medium text-text-primary">
+      <p
+        className={`text-lg font-medium ${proposedCode === null ? "text-text-secondary" : "text-text-primary"}`}
+      >
         {proposedCode === null ? "–" : `${String(proposedCode)} · ${orDash(proposedName)}`}
       </p>
       <p
@@ -70,7 +72,7 @@ function Portfolio({
       </p>
       <Notes portfolio={portfolio} />
       {mode === "edit" ? (
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-2 pt-1">
           <select
             aria-label={`Analyst view for ${name}`}
             className={FIELD}

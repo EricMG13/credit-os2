@@ -4,7 +4,7 @@ import { useState, type Dispatch, type ReactNode, type SetStateAction } from "re
 import { solveCapitalStructureValuation } from "../engines/recommendationEngine";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import { fmtNum, parseNum, ScrollRegion } from "./ChartPrimitives";
-import { BUTTON, FIELD, orDash, Panel } from "./Panel";
+import { BUTTON, FIELD_BASE, orDash, Panel } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const HEAD = [
@@ -23,6 +23,9 @@ const HEAD = [
   "Proposed / Status",
   "",
 ] as const;
+
+// Cell spacing by column: first flush left, last flush right, the rest padded both sides.
+const edge = (i: number): string => (i === 0 ? "pr-2" : i === HEAD.length - 1 ? "pl-2" : "px-2");
 
 function Share({ amount, ev }: { amount: number | null; ev: number | null }) {
   if (amount === null || ev === null || ev <= 0) return <>–</>;
@@ -65,7 +68,7 @@ function NumberField({
           aria-label={label}
           inputMode="decimal"
           disabled={note !== undefined}
-          className={`${FIELD} w-24`}
+          className={`${FIELD_BASE} w-24`}
           value={text}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -110,11 +113,11 @@ export function CapitalStructureTable({
   const setInput = (key: string, value: string) => {
     setAnalyst((s) => ({ ...s, inputs: { ...s.inputs, [key]: value } }));
   };
-  const entry = (key: string, label: string, written: string | null): ReactNode =>
+  const entry = (key: string, label: string, written: string | null, width = "w-24"): ReactNode =>
     edit && written === null ? (
       <input
         aria-label={label}
-        className={`${FIELD} w-24`}
+        className={`${FIELD_BASE} ${width}`}
         value={analyst.inputs[key] ?? ""}
         onChange={(e) => {
           setInput(key, e.target.value);
@@ -126,13 +129,13 @@ export function CapitalStructureTable({
   const sharePct = (v: string | null) => <Share amount={parseNum(v)} ev={ev} />;
   const total = (label: string, value: ReactNode, share: ReactNode = "–") => (
     <tr key={label} className="border-t border-border-hairline font-medium">
-      <th scope="row" className="py-1 text-left">
+      <th scope="row" className="py-1 pr-2 text-left">
         {label}
       </th>
       <td colSpan={4} />
-      <td className="text-right tabular-nums">{value}</td>
+      <td className="px-2 text-right tabular-nums">{value}</td>
       <td colSpan={2} />
-      <td className="text-right">{share}</td>
+      <td className="px-2 text-right">{share}</td>
       <td colSpan={5} />
     </tr>
   );
@@ -187,7 +190,7 @@ export function CapitalStructureTable({
                 <th
                   key={i}
                   scope="col"
-                  className="py-1 text-left text-xs font-medium text-text-secondary"
+                  className={`py-1 text-xs font-medium text-text-secondary ${edge(i)} ${i >= 5 && i <= 8 ? "text-right" : "text-left"}`}
                 >
                   {h === "" ? <span className="sr-only">Trace</span> : h}
                 </th>
@@ -197,25 +200,29 @@ export function CapitalStructureTable({
           <tbody>
             {capital.instruments.map((inst) => (
               <tr key={inst.id} className="border-t border-border-hairline">
-                <th scope="row" className="py-1 text-left font-normal">
+                <th scope="row" className="py-1 pr-2 text-left font-normal">
                   {inst.name}
                 </th>
-                <td>{orDash(inst.currency)}</td>
-                <td>{orDash(inst.couponMargin)}</td>
-                <td>{orDash(inst.spreadBps)}</td>
-                <td>{orDash(inst.maturity)}</td>
-                <td className="text-right tabular-nums">{orDash(inst.outstanding)}</td>
-                <td className="text-right tabular-nums">{orDash(inst.structuringMultiple)}</td>
-                <td className="text-right tabular-nums">{orDash(inst.multiple)}</td>
-                <td className="text-right">{sharePct(inst.outstanding)}</td>
-                <td>{entry(`figi:${inst.id}`, `FIGI ${inst.name}`, inst.figi)}</td>
-                <td>{orDash(inst.facilityRatings)}</td>
-                <td>
-                  {entry(`bid:${inst.id}`, `Bid ${inst.name}`, inst.bid)} /{" "}
-                  {entry(`ask:${inst.id}`, `Ask ${inst.name}`, inst.ask)}
+                <td className="px-2">{orDash(inst.currency)}</td>
+                <td className="px-2">{orDash(inst.couponMargin)}</td>
+                <td className="px-2">{orDash(inst.spreadBps)}</td>
+                <td className="px-2">{orDash(inst.maturity)}</td>
+                <td className="px-2 text-right tabular-nums">{orDash(inst.outstanding)}</td>
+                <td className="px-2 text-right tabular-nums">{orDash(inst.structuringMultiple)}</td>
+                <td className="px-2 text-right tabular-nums">{orDash(inst.multiple)}</td>
+                <td className="px-2 text-right">{sharePct(inst.outstanding)}</td>
+                <td className="px-2">{entry(`figi:${inst.id}`, `FIGI ${inst.name}`, inst.figi)}</td>
+                <td className="px-2">{orDash(inst.facilityRatings)}</td>
+                <td className="px-2">
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    {entry(`bid:${inst.id}`, `Bid ${inst.name}`, inst.bid, "w-16")} /{" "}
+                    {entry(`ask:${inst.id}`, `Ask ${inst.name}`, inst.ask, "w-16")}
+                  </span>
                 </td>
-                <td>{[inst.proposedName, inst.status].filter(Boolean).join(" · ") || "–"}</td>
-                <td>
+                <td className="px-2">
+                  {[inst.proposedName, inst.status].filter(Boolean).join(" · ") || "–"}
+                </td>
+                <td className="pl-2">
                   <TraceButton traceId={inst.traceId} label={inst.name} />
                 </td>
               </tr>

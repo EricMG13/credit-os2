@@ -10,7 +10,14 @@ import {
 } from "react";
 import { ChevronDown, ChevronRight } from "@untitledui/icons";
 import { columnLetter, parseTsvPaste, type EvaluatedModel } from "../engines/modelEngine";
-import type { ModelPeriod, ModelRow, ModelSection, SnapshotPayload } from "../types";
+import type {
+  AsReportedTable,
+  ModelPeriod,
+  ModelRow,
+  ModelSection,
+  SnapshotPayload,
+} from "../types";
+import { TraceButton } from "./TraceButton";
 import { CommitInput, type CellRef } from "./FormulaBar";
 
 type Model = SnapshotPayload["model"];
@@ -407,12 +414,112 @@ export function ModelSheet({
           </tbody>
         </table>
       </div>
+      {(model.asReportedTables?.length ?? 0) > 0 && (
+        <AsReportedTables tables={model.asReportedTables ?? []} />
+      )}
       {status !== "" && (
         <p role="status" className="text-xs text-text-secondary">
           {status}
         </p>
       )}
     </div>
+  );
+}
+
+// A long plain decimal is drawn to one place; the written value stays in the editor and trace.
+const ONE_PLACE = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+const LONG_DECIMAL = /^-?\d+\.\d{2,}$/;
+function tidyMoney(text: string): string {
+  return LONG_DECIMAL.test(text) ? ONE_PLACE.format(Number(text)) : text;
+}
+
+function AsReportedTables({ tables }: { tables: readonly AsReportedTable[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="space-y-1 print:hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-text-primary"
+        onClick={() => {
+          setOpen((now) => !now);
+        }}
+      >
+        {open ? (
+          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        )}
+        As reported supporting tables
+        <span className="rounded-ds-xs bg-surface-subtle px-2 text-xs text-text-secondary">
+          {tables.length}
+        </span>
+      </button>
+      {open &&
+        tables.map((table, index) => (
+          <div key={`${table.title}-${String(index)}`} className="space-y-1">
+            <h3 className="text-sm font-medium text-text-primary">{table.title}</h3>
+            <div
+              {...SCROLL_FOCUS}
+              role="region"
+              aria-label={table.title}
+              className="overflow-x-auto rounded-ds-sm border border-border-container bg-surface-card"
+            >
+              <table className="min-w-full text-sm tabular-nums">
+                <thead>
+                  <tr>
+                    <th
+                      scope="col"
+                      className="px-2 py-1 text-left text-xs font-medium text-text-secondary"
+                    >
+                      Line
+                    </th>
+                    {table.columns.map((column) => (
+                      <th
+                        key={column}
+                        scope="col"
+                        className="px-2 py-1 text-right text-xs font-medium text-text-secondary"
+                      >
+                        {column}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.rows.map((row) => (
+                    <tr key={row.label} className="border-t border-border-hairline">
+                      <th scope="row" className="px-2 py-1 text-left font-normal text-text-primary">
+                        {row.label}
+                      </th>
+                      {table.columns.map((column) => {
+                        const cell = row.cells[column];
+                        return (
+                          <td key={column} className="px-2 py-1 text-right text-text-primary">
+                            <span className="inline-flex items-center gap-1">
+                              {cell === undefined || cell.display.trim() === ""
+                                ? "–"
+                                : cell.display}
+                              {cell?.traceId != null && (
+                                <TraceButton
+                                  traceId={cell.traceId}
+                                  label={`${row.label} ${column}`}
+                                />
+                              )}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+    </section>
   );
 }
 
@@ -452,6 +559,7 @@ function SheetCell({
 }) {
   const cell = evaluated.cells[cellKey];
   const text = cell === undefined || cell.display.trim() === "" ? "–" : cell.display;
+  const shown = row.formatKind === "money" ? tidyMoney(text) : text;
   const overridden = cell?.isOverridden === true;
   const tone = [
     "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums",
@@ -491,9 +599,9 @@ function SheetCell({
           onCancel={onCancel}
         />
       ) : overridden ? (
-        <span className="border-b border-dotted border-warning-mark">{text}</span>
+        <span className="border-b border-dotted border-warning-mark">{shown}</span>
       ) : (
-        text
+        shown
       )}
     </td>
   );

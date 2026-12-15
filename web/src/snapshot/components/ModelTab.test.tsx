@@ -153,9 +153,10 @@ function buildModel(noDownsideCapex = false): Model {
   };
 }
 
-function draw(noDownsideCapex = false) {
+function draw(noDownsideCapex = false, tweak: (model: Model) => void = () => undefined) {
   const payload = makePayload();
   payload.model = buildModel(noDownsideCapex);
+  tweak(payload.model);
   payload.kpis = {
     ...payload.kpis,
     ltmAdjEbitda: {
@@ -501,5 +502,47 @@ describe("W3 fix round 1", () => {
     fireEvent.change(field("Revenue growth"), { target: { value: "2" } });
     click("All");
     expect(screen.getByRole("button", { name: "Reset Revenue growth" })).toBeInTheDocument();
+  });
+});
+
+describe("display polish", () => {
+  const RAW = "298.12345678901234567";
+
+  it("draws a long money decimal to one place; the formula bar keeps the written value", () => {
+    draw(false, (model) => {
+      const target = model.sections[0]?.rows[2]?.cells["B1"];
+      if (target !== undefined) target.display = RAW;
+    });
+    expect(cellAt("r-ebitda", "B1")).toHaveTextContent("298.1");
+    expect(cellAt("r-ebitda", "B1")).not.toHaveTextContent(RAW);
+    fireEvent.click(cellAt("r-ebitda", "B1"));
+    expect(screen.getByRole("textbox", { name: "Cell value" })).toHaveValue(RAW);
+    press(cellAt("r-ebitda", "B1"), "Enter");
+    expect(screen.getByRole("textbox", { name: "Edit Adj. EBITDA" })).toHaveValue(RAW);
+  });
+
+  it("opens the as reported supporting tables with values and trace controls", () => {
+    draw(false, (model) => {
+      model.asReportedTables = [
+        {
+          title: "Reported debt",
+          columns: ["FY24"],
+          rows: [
+            {
+              label: "Senior notes",
+              cells: { FY24: { value: "5", display: "5.0", traceId: "t.profile", reason: null } },
+            },
+          ],
+        },
+      ];
+    });
+    const toggle = screen.getByRole("button", { name: /As reported supporting tables/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Reported debt")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByText("Reported debt")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "FY24" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: /5\.0/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trace Senior notes FY24/ })).toBeInTheDocument();
   });
 });

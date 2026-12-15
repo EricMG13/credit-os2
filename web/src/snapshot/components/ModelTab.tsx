@@ -31,9 +31,11 @@ export function ModelTab({
   model,
   evaluated,
   mode,
+  unitLabel,
   analyst,
   setAnalyst,
 }: {
+  unitLabel?: string;
   model: SnapshotPayload["model"];
   evaluated: EvaluatedModel;
   mode: ViewMode;
@@ -168,6 +170,7 @@ export function ModelTab({
             model={model}
             assumptions={analyst.assumptions}
             mode={mode}
+            unitLabel={unitLabel}
             onAssumptions={(assumptions) => {
               setAnalyst((state) => ({ ...state, assumptions }));
             }}
