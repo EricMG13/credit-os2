@@ -2710,36 +2710,42 @@ def test_a_halted_modules_unreleased_hold_is_noted_on_the_launchs_failure(case, 
 # ---------------------------------------------------------------- the launcher's setting
 
 
-def test_the_default_is_no_limit_and_fewer_is_asked_for():
-    """Unset, a live run has no limit on the modules in flight; the flag or variable asks for fewer
-    (docs/rulings/2026-12-14-start-when-ready.md). `run_handoffs` keeps its own default of one."""
+def test_the_default_is_one_at_a_time_and_parallel_is_opted_in():
+    """Unset, a live run keeps one module at a time (REM-D4); the flag or variable asks for
+    parallel execution (2..4) or no limit (``run_live_handoffs(..., module_width=None)``)."""
     import inspect
 
     from deploy_workflow.owners import cpos
 
     width = cpos_launch.module_width
-    assert width(None, {}) is None
-    assert width(None, {cpos_launch.PARALLEL_VARIABLE: " "}) is None
+    assert cpos.MODULE_WIDTH == 1
+    assert width(None, {}) == 1
     assert inspect.signature(cpos.run_handoffs).parameters["width"].default == 1
-    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default is None
+    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default == 1
     assert width(None, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 1
     assert width(None, {cpos_launch.PARALLEL_VARIABLE: "2"}) == 2
     assert width(3, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 3
-    for bad in ("0", "5", "two", "-1", "1.5"):
+    for bad in ("", " ", "   ", "0", "5", "two", "-1", "1.5"):
         with pytest.raises(cpos_launch.LaunchRefused, match="whole number from 1 to 4"):
             width(None, {cpos_launch.PARALLEL_VARIABLE: bad})
+    for bad_asked in (True, False, 0, 5):
+        with pytest.raises(cpos_launch.LaunchRefused, match="--parallel-modules"):
+            width(bad_asked, {})  # type: ignore[arg-type]
+    for bad_width in (True, False):
+        with pytest.raises(ValueError, match="cpos_width"):
+            cpos._check_width(bad_width)
     parser = cpos_launch._parser()
     base = ["--context", "c", "--sources", "s", "--config", CONFIG]
     assert parser.parse_args(base).parallel_modules is None
     assert parser.parse_args([*base, "--parallel-modules", "2"]).parallel_modules == 2
     with pytest.raises(SystemExit):
         parser.parse_args([*base, "--parallel-modules", "5"])
-    for text in (cpos_launch.parallel_line(None, False), parser.format_help()):
-        assert "no limit" in text
+    assert "no limit" in cpos_launch.parallel_line(None, False)
+    assert "default 1 (one at a time)" in parser.format_help()
     assert "None" not in cpos_launch.parallel_line(None, False)
     assert "None" not in cpos_launch.parallel_line(None, True)
     [action] = [a for a in parser._actions if "--parallel-modules" in a.option_strings]
-    assert "no limit" in (action.help or "")
+    assert "default 1 (one at a time)" in (action.help or "")
     assert "None" not in (action.help or "")
     assert list(action.choices or ()) == [1, 2, 3, 4]
 
@@ -2830,7 +2836,7 @@ NO_LIMIT_LINE = (
         ("1", False, "Parallel: up to 1 at once, as asked"),
         ("1", True, RETAINED_LINE),
         (None, True, RETAINED_LINE),
-        (None, False, NO_LIMIT_LINE),
+        (None, False, "Parallel: up to 1 at once, as asked"),
     ],
 )
 def test_the_launcher_states_the_width_the_run_uses(
@@ -2910,27 +2916,25 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
         events = read_events(tmp_path / run / "runs" / "example-run" / EVENTS)
         return [(e["event"], e.get("module")) for e in events]
 
-    # the width-1 run is one at a time: every module is accepted before the next one starts
-    marks = [n for n in named("serial") if n[0] in ("module_started", "module_accepted")]
-    assert marks == [(e, m) for m in order for e in ("module_started", "module_accepted")]
+    # width-1 and default runs execute one at a time: each module is accepted before the next starts
+    expected_marks = [(e, m) for m in order for e in ("module_started", "module_accepted")]
+    for run in ("serial", "default"):
+        marks = [n for n in named(run) if n[0] in ("module_started", "module_accepted")]
+        assert marks == expected_marks
     widths = {
         run: read_events(tmp_path / run / "runs" / "example-run" / EVENTS)[0]
-        for run in ("serial", "two")
+        for run in ("serial", "two", "default")
     }
-    assert [widths[run]["modules_at_once"] for run in ("serial", "two")] == [1, 2]
-    # no limit: the first event states every module of the plan (the scheduler counts its `ordered`)
-    first = read_events(tmp_path / "default" / "runs" / "example-run" / EVENTS)[0]
-    assert first["event"] == "launch_started"
-    assert first["modules_at_once"] == len(order)
-    # the default run has no limit: CP-1A started before CP-1 was accepted, as in the width-2 run
-    default_names = named("default")
-    assert default_names.index(("module_started", "CP-1A")) < default_names.index(
-        ("module_accepted", "CP-1")
-    )
-    # and the width-2 run did overlap: CP-1A started before CP-1 was accepted
+    assert [widths[run]["modules_at_once"] for run in ("serial", "two", "default")] == [1, 2, 1]
+    assert widths["default"]["event"] == "launch_started"
+    # and the width-2 and widest runs did overlap: CP-1A started before CP-1 was accepted
     events = read_events(tmp_path / "two" / "runs" / "example-run" / EVENTS)
     names = named("two")
     assert names.index(("module_started", "CP-1A")) < names.index(("module_accepted", "CP-1"))
+    widest_names = named("widest")
+    assert widest_names.index(("module_started", "CP-1A")) < widest_names.index(
+        ("module_accepted", "CP-1")
+    )
     assert sorted(m for e, m in names if e == "module_accepted") == sorted(order)
     states = progress(events)
     assert set(states.modules.values()) == {"done"} and states.delivered

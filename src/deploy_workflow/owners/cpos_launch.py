@@ -43,7 +43,7 @@ from deploy_vii.contracts import (
     Run,
 )
 from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
-from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
+from deploy_vii.registry import audit_id, audited, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -3970,7 +3970,7 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
         help="at most N independent modules in flight at once, each one provider session: "
-        "default no limit (every module starts when its upstream is accepted), or "
+        f"default {MODULE_WIDTH} (one at a time), or "
         f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
         "live provider",
     )
@@ -3983,21 +3983,37 @@ def _parser() -> argparse.ArgumentParser:
 
 
 # The launching environment's setting for --parallel-modules, so the run start service, which
-# passes no such flag, can be given a limit without a code change. Unset, a run has no limit.
+# passes no such flag, can opt into parallel modules without a code change. Unset, a run defaults
+# to MODULE_WIDTH (one module at a time).
 PARALLEL_VARIABLE = "CREDIT_OS_PARALLEL_MODULES"
 
 
 def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
     """How many modules the run keeps in flight: the flag, else the environment's setting, else
-    default (None, no limit). A setting outside 1 to the maximum is refused, never rounded."""
+    default (``MODULE_WIDTH``). A setting outside 1 to the maximum is refused, never rounded."""
     if asked is not None:
+        if (
+            isinstance(asked, bool)
+            or not isinstance(asked, int)
+            or not 1 <= asked <= MAX_MODULE_WIDTH
+        ):
+            raise LaunchRefused(
+                f"--parallel-modules must be a whole number from 1 to {MAX_MODULE_WIDTH}, "
+                f"not {asked!r}"
+            )
         return asked
-    text = environ.get(PARALLEL_VARIABLE, "").strip()
-    if not text:
+    if PARALLEL_VARIABLE not in environ:
         return MODULE_WIDTH
-    if not text.isascii() or not text.isdigit() or not 1 <= int(text) <= MAX_MODULE_WIDTH:
+    raw = environ[PARALLEL_VARIABLE]
+    text = raw.strip()
+    if (
+        not text
+        or not text.isascii()
+        or not text.isdigit()
+        or not 1 <= int(text) <= MAX_MODULE_WIDTH
+    ):
         raise LaunchRefused(
-            f"{PARALLEL_VARIABLE} must be a whole number from 1 to {MAX_MODULE_WIDTH}, not {text!r}"
+            f"{PARALLEL_VARIABLE} must be a whole number from 1 to {MAX_MODULE_WIDTH}, not {raw!r}"
         )
     return int(text)
 
@@ -4202,6 +4218,45 @@ def _handle_launch_prepare_error(
     return 2
 
 
+def _planned_efforts(args: argparse.Namespace, prepared: Prepared) -> dict[str, str]:
+    efforts = (
+        _high_efforts(
+            args.config,
+            [m for m in BALANCED_HIGH_MODULES if m in prepared.ordered],
+            flag="--balanced",
+        )
+        if args.balanced
+        else _high_efforts(args.config, args.high_modules)
+        if args.high_modules
+        else {}
+    )
+    if prepared.plan.cp5_hybrid and efforts:
+        efforts.update(
+            {audit_id(m): "high" for m in audited(prepared.ordered) if m in efforts}
+        )
+    return efforts
+
+
+def _validate_launch_options(args: argparse.Namespace, *, allow_live: bool) -> int:
+    cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
+    validate_host_writer(args.host_writer, host=False)
+    if args.live and not allow_live:
+        raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+    max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns
+    if not 1 <= max_turns <= 64:
+        raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
+    _check_cli_route(args.config, args.live, args.ruling)
+    if args.balanced and args.high_modules:
+        raise LaunchRefused("--balanced and --high-modules cannot be combined")
+    if args.balanced or args.high_modules:
+        _high_efforts(
+            args.config,
+            args.high_modules,
+            flag="--balanced" if args.balanced else "--high-modules",
+        )
+    return max_turns
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -4213,24 +4268,9 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         return _main_host(args, allow_live=allow_live)
     context: RunContext | None = None
     try:
-        cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
-        validate_host_writer(args.host_writer, host=False)
-        if args.live and not allow_live:
-            raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
-        max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns
-        if not 1 <= max_turns <= 64:
-            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
-        _check_cli_route(args.config, args.live, args.ruling)
+        max_turns = _validate_launch_options(args, allow_live=allow_live)
         adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)
-        if args.balanced and args.high_modules:
-            raise LaunchRefused("--balanced and --high-modules cannot be combined")
-        if args.balanced or args.high_modules:
-            _high_efforts(
-                args.config,
-                args.high_modules,
-                flag="--balanced" if args.balanced else "--high-modules",
-            )
         context = load_context(Path(args.context).expanduser().read_bytes())
         refuse_deactivated(context.run.pathway)
         prepared = prepare(
@@ -4252,17 +4292,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
         )
-        efforts = (
-            _high_efforts(
-                args.config,
-                [m for m in BALANCED_HIGH_MODULES if m in prepared.ordered],
-                flag="--balanced",
-            )
-            if args.balanced
-            else _high_efforts(args.config, args.high_modules)
-            if args.high_modules
-            else {}
-        )
+        efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
         lookup = settled_web_lookup(
             args.web_lookup, prepared.ordered, prepared.plan.run.case_kind, recorded

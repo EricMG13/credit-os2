@@ -341,18 +341,21 @@ class ComparisonPlan(Contract):
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
-# The default is no limit (None): every module starts once the modules it reads from are accepted
-# (docs/rulings/2026-12-14-start-when-ready.md). A number from 1 to MAX_MODULE_WIDTH is asked for
-# explicitly to hold fewer in flight; more than one at a time has not been run against a live
-# provider. Each module in flight is one provider session, so the width is also the run's provider
-# concurrency.
-MODULE_WIDTH: int | None = None
+# Reverted to 1 (one module at a time) under REM-D4 until a live paid Copilot trial confirms
+# concurrency (matching docs/rulings/2026-12-14-start-when-ready.md and docs/COPILOT.md). Passing
+# ``None`` (no limit) or 2..MAX_MODULE_WIDTH opts into parallel execution; each module in flight is
+# one provider session, so the width is also the run's provider concurrency.
+MODULE_WIDTH: int | None = 1
 MAX_MODULE_WIDTH = 4
 
 
 def _check_width(width: int | None) -> None:
     """``None`` is no limit; a number asks for fewer modules at once."""
-    if width is not None and not 1 <= width <= MAX_MODULE_WIDTH:
+    if width is not None and (
+        isinstance(width, bool)
+        or not isinstance(width, int)
+        or not 1 <= width <= MAX_MODULE_WIDTH
+    ):
         raise ValueError(
             f"cpos_width: no limit (None) or between 1 and {MAX_MODULE_WIDTH} modules at once"
         )
@@ -2889,16 +2892,16 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     web_lookup: str = "default",
     web_hosts: Sequence[str] = (),
     lookup_cutoff: date | None = None,
-    module_width: int | None = None,
+    module_width: int | None = 1,
     signal_root: Path | None = None,
     prior_workspace: Path | None = None,
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
 
     ``module_width`` is how many independent modules may be in flight at once, each one provider
-    session (``run_handoffs``); None, the default here and in the launcher, is no limit (every
-    module starts once the modules it reads from are accepted), a number from 1 to
-    ``MAX_MODULE_WIDTH`` asks for fewer, and 1 runs them one at a time.
+    session (``run_handoffs``); 1, the default here and in the launcher, runs one module at a time,
+    2 to ``MAX_MODULE_WIDTH`` opts into bounded parallelism, and None is no limit (every module
+    starts once the modules it reads from are accepted).
 
     ``web_lookup`` (``default``, ``on`` or ``off``), ``web_hosts`` (the case's own
     investor-relations hosts) and ``lookup_cutoff`` (the run's research cutoff; the as-of date
@@ -2964,6 +2967,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 ),
                 signal_authority_verifier=make_signal_authority_verifier(signal_root),
                 planned_modules=tuple(request.instructions),
+                audit_check=cpos_cp5_audit.judged,
             )
             result = run_handoffs(
                 manifest,

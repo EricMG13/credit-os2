@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 
-from deploy_vii import registry
-from deploy_workflow.handoff_contract import HandoffTask
+from deploy_workflow.handoff_contract import AUDIT_MARKER, HandoffTask, is_audit_task
 
-MARKER = "CP-5 per-module audit contract v1"
+MARKER = AUDIT_MARKER
+
 FAULTS = frozenset({"critical", "major"})
 GRADES = FAULTS | {"minor"}
 _SECTION = re.compile(r"^###\s+(.+?)\s*$")
@@ -29,9 +29,7 @@ _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
 
 def is_audit(task: HandoffTask) -> bool:
     """Whether the task has both a CP-5 audit id and the audit contract marker."""
-    return registry.is_audit_id(task.module_id) and MARKER in task.instructions.decode(
-        "utf-8", errors="replace"
-    )
+    return is_audit_task(task.module_id, task.instructions)
 
 
 def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
@@ -44,6 +42,42 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
         elif match := _SECTION.match(line):
             found = match[1].casefold() == heading.casefold()
     return lines
+
+
+def _limitation_spans(handoff: str) -> list[tuple[int, list[str]]]:
+    """Each `### Limitations` section under `## Findings` (or before any `##`),
+    as ``(body_start_line_index, body_lines)``."""
+    spans: list[tuple[int, list[str]]] = []
+    current_h2: str | None = None
+    start: int | None = None
+    body: list[str] = []
+    for idx, line in enumerate(handoff.splitlines()):
+        is_h2 = line.startswith("## ")
+        match = None if is_h2 else _SECTION.match(line)
+        if start is not None and (is_h2 or match is not None):
+            spans.append((start, body))
+            start = None
+        if is_h2:
+            current_h2 = line[3:].strip().casefold()
+        elif match is not None and match[1].casefold() == "limitations":
+            if current_h2 in (None, "findings"):
+                start, body = idx + 1, []
+        elif start is not None:
+            body.append(line)
+    if start is not None:
+        spans.append((start, body))
+    return spans
+
+
+def _before_audit_findings(audit: str) -> bool:
+    """Whether ``audit`` has non-whitespace text, front matter or headings before
+    `### Audit findings`."""
+    for line in audit.splitlines():
+        if match := _SECTION.match(line):
+            return match[1].casefold() != "audit findings"
+        if line.strip():
+            return True
+    return False
 
 
 def _flat(text: str) -> str:
@@ -67,32 +101,31 @@ def _outside(handoff: str) -> str:
     """The handoff without its declared limitations; their `Basis:` lines stay."""
     if not limitations(handoff):
         return _flat(handoff)
-    section = _section(handoff, "Limitations")
-    kept = [x for x in section if x.strip().casefold().startswith("basis:")]
     lines = handoff.splitlines()
-    heads = (i for i, x in enumerate(lines, 1) if re.match(r"(?i)###\s+limitations\s*$", x))
-    start = next(heads, len(lines))
-    lines[start : start + len(section)] = ["\0", *kept, "\0"]
+    for start, section in reversed(_limitation_spans(handoff)):
+        kept = [x for x in section if x.strip().casefold().startswith("basis:")]
+        lines[start : start + len(section)] = ["\0", *kept, "\0"]
     return _flat("\n".join(lines))
 
 
 def limitations(handoff: str) -> list[str]:
-    """The bullets, table rows and prose paragraphs of the handoff's `### Limitations` section."""
+    """The bullets, table rows and prose paragraphs of `### Limitations` under `## Findings`."""
     items: list[str] = []
-    starts_item = True
-    in_table = False
-    for line in _section(handoff, "Limitations"):
-        line = line.strip()
-        if not line or line.casefold().startswith("basis:"):
-            starts_item, in_table = True, False
-            continue
-        in_table = not _ITEM.match(line) and (in_table or bool(_DIVIDER.fullmatch(line)))
-        row = line.startswith("|") or (in_table and bool(_CELL.search(line)))
-        if starts_item or _ITEM.match(line) or row:
-            items.append(_ITEM.sub(r"\1", line))
-            starts_item = False
-        else:
-            items[-1] += " " + line
+    for _, section in _limitation_spans(handoff):
+        starts_item = True
+        in_table = False
+        for raw_line in section:
+            line = raw_line.strip()
+            if not line or line.casefold().startswith("basis:"):
+                starts_item, in_table = True, False
+                continue
+            in_table = not _ITEM.match(line) and (in_table or bool(_DIVIDER.fullmatch(line)))
+            row = line.startswith("|") or (in_table and bool(_CELL.search(line)))
+            if starts_item or _ITEM.match(line) or row:
+                items.append(_ITEM.sub(r"\1", line))
+                starts_item = False
+            else:
+                items[-1] += " " + line
     return [item for item in items if not _NO_LIMITATION.fullmatch(_flat(item).strip(" .,;:!?-"))]
 
 
@@ -101,6 +134,42 @@ def _cells(row: str) -> list[str]:
     if cells[0] or cells[-1]:
         return []
     return [cell.strip().replace(r"\|", "|") for cell in cells[1:-1]]
+
+
+def _check_audit_row(
+    cells: list[str],
+    declared: list[tuple[str, str]],
+    outside: str,
+    issues: list[str],
+    inexact: list[tuple[str, str]],
+) -> None:
+    number, grade, finding, quote = cells
+    if grade.casefold() not in GRADES:
+        issues.append(f"Finding {number}: severity `{grade}` is not Critical, Major or Minor.")
+    if not finding.strip():
+        issues.append(f"Finding {number}: Finding cell must not be empty.")
+    if grade.casefold() == "minor":
+        if not quote.strip() or not _parts(quote):
+            issues.append(
+                f"Finding {number} is graded Minor and must quote the text it is about: "
+                "Quoted text must not be empty."
+            )
+        return
+    # An unknown grade too: its row's faults come at once.
+    parts = _parts(quote)
+    if not parts:
+        issues.append(
+            f"Finding {number} is graded {grade} and must quote the text it faults: "
+            "copy the passage from the handoff into Quoted text."
+        )
+    elif limit := _limit_quoted(parts, declared, outside):
+        issues.append(
+            f"Finding {number} is graded {grade} but quotes a limitation the audited "
+            f"module declared ({limit[:120]}): a declared limitation is never a fault; "
+            "grade it Minor or drop it."
+        )
+    elif missing := next((part for part in parts if not _stands(part, outside)), ""):
+        inexact.append((number, missing[:80]))
 
 
 def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
@@ -118,9 +187,14 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
             "`| --- | --- | --- | --- |`, both with their outer pipes."
         )
         return (issue,)
+    issues: list[str] = []
+    if _before_audit_findings(audit):
+        issues.append(
+            "Write `### Audit findings` only, with no front matter, `##` heading or preamble "
+            "before it."
+        )
     declared = [(item, _EDGE.sub("", _flat(item))) for item in limitations(audited)]
     outside = _outside(audited)
-    issues: list[str] = []
     inexact: list[tuple[str, str]] = []
     for row in rows[2:]:  # the header and its rule
         if len(cells := _cells(row)) != 4:
@@ -129,24 +203,7 @@ def audit_issues(audited: str, audit: str) -> tuple[str, ...]:
                 "`\\|`, and write nothing but rows after the header."
             )
             continue
-        number, grade, _, quote = cells
-        if grade.casefold() not in GRADES:
-            issues.append(f"Finding {number}: severity `{grade}` is not Critical, Major or Minor.")
-        if grade.casefold() != "minor":  # an unknown grade too: its row's faults come at once
-            parts = _parts(quote)
-            if not parts:
-                issues.append(
-                    f"Finding {number} is graded {grade} and must quote the text it faults: "
-                    "copy the passage from the handoff into Quoted text."
-                )
-            elif limit := _limit_quoted(parts, declared, outside):
-                issues.append(
-                    f"Finding {number} is graded {grade} but quotes a limitation the audited "
-                    f"module declared ({limit[:120]}): a declared limitation is never a fault; "
-                    "grade it Minor or drop it."
-                )
-            elif missing := next((part for part in parts if not _stands(part, outside)), ""):
-                inexact.append((number, missing[:80]))
+        _check_audit_row(cells, declared, outside, issues, inexact)
     if inexact:
         issues.append(
             f"Findings {', '.join(number for number, _ in inexact)}: the Quoted text is not in "
