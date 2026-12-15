@@ -529,6 +529,76 @@ def model_cell(payload: dict, title: str, label: str, period: str) -> dict:
     return row["cells"][ids[period]]
 
 
+def _is_undrawn(row: dict) -> bool:
+    """A cell the report draws no text for: the register holds it and its own check reads it."""
+    return (
+        row["Kind"] in FACE_ONLY
+        or (row["Block"], row["Column"]) in UNDRAWN
+        or (
+            (row["Block"], row["Column"]) == ("EBITDA bridge", "Step")
+            and row["Row"] in BRIDGE_ENDPOINTS
+        )
+        # earlier years of the EBITDA measures and the card's key findings stay on Sources
+        or (row["Block"] == "EBITDA measures" and row["Column"] in EARLIER_YEARS)
+        or (row["Block"] == HISTORY_CARD and row["Row"].startswith("Key findings"))
+    )
+
+
+def _input_text(payload: dict, row: dict, written: str) -> str:
+    """An analyst input the report draws on more than one surface: `written` where every surface
+    shows it, else a marker that matches nothing."""
+    if row["Block"] == "Credit Score":
+        shown = [
+            payload["kpis"]["creditScore"]["value"],
+            payload["recommendations"]["creditScore"]["score"],
+        ]
+        drawn = [[v] for v in shown]
+    else:
+        drawn = [
+            [a["value"] for a in payload[name]["assessments"] if a["label"] == row["Row"]]
+            for name in ("header", "scorecard")
+        ]
+    ok = all(any(v is not None and holds(str(v), written) for v in values) for values in drawn)
+    return written if ok else NOT_DRAWN
+
+
+def _cell_texts(cell: dict) -> set[str | None]:
+    return {cell["display"], cell["value"], cell["reason"]}
+
+
+def _drawn_cell_text(cell: dict, row: dict, written: str) -> str | None:
+    """What a drawn Model cell shows for the register row: a computed figure is its value; any
+    other cell shows `written` or none."""
+    if row["Kind"] == "computed" and cell["value"] is not None:
+        return str(cell["value"])
+    return written if holds_any(_cell_texts(cell), written) else None
+
+
+def _period_dates_text(model: dict, row: dict, written: str) -> str:
+    periods = [p for p in model["periods"] if p["id"].split(" / ")[0] == row["Row"]]
+    return written if holds_any({t for p in periods for t in scalars(p)}, written) else NOT_DRAWN
+
+
+def _section_model_text(model: dict, row: dict, written: str) -> str | None:
+    period = row["Column"].split(" / ")[0]
+    ids = {p["id"] for p in model["periods"] if p["id"].split(" / ")[0] == period}
+    for section in (s for s in model["sections"] if s["title"] == row["Block"]):
+        for drawn_row in (r for r in section["rows"] if r["label"] == row["Row"]):
+            for at in ids & drawn_row["cells"].keys():
+                if (text := _drawn_cell_text(drawn_row["cells"][at], row, written)) is not None:
+                    return text
+    return None
+
+
+def _table_model_text(model: dict, row: dict, written: str) -> str | None:
+    for table in (t for t in model["asReportedTables"] if t["title"] == row["Block"]):
+        for drawn_row in (r for r in table["rows"] if r["label"] == row["Row"]):
+            cell = drawn_row["cells"].get(row["Column"])
+            if cell is not None and (text := _drawn_cell_text(cell, row, written)) is not None:
+                return text
+    return None
+
+
 class Opened:
     """The report of one built case, read back from its HTML data script, with its register rows
     (`sources.register`) and the gathered cells they were built from."""
@@ -556,16 +626,10 @@ class Opened:
         that matches nothing. A Model row is found in the drawn section or as-reported table of
         its title; a block with no reader surface (Inputs, Sources) is the register's own text."""
         written = row["Handoff text"] or ""
-        if (
-            row["Kind"] in FACE_ONLY
-            or (row["Block"], row["Column"]) in UNDRAWN
-            # earlier years of the EBITDA measures and the card's key findings stay on Sources
-            or (row["Block"] == "EBITDA measures" and row["Column"] in EARLIER_YEARS)
-            or (row["Block"] == HISTORY_CARD and row["Row"].startswith("Key findings"))
-        ):
+        if _is_undrawn(row):
             return written  # the report draws no text for it; the register holds it
-        if row["Sheet"] == "Model":
-            return self.model_text(row, written)
+        if (own := self.own_surface_text(row, written)) is not None:
+            return own
         sections = DRAWN_BY.get((row["Sheet"], row["Block"]))
         if (row["Block"], row["Row"]) in (
             ("Header", "Run date"),
@@ -587,27 +651,25 @@ class Opened:
             drawn |= {part for text in drawn for part in text.split(": ", 1)}
         return written if holds_any(drawn, written) else NOT_DRAWN
 
+    def own_surface_text(self, row: dict, written: str) -> str | None:
+        """The text of a cell read at its own coordinates (a Model cell, an input drawn on two
+        surfaces), or None where the block's drawn sections carry it."""
+        if row["Sheet"] == "Model":
+            return self.model_text(row, written)
+        if row["Sheet"] == "Inputs" and row["Block"] in ("Assessments", "Credit Score"):
+            return _input_text(self.payload, row, written)
+        return None
+
     def model_text(self, row: dict, written: str) -> str:
-        """A Model cell as the report draws it: the row's drawn cell at the period, else (a row
-        label the report numbers or cleans) any figure of the block's section or table."""
-        model, title = self.payload["model"], row["Block"]
-        period = row["Column"].split(" / ")[0]
-        ids = [p["id"] for p in model["periods"] if p["id"].split(" / ")[0] == period]
-        sections = [s for s in model["sections"] if s["title"] == title]
-        for section in sections:
-            for drawn_row in section["rows"]:
-                for at in ids:
-                    cell = drawn_row["cells"].get(at)
-                    if drawn_row["label"] != row["Row"] or cell is None:
-                        continue
-                    # a computed cell's text is its workings; its figure is the value
-                    figure = row["Kind"] == "computed" and cell["value"] is not None
-                    if figure or holds_any({cell["display"], cell["value"]}, written):
-                        return written
-        tables = [t for t in model["asReportedTables"] if t["title"] == title]
-        periods = model["periods"] if title == "Period dates" else []
-        drawn = {text for part in (*sections, *tables, periods) for text in scalars(part)}
-        return written if holds_any(drawn, written) else NOT_DRAWN
+        """A Model cell as the report draws it, found by its own coordinates: a period's dates, the
+        drawn section row at the period, or the as-reported table's row and column."""
+        model = self.payload["model"]
+        if row["Block"] == "Period dates":
+            return _period_dates_text(model, row, written)
+        for read in (_section_model_text, _table_model_text):
+            if (text := read(model, row, written)) is not None:
+                return text
+        return NOT_DRAWN
 
     def value_of(self, entry: dict) -> tuple[str, dict | None]:
         """The text the key's entry resolves to and the register row holding its provenance."""
@@ -714,11 +776,14 @@ FACE_ONLY = ("gap", "analyst")
 # period's status, a trigger's impact, the unit of a ratio, the file column a median came from.
 # They stay on Sources, held by the register and checked there.
 EARLIER_YEARS = ("FY2023", "FY2024")
+# The bridge's two endpoints are the report's own fixed ends; every other step is a drawn add-back.
+BRIDGE_ENDPOINTS = frozenset(
+    {"Reported EBITDA", "EBITDA (Reported)", "Adjusted EBITDA", "EBITDA (Adjusted)"}
+)
 UNDRAWN = {
     ("Corporate ratings", "As of"),
     ("Capital structure", "Type"),
     ("Capital structure totals", "Unit"),
-    ("EBITDA bridge", "Step"),
     ("Near-term events", "Status"),
     ("Monitoring triggers", "Why It Matters"),
     ("Monitoring triggers", "Credit Impact"),
@@ -762,9 +827,11 @@ DRAWN_BY: dict[tuple[str, str], tuple[str, ...]] = {
         ("Inputs", b): ()
         for b in (
             *("Market identifiers", "Quotes as entered", "Instruments", "Operating model"),
-            *("Reference medians", "Equity value", "Assessments", "Credit Score"),
+            *("Reference medians", "Equity value"),
         )
     },
+    ("Inputs", "Assessments"): ("header", "scorecard"),  # both surfaces draw each assessment
+    ("Inputs", "Credit Score"): ("kpis", "recommendations"),  # the card and the recommendation
 }
 
 
@@ -1685,8 +1752,8 @@ def assert_copied_entry(opened, entry, text, origin):
         assert origin["Section"] == entry.get("section", origin["Section"]), entry
 
 
-def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
-    opened = open_report(built, tmp_path)
+def assert_entries_written(opened: Opened) -> None:
+    """Every expected entry of the case is drawn with its kind and value."""
     last_passage = -1
     for entry in opened.expected["entries"]:
         if gather_only(opened.expected, entry):
@@ -1717,6 +1784,74 @@ def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path
             assert figure_entry_holds(opened, entry), entry
         if entry.get("number"):
             assert cs.PLAIN_NUMBER.fullmatch(text), entry
+
+
+def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
+    assert_entries_written(open_report(built, tmp_path))
+
+
+# --- Fix round 2 of R1: a change to what the report draws fails the check ----------------------
+
+
+def change_bridge_label(payload):
+    payload["ebitdaBridge"]["unclassifiedAddBacks"][0]["label"] = "MUTATED"
+
+
+def change_assessment(*sections):
+    def change(payload):
+        for name in sections:
+            payload[name]["assessments"][0]["value"] = "MUTATED"
+
+    return change
+
+
+def change_credit_score(*, kpi):
+    def change(payload):
+        payload["recommendations"]["creditScore"]["score"] = 4
+        if kpi:
+            payload["kpis"]["creditScore"].update(value="4", display="4 · Good")
+
+    return change
+
+
+def wipe_periods(payload):
+    payload["model"]["periods"] = []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(change_bridge_label, id="bridge-label"),
+        pytest.param(change_assessment("header", "scorecard"), id="assessment-both"),
+        pytest.param(change_assessment("header"), id="assessment-header-only"),
+        pytest.param(change_assessment("scorecard"), id="assessment-scorecard-only"),
+        pytest.param(change_credit_score(kpi=True), id="credit-score-both"),
+        pytest.param(change_credit_score(kpi=False), id="credit-score-recommendation-only"),
+        pytest.param(wipe_periods, id="no-periods"),
+    ],
+)
+def test_r1_a_changed_drawn_value_fails_the_entry_check(full, tmp_path, change):
+    opened = open_report(full, tmp_path)
+    change(opened.payload)
+    with pytest.raises(AssertionError):
+        assert_entries_written(opened)
+
+
+def test_r1_a_computed_model_cell_reads_its_drawn_value(full, tmp_path):
+    opened = open_report(full, tmp_path)
+    (row,) = opened.find(
+        dict(
+            zip(
+                ("sheet", "block", "row", "column", "kind"),
+                ("Model", "Income statement", "Revenue YoY", "FY2025 / 2025-12-31", "computed"),
+                strict=True,
+            )
+        )
+    )
+    assert opened.text_in(row) == "0.046186"
+    cell = model_cell(opened.payload, "Income statement", "Revenue YoY", "FY2025 / 2025-12-31")
+    cell["value"] = "9.999999"
+    assert opened.text_in(row) == "9.999999"
 
 
 def test_nothing_unexpected_is_written(built, tmp_path):

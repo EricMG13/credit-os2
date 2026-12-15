@@ -317,9 +317,9 @@ def test_r1_two_currency_columns_withhold_the_unit(tmp_path):
     assert capital_unit(full_case(tmp_path, edit)) is None
 
 
-def dated_edit(registered_unit):
+def dated_edit(registered_unit, currency="GBP"):
     """The T4.18 declaring GBP thousands, with a period_id column and a T4.14 registering
-    `registered_unit` for that period."""
+    `currency` and `registered_unit` for that period."""
 
     def edit(text):
         text = one_currency(GBP_THOUSANDS, "GBP")(text)
@@ -342,7 +342,8 @@ def dated_edit(registered_unit):
             "\n### T4.14 Model Period Register\n\n"
             "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date "
             "| currency | unit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
-            f"| FY2025 | 2025 | 4 | year | 2025-01-01 | 2025-12-31 | GBP | {registered_unit} |\n"
+            f"| FY2025 | 2025 | 4 | year | 2025-01-01 | 2025-12-31 | {currency} "
+            f"| {registered_unit} |\n"
         )
         return (
             head + "### T4.18 Debt instruments\n" + "\n".join(lines) + "### T4.9" + rest + register
@@ -357,3 +358,22 @@ def test_r1_a_dated_table_whose_period_unit_differs_withholds_the_unit(tmp_path)
     same = full_case(tmp_path / "same", dated_edit("thousands"))
     assert capital_unit(same) == "GBP thousands"
     assert capital_unit(full_case(tmp_path / "differs", dated_edit("millions"))) is None
+
+
+@pytest.mark.parametrize(
+    ("registered", "currency", "unit"),
+    [
+        ("", "EUR", None),
+        ("millions", "", None),
+        ("millions per share", "GBP", None),
+        ("(millions)", "GBP", None),
+        ("", "GBP", "GBP thousands"),
+        ("thousands", "", "GBP thousands"),
+        ("", "", "GBP thousands"),
+    ],
+)
+def test_r1_a_dated_table_with_conflicting_or_unparsed_period_unit_withholds_the_unit(
+    tmp_path, registered, currency, unit
+):
+    case = full_case(tmp_path, dated_edit(registered, currency))
+    assert capital_unit(case) == unit

@@ -24,6 +24,7 @@ from deploy_workflow import drawn_names as dn
 from deploy_workflow import recommendation as rec
 from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
 from deploy_workflow.credit_snapshot_model_blocks import _by_row, _clean_label, _period_register
+from deploy_workflow.method_scripts import scale_of
 from deploy_workflow.owners.cpos_cp1_check import asset_type_columns, stated_asset_type
 from deploy_workflow.prose_checks import ISO_4217, without_lead_lines
 
@@ -652,13 +653,26 @@ def _money_display(money: _Money, cell: Mapping[str, Any] | None) -> str:
     return money.draw(cell["value"]) if cell["value"] is not None else str(cell["display"])
 
 
-def _row_money(tile: _Tile, title: str, label: str, *inputs: str) -> _Money:
-    """The money the row's own unit names; a computed row that writes none takes the unit of the
-    first of its `inputs` rows that writes one (none when no row writes a unit)."""
-    for name in (label, *inputs):
-        row = tile.row(title, name)
-        if row is not None and row["unit"] is not None:
-            return _Money.of(row["unit"])
+def _cell_is_computed(ctx: _Context, cell: Mapping[str, Any] | None) -> bool:
+    """Whether the model computed the cell (a trace of kind `computed` that names no module)."""
+    if cell is None or cell["traceId"] is None:
+        return False
+    entry = ctx.traces.entries.get(str(cell["traceId"]))
+    return entry is not None and entry["kind"] == "computed" and entry["moduleName"] is None
+
+
+def _row_money(ctx: _Context, tile: _Tile, title: str, label: str, *inputs: str) -> _Money:
+    """The money the row's own unit names. A row that writes none takes the unit of the first of
+    its `inputs` rows that writes one only where the model computed its figure; a figure the
+    handoff states with no unit draws as no money."""
+    row = tile.row(title, label)
+    if row is not None and row["unit"] is not None:
+        return _Money.of(row["unit"])
+    if _cell_is_computed(ctx, tile.cell(title, label)):
+        for name in inputs:
+            other = tile.row(title, name)
+            if other is not None and other["unit"] is not None:
+                return _Money.of(other["unit"])
     return _Money.of(None)
 
 
@@ -694,9 +708,13 @@ def _ebitda_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
     value = None if cell is None else cell["value"]
     structuring = tile.value(title, "Structuring EBITDA")
     if value is None and structuring is not None:
-        drawn = _row_money(tile, title, "Structuring EBITDA", "EBITDA").draw(structuring)
+        drawn = _row_money(ctx, tile, title, "Structuring EBITDA", "EBITDA").draw(structuring)
         subline.append(f"Structuring EBITDA {drawn}")
-    money = _row_money(tile, title, label, "EBITDA")
+    # a computed Adj. EBITDA takes the unit of the Structuring EBITDA it is computed from, which is
+    # the reported EBITDA's own where that row is itself computed (no adjusted row)
+    structuring_cell = tile.cell(title, "Structuring EBITDA")
+    ebitda_input = "EBITDA" if _cell_is_computed(ctx, structuring_cell) else "Structuring EBITDA"
+    money = _row_money(ctx, tile, title, label, ebitda_input)
     return _Card(
         value,
         _money_display(money, cell),
@@ -734,18 +752,18 @@ def _liquidity_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
     if cell is None or cell["display"] == DASH:
         cell, label = tile.cell(title, "Cash"), "Cash"
     parts = [
-        f"{name} {_row_money(tile, title, row).draw(value)}"
+        f"{name} {_row_money(ctx, tile, title, row).draw(value)}"
         for name, row in (("Cash", "Cash"), ("Undrawn", "Undrawn revolver"))
         if (value := tile.value(title, row)) is not None
     ]
     subline = ["Cash only"] if label == "Cash" else [" · ".join(parts)] if parts else []
     undrawn = tile.row(title, "Undrawn revolver")
-    cash_unit = _row_money(tile, title, "Cash").label
+    cash_unit = _row_money(ctx, tile, title, "Cash").label
     # a computed Liquidity takes Cash's unit only where Undrawn does not state another
     agree = (
         undrawn is None or undrawn["unit"] is None or _Money.of(undrawn["unit"]).label == cash_unit
     )
-    money = _row_money(tile, title, label, *(("Cash",) if agree else ()))
+    money = _row_money(ctx, tile, title, label, *(("Cash",) if agree else ()))
     return _Card(
         None if cell is None else cell["value"],
         _money_display(money, cell),
@@ -1268,6 +1286,26 @@ def _is_money(text: str) -> bool:
     return not _NOT_MONEY.match(re.sub(r"[*_`]", "", text).strip())
 
 
+_BARE_SCALE = re.compile(
+    r"millions?|m|mn|mm|billions?|bn|thousands?|k|units?", re.IGNORECASE | re.ASCII
+)
+
+
+def _period_unit_ok(period_unit: str | None, parts: tuple[str, str]) -> bool:
+    """Whether a T4.14 period unit agrees with `parts` = (currency, scale); unparsed text fails
+    closed."""
+    if period_unit is None:
+        return True
+    parsed = snap._money_unit_parts(period_unit)
+    if parsed is not None:
+        return parsed == parts
+    if scale_of(period_unit) is None and _row_currency(period_unit) == parts[0]:
+        return True
+    return (
+        _BARE_SCALE.fullmatch(period_unit.strip()) is not None and scale_of(period_unit) == parts[1]
+    )
+
+
 def _rows_in_currency(doc: snap._Doc, unit: str) -> bool:
     """Whether every T4.18 row is money in `unit`: one Currency column naming its currency (a
     blank cell takes the declaration), Principal and Drawn figures that are not percentages, and,
@@ -1297,9 +1335,7 @@ def _rows_in_currency(doc: snap._Doc, unit: str) -> bool:
         if registered is None:
             return True
         period = registered.get(at("periodid"))
-        return period is not None and (
-            period.unit is None or snap._money_unit_parts(period.unit) in (None, parts)
-        )
+        return period is not None and _period_unit_ok(period.unit, parts)
 
     return all(row_ok(row.cells) for row in table.rows)
 
