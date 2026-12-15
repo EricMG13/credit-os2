@@ -824,7 +824,7 @@ AFTER = re.compile(
     rf"\s?(?:(?P<scale>(?i:thousand|million|billion|trillion|bn|mm)|[km])(?![A-Za-z])"
     rf"|(?P<unit>%|(?i:{_UNITS})(?![A-Za-z])))"
 )
-CURRENCY_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?P<code>[A-Z]{3})\s+|[$€£¥]\s?)\Z")
+CURRENCY_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?P<code>[A-Z]{3})\s+|[$€£¥￥]\s?)\Z")
 FIGURE_ADVICE = {
     "decimals": (
         "round to at most two decimals (eighth-point bond coupons such as 6.375% are permitted)."
@@ -993,7 +993,8 @@ def prose_issues(
 CODE = re.compile(r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b")
 _NUMBER_UNIT = (
     r"%|x\b|\s?pp\b|\s?bps\b|\s?bp\b|\s?per ?cent\b"
-    r"|(?:\s?(?:US\$|USD|\$|EUR|€|GBP|£))?\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b"
+    r"|(?:\s?(?:US\$|USD|\$|EUR|€|GBP|£|(?:JPY?|CNY?|RMB)[¥￥]|[¥￥]|JPY|CNY))?"
+    r"\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b"
 )
 NUMBER = re.compile(
     r"(?<!\d)(?P<open>\()?(?P<minus>(?<![\w)])[-\u2212])?"
@@ -1032,7 +1033,26 @@ class _Figure(NamedTuple):
     ccy: str | None = None  # the currency to compare: written, or the table's (`_ccy`)
 
 
-_CURRENCY_CODES = {"us$": "USD", "usd": "USD", "$": "USD", "eur": "EUR", "€": "EUR", "£": "GBP"}
+_CURRENCY_CODES = {
+    "us$": "USD",
+    "usd": "USD",
+    "$": "USD",
+    "eur": "EUR",
+    "€": "EUR",
+    "£": "GBP",
+    "¥": "¥",
+    "￥": "¥",
+    "jp¥": "JPY",
+    "jp￥": "JPY",
+    "jpy¥": "JPY",
+    "jpy￥": "JPY",
+    "cn¥": "CNY",
+    "cn￥": "CNY",
+    "cny¥": "CNY",
+    "cny￥": "CNY",
+    "rmb¥": "CNY",
+    "rmb￥": "CNY",
+}
 # A prefixed dollar (`A$`, `HK$`, `USD$`) is a figure's currency as written, but its key is its ISO
 # code, so `A$250 million` and `AUD 250 million` are one currency (notation, not a loss).
 _DOLLAR_CODES = {
@@ -1045,7 +1065,11 @@ _DOLLAR_CODES = {
     "R$": "BRL",
     "MX$": "MXN",
 }
-_CURRENCY_WORD = re.compile(r"US\$|USD|(?-i:[A-Z]{1,3}\$)|\$|EUR|€|GBP|£", re.IGNORECASE)
+_CURRENCY_WORD = re.compile(
+    r"US\$|USD|(?-i:[A-Z]{1,3}\$)|\$|EUR|€|GBP|£"
+    r"|(?<![A-Za-z])(?:JPY?|CNY?|RMB)[¥￥]|[¥￥]|JPY|CNY",
+    re.IGNORECASE,
+)
 
 
 def _currency(found: re.Match[str], base: str) -> str | None:
@@ -1085,7 +1109,7 @@ _LISTED = (
 # word and may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
 _MENTION = re.compile(
     r"(?P<w>(?<![A-Za-z])[A-Za-z]+[$¥￥]|[$€£¥￥]"
-    r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
+    r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP|CHF)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
     r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
 )
 # What may stand right before a currency mention that is an amount's: the start, a space, an
@@ -1150,7 +1174,11 @@ def _unit(written: str | None) -> str | None:
     """The unit or scale of a figure, spelled one way: `%`, `x`, `k`, `m`, `b`, ..."""
     if not written:
         return None
-    word = re.sub(r"^(?:us\$|usd|\$|eur|€|gbp|£)?\s*", "", written.strip().casefold())
+    word = re.sub(
+        r"^(?:us\$|usd|\$|eur|€|gbp|£|(?:jpy?|cny?|rmb)[¥￥]|[¥￥]|jpy|cny)?\s*",
+        "",
+        written.strip().casefold(),
+    )
     return "%" if "cent" in word else SCALES.get(word, word)
 
 
@@ -1170,7 +1198,7 @@ _WORD_CODES = frozenset(
 # An ISO 4217 code counts only in capitals and right before the figure (`ALL lenders agreed 250
 # million` has none); a prefixed dollar is written as `A$`.
 _CURRENCY_BEFORE = re.compile(
-    r"(?:US\$|USD|\$|EUR|€|GBP|£"
+    r"(?:US\$|USD|\$|EUR|€|GBP|£|(?<![A-Za-z])(?:JPY?|CNY?|RMB)[¥￥]|[¥￥]"
     rf"|(?-i:(?<![A-Za-z])(?:[A-Z]{{1,3}}\$|{'|'.join(sorted(ISO_4217 - _WORD_CODES))})))\s?$",
     re.IGNORECASE,
 )
@@ -1486,13 +1514,14 @@ _UNIT_TOKEN_WORDS = (
     (re.compile(r"(?<![A-Za-z-])weeks?(?![A-Za-z-])", re.IGNORECASE), "week"),
     (re.compile(r"(?<![A-Za-z-])days?(?![A-Za-z-])", re.IGNORECASE), "day"),
 )
-_STANDALONE_X = re.compile(r"(?<![A-Za-z$€£¥-])x(?![A-Za-z-])", re.IGNORECASE)
+_STANDALONE_X = re.compile(r"(?<![A-Za-z$€£¥￥-])x(?![A-Za-z-])", re.IGNORECASE)
 _SCALE_WORD_PAT = re.compile(
     r"(?<![A-Za-z-])(?P<s>thousands?|millions?|billions?|trillions?|bn|mm)(?![A-Za-z-])",
     re.IGNORECASE,
 )
 _CURRENCY_SCALE_PAT = re.compile(
-    r"(?:(?P<sym>US\$|[A-Z]{1,3}\$|[$€£¥])|(?<![A-Za-z])(?P<code>[A-Z]{3}))"
+    r"(?:(?P<sym>(?i:US\$)|[A-Z]{1,3}\$|[$€£¥￥])"
+    r"|(?<![A-Za-z])(?P<code>(?i:USD|EUR|GBP|CHF)|[A-Z]{3}))"
     r"\s*(?P<s>(?i:mm|bn|k|m))(?![A-Za-z-])"
 )
 
@@ -1509,21 +1538,21 @@ def _find_scale_tokens(text: str) -> set[str]:
     scales = {SCALES[m["s"].casefold()] for m in _SCALE_WORD_PAT.finditer(text)}
     for found in _CURRENCY_SCALE_PAT.finditer(text):
         code = found["code"]
-        if code is None or code in ISO_4217:
+        if code is None or code.upper() in ISO_4217:
             scales.add(SCALES[found["s"].casefold()])
     return scales
 
 
 _PREFIX_SCALE = re.compile(
     r"(?<![A-Za-z])(?:(?P<k>[kKtT])|(?P<m>[mM]|(?i:Mio)(?:\.[ \t]*|[ \t]+)))"
-    r"(?P<c>USD|EUR|GBP|CHF)(?![A-Za-z])"
+    r"(?P<c>(?i:USD|EUR|GBP|CHF))(?![A-Za-z])"
 )
 
 
 def _suffix_form(text: str) -> str:
     """A heading's prefix scale written as the suffix form the readers know: `kEUR` and `TEUR`
     (thousand euros) as `EURk`, `MEUR` and `Mio. EUR` as `EURm`."""
-    return _PREFIX_SCALE.sub(lambda f: f["c"] + ("k" if f["k"] else "m"), text)
+    return _PREFIX_SCALE.sub(lambda f: f["c"].upper() + ("k" if f["k"] else "m"), text)
 
 
 def _declared_scale(text: str) -> str | None:
@@ -1611,7 +1640,7 @@ def _row_unit_override(
     if not parts:
         return False, None, None, None
     joined = " ".join(parts)
-    named = [part for part in parts if _MENTION.search(CODE.sub(" ", part))]
+    named = [part for part in parts if _MENTION.search(_suffix_form(CODE.sub(" ", part)))]
     ccy = _declared_ccy(named[0], bare=True) if len(named) == 1 else None  # one cell names one
     return True, _declared_scale(joined), _declared_unit(joined), ccy
 
@@ -1699,6 +1728,20 @@ def _attach_inferred(
     return out
 
 
+_NEGATED_MENTION = re.compile(r"(?<![A-Za-z])non[-\u2013\u2212]\Z", re.IGNORECASE)
+
+
+def _mention_casts_doubt(row_text: str, found: re.Match[str], ccy: str) -> bool:
+    """True when a row currency mention negates or conflicts with `ccy`."""
+    if _NEGATED_MENTION.search(row_text[: found.start()]):
+        return True
+    token = found["w"]
+    other = _ccy(token)
+    if other is not None:
+        return not _ccy_agree(ccy, other)
+    return token.endswith(("$", "¥", "￥")) or token == "RMB" or token in _WORD_CODES
+
+
 def _table_block_figures(block: list[str]) -> list[_Figure]:
     rows = [_cells(line) for line in block]
     if len(rows) < 3 or not rows[1] or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
@@ -1712,8 +1755,9 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     figures = _figures(block[0])
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
-        # any other currency mention in the row makes the inferred one unknown
-        named = [_ccy(m["w"]) for m in _MENTION.finditer(_suffix_form(CODE.sub(" ", line)))]
+        # any other or negated currency mention in the row makes the inferred one unknown
+        row_text = _suffix_form(CODE.sub(" ", line))
+        mentions = list(_MENTION.finditer(row_text))
         for idx, cell_text in enumerate(_raw_cells(line)):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
@@ -1725,7 +1769,7 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
             else:
                 inferred = (None, None, None)
             scale, unit_inferred, ccy = inferred
-            if any(other is None or not _ccy_agree(ccy, other) for other in named):
+            if ccy is not None and any(_mention_casts_doubt(row_text, m, ccy) for m in mentions):
                 ccy = None
             figures.extend(_attach_inferred(cell_text, scale, unit_inferred, ccy))
     return figures
@@ -1869,7 +1913,7 @@ def _rounding_match(figure: _Figure, held: list[_Figure]) -> bool:
     return any(_display_rounding_match(figure, h) for h in held)
 
 
-_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
+_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "¥": "¥"}
 
 
 def _written_number(value: Decimal, places: int) -> str:
@@ -1984,8 +2028,7 @@ def _bracket_problem(
     if not figure.bracketed:
         return None
     bare = figure._replace(negative=False, bracketed=False)
-    code = _figure_key(figure)[3]
-    stated = [h for h in held if code is None or _figure_key(h)[3] in (None, code)]
+    stated = [h for h in held if _ccy_agree(figure.ccy, h.ccy)]
     if not (
         _exact_match(bare, [h for h in stated if h.number == figure.number])
         or (allow_rounding and _rounding_match(bare, stated))
@@ -1993,9 +2036,12 @@ def _bracket_problem(
         return None
     shown = figure
     if exact_examples:
-        # CP-8 compares digits: offer the held figure's own, not the passage's rounding of them.
+        # CP-8 compares digits: offer the held figure's own, not the passage's rounding of them,
+        # preferring a millions-scaled match so CP-8 is never offered a forbidden `bn` figure.
+        matches = [h for h in stated if _held_reading(bare, h, allow_rounding=allow_rounding)]
         own = next(
-            (h for h in stated if _held_reading(bare, h, allow_rounding=allow_rounding)), None
+            (h for h in matches if (h.unit or h.inferred_scale) == "m"),
+            matches[0] if matches else None,
         )
         if own is not None:
             shown = figure._replace(
@@ -2489,11 +2535,19 @@ def _bare_number_problem(
     if pattern is None:
         return None
     if code not in named:
-        named[code] = pattern.search(outside) is not None
+        named[code] = pattern.search(CODE.sub(" ", outside)) is not None
     if named[code]:
         return None
     apart = [h for h in held if h.ccy and not _ccy_agree(figure.ccy, h.ccy)]
     return _currency_problem(figure, apart, True)
+
+
+def _held_ccy(figure: _Figure) -> str | None:
+    """Effective currency of a held or noted figure, falling back to `figure.currency` when
+    `_written_ccy` returned None (for example `100 USDm (EUR 1,534 million)`)."""
+    if figure.ccy is not None:
+        return figure.ccy
+    return _ccy(figure.currency) if figure.currency else None
 
 
 def _held_only_in(
@@ -2506,20 +2560,25 @@ def _held_only_in(
         return None
 
     def own_currency(figures: list[_Figure]) -> list[_Figure]:
-        return [h for h in figures if _ccy_agree(figure.ccy, h.ccy)]
+        return [h for h in figures if _ccy_agree(figure.ccy, _held_ccy(h))]
 
-    same = [h for h in held if h.number == figure.number]
+    same = [
+        h
+        for h in held
+        if h.number == figure.number
+        or (not exact and _held_reading(figure, h, allow_rounding=True))
+    ]
     bracketed = [
         h
         for h in own_currency(same)
         if h.bracketed
         and not figure.negative
-        and _exact_match(figure._replace(negative=h.negative, bracketed=h.bracketed), [h])
+        and _held_reading(figure, h, allow_rounding=not exact)
     ]
     if len(bracketed) < len(same):
         # The digits are also held with another unit or currency: the general message says so.
         return None
-    in_note = _fidelity_problem(figure, own_currency(noted)) is None
+    in_note = _fidelity_problem(figure, own_currency(noted), allow_rounding=not exact) is None
     if not bracketed and not in_note:
         return None
     written = ", ".join(dict.fromkeys(h.shown for h in bracketed[:3]))
@@ -2543,6 +2602,9 @@ def figure_issues(text: str, *, exact: bool = False) -> tuple[str, ...]:
     outside = [v.text for v in visible_lines if v.number not in inside]
     held = _held_figures([_stated(line) for line in outside])
     outside_text = "\n".join(outside)  # with the notes, to name a figure held only in one
+    currency_text = "\n".join(
+        v.text for v in visible_lines if v.number not in inside and not v.skipped
+    )
     noted = _figures(outside_text)
     named: dict[str, bool] = {}
     lines = sorted(
@@ -2554,7 +2616,7 @@ def figure_issues(text: str, *, exact: bool = False) -> tuple[str, ...]:
         for figure in dict.fromkeys(_figures(line.text, passage=True)):
             problem = _fidelity_problem(figure, held, allow_rounding=True, exact_examples=exact)
             if problem is None:
-                problem = _bare_number_problem(figure, held, outside_text, named)
+                problem = _bare_number_problem(figure, held, currency_text, named)
             if problem is not None:
                 problem = _held_only_in(figure, held, noted, exact=exact) or problem
                 issues.append(f"Fidelity check, line {line.number}: {problem}")

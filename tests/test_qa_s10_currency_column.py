@@ -6,9 +6,14 @@ A refusal costs a paid retry, so most cases here are sentences that must pass.""
 import pytest
 
 from deploy_workflow.prose_checks import (
+    _declared_ccy,
+    _declared_scale,
+    _figures,
+    _row_unit_override,
     figure_issues,
     key_figures_issues,
     lead_issues,
+    prose_issues,
 )
 
 HOLDS = "holds that amount in"
@@ -370,3 +375,77 @@ def test_mio_dot_heading_is_a_prefix_scale_and_mio_glued_heading_is_not() -> Non
     assert refused("USD 500 million", dotted)
     glued = table(["L", "Amount (MioEUR)"], ["A", "500"])
     assert not refused("USD 500", glued)
+
+
+def test_fullwidth_yen_synchronizes_scale_prose_check_and_symbol_ccy() -> None:
+    assert _declared_scale("JPY (￥m)") == "m"
+    assert _declared_scale("Amount (￥m)") == "m"
+    held = table(["Facility", "Amount (￥m)"], ["A", "500"])
+    assert refused("USD 500 million", held)
+    assert issues("JPY 500 billion", held)
+    assert issues("￥500 million", held) == ()
+    assert issues("¥500 million", held) == ()
+    doc = (
+        "# Handoff\n\n## Findings\n\n### Bottom line\n\n"
+        "The facility was ￥500 million at year-end.\n"
+    )
+    assert prose_issues(doc) == ()
+    (fig,) = _figures("¥1,534mm", passage=True)
+    assert fig.currency == "¥" and fig.ccy == "¥" and fig.unit == "m"
+    (fw_fig,) = _figures("￥1,534mm", passage=True)
+    assert fw_fig.currency == "¥" and fw_fig.ccy == "¥" and fw_fig.unit == "m"
+
+
+@pytest.mark.parametrize(
+    ("unit", "cell", "want", "other"),
+    [
+        ("kEUR", "1,500", "EUR", "USD"),
+        ("MEUR", "1.5", "EUR", "USD"),
+        ("TEUR", "1,500", "EUR", "USD"),
+        ("kUSD", "1,500", "USD", "EUR"),
+        ("MGBP", "1.5", "GBP", "USD"),
+        ("TCHF", "1,500", "CHF", "USD"),
+    ],
+)
+def test_prefix_scales_in_unit_column_keep_row_ccy(
+    unit: str, cell: str, want: str, other: str
+) -> None:
+    assert _row_unit_override(f"| A | {cell} | {unit} |", [2])[3] == want
+    held = table(["ID", "Value", "Unit"], ["A", cell, unit])
+    assert issues(f"{want} 1.5 million", held) == ()
+    assert refused(f"{other} 1.5 million", held)
+
+
+def test_hex_hashes_and_fenced_blocks_do_not_mask_bare_number_currency_check() -> None:
+    hashed = USD_500 + "Ref a1b2c3d4cad5e6f7.\n\n" + BARE_500
+    assert refused("CAD 500 million", hashed)
+    fenced = USD_500 + '```json\n{"currency": "CAD"}\n```\n\n' + BARE_500
+    assert refused("CAD 500 million", fenced)
+
+
+@pytest.mark.parametrize(
+    ("heading", "want_scale", "want_ccy"),
+    [
+        ("meur", "m", "EUR"),
+        ("keur", "k", "EUR"),
+        ("Mio. eur", "m", "EUR"),
+        ("eur m", "m", "EUR"),
+        ("chf m", "m", "CHF"),
+        ("mchf", "m", "CHF"),
+    ],
+)
+def test_prefix_scale_and_currency_scale_pat_are_case_insensitive(
+    heading: str, want_scale: str, want_ccy: str
+) -> None:
+    assert _declared_scale(heading) == want_scale
+    assert _declared_ccy(heading) == want_ccy
+    held = table(["Metric", f"Amount ({heading})"], ["Debt", "500"])
+    expected_unit = "thousand" if want_scale == "k" else "million"
+    assert issues(f"{want_ccy} 500 {expected_unit}", held) == ()
+    assert refused(f"{'USD' if want_ccy != 'USD' else 'EUR'} 500 {expected_unit}", held)
+
+
+@pytest.mark.parametrize("phrase", ["all m", "top m", "try m", "bob m"])
+def test_ordinary_english_words_are_not_matched_as_currency_scales(phrase: str) -> None:
+    assert _declared_scale(phrase) is None
+    assert _declared_ccy(phrase) is None
