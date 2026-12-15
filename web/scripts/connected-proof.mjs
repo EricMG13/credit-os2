@@ -12,10 +12,13 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
+import { checkMotionS12a } from "./motion-proof-s12a.mjs";
+import { checkMotionS15 } from "./motion-proof-s15.mjs";
 import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
 import { checkMotionS4 } from "./motion-proof-s4.mjs";
@@ -2859,6 +2862,78 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} S15 reading progress and edge fade proof`, { timeout: 300000 }, (t) =>
+    withProofResources(t, async (resources) => {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const setupChannel = `${channel}-s15-setup`;
+      const run = await submit(page, setupChannel);
+      await waitForFinishedRun(page, endpoint, workspace, setupChannel, run);
+      await page.close();
+      const s15 = await checkMotionS15(context, { endpoint, run });
+      guard.assertOffline();
+      const record = { ...provenance, browser: brand, version: browser.version(), run, s15 };
+      await writeFile(
+        path.join(artifacts, `${channel}-s15.json`),
+        JSON.stringify(record, null, 2) + "\n",
+      );
+    }),
+  );
+  test(`${brand} S12a pinned issuers persistence proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const label = `${channel}-s12a-setup`;
+      const run = await submit(page, label);
+      await waitForFinishedRun(page, endpoint, workspace, label, run);
+      await page.close();
+      const s12a = await checkMotionS12a(context, { endpoint, run });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s12a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), run, s12a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
   test(`${brand} S7 to-review proof`, { timeout: 300000 }, async () => {
     await using resources = new AsyncDisposableStack();
     const workspace = await mkdtemp(path.join("/tmp", "coc-"));
@@ -3020,6 +3095,9 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} S9a screener div-grid proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "s9a", checkMotionS9a),
+  );
   test(`${brand} S7a drawer exits proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
@@ -3172,4 +3250,39 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+}
+
+async function checkMotionWithFinishedRun(channel, envName, slice, check) {
+  const resources = new AsyncDisposableStack();
+  try {
+    const workspace = await mkdtemp(
+      path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+    );
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const service = await startService(workspace);
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    resources.defer(() => context.close());
+    await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+    const guard = await installOfflineGuard(context);
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(service.endpoint);
+    const label = `${channel}-${slice}`;
+    const run = await submit(page, label);
+    await waitForFinishedRun(page, service.endpoint, workspace, label, run);
+    await page.close();
+    const proof = await check({ context, endpoint: service.endpoint, run, artifacts, channel });
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${label}.json`),
+      JSON.stringify({ run, [slice]: proof }, null, 2) + "\n",
+    );
+  } finally {
+    await resources.disposeAsync();
+  }
 }

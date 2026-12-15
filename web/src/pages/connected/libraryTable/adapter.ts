@@ -56,6 +56,13 @@ type LibraryWatchlist = {
   kind: "issuers" | "instruments";
   items: string[];
   issuerKeys?: string[];
+  ownerId?: number;
+  shared?: boolean;
+  deskDefault?: boolean;
+  preset?: boolean;
+  revision?: number;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 /** The Library reply: `LibraryIndex` plus the RV book and, per run, its Calendar payload, secured leverage, completeness, and scopes. */

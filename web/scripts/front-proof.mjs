@@ -4,13 +4,18 @@
 //
 //   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>]
 //
-// There is no service behind the page, so a post to /auth/... gets a 404: the "could not be
-// reached" state, which is the state this proof drives.
+// There is no service behind the page. A path the proof has not set gets a 404, which the page
+// words as "could not be reached"; proveAnswers sets /auth/... replies to drive every other ending.
+// Without --dist the page is built from this checkout into a temporary folder, so the proof never
+// judges an old web/dist. /workspace answers a one-line page: it is only a landing place for the
+// sign-in redirect and proves nothing about the Workspace.
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { createServer } from "node:http";
 import path from "node:path";
 import { chromium } from "playwright";
+import { sourceProvenance } from "./source-provenance.mjs";
 
 // The words come from the frozen copy key, never from the page being proved.
 const copy = JSON.parse(
@@ -46,24 +51,60 @@ function option(name, fallback) {
 }
 
 const channel = option("channel", "msedge");
-const dist = path.resolve(option("dist", path.join(web, "dist")));
+const givenDist = option("dist", undefined);
 const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
 const out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
 
 // The files that may be served: this list, read once, and nothing the request names beyond it.
-async function servedFiles() {
+async function servedFiles(dist, staticFolder) {
   const files = new Map([["/front.html", path.join(dist, "front.html")]]);
   for (const name of await readdir(path.join(dist, "front-assets")))
     files.set(`/front-assets/${name}`, path.join(dist, "front-assets", name));
-  files.set("/symbol.svg", path.join(dist, "symbol.svg"));
+  files.set("/symbol.svg", path.join(staticFolder, "symbol.svg"));
   for (const name of ["Geist-Regular.woff2", "Geist-SemiBold.woff2"])
-    files.set(`/fonts/${name}`, path.join(dist, "fonts", name));
+    files.set(`/fonts/${name}`, path.join(staticFolder, "fonts", name));
   return files;
 }
+
+// Build the front page from this checkout into a folder of its own; a failed build stops the proof.
+function buildFront(outDir) {
+  const built = spawnSync(
+    process.execPath,
+    [
+      "node_modules/vite/bin/vite.js",
+      "build",
+      "--config",
+      "vite.front.config.ts",
+      "--outDir",
+      outDir,
+    ],
+    { cwd: web, encoding: "utf8" },
+  );
+  if (built.status !== 0) {
+    console.error(built.stdout, built.stderr);
+    throw new Error(`the front build exited ${built.status}`);
+  }
+}
+
+// Replies the proof has set, by path: [status, body]. A path not set here keeps its 404.
+const answers = new Map();
+// Every /auth/ address the page asked for, query included.
+const asked = [];
+const WORKSPACE = ["200", "<!doctype html><title>Landing</title><p>Landing place.</p>"];
 
 function serve(files) {
   const server = createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (pathname.startsWith("/auth/")) asked.push(request.url);
+    const answer = answers.get(pathname);
+    if (answer) {
+      const [status, body] = answer;
+      response.writeHead(Number(status), {
+        "content-type": body.startsWith("<") ? TYPES[".html"] : "application/json",
+      });
+      response.end(body);
+      return;
+    }
     const file = request.method === "GET" ? files.get(pathname) : undefined;
     if (!file) {
       response.writeHead(404, { "content-type": "application/json" });
@@ -301,6 +342,13 @@ async function proveSignIn(page, name) {
   await expectAlert(page, name, "sign-in: no reply", copy.messages.unreachable);
   record(
     name,
+    "sign-in: no reply puts the focus on the submit button",
+    "front-submit",
+    await page.evaluate(() => document.activeElement?.id),
+    "",
+  );
+  record(
+    name,
     "sign-in: no reply keeps the fields",
     ["proof@example.org", "proof-passcode-not-real"],
     [
@@ -407,11 +455,185 @@ async function proveInvite(page, name) {
   );
 }
 
+const fillSignIn = async (page, passcode) => {
+  await labelled(page, copy.signIn.fields[0]).fill("proof@example.org");
+  await labelled(page, copy.signIn.fields[1]).fill(passcode);
+};
+const activeId = (page) => page.evaluate(() => document.activeElement?.id);
+const cleanAddress = async (page, name, state, base) => {
+  record(
+    name,
+    `${state}: address stays /front.html, no query`,
+    `${base}/front.html`,
+    page.url(),
+    "",
+  );
+  record(
+    name,
+    `${state}: both storages are empty`,
+    [0, 0],
+    await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+    "",
+  );
+  record(
+    name,
+    `${state}: no /auth/ address carries a query`,
+    [],
+    asked.filter((address) => address.includes("?")),
+    "",
+  );
+};
+
+// Every ending of the forms that a real reply can bring, driven by replies the proof sets.
+async function proveAnswers(browser, base) {
+  const name = "1440x900";
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  const fresh = async (state, reply) => {
+    answers.clear();
+    answers.set("/workspace", WORKSPACE);
+    for (const [route, one] of Object.entries(reply)) answers.set(route, one);
+    asked.length = 0;
+    await page.goto(`${base}/front.html`);
+    await page.waitForSelector("svg.stillmark");
+  };
+  const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
+  const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
+
+  let state = "sign-in 401";
+  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fillSignIn(page, "proof-passcode-not-real");
+  await signInButton.click();
+  await expectAlert(page, name, state, copy.messages.signIn401);
+  record(
+    name,
+    `${state}: passcode empty and focused`,
+    ["", "front-passcode"],
+    [await passcode.inputValue(), await activeId(page)],
+    "",
+  );
+  await cleanAddress(page, name, state, base);
+
+  state = "sign-in 429 locked";
+  await fresh(state, { "/auth/sign-in": ["429", '{"error":"locked"}'] });
+  await fillSignIn(page, "proof-passcode-not-real");
+  await signInButton.click();
+  await expectAlert(page, name, state, copy.messages.locked429);
+  await cleanAddress(page, name, state, base);
+
+  state = "invite 401 with Show on";
+  await fresh(state, { "/auth/invite": ["401", '{"error":"no"}'] });
+  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
+  await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
+  await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
+  await page.getByRole("button", { name: copy.invite.showPasscode, exact: true }).click();
+  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await expectAlert(page, name, state, copy.messages.invite401);
+  record(
+    name,
+    `${state}: passcode hidden and empty`,
+    ["password", ""],
+    [
+      await labelled(page, copy.invite.fields[2]).getAttribute("type"),
+      await labelled(page, copy.invite.fields[2]).inputValue(),
+    ],
+    "",
+  );
+  await cleanAddress(page, name, state, base);
+
+  state = "invite 200 then no account";
+  await fresh(state, { "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
+  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
+  await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
+  await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
+  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await expectAlert(page, name, state, copy.messages.cookieNotKept);
+  record(
+    name,
+    `${state}: sign-in form, email kept, passcode empty and focused`,
+    [copy.signIn.heading, "proof@example.org", "", "front-passcode"],
+    [
+      await page.locator("h1").textContent(),
+      await page.locator("#front-email").inputValue(),
+      await page.locator("#front-passcode").inputValue(),
+      await activeId(page),
+    ],
+    "",
+  );
+  await cleanAddress(page, name, state, base);
+
+  state = "sign-in 200 with an account, then Back";
+  await fresh(state, {
+    "/auth/sign-in": ["200", "{}"],
+    "/auth/me": ["200", '{"account":{"id":"proof"}}'],
+  });
+  await fillSignIn(page, "proof-passcode-not-real");
+  await signInButton.click();
+  await page.waitForURL(`${base}/workspace`);
+  record(name, `${state}: lands on /workspace`, `${base}/workspace`, page.url(), "");
+  await page.goBack({ waitUntil: "commit" });
+  // A restored page is reloaded by the page itself; wait for that, and report what was seen if it never comes.
+  await page
+    .waitForFunction(
+      () => performance.getEntriesByType("navigation")[0]?.type === "reload",
+      undefined,
+      { timeout: 5000 },
+    )
+    .catch(() => undefined);
+  await page.waitForSelector("svg.stillmark");
+  record(
+    name,
+    `${state}: Back reloads the page`,
+    "reload",
+    await page.evaluate(() => performance.getEntriesByType("navigation")[0]?.type),
+    "",
+  );
+  record(
+    name,
+    `${state}: Back gives a fresh, enabled sign-in form`,
+    [copy.signIn.button, false, ""],
+    await page.evaluate(() => {
+      const submit = document.querySelector("button[type=submit]");
+      return [submit?.textContent, submit?.disabled, document.getElementById("front-email")?.value];
+    }),
+    "",
+  );
+  await email.fill("again@example.org");
+  record(
+    name,
+    `${state}: the email is writable after Back`,
+    "again@example.org",
+    await email.inputValue(),
+    "",
+  );
+  await context.close();
+}
+
 await mkdir(out, { recursive: true });
-const { server, port } = await serve(await servedFiles());
-const browser = await chromium.launch({ channel });
+const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
+let browser;
+let server;
 let failed = false;
 try {
+  let dist;
+  let built;
+  if (givenDist) {
+    dist = path.resolve(givenDist);
+    built = `unverified: ${dist}`;
+  } else {
+    dist = path.join(temporary, "dist");
+    buildFront(dist);
+    built = "from source";
+  }
+  const served = await serve(await servedFiles(dist, givenDist ? dist : path.join(web, "public")));
+  server = served.server;
+  const port = served.port;
+  browser = await chromium.launch({ channel, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
   const version = browser.version();
   for (const viewport of VIEWPORTS) {
     const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
@@ -442,14 +664,26 @@ try {
     record(viewport.name, "script errors after the states", [], problems.splice(0), "");
     await context.close();
   }
+  await proveAnswers(browser, `http://127.0.0.1:${port}`);
   failed = records.some((one) => !one.ok);
   await writeFile(
     path.join(out, "record.json"),
-    `${JSON.stringify({ commit: sha, browser: `${channel} ${version}`, records }, null, 2)}\n`,
+    `${JSON.stringify(
+      {
+        commit: sha,
+        built,
+        source: await sourceProvenance(repo),
+        browser: `${channel} ${version}`,
+        records,
+      },
+      null,
+      2,
+    )}\n`,
   );
 } finally {
-  await browser.close();
-  server.close();
+  await browser?.close();
+  server?.close();
+  if (temporary) await rm(temporary, { recursive: true, force: true });
 }
 console.log(
   `${records.length} checks, ${records.filter((one) => !one.ok).length} failed; captures in ${out}`,
