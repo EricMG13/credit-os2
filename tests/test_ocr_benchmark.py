@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -1315,11 +1316,18 @@ def test_ocr_relevant_text_arm_filtering_golden_and_option1_parity(
 
     pdf_path = tmp_path / "TDG_10-K.pdf"
     pdf_path.write_bytes(_make_pdf_bytes(raw_pages))
-    monkeypatch.setattr(ocr_benchmark_converters.shutil, "which", lambda n: f"/usr/bin/{n}")
+    # Only the converter's own `uv` lookup and subprocess are faked, for the whole test: the
+    # launch below reads PDFs through the OCR fallback, which must see the real tools.
+    real_which = shutil.which
     monkeypatch.setattr(
-        ocr_benchmark_converters.subprocess,
-        "run",
-        lambda cmd, **_: subprocess.CompletedProcess(
+        ocr_benchmark_converters.shutil,
+        "which",
+        lambda n, *a, **k: "/usr/bin/uv" if n == "uv" else real_which(n, *a, **k),
+    )
+    monkeypatch.setattr(
+        ocr_benchmark_converters,
+        "_run_subprocess",
+        lambda cmd, _timeout: subprocess.CompletedProcess(
             cmd, 0, stdout=json.dumps({"pages": raw_pages, "blank_pages": []}), stderr=""
         ),
     )
@@ -1328,9 +1336,6 @@ def test_ocr_relevant_text_arm_filtering_golden_and_option1_parity(
     assert res.source_page_count == 9
     assert res.kept_pages == (1, 2, 3, 4, 5)
     assert res.char_reduction_pct > 0.0
-    # The converter's fake tools end here: the launch below reads PDFs through the OCR fallback,
-    # which must see the real `which` and `subprocess.run`, not a fake that prints text.
-    monkeypatch.undo()
 
     # Option-1 read_documents vs prepare parity
     pack = tmp_path / "pack"
