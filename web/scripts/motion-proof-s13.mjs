@@ -682,46 +682,58 @@ async function evidencePrint(page, capture) {
   await search.fill("");
   await parkPointerClear(page);
   await waitForRailCollapse(page);
-  // Hold the sweep half way, so print media is set during it on any runner.
-  await search.evaluate((input, halfMs) => {
-    input.addEventListener(
-      "input",
-      () => {
-        const hold = () =>
-          requestAnimationFrame(() =>
-            setTimeout(() => {
-              const sweeps = document
-                .getAnimations()
-                .filter((animation) => animation.effect.target?.closest("#main mark"));
-              if (!sweeps.length) return hold();
-              for (const sweep of sweeps) {
-                sweep.pause();
-                sweep.currentTime = halfMs;
-              }
-              window.__s13Sweeps = sweeps;
-            }, 0),
-          );
-        hold();
-      },
-      { once: true },
-    );
-  }, envelopeMs / 2);
-  await search.fill(query);
-  const visibleSweep = await page.waitForFunction(
-    () =>
-      [...document.querySelectorAll("#main mark [data-motion], #main mark[data-motion]")].some(
-        (node) => {
-          const right = parseFloat(getComputedStyle(node).clipPath.split(" ")[1]);
-          return right > 0 && right < 100;
+  // Hold the sweep half way, so print media is set during it on any runner. Each run starts with
+  // no recorded sweeps, the hold loop is bounded and is cancelled when the scene ends.
+  const maxHoldFrames = 180;
+  await search.evaluate(
+    (input, { halfMs, maxFrames }) => {
+      window.__s13Sweeps = [];
+      const token = { cancelled: false };
+      window.__s13Hold = token;
+      input.addEventListener(
+        "input",
+        () => {
+          let frames = 0;
+          const hold = () =>
+            requestAnimationFrame(() =>
+              setTimeout(() => {
+                if (token.cancelled || (frames += 1) > maxFrames) return;
+                const sweeps = document
+                  .getAnimations()
+                  .filter((animation) => animation.effect.target?.closest("#main mark"));
+                if (!sweeps.length) return hold();
+                for (const sweep of sweeps) {
+                  sweep.pause();
+                  sweep.currentTime = halfMs;
+                }
+                window.__s13Sweeps = sweeps;
+              }, 0),
+            );
+          hold();
         },
-      ),
-    undefined,
-    { timeout: 1500 },
+        { once: true },
+      );
+    },
+    { halfMs: envelopeMs / 2, maxFrames: maxHoldFrames },
   );
   try {
+    await search.fill(query);
+    await page.waitForFunction(() => window.__s13Sweeps?.length > 0, undefined, { timeout: 3000 });
+    const visibleSweep = await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("#main mark [data-motion], #main mark[data-motion]")].some(
+          (node) => {
+            const right = parseFloat(getComputedStyle(node).clipPath.split(" ")[1]);
+            return right > 0 && right < 100;
+          },
+        ),
+      undefined,
+      { timeout: 1500 },
+    );
+    await visibleSweep.dispose();
     await page.emulateMedia({ media: "print" });
     const { held, drawn } = await page.evaluate(() => ({
-      held: window.__s13Sweeps?.every((sweep) => sweep.playState === "paused"),
+      held: window.__s13Sweeps.every((sweep) => sweep.playState === "paused"),
       drawn: [...document.querySelectorAll("#main mark")].map((mark) => {
         const element = mark.matches("[data-motion]") ? mark : mark.querySelector("[data-motion]");
         const { opacity, transform, clipPath } = getComputedStyle(element);
@@ -741,8 +753,11 @@ async function evidencePrint(page, capture) {
     await page.screenshot({ path: capture("evidence-print-mid-sweep"), scale: "css" });
   } finally {
     await page.emulateMedia({ media: "screen" });
-    await page.evaluate(() => window.__s13Sweeps?.forEach((sweep) => sweep.play()));
-    await visibleSweep.dispose();
+    await page.evaluate(() => {
+      if (window.__s13Hold) window.__s13Hold.cancelled = true;
+      window.__s13Sweeps?.forEach((sweep) => sweep.play());
+      window.__s13Sweeps = [];
+    });
   }
 }
 
