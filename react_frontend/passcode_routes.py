@@ -257,7 +257,10 @@ def _admin_reply(
 
 
 def _empty_body(handler: http_base.Handler) -> bool:
-    """Whether the request carries no body (an absent or zero ``Content-Length``)."""
+    """Whether the request carries no body: no ``Transfer-Encoding``, and an absent or zero
+    ``Content-Length``."""
+    if handler.headers.get("Transfer-Encoding") is not None:
+        return False
     try:
         return not handler.headers.get_all("Content-Length") or handler.content_length() == 0
     except http_base.Reply:
@@ -389,35 +392,52 @@ class PasscodeRoutes:
         key = credentials.normalise_email(fields["email"])
         if key is None:  # such an email belongs to no account: the ordinary 401, no count, no hash
             return _say(401, {"error": "not recognised"})
-        db = store.open_db(self.accounts, create=False)
-        try:
-            return self._sign_in_steps(handler, db, key, fields["passcode"])
-        finally:
-            db.close()
-
-    def _sign_in_steps(
-        self, handler: http_base.Handler, db: sqlite3.Connection, key: str, passcode: str
-    ) -> http_base.Reply:
-        """Device lookup, the service-wide limit, then count, judge and finish."""
         device = _cookie_token(handler, device_cookie_name(handler))
-        known = device is not None and credentials.knows_browser(db, key, device)
-        if not known and not self.limit.admit(utc_now()):
+        if device is None and not self.limit.admit(utc_now()):  # no cookie: the limit applies
             return _say(429, {"error": "busy"})
-        pending = credentials.begin_sign_in(db, key, device=device, now=utc_now())
-        if pending is None:
-            return _say(429, {"error": "locked"})
+        pending = self._count_sign_in(key, device)
+        if isinstance(pending, http_base.Reply):
+            return pending
+        return self._judge_sign_in(handler, pending, fields["passcode"], device)
+
+    def _judge_sign_in(
+        self,
+        handler: http_base.Handler,
+        pending: credentials.PendingSignIn,
+        passcode: str,
+        device: str | None,
+    ) -> http_base.Reply:
+        """Steps 2 and 3: the hash with no connection open, then a fresh one to finish."""
         if not credentials.judge_sign_in(pending, passcode):
             return _say(401, {"error": "not recognised"})
-        signed = credentials.finish_sign_in(
-            db,
-            pending,
-            now=utc_now(),
-            old_session=_cookie_token(handler, auth_gate.session_cookie_name(handler)),
-            device=device,
-        )
+        db = store.open_db(self.accounts, create=False)
+        try:
+            signed = credentials.finish_sign_in(
+                db,
+                pending,
+                now=utc_now(),
+                old_session=_cookie_token(handler, auth_gate.session_cookie_name(handler)),
+                device=device,
+            )
+        finally:
+            db.close()
         if signed is None:
             return _say(401, {"error": "not recognised"})
         return _signed_in(handler, signed)
+
+    def _count_sign_in(
+        self, key: str, device: str | None
+    ) -> credentials.PendingSignIn | http_base.Reply:
+        """Step 1: for a device cookie, the lookup and then the limit; then count the attempt."""
+        db = store.open_db(self.accounts, create=False)
+        try:
+            known = device is not None and credentials.knows_browser(db, key, device)
+            if device is not None and not known and not self.limit.admit(utc_now()):
+                return _say(429, {"error": "busy"})
+            pending = credentials.begin_sign_in(db, key, device=device, now=utc_now())
+        finally:
+            db.close()
+        return _say(429, {"error": "locked"}) if pending is None else pending
 
     def _invite(self, handler: http_base.Handler, url: urllib.parse.SplitResult) -> http_base.Reply:
         keys = frozenset({"email", "code", "passcode"})
@@ -431,32 +451,36 @@ class PasscodeRoutes:
         key = credentials.normalise_email(fields["email"])
         if key is None:
             return _say(401, {"error": "invite not recognised"})
-        db = store.open_db(self.accounts, create=False)
-        try:
-            return self._invite_steps(handler, db, key, fields)
-        finally:
-            db.close()
+        return self._invite_steps(handler, key, fields)
 
     def _invite_steps(
-        self, handler: http_base.Handler, db: sqlite3.Connection, key: str, fields: dict[str, str]
+        self, handler: http_base.Handler, key: str, fields: dict[str, str]
     ) -> http_base.Reply:
-        """The service-wide limit, then count, judge (one hash) and finish (a second hash)."""
+        """The limit before the store, then count, judge (one hash, none open) and finish."""
         if not self.limit.admit(utc_now()):
             return _say(429, {"error": "busy"})
-        pending = invites.begin(db, key, now=utc_now())
+        db = store.open_db(self.accounts, create=False)
+        try:
+            pending = invites.begin(db, key, now=utc_now())
+        finally:
+            db.close()
         if pending is None:
             return _say(429, {"error": "locked"})
         if not invites.judge(pending, fields["code"]):
             return _say(401, {"error": "invite not recognised"})
         chosen = credentials.prepare_passcode(fields["passcode"])  # outside any transaction
-        signed = invites.finish(
-            db,
-            pending,
-            chosen,
-            now=utc_now(),
-            old_session=_cookie_token(handler, auth_gate.session_cookie_name(handler)),
-            device=_cookie_token(handler, device_cookie_name(handler)),
-        )
+        db = store.open_db(self.accounts, create=False)
+        try:
+            signed = invites.finish(
+                db,
+                pending,
+                chosen,
+                now=utc_now(),
+                old_session=_cookie_token(handler, auth_gate.session_cookie_name(handler)),
+                device=_cookie_token(handler, device_cookie_name(handler)),
+            )
+        finally:
+            db.close()
         if signed is None:
             return _say(401, {"error": "invite not recognised"})
         return _signed_in(handler, signed)
@@ -469,9 +493,12 @@ class PasscodeRoutes:
             return _refused(401, "sign in first")
         if url.query or url.fragment:
             return _refused(400, "invalid account request")
-        states = utc_now() if account.profile_type == "admin" else None
         db = store.open_db(self.accounts, create=False)
         try:
+            viewer = store.account_by_id(db, account.id)  # the gate's read may be stale by now
+            if viewer is None or viewer.disabled:
+                return _refused(401, "sign in first")
+            states = utc_now() if viewer.profile_type == "admin" else None
             return _say(200, {"accounts": store.account_directory(db, states_at=states)})
         finally:
             db.close()
