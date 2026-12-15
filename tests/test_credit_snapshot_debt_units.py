@@ -377,3 +377,128 @@ def test_r1_a_dated_table_with_conflicting_or_unparsed_period_unit_withholds_the
 ):
     case = full_case(tmp_path, dated_edit(registered, currency))
     assert capital_unit(case) == unit
+
+
+# --- H-3 / C-M2: currency and scale gating for EV solver and % EV --------------------------
+
+
+def _capital(gathered):
+    return payload_mod.build_payload(gathered)["capitalStructure"]
+
+
+def test_ev_share_comparable_is_false_for_mixed_currency_capital_structure(tmp_path):
+    built = cs.build_case(tmp_path, cs.CASES["full"])
+    gathered = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    capital = _capital(gathered)
+    assert capital["evComparable"] is True
+    assert capital["instruments"]
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_share_comparable_is_false_when_debt_scale_differs_from_model(tmp_path):
+    gathered = full_case(
+        tmp_path, one_currency("All money columns below are GBP thousands.", "GBP")
+    )
+    capital = _capital(gathered)
+    assert capital["evComparable"] is True
+    assert capital["unit"] == "GBP thousands"
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_share_comparable_is_false_for_monetary_entries_heading_only(tmp_path):
+    gathered = full_case(
+        tmp_path, one_currency("All monetary entries in this table are GBP millions.", "GBP")
+    )
+    capital = _capital(gathered)
+    assert capital["evComparable"] is True
+    assert capital["unit"] == "GBP millions"
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_share_comparable_is_false_on_retained_us_dollar_monetary_entries():
+    raw = (LIVE / "distressed-CP-1-draft1.md").read_bytes()
+    capital = _capital(direct(raw))
+    assert capital["instruments"]
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_share_comparable_is_true_when_strict_principal_and_model_units_match(tmp_path):
+    gathered = full_case(tmp_path, one_currency("All money columns below are GBP millions.", "GBP"))
+    capital = _capital(gathered)
+    assert capital["evComparable"] is True
+    assert capital["unit"] == "GBP millions"
+    assert capital["instruments"]
+    assert all(inst["evShareComparable"] is True for inst in capital["instruments"])
+
+
+def test_ev_comparable_is_false_when_active_ebitda_and_net_debt_units_differ(tmp_path):
+    def edit(text: str) -> str:
+        text = one_currency("All money columns below are GBP millions.", "GBP")(text)
+        lines = text.split("\n")
+        assert lines[15].startswith("| EBITDA (Adjusted) |")
+        lines[15] = lines[15].replace("| GBP millions |", "| GBP thousands |")
+        return "\n".join(lines)
+
+    capital = _capital(full_case(tmp_path, edit))
+    assert capital["ltmStructuringEbitda"] == "351.2"
+    assert capital["netDebt"] == "1275.7"
+    assert capital["evComparable"] is False
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_comparable_is_false_when_net_debt_unit_differs_from_model(tmp_path):
+    def edit(text: str) -> str:
+        text = one_currency("All money columns below are GBP millions.", "GBP")(text)
+        head, heading, rest = text.partition("### Net debt data\n")
+        assert heading
+        return head + heading + rest.replace("| GBP millions |", "| GBP thousands |", 2)
+
+    capital = _capital(full_case(tmp_path, edit))
+    assert capital["ltmStructuringEbitda"] == "351.2"
+    assert capital["netDebt"] == "1275.7"
+    assert capital["evComparable"] is False
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_comparable_is_false_when_total_debt_unit_differs_from_model(tmp_path):
+    def edit(text: str) -> str:
+        text = one_currency("All money columns below are GBP millions.", "GBP")(text)
+        lines = text.split("\n")
+        assert lines[41].startswith("| Total Debt |")
+        lines[41] = lines[41].replace("| GBP millions |", "| GBP thousands |")
+        return "\n".join(lines)
+
+    capital = _capital(full_case(tmp_path, edit))
+    assert capital["totalDebt"] == "1450.0"
+    assert capital["evComparable"] is False
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+def test_ev_comparable_tracks_computed_adj_ebitda_source_unit(tmp_path):
+    case = cs.MODEL_CASES["interim"]
+    built = cs.build_case(tmp_path / "ok", case)
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    ok_cap = _capital(snapshot)
+    assert ok_cap["ltmAdjEbitda"] == "308.0"
+    assert ok_cap["evComparable"] is True
+
+    def edit_unit(cell: snap.SnapshotCell) -> snap.SnapshotCell:
+        if cell.block == "Financials" and cell.row == "EBITDA (Reported)" and cell.column == "Unit":
+            return replace(cell, text="GBP thousands")
+        return cell
+
+    blocks = tuple(
+        replace(block, cells=tuple(edit_unit(c) for c in block.cells)) for block in snapshot.blocks
+    )
+    bad_cap = _capital(replace(snapshot, blocks=blocks))
+    assert bad_cap["ltmAdjEbitda"] == "308.0"
+    assert bad_cap["evComparable"] is False
+
+
+def test_ev_comparable_is_false_when_model_unit_is_missing():
+    raw = (LIVE / "distressed-CP-1-draft1.md").read_text(encoding="utf-8")
+    # Remove explicit units from the statements so Model.unit is empty while T4.18 stays US$m.
+    gathered = direct(raw.replace("USD millions", "unit not stated").encode("utf-8"))
+    capital = _capital(gathered)
+    assert capital["evComparable"] is False
+    assert all(inst["evShareComparable"] is False for inst in capital["instruments"])

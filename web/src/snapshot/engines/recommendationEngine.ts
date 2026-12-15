@@ -147,6 +147,12 @@ export interface ProposalInstrument {
   name: string;
   valuation: number | null;
   breached: boolean;
+  rankingName?: string | null;
+  assetType?: string;
+  ratingBucket?: string;
+  levelBp?: string | number | null;
+  price?: string | number | null;
+  key?: string | null;
 }
 
 export interface PortfolioProposal {
@@ -157,7 +163,7 @@ export interface PortfolioProposal {
 }
 
 interface Candidate {
-  name: string;
+  instrument: ProposalInstrument;
   valuation: number;
   result: number | null;
   held: boolean;
@@ -174,13 +180,63 @@ function compareText(left: string, right: string): number {
   return a.length - b.length;
 }
 
-// Lowest is best: the result, not capped before capped, the lower Valuation, then the name.
+function parseExactNumber(value: string | number): {
+  sign: -1 | 0 | 1;
+  whole: string;
+  frac: string;
+  raw: string;
+} {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new RangeError(`The figure must be a finite number, not ${String(value)}.`);
+  }
+  const raw = String(value);
+  const match = DECIMAL.exec(raw);
+  if (match === null) {
+    throw new RangeError(`The figure must be a finite decimal, not "${raw}".`);
+  }
+  const [, signChar, intRaw = "", pointed, bare] = match;
+  const whole = intRaw.replace(/^0+/, "");
+  const frac = (pointed ?? bare ?? "").replace(/0+$/, "");
+  const sign: -1 | 0 | 1 = whole === "" && frac === "" ? 0 : signChar === "-" ? -1 : 1;
+  return { sign, whole, frac, raw };
+}
+
+function compareNumberKey(
+  left: string | number | null | undefined,
+  right: string | number | null | undefined,
+): number {
+  const aNull = left === null || left === undefined;
+  const bNull = right === null || right === undefined;
+  if (aNull || bNull) return Number(!aNull) - Number(!bNull);
+  const a = parseExactNumber(left);
+  const b = parseExactNumber(right);
+  if (a.sign !== b.sign) return a.sign - b.sign;
+  const mag =
+    a.whole.length !== b.whole.length
+      ? a.whole.length - b.whole.length
+      : compareText(a.whole, b.whole) || compareText(a.frac, b.frac);
+  return (a.sign < 0 ? -mag : mag) || compareText(a.raw, b.raw);
+}
+
+function compareTieKey(a: ProposalInstrument, b: ProposalInstrument): number {
+  return (
+    compareText(a.rankingName ?? a.name, b.rankingName ?? b.name) ||
+    compareText(a.assetType ?? "", b.assetType ?? "") ||
+    compareText(a.ratingBucket ?? "", b.ratingBucket ?? "") ||
+    compareNumberKey(a.levelBp, b.levelBp) ||
+    compareNumberKey(a.price, b.price) ||
+    compareText(a.key ?? "", b.key ?? "") ||
+    compareText(a.name, b.name)
+  );
+}
+
+// Lowest is best: the result, not capped before capped, the lower Valuation, then _tie_key.
 function compareCandidates(a: Candidate, b: Candidate): number {
   return (
     (a.result ?? 0) - (b.result ?? 0) ||
     Number(a.held) - Number(b.held) ||
     a.valuation - b.valuation ||
-    compareText(a.name, b.name)
+    compareTieKey(a.instrument, b.instrument)
   );
 }
 
@@ -191,11 +247,11 @@ export function computePortfolioProposal(
   instruments: readonly ProposalInstrument[],
 ): PortfolioProposal {
   if (creditScore !== null) checkedLevel("Credit Score", creditScore);
-  const candidates = instruments.flatMap(({ name, valuation, breached }): Candidate[] => {
-    if (valuation === null) return [];
-    const cell = lookupMatrix(creditScore, valuation);
-    const held = cell !== null && cell < CAP_AT && breached;
-    return [{ name, valuation, result: held ? CAP_AT : cell, held }];
+  const candidates = instruments.flatMap((instrument): Candidate[] => {
+    if (instrument.valuation === null) return [];
+    const cell = lookupMatrix(creditScore, instrument.valuation);
+    const held = cell !== null && cell < CAP_AT && instrument.breached;
+    return [{ instrument, valuation: instrument.valuation, result: held ? CAP_AT : cell, held }];
   });
   const [best] = candidates.sort(compareCandidates);
   const result = best?.result ?? null;
@@ -203,7 +259,7 @@ export function computePortfolioProposal(
     result,
     recommendationName: result === null ? null : (RECOMMENDATION_NAMES[result - 1] ?? null),
     heldToMw: best?.held ?? false,
-    winningInstrument: best?.name ?? null,
+    winningInstrument: best?.instrument.name ?? null,
   };
 }
 

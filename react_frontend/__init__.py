@@ -522,7 +522,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
 def _deliverable_reply(
     match: re.Match[str], layout: Layout, query: str, assets_dir: Path | None
 ) -> http_base.Reply:
-    snapshot = _admitted_scope(layout, None)
+    snapshot = _run_publication(layout, match[1])
     if match.re is deliverables.REVIEW:
         return deliverables.review_reply(match, layout, REPORT_FOLDER, snapshot)
     serving = deliverables.Serving(query=query, assets_dir=assets_dir)

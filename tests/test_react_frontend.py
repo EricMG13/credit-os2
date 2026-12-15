@@ -1872,3 +1872,33 @@ def test_feed_asset_reads_through_read_regular_and_folds_a_failed_read_as_missin
     assert digest(none) == digest(broken)
     assert seen == [asset]
     assert digest(lambda path, _log, **_: b"abc") != digest(none)
+
+
+def test_plain_folder_rejects_junctions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    junction_dir = tmp_path / "junction"
+    junction_dir.mkdir()
+    assert deliverables._plain_folder(real_dir) is True
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == junction_dir, raising=False)
+    assert deliverables._plain_folder(real_dir) is True
+    assert deliverables._plain_folder(junction_dir) is False
+
+
+def test_a_swapped_public_folder_misses_the_cache_and_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = tmp_path / "project" / "web"
+    shutil.copytree(credit_snapshot_html.default_project_root() / "web" / "public", web / "public")
+    _bundle(web / "dist" / "snapshot-assets", "/* v1 */\n")
+    monkeypatch.setattr(credit_snapshot_html, "default_project_root", lambda: web.parent)
+    run = _asset_run(tmp_path)
+    deliverables.clear_cache()
+    before = deliverables._cache_key(run, None)
+    assert b"/* v1 */" in deliverables._cached_report(run)
+    moved = tmp_path / "moved-public"
+    (web / "public").rename(moved)
+    (web / "public").symlink_to(moved, target_is_directory=True)
+    assert deliverables._cache_key(run, None) != before
+    with pytest.raises(ValueError, match="link"):
+        deliverables._cached_report(run)

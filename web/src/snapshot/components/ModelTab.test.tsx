@@ -1,7 +1,7 @@
 // The Model tab, drawn inside the Snapshot. The figures are a small hand-worked run: the Base case
 // grows revenue 10% a year on a 20% margin, the Downside case is flat. Expected figures are worked
 // by hand from the forward model's year rule, never read back from the engine.
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotApp } from "../SnapshotApp";
 import type {
@@ -285,6 +285,34 @@ describe("overrides", () => {
       "Pasted 2 values; skipped 2 read-only cells",
     );
   });
+
+  it("C-L2: reports read-only and unreadable paste skips separately", () => {
+    draw();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    fireEvent.paste(cellAt("r-rev", "B1"), {
+      clipboardData: { getData: () => "1400\tnot-a-number\n320\t350" },
+    });
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,400.0");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Pasted 1 value; skipped 2 read-only cells, 1 unreadable value",
+    );
+    fireEvent.paste(cellAt("r-rev", "B1"), {
+      clipboardData: { getData: () => "1400\t1500\n320\tbad" },
+    });
+    // Row 2 is r-yoy (read-only), so "bad" on read-only counts as read-only skip, while editable bad token counts as unreadable:
+    fireEvent.paste(cellAt("r-rev", "B1"), {
+      clipboardData: { getData: () => "bad\t1500\n320\t350" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Pasted 1 value; skipped 2 read-only cells, 1 unreadable value",
+    );
+    fireEvent.paste(cellAt("r-ebitda", "B1"), {
+      clipboardData: { getData: () => "1400\tbad\t1500" },
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Pasted 2 values; skipped 1 unreadable value",
+    );
+  });
 });
 
 describe("cursor-drag scrubbers", () => {
@@ -352,6 +380,46 @@ describe("cursor-drag scrubbers", () => {
     expect(field("Capex % revenue")).toBeDisabled();
     expect(screen.getAllByTitle("Not supplied in this run's forecast").length).toBeGreaterThan(0);
   });
+
+  it("G-M1: guards releasePointerCapture on uncaptured pointerUp and pointerCancel", () => {
+    draw();
+    const box = field("Revenue growth");
+    const captured = new Set<number>();
+    const release = vi.fn((id: number) => {
+      if (!captured.has(id)) throw new DOMException("No active pointer", "NotFoundError");
+      captured.delete(id);
+    });
+    box.setPointerCapture = vi.fn((id: number) => {
+      captured.add(id);
+    });
+    box.hasPointerCapture = vi.fn((id: number) => captured.has(id));
+    box.releasePointerCapture = release;
+
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      errors.push(event.error ?? event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    try {
+      // Uncaptured pointerUp (no prior pointerDown) and right-click pointerDown + pointerCancel
+      fireEvent.pointerUp(box, { pointerId: 7 });
+      fireEvent.pointerDown(box, { clientX: 100, button: 2, pointerId: 8 });
+      fireEvent.pointerCancel(box, { pointerId: 8 });
+      // Captured pointerDown whose capture was already lost before pointerCancel
+      fireEvent.pointerDown(box, { clientX: 100, button: 0, pointerId: 9 });
+      captured.delete(9);
+      fireEvent.pointerCancel(box, { pointerId: 9 });
+      // Normal captured pointerDown + pointerUp releases cleanly
+      fireEvent.pointerDown(box, { clientX: 100, button: 0, pointerId: 10 });
+      fireEvent.pointerUp(box, { pointerId: 10 });
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+    expect(errors).toEqual([]);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(10);
+  });
 });
 
 describe("toolbar and folding", () => {
@@ -403,6 +471,65 @@ describe("the rest of the Snapshot follows the Model", () => {
     await screen.findByRole("region", { name: "Key figures" });
     expect(screen.getByTestId("kpi-ltmAdjEbitda")).toHaveTextContent("280.0");
     expect(screen.getByRole("link", { name: /Model and forecast/ })).toHaveTextContent("1 edited");
+  });
+
+  it("C-M1: badges scrubbed Model cells, affected KPI tile, and LeverageChart in Edit and Reader modes", async () => {
+    draw(false, (model) => {
+      model.sections = [
+        ...model.sections,
+        {
+          id: "cm",
+          title: "Credit metrics",
+          rows: [
+            row(
+              "r-nl",
+              "Net leverage",
+              figures([4.1, 3.8, 3.5], [4.9, 4.9, 4.9]),
+              { editable: false, formatKind: "multiple" },
+              (v) => `${v.toFixed(2)}x`,
+            ),
+          ],
+        },
+      ];
+    });
+    drag("Revenue growth", 100, 120);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+
+    const revCell = cellAt("r-rev", "B1");
+    expect(revCell).toHaveAttribute("data-scrubbed", "true");
+    expect(revCell).not.toHaveAttribute("data-overridden");
+    expect(revCell).toHaveClass("text-pastel-amber-ink");
+
+    window.location.hash = "#snapshot";
+    const kpiSection = await screen.findByRole("region", { name: "Key figures" });
+    const ebitdaTile = screen.getByTestId("kpi-ltmAdjEbitda").closest("div");
+    expect(ebitdaTile).not.toBeNull();
+    expect(within(ebitdaTile as HTMLElement).getByText("What-if")).toHaveClass(
+      "bg-pastel-amber-fill",
+      "text-pastel-amber-ink",
+    );
+    const creditTile = within(kpiSection).getByTestId("kpi-creditScore").closest("div");
+    expect(within(creditTile as HTMLElement).queryByText("What-if")).toBeNull();
+    const chartPanel = screen.getByRole("region", { name: /Net leverage/ });
+    expect(within(chartPanel).getByText("What-if")).toHaveClass(
+      "bg-pastel-amber-fill",
+      "text-pastel-amber-ink",
+    );
+
+    click("Reader");
+    expect(
+      within(screen.getByTestId("kpi-ltmAdjEbitda").closest("div") as HTMLElement).getByText(
+        "What-if",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /Net leverage/ })).getByText("What-if"),
+    ).toBeInTheDocument();
+
+    window.location.hash = "#model";
+    await screen.findByRole("region", { name: "Model and forecast" });
+    expect(cellAt("r-rev", "B1")).toHaveAttribute("data-scrubbed", "true");
+    expect(cellAt("r-rev", "B1")).toHaveClass("text-pastel-amber-ink");
   });
 });
 
@@ -559,7 +686,9 @@ describe("display polish", () => {
     expect(sweep).toBeEnabled();
     fireEvent.click(sweep);
     expect(screen.getByRole("button", { name: "Copy Base to Downside" }).parentElement).toHaveClass(
-      "flex-wrap",
+      "flex-col",
     );
+    expect(screen.getByRole("button", { name: "Copy Base to Downside" })).not.toHaveClass("flex-1");
+    expect(screen.getByRole("button", { name: "Reset case" })).not.toHaveClass("flex-1");
   });
 });

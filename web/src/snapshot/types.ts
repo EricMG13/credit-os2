@@ -213,11 +213,13 @@ interface CapitalInstrument {
   proposedCode: number | null;
   proposedName: string | null;
   status: string;
+  evShareComparable: boolean;
   traceId: string;
 }
 
 interface CapitalStructure {
   unit: string | null;
+  evComparable: boolean;
   ltmAdjEbitda: Exact;
   ltmStructuringEbitda: Exact;
   instruments: readonly CapitalInstrument[];

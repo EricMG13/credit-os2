@@ -374,6 +374,7 @@ describe("zero-delta baseline", () => {
       expectVerbatim(model, evaluated, () => true);
       expect(evaluated.hasAnyChanges).toBe(false);
       expect(evaluated.overrideCount).toBe(0);
+      expect(evaluated.modifiedKpis.size).toBe(0);
       expect(evaluated.liveKpis).toEqual(KPIS);
     }
   });
@@ -659,6 +660,9 @@ describe("KPIs", () => {
       display: "$263m",
       subline: ["LTM as written 200.000000"],
     });
+    expect(out.modifiedKpis.has("liquidity")).toBe(true);
+    expect(out.modifiedKpis.has("ltmAdjEbitda")).toBe(false);
+    expect(out.modifiedKpis.has("creditScore")).toBe(false);
     expect(out.liveKpis.ltmAdjEbitda).toBe(KPIS.ltmAdjEbitda);
   });
 });
@@ -1214,5 +1218,113 @@ describe("affected cells precision", () => {
 
   it("lights nothing for a negative year", () => {
     expect(getAffectedCellKeys(buildModel(), "revenueGrowthPp", "base", -1).size).toBe(0);
+  });
+});
+
+describe("C-L1: anchor period overrides cascade into forecast", () => {
+  it("starts Y1 carry from overridden anchor Revenue, Total debt, and Cash while keeping baseline anchor diffs", () => {
+    const revOut = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "LTM")]: 1200,
+    });
+    expect(num(revOut, IS, "Revenue", "B1")).toBeCloseTo(1320, 6);
+    expect(num(revOut, IS, "Revenue", "B2")).toBeCloseTo(1452, 6);
+    expect(num(revOut, IS, "Adj. EBITDA", "B1")).toBeCloseTo(264, 6);
+    expect(num(revOut, IS, "Revenue", "D1")).toBeCloseTo(1200, 6);
+    expect(num(revOut, IS, "Revenue", "FY2025")).toBe(1000);
+
+    const debtOut = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(BS, "Total debt", "LTM")]: 800,
+    });
+    expect(num(debtOut, CF, "Cash interest", "B1")).toBeCloseTo(48, 6);
+    expect(num(debtOut, BS, "Total debt", "B1")).toBeCloseTo(800, 6);
+    expect(num(debtOut, CF, "Cash interest", "B2")).toBeCloseTo(48, 6);
+
+    const cashOut = run(buildModel(), assume("base", {}, true), {
+      [key(BS, "Cash", "LTM")]: 250,
+    });
+    expect(num(cashOut, BS, "Cash", "B1")).toBeCloseTo(250, 6);
+    expect(num(cashOut, BS, "Total debt", "B1")).toBeCloseTo(939, 6);
+  });
+
+  it("matches the last historic/LTM/PF anchor period when anchor_period_id is null", () => {
+    const model = buildModel();
+    model.forecastEngine = { ...model.forecastEngine, anchor_period_id: null };
+    const out = run(model, DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "PF")]: 1200,
+    });
+    expect(num(out, IS, "Revenue", "B1")).toBeCloseTo(1320, 6);
+  });
+});
+
+describe("G-L4: chartColumns label pairing and handoff-only forecast fallback", () => {
+  it("pairs Base and Downside by normalized period label rather than array index", () => {
+    const model = buildModel();
+    const rename = (id: string, label: string, compact: string): ModelPeriod => ({
+      id,
+      label,
+      compactLabel: compact,
+      group: id.startsWith("B") ? "base" : "downside",
+      endDate: null,
+      yearIndex: null,
+    });
+    model.periods = [
+      ...model.periods.filter((p) => p.group !== "base" && p.group !== "downside"),
+      rename("B1", "Base FY2026", "FY26E"),
+      rename("B2", "Base FY2027", "FY27E"),
+      rename("D2", "Downside FY2027", "FY27D"),
+    ];
+    model.forecastEngine = {
+      ...model.forecastEngine,
+      base_years: model.forecastEngine.base_years.slice(0, 2),
+      downside_years: model.forecastEngine.downside_years.slice(1, 2),
+    };
+    const out = run(model);
+    const fy26 = out.leverageSeries.find((p) => p.periodId === "B1");
+    const fy27 = out.leverageSeries.find((p) => p.periodId === "B2");
+    expect(fy26?.downsideNetLeverage).toBeNull();
+    expect(fy27?.downsideNetLeverage).toBeCloseTo((1000 - 160) / 180, 6);
+  });
+
+  it("includes handoff-only base and downside periods when forecastEngine.base_years is empty", () => {
+    const model = buildModel();
+    model.periods = [
+      ...model.periods.filter((p) => p.group !== "base" && p.group !== "downside"),
+      {
+        id: "B1",
+        label: "Base FY2026",
+        compactLabel: "FY26E",
+        group: "base",
+        endDate: null,
+        yearIndex: 1,
+      },
+      {
+        id: "D1",
+        label: "Downside FY2026",
+        compactLabel: "FY26D",
+        group: "downside",
+        endDate: null,
+        yearIndex: 1,
+      },
+      {
+        id: "D2",
+        label: "Downside FY2027",
+        compactLabel: "FY27D",
+        group: "downside",
+        endDate: null,
+        yearIndex: 2,
+      },
+    ];
+    model.forecastEngine = {
+      ...model.forecastEngine,
+      base_years: [],
+      downside_years: [],
+    };
+    const out = run(model);
+    const fy26 = out.leverageSeries.find((p) => p.periodId === "B1");
+    const fy27 = out.leverageSeries.find((p) => p.periodId === "D2");
+    expect(fy26?.baseNetLeverage).toBeCloseTo((1000 - 161) / 220, 6);
+    expect(fy26?.downsideNetLeverage).toBeCloseTo((1000 - 130) / 180, 6);
+    expect(fy27?.baseNetLeverage).toBeNull();
+    expect(fy27?.downsideNetLeverage).toBeCloseTo((1000 - 160) / 180, 6);
   });
 });

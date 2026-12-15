@@ -436,8 +436,35 @@ describe("profile and narrative", () => {
     ]) {
       expect(container.textContent).toContain(text);
     }
-    expect(region("Issuer profile")).toHaveTextContent("Fitch–");
+    expect(within(region("Issuer profile")).getByRole("textbox", { name: "Fitch" })).toHaveValue(
+      "",
+    );
     expect(region("Issuer profile")).toHaveTextContent("Sponsors–");
+  });
+
+  it("G-M3: makes absent corporate ratings and issuer FIGI editable in Edit mode and shows entered value or dash in Reader mode", () => {
+    draw((p) => {
+      p.header.ratings.moodys = { value: null, traceId: "t.profile" };
+      p.header.ratings.sp = { value: null, traceId: "t.profile" };
+    });
+    const profile = region("Issuer profile");
+    for (const label of ["Moody's", "S&P", "Fitch", "Issuer FIGI"]) {
+      expect(within(profile).getByRole("textbox", { name: label })).toBeInTheDocument();
+    }
+    expect(within(profile).queryByRole("textbox", { name: "Sponsors" })).toBeNull();
+    fireEvent.change(within(profile).getByRole("textbox", { name: "Fitch" }), {
+      target: { value: "BB-" },
+    });
+    fireEvent.change(within(profile).getByRole("textbox", { name: "Issuer FIGI" }), {
+      target: { value: "   " },
+    });
+    click("Reader");
+    const readerProfile = region("Issuer profile");
+    expect(readerProfile.querySelector("input")).toBeNull();
+    expect(readerProfile).toHaveTextContent("FitchBB-");
+    expect(readerProfile).toHaveTextContent("Issuer FIGI–");
+    expect(readerProfile).toHaveTextContent("Moody's–");
+    expect(readerProfile).toHaveTextContent("S&P–");
   });
 
   it("says when there are no catalysts or triggers", () => {

@@ -249,6 +249,7 @@ def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str
         effective,
         effective / "snapshot.js",
         effective / "snapshot.css",
+        root / "public",
         root / "public" / "symbol.svg",
         root / "public" / "fonts",
         *(root / "public" / "fonts" / name for _, name, _, _ in credit_snapshot_html.FONT_FILES),
@@ -317,8 +318,12 @@ def _stores(layout: Layout, folder: str) -> list[portfolios.Store]:
 
 
 def _plain_folder(path: Path) -> bool:
-    """A real directory: a link is not followed, and a missing folder is not one."""
-    return path.is_dir() and not path.is_symlink()
+    """A real directory: a link or junction is not followed, and a missing folder is not one."""
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and not getattr(path, "is_junction", lambda: False)()
+    )
 
 
 _CSP = f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"

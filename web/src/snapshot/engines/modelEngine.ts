@@ -73,6 +73,7 @@ export interface EvaluatedModel {
   hasAnyChanges: boolean;
   overrideCount: number;
   liveKpis: Kpis;
+  modifiedKpis: ReadonlySet<keyof Kpis>;
   leverageSeries: readonly LeverageChartPoint[];
 }
 
@@ -759,7 +760,35 @@ function forecastYear(year: Year, carry: Carry): Carry {
 const deltaLists = ({ deltas }: CaseAssumptions): [string, readonly number[] | undefined][] =>
   Object.entries(deltas);
 
+const ANCHOR_REFS = [REVENUE, DEBT, CASH] as const;
+
+function findAnchorPeriodId(grid: Grid, spec: ForecastEngineSpec): string | null {
+  if (spec.anchor_period_id !== null) return spec.anchor_period_id;
+  const anchors = [
+    [REVENUE, parseFigure(spec.anchor_revenue)],
+    [DEBT, parseFigure(spec.anchor_closing_debt)],
+    [CASH, parseFigure(spec.anchor_closing_cash)],
+  ] as const;
+  const candidates = [...grid.periods]
+    .filter((p) => p.group === "historic" || p.group === "ltm" || p.group === "pf")
+    .reverse();
+  const findMatch = (strict: boolean) =>
+    candidates.find((period) => {
+      let seen = false;
+      for (const [ref, target] of anchors) {
+        if (target === null) continue;
+        const base = grid.base(ref, period.id);
+        if (base === null ? strict : differs(base, target)) return false;
+        if (base !== null) seen = true;
+      }
+      return seen;
+    });
+  return (findMatch(true) ?? findMatch(false))?.id ?? null;
+}
+
 function isActive(
+  grid: Grid,
+  anchorId: string | null,
   assumptions: CaseAssumptions,
   years: readonly ForecastYearBaseline[],
   overridden: readonly string[],
@@ -770,7 +799,9 @@ function isActive(
   const entered = years.some((year) =>
     overridden.some((key) => key.endsWith(`:${year.period_id}`)),
   );
-  return scrubbed || assumptions.cashSweep || entered;
+  const anchorEntered =
+    anchorId !== null && ANCHOR_REFS.some((ref) => grid.get(ref, anchorId)?.overridden === true);
+  return scrubbed || assumptions.cashSweep || entered || anchorEntered;
 }
 
 function forecastCase(
@@ -781,17 +812,23 @@ function forecastCase(
   overridden: readonly string[],
 ): void {
   const years = caseId === "base" ? spec.base_years : spec.downside_years;
-  if (!isActive(assumptions, years, overridden)) return;
-  const revenue = parseFigure(spec.anchor_revenue);
-  const debt = parseFigure(spec.anchor_closing_debt);
+  const anchorId = findAnchorPeriodId(grid, spec);
+  if (!isActive(grid, anchorId, assumptions, years, overridden)) return;
+  const baseRevenue = parseFigure(spec.anchor_revenue);
+  const baseDebt = parseFigure(spec.anchor_closing_debt);
+  const baseCash = parseFigure(spec.anchor_closing_cash);
+  const revenue =
+    (anchorId === null ? undefined : grid.entered([REVENUE], anchorId)) ?? baseRevenue;
+  const debt = (anchorId === null ? undefined : grid.entered([DEBT], anchorId)) ?? baseDebt;
+  const cash = (anchorId === null ? undefined : grid.entered([CASH], anchorId)) ?? baseCash;
   let carry: Carry = {
-    baseRevenue: revenue,
+    baseRevenue,
     revenue,
-    baseDebt: debt,
+    baseDebt,
     debt,
-    cash: parseFigure(spec.anchor_closing_cash),
-    debtChange: 0,
-    cashChange: 0,
+    cash,
+    debtChange: debt !== null && baseDebt !== null ? debt - baseDebt : 0,
+    cashChange: cash !== null && baseCash !== null ? cash - baseCash : 0,
     undrawnChange: 0,
     revolverDrawn: 0,
   };
@@ -853,71 +890,123 @@ function liveCard(
   card: Kpis["liquidity"],
   cells: Readonly<Record<string, EvaluatedCell>>,
   periods: readonly ModelPeriod[],
-): Kpis["liquidity"] {
+): { card: Kpis["liquidity"]; modified: boolean } {
   const link = card.modelRef;
-  if (link === null) return card;
+  if (link === null) return { card, modified: false };
   const at = (periodId: string) => cells[cellKey(link.rowId, periodId)];
   const linked = [link.primaryPeriodId, ...link.comparePeriodIds].map(at);
   const primary = linked[0];
-  if (primary === undefined || !linked.some((c) => c?.isScrubbed || c?.isOverridden)) return card;
+  if (primary === undefined || !linked.some((c) => c?.isScrubbed || c?.isOverridden)) {
+    return { card, modified: false };
+  }
   // The published subline quotes the old figures, so it gives way to the Model's compare columns.
   const subline = link.comparePeriodIds.map((id) => {
     const label = periods.find((period) => period.id === id)?.compactLabel ?? id;
     return `${label} ${at(id)?.display ?? "–"}`;
   });
   return {
-    ...card,
-    value: primary.exactText,
-    display: tileDisplay(card.display, primary.value, link.formatKind),
-    subline,
+    card: {
+      ...card,
+      value: primary.exactText,
+      display: tileDisplay(card.display, primary.value, link.formatKind),
+      subline,
+    },
+    modified: true,
   };
 }
+
+const KPI_KEYS = [
+  "creditScore",
+  "valuation",
+  "ltmAdjEbitda",
+  "ltmNetLeverage",
+  "ltmInterestCover",
+  "liquidity",
+] as const satisfies readonly (keyof Kpis)[];
 
 function liveKpis(
   kpis: Kpis,
   cells: Readonly<Record<string, EvaluatedCell>>,
   periods: readonly ModelPeriod[],
-): Kpis {
-  const live = (card: Kpis["liquidity"]) => liveCard(card, cells, periods);
-  return {
-    creditScore: live(kpis.creditScore),
-    valuation: live(kpis.valuation),
-    ltmAdjEbitda: live(kpis.ltmAdjEbitda),
-    ltmNetLeverage: live(kpis.ltmNetLeverage),
-    ltmInterestCover: live(kpis.ltmInterestCover),
-    liquidity: live(kpis.liquidity),
-  };
+): { liveKpis: Kpis; modifiedKpis: ReadonlySet<keyof Kpis> } {
+  const next = { ...kpis };
+  const modified = new Set<keyof Kpis>();
+  for (const key of KPI_KEYS) {
+    const result = liveCard(kpis[key], cells, periods);
+    next[key] = result.card;
+    if (result.modified) modified.add(key);
+  }
+  return { liveKpis: next, modifiedKpis: modified };
+}
+
+const CASE_PREFIX = /^(Base|Downside)\s+/;
+const plainLabel = (label: string): string => label.replace(CASE_PREFIX, "");
+
+function periodMatchKey(period: ModelPeriod, index: number, indexedFallback: boolean): string {
+  if (CASE_PREFIX.test(period.label)) return `label:${plainLabel(period.label)}`;
+  if (period.endDate !== null) return `end:${period.endDate}`;
+  if (period.yearIndex !== null) return `yr:${String(period.yearIndex)}`;
+  return indexedFallback ? `idx:${String(index)}` : `label:${plainLabel(period.label)}`;
+}
+
+interface ChartColumn {
+  period: ModelPeriod;
+  baseId: string;
+  downsideId: string;
 }
 
 // History is one line shared by both cases; each forecast year pairs Base with Downside.
-function chartColumns(model: Model): readonly [ModelPeriod, string][] {
+function chartColumns(model: Model): readonly ChartColumn[] {
   const history = (["historic", "ltm", "pf"] as const).flatMap((group) =>
     model.periods.filter((period) => period.group === group),
   );
+  const byId = new Map(model.periods.map((period) => [period.id, period]));
   const { base_years: base, downside_years: downside } = model.forecastEngine;
-  const forecast = base.flatMap((year, index) => {
-    const period = model.periods.find((p) => p.id === year.period_id);
-    return period === undefined
-      ? []
-      : [[period, downside[index]?.period_id ?? ""] as [ModelPeriod, string]];
+  const pickPeriods = (years: readonly ForecastYearBaseline[], group: "base" | "downside") =>
+    years.length > 0
+      ? years.flatMap((year) => {
+          const period = byId.get(year.period_id);
+          return period === undefined ? [] : [period];
+        })
+      : model.periods.filter((period) => period.group === group);
+  const basePeriods = pickPeriods(base, "base");
+  const downsidePeriods = pickPeriods(downside, "downside");
+  const hasPrefixed = [...basePeriods, ...downsidePeriods].some((p) => CASE_PREFIX.test(p.label));
+  const downsideByKey = new Map<string, ModelPeriod>();
+  downsidePeriods.forEach((period, index) => {
+    const matchKey = periodMatchKey(period, index, !hasPrefixed);
+    if (!downsideByKey.has(matchKey)) downsideByKey.set(matchKey, period);
   });
-  return [...history.map((p) => [p, p.id] as [ModelPeriod, string]), ...forecast];
+  const matchedDownside = new Set<string>();
+  const forecast: ChartColumn[] = basePeriods.map((period, index) => {
+    const partner = downsideByKey.get(periodMatchKey(period, index, !hasPrefixed));
+    if (partner !== undefined) matchedDownside.add(partner.id);
+    return { period, baseId: period.id, downsideId: partner?.id ?? "" };
+  });
+  for (const period of downsidePeriods) {
+    if (!matchedDownside.has(period.id)) {
+      forecast.push({ period, baseId: "", downsideId: period.id });
+    }
+  }
+  return [
+    ...history.map((period) => ({ period, baseId: period.id, downsideId: period.id })),
+    ...forecast,
+  ];
 }
 
 function series(grid: Grid, model: Model): LeverageChartPoint[] {
   const basis = model.forecastEngine.ebitda_basis;
   const { net, cover } = metricsFor(basis);
-  const plain = (label: string) => label.replace(/^(Base|Downside)\s+/, "");
-  return chartColumns(model).map(([period, downsideId]) => ({
+  return chartColumns(model).map(({ period, baseId, downsideId }) => ({
     periodId: period.id,
-    label: plain(period.label),
-    compactLabel: plain(period.compactLabel),
+    label: plainLabel(period.label),
+    compactLabel: plainLabel(period.compactLabel),
     group: period.group,
-    baseNetLeverage: grid.value(net, period.id),
+    baseNetLeverage: grid.value(net, baseId),
     downsideNetLeverage: grid.value(net, downsideId),
-    baseInterestCover: grid.value(cover, period.id),
+    baseInterestCover: grid.value(cover, baseId),
     downsideInterestCover: grid.value(cover, downsideId),
-    baseFcf: grid.value(FCF, period.id),
+    baseFcf: grid.value(FCF, baseId),
     downsideFcf: grid.value(FCF, downsideId),
     ebitdaBasis: basis,
   }));
@@ -945,12 +1034,14 @@ export function evaluateModel(
   forecastCase(grid, spec, "downside", assumptions.downside, overridden);
   derive(grid, spec);
   const cells = grid.evaluated();
+  const kpiState = liveKpis(kpis, cells, model.periods);
   return {
     cells,
     ebitdaBasis: spec.ebitda_basis,
     hasAnyChanges: Object.values(cells).some((cell) => cell.isScrubbed || cell.isOverridden),
     overrideCount: overridden.length,
-    liveKpis: liveKpis(kpis, cells, model.periods),
+    liveKpis: kpiState.liveKpis,
+    modifiedKpis: kpiState.modifiedKpis,
     leverageSeries: series(grid, model),
   };
 }

@@ -23,19 +23,27 @@ import {
   parseNum,
 } from "./ChartPrimitives";
 
+const currencyOf = (tier: string): string => /\(([A-Z]{3})\)\s*$/.exec(tier)?.[1] ?? "";
+
 export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capitalStructure"] }) {
   const { maturityWall: wall } = capital;
   const years = [...new Set(wall.map((w) => w.year))].sort();
   const tiers = [...new Set(wall.map((w) => w.seniority))];
+  const multiCurrency = new Set(tiers.map(currencyOf).filter(Boolean)).size > 1;
+  const amountAt = (year: string, tier: string): number | null => {
+    const amounts = wall
+      .filter((w) => w.year === year && w.seniority === tier)
+      .map((w) => parseNum(w.amount))
+      .filter((value): value is number => value !== null);
+    return amounts.length === 0 ? null : amounts.reduce((sum, value) => sum + value, 0);
+  };
   const data: Record<string, string | number>[] = years.map((year) => ({
     year,
     ...Object.fromEntries(
-      tiers.map((tier) => [
-        tier,
-        wall
-          .filter((w) => w.year === year && w.seniority === tier)
-          .reduce((s, w) => s + (parseNum(w.amount) ?? 0), 0),
-      ]),
+      tiers.flatMap((tier) => {
+        const amount = amountAt(year, tier);
+        return amount === null ? [] : [[tier, amount]];
+      }),
     ),
   }));
   const empty = <Empty>No maturities recorded</Empty>;
@@ -60,7 +68,7 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
                   <Bar
                     key={tier}
                     dataKey={tier}
-                    stackId="m"
+                    stackId={currencyOf(tier) || "m"}
                     fill={categoryColor(i, 6)}
                     isAnimationActive={false}
                   />
@@ -77,9 +85,16 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
           <DataTable
             caption="Maturity wall by year and seniority"
             head={["Year", ...tiers]}
-            rows={data.map((d) => [String(d.year), ...tiers.map((t) => fmtNum(Number(d[t])))])}
+            rows={years.map((year) => [year, ...tiers.map((t) => fmtNum(amountAt(year, t)))])}
           />
         )
+      }
+      footer={
+        multiCurrency ? (
+          <p className="pt-2 text-xs text-text-secondary">
+            Shown in native currency (unconverted).
+          </p>
+        ) : null
       }
     />
   );

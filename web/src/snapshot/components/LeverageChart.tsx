@@ -84,6 +84,13 @@ export function LeverageChart({
     <ChartPanel
       title={title}
       traceId={traceId}
+      subtitle={
+        liveSeries !== undefined ? (
+          <span className="rounded-ds-xs bg-pastel-amber-fill px-1.5 py-0.5 text-xs font-medium text-pastel-amber-ink">
+            What-if
+          </span>
+        ) : undefined
+      }
       figure={
         shown ? (
           <div className={CHART_HEIGHT}>

@@ -1,5 +1,5 @@
 // The interactive Credit Snapshot: header, four hash-addressed tabs, the analyst's state and the
-// trace drawer. Later slices fill the render slots; the Model tab is drawn here by default.
+// trace drawer, with optional render-slot overrides for tests.
 import {
   useCallback,
   useEffect,
@@ -178,8 +178,16 @@ export function SnapshotApp({
           analyst={analyst}
           setAnalyst={setAnalyst}
         />
-        <ProfileAssessments header={payload.header} />
-        <KpiStrip kpis={liveKpis ?? evaluated.liveKpis} />
+        <ProfileAssessments
+          header={payload.header}
+          mode={mode}
+          inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
+        <KpiStrip
+          kpis={liveKpis ?? evaluated.liveKpis}
+          modifiedKpis={liveKpis ? undefined : evaluated.modifiedKpis}
+        />
         <ThesisCatalysts
           catalysts={payload.narrative.catalysts}
           mode={mode}

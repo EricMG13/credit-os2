@@ -60,11 +60,11 @@ _CURRENCY_SYMBOLS = {
 # What may not be drawn outside `sources`: a module code, a file name, a hash, an address, a local
 # path, a run code or a gap mark. The run id is checked beside it.
 _PROVENANCE = (
-    r"CP-\w+|\b[0-9a-f]{64}\b|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
+    r"CP-\w+|\b[0-9a-f]{32,}\b|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
     r"|(?:/Users|/home|/private|/tmp|/var/folders)/[^\s'\"]+|[A-Za-z]:\\[^\s'\"]+"
     r"|\b\d{8}-\d{6}-\d{2}\b|∅"
 )
-_LEAKS = re.compile(rf"{_PROVENANCE}|\w\.[A-Za-z]{{2,7}}\b", re.IGNORECASE)
+_LEAKS = re.compile(rf"{_PROVENANCE}|{snap._FILE_REFERENCE.pattern}", re.IGNORECASE)
 # The issuer's own name may hold a dot-extension look-alike ("Amazon.com, Inc."), nothing else.
 _ISSUER_LEAKS = re.compile(_PROVENANCE, re.IGNORECASE)
 
@@ -98,7 +98,7 @@ def debt_heading_unit(doc: snap._Doc) -> str | None:
     """The unit the T4.18 money headings carry: `principal_unit`, or the `All monetary entries in
     this table are` wording when nothing follows it but a retained note known to change no unit
     (any other sentence might). The wider wording heads columns only; % EV still reads
-    `principal_unit`."""
+    `principal_unit` via `evShareComparable`."""
     strict = principal_unit(doc)
     found = _debt_declaration(doc)
     kept = {"", _DEBT_RECONCILIATION_NOTE, _DEBT_FIXED_RATE_NOTE}
@@ -1340,12 +1340,12 @@ def _rows_in_currency(doc: snap._Doc, unit: str) -> bool:
     return all(row_ok(row.cells) for row in table.rows)
 
 
-def _heading_unit(ctx: _Context) -> str | None:
+def _verified_debt_unit(ctx: _Context, reader: Callable[[snap._Doc], str | None]) -> str | None:
     raw = ctx.snapshot.model_handoffs.get("CP-1")
     if raw is None:
         return None
     doc = snap._doc("CP-1", raw)
-    unit = debt_heading_unit(doc)
+    unit = reader(doc)
     pinned = doc.sha256 == ctx.snapshot.handoff_sha256.get("CP-1")
     drawn_money = all(
         _is_money(cells[head].text)
@@ -1357,6 +1357,60 @@ def _heading_unit(ctx: _Context) -> str | None:
     return unit if ok else None
 
 
+def _heading_unit(ctx: _Context) -> str | None:
+    return _verified_debt_unit(ctx, debt_heading_unit)
+
+
+def _computed_ebitda_input(ctx: _Context, tile: _Tile, label: str) -> str:
+    if label == "Adj. EBITDA":
+        structuring_cell = tile.cell("Income statement", "Structuring EBITDA")
+        return "EBITDA" if _cell_is_computed(ctx, structuring_cell) else "Structuring EBITDA"
+    return "EBITDA"
+
+
+def _ebitda_money(ctx: _Context, tile: _Tile, label: str) -> _Money:
+    """The money unit of the active EBITDA measure, following computed LTM/EBITDA rows to their
+    stated source unit."""
+    ltm_label = f"LTM {label}"
+    if tile.value("Credit metrics", ltm_label) is not None:
+        ltm_row = tile.row("Credit metrics", ltm_label)
+        if ltm_row is not None and ltm_row["unit"] is not None:
+            return _Money.of(ltm_row["unit"])
+    is_row = tile.row("Income statement", label)
+    if is_row is not None and is_row["unit"] is not None:
+        return _Money.of(is_row["unit"])
+    if is_row is not None and any(_cell_is_computed(ctx, c) for c in is_row["cells"].values()):
+        return _row_money(ctx, tile, "Income statement", _computed_ebitda_input(ctx, tile, label))
+    return _Money.of(None)
+
+
+def _ev_comparable(
+    ctx: _Context,
+    model_money: _Money,
+    tile: _Tile,
+    ebitda_pair: tuple[str | None, str | None],
+    debt_pair: tuple[str | None, str | None],
+) -> bool:
+    if model_money.currency is None or model_money.scale is None:
+        return False
+    ltm_adj, ltm_struct = ebitda_pair
+    total_debt, net_debt = debt_pair
+    if ltm_adj is not None and Decimal(ltm_adj) > 0:
+        active_ebitda: str | None = "Adj. EBITDA"
+    elif ltm_struct is not None and Decimal(ltm_struct) > 0:
+        active_ebitda = "Structuring EBITDA"
+    else:
+        active_ebitda = None
+    return (
+        (active_ebitda is None or _ebitda_money(ctx, tile, active_ebitda) == model_money)
+        and (net_debt is None or _row_money(ctx, tile, "Balance sheet", "Net debt") == model_money)
+        and (
+            total_debt is None
+            or _row_money(ctx, tile, "Balance sheet", "Total debt") == model_money
+        )
+    )
+
+
 def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[str, Any]:
     tile = _Tile.of(model)
     rows = ctx.rows("Capital structure")
@@ -1366,15 +1420,32 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
         ltm = tile.value("Credit metrics", f"LTM {label}")
         return ltm if ltm is not None else tile.value("Income statement", label)
 
+    model_money = _Money.of(model.get("unit"))
+    ltm_adj = ebitda("Adj. EBITDA")
+    ltm_struct = ebitda("Structuring EBITDA")
+    total_debt = tile.value("Balance sheet", "Total debt")
+    net_debt = tile.value("Balance sheet", "Net debt")
+    ev_comparable = _ev_comparable(
+        ctx, model_money, tile, (ltm_adj, ltm_struct), (total_debt, net_debt)
+    )
+    strict_unit = _verified_debt_unit(ctx, principal_unit) if ev_comparable else None
+    strict_ok = strict_unit is not None and _Money.of(strict_unit) == model_money
+    for item in instruments:
+        inst_currency = item["currency"]
+        item["evShareComparable"] = strict_ok and (
+            inst_currency is None or _row_currency(inst_currency) == model_money.currency
+        )
+
     return {
         "unit": _heading_unit(ctx),
-        "ltmAdjEbitda": ebitda("Adj. EBITDA"),
-        "ltmStructuringEbitda": ebitda("Structuring EBITDA"),
+        "evComparable": ev_comparable,
+        "ltmAdjEbitda": ltm_adj,
+        "ltmStructuringEbitda": ltm_struct,
         "instruments": instruments,
         "financeLeases": tile.value("Balance sheet", "Finance leases"),
-        "totalDebt": tile.value("Balance sheet", "Total debt"),
+        "totalDebt": total_debt,
         "cash": tile.value("Balance sheet", "Cash"),
-        "netDebt": tile.value("Balance sheet", "Net debt"),
+        "netDebt": net_debt,
         "maturityWall": _maturity_wall(ctx, rows, instruments),
         "traceId": ctx.first_trace(
             ctx.cells("Capital structure"), "No capital structure is stated."
@@ -1401,7 +1472,9 @@ def _asset_types(ctx: _Context) -> set[str]:
         kind
         for at in asset_type_columns(table.headers)
         for row in table.rows
-        if (kind := stated_asset_type(row.cells[at], instrument=row.cells[0]))
+        if len(row.cells) > 0
+        and at < len(row.cells)
+        and (kind := stated_asset_type(row.cells[at], instrument=row.cells[0]))
     }
 
 

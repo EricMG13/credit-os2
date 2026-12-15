@@ -212,6 +212,106 @@ describe("computePortfolioProposal", () => {
     expect(winner(["alpha", "Beta"])).toBe("Beta");
     expect(winner(["Loan A", "Loan"])).toBe("Loan");
   });
+
+  it("C-L3: breaks ties deterministically matching Python _tie_key regardless of input order", () => {
+    const base = { name: "Term Loan", valuation: 2, breached: false };
+    const candidates = [
+      { ...base, assetType: "loan", ratingBucket: "B", levelBp: "400.0", price: "99", key: "k2" },
+      { ...base, assetType: "loan", ratingBucket: "B", levelBp: "400", price: "99", key: "k1" },
+      { ...base, assetType: "bond", ratingBucket: "B", levelBp: "450", price: "98", key: "k3" },
+      { ...base, assetType: "loan", ratingBucket: "B", levelBp: null, price: "100", key: "k4" },
+    ];
+    // bond < loan on assetType
+    expect(computePortfolioProposal(2, candidates).winningInstrument).toBe("Term Loan");
+    // rankingName decides tie before displayed name:
+    const ranked = [
+      { ...base, name: "Displayed B", rankingName: "Z-rank", assetType: "loan", key: "b" },
+      { ...base, name: "Displayed A", rankingName: "A-rank", assetType: "loan", key: "a" },
+    ];
+    expect(computePortfolioProposal(2, ranked).winningInstrument).toBe("Displayed A");
+    expect(computePortfolioProposal(2, [...ranked].reverse()).winningInstrument).toBe(
+      "Displayed A",
+    );
+
+    const byTieFields = [
+      {
+        ...base,
+        name: "T-bond",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: 400,
+        price: "99.0",
+        key: "k2",
+      },
+      {
+        ...base,
+        name: "T-null-bp",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: null,
+        price: "99.0",
+        key: "k1",
+      },
+    ];
+    expect(computePortfolioProposal(2, byTieFields).winningInstrument).toBe("T-null-bp");
+    expect(computePortfolioProposal(2, [...byTieFields].reverse()).winningInstrument).toBe(
+      "T-null-bp",
+    );
+
+    const byPriceAndKey = [
+      {
+        ...base,
+        name: "HigherKey",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: "400.0",
+        price: "99",
+        key: "k2",
+      },
+      {
+        ...base,
+        name: "LowerWrittenBp",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: "400",
+        price: "99",
+        key: "k2",
+      },
+    ];
+    expect(computePortfolioProposal(2, byPriceAndKey).winningInstrument).toBe("LowerWrittenBp");
+    expect(computePortfolioProposal(2, [...byPriceAndKey].reverse()).winningInstrument).toBe(
+      "LowerWrittenBp",
+    );
+
+    const byKey = [
+      {
+        ...base,
+        name: "Second",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: "400",
+        price: "99",
+        key: "b",
+      },
+      {
+        ...base,
+        name: "First",
+        rankingName: "Same",
+        assetType: "loan",
+        ratingBucket: "B",
+        levelBp: "400",
+        price: "99",
+        key: "a",
+      },
+    ];
+    expect(computePortfolioProposal(2, byKey).winningInstrument).toBe("First");
+    expect(computePortfolioProposal(2, [...byKey].reverse()).winningInstrument).toBe("First");
+  });
 });
 
 describe("solveCapitalStructureValuation", () => {

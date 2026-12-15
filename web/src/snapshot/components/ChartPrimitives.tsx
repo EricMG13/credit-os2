@@ -66,12 +66,14 @@ function FigureTableToggle({
 export function ChartPanel({
   title,
   traceId,
+  subtitle,
   figure,
   table,
   footer,
 }: {
   title: string;
   traceId: string;
+  subtitle?: ReactNode;
   figure: ReactNode;
   table: ReactNode;
   footer?: ReactNode;
@@ -87,6 +89,7 @@ export function ChartPanel({
         </span>
       }
     >
+      {subtitle !== undefined && <div className="mb-2 flex items-center gap-2">{subtitle}</div>}
       {showTable ? table : figure}
       {footer}
     </Panel>

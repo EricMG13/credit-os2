@@ -1,6 +1,7 @@
 {
   "capitalStructure": {
     "cash": "174.3",
+    "evComparable": true,
     "financeLeases": null,
     "instruments": [
       {
@@ -8,6 +9,7 @@
         "bid": null,
         "couponMargin": "SOFR + 3.75%",
         "currency": "USD",
+        "evShareComparable": false,
         "facilityRatings": null,
         "figi": null,
         "id": "inst-1",
@@ -27,6 +29,7 @@
         "bid": null,
         "couponMargin": "SONIA + 2.50%",
         "currency": "GBP",
+        "evShareComparable": false,
         "facilityRatings": null,
         "figi": null,
         "id": "inst-2",
@@ -46,6 +49,7 @@
         "bid": null,
         "couponMargin": "4.50%",
         "currency": "GBP",
+        "evShareComparable": false,
         "facilityRatings": null,
         "figi": null,
         "id": "inst-3",
@@ -65,6 +69,7 @@
         "bid": null,
         "couponMargin": "6.25%",
         "currency": "EUR",
+        "evShareComparable": false,
         "facilityRatings": null,
         "figi": null,
         "id": "inst-4",
@@ -84,6 +89,7 @@
         "bid": null,
         "couponMargin": "SONIA + 1.75%",
         "currency": "GBP",
+        "evShareComparable": false,
         "facilityRatings": null,
         "figi": null,
         "id": "inst-5",

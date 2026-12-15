@@ -21,6 +21,7 @@ const seen = vi.hoisted(() => ({
   bar: [] as unknown[][],
   line: [] as unknown[][],
   barFills: [] as string[],
+  barStacks: [] as { dataKey?: unknown; stackId?: unknown }[],
   pieFills: [] as string[],
 }));
 vi.mock("recharts", async (orig) => {
@@ -30,8 +31,15 @@ vi.mock("recharts", async (orig) => {
     (props: { data: unknown[]; children?: ReactElement }) => {
       seen[key].push(props.data);
       for (const child of Children.toArray(props.children)) {
-        const fill = isValidElement<{ fill?: unknown }>(child) ? child.props.fill : undefined;
-        if (key === "bar" && typeof fill === "string") seen.barFills.push(fill);
+        if (
+          key === "bar" &&
+          isValidElement<{ fill?: unknown; dataKey?: unknown; stackId?: unknown }>(child)
+        ) {
+          if (typeof child.props.fill === "string") seen.barFills.push(child.props.fill);
+          if (child.type === real.Bar && child.props.dataKey !== undefined) {
+            seen.barStacks.push({ dataKey: child.props.dataKey, stackId: child.props.stackId });
+          }
+        }
       }
       return createElement(Chart, props);
     };
@@ -160,6 +168,47 @@ describe("LeverageChart", () => {
     draw(() => undefined);
     expect(screen.getByText("Net leverage series unavailable")).toBeInTheDocument();
   });
+
+  it("C-M1: shows What-if badge on LeverageChart only when liveSeries is active, in Edit and Reader modes", () => {
+    const view = draw((p) => {
+      withLeverage(p, "adj_ebitda");
+    });
+    expect(
+      within(screen.getByRole("region", { name: /Net leverage/ })).queryByText("What-if"),
+    ).toBeNull();
+    view.unmount();
+
+    const payload = makePayload();
+    withLeverage(payload, "adj_ebitda");
+    const modified = {
+      ...ANALYST,
+      assumptions: {
+        ...ANALYST.assumptions,
+        base: { deltas: { revenueGrowthPp: [2] }, cashSweep: false },
+      },
+      manualOverrides: { "nl:b1": 3.9 },
+    };
+    const { rerender } = render(
+      <SnapshotApp payload={payload} initialAnalyst={modified} pristineDocHtml="<html></html>" />,
+    );
+    expect(
+      within(screen.getByRole("region", { name: /Net leverage/ })).getByText("What-if"),
+    ).toHaveClass("bg-pastel-amber-fill", "text-pastel-amber-ink");
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(
+      within(screen.getByRole("region", { name: /Net leverage/ })).getByText("What-if"),
+    ).toBeInTheDocument();
+    rerender(
+      <SnapshotApp
+        payload={payload}
+        initialAnalyst={{ ...modified, initialMode: "reader" }}
+        pristineDocHtml="<html></html>"
+      />,
+    );
+    expect(
+      within(screen.getByRole("region", { name: /Net leverage/ })).getByText("What-if"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("EbitdaBridgeChart", () => {
@@ -250,6 +299,48 @@ describe("MaturityWallChart", () => {
     draw(() => undefined);
     expect(screen.getByText("No maturities recorded")).toBeInTheDocument();
   });
+
+  it("G-M2: groups stackId by currency, shows native-currency note, and uses dash (not 0) for absent cells", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWall: [
+          { year: "2027", seniority: "Senior secured (USD)", amount: "200" },
+          { year: "2027", seniority: "Senior unsecured (USD)", amount: "100" },
+          { year: "2028", seniority: "Senior secured (EUR)", amount: "300" },
+          { year: "2029", seniority: "Senior secured (USD)", amount: "0" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (USD)", stackId: "USD" },
+      { dataKey: "Senior unsecured (USD)", stackId: "USD" },
+      { dataKey: "Senior secured (EUR)", stackId: "EUR" },
+    ]);
+    expect(screen.getByText("Shown in native currency (unconverted).")).toBeInTheDocument();
+    const chartRows = seen.bar.at(-1) as Record<string, unknown>[];
+    expect(chartRows.find((r) => r["year"] === "2027")?.["Senior secured (EUR)"]).toBeUndefined();
+    toTable("Maturity wall");
+    const table = screen.getByRole("table", { name: /Maturity wall/ });
+    const rows = within(table).getAllByRole("row");
+    expect(
+      within(rows[1] as HTMLElement)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["2027", "200", "100", "–"]);
+    expect(
+      within(rows[2] as HTMLElement)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["2028", "–", "–", "300"]);
+    expect(
+      within(rows[3] as HTMLElement)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["2029", "0", "–", "–"]);
+  });
 });
 
 describe("CapitalStructureTable", () => {
@@ -257,6 +348,7 @@ describe("CapitalStructureTable", () => {
     p.capitalStructure = {
       ...p.capitalStructure,
       unit: "USD millions",
+      evComparable: true,
       ltmAdjEbitda: "100",
       netDebt: "400",
       totalDebt: "450",
@@ -280,6 +372,7 @@ describe("CapitalStructureTable", () => {
           proposedCode: null,
           proposedName: null,
           status: "Held",
+          evShareComparable: true,
           traceId: "t.profile",
         },
       ],
@@ -358,6 +451,108 @@ describe("CapitalStructureTable", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
+  });
+
+  it("H-3: omits % EV for an incompatible-currency tranche while keeping comparable rows and totals", () => {
+    draw((p) => {
+      capital(p);
+      const baseInst = p.capitalStructure.instruments[0];
+      if (baseInst === undefined) throw new Error("fixture");
+      p.capitalStructure.instruments = [
+        baseInst,
+        {
+          ...baseInst,
+          id: "eur-notes",
+          name: "Senior notes EUR",
+          currency: "EUR",
+          outstanding: "200",
+          evShareComparable: false,
+        },
+      ];
+    });
+    fireEvent.change(field("EV multiple (x)"), { target: { value: "8" } });
+    const table = tableRegion();
+    expect(within(table).getByRole("row", { name: /Term loan A/ })).toHaveTextContent("37.5%");
+    const eurRow = within(table).getByRole("row", { name: /Senior notes EUR/ });
+    expect(eurRow).not.toHaveTextContent("%");
+    expect(within(eurRow).getAllByRole("cell")[7]).toHaveTextContent("–");
+    expect(within(table).getByRole("row", { name: /Total debt/ })).toHaveTextContent("56.3%");
+    expect(within(table).getByRole("row", { name: /Equity \(implied\)/ })).toHaveTextContent("50%");
+    expect(within(table).getByRole("row", { name: /Enterprise value/ })).toHaveTextContent("100%");
+  });
+
+  it("H-3: omits % EV on a scale mismatch (GBP thousands vs GBP millions)", () => {
+    draw((p) => {
+      capital(p);
+      p.capitalStructure.unit = "GBP millions";
+      const baseInst = p.capitalStructure.instruments[0];
+      if (baseInst === undefined) throw new Error("fixture");
+      p.capitalStructure.instruments = [
+        {
+          ...baseInst,
+          name: "GBP thousands facility",
+          currency: "GBP",
+          outstanding: "300000",
+          evShareComparable: false,
+        },
+      ];
+    });
+    fireEvent.change(field("EV multiple (x)"), { target: { value: "8" } });
+    const table = tableRegion();
+    const row = within(table).getByRole("row", { name: /GBP thousands facility/ });
+    expect(row).not.toHaveTextContent("%");
+    expect(within(row).getAllByRole("cell")[7]).toHaveTextContent("–");
+  });
+
+  it("C-M2: disables EV solver and blanks all % EV when EBITDA and Net debt units differ", () => {
+    const payload = makePayload();
+    capital(payload);
+    payload.capitalStructure.evComparable = false;
+    render(
+      <SnapshotApp
+        payload={payload}
+        initialAnalyst={{ ...ANALYST, evMultiple: 8 }}
+        pristineDocHtml="<html></html>"
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: /EV multiple/ })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Equity value" })).toBeDisabled();
+    expect(screen.getByText("EBITDA and Net debt units differ")).toBeInTheDocument();
+    expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
+    const table = tableRegion();
+    for (const pattern of [
+      /Term loan A/,
+      /Finance leases/,
+      /Total debt/,
+      /Equity \(implied\)/,
+      /Enterprise value/,
+    ]) {
+      const row = within(table).getByRole("row", { name: pattern });
+      expect(row).not.toHaveTextContent("%");
+    }
+    expect(within(table).getByRole("row", { name: /Enterprise value/ })).toHaveTextContent("–");
+    expect(within(table).getByRole("row", { name: /Equity \(implied\)/ })).toHaveTextContent("–");
+  });
+
+  it("G-M3: edits absent facility ratings in Edit mode and shows entry or dash in Reader mode", () => {
+    draw((p) => {
+      capital(p);
+      const baseInst = p.capitalStructure.instruments[0];
+      if (baseInst === undefined) throw new Error("fixture");
+      p.capitalStructure.instruments = [
+        { ...baseInst, facilityRatings: null },
+        { ...baseInst, id: "tlb", name: "Term loan B", facilityRatings: null },
+      ];
+    });
+    const ratingA = field("Facility rating Term loan A");
+    expect(field("Facility rating Term loan B")).toBeInTheDocument();
+    fireEvent.change(ratingA, { target: { value: "B2" } });
+    expect(ratingA).toHaveValue("B2");
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(screen.queryByRole("textbox", { name: /Facility rating/ })).toBeNull();
+    const table = tableRegion();
+    expect(within(table).getByRole("row", { name: /Term loan A/ })).toHaveTextContent("B2");
+    expect(within(table).getByRole("row", { name: /Term loan B/ })).toHaveTextContent("–");
   });
 });
 
@@ -624,6 +819,7 @@ describe("W2b fix round 1", () => {
               proposedCode: null,
               proposedName: "Hold",
               status: "",
+              evShareComparable: true,
               traceId: "t.profile",
             },
           ];

@@ -395,6 +395,8 @@ def test_full_run_bridge_capital_structure_and_kpis(payloads):
         "1275.7",
     )
     assert (capital["ltmStructuringEbitda"], capital["ltmAdjEbitda"]) == ("351.2", None)
+    assert capital["evComparable"] is True
+    assert all(i["evShareComparable"] is False for i in capital["instruments"])
     kpis = p["kpis"]
     assert (kpis["creditScore"]["value"], kpis["creditScore"]["display"]) == ("3", "3 · Fair")
     assert (kpis["valuation"]["value"], kpis["valuation"]["display"]) == (None, "–")
@@ -1473,3 +1475,55 @@ def test_r1_computed_liquidity_takes_cash_unit_only_when_undrawn_agrees(
     }
     card = payload_mod._liquidity_card(ctx, payload_mod._Tile.of(model))
     assert (card["display"], card["unit"]) == expected
+
+
+# --- Pre-merge fixes: C-L5 + G-L3 provenance regex and G-L5 ragged T4.18 guard ------------------
+
+
+def test_cl5_gl3_domain_names_survive_while_filenames_and_32_char_hashes_are_stripped(snapshots):
+    c = cleaner()
+    assert c.text("Booking.com grew revenue.") == "Booking.com grew revenue."
+    assert c.text("growth.Revenue") == "growth.Revenue"
+    assert c.label("Booking.com / BL4793859") == "Booking.com"
+    assert payload_mod._LEAKS.search("Booking.com") is None
+    assert payload_mod._LEAKS.search("growth.Revenue") is None
+    for filename in ("notes.pdf", "CP-1.md", "book.xlsx", "data.csv", "notes.docx", "report.pdf"):
+        assert payload_mod._LEAKS.search(filename) is not None
+        assert c.text(f"See {filename} for detail.") == snap.SOURCE_REFERENCE
+        assert c.label(filename) == payload_mod._UNNAMED_ROW
+    for short_hash in ("a" * 32, "0" * 32, "deadbeef" * 4):
+        assert payload_mod._LEAKS.search(short_hash) is not None
+        assert c.text(f"digest {short_hash}") == snap.SOURCE_REFERENCE
+        assert c.label(short_hash) == payload_mod._UNNAMED_ROW
+        assert short_hash not in c.label(f"Item {short_hash} row")
+
+    files = handoffs()
+    files["CP-1A"] = files["CP-1A"].replace("designs and makes", "designs Booking.com and makes")
+    files["CP-2"] = files["CP-2"].replace("Aftermarket annuity", "Aftermarket notes.pdf")
+    p = payload_mod.build_payload(snap.gather(run_of(files)))
+    assert "Booking.com" in (p["narrative"]["businessDescription"]["value"] or "")
+    for path, text in outside_sources(p):
+        assert "notes.pdf" not in text, (path, text)
+
+
+def test_gl5_asset_types_ignores_ragged_t418_rows(snapshots, monkeypatch):
+    full = snapshots["full"]
+    short_table = snap._Table(
+        "CP-1",
+        "T4.18",
+        ("Instrument", "Asset Type"),
+        (
+            snap._Row(1, ()),
+            snap._Row(2, ("Term Loan B",)),
+            snap._Row(3, ("Senior Notes", "Bond")),
+        ),
+    )
+
+    class _FakeDoc:
+        def register(self, ident: str) -> snap._Table:
+            assert ident == "T4.18"
+            return short_table
+
+    ctx = payload_mod._context(full, {}, cleaner())
+    monkeypatch.setattr(snap, "_doc", lambda module, raw: _FakeDoc())
+    assert payload_mod._asset_types(ctx) == {"bond"}

@@ -51,6 +51,42 @@ describe("standalone boot", () => {
     ["malformed analyst state", DATA, "{"],
     ["an analyst state that is a list", DATA, "[]"],
     ["an analyst state of another schema", DATA, '{"schema":"other"}'],
+    ["invalid initialMode", DATA, '{"schema":"credit-snapshot-analyst/1","initialMode":"admin"}'],
+    ["non-string thesis", DATA, '{"schema":"credit-snapshot-analyst/1","thesis":123}'],
+    ["non-string analystName", DATA, '{"schema":"credit-snapshot-analyst/1","analystName":null}'],
+    ["non-string reviewDate", DATA, '{"schema":"credit-snapshot-analyst/1","reviewDate":[]}'],
+    ["array portfolios", DATA, '{"schema":"credit-snapshot-analyst/1","portfolios":[]}'],
+    ["array inputs", DATA, '{"schema":"credit-snapshot-analyst/1","inputs":[]}'],
+    ["non-string input slot", DATA, '{"schema":"credit-snapshot-analyst/1","inputs":{"x":1}}'],
+    ["array manualOverrides", DATA, '{"schema":"credit-snapshot-analyst/1","manualOverrides":[]}'],
+    [
+      "non-numeric manualOverride",
+      DATA,
+      '{"schema":"credit-snapshot-analyst/1","manualOverrides":{"r:p":"bad"}}',
+    ],
+    ["string evMultiple", DATA, '{"schema":"credit-snapshot-analyst/1","evMultiple":"8"}'],
+    ["string equityValue", DATA, '{"schema":"credit-snapshot-analyst/1","equityValue":"600"}'],
+    ["array assumptions", DATA, '{"schema":"credit-snapshot-analyst/1","assumptions":[]}'],
+    [
+      "assumptions missing downside",
+      DATA,
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"cashSweep":false}}}',
+    ],
+    [
+      "assumptions non-boolean cashSweep",
+      DATA,
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"cashSweep":"yes"},"downside":{"deltas":{},"cashSweep":false}}}',
+    ],
+    [
+      "assumptions non-array delta",
+      DATA,
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":2},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+    ],
+    [
+      "assumptions non-numeric delta item",
+      DATA,
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":["2"]},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+    ],
   ])("says the report could not be opened for %s", async (_, data, analyst) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await boot(data, analyst);

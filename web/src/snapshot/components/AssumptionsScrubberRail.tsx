@@ -281,11 +281,11 @@ export function AssumptionsScrubberRail({
         </section>
       ))}
       {!reader && isChanged(current) && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2">
           {caseId === "base" && spec.downside_years.length > 0 && (
             <button
               type="button"
-              className={`${BUTTON} flex-1 whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
+              className={`${BUTTON} whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
               onClick={() => {
                 const keep = spec.downside_years.length;
                 onAssumptions({
@@ -304,7 +304,7 @@ export function AssumptionsScrubberRail({
           )}
           <button
             type="button"
-            className={`${BUTTON} flex-1 whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
+            className={`${BUTTON} whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
             onClick={() => {
               update(DEFAULT_CASE_ASSUMPTIONS);
             }}

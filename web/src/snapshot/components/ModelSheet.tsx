@@ -218,22 +218,30 @@ export function ModelSheet({
     if (r0 < 0 || c0 < 0) return;
     event.preventDefault();
     const values: Record<string, number> = {};
-    let skipped = 0;
+    let skippedReadOnly = 0;
+    let skippedUnreadable = 0;
     grid.forEach((line, dr) => {
       line.forEach((figure, dc) => {
         const row = rows[r0 + dr];
         const period = periods[c0 + dc];
         if (row === undefined || period === undefined) return;
-        if (figure === null || !row.editable) skipped += 1;
+        if (!row.editable) skippedReadOnly += 1;
+        else if (figure === null) skippedUnreadable += 1;
         else values[keyOf(row.id, period.id)] = figure;
       });
     });
     const count = Object.keys(values).length;
     if (count > 0) onPaste(values);
+    const noun = (n: number, singular: string, plural = `${singular}s`) =>
+      `${String(n)} ${n === 1 ? singular : plural}`;
+    const skippedParts = [
+      skippedReadOnly > 0 ? noun(skippedReadOnly, "read-only cell") : null,
+      skippedUnreadable > 0 ? noun(skippedUnreadable, "unreadable value") : null,
+    ].filter((part): part is string => part !== null);
     setStatus(
-      skipped > 0
-        ? `Pasted ${String(count)} values; skipped ${String(skipped)} read-only cells`
-        : `Pasted ${String(count)} values`,
+      skippedParts.length > 0
+        ? `Pasted ${noun(count, "value")}; skipped ${skippedParts.join(", ")}`
+        : `Pasted ${noun(count, "value")}`,
     );
   };
 
@@ -561,9 +569,10 @@ function SheetCell({
   const text = cell === undefined || cell.display.trim() === "" ? "–" : cell.display;
   const shown = row.formatKind === "money" ? tidyMoney(text) : text;
   const overridden = cell?.isOverridden === true;
+  const scrubbed = cell?.isScrubbed === true;
   const tone = [
     "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums",
-    overridden
+    overridden || scrubbed
       ? "text-pastel-amber-ink"
       : isRatio(row)
         ? "not-italic text-text-secondary"
@@ -582,6 +591,7 @@ function SheetCell({
       data-cell={cellKey}
       data-highlighted={lit ? "true" : undefined}
       data-overridden={overridden ? "true" : undefined}
+      data-scrubbed={scrubbed ? "true" : undefined}
       className={tone}
       onClick={onSelect}
       onKeyDown={onKey}

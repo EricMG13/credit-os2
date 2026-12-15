@@ -19,21 +19,103 @@ function readPayload(): SnapshotPayload {
   return data as SnapshotPayload;
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function validateCaseAssumptions(side: unknown, label: string): void {
+  if (!isPlainObject(side)) {
+    throw new Error(`The saved analyst state has invalid assumptions.${label}`);
+  }
+  if (typeof side["cashSweep"] !== "boolean") {
+    throw new Error(`The saved analyst state has invalid assumptions.${label}.cashSweep`);
+  }
+  const deltas = side["deltas"];
+  if (!isPlainObject(deltas)) {
+    throw new Error(`The saved analyst state has invalid assumptions.${label}.deltas`);
+  }
+  for (const [driver, list] of Object.entries(deltas)) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || !list.every((n) => typeof n === "number" && Number.isFinite(n))) {
+      throw new Error(`The saved analyst state has invalid assumptions.${label}.deltas.${driver}`);
+    }
+  }
+}
+
+function validateAnalystFields(data: Record<string, unknown>): void {
+  if (
+    data["initialMode"] !== undefined &&
+    data["initialMode"] !== "edit" &&
+    data["initialMode"] !== "reader"
+  ) {
+    throw new Error("The saved analyst state has an invalid initialMode");
+  }
+  for (const key of ["thesis", "analystName", "reviewDate"] as const) {
+    if (data[key] !== undefined && typeof data[key] !== "string") {
+      throw new Error(`The saved analyst state has an invalid ${key}`);
+    }
+  }
+  if (data["portfolios"] !== undefined) {
+    if (!isPlainObject(data["portfolios"])) {
+      throw new Error("The saved analyst state has invalid portfolios");
+    }
+    for (const [key, entry] of Object.entries(data["portfolios"])) {
+      if (!isPlainObject(entry) || typeof entry["confirmed"] !== "boolean") {
+        throw new Error(`The saved analyst state has invalid portfolios.${key}`);
+      }
+      const view = entry["view"];
+      if (view !== undefined && view !== null && typeof view !== "string") {
+        throw new Error(`The saved analyst state has invalid portfolios.${key}.view`);
+      }
+    }
+  }
+  if (data["inputs"] !== undefined) {
+    if (
+      !isPlainObject(data["inputs"]) ||
+      !Object.values(data["inputs"]).every((value) => typeof value === "string")
+    ) {
+      throw new Error("The saved analyst state has invalid inputs");
+    }
+  }
+  if (data["manualOverrides"] !== undefined) {
+    if (
+      !isPlainObject(data["manualOverrides"]) ||
+      !Object.values(data["manualOverrides"]).every(
+        (value) => typeof value === "number" && Number.isFinite(value),
+      )
+    ) {
+      throw new Error("The saved analyst state has invalid manualOverrides");
+    }
+  }
+  for (const key of ["evMultiple", "equityValue"] as const) {
+    const value = data[key];
+    if (
+      value !== undefined &&
+      value !== null &&
+      (typeof value !== "number" || !Number.isFinite(value))
+    ) {
+      throw new Error(`The saved analyst state has an invalid ${key}`);
+    }
+  }
+  if (data["assumptions"] !== undefined) {
+    if (!isPlainObject(data["assumptions"])) {
+      throw new Error("The saved analyst state has invalid assumptions");
+    }
+    validateCaseAssumptions(data["assumptions"]["base"], "base");
+    validateCaseAssumptions(data["assumptions"]["downside"], "downside");
+  }
+}
+
 // The generated file carries {}: no analyst state yet.
 function readAnalyst(): AnalystState | null {
-  const data = readJson("credit-snapshot-analyst") as Partial<AnalystState> | null;
-  if (
-    typeof data === "object" &&
-    data !== null &&
-    !Array.isArray(data) &&
-    Object.keys(data).length === 0
-  ) {
+  const data = readJson("credit-snapshot-analyst");
+  if (isPlainObject(data) && Object.keys(data).length === 0) {
     return null;
   }
-  if (data?.schema !== "credit-snapshot-analyst/1") {
+  if (!isPlainObject(data) || data["schema"] !== "credit-snapshot-analyst/1") {
     throw new Error("The saved analyst state is not credit-snapshot-analyst/1");
   }
-  return data as AnalystState;
+  validateAnalystFields(data);
+  return data as unknown as AnalystState;
 }
 
 // A file that cannot be read says so on the page and in the console; nothing is drawn from it.

@@ -1,10 +1,9 @@
 """S10.2: E-DL-03 (scope limits follow the reader rule), migrated off the workbook. The model
 reader (`credit_snapshot_model_blocks._blocks`, which fed the workbook's Model sheet) draws the
 History and Forecast scope-limit rows with module codes as module names and keeps the text
-exactly as written. GAP, reported in the slice report: `build_payload`'s model projection
-(`credit_snapshot_axis.project_snapshot_model`) keeps only period columns, so scope-limit text
-reaches no payload field; the check is therefore at the reader and the payload is checked for
-leaked module codes and the run id."""
+exactly as written. Scope-limit rows are excluded from drawn report sections while supporting
+`asReportedTables` are retained separately on Model; the check is therefore at the reader and the
+payload is checked for leaked module codes and the run id."""
 
 from __future__ import annotations
 

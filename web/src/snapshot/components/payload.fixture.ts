@@ -159,6 +159,7 @@ export function makePayload(): SnapshotPayload {
     transaction: null,
     capitalStructure: {
       unit: null,
+      evComparable: true,
       ltmAdjEbitda: null,
       ltmStructuringEbitda: null,
       instruments: [],

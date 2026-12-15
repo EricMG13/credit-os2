@@ -101,10 +101,13 @@ export function ScrubberField({
 
   const up = (event: PointerEvent<HTMLInputElement>) => {
     const current = drag.current;
+    if (current === null) return;
     drag.current = null;
     // Released after the drag is cleared, so the leave it may fire switches the highlight off.
-    event.currentTarget.releasePointerCapture(event.pointerId);
-    if (current === null) return;
+    const target = event.currentTarget as { hasPointerCapture?: (id: number) => boolean };
+    if (target.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
     if (current.moved) onActive(false);
     else input.current?.focus();
   };

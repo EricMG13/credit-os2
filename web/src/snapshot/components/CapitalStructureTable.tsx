@@ -53,12 +53,14 @@ function NumberField({
   value,
   onValue,
   edit,
+  disabled = false,
   note,
 }: {
   label: string;
   value: number | null;
   onValue: (n: number | null) => void;
   edit: boolean;
+  disabled?: boolean;
   note?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -70,7 +72,7 @@ function NumberField({
         <input
           aria-label={label}
           inputMode="decimal"
-          disabled={note !== undefined}
+          disabled={disabled || note !== undefined}
           className={`${FIELD_BASE} w-24`}
           value={text}
           onChange={(e) => {
@@ -127,12 +129,14 @@ export function CapitalStructureTable({
   const {
     valuation: { ev, equity, multiple },
     error: valuationError,
-  } = solveValuation({
-    ltmEbitda,
-    netDebt,
-    evMultipleInput: analyst.evMultiple,
-    equityValueInput: analyst.equityValue,
-  });
+  } = capital.evComparable
+    ? solveValuation({
+        ltmEbitda,
+        netDebt,
+        evMultipleInput: analyst.evMultiple,
+        equityValueInput: analyst.equityValue,
+      })
+    : { valuation: { ev: null, equity: null, multiple: null }, error: null };
   const setInput = (key: string, value: string) => {
     setAnalyst((s) => ({ ...s, inputs: { ...s.inputs, [key]: value } }));
   };
@@ -147,7 +151,7 @@ export function CapitalStructureTable({
         }}
       />
     ) : (
-      orDash(written ?? analyst.inputs[key] ?? null)
+      orDash(written ?? (analyst.inputs[key]?.trim() ? analyst.inputs[key] : null))
     );
   const sharePct = (v: string | null) => <Share amount={parseNum(v)} ev={ev} />;
   const total = (label: string, value: ReactNode, share: ReactNode = "–") => (
@@ -174,7 +178,12 @@ export function CapitalStructureTable({
           label={onStructuring ? "EV multiple (x, on Structuring EBITDA)" : "EV multiple (x)"}
           value={analyst.evMultiple}
           edit={edit}
-          note={ltmEbitda === null || ltmEbitda <= 0 ? "LTM EBITDA unavailable" : undefined}
+          disabled={!capital.evComparable}
+          note={
+            capital.evComparable && (ltmEbitda === null || ltmEbitda <= 0)
+              ? "LTM EBITDA unavailable"
+              : undefined
+          }
           onValue={(n) => {
             setAnalyst((s) => ({ ...s, evMultiple: n, equityValue: null }));
           }}
@@ -183,10 +192,14 @@ export function CapitalStructureTable({
           label="Equity value"
           value={analyst.equityValue}
           edit={edit}
+          disabled={!capital.evComparable}
           onValue={(n) => {
             setAnalyst((s) => ({ ...s, equityValue: n, evMultiple: null }));
           }}
         />
+        {!capital.evComparable && (
+          <span className="text-sm text-text-secondary">EBITDA and Net debt units differ</span>
+        )}
         {edit && (
           <button
             type="button"
@@ -238,9 +251,15 @@ export function CapitalStructureTable({
                 <td className="px-2 text-right tabular-nums">{orDash(inst.outstanding)}</td>
                 <td className="px-2 text-right tabular-nums">{orDash(inst.structuringMultiple)}</td>
                 <td className="px-2 text-right tabular-nums">{orDash(inst.multiple)}</td>
-                <td className="px-2 text-right">{sharePct(inst.outstanding)}</td>
+                <td className="px-2 text-right">
+                  {capital.evComparable && inst.evShareComparable
+                    ? sharePct(inst.outstanding)
+                    : "–"}
+                </td>
                 <td className="px-2">{entry(`figi:${inst.id}`, `FIGI ${inst.name}`, inst.figi)}</td>
-                <td className="px-2">{orDash(inst.facilityRatings)}</td>
+                <td className="px-2">
+                  {entry(`rating:${inst.id}`, `Facility rating ${inst.name}`, inst.facilityRatings)}
+                </td>
                 <td className="px-2">
                   <span className="inline-flex items-center gap-1 whitespace-nowrap">
                     {entry(`bid:${inst.id}`, `Bid ${inst.name}`, inst.bid, "w-16")} /{" "}
@@ -258,13 +277,25 @@ export function CapitalStructureTable({
             {total(
               "Finance leases",
               amount(capital.financeLeases),
-              sharePct(capital.financeLeases),
+              capital.evComparable ? sharePct(capital.financeLeases) : "–",
             )}
-            {total("Total debt", amount(capital.totalDebt), sharePct(capital.totalDebt))}
+            {total(
+              "Total debt",
+              amount(capital.totalDebt),
+              capital.evComparable ? sharePct(capital.totalDebt) : "–",
+            )}
             {total("Cash", amount(capital.cash))}
             {total("Net debt", amount(capital.netDebt))}
-            {total("Equity (implied)", money(equity), <Share amount={equity} ev={ev} />)}
-            {total("Enterprise value", money(ev), ev !== null && ev > 0 ? "100%" : "–")}
+            {total(
+              "Equity (implied)",
+              money(equity),
+              capital.evComparable ? <Share amount={equity} ev={ev} /> : "–",
+            )}
+            {total(
+              "Enterprise value",
+              money(ev),
+              capital.evComparable && ev !== null && ev > 0 ? "100%" : "–",
+            )}
           </tbody>
         </table>
       </ScrollRegion>

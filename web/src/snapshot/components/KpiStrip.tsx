@@ -12,7 +12,13 @@ const TILES = [
   ["liquidity", "Liquidity"],
 ] as const;
 
-export function KpiStrip({ kpis }: { kpis: SnapshotPayload["kpis"] }) {
+export function KpiStrip({
+  kpis,
+  modifiedKpis,
+}: {
+  kpis: SnapshotPayload["kpis"];
+  modifiedKpis?: ReadonlySet<keyof SnapshotPayload["kpis"]>;
+}) {
   return (
     <section
       aria-label="Key figures"
@@ -22,10 +28,18 @@ export function KpiStrip({ kpis }: { kpis: SnapshotPayload["kpis"] }) {
         const card = kpis[key];
         // CS-10: the Valuation tile is the score alone, never a recommendation word.
         const shown = key === "valuation" ? card.value : card.value === null ? null : card.display;
+        const modified = modifiedKpis?.has(key) === true;
         return (
           <div key={key} className="p-3">
             <div className="flex items-center justify-between gap-1">
-              <h2 className="text-xs font-medium text-text-secondary">{label}</h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-xs font-medium text-text-secondary">{label}</h2>
+                {modified && (
+                  <span className="rounded-ds-xs bg-pastel-amber-fill px-1.5 py-0.5 text-xs font-medium text-pastel-amber-ink">
+                    What-if
+                  </span>
+                )}
+              </div>
               <TraceButton traceId={card.traceId} label={label} />
             </div>
             <p data-testid={`kpi-${key}`} className="text-2xl font-semibold text-text-primary">
