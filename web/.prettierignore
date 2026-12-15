@@ -3,3 +3,4 @@ dist/
 node_modules/
 package-lock.json
 src/pages/connected/report/leads/fixtures/*.md
+src/front/keys/
