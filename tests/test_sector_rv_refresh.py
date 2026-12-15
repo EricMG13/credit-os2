@@ -1011,7 +1011,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # measured 1,705,034 characters (+303), 1,710,958 bytes (was 1,710,655, +303).
     # QA root cause S6a (#660): +334 characters and +334 bytes (ASCII text) on main's totals above:
     # 1,705,368 characters, 1,711,292 bytes.
-    # QA root cause S6d (#676): -5 characters and -5 bytes (characters measured): 1,705,363 characters, 1,711,287 bytes.
+    # QA root cause S6d (#676): -5 characters and -5 bytes (characters measured): 1,705,363
+    # characters, 1,711,287 bytes.
     # QA root cause S6b (#662, on #661 and #676): +1,710 characters and +1,710 bytes: 1,707,073
     # characters, 1,712,997 bytes.
     assert total <= 1_712_997
