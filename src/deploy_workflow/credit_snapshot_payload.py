@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -309,7 +309,13 @@ class _Context:
     traces: _Traces
     money: _Money
     blocks: Mapping[tuple[str, str], tuple[snap.SnapshotCell, ...]]
-    clean: Callable[[str], str]
+    cleaner: _Cleaner
+
+    def clean(self, value: str) -> str:
+        return self.cleaner.text(value)
+
+    def clean_label(self, value: str, extras: Sequence[str] = ()) -> str:
+        return self.cleaner.label(value, extras)
 
     def cells(self, name: str, sheet: str = "Snapshot") -> tuple[snap.SnapshotCell, ...]:
         return self.blocks.get((sheet, name), ())
@@ -420,18 +426,22 @@ def _model_section(
     ctx: _Context, block: snap.Block, ids: Mapping[str, str]
 ) -> dict[str, Any] | None:
     title = block.name
-    clean = ctx.clean
     periods = list(ids)
+    every = {name: cells for name, cells in _by_row(block.cells) if name != "Gap"}
     found = [
-        (name, {c.column: c for c in cells if c.column in periods})
-        for name, cells in _by_row(block.cells)
-        if name != "Gap"
+        (name, {c.column: c for c in cells if c.column in periods}) for name, cells in every.items()
     ]
     names = [name for name, cells in found if cells]
     styles = axis_mod._row_styles(title, names)
     parents = _group_parents(title, names)
     taken: set[str] = set()
-    labels = {name: _unique(clean(name), taken) for name in names}
+    cleaned = {
+        name: ctx.clean_label(
+            name, _row_extras(every[name], ctx.model.row_suffixes.get((title, name)))
+        )
+        for name in names
+    }
+    labels = {name: _unique(cleaned[name], taken) for name in names}
     rows = []
     for name, cells in found:
         if not cells:
@@ -441,7 +451,7 @@ def _model_section(
         kind = _format_kind(title, name, unit)
         style, display = styles[name]
         if display.startswith(name):  # a synthesized suffix ("(unrealised)") follows the name
-            display = clean(name) + display[len(name) :]
+            display = cleaned[name] + display[len(name) :]
         total = labels.get(parents.get(name, ""))
         rows.append(
             {
@@ -705,7 +715,7 @@ def _build_meta(ctx: _Context, has_deal: bool) -> dict[str, Any]:
     run_kind = next((c.text for c in ctx.cells("Header") if c.row == "Run kind"), "")
     return {
         "issuer": ctx.snapshot.issuer,
-        "issuerSlug": _slug(ctx.snapshot.issuer),
+        "issuerSlug": "",  # set by `build_payload` from the cleaned issuer
         "asOf": ctx.snapshot.as_of,
         "pathwayTitle": ctx.snapshot.pathway_title,
         "runKind": run_kind,
@@ -806,7 +816,7 @@ def _portfolio(ctx: _Context, view: snap.ReferenceView) -> dict[str, Any]:
     proposed recommendation can be computed: both stay None."""
     return {
         "key": view.key,
-        "name": view.name,
+        "name": ctx.clean_label(view.name),
         "asOf": view.as_of,
         "state": view.state,
         "message": NO_VALUATION if view.state == "stored" else view.message,
@@ -898,7 +908,7 @@ def _labelled(ctx: _Context, prefix: str) -> list[dict[str, Any]]:
 
 def _performance(ctx: _Context) -> dict[str, Any]:
     cells = [c for c in ctx.cells("Historical performance") if c.row.startswith("Bottom line")]
-    words = [text for cell in cells if (text := _text(cell))]
+    words = [ctx.clean(text) for cell in cells if (text := _text(cell))]
     trace_id = ctx.first_trace(cells, "No recent performance is stated.")
     return {"value": "\n\n".join(words) or None, "traceId": trace_id}
 
@@ -983,8 +993,14 @@ def _bridge_steps(rows: _Rows) -> tuple[_Steps, dict[str, _Steps]]:
     return endpoints, steps
 
 
-def _step_values(steps: _Steps) -> list[dict[str, Any]]:
-    return [{"label": row, "value": _figure_of(cells.get("Amount"))} for row, cells in steps]
+def _step_values(ctx: _Context, steps: _Steps) -> list[dict[str, Any]]:
+    return [
+        {
+            "label": ctx.clean_label(row, _row_extras(cells.values())),
+            "value": _figure_of(cells.get("Amount")),
+        }
+        for row, cells in steps
+    ]
 
 
 def _adjustments_total(steps: Mapping[str, _Steps]) -> str | None:
@@ -1047,11 +1063,11 @@ def _build_bridge(ctx: _Context) -> dict[str, Any]:
         "period": _bridge_period(ctx, steps),
         "unit": unit,
         "reported": _figure_of(endpoints[0][1].get("Amount")) if endpoints else None,
-        "realisedAddBacks": _step_values(steps["realised"]),
+        "realisedAddBacks": _step_values(ctx, steps["realised"]),
         "adjustmentsTotal": _adjustments_total(steps),
         "adjEbitda": _figure_of(totals.get("Adj. EBITDA", {}).get("Value")),
-        "unrealisedAddBacks": _step_values(steps["unrealised"]),
-        "unclassifiedAddBacks": _step_values(steps["unclassified"]),
+        "unrealisedAddBacks": _step_values(ctx, steps["unrealised"]),
+        "unclassifiedAddBacks": _step_values(ctx, steps["unclassified"]),
         "structuringEbitda": _figure_of(structuring),
         "gapReason": _bridge_gap(ctx, totals),
         "traceId": _bridge_trace(ctx, totals, endpoints),
@@ -1070,7 +1086,9 @@ def _build_transaction(ctx: _Context) -> dict[str, Any] | None:
         "rows": [
             {
                 "key": f"{key}|{at}",
-                "label": f"{ctx.clean(cell.row)} · {ctx.clean(cell.column)}",
+                "label": " · ".join(
+                    (ctx.clean_label(cell.row, _row_extras((cell,))), ctx.clean(cell.column))
+                ),
                 "value": _text(cell),
                 "analystSlot": cell.kind == snap.ANALYST,
             }
@@ -1095,7 +1113,7 @@ def _instrument(
     anchor = cells.get("Principal") or next(iter(cells.values()))
     return {
         "id": f"inst-{at}",
-        "name": text("Instrument") or row,
+        "name": text("Instrument") or ctx.clean_label(row, _row_extras(cells.values())),
         "currency": text("Currency"),
         "couponMargin": text("Coupon or Margin"),
         "spreadBps": figure("Spread (bps)"),
@@ -1114,11 +1132,13 @@ def _instrument(
     }
 
 
-def _maturity_wall(rows: _Rows, instruments: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+def _maturity_wall(
+    ctx: _Context, rows: _Rows, instruments: Sequence[Mapping[str, Any]]
+) -> list[dict[str, str]]:
     """Principal by maturity year and ranking. Money of two currencies is never summed: when the
     wall holds more than one, each entry names its currency."""
     dated = [
-        (str(day.year), _text(cells.get("Ranking")) or "Ranking not stated", item)
+        (str(day.year), ctx.clean(_text(cells.get("Ranking")) or "Ranking not stated"), item)
         for (_, cells), item in zip(rows, instruments, strict=True)
         if item["outstanding"] is not None
         and (day := snap.read_day(item["maturity"] or "")) is not None
@@ -1126,7 +1146,8 @@ def _maturity_wall(rows: _Rows, instruments: Sequence[Mapping[str, Any]]) -> lis
     mixed = len({item["currency"] for _, _, item in dated}) > 1
     found: dict[tuple[str, str], list[str]] = {}
     for year, ranking, item in dated:
-        seniority = f"{ranking} ({item['currency'] or 'currency not stated'})" if mixed else ranking
+        currency = ctx.clean(item["currency"] or "currency not stated")
+        seniority = f"{ranking} ({currency})" if mixed else ranking
         found.setdefault((year, seniority), []).append(item["outstanding"])
     return [
         {"year": year, "seniority": seniority, "amount": _total(amounts)}
@@ -1157,7 +1178,7 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
         "totalDebt": tile.value("Balance sheet", "Total debt"),
         "cash": tile.value("Balance sheet", "Cash"),
         "netDebt": tile.value("Balance sheet", "Net debt"),
-        "maturityWall": _maturity_wall(rows, instruments),
+        "maturityWall": _maturity_wall(ctx, rows, instruments),
         "traceId": ctx.first_trace(
             ctx.cells("Capital structure"), "No capital structure is stated."
         ),
@@ -1233,7 +1254,7 @@ def _is_placeholder_peer(row: str, cells: Mapping[str, snap.SnapshotCell]) -> bo
 def _issuer_rows(ctx: _Context) -> list[dict[str, Any]]:
     return [
         _peer(
-            row,
+            ctx.clean_label(row, _row_extras(cells.values())),
             {column: _text(cell) for column, cell in cells.items()},
             ctx.traces.cell(next(iter(cells.values()))),
         )
@@ -1443,6 +1464,51 @@ _OPAQUE = frozenset(
 _DYNAMIC_KEYS = frozenset(("figures",))
 
 
+# Suffixes the builders append to a row name; a Bloomberg code closes the name before them.
+_SYNTHESIZED_SUFFIXES = (
+    *(" (unclassified)", " (unrealised)", " (add-back)", " (segment)", " (facility)", " (KPI)"),
+    *(" (driver)", " (mixed currency)", " (Net debt data)", " (currency not entered)", " YoY"),
+    *(" reference rate", " interest rate"),
+)
+_COPY_SUFFIX = re.compile(r" \([1-9]\d*\)$")
+
+
+def _row_extras(
+    cells: Iterable[snap.SnapshotCell], model_suffix: str | None = None
+) -> tuple[str, ...]:
+    """The row suffixes the run recorded for a row: its cells' and the Model's."""
+    found = {cell.row_suffix for cell in cells if cell.row_suffix}
+    return (*found, model_suffix) if model_suffix else tuple(found)
+
+
+def _trailing_paren_suffix(value: str, written: frozenset[str]) -> str:
+    """A trailing ` (...)` the run did not write: a money unit, or a note after a written name."""
+    ends = [start for start, end in snap._balanced_brackets(value) if end == len(value)]
+    start = min(ends, default=0)
+    if start < 2 or value[start - 1] != " " or value[start] != "(" or value in written:
+        return ""
+    unit = snap._money_unit_parts(value[start + 1 : -1]) is not None
+    return value[start - 1 :] if unit or value[: start - 1] in written else ""
+
+
+def _trailing_suffix(value: str, extras: Sequence[str], written: frozenset[str]) -> str:
+    extra = max((e for e in extras if e and value.endswith(e)), key=len, default="")
+    copy = _COPY_SUFFIX.search(value)
+    fixed = next((s for s in _SYNTHESIZED_SUFFIXES if value.endswith(s)), "")
+    return extra or (copy[0] if copy else "") or fixed or _trailing_paren_suffix(value, written)
+
+
+def _peel_suffixes(
+    value: str, extras: Sequence[str], written: frozenset[str]
+) -> tuple[str, list[str]]:
+    """(the name without its synthesized suffixes, those suffixes in their written order)."""
+    parts: list[str] = []
+    while (part := _trailing_suffix(value, extras, written)) and value[: -len(part)].strip():
+        parts.insert(0, part)
+        value = value[: -len(part)]
+    return value, parts
+
+
 @dataclass(frozen=True)
 class _Cleaner:
     """Every string drawn outside `sources`: Bloomberg codes closing a name are left off (D216),
@@ -1453,13 +1519,15 @@ class _Cleaner:
     module_names: Mapping[str, str]
     run_id: str
     issuer: str
+    written: frozenset[str] = frozenset()  # every text the run's handoffs write
 
     def text(self, value: str) -> str:
         if value == self.issuer:
-            if _ISSUER_LEAKS.search(value) or self._runs(value):
+            leak = _ISSUER_LEAKS.search(value) or snap.contains_reference(value)
+            if leak or self._runs(value):
                 _LOG.warning("credit snapshot payload: a text showing provenance was replaced")
                 return snap.SOURCE_REFERENCE
-            return value
+            return self.names.label(value)
         drawn = self.names.label(value)
         if snap.contains_reference(drawn) or self._runs(drawn):
             words = snap.without_references(drawn)
@@ -1472,6 +1540,27 @@ class _Cleaner:
 
     def _runs(self, value: str) -> bool:
         return bool(self.run_id) and self.run_id in value
+
+    def label(self, value: str, extras: Sequence[str] = ()) -> str:
+        """A row label: the name drawn without its closing code, the suffixes the builders added
+        (and the run's `extras`) kept as they are."""
+        base, parts = _peel_suffixes(value, extras, self.written)
+        return self.text(self.text(base) + "".join(self._suffix(part) for part in parts))
+
+    def _suffix(self, part: str) -> str:
+        body = part.lstrip()
+        if part in _SYNTHESIZED_SUFFIXES or _COPY_SUFFIX.fullmatch(part):
+            return part
+        lead = part[: len(part) - len(body)]
+        if snap._balanced_brackets(body)[-1:] == [(0, len(body))] and body.startswith("("):
+            inner = self.label(body[1:-1])
+            return f"{lead}({inner})" if inner else ""
+        return lead + self.text(body)
+
+    def issuer_slug(self, cleaned_issuer: str) -> str:
+        slug = _slug(cleaned_issuer)
+        leak = _ISSUER_LEAKS.search(slug) or self._runs(slug)
+        return "issuer" if cleaned_issuer == snap.SOURCE_REFERENCE or leak else slug
 
     def tree(self, value: Any, key: str = "") -> Any:
         """Cleans the words. A fixed key and an opaque field (an id, a state, a format) are left
@@ -1491,9 +1580,7 @@ class _Cleaner:
 # --- The payload -------------------------------------------------------------------------------
 
 
-def _context(
-    snapshot: snap.Snapshot, names: Mapping[str, str], clean: Callable[[str], str]
-) -> _Context:
+def _context(snapshot: snap.Snapshot, names: Mapping[str, str], cleaner: _Cleaner) -> _Context:
     model = axis_mod.project_snapshot_model(snapshot)
     currency, scale = snap._money_unit_parts(model.unit) or (None, None)
     return _Context(
@@ -1502,7 +1589,7 @@ def _context(
         _Traces(names),
         _Money(currency, scale),
         {(block.sheet, block.name): block.cells for block in snapshot.blocks},
-        clean,
+        cleaner,
     )
 
 
@@ -1512,10 +1599,11 @@ def build_payload(
     """The report's data for `snapshot`. `rv_peer_extract` is the run's selected RV peers in
     selection order (D410); without it no peer row is drawn."""
     module_names = chips.module_names(snapshot.pathway)
+    written = frozenset(text for texts in snapshot.handoff_names.values() for text in texts)
     cleaner = _Cleaner(
-        dn.Names(snapshot.handoff_names), module_names, snapshot.run_id, snapshot.issuer
+        dn.Names(snapshot.handoff_names), module_names, snapshot.run_id, snapshot.issuer, written
     )
-    ctx = _context(snapshot, module_names, cleaner.text)
+    ctx = _context(snapshot, module_names, cleaner)
     extract = rv_peer_extract or ()
     model = _build_model(ctx)
     transaction = _build_transaction(ctx)
@@ -1534,6 +1622,6 @@ def build_payload(
         "model": model,
     }
     payload: dict[str, Any] = cleaner.tree(drawn)
-    payload["meta"]["issuerSlug"] = _slug(snapshot.issuer)
+    payload["meta"]["issuerSlug"] = cleaner.issuer_slug(payload["meta"]["issuer"])
     payload["sources"] = _build_sources(ctx, extract)
     return payload

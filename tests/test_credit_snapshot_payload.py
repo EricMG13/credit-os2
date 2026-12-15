@@ -922,10 +922,12 @@ def test_m2_a_short_run_id_corrupts_no_key_trace_id_or_period_id(snapshots, tmp_
         y["period_id"] for y in (*engine["base_years"], *engine["downside_years"])
     }
     assert engine_ids <= set(ids)
-    for card in p["kpis"].values():
-        model = card.get("model")
-        if model:
-            assert {model["primaryPeriodId"], *model["comparePeriodIds"]} <= set(ids)
+    refs = [card["modelRef"] for card in p["kpis"].values() if card["modelRef"]]
+    assert refs
+    row_ids = {r["id"] for s in p["model"]["sections"] for r in s["rows"]}
+    for ref in refs:
+        assert ref["rowId"] in row_ids
+        assert {ref["primaryPeriodId"], *ref["comparePeriodIds"]} <= set(ids)
 
 
 def test_m3_a_model_output_row_carries_the_files_sha256(tmp_path):
@@ -971,3 +973,191 @@ def test_l4_a_blank_figure_and_a_none_quote_are_absent_not_crashes(snapshots):
     [peer] = p["relativeValue"]["peerRows"]
     assert peer["figures"]["Spread"] is None
     assert (peer["bid"], peer["mid"]) == (None, None)
+
+
+# --- Fix round 2: residual issuer, slug and suffix leaks (H1-R, M1-R) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    (
+        "file:///etc/passwd",
+        "www.evil.test",
+        "javascript:alert(1)",
+        "vbscript:msgbox(1)",
+        "mailto:a@evil.test",
+        "data:text/html,x",
+        "Acme report.pdf",
+        "Acme /etc/passwd",
+        "Acme ~/secret/file",
+    ),
+)
+def test_h1r_issuer_address_and_file_references_are_replaced(snapshots, bad):
+    assert cleaner(issuer=bad).text(bad) == snap.SOURCE_REFERENCE
+    p = payload_mod.build_payload(replace(snapshots["full"], issuer=bad))
+    assert (p["meta"]["issuer"], p["meta"]["issuerSlug"]) == (snap.SOURCE_REFERENCE, "issuer")
+    for path, text in outside_sources(p):
+        assert bad not in text, (path, text)
+
+
+@pytest.mark.parametrize(
+    ("issuer", "expected_issuer", "expected_slug"),
+    (
+        ("Acme CP-1", snap.SOURCE_REFERENCE, "issuer"),
+        ("20260331-120000-01", snap.SOURCE_REFERENCE, "issuer"),
+        ("Acme synthetic-run-0001", snap.SOURCE_REFERENCE, "issuer"),
+        ("CP 1 Holdings", "CP 1 Holdings", "issuer"),
+        ("Acme / BL4793859", "Acme", "acme"),
+        ("Amazon.com, Inc.", "Amazon.com, Inc.", "amazon-com-inc"),
+    ),
+)
+def test_h1r_issuer_slug_uses_cleaned_issuer_and_blocks_synthesized_codes(
+    snapshots, issuer, expected_issuer, expected_slug
+):
+    full = replace(snapshots["full"], issuer=issuer, run_id="synthetic-run-0001")
+    p = payload_mod.build_payload(full)
+    assert (p["meta"]["issuer"], p["meta"]["issuerSlug"]) == (expected_issuer, expected_slug)
+    for path, text in outside_sources(p):
+        assert text == expected_issuer or LEAKS.search(text) is None, (path, text)
+        assert "synthetic-run-0001" not in text and "BL4793859" not in text, (path, text)
+
+
+def _synergies(full: snap.Snapshot, code: str) -> dict:
+    """`full` with its `Run-rate synergies` add-back written with a closing Bloomberg `code`."""
+    old, new = "Run-rate synergies", f"Run-rate synergies / {code}"
+    handoffs_ = {
+        m: raw.replace(old.encode(), new.encode()) for m, raw in full.model_handoffs.items()
+    }
+    blocks = tuple(
+        replace(b, cells=tuple(replace(c, row=c.row.replace(old, new)) for c in b.cells))
+        for b in full.blocks
+    )
+    return payload_mod.build_payload(replace(full, blocks=blocks, model_handoffs=handoffs_))
+
+
+def test_m1r_unclassified_addback_strips_bloomberg_code_in_id_label_and_display(snapshots):
+    p = _synergies(snapshots["full"], "BL4793859")
+    [row] = [r for s in p["model"]["sections"] for r in s["rows"] if "synergies" in r["label"]]
+    name = "Run-rate synergies (unclassified)"
+    assert (row["id"], row["label"], row["display"]) == (f"Income statement|{name}", name, name)
+    assert not any("BL4793859" in text for _, text in outside_sources(p))
+
+
+_WRITTEN = frozenset({"Revolver / BL4793859", "Term Loan B / BL1111111 (EUR)"})
+LABELS = (
+    ("Run-rate synergies / BL4793859 (unclassified)", (), "Run-rate synergies (unclassified)"),
+    ("Run-rate synergies / BL4793859 (unrealised)", (), "Run-rate synergies (unrealised)"),
+    ("Cash / BL4793859 (facility)", (), "Cash (facility)"),
+    ("DSO / BL4793859 (KPI)", (), "DSO (KPI)"),
+    ("Aerospace / BL4793859 YoY", (), "Aerospace YoY"),
+    ("Aerospace / BL4793859 (segment) YoY", (), "Aerospace (segment) YoY"),
+    ("Term Loan B / BL4793859 (USD m)", (), "Term Loan B (USD m)"),
+    ("Term Loan B / BL4793859 (USD m) (2)", (), "Term Loan B (USD m) (2)"),
+    (
+        "Run-rate synergies (Phase 1 (Q2)) / BL4793859 (unclassified)",
+        (),
+        "Run-rate synergies (Phase 1 (Q2)) (unclassified)",
+    ),
+    ("Term Loan B / BL4793859 (100 (est))", (" (100 (est))",), "Term Loan B (100 (est))"),
+    (
+        "Term Loan B / BL4793859 (Proxy / BL9999999 (USD m))",
+        (" (Proxy / BL9999999 (USD m))",),
+        "Term Loan B (Proxy (USD m))",
+    ),
+    (
+        "Term Loan B / BL4793859 (f3) (facility) (2)",
+        (" (f3)",),
+        "Term Loan B (f3) (facility) (2)",
+    ),
+    ("Retail / BL1111111 Gross margin", (" Gross margin",), "Retail Gross margin"),
+    ("Term Loan B / BL4793859 (EUR)", (" (EUR)",), "Term Loan B (EUR)"),
+    ("Revolver / BL4793859 (f3)", (), "Revolver (f3)"),
+    ("Term Loan B / BL1111111 (EUR)", (), "Term Loan B / BL1111111 (EUR)"),
+    ("Report (G1)", (" (G1)",), snap.SOURCE_REFERENCE),
+)
+
+
+@pytest.mark.parametrize(("value", "extras", "expected"), LABELS)
+def test_m1r_cleaner_label_handles_synthesized_suffixes_nested_parens_and_authored_parens(
+    value, extras, expected
+):
+    c = payload_mod._Cleaner(
+        payload_mod.dn.Names({}), {}, "synthetic-run-0001", "Acme plc", _WRITTEN
+    )
+    assert c.label(value, extras) == expected
+    assert c.text(c.label(value, extras)) == c.label(value, extras)
+
+
+def test_m1r_other_composed_and_numbered_surfaces_strip_bloomberg_codes(snapshots, tmp_path):
+    full = snapshots["full"]
+    code = "BL4793859"
+
+    def cells(block: str, row: str, column: str, text: str, suffix: str = "") -> snap.SnapshotCell:
+        return replace(cell(block, row, column, text), row_suffix=suffix)
+
+    def built(name: str, *new: snap.SnapshotCell) -> dict:
+        return build_with(full, name, new)
+
+    outputs = [
+        built(
+            "EBITDA bridge",
+            cells("EBITDA bridge", f"Reported / {code}", "Amount", "1"),
+            cells("EBITDA bridge", f"Synergies / {code} (2)", "Amount", "2", " (2)"),
+            cells("EBITDA bridge", f"Synergies / {code}", "Amount", "3"),
+        ),
+        built(
+            "Transaction summary",
+            cells("Transaction summary", f"Fee / {code}", "Amount", "1"),
+            cells("Transaction summary", f"Fee / {code} (2)", "Amount", "2", " (2)"),
+        ),
+        built(
+            "Capital structure",
+            cells("Capital structure", f"Term Loan B / {code} (2)", "Principal", "5", " (2)"),
+            cells(
+                "Capital structure", f"Term Loan B / {code} (2)", "Maturity", "2031-01-01", " (2)"
+            ),
+            cells("Capital structure", f"Term Loan B / {code} (2)", "Currency", "USD", " (2)"),
+            cells(
+                "Capital structure",
+                f"Term Loan B / {code} (2)",
+                "Ranking",
+                f"Senior secured / {code}",
+            ),
+            cells("Capital structure", "Notes", "Principal", "5"),
+            cells("Capital structure", "Notes", "Maturity", "2031-01-01"),
+            cells("Capital structure", "Notes", "Currency", "EUR"),
+            cells("Capital structure", "Notes", "Ranking", f"Senior secured / {code}"),
+        ),
+        built(
+            "Peers and relative value",
+            cells(
+                "Peers and relative value", f"Peer Co / {code} (2)", "FIGI", "BBG000SYNTH1", " (2)"
+            ),
+        ),
+        built(
+            "Historical performance",
+            cells("Historical performance", "Bottom line 1", "Text", f"One / {code}"),
+            cells("Historical performance", "Bottom line 2", "Text", f"Two / {code}"),
+        ),
+    ]
+    for p in outputs:
+        assert not any(code in text for _, text in outside_sources(p))
+    portfolio = replace(full.references[0], name=f"CLO / {code} (2)") if full.references else None
+    if portfolio is not None:
+        p = payload_mod.build_payload(replace(full, references=(portfolio,)))
+        assert not any(code in text for _, text in outside_sources(p))
+    interim = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    blocks = tuple(
+        replace(
+            b,
+            cells=tuple(
+                replace(c, row=f"Aerospace / {code}", row_suffix=" (100 (est))")
+                if (b.name, c.row) == ("Income statement", "Revenue")
+                else c
+                for c in b.cells
+            ),
+        )
+        for b in interim.blocks
+    )
+    p = payload_mod.build_payload(replace(interim, blocks=blocks))
+    assert not any(code in text for _, text in outside_sources(p))
