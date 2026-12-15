@@ -54,6 +54,10 @@ WRITTEN_LIMIT = (
     "The calculation record also preserves the module's own forecast lines in their stated "
     "unit. The inputs and written lines are unreviewed."
 )
+NO_FACILITY_LIMIT = (
+    "The forecast carries no facility detail: no facility's maturity, repayment or undrawn "
+    "expiry is reflected in its debt, interest or liquidity."
+)
 # Owner, 2026-11-11: a forecast works from layer 1 and is better with CP-2G. Without CP-2G the
 # source is CP-1's run-rate block, and the published limit says so.
 LAYER1_LIMIT = (
@@ -1922,7 +1926,8 @@ def model_files(
     currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
     operands, results, plan = _computed(inputs)
     facilities = inputs.facilities
-    if check_rows and source == "CP-2G" and inputs.schema_version == SCHEMA_VERSION_V2:
+    publish_v2 = check_rows and source == "CP-2G" and inputs.schema_version == SCHEMA_VERSION_V2
+    if publish_v2:
         _withhold_unless_agreed(handoff.decode("utf-8"), inputs, results)
     outputs = {
         case: {
@@ -1943,6 +1948,8 @@ def model_files(
         if facilities is None or plan is None
         else _facility_detail(inputs, facilities, plan, cp1_text)
     )
+    if publish_v2 and facilities is None and NO_FACILITY_LIMIT not in inputs.scope_limits:
+        limits.append(NO_FACILITY_LIMIT)
     exact = _json(
         {
             "schema_version": "cpos-forecast-exact/1",
