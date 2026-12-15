@@ -736,20 +736,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
 
-## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
-
-- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
-  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
-  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
-  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
-  shared screens (later ruled visible when non-private; see the #478 entry); amended
-  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
-- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
-- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
-- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
-  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
-  check; full suite not run.
-
 ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
 
 - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
@@ -768,50 +754,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
   `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
   reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
-
-## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
-
-- **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
-  `X-Coverage-Schema: 2`, which the owner approved on 2026-12-06 ("yes, add a v2 PUT route"). PUT only; no v2
-  GET or POST. The owner also chose, on 2026-12-06, that the v2 409 carries `currentRevision` (an int).
-  The Lows:
-  - a failed share check answers 503, a disabled or invalid owner 403, and a private selector 400;
-  - the hidden desk-default clear takes only `{"deskDefault": false}`;
-  - `update` judges the view once;
-  - a non-owner deleting a hidden screen gets 404;
-  - the alert pass remembers a failed owner lookup.
-- **Answer keys:** `tests/test_screens_review478_answer_key.py`, `tests/test_screens_v2_put_answer_key.py`,
-  `..._round1_...` and `..._round2_...`. Each key was committed before its fix. The coordinator amended its own
-  keys three times:
-  - `3e5bbd56`: the header case renames the screen, because an unchanged PUT is a store no-op. This is pinned
-    elsewhere; the pre-merge review judged it sound.
-  - `9cd1dd7a`: the handler double now uses a real `HTTPMessage`.
-  - `388fbf16`: the stale-409 test expects `currentRevision`.
-
-  `tests/test_screens_v2_store_answer_key.py` is untouched.
-- **Reviews:**
-  - `/advisor` on the plan.
-  - `mx-precise`: pass, Lows only.
-  - `mx-adversary`: 2 Medium, fixed in round 1. The rounds 1–2 re-review found no High or Medium.
-  - `mx-architect` pre-merge: 2 Medium, fixed in rounds 1 and 2.
-  - `/security-review`: no findings.
-  - `/code-review`: nits only.
-- **Checks:** targeted screens, watchlists and repo-rule tests: 501 passed. `tools/quality_gate.py`: 0 findings.
-- **Ledger:**
-  - #478 Lows 1–5: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort=medium cost=subscription.
-  - v2 PUT route: agent=mx-feature fix-rounds=2 gates-first-pass=y (round 1 Medium: v2 skipped the v1 level rule,
-    and errors lacked the spec envelope; round 2: `currentRevision`, from the owner's ruling on that Medium).
-    model=sonnet effort=medium cost=subscription.
-- **Not verified:**
-  - No browser check: there is no UI change, and no shipped client calls PUT. Full and slow suites not run.
-  - Absent skills, skipped: `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer`.
-  - Accepted Lows:
-    - An Admin can tell a hidden desk default exists from a 409.
-    - In a race, an Admin can read the revision of a screen that has just become hidden.
-    - Refusals made before the store (malformed id, unparseable body, bad selector) keep the v1 body.
-    - A missing revision answers 409, not 400.
-    - The header is ignored on GET and POST.
-    - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
 
 ## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
 
