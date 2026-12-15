@@ -184,7 +184,8 @@ npm --prefix web test
   `tools/fast_tests.sh`. The PR body records the run link (or command), the SHA and the pass. They are the tests
   marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
   `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
-  Signal's included. It needs `npm --prefix web ci` first.
+  Signal's included. It runs them in 10 parallel shards, as CI did
+  (`FAST_TESTS_SHARDS` overrides). It needs `npm --prefix web ci` first.
 - `checks.yml`, on every pull request and by hand: the changed-code gate and the import
   direction above. The connected
   application's gates from `web/package.json` run in `web-static` (lint, format, types, unused code,
