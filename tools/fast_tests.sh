@@ -4,29 +4,52 @@
 # With PYTEST_SHARD_INDEX and PYTEST_SHARD_TOTAL set, runs only that shard (fast-tests.yml's matrix).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]] ||
+  [[ -n "$(git ls-files --others --exclude-standard -- '*.py')" ]]; then
   echo "fast_tests: commit or discard changes first; a pass must name a commit" >&2
   exit 2
 fi
 head=$(git rev-parse HEAD)
-deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-uv sync --locked --group dev --extra work-pc
-# Ten shards, as CI ran them, all at once (hook in tests/conftest.py).
-shards=${FAST_TESTS_SHARDS:-10}
-first=0
-end=$shards
-only=""
+# Validate shard inputs before any bash arithmetic or dependency sync.
 if [[ -n "${PYTEST_SHARD_INDEX:-}" ]]; then
   shards=${PYTEST_SHARD_TOTAL:?fast_tests: PYTEST_SHARD_INDEX is set without PYTEST_SHARD_TOTAL}
-  first=$PYTEST_SHARD_INDEX
+  if ! [[ "$shards" =~ ^[0-9]+$ ]] || ((10#$shards < 1)); then
+    echo "fast_tests: PYTEST_SHARD_TOTAL must be a positive integer (got: '$shards')" >&2
+    exit 2
+  fi
+  if ! [[ "$PYTEST_SHARD_INDEX" =~ ^[0-9]+$ ]] || ((10#$PYTEST_SHARD_INDEX >= 10#$shards)); then
+    echo "fast_tests: PYTEST_SHARD_INDEX must be an integer in 0..$((10#$shards - 1)) (got: '$PYTEST_SHARD_INDEX')" >&2
+    exit 2
+  fi
+  shards=$((10#$shards))
+  first=$((10#$PYTEST_SHARD_INDEX))
   end=$((first + 1))
   only=" (shard $first of $shards)"
+else
+  shards=${FAST_TESTS_SHARDS:-10}
+  if ! [[ "$shards" =~ ^[0-9]+$ ]] || ((10#$shards < 1)); then
+    echo "fast_tests: FAST_TESTS_SHARDS must be a positive integer (got: '$shards')" >&2
+    exit 2
+  fi
+  shards=$((10#$shards))
+  first=0
+  end=$shards
+  only=""
 fi
+deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
+deselect_args=()
+while IFS= read -r node; do
+  if [[ -n "$node" ]]; then
+    deselect_args+=("--deselect=$node")
+  fi
+done <<< "$deselect_raw"
+uv sync --locked --group dev --extra work-pc
 run_shard() {
   # CI=true: a missing web reader fails instead of skipping.
-  # shellcheck disable=SC2086
   CI=true PYTEST_SHARD_INDEX=$1 PYTEST_SHARD_TOTAL=$shards uv run --no-sync pytest -q -p no:cacheprovider \
-    -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py
+    -m "not live and not browser and not slow" \
+    ${deselect_args[@]+"${deselect_args[@]}"} \
+    tests proof/test_launcher.py
 }
 # One shard runs in the foreground, so its output streams; it exits with pytest's own status.
 if [[ -n "$only" ]]; then
@@ -47,13 +70,25 @@ pids=()
 stop_shards() {
   local pid
   for pid in ${pids[@]+"${pids[@]}"}; do
-    # A shard that already finished has no process group left to signal.
-    kill -TERM -- "-$pid" 2>/dev/null || true
+    # A shard that already finished and was reaped has pid="" and is skipped.
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM -- "-$pid" 2>/dev/null || true
+    fi
+  done
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    if [[ -n "$pid" ]]; then
+      wait "$pid" 2>/dev/null || true
+    fi
   done
 }
-trap 'stop_shards; exit 129' HUP
-trap 'stop_shards; exit 130' INT
-trap 'stop_shards; exit 143' TERM
+cleanup() {
+  stop_shards
+  rm -rf "$logs"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 set -m
 for ((i = first; i < end; i++)); do
   # A shard outside the terminal's foreground group would be suspended if it read the terminal.
@@ -71,6 +106,7 @@ for ((i = first; i < end; i++)); do
     echo "--- shard $i of $shards FAILED"
     cat "$logs/$i.log"
   fi
+  pids[i]=""
 done
 if [[ -n "$failed" ]]; then
   echo "fast_tests: FAILED at $head (shards:$failed)" >&2

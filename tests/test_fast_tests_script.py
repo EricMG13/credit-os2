@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # ignored, and fails the one named in FAIL. With HANG set it records its pid and stays up.
 FAKE_UV = """#!/bin/sh
 [ "$1" = sync ] && exit 0
+if [ -n "${ARGS:-}" ]; then
+  for arg in "$@"; do echo "$arg"; done >> "$ARGS"
+fi
 echo "$PYTEST_SHARD_INDEX/$PYTEST_SHARD_TOTAL" >> "$SEEN"
 "$PYTHON" -c 'import signal; print(signal.getsignal(signal.SIGINT) == signal.SIG_IGN)' >> "$IGNORED"
 if [ -n "$HANG" ]; then
@@ -28,12 +31,14 @@ fi
 """
 
 
-def prepare(tmp_path, extra_env):
+def prepare(tmp_path, extra_env, known_failures=""):
     repo = tmp_path / "repo"
     (repo / "tools").mkdir(parents=True)
     (repo / "tests").mkdir()
     shutil.copy(ROOT / "tools" / "fast_tests.sh", repo / "tools")
-    (repo / "tests" / "known-failures.txt").write_text("")
+    (repo / "tests" / "known-failures.txt").write_text(known_failures)
+    script_tmp = tmp_path / "script-tmp"
+    script_tmp.mkdir()
     fake = tmp_path / "bin" / "uv"
     fake.parent.mkdir()
     fake.write_text(FAKE_UV)
@@ -46,8 +51,15 @@ def prepare(tmp_path, extra_env):
     # The caller's shard settings must not choose the script's mode here.
     for name in ("PYTEST_SHARD_INDEX", "PYTEST_SHARD_TOTAL", "FAST_TESTS_SHARDS"):
         env.pop(name, None)
-    env |= {"SEEN": str(tmp_path / "seen"), "IGNORED": str(tmp_path / "ignored")}
-    env |= {"PIDS": str(tmp_path / "pids"), "PYTHON": sys.executable, "HANG": "", **extra_env}
+    env |= {
+        "SEEN": str(tmp_path / "seen"),
+        "IGNORED": str(tmp_path / "ignored"),
+        "PIDS": str(tmp_path / "pids"),
+        "PYTHON": sys.executable,
+        "HANG": "",
+        "TMPDIR": str(script_tmp),
+        **extra_env,
+    }
     head = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     return repo, env, head
 
@@ -131,9 +143,102 @@ def test_stopping_the_script_stops_every_shard(tmp_path, stop):
         while any(map(_alive, pids)) and time.monotonic() < deadline:
             time.sleep(0.02)
         assert not [pid for pid in pids if _alive(pid)], "a shard survived the stop"
+        assert list((tmp_path / "script-tmp").iterdir()) == []
     finally:
         if script.poll() is None:
             script.kill()
             script.wait(timeout=10)
         for pid in filter(_alive, pids):
             os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize(
+    "extra_env",
+    [
+        {"FAST_TESTS_SHARDS": "0"},
+        {"FAST_TESTS_SHARDS": "-1"},
+        {"FAST_TESTS_SHARDS": "abc"},
+        {"FAST_TESTS_SHARDS": "a[0]"},
+        {"PYTEST_SHARD_INDEX": "3", "PYTEST_SHARD_TOTAL": "3"},
+        {"PYTEST_SHARD_INDEX": "-1", "PYTEST_SHARD_TOTAL": "3"},
+        {"PYTEST_SHARD_INDEX": "abc", "PYTEST_SHARD_TOTAL": "3"},
+        {"PYTEST_SHARD_INDEX": "0", "PYTEST_SHARD_TOTAL": "0"},
+        {"PYTEST_SHARD_INDEX": "0", "PYTEST_SHARD_TOTAL": "abc"},
+    ],
+)
+def test_invalid_shard_counts_and_indices_fail_without_running_tests(tmp_path, extra_env):
+    repo, env, _ = prepare(tmp_path, extra_env)
+    result = subprocess.run(
+        ["bash", "tools/fast_tests.sh"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert not (tmp_path / "seen").exists()
+
+
+@pytest.mark.parametrize(("fail", "code"), [("none", 0), ("1", 1)])
+def test_multi_shard_cleans_up_temp_logs(tmp_path, fail, code):
+    result, _, _ = run_script(tmp_path, {"FAST_TESTS_SHARDS": "3", "FAIL": fail})
+
+    assert result.returncode == code, result.stdout + result.stderr
+    assert list((tmp_path / "script-tmp").iterdir()) == []
+
+
+def test_known_failures_strips_comments_and_posix_whitespace(tmp_path):
+    known = "# header\n   # indented\n   \t  \ntests/test_a.py::test_b[1] # flaky\n"
+    args_file = tmp_path / "args"
+    repo, env, _ = prepare(
+        tmp_path,
+        {"PYTEST_SHARD_INDEX": "0", "PYTEST_SHARD_TOTAL": "1", "ARGS": str(args_file)},
+        known_failures=known,
+    )
+    result = subprocess.run(
+        ["bash", "tools/fast_tests.sh"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    deselects = [a for a in args_file.read_text().splitlines() if a.startswith("--deselect=")]
+    assert deselects == ["--deselect=tests/test_a.py::test_b[1]"]
+
+
+def test_untracked_python_file_is_rejected(tmp_path):
+    repo, env, _ = prepare(tmp_path, {"FAST_TESTS_SHARDS": "1"})
+    (repo / "tests" / "test_untracked.py").write_text("def test_x():\n    pass\n")
+    result = subprocess.run(
+        ["bash", "tools/fast_tests.sh"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "commit or discard changes first" in result.stderr
+    assert not (tmp_path / "seen").exists()
+
+
+def test_fast_tests_workflow_runs_trusted_inline_pytest_with_concurrency():
+    workflow = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
+
+    assert "fast_tests.sh" not in workflow
+    assert "concurrency:" in workflow
+    assert "group: ${{ github.workflow }}-${{ inputs.sha }}" in workflow
+    assert "cancel-in-progress: true" in workflow
+    assert 'CI: "true"' in workflow
+    assert "PYTEST_SHARD_INDEX: ${{ matrix.shard }}" in workflow
+    assert "PYTEST_SHARD_TOTAL: 10" in workflow
+    assert '-m "not live and not browser and not slow"' in workflow
+    assert "[[:space:]]" in workflow
+    assert r"\s" not in workflow
+    assert "tests proof/test_launcher.py" in workflow
