@@ -1,6 +1,6 @@
-export type FileLink = { label: string; href: string; sha256?: string };
+type FileLink = { label: string; href: string; sha256?: string };
 
-export const NOT_LISTED = "The original model and calculation files could not be listed.";
+const NOT_LISTED = "The original model and calculation files could not be listed.";
 
 /** Lists a run's model and calculation files. */
 export async function fetchArtifactList(folder: string, signal?: AbortSignal) {
