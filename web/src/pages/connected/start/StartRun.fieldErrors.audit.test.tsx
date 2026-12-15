@@ -198,9 +198,9 @@ describe("E-ST-15: research cutoff and Earnings Update periods", () => {
 });
 
 /**
- * A `/auth/me` that stays pending until `release` answers it. `release` answers only the first
- * pending read (the single-resolver behaviour); a read made after the release is answered at once.
- * `reads()` counts every read made, before or after the release.
+ * A `/auth/me` that stays pending until `release` answers it. Every read made before the release
+ * is answered, and a read made after it is answered at once; each read gets its own Response,
+ * because a body can be read once. `reads()` counts every read made, before or after the release.
  */
 function heldAccountRead() {
   const pending: ((answer: Response) => void)[] = [];
@@ -219,7 +219,7 @@ function heldAccountRead() {
     release: (answer: unknown) => {
       body = answer;
       answered = true;
-      pending.shift()?.(Response.json(body));
+      for (const resolve of pending.splice(0)) resolve(Response.json(body));
     },
     reads: () => made,
   };
