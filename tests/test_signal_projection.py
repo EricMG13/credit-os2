@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from time import monotonic, sleep
 from unittest.mock import Mock
 from urllib.parse import urlsplit
@@ -150,11 +150,28 @@ def test_reader_never_submits_a_third_wedged_read(
     # Occupy both workers through the real executor before the reads are counted.
     for running in started:
         reader._executor.submit(block, running)
-    submit = Mock(wraps=reader._executor.submit)
+    real_submit = reader._executor.submit
+    futures: list[Future[None]] = []
+
+    def record(*args, **kwargs) -> Future[None]:
+        futures.append(real_submit(*args, **kwargs))
+        return futures[-1]
+
+    submit = Mock(side_effect=record)
     monkeypatch.setattr(reader._executor, "submit", submit)
+    counts, running_now, most_running = Lock(), [0], [0]
+    loads = [0]
 
     def load(_: Path) -> None:
-        release.wait(2)
+        with counts:
+            loads[0] += 1
+            running_now[0] += 1
+            most_running[0] = max(most_running[0], running_now[0])
+        try:
+            release.wait(2)
+        finally:
+            with counts:
+                running_now[0] -= 1
 
     try:
         assert all(running.wait(2) for running in started)
@@ -162,7 +179,14 @@ def test_reader_never_submits_a_third_wedged_read(
         assert submit.call_count == 0
         for _ in range(4):
             assert reader.read(tmp_path, deadline_s=0.1, reader_fn=load).state == "locked"
-        assert submit.call_count == 2
+        hold.set()
+        with counts:
+            # Both workers were held, so no submitted job started: each was cancelled in the queue.
+            assert loads[0] == 0
+            assert most_running[0] <= 2
+            assert futures
+            assert sum(not job.cancelled() for job in futures) == loads[0]
+            assert all(job.cancelled() for job in futures)
     finally:
         hold.set()
         release.set()
