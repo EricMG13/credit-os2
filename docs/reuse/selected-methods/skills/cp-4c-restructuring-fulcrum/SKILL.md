@@ -218,7 +218,7 @@ One instance of this module's own prohibition — *recovery without reconciled c
 Why: One enterprise value produced that fulcrum. The module's own contract requires low/base/high, and across that range the fulcrum is a different instrument — so the single-case sentence is not a summary of the analysis, it is a different and weaker claim presented as the conclusion.
 
 ✅ **Right:**
-> The fulcrum moves across the value range: at the low case (EUR 200m) the term loan is the fulcrum at 50%; at base (400m) the senior unsecured notes at 25%; at high (700m) every class is whole and residual value reaches equity. The instrument receiving marginal value is therefore case-dependent — see T4E.6 for the full grid — and instrument preference cannot be stated unconditionally.
+> The fulcrum moves across the value range: at the low case, €200mm, the term loan is the fulcrum at 50%; at base, €400mm, the senior unsecured notes at 25%; at high, €700mm, every class is whole and residual value reaches equity. The instrument receiving marginal value is therefore case-dependent — see T4E.6 for the full grid — and instrument preference cannot be stated unconditionally.
 
 ## Deterministic computation
 

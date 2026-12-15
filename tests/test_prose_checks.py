@@ -8,7 +8,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deploy_workflow.owners.cpos_launch_prompts import LEAD_EXAMPLE, READER_METADATA_RULES
+from deploy_workflow.owners.cpos_launch_prompts import (
+    CP8_BLOCK,
+    LEAD_EXAMPLE,
+    READER_METADATA_RULES,
+    VOICE_RULES,
+)
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -599,14 +604,15 @@ def test_a_note_in_a_table_cell_holds_no_reader_figure(
 def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     cell = "| ID | Result |\n| --- | --- |\n| C-1 | 0.3150 (about 0.39x on another basis) |"
     expected = (
-        'Fidelity check, line 11: "0.39x" appears only in a note beside a different table value, '
-        "and a note states no value: state the sourced figure for this metric as a table value "
-        "with its sign, unit and scale, or correct the passage against that metric's evidence."
+        'Fidelity check, line 11: "0.39x" does not match the handoff: the handoff holds it only '
+        "in a note beside a different table value, and a note states no value. Hold the figure "
+        "in a table cell of its own, without brackets, for example `0.39x`. Or correct the "
+        "passage against that metric's evidence."
     )
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)
-    # A number the handoff also states as a value is not "only in a note": its sign is named.
+    # A number the handoff also holds in brackets is told both reasons.
     (issue,) = fidelity("Leverage rose 0.39x.", cell + "\n| C-2 | (0.39x) |")
-    assert "does not match the handoff. Other figures using those digits include (0.39x)." in issue
+    assert "only in brackets, as (0.39x), and in a note" in issue
 
 
 FORECAST_BLOCK_DOC = (
@@ -1665,3 +1671,36 @@ def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None
 def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
     figs = _figures(passage, passage=True)
     assert figs[-1].negative is True and figs[-1].bracketed is True
+
+
+@pytest.mark.parametrize(
+    ("example", "value", "unit"),
+    [
+        ("$3.2bn", "3,200", "USD millions"),
+        ("$3.2bn", "3,200", "US$m"),
+        ("\u20ac250mm", "250", "EUR millions"),
+        ("\u20ac250mm", "250", "EURm"),
+        ("CHF 250mm", "250", "CHF millions"),
+        ("-€12.3mm", "-12.3", "EUR millions"),
+    ],
+)
+def test_the_money_style_examples_are_taught_and_pass_the_checks(
+    example: str, value: str, unit: str
+) -> None:
+    assert example in VOICE_RULES
+    table = f"| Metric | Value | Unit |\n| --- | --- | --- |\n| Item | {value} | {unit} |"
+    passage = f"Item stands at {example}, which matters."
+    assert fidelity(passage, table) == ()
+    assert not any("Prose check 8" in i for i in prose_issues(bottom(passage)))
+
+
+NEW_CP8_SENTENCE = (
+    "This module never rounds and never uses `bn`: in a sentence write the pack's figure as "
+    "`$6,261mm` or `€6,261mm`; a register cell copies the pack's value and unit as the method "
+    "says."
+)
+
+
+def test_cp8_block_says_the_module_never_rounds_and_never_uses_bn() -> None:
+    flat = " ".join(CP8_BLOCK.split())
+    assert NEW_CP8_SENTENCE in flat

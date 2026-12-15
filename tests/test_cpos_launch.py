@@ -2068,20 +2068,31 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 977,692 to 985,852 (+8,160).
 # relative_value: 1,122,277 to 1,132,885 (+10,608).
 # short_snapshot: 169,167 to 171,615 (+2,448).
+# 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and
+# CP-8 wording and the CP-4C example (E5), with the money style said once.
+# credit_screening: 370,723 to 370,608 (-115).
+# lite_credit_assessment: 740,705 to 740,473 (-232).
+# credit_snapshot: 1,705,147 to 1,704,731 (-416).
+# covenant_refinancing: 1,192,478 to 1,192,177 (-301).
+# distressed_restructuring: 1,229,654 to 1,229,332 (-322).
+# earnings_update: 702,262 to 702,055 (-207).
+# portfolio_decision: 985,852 to 985,620 (-232).
+# relative_value: 1,132,885 to 1,132,584 (-301).
+# short_snapshot: 171,615 to 171,546 (-69).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 370_723,
+    "credit_screening": 370_608,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 740_705,
-    "credit_snapshot": 1_705_147,
-    "covenant_refinancing": 1_192_478,
-    "distressed_restructuring": 1_229_654,
-    "earnings_update": 702_262,
-    "portfolio_decision": 985_852,
-    "relative_value": 1_132_885,
-    "short_snapshot": 171_615,
+    "lite_credit_assessment": 740_473,
+    "credit_snapshot": 1_704_731,
+    "covenant_refinancing": 1_192_177,
+    "distressed_restructuring": 1_229_332,
+    "earnings_update": 702_055,
+    "portfolio_decision": 985_620,
+    "relative_value": 1_132_584,
+    "short_snapshot": 171_546,
 }
 
 
@@ -2861,8 +2872,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 # 2026-12-15 (lead rule wording): READER_METADATA_RULES carries the Lead rule; without this change
 # the text hashes to S10's 0c37de13...
+# 2026-12-15 (number style wording): the voice and CP-8 wording and the CP-4C example (E5); at the
+# lead branch tip (31c4562ef) the text hashes to 7070438a...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "7070438af6da34ad742ce68212a1cf567a7ed572e85169e20734227503f89c74"
+    "063f7ac075d8397ed1c97bc62be1e4c70c7d0ab70f9ccdc797320ae2a96329d5"
 )
 
 
@@ -4296,6 +4309,9 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 # S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
 # S5 (QA root cause): repin the sent reader headings and screening boundaries.
+# 2026-12-15 (number style wording): CP-4C (skill example E5) and CP-8 (cp8.md money style)
+# repinned; runs before this are marked as answered under an earlier method for those two
+# modules. Prior: CP-4C d4112193…, CP-8 e7e94745….
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
@@ -4314,13 +4330,13 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     # S5 (D874): the market comparison and T3E.7 cite CP-2H when supplied.
     "CP-3D": "af2febf6d3438d61e2bd6193c1255d068fd634137b3349704bf63f4c7d8ac7f5",
     "CP-4": "f70de651dc63ebd425f686d3289b5312a6f2876a8272b7e6b80b1148fcb77008",
-    "CP-4C": "d41121931804a4de30b5459c5f6c38792cc5b0657198aa5040ca5e0268e08415",
+    "CP-4C": "d2d08d316bd8e1dbd0eb855a3acdac1e371810868a8ba7c2ab4de5816aeeb4e0",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
     "CP-5": "0e4258a5a487be067a61fac2dde5d507b43a92ca84cd49060ef84c3b46cb59ee",
     "CP-6": "56d08f7482ccb84b2a35fadf8923a3dc889e0c0f69bd8ec4f98893283ff8857b",
-    "CP-8": "e7e94745b4298aea6e660613f531e2a610aede4af2107f32b0e215368bddc34c",
+    "CP-8": "2da50d4d2861361c4d07382ddff57ba6c42ab5e1b3c32357ede90101cd260a32",
     "CP-DR": "b3066b507d05d773cdcee86d3e423b4640b0c3a99ec7abc5a5b222109476bf26",
     "CP-NEWS": "d2e1d45df50b5a9fc0632c0c89e715585ba52e8e823bdd91838e8d5274cde95a",
     "CP-L10": "db3c4a085cd58e0ebe9b4f4293a1d6b10c9aec621d4727f67c55046a5c9b4a18",
@@ -7629,9 +7645,8 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
         (
-            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
-            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
-            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
+            "A reader amount may be rounded (`$29.5bn` or `€29.5bn` where a table holds "
+            "`29,544` in `USD millions` or `EUR millions`), and so may ratios"
         ),
         "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
@@ -11282,7 +11297,7 @@ def test_cp2_is_asked_for_the_credit_scorecard_in_every_pathway_that_runs_it(tmp
         "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
         "statements report in: for another currency, convert each threshold into it with "
         "calculate at the FX rate the source materials state for the reporting (for example "
-        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "$1bn at 0.92 EUR per USD is €920mm), never a rate looked up or derived, and compare "
         "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
         "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
         "stated rate, Scale is `Not scored` and listed in `## Gaps`."
@@ -11946,7 +11961,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "Style exemplar (format only, not issuer evidence):",
             "6.375%",
             "MW, GW, tonnes",
-            "$250mm",
+            "€250mm",
             "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):
