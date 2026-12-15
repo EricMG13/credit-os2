@@ -901,3 +901,318 @@ describe("edge cases", () => {
     expect(num(out, IS, "Revenue YoY", "B2")).toBeCloseTo(1210 / 1200 - 1, 6);
   });
 });
+
+// --- Fix round 1 -----------------------------------------------------------------------------
+
+// The shape the real projection sends: every forecast year writes its outflows with one sign, while
+// `outflow_signs` is -1 because a historical column printed a negative figure.
+function realShape(sign: 1 | -1): Model {
+  const written: Readonly<Record<string, number>> = {
+    revenue: 1100,
+    ebitda: 220,
+    interest: sign * 60,
+    tax_wc: sign * 30,
+    cfo: 130,
+    capex: sign * 44,
+    fcf: 86,
+  };
+  const rows: readonly [string, string, string][] = [
+    [IS, "Revenue", "revenue"],
+    [IS, "Adj. EBITDA", "ebitda"],
+    [CF, "Cash interest", "interest"],
+    [CF, "Cash taxes and working capital, combined", "tax_wc"],
+    [CF, "CFO", "cfo"],
+    [CF, "Capex and intangibles", "capex"],
+    [CF, "FCF", "fcf"],
+  ];
+  let model = buildModel();
+  for (const [section, label, account] of rows) {
+    for (const id of ["B1", "B2", "B3"]) {
+      model = withRow(model, section, label, id, String(written[account]));
+    }
+  }
+  const texts = Object.fromEntries(Object.entries(written).map(([k, v]) => [k, String(v)]));
+  const spec = withBaseYears(model, texts).forecastEngine;
+  const outflow_signs = { interest: -1, capex: -1, tax_wc: -1 } as const;
+  return { ...model, forecastEngine: { ...spec, outflow_signs } };
+}
+
+// One written figure in one column, adding the row where the fixture has none.
+function withRow(model: Model, section: string, label: string, id: string, value: string): Model {
+  const written: ModelCell = { value, display: value, traceId: null, reason: null };
+  return {
+    ...model,
+    sections: model.sections.map((s) => {
+      if (s.title !== section) return s;
+      const found = s.rows.find((row) => row.label === label);
+      const row: ModelRow = found ?? {
+        id: rowId(section, label),
+        label,
+        display: label,
+        style: "plain",
+        groupParentId: null,
+        editable: true,
+        formatKind: "multiple",
+        unit: null,
+        cells: {},
+      };
+      const next = { ...row, cells: { ...row.cells, [id]: written } };
+      return {
+        ...s,
+        rows: found ? s.rows.map((r) => (r === found ? next : r)) : [...s.rows, next],
+      };
+    }),
+  };
+}
+
+const TAXES = "Cash taxes and working capital, combined";
+const CAPEX = "Capex and intangibles";
+
+describe.each([1, -1] as const)("forecast outflow sign %i under mixed history", (sign) => {
+  const shown = (out: EvaluatedModel, label: string, id = "B1") => num(out, CF, label, id);
+
+  it("raises capex and lowers FCF on a capex share increase", () => {
+    const out = run(realShape(sign), assume("base", { capexPctRevenuePp: [1] }));
+    expect(shown(out, CAPEX)).toBeCloseTo(sign * 55, 6);
+    expect(num(out, CM, "Capex to revenue", "B1")).toBeCloseTo(0.05, 6);
+    expect(shown(out, "FCF")).toBeCloseTo(75, 6);
+  });
+
+  it("takes the higher capex and taxes of higher growth out of cash", () => {
+    const out = run(realShape(sign), assume("base", { revenueGrowthPp: [10] }));
+    expect(shown(out, TAXES)).toBeCloseTo((sign * 30 * 1200) / 1100, 6);
+    expect(shown(out, "CFO")).toBeCloseTo(130 + 20 - 30 / 11, 6);
+    expect(shown(out, "FCF")).toBeCloseTo(130 + 20 - 30 / 11 - 48, 6);
+  });
+
+  it("raises tax and working capital paid on a share increase", () => {
+    const out = run(realShape(sign), assume("base", { taxWcPp: [1] }));
+    expect(shown(out, TAXES)).toBeCloseTo(sign * 41, 6);
+    expect(shown(out, "CFO")).toBeCloseTo(119, 6);
+  });
+
+  it("lowers FCF on a higher capex override", () => {
+    const override = { [key(CF, CAPEX, "B1")]: sign * 54 };
+    const out = run(realShape(sign), DEFAULT_MODEL_ASSUMPTIONS, override);
+    expect(shown(out, "FCF")).toBeCloseTo(76, 6);
+  });
+
+  it("raises interest and lowers cover and cash flow on a rate increase", () => {
+    const out = run(realShape(sign), assume("base", { interestRateBps: [100] }));
+    expect(shown(out, "Cash interest")).toBeCloseTo(sign * 70, 6);
+    expect(num(out, CM, "Interest cover", "B1")).toBeCloseTo(220 / 70, 6);
+    expect(shown(out, "CFO")).toBeCloseTo(120, 6);
+    expect(shown(out, "FCF")).toBeCloseTo(76, 6);
+  });
+
+  it("raises next year's CFO when debt is repaid", () => {
+    const out = run(realShape(sign), assume("base", { debtRepayment: [200] }));
+    expect(shown(out, "Cash interest", "B2")).toBeCloseTo(sign * 48, 6);
+    expect(shown(out, "CFO", "B2")).toBeCloseTo(142, 6);
+  });
+});
+
+describe("forecast outflow sign fallbacks", () => {
+  it("reads a zero year's sign from the case's other years", () => {
+    const [first, ...rest] = realShape(1).forecastEngine.base_years;
+    const spec = realShape(1).forecastEngine;
+    const base_years = [{ ...(first as ForecastYearBaseline), capex: "0" }, ...rest];
+    const model = { ...realShape(1), forecastEngine: { ...spec, base_years } };
+    const out = run(model, assume("base", { capexPctRevenuePp: [1] }));
+    expect(num(out, CF, CAPEX, "B1")).toBeCloseTo(55, 6);
+    expect(num(out, CF, "FCF", "B1")).toBeCloseTo(75, 6);
+  });
+});
+
+describe("cash sweep floors", () => {
+  it("never sweeps recovering cash back to an earlier shortfall", () => {
+    const model = withBaseYears(buildModel(), { undrawn: null });
+    const out = run(model, assume("base", { ebitdaMarginPp: [-20] }, true));
+    expect(num(out, BS, "Cash", "B1")).toBeCloseTo(-59, 6);
+    expect(num(out, BS, "Cash", "B2")).toBeCloseTo(0, 6);
+    expect(num(out, BS, "Cash", "B3")).toBeCloseTo(0, 6);
+  });
+
+  it("sweeps only positive cash when opening cash is negative", () => {
+    const model = buildModel();
+    const forecastEngine = { ...model.forecastEngine, anchor_closing_cash: "-50" };
+    const out = run({ ...model, forecastEngine }, assume("base", { distributions: [150] }, true));
+    expect(num(out, BS, "Cash", "B1")).toBeCloseTo(0, 6);
+    expect(num(out, BS, "Total debt", "B1")).toBeCloseTo(989, 6);
+    expect(num(out, BS, "Undrawn revolver", "B1")).toBeCloseTo(100, 6);
+  });
+});
+
+describe("cash sweep and the revolver", () => {
+  const shortfall = assume("base", { distributions: [200] }, true);
+
+  it("never restores more than the year's facility", () => {
+    const model = buildModel();
+    const spec = model.forecastEngine;
+    const base_years = spec.base_years.map((year, i) =>
+      i === 0 ? year : { ...year, undrawn: "10" },
+    );
+    const out = run({ ...model, forecastEngine: { ...spec, base_years } }, shortfall);
+    expect(num(out, BS, "Undrawn revolver", "B2")).toBeCloseTo(100, 6);
+    expect(out.cells[key(BS, "Undrawn revolver", "B2")]?.isScrubbed).toBe(false);
+  });
+
+  it("draws nothing against an entered debt issuance", () => {
+    const out = run(buildModel(), assume("base", { distributions: [500] }, true), {
+      [key(CF, "Debt issued (repaid)", "B1")]: 0,
+    });
+    expect(num(out, BS, "Total debt", "B1")).toBe(1000);
+    expect(num(out, BS, "Undrawn revolver", "B1")).toBe(100);
+  });
+
+  it("keeps debt and cash consistent with an entered undrawn revolver", () => {
+    const out = run(buildModel(), shortfall, { [key(BS, "Undrawn revolver", "B1")]: 100 });
+    expect(num(out, BS, "Total debt", "B1")).toBe(1000);
+    expect(num(out, BS, "Cash", "B1")).toBeCloseTo(-39, 6);
+  });
+});
+
+describe("invalidated operands", () => {
+  it("leaves no stale sum or ratio when cash overflows", () => {
+    const out = run(
+      buildModel(),
+      assume("base", { distributions: [1e308], acquisitions: [1e308] }),
+    );
+    for (const [section, label] of [
+      [BS, "Cash"],
+      [BS, "Net debt"],
+      [BS, "Liquidity"],
+      [CM, "Net leverage"],
+    ] as const) {
+      expect(cell(out, section, label, "B1"), label).toMatchObject({ value: null, display: "–" });
+    }
+  });
+});
+
+describe("negative zero", () => {
+  it("never leaves the engine", () => {
+    const model = withCell(buildModel(), "Dividends", "B1", "-0.0");
+    const out = run(model, DEFAULT_MODEL_ASSUMPTIONS, { [key(IS, "Revenue", "B1")]: -0 });
+    expect(Object.is(num(out, CF, "Dividends", "B1"), 0)).toBe(true);
+    expect(Object.is(num(out, IS, "Revenue", "B1"), 0)).toBe(true);
+    for (const got of parseTsvPaste("(0.0)\t-0\t-0%\t(0)")[0] ?? []) {
+      expect(Object.is(got, 0)).toBe(true);
+    }
+  });
+});
+
+describe("negative KPI tiles", () => {
+  const card = KPIS.liquidity;
+
+  it.each([
+    ["($200m)", 250, "$250m", "money"],
+    ["-$200m", 250, "$250m", "money"],
+    ["$261m", -250, "($250m)", "money"],
+    ["$261m", -0.001, "$0m", "money"],
+    ["4.50x", -0.001, "0.00x", "multiple"],
+  ] as const)("redraws %s at %d as %s", (published, value, expected, formatKind) => {
+    const modelRef = card.modelRef === null ? null : { ...card.modelRef, formatKind };
+    const kpis = { ...KPIS, liquidity: { ...card, display: published, modelRef } };
+    const out = evaluateModel(buildModel(), kpis, DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(BS, "Liquidity", "B1")]: value,
+    });
+    expect(out.liveKpis.liquidity.display).toBe(expected);
+  });
+});
+
+describe("robustness", () => {
+  it("takes an undefined delta list as no change", () => {
+    const base = { deltas: { revenueGrowthPp: undefined }, cashSweep: false };
+    const out = run(buildModel(), { base, downside: DEFAULT_CASE_ASSUMPTIONS });
+    expect(out.hasAnyChanges).toBe(false);
+  });
+
+  it("works YoY from the prior column where the run's growth was -100%", () => {
+    const model = withCell(withCell(buildModel(), "Revenue", "B2", "0"), "Revenue YoY", "B2", "-1");
+    const out = run(model, DEFAULT_MODEL_ASSUMPTIONS, { [key(IS, "Revenue", "B2")]: 550 });
+    expect(num(out, IS, "Revenue YoY", "B2")).toBeCloseTo(-0.5, 6);
+  });
+
+  it("returns no column or reference for an unknown column", () => {
+    const model = buildModel();
+    expect(columnLetter(-1)).toBe("");
+    expect(getCellFormula(model, run(model), rowId(IS, "Revenue"), "nope").ref).toBe("");
+  });
+
+  it("rejects a delta that is not finite past the last year", () => {
+    const bad = assume("downside", { acquisitions: [0, 0, 0, NaN] });
+    expect(() => run(buildModel(), bad)).toThrow(RangeError);
+    const model = buildModel();
+    const forecastEngine = { ...model.forecastEngine, base_years: [], downside_years: [] };
+    expect(() => run({ ...model, forecastEngine }, bad)).toThrow(RangeError);
+  });
+
+  it("reads a currency amount with a percent or multiple suffix as unreadable", () => {
+    expect(parseTsvPaste("$10%\t€4x\t-£2%\t($3x)")).toEqual([[null, null, null, null]]);
+  });
+
+  it("shows a figure too large to write out as a gap", () => {
+    const target = key(IS, "Revenue", "B1");
+    const out = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, { [target]: 1.5e21 });
+    expect(cell(out, IS, "Revenue", "B1")).toMatchObject({
+      value: null,
+      exactText: null,
+      display: "–",
+      reason: "The figure is out of range.",
+    });
+    const margin = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Adj. EBITDA margin", "B1")]: 1e20,
+    });
+    expect(cell(margin, IS, "Adj. EBITDA margin", "B1").display).toBe("–");
+  });
+});
+
+describe("leverage memo rows", () => {
+  it.each([
+    ["adj_ebitda", "Total-debt Multiple"],
+    ["structuring_ebitda", "Total-debt Structuring multiple"],
+  ] as const)("follow total debt on the LTM column only (%s)", (basis, label) => {
+    const model = withRow(buildModel({ basis }), CM, label, "LTM", "5.000000");
+    const out = run(withCell(model, label, "B1", null), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(BS, "Total debt", "LTM")]: 800,
+      [key(BS, "Total debt", "B1")]: 800,
+    });
+    expect(num(out, CM, label, "LTM")).toBeCloseTo(4, 6);
+    expect(num(out, CM, label, "B1")).toBeNull();
+  });
+});
+
+describe("affected cells precision", () => {
+  const secured = (basis: Basis) =>
+    withRow(buildModel({ basis }), CM, "Senior secured leverage", "B1", "2");
+
+  it("highlights secured leverage only where Adj. EBITDA moves", () => {
+    const secure = key(CM, "Senior secured leverage", "B1");
+    const on = (basis: Basis) =>
+      getAffectedCellKeys(secured(basis), "ebitdaMarginPp", "base", 0).has(secure);
+    expect(on("adj_ebitda")).toBe(true);
+    expect(on("structuring_ebitda")).toBe(false);
+  });
+
+  it("lights interest and cash flow only after the repayment year", () => {
+    for (const scope of [0, "all"] as const) {
+      const keys = getAffectedCellKeys(buildModel(), "debtRepayment", "base", scope);
+      expect(keys.has(key(BS, "Total debt", "B1"))).toBe(true);
+      expect(keys.has(key(CM, "Total leverage", "B1"))).toBe(true);
+      for (const [section, label] of [
+        [CF, "Cash interest"],
+        [CF, "CFO"],
+        [CF, "FCF"],
+        [CM, "Interest cover"],
+      ] as const) {
+        expect(keys.has(key(section, label, "B1")), label).toBe(false);
+        expect(keys.has(key(section, label, "B2")), label).toBe(true);
+        expect(keys.has(key(section, label, "B3")), label).toBe(true);
+      }
+    }
+  });
+
+  it("lights nothing for a negative year", () => {
+    expect(getAffectedCellKeys(buildModel(), "revenueGrowthPp", "base", -1).size).toBe(0);
+  });
+});

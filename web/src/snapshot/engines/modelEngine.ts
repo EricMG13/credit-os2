@@ -146,6 +146,8 @@ interface Rule {
   text: string;
   // Flows of a quarter or year to date are trailing sums, which one column cannot rebuild.
   annualOnly: boolean;
+  // Written on the LTM column only, so never filled elsewhere.
+  ltmOnly?: boolean;
   compute: (values: readonly Figure[]) => Figure;
   // Amounts move by the change in their operands, keeping what the run wrote on top.
   signs?: readonly number[];
@@ -212,6 +214,11 @@ function metricRules(metrics: Metrics): Rule[] {
   ];
 }
 
+const ltmMemo = (target: Ref, ebitda: Ref): Rule => ({
+  ...quotient(target, DEBT, ebitda),
+  ltmOnly: true,
+});
+
 // In dependency order: a rule reads only flows, or targets of rules above it.
 const RULES: readonly Rule[] = [
   mirror(ADJ_CF, ADJ, false),
@@ -223,6 +230,8 @@ const RULES: readonly Rule[] = [
   quotient(SECURED_LEVERAGE, SECURED, ADJ_LTM),
   ...metricRules(ADJ_METRICS),
   ...metricRules(STRUCT_METRICS),
+  ltmMemo(CM("Total-debt Multiple"), ADJ),
+  ltmMemo(CM("Total-debt Structuring multiple"), STRUCT),
   quotient(FCF_TO_DEBT, FCF, DEBT, true),
   {
     target: CAPEX_TO_REVENUE,
@@ -237,10 +246,19 @@ const RULES: readonly Rule[] = [
 
 const cellKey = (rowId: string, periodId: string): string => `${rowId}:${periodId}`;
 
+// From here `toFixed` writes scientific notation.
+const LIMIT = 1e21;
+const OUT_OF_RANGE = "The figure is out of range.";
+
+const cleanZero = (value: number): number => (value === 0 ? 0 : value);
+
+const inRange = (value: Figure): Figure =>
+  value !== null && Math.abs(value) < LIMIT ? cleanZero(value) : null;
+
 const parseFigure = (text: string | null | undefined): Figure => {
   if (text === null || text === undefined || text.trim() === "") return null;
   const value = Number(text);
-  return Number.isFinite(value) ? value : null;
+  return Number.isFinite(value) ? cleanZero(value) : null;
 };
 
 // Baseline text is rounded to six places, so a smaller difference is no change.
@@ -313,7 +331,9 @@ class Grid {
       if (!Number.isFinite(value)) throw new RangeError(`The figure for ${key} is not finite.`);
       const cell = this.cells.get(key);
       if (cell === undefined) continue;
-      Object.assign(cell, { value, overridden: true, analyst: true, reason: null });
+      const figure = inRange(value);
+      const reason = figure === null ? OUT_OF_RANGE : null;
+      Object.assign(cell, { value: figure, overridden: true, analyst: true, reason });
       applied.push(key);
     }
     return applied;
@@ -332,12 +352,12 @@ class Grid {
   shift(ref: Ref, periodId: string, change: number): void {
     const cell = this.get(ref, periodId);
     if (cell === undefined || cell.base === null) return;
-    this.put(cell, cell.base + change, "The figure is out of range.");
+    this.put(cell, cell.base + change, OUT_OF_RANGE);
   }
 
   put(cell: Working, next: Figure, gapReason: string): void {
     if (cell.overridden) return;
-    const value = next !== null && Number.isFinite(next) ? next : null;
+    const value = inRange(next);
     cell.scrubbed = differs(value, cell.base);
     cell.value = cell.scrubbed ? value : cell.base;
     if (cell.scrubbed) cell.reason = value === null ? gapReason : null;
@@ -345,7 +365,7 @@ class Grid {
 
   derive(rule: Rule, period: ModelPeriod): void {
     const cell = this.get(rule.target, period.id);
-    if (cell === undefined || (rule.annualOnly && isPartYear(period))) return;
+    if (cell === undefined || !appliesTo(rule, period)) return;
     const inputs = rule.operands.map((ref) => this.get(ref, period.id));
     if (!inputs.some(isChanged)) return;
     const analyst = inputs.some((input) => input?.analyst === true);
@@ -368,6 +388,9 @@ class Grid {
 const isPartYear = (period: ModelPeriod): boolean =>
   period.group === "quarterly" || period.group === "ytd";
 
+const appliesTo = (rule: Rule, period: ModelPeriod): boolean =>
+  !(rule.annualOnly && isPartYear(period)) && !(rule.ltmOnly === true && period.group !== "ltm");
+
 const isChanged = (cell: Working | undefined): boolean =>
   cell !== undefined && (cell.overridden || cell.scrubbed);
 
@@ -379,6 +402,10 @@ const gapReason = (rule: Rule): string =>
 function derivedValue(rule: Rule, base: Figure, inputs: readonly (Working | undefined)[]): Figure {
   const values = inputs.map((input) => input?.value ?? null);
   if (rule.signs === undefined || base === null) return rule.compute(values);
+  // An operand the run wrote and that is now a gap leaves no sum; one never written moves nothing.
+  if (inputs.some((input) => input !== undefined && input.base !== null && input.value === null)) {
+    return null;
+  }
   return inputs.reduce<number>((total, input, i) => {
     const from = input?.base ?? null;
     const to = input?.value ?? null;
@@ -395,8 +422,8 @@ const grouped = (value: number, places: number): string => {
 };
 
 function formatFigure(value: Figure, kind: ModelRow["formatKind"]): string {
-  if (value === null) return "–";
-  const scaled = kind === "percent" ? value * 100 : value;
+  const scaled = value !== null && kind === "percent" ? value * 100 : value;
+  if (scaled === null || inRange(scaled) === null) return "–";
   const places = kind === "multiple" ? 2 : 1;
   const suffix = { money: "", percent: "%", multiple: "x" }[kind];
   const text = `${grouped(scaled, places)}${suffix}`;
@@ -446,17 +473,45 @@ interface Year {
   spec: ForecastEngineSpec;
   baseline: ForecastYearBaseline;
   assumptions: CaseAssumptions;
+  // All of the case's years: an outflow's sign is read from them.
+  years: readonly ForecastYearBaseline[];
   index: number;
 }
 
-const delta = (year: Year, driver: DriverId): number => {
-  const value = year.assumptions.deltas[driver]?.[year.index] ?? 0;
-  if (!Number.isFinite(value)) throw new RangeError(`The ${driver} change is not finite.`);
-  return value;
-};
+const delta = (year: Year, driver: DriverId): number =>
+  year.assumptions.deltas[driver]?.[year.index] ?? 0;
 
 const signOf = (spec: ForecastEngineSpec, account: string): number =>
   spec.outflow_signs[account] ?? 1;
+
+// The sign the forecast itself writes interest or capex with. `outflow_signs` also reads the
+// historical columns, so it serves only where no forecast year has a figure.
+function amountSign(year: Year, account: "interest" | "capex"): number {
+  for (const baseline of [year.baseline, ...year.years]) {
+    const written = parseFigure(baseline[account]);
+    if (written !== null && written !== 0) return Math.sign(written);
+  }
+  return signOf(year.spec, account);
+}
+
+// Cash taxes and working capital may be a net inflow, so its own sign says nothing: the one that
+// closes CFO = EBITDA − |interest| − outflow is taken. The forward model writes outflows as
+// positive on the combined row.
+function taxSign({ grid, spec, years }: Year): number {
+  let outflowPositive = 0;
+  let outflowNegative = 0;
+  for (const year of years) {
+    const [ebitda, interest, tax, cfo] = [year.ebitda, year.interest, year.tax_wc, year.cfo].map(
+      parseFigure,
+    );
+    if (ebitda == null || interest == null || tax == null || tax === 0 || cfo == null) continue;
+    const beforeTax = ebitda - Math.abs(interest);
+    outflowPositive += Math.abs(beforeTax - tax - cfo);
+    outflowNegative += Math.abs(beforeTax + tax - cfo);
+  }
+  if (outflowPositive !== outflowNegative) return outflowPositive < outflowNegative ? 1 : -1;
+  return grid.rows.has(TAX) ? 1 : signOf(spec, "tax_wc");
+}
 
 // The rows that hold the EBITDA the forecast names. On a reported basis the Adj. EBITDA row moves
 // too only where it is the same figure (no add-backs, CS-R8 case 1).
@@ -518,8 +573,8 @@ function shareStep(
   revenue: { base: Figure; next: Figure },
   earnings: Earnings,
 ): number {
-  const { grid, baseline, spec } = year;
-  const sign = signOf(spec, account);
+  const { grid, baseline } = year;
+  const sign = account === "tax_wc" ? taxSign(year) : amountSign(year, account);
   const written = parseFigure(baseline[account]);
   const base = written === null ? null : written * sign;
   const entered = grid.entered([ref], baseline.period_id);
@@ -535,8 +590,8 @@ function shareStep(
 }
 
 function interestStep(year: Year, carry: Carry): number {
-  const { grid, baseline, spec } = year;
-  const sign = signOf(spec, "interest");
+  const { grid, baseline } = year;
+  const sign = amountSign(year, "interest");
   const written = parseFigure(baseline.interest);
   const base = written === null ? null : written * sign;
   const entered = grid.entered([INTEREST], baseline.period_id);
@@ -615,9 +670,11 @@ function sweep(year: Year, opening: Figure, changes: Balances): Balances {
   const facility = parseFigure(year.baseline.undrawn);
   if (debt === null || cash === null || opening === null) return changes;
   const next = { ...changes };
-  const built = cash + next.cash - opening;
+  // Only cash above zero is surplus: a shortfall carried in is recovered, never swept back to.
+  const built = cash + next.cash - Math.max(0, opening);
   const paid = Math.max(0, Math.min(built, debt + next.debt));
-  const restored = Math.min(paid, next.drawn);
+  // Never restored above the year's own facility.
+  const restored = facility === null ? 0 : Math.min(paid, next.drawn, Math.max(0, -next.undrawn));
   next.debt -= paid;
   next.cash -= paid;
   next.drawn -= restored;
@@ -646,12 +703,17 @@ function closeBalances(year: Year, worked: Balances): Balances {
     const entered = grid.entered([row], baseline.period_id);
     if (entered !== undefined && base !== null) next[key] = entered - base;
     else if (base !== null) grid.shift(row, baseline.period_id, next[key]);
+    // An entered revolver balance bounds what is still to be restored.
+    if (row === UNDRAWN && entered !== undefined) {
+      next.drawn = Math.min(next.drawn, Math.max(0, -next.undrawn));
+    }
   }
   return next;
 }
 
 function hasLevelEntry(year: Year): boolean {
-  return year.grid.entered([DEBT, CASH], year.baseline.period_id) !== undefined;
+  const levels = [DEBT, CASH, DEBT_ISSUED, UNDRAWN];
+  return year.grid.entered(levels, year.baseline.period_id) !== undefined;
 }
 
 function financingStep(year: Year, carry: Carry, fcfChange: number): Balances {
@@ -693,13 +755,17 @@ function forecastYear(year: Year, carry: Carry): Carry {
   };
 }
 
+// A caller may name a driver with no list, which the declared type does not show.
+const deltaLists = ({ deltas }: CaseAssumptions): [string, readonly number[] | undefined][] =>
+  Object.entries(deltas);
+
 function isActive(
   assumptions: CaseAssumptions,
   years: readonly ForecastYearBaseline[],
   overridden: readonly string[],
 ): boolean {
-  const scrubbed = Object.values(assumptions.deltas).some((list) =>
-    list.some((value) => value !== 0),
+  const scrubbed = deltaLists(assumptions).some(
+    ([, list]) => list?.some((value) => value !== 0) === true,
   );
   const entered = years.some((year) =>
     overridden.some((key) => key.endsWith(`:${year.period_id}`)),
@@ -730,14 +796,18 @@ function forecastCase(
     revolverDrawn: 0,
   };
   years.forEach((baseline, index) => {
-    carry = forecastYear({ grid, spec, baseline, assumptions, index }, carry);
+    carry = forecastYear({ grid, spec, baseline, assumptions, years, index }, carry);
   });
 }
 
 // The year-earlier figure: the one implied by the run's own growth, moved by the change in the
 // prior column; a prior column the run left empty counts only as the analyst entered it.
 function priorFigure(base: Figure, growth: number, prior: Working | undefined): Figure {
-  const implied = base === null ? null : base / (1 + growth);
+  const raw = base === null ? null : base / (1 + growth);
+  const implied = raw !== null && Number.isFinite(raw) ? raw : null;
+  // Growth of -100% implies no prior figure, so the prior column's own is the only one.
+  const known = prior?.value ?? null;
+  if (known !== null && (growth === -1 || (base !== null && implied === null))) return known;
   if (prior === undefined || !isChanged(prior)) return implied;
   if (prior.value === null || prior.base === null) return prior.value;
   return implied === null ? null : implied + prior.value - prior.base;
@@ -771,11 +841,12 @@ function derive(grid: Grid, spec: ForecastEngineSpec): void {
 
 // The tile's new figure inside its published decoration (`$412m` keeps `$`, `m` and no places).
 function tileDisplay(published: string, value: Figure, kind: KpiModelRef["formatKind"]): string {
-  const parts = /^([^\d(–-]*)\(?-?[\d,]*\d(\.\d+)?(.*?)\)?$/.exec(published);
+  const parts = /^\(?-?([^\d(–-]*)\(?-?[\d,]*\d(\.\d+)?(.*?)\)?$/.exec(published);
   if (value === null || parts === null || kind === "percent") return formatFigure(value, kind);
   const [, prefix = "", fraction = "", suffix = ""] = parts;
-  const text = `${prefix}${grouped(value, Math.max(0, fraction.length - 1))}${suffix}`;
-  return value < 0 ? `(${text})` : text;
+  const figure = grouped(value, Math.max(0, fraction.length - 1));
+  const text = `${prefix}${figure}${suffix}`;
+  return value < 0 && /[1-9]/.test(figure) ? `(${text})` : text;
 }
 
 function liveCard(
@@ -852,12 +923,21 @@ function series(grid: Grid, model: Model): LeverageChartPoint[] {
   }));
 }
 
+function requireFinite(assumptions: CaseAssumptions): void {
+  for (const [driver, list] of deltaLists(assumptions)) {
+    if (list?.some((value) => !Number.isFinite(value)) === true) {
+      throw new RangeError(`The ${driver} change is not finite.`);
+    }
+  }
+}
+
 export function evaluateModel(
   model: Model,
   kpis: Kpis,
   assumptions: ModelAssumptionsState,
   manualOverrides: Readonly<Record<string, number>>,
 ): EvaluatedModel {
+  for (const side of [assumptions.base, assumptions.downside]) requireFinite(side);
   const spec = model.forecastEngine;
   const grid = new Grid(model);
   const overridden = grid.override(manualOverrides);
@@ -878,6 +958,7 @@ export function evaluateModel(
 // --- Formula Bar -----------------------------------------------------------------------------
 
 export function columnLetter(colIndex: number): string {
+  if (colIndex < 0) return "";
   const letter = String.fromCharCode(65 + (colIndex % 26));
   return colIndex < 26 ? letter : `${columnLetter(Math.floor(colIndex / 26) - 1)}${letter}`;
 }
@@ -885,7 +966,9 @@ export function columnLetter(colIndex: number): string {
 // The sheet's layout: period headings on row 1, labels in column A, and each section a title row
 // followed by its rows.
 function coordinate(model: Model, rowId: string, periodId: string): string {
-  const column = columnLetter(model.periods.findIndex((period) => period.id === periodId) + 1);
+  const periodIndex = model.periods.findIndex((period) => period.id === periodId);
+  if (periodIndex < 0) return "";
+  const column = columnLetter(periodIndex + 1);
   let line = 1;
   for (const section of model.sections) {
     line += 1;
@@ -980,15 +1063,22 @@ export function getCellFormula(
 const CASH_ROWS = [NET_CASH, CASH, NET_DEBT, LIQUIDITY];
 
 // Every row a driver can move, given the rows that hold EBITDA and the metrics on that basis.
-function affectedRows(driver: DriverId, ebitda: readonly Ref[], basis: Basis): Ref[] {
+function affectedRows(
+  driver: DriverId,
+  ebitda: readonly Ref[],
+  basis: Basis,
+  laterYear: boolean,
+): Ref[] {
   const { total, net, cover } = metricsFor(basis);
   const mirrors = ebitdaMirrors(ebitda, basis);
-  const adjusted = ebitda.includes(ADJ) ? [ADJ_MARGIN, ADJ_YOY] : [];
+  const adjusted = ebitda.includes(ADJ) ? [ADJ_MARGIN, ADJ_YOY, SECURED_LEVERAGE] : [];
   // A reported basis without Adj. EBITDA moves no ratio built on an EBITDA.
-  const ratios = mirrors.length > 0 ? [total, SECURED_LEVERAGE, cover] : [];
+  const ratios = mirrors.length > 0 ? [total, cover] : [];
   const onEarnings = [...ebitda, ...mirrors, ...adjusted, ...ratios];
   const onCash = [...CASH_ROWS, net];
   const operating = [FCF, FCF_TO_DEBT, ...onCash];
+  // Less debt is less interest only from the year after the repayment.
+  const onInterest = laterYear ? [INTEREST, CFO, FCF, cover] : [];
   const rows: Record<DriverId, Ref[]> = {
     revenueGrowthPp: [REVENUE, REVENUE_YOY, TAX, CAPEX, CFO, ...onEarnings, ...operating],
     ebitdaMarginPp: [CFO, ...onEarnings, ...operating],
@@ -997,8 +1087,7 @@ function affectedRows(driver: DriverId, ebitda: readonly Ref[], basis: Basis): R
     interestRateBps: [INTEREST, CFO, cover, ...operating],
     distributions: [DIVIDENDS, ...onCash],
     acquisitions: [ACQUISITIONS, ...onCash],
-    // Less debt is less interest from the following year.
-    debtRepayment: [DEBT_ISSUED, DEBT, INTEREST, CFO, total, cover, ...operating],
+    debtRepayment: [DEBT_ISSUED, DEBT, total, FCF_TO_DEBT, ...onCash, ...onInterest],
   };
   return rows[driver];
 }
@@ -1014,9 +1103,11 @@ export function getAffectedCellKeys(
   const grid = new Grid(model);
   const years = caseId === "base" ? spec.base_years : spec.downside_years;
   const keys = new Set<string>();
-  for (const { period_id: periodId } of years.slice(scope === "all" ? 0 : scope)) {
+  const first = scope === "all" ? 0 : scope;
+  if (first < 0) return keys;
+  for (const [offset, { period_id: periodId }] of years.slice(first).entries()) {
     const ebitda = ebitdaRows(grid, spec.ebitda_basis, periodId);
-    for (const row of affectedRows(driverId, ebitda, spec.ebitda_basis)) {
+    for (const row of affectedRows(driverId, ebitda, spec.ebitda_basis, offset > 0)) {
       const id = grid.rows.get(row)?.id;
       if (id !== undefined && grid.base(row, periodId) !== null) keys.add(cellKey(id, periodId));
     }
@@ -1026,19 +1117,21 @@ export function getAffectedCellKeys(
 
 // --- Paste -----------------------------------------------------------------------------------
 
-const NUMBER = /^([+-])?[$£€]?([+-])?(\d{1,3}(?:,\d{3})+|\d*)(\.\d+)?([%x])?$/;
+const NUMBER = /^([+-])?([$£€])?([+-])?(\d{1,3}(?:,\d{3})+|\d*)(\.\d+)?([%x])?$/;
 
 function parseToken(token: string): number | null {
   const trimmed = token.trim();
   const bracketed = trimmed.startsWith("(") && trimmed.endsWith(")");
   const parts = NUMBER.exec(bracketed ? trimmed.slice(1, -1).trim() : trimmed);
   if (parts === null) return null;
-  const [, outer, inner, whole = "", fraction = "", unit] = parts;
+  const [, outer, currency, inner, whole = "", fraction = "", unit] = parts;
+  // An amount of money is not also a percentage or a multiple.
+  if (currency !== undefined && unit !== undefined) return null;
   const signs = [outer, inner, bracketed ? "-" : undefined].filter((sign) => sign !== undefined);
   if (signs.length > 1 || `${whole}${fraction}` === "") return null;
   const size = Number(`${whole.replaceAll(",", "")}${fraction}`) / (unit === "%" ? 100 : 1);
   if (!Number.isFinite(size)) return null;
-  return signs[0] === "-" ? -size : size;
+  return cleanZero(signs[0] === "-" ? -size : size);
 }
 
 // Rows and columns as copied from a spreadsheet. A blank, a dash or anything unreadable is null.
