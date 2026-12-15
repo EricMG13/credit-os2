@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.run_start.service import requires_preparer
@@ -36,15 +37,8 @@ def test_standing_portfolio_preparation_policy(method, suffix, required):
 
 
 def _register(db, name):
-    return store.register_reader(
-        db,
-        tenant_id="tenant",
-        object_id=name,
-        name=name,
-        email=f"{name}@example.org",
-        given_name=None,
-        family_name=None,
-        now=NOW,
+    return make_account(
+        db, name, f"{name}@example.org", now=NOW, tenant_id="tenant", object_id=name
     )
 
 

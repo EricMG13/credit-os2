@@ -87,7 +87,12 @@ export function SideBySideCompareView(props: Props) {
       const name = grid.comparisonName(row);
       if (mode === "issuers") return [{ id: row.key, name }];
       return (row.tranches ?? []).map(({ key: id, rv }, i) => {
-        const parts = [name, rv?.["Loan Type"], rv?.Maturity, `Tranche ${String(i + 1)}`];
+        const parts = [
+          name,
+          String(rv?.["Loan Name"] ?? "").trim() || rv?.["Loan Type"],
+          rv?.Maturity,
+          `Tranche ${String(i + 1)}`,
+        ];
         return { id, name: serviceText(parts.filter(Boolean).join(" · ")) };
       });
     });

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import unicodedata
@@ -103,6 +104,13 @@ def register_identity(  # noqa: PLR0913
     return account
 
 
+def _lock_key(account: store.Account) -> str:
+    """The shared-passcode lock's key: the object id of an Entra pair; an invited account's
+    identity key is 32 hex characters, not a pair, and is its own key."""
+    key = account.identity_key
+    return str(json.loads(key)[1]) if key.startswith("[") else key
+
+
 def _redeem_passcode(
     db: sqlite3.Connection,
     session_token: str | None,
@@ -120,7 +128,7 @@ def _redeem_passcode(
         if account is None:
             return None, None
         result = passcodes._try_passcode_locked(
-            db, account.object_id, passcode=passcode, now=current
+            db, _lock_key(account), passcode=passcode, now=current
         )
         new_token: str | None = None
         if result in ("analyst", "admin"):

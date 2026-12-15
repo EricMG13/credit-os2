@@ -24,7 +24,7 @@ from .profiles import _proposal_fields
 from .query_engine import Row
 from .snapshot_store import SnapshotEntry
 
-_IDENTIFIERS = {"bloomberg", "figi"}
+_IDENTIFIERS = {"bloomberg", "figi", *(f[3:].casefold() for f in vocab.DESK_RV_FIELDS)}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
@@ -1382,7 +1382,7 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
     fields.update(("rec.credit_score", "rec.valuation_score"))
     result = {"rating.rank": ("rating.rank", "rating.rank")}
     for field in sorted(fields, reverse=True):
-        if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
+        if issuer_field(field) and (qe._is_numeric_field(field) or field.startswith("rv.")):
             spec = qe._spec_of(field)
             matching = spec.id if spec is not None else field
             shown = (

@@ -19,3 +19,11 @@ test("built dist/connected.html keeps offline connections disabled", () => {
   const html = readFileSync(path.join(import.meta.dirname, "..", "dist", "connected.html"), "utf8");
   assert.match(html, /http-equiv="Content-Security-Policy"[^>]+connect-src 'none'(?:;|")/);
 });
+
+test("built dist/front.html carries its own pinned policy: connections to the page's own address only", () => {
+  const html = readFileSync(path.join(import.meta.dirname, "..", "dist", "front.html"), "utf8");
+  const metas = [...html.matchAll(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/g)];
+  assert.equal(metas.length, 1);
+  const content = /\bcontent="([^"]*)"/.exec(metas[0][0])?.[1];
+  assert.equal(content, POLICY.replace("connect-src 'none'", "connect-src 'self'"));
+});

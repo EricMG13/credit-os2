@@ -171,3 +171,27 @@ def test_task_filters_news_pack_sources(tmp_path):
     sources = trial.cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     case = trial.Case(prepared, sources, dict.fromkeys(prepared.ordered, b"Accepted."))
     assert set(case.task("CP-0", "Instructions").sources) == {"annual.txt", "context"}
+
+
+def test_task_hands_the_check_its_upstream_chain_only(tmp_path):
+    """R3: CP-OS hands a module's check its upstream chain, not every earlier handoff."""
+    from test_cpos_parallel import CONFIG, workspace
+
+    context, drop = workspace(tmp_path / "ws")
+    prepared = trial.cpos_launch.prepare(
+        context, drop, tmp_path / "prepared", config=CONFIG, cap="25", prior="none"
+    )
+    sources = trial.cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
+    bundle = {m: m.encode() for m in prepared.ordered}
+
+    def accepted(module, handoffs=bundle):
+        task = trial.Case(prepared, sources, handoffs).task(module, "Instructions")
+        return tuple(task.accepted)
+
+    # CP-1 is earlier in the plan and in the bundle, but CP-1A reads only CP-0.
+    assert accepted("CP-1A") == ("CP-0",)
+    # CP-4 reads CP-1D directly; CP-1D reads CP-1B, which reads CP-1: only a chain reaches them.
+    assert accepted("CP-4") == ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-1D")
+    # A bundle with the direct producers but no CP-1B (further up) still builds the task.
+    partial = {m: b for m, b in bundle.items() if m != "CP-1B"}
+    assert accepted("CP-4", partial) == ("CP-0", "CP-1", "CP-1A", "CP-1D")
