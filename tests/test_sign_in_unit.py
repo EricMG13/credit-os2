@@ -371,3 +371,77 @@ def test_an_invite_judge_whose_hashing_raises_leaves_the_pending_unable_to_finis
         invites.finish(db, pending, prepared()[1], now=NOW)
     with pytest.raises(store.StoreError, match="judged"):
         invites.judge(pending, invite.code)
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_finished_sign_in_can_be_neither_judged_nor_finished_again(
+    tmp_path: Path, disabled: bool
+) -> None:
+    # Mistake caught: a finished pending is reset to "not judged" (None), so it can be judged anew.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    pending = _judged_sign_in(db)
+    if disabled:
+        store.disable_account(db, ann.id)
+    assert (credentials.finish_sign_in(db, pending, now=NOW) is None) is disabled
+    with pytest.raises(store.StoreError, match="judged"):
+        credentials.judge_sign_in(pending, prepared()[0])
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_a_finished_invite_can_be_neither_judged_nor_finished_again(
+    tmp_path: Path, disabled: bool
+) -> None:
+    # Mistake caught: a finished pending is reset to "not judged" (None), so it can be judged anew.
+    db = open_store(tmp_path / "s")
+    _, invite = invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None and invites.judge(pending, invite.code)
+    assert pending.account_id is not None
+    if disabled:
+        store.disable_account(db, pending.account_id)
+    assert (invites.finish(db, pending, prepared()[1], now=NOW) is None) is disabled
+    with pytest.raises(store.StoreError, match="judged"):
+        invites.judge(pending, invite.code)
+    with pytest.raises(store.StoreError, match="match"):
+        invites.finish(db, pending, prepared()[1], now=NOW)
+
+
+def test_a_typed_text_that_is_not_a_code_is_a_miss_and_cannot_finish(tmp_path: Path) -> None:
+    # Mistake caught: text that `normalise_code` rejects is hashed as itself or counted a match.
+    db = open_store(tmp_path / "s")
+    invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None
+    assert invites.judge(pending, "not a code") is False
+    assert pending.matched is False
+    with pytest.raises(store.StoreError, match="match"):
+        invites.finish(db, pending, prepared()[1], now=NOW)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ["abc", "x" * (credentials.MAX_LENGTH + 1), "\ud800" + "a" * 11],
+    ids=["too short", "too long", "lone surrogate"],
+)
+def test_a_passcode_outside_the_rule_is_a_miss_even_when_it_is_what_is_stored(
+    tmp_path: Path, typed: str
+) -> None:
+    # Mistake caught: out-of-rule text is hashed as typed, so a stored hash of it would match, or
+    # a lone surrogate raises instead of missing.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    if credentials.is_text(typed):  # a lone surrogate cannot be hashed, so nothing can match it
+        salt = b"s" * credentials.SALT_BYTES
+        with store.write_transaction(db):
+            db.execute(
+                "UPDATE accounts SET passcode_hash=?, passcode_salt=? WHERE id=?",
+                (credentials.hash_passcode(typed, salt), salt, ann.id),
+            )
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None and pending.account_id == ann.id
+    assert credentials.judge_sign_in(pending, typed) is False
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
