@@ -21,6 +21,9 @@ const [FLOW_TOP, FLOW_HEIGHT] = LAYOUT["explainer-flow"] ?? [0, 0];
 const STAGES = copy.stages.map(([name]) => name as string);
 /** The scroll position in the middle of a stage of "How information flows". */
 const inStage = (k: number) => FLOW_TOP + (FLOW_HEIGHT - WINDOW) * ((k + 0.5) / STAGES.length);
+const [AI_TOP, AI_HEIGHT] = LAYOUT["explainer-ai"] ?? [0, 0];
+/** The scroll position in the middle of a step of "How it uses AI". */
+const inStep = (i: number) => AI_TOP + (AI_HEIGHT - WINDOW) * ((i + 0.5) / copy.steps.length);
 
 const undo: (() => void)[] = [];
 afterEach(() => {
@@ -41,7 +44,7 @@ function layOut() {
       return this.classList.contains("ai") ? AI_TITLE_HEIGHT : (LAYOUT[this.id]?.[1] ?? 0);
     },
   });
-  const plain = Reflect.get(Element.prototype, "getBoundingClientRect") as () => DOMRect;
+  const plain = Reflect.get(Element.prototype, "getBoundingClientRect");
   patch(Element.prototype, "getBoundingClientRect", {
     writable: true,
     value(this: Element) {
@@ -129,5 +132,33 @@ describe("the explainer's place in the page", () => {
     await open(0);
     const section = document.getElementById("explainer-ai");
     expect(section?.style.getPropertyValue("--ai-head")).toBe(`${String(AI_TITLE_HEIGHT)}px`);
+  });
+});
+
+describe("a scroll the page starts from the bar", () => {
+  it.each(["Credit OS", "Sign in"])(
+    "%s shows the symbol at once and the steps it passes do not move the picture",
+    async (name) => {
+      // Wrong: the button only waits for the scroll, so the picture and the marks stay where they were.
+      const pictures = await open(inStep(4));
+      expect(pictures.at(-1)).toEqual({ scene: "lanes", step: 4 });
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(pictures.at(-1)).toEqual({ scene: "symbol", step: 0 });
+      expect(screen.getByRole("button", { name: "How it uses AI" })).not.toHaveAttribute(
+        "aria-current",
+      );
+      moveTo(inStage(2));
+      expect(pictures.at(-1)).toEqual({ scene: "symbol", step: 0 });
+    },
+  );
+
+  it("ends its wait when a scroll with no input event turns away from where it was going", async () => {
+    // Wrong: only an input event, arrival or scrollend ends the wait, so a drag of the scroll bar is ignored.
+    await open(inStage(5));
+    fireEvent.click(stage(1));
+    moveTo(inStage(3));
+    expect(marked()).toEqual([STAGES[1]]);
+    moveTo(inStage(4));
+    expect(marked()).toEqual([STAGES[4]]);
   });
 });
