@@ -8,6 +8,7 @@ import pytest
 from deploy_workflow.owners import cpos_launch_prompts
 from deploy_workflow.prose_checks import (
     FIGURE_ADVICE,
+    _ccy_agree,
     _exact_match,
     _example_amount,
     _fidelity_problem,
@@ -186,6 +187,10 @@ def test_whether_a_figure_is_held_does_not_change_with_the_new_wording(rounding:
         for figure in dict.fromkeys(_figures(passage, passage=True)):
             for held_text in GRID_HELD:
                 held = _held_figures([_stated(f"| R | {cell} |") for cell in (held_text,) if cell])
+                # Main's rule (owner 2026-12-14): a held figure of another known currency holds
+                # nothing; a figure with no currency agrees with every held figure.
+                if figure.ccy is not None:
+                    held = [h for h in held if _ccy_agree(figure.ccy, h.ccy)]
                 same = [h for h in held if h.number == figure.number]
                 frozen = _exact_match(figure, same) or (rounding and _rounding_match(figure, held))
                 problem = _fidelity_problem(figure, held, allow_rounding=rounding)
