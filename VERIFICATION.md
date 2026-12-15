@@ -4,6 +4,42 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — CI-FP: front page browser proof in CI (#791, merged `88756ad1f`)
+
+- **Scope:** `web/scripts/front-proof.mjs` now runs in the `web-browser` job of CI in Chrome and Edge. The first CI run failed the sweep check (the fake clock ran exactly 1.1 s and frames land on 16 ms steps); `d73e8117b` runs the clock to 1.2 s.
+- **Reviews:** Gemini neon APPROVED on the second packet (the first was BLOCKED for missing evidence). Gates: the source gives no job counts; the result of the full run after `d73e8117b` is `unknown` here.
+- **Ledger:** task=CI-FP agent=mx-scaffold route=claude/claude-sonnet-5-5/low/subscription fix-rounds=0 gates-first-pass=n
+- **Not verified:** Windows and real graphics hardware; the proof's pass on any head other than the one merged.
+
+## 2026-12-15 — B3b sign-in, invite, sign-out and Admin routes (#785, merged `fbe853812`)
+
+- **Scope:** routes for sign-in, invite, sign-out and Admin. Size 1,919 lines (363 code); the PR manager accepted it as D1166, against the owner's open D1151 (keep or split).
+- **Reviews:** Neon slot B APPROVED (2 Lows); `mx-adversary` pass (1 Low); `mx-invariants` pass (1 Low, end batch); `mx-precise` confidence review 1 Medium, fixed in F1; rewrite tournament kept the design; pre-merge `mx-architect` PASS (1 Low applied); pre-merge Neon xhigh APPROVED; `/security-review` no High or Medium; sweep discover 12 rows, no defect. Workflow `checks.yml` run 49584748013 on `24babe3c4`: all green.
+- **Ledger:**
+  - task=B3b-T0 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/subscription fix-rounds=2 gates-first-pass=n/a
+  - task=B3b-T1 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/subscription fix-rounds=1 gates-first-pass=n/a
+  - task=B3b-L1 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/subscription fix-rounds=0 gates-first-pass=n/a
+  - task=B3b-F1 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/subscription fix-rounds=0 gates-first-pass=n/a
+  - task=B3b-L2 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/subscription fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** Codex slot A is a named gap (D1079); `mutmut` on `passcode_routes.py` not run; no fast-tests run on a B3b head; the known-browser reset race and the duplicate-key JSON body are in the end batch.
+
+## 2026-12-15 — B3a staying signed in (#782, #783, #784 merged `8d67c0d56`) and test races (#789, merged `b2e34f17a`)
+
+- **Scope:** B3a cookies, front page and renewal (#782 to #784); #789 fixes the E-ST-04 holdMe test race (waits on the slot's own pending signal, no hard-coded read count).
+- **Reviews:** #789 Gemini REVISE (1 Medium, 1 Low) at `cf4c0ca8b`, fixed in `7768f93eb`, re-check APPROVED; root-cause round `7ccbd4abb` Gemini APPROVED, no findings; 12/12 checks on `77b7e4ef4` (Edge re-run). Reviews of #782 to #784 are `unknown` here (not in the decision log).
+- **Ledger** (two fix rounds each, at the owner threshold of 2, not over it):
+  - task=B3a agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=B3a-races agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+- **Not verified:** #782 to #784 review verdicts and per-PR check runs (not in the source); `mutmut` on the B3a files (did not run on the first build).
+
+## 2026-12-15 — W2 front page dot field, parts 4 and 5 (#770 `e82944d69`, #771 `99bfdc581`)
+
+- **Scope:** the rest of task=W2 (parts 1 to 3 are recorded below); the W2 dot field is complete on main. W2-F3 (D1158): the `invalidControls` double-click test pinned to `Date.now` plus a 600 ms answer-key test (#770 `bc637db3e`, #771 `9f16c3893`); the coordinator read the diff, test-only.
+- **Reviews:** Gemini `gemini-4-neon-xhigh` final APPROVED all five parts with five Lows (W2F-01, 03, 04, 05 ride with W3); Neon second-pass Mediums fixed in W2-PM2; no Neon re-review of those fixes is recorded.
+- **Ledger:** no new W2 line (rest of task=W2).
+  - task=W2-F3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/subscription fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** the z-index proof's real-time timing (the fake clock does not drive CSS transitions); real graphics cards; the symbol and dot blend (comes with W3); check results on the merged heads (`unknown`).
+
 ## 2026-12-15 — B3c: host command `accounts invite-admin` (#786, merged `69a79e800`)
 
 - **Scope:** `src/deploy_workflow/accounts/cli.py`, first Admin and recovery, plus `tests/test_invite_admin_tty.py` from the fix round. Answer key (`tests/test_invite_admin_cli.py`, `tests/test_invite_admin_refusals.py`) written first on `fp/b3c-key`; no writer edited it. Candidate `b308a58e6` (899 lines, accepted D1150).
@@ -947,29 +983,3 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=motion-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=10 gates-first-pass=n
 - Rounds above 2 were owner-approved (D856, D864/D866, D875/D877, D880, D882, D883, D886), except D860 (key-defect coordinator ruling, counted conservatively).
 - Not verified: Safari and Firefox; real print-to-PDF; physical OS high-contrast themes (emulated print and forced colours only); VoiceOver; viewports below 1024 px (desktop only); native Claude /code-review (absent in Antigravity, D885); scratch recorder Medium parked for end batch; parked S1 Lows in end batch.
-
-## 2026-12-14 — SQLite WAL Library & Coverage Migration (#717 on `dev/migrate-coverage-library-db`, base `306a81d2e`, head `4fd4d5d1e`; earlier candidate `27544e395` + merge)
-- **Scope:** Local SQLite WAL publication store (`src/deploy_workflow/credit_os/library_store.py`, stdlib-only, schema v1, `meta`/`runs`/`run_payloads`/`evidence_documents`/`run_cache`, UNC/Windows `GetDriveTypeW`/symlink/junction guards, bounded 128 MiB `_unpack`); incremental $O(1)$ publisher (`update_library.py`, `store.py`, `scheduler.py`, `cpos_launch.py`) with per-run staged downloads, transactional rollback, and default `write_legacy_data_js=False` (`--legacy-data-js` opt-in); SQLite-first connected routes (`admission.py`, `library.py`, `library_evidence.py`, `run_metadata.py`, `screens.py`, `signal_companions.py`, `__init__.py`, `sources.py`, `coverage.py`, `coverage_engine/live_builder.py`, `live_market.py`) with transparent `data.js` read-only fallback, unconditional fail-closed live-only auto-bootstrap (zero writes in `read_only`/`synthetic`, dot-entry skip in empty workspaces, symlink/junction guards), single-scan `AdmissionFilter` threading, `deliverables.REVIEW` ($O(1)$ `_run_publication` merge with PR #666), and saved-screen outage preservation; reproducible 150-run benchmark (`tools/benchmark_library_coverage_db.py`) and `tools/stress_test.py` SQLite sync.
-- **Matched 150-run benchmark (`bench-before-150.json` on `0e44a8735` vs `bench-after-150.json` on `b8b7aabd0`, exact byte-identical HTTP payloads on all routes):** `data.js` opens `56 -> 0`; `state/*.json` opens `6,000 -> 600` (10.0×); `+1` publish download writes `2,265 -> 15` (151×); storage `36.3 MB -> 8.7 MB` (4.2×); `publish_plus_one` `12,365 -> 1,677 ms` (7.4×); `get_library_cold` `892 -> 379 ms` (2.4×); `get_library` `164 -> 48 ms` (3.4×); `get_evidence_search` `74 -> 4.8 ms` (15.3×); `get_snapshot_single_run` `121 -> 27 ms` (4.5×); `get_coverage_meta_warm` `149 -> 12.3 ms` (12.1×); `post_coverage_query_warm` `152 -> 7.5 ms` (20.3×); `post_coverage_query_cold_restart` `2,312 -> 296 ms` (7.8×).
-- **Reviews & Dispositions (no Fable per `D-05`):** Wave 0 `mx-advisor` folded; Wave A/B dual task reviews (`codex/gpt-6.2-sol/xhigh/ultrafast` + `gemini/mx-precise/inherit`) APPROVED (root-cause `mx-autonomous` on `S3-prep` and `S1b`; `D-07` owner-accepted `S1b` `e921dd347` at 2-round cap with 3 non-blocking edge notes); Wave C switched to Gemini matrix (`D-08`) after Codex subscription limit (`Dec 20th, 2026`); `mx-precise` APPROVED `S4-cutover` (`9c5b43670`); whole-branch `mx-architect` (`adversarial-reviewer`), `mx-adversary`, and `mx-invariants` all APPROVED (`638585daf` / `3132956b3`, 0H/0M open); CI fix (`c9f29ec8f`, 69 test failures across 7 files) APPROVED by `mx-adversary` and `mx-precise` (0H/0M/0L); `origin/main` (`f49416275`) merge resolution (`27544e395`) APPROVED by `mx-precise` (0 findings, 8/8 SQLite vs legacy parity checks). Named review gaps: Codex PR combined pass 1 (usage limit) and D539 Claude Opus seat (Claude client unavailable; Fable excluded per `D-05`).
-- **Gates & Browser Proof (exit 0):** `tools/quality_gate.py --base origin/main` 0 findings; `--checks security` 0 findings (`bandit` ratchet, `pip-audit --strict`, `npm audit --omit=dev`, `bandit-baseline.json` untouched); `lint-imports` 5/5 kept; `tests/test_repo_rules.py` & `tests/test_gitleaks_tracked.py` pass; 293 CI-fix targeted tests + 984 S7/`pr_cleanup`/bootstrap/snapshot/delivery tests pass; `tools/stress_test.py --runs 12 --concurrency 8 --upload-mib 1 --swap-cycles 3 --fail-on-anomalies` 0 bad payloads; `npm --prefix web run proof:connected` 14/14 pass in Chrome 158 & Edge 159 (including S7 to-review & S3a expanding); live 150-run SQLite-only Chrome + Impeccable + a11y proof (`http://127.0.0.1:18765`, `data.js` absent) 4/4 journeys pass, 0 console/HTTP errors, 0 High/Medium UI/a11y findings.
-- task=db-s1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s2adm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s3prep agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
-- task=db-s4bench agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
-- task=db-s2a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s2b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s3wire agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- task=db-s4cutover agent=mx-feature route=gemini/mx-feature/pro/pro fix-rounds=2 gates-first-pass=y
-- task=db-cifix agent=mx-feature route=gemini/mx-feature/pro/pro fix-rounds=1 gates-first-pass=y
-- task=db-merge-main agent=mx-feature route=gemini/mx-feature/pro/pro fix-rounds=0 gates-first-pass=y
-- **Not verified:** Native Windows host runtime (`GetDriveTypeW`, NTFS junctions/reparse points, `st_birthtime_ns`, `O_TEMPORARY` lock, `Smoke-test.ps1` in PowerShell); full weekly slow pytest suite (targeted suites + 1,203-test/467-test/238-test/184-test/984-test suites verified); real 128 MiB payload allocation in `_unpack`; Codex PR pass 1 (usage limit) and Claude Opus D539 seat (unavailable); owner-dispositioned `S1b` `D-07` edge notes (double concurrent Windows sharing violation during rollback, disposable `run_cache` row loss on rollback, private staging-root stray file).
-
-## 2026-12-14 — Work-PC Performance Optimisations Doc (`docs/work-pc-performance-optimisations`, base `d6cdd383b`)
-- **Scope:** Added `docs/work-pc/WORK-PC-PERFORMANCE.md` (operational and engineering reference for the local-disk storage boundary, an owner-approval local release mirror, and remaining HTTP serving optimisations; not an owner ruling, zero runtime code changes) and indexed it in `docs/work-pc/README.md`.
-- **Reviews:** Batched docs review by `mx-feature` (`gemini/mx-feature/pro/pro`) verified all `main` symbols, SQLite journal modes, HTTP compression paths, relative links, and ruling alignment; all 7 findings (2M/4L/1I) resolved in round 1 and **APPROVED** (0H/0M/0L). Named review gap: cross-vendor docs review (Codex at subscription usage limit until Dec 20; Claude client unavailable; Fable excluded per `D-05`).
-- **Gates:** `git diff --check`, relative link check, `tools/quality_gate.py --base origin/main`, `tests/test_repo_rules.py`, and `tests/test_gitleaks_tracked.py` exit 0.
-- **PR #727 fix round (D1100):** a later review found M1–M4, L1–L5 and I1, so the approval above covers only the earlier text. Removed: copies of data or snapshots to the share, thread-local connection reuse, the AV exclusion, `ETag`/`304` caching, the `O(1)` claims, and also the digest-caching bullet (PR #717 computes each digest once per publish, not once per run) and static-file serving at the proxy (sign-in there was not established). The local mirror now needs the owner's written approval and carries `/MIR`, exit-code, stopped-service and manifest checks. The `route=` field below names an agent where the format wants a model; the real route is not known from the line, so it is left unchanged.
-- task=docs-work-pc-perf agent=mx-scaffold route=gemini/mx-scaffold/low/flash fix-rounds=2 gates-first-pass=y
-- **Not verified:** PR #717-only symbols (`library.db`, `library_store.py`) live on PR #717 rather than `d6cdd383b` (labelled `(PR #717)` in prose); Windows `robocopy`/SMB host execution; cross-vendor docs review seat (named gap above).
