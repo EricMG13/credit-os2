@@ -980,7 +980,8 @@ def _handler(
                     "Cache-Control": "no-store",
                     **reply.headers,
                 }
-            response = http_base.Reply(reply.status, body, headers)
+            cookies = reply.cookies
+            response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             if _compressible(response, self.path):
                 _vary(headers)
                 quality = _gzip_quality(self.headers.get("Accept-Encoding", ""))
@@ -988,11 +989,13 @@ def _handler(
                     compressed = gzip.compress(body, mtime=0)
                     if len(body) >= 256 and len(compressed) < len(body):
                         headers["Content-Encoding"] = "gzip"
-                        response = http_base.Reply(reply.status, compressed, headers)
+                        response = http_base.Reply(
+                            reply.status, compressed, headers, cookies=cookies
+                        )
                     else:
-                        response = http_base.Reply(reply.status, body, headers)
+                        response = http_base.Reply(reply.status, body, headers, cookies=cookies)
                 else:
-                    response = http_base.Reply(reply.status, body, headers)
+                    response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             super().send_reply(response)
 
         def _post(self, url: SplitResult) -> None:

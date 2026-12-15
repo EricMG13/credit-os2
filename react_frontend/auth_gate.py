@@ -28,6 +28,7 @@ __all__ = [
     "session_account",
     "session_cookie_name",
     "session_token",
+    "sets_session_cookie",
 ]
 
 COOKIE = "credit_os_session"
@@ -87,6 +88,14 @@ def session_token(headers: list[str], *, name: str = COOKIE) -> str | None:
     if morsel.coded_value != morsel.value or not sessions.TOKEN.fullmatch(morsel.value):
         return None
     return morsel.value
+
+
+def sets_session_cookie(reply: http_base.Reply, name: str) -> bool:
+    """Whether the reply itself sets or clears the session cookie ``name``, in ``cookies`` or in a
+    ``Set-Cookie`` header of any letter case. The renewed cookie is added only when it does not."""
+    values = [*reply.cookies]
+    values += [v for key, v in reply.headers.items() if key.lower() == "set-cookie"]
+    return any(value.startswith(f"{name}=") for value in values)
 
 
 def session_account(
