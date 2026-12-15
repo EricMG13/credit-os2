@@ -304,7 +304,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 22px;
-  padding-inline: max(40px, calc((100vw - 1320px) / 2));
+  padding-inline: max(40px, calc((100% - 1320px) / 2));
   text-align: left;
   color: var(--soft);
   font-size: 16px;
@@ -316,7 +316,7 @@ button:disabled {
   position: absolute;
   inset: 0 0 auto;
   height: 8px;
-  background-image: radial-gradient(circle, #73adff8c 1.1px, transparent 1.5px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--dot) 55%, transparent) 1.1px, transparent 1.5px);
   background-size: 8px 8px;
   background-repeat: repeat-x;
 }
@@ -369,7 +369,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 28px;
-  background: #040713f7;
+  background: color-mix(in srgb, var(--navy) 97%, transparent);
   opacity: 0;
   transform: translateY(-12px);
   transition:
@@ -447,7 +447,10 @@ button:disabled {
   pointer-events: none;
 }
 
-.pin button {
+.pin button,
+.pin .say,
+.pin .stepsay,
+.pin .stages li li {
   pointer-events: auto;
 }
 
@@ -480,7 +483,7 @@ button:disabled {
   max-width: 32em;
   font-size: 21px;
   line-height: 1.5;
-  color: #d4e0f7;
+  color: color-mix(in srgb, var(--ink) 55%, var(--soft));
 }
 
 .intro .dim {
@@ -507,7 +510,7 @@ button:disabled {
   letter-spacing: -0.02em;
   text-align: left;
   white-space: nowrap;
-  color: #8195bd;
+  color: color-mix(in srgb, var(--soft) 75%, var(--navy));
   transition: color 0.25s;
 }
 
@@ -515,7 +518,7 @@ button:disabled {
   font-size: clamp(11.5px, 0.95vw, 14.5px);
   line-height: 1.15;
   white-space: nowrap;
-  color: #7387b0;
+  color: color-mix(in srgb, var(--soft) 68%, var(--navy));
   transition: color 0.25s;
 }
 
@@ -526,7 +529,7 @@ button:disabled {
 
 .stages .now > button,
 .stages .now li {
-  color: #fff;
+  color: var(--on-blue);
 }
 
 /* A sentence that is not the current one stays in the page, clipped, for a reader who does not scroll. */
@@ -553,11 +556,11 @@ button:disabled {
 
 .say b {
   margin-right: 0.6em;
-  color: #fff;
+  color: var(--on-blue);
 }
 
 .stepsay {
-  top: calc(12.5vh + var(--ai-size) * 2.08 + 16px);
+  top: calc(12.5vh + var(--ai-head, calc(var(--ai-size) * 2.08)) + 16px);
   max-width: 34em;
   font-size: 20px;
   line-height: 1.45;
@@ -597,12 +600,12 @@ button:disabled {
 }
 
 .steps .was button {
-  color: #dbe7ff;
+  color: color-mix(in srgb, var(--ink) 65%, var(--soft));
 }
 
 .steps .now button {
   font-weight: 600;
-  color: #fff;
+  color: var(--on-blue);
 }
 
 .repair {
