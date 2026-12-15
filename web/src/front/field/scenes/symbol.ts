@@ -1,5 +1,6 @@
 // The company symbol as 17,000 dots on the grid the page draws on: one dot to a cell, a cell being
-// 1/150 of the window's height. A dot is (x, y, light, phase) in CSS pixels; a phase below zero stands still.
+// 1/150 of the window's height. A dot is (x, y, light, phase) in CSS pixels; a phase below zero stands still,
+// so a band dot's phase is x over the side, one line across the symbol's left edge, never below zero.
 // The three bands of the symbol are lit; faint currents of the same bands run on to both edges of the window.
 import { hash } from "../hash";
 
@@ -48,7 +49,7 @@ export function symbolDots(width: number, height: number): Float32Array {
       const along = (x - left) / side;
       BANDS.forEach((centre, band) => {
         for (let v = -HALF_BAND; v < HALF_BAND; v += cell / side) {
-          put(x, top + (centre(along) + v) * side, light, along + band * 0.21);
+          put(x, top + (centre(along) + v) * side, light, Math.max(0, x / side) + band * 0.21);
         }
       });
     }

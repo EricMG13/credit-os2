@@ -25,6 +25,8 @@ const SWEEP_MS = 1100;
 // ratio 1; if that happens again, the field goes still.
 const SLOW_FRAMES = 90;
 const SLOW_MS = 40;
+// A timer ends a sweep that gets no frames, this long after it should have ended.
+const BACKSTOP_MS = 250;
 
 function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept: () => void) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -45,7 +47,12 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   let swept = false;
   let ratioCap = Infinity;
   let stepped = false;
-  let slow = { frames: 0, total: 0, previous: -1 };
+  // The gaps between the last 90 frames, and the frame before the latest.
+  let gaps: number[] = [];
+  let gapTotal = 0;
+  let previousFrame = -1;
+  let givenUp = false;
+  let backstop: ReturnType<typeof setTimeout> | undefined;
   let pointer = NO_POINTER;
   let target = NO_POINTER;
 
@@ -62,10 +69,14 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   const finish = () => {
     if (swept) return;
     swept = true;
+    clearTimeout(backstop);
     onSwept();
   };
   const showStill = () => {
     cancel();
+    // Frames have stopped: the next one is not a gap, and what the drawing made is freed.
+    previousFrame = -1;
+    drawing?.dispose();
     drawing = null;
     drawStill(flat, size.width, size.height, size.ratio);
     show(false);
@@ -76,8 +87,9 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     drawing?.dispose();
     drawing = null;
     if (!context) return false;
-    moving.width = Math.round(size.width * size.ratio);
-    moving.height = Math.round(size.height * size.ratio);
+    // Rounded down, so the canvas never holds more pixels than the budget.
+    moving.width = Math.floor(size.width * size.ratio);
+    moving.height = Math.floor(size.height * size.ratio);
     drawing = createDrawing(context, size.width, size.height);
     return drawing !== null;
   };
@@ -92,17 +104,21 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   const schedule = () => {
     if (!frame && drawing && !reduced && !document.hidden) frame = requestAnimationFrame(tick);
   };
-  // Frame by frame; time spent hidden is not a frame, so the count starts again after it.
+  // Any 90 frames in a row: the last 90 gaps. Time with no frames (hidden, lost, still) is not a gap.
   const watchSpeed = (now: number) => {
-    if (slow.previous >= 0)
-      slow = { ...slow, frames: slow.frames + 1, total: slow.total + now - slow.previous };
-    slow.previous = now;
-    if (slow.frames < SLOW_FRAMES) return;
-    const tooSlow = slow.total / slow.frames > SLOW_MS;
-    slow = { frames: 0, total: 0, previous: now };
-    if (!tooSlow) return;
-    if (stepped) showStill();
-    else {
+    if (previousFrame >= 0) {
+      gaps.push(now - previousFrame);
+      gapTotal += now - previousFrame;
+      if (gaps.length > SLOW_FRAMES) gapTotal -= gaps.shift() ?? 0;
+    }
+    previousFrame = now;
+    if (gaps.length < SLOW_FRAMES || gapTotal / SLOW_FRAMES <= SLOW_MS) return;
+    gaps = [];
+    gapTotal = 0;
+    if (stepped) {
+      givenUp = true;
+      showStill();
+    } else {
       stepped = true;
       ratioCap = 1;
       measure();
@@ -150,7 +166,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   on(document, "visibilitychange", () => {
     if (document.hidden) {
       cancel();
-      slow.previous = -1;
+      previousFrame = -1;
       if (sweeping) finish();
     } else {
       last = performance.now();
@@ -169,7 +185,8 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     showStill();
   });
   on(moving, "webglcontextrestored", () => {
-    if (build()) {
+    // A field given up as slow stays still.
+    if (!givenUp && build()) {
       show(true);
       begin();
     }
@@ -180,10 +197,14 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     sweep() {
       sweeping = true;
       if (!drawing || reduced || document.hidden) finish();
-      else sweepFrom = performance.now();
+      else {
+        sweepFrom = performance.now();
+        backstop = setTimeout(finish, SWEEP_MS + BACKSTOP_MS);
+      }
     },
     stop() {
       stop.abort();
+      clearTimeout(backstop);
       cancel();
       drawing?.dispose();
     },

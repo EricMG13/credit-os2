@@ -261,7 +261,7 @@ async function proveShell(page, viewport, problems) {
     name,
     "symbol left of the form column",
     true,
-    symbol.right <= viewport.width * 0.6 || !isWide(page),
+    symbol.found && (symbol.right <= viewport.width * 0.6 || !isWide(page)),
     shot,
   );
   record(name, "the .ground element exists", true, seen.hasGround, shot);
@@ -351,7 +351,7 @@ async function tabOrder(page, name, mode, expected) {
 async function reachable(page, name, state, lastControl) {
   const symbol = await symbolOf(page);
   const seen = await page.evaluate(
-    ({ selector, markRight }) => {
+    ({ selector, markRight, markFound }) => {
       window.scrollTo(0, 0);
       const top = document.querySelector("h1").getBoundingClientRect().top;
       window.scrollTo(0, document.documentElement.scrollHeight);
@@ -362,10 +362,10 @@ async function reachable(page, name, state, lastControl) {
         topReachable: top >= 0,
         bottomReachable: bottom <= innerHeight,
         // From 1024 wide the symbol is left of the form; being above it does not count.
-        markClear: innerWidth < 1024 || markRight <= form.left,
+        markClear: markFound && (innerWidth < 1024 || markRight <= form.left),
       };
     },
-    { selector: lastControl, markRight: symbol.right },
+    { selector: lastControl, markRight: symbol.right, markFound: symbol.found },
   );
   record(name, `${state}: the heading is reachable`, true, seen.topReachable, "");
   record(
@@ -385,11 +385,17 @@ async function symbolSteady(page, name) {
   await side.setViewportSize({ width: page.viewportSize().width, height: 360 });
   await side.goto(page.url());
   await ready(side);
-  const markTop = async () => (await symbolOf(side)).top;
-  const resting = await markTop();
+  const before = await symbolOf(side);
   await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await side.locator('[role="alert"]').waitFor();
-  record(name, "sign-in: a message does not move the symbol", resting, await markTop(), "");
+  const after = await symbolOf(side);
+  record(
+    name,
+    "sign-in: a message does not move the symbol",
+    [true, true, before.top],
+    [before.found, after.found, after.top],
+    "",
+  );
   await side.close();
 }
 
@@ -735,9 +741,9 @@ async function proveField(browser, base, viewport) {
   const resting = await shot(page, "rest");
   await page.clock.runFor(500);
   await pairs(
-    "field: under reduced motion two frames 500 ms apart are the same",
-    true,
-    resting.equals(await shot(page, "after-500ms")),
+    "field: under reduced motion a symbol, and two frames 500 ms apart are the same",
+    [true, true],
+    [(await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
   );
   await page.context().close();
 
@@ -750,8 +756,9 @@ async function proveField(browser, base, viewport) {
     // The last frame is drawn on the graphics side a moment after the clock stops.
     await page.waitForTimeout(300);
     const picture = await page.screenshot();
+    const found = (await symbolOf(page)).found;
     await page.context().close();
-    return picture;
+    return { picture, found };
   };
   // Two pages without the pointer must agree before a page with it can be judged; a loaded machine may
   // start a page a frame late, so the pair is tried up to three times.
@@ -760,11 +767,15 @@ async function proveField(browser, base, viewport) {
   let plain = null;
   for (let round = 0; round < 3 && !steady; round += 1) {
     plain = await pictureAt(false);
-    steady = plain.equals(await pictureAt(false));
+    steady = plain.picture.equals((await pictureAt(false)).picture);
   }
   if (steady) pulled = await pictureAt(true);
   await pairs("field: the same time without the pointer gives the same picture", true, steady);
-  await pairs("field: the pointer changes the picture", true, steady && !plain.equals(pulled));
+  await pairs(
+    "field: with the pointer a symbol is found and the picture changes",
+    [true, true],
+    [steady && plain.found && pulled.found, steady && !plain.picture.equals(pulled.picture)],
+  );
 
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
@@ -809,7 +820,18 @@ async function proveField(browser, base, viewport) {
     await page.waitForTimeout(250);
     again = (await symbolOf(page)).found;
   }
-  await pairs("field: context returned: a symbol again", true, again);
+  const stillHidden = await page.evaluate(
+    () => document.querySelectorAll("canvas.dotfield")[1].hidden,
+  );
+  const [one, two] = [
+    await page.screenshot(),
+    await page.waitForTimeout(500).then(() => page.screenshot()),
+  ];
+  await pairs(
+    "field: context returned: a symbol, the still hidden, two frames differ",
+    [true, true, true],
+    [again, stillHidden, !one.equals(two)],
+  );
   await page.context().close();
 
   // Hidden: no frame is asked for. The page reads `document.hidden`, which the proof switches.
@@ -841,6 +863,28 @@ async function proveField(browser, base, viewport) {
   await page.context().close();
 }
 
+// The mean distance of a capture's pixels from the Workspace's ground, decoded in a page of its own.
+async function groundDistance(page, picture) {
+  const scratch = await page.context().newPage();
+  try {
+    return await scratch.evaluate(async (base64) => {
+      const bitmap = await createImageBitmap(
+        new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: "image/png" }),
+      );
+      const paint = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      paint.drawImage(bitmap, 0, 0);
+      const { data } = paint.getImageData(0, 0, bitmap.width, bitmap.height);
+      let total = 0;
+      for (let at = 0; at < data.length; at += 4)
+        total +=
+          Math.abs(data[at] - 245) + Math.abs(data[at + 1] - 247) + Math.abs(data[at + 2] - 251);
+      return total / (data.length / 4);
+    }, picture.toString("base64"));
+  } finally {
+    await scratch.close();
+  }
+}
+
 // The sweep after a confirmed sign-in, on a fake clock: still on the page at 300 and 900 ms, on /workspace after 1.1 s.
 async function proveSweep(browser, base) {
   const name = "1440x900";
@@ -859,25 +903,47 @@ async function proveSweep(browser, base) {
   await ready(page);
   await page.clock.runFor(500);
   await fillSignIn(page, "proof-passcode-not-real");
-  const resting = await page.screenshot();
   await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await page.waitForSelector(".panel.leaving");
+  const above = await page.evaluate(() => {
+    const z = (selector) =>
+      Number(getComputedStyle(document.querySelector(selector) ?? document.body).zIndex);
+    return z("canvas.dotfield.sweeping") > z(".panel");
+  });
   const at = async (ms, label) => {
     await page.clock.runFor(ms);
     await page.waitForTimeout(300);
     const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
     return [picture, page.url()];
   };
-  const [early, earlyAddress] = await at(300, "300ms");
+  const [, earlyAddress] = await at(300, "300ms");
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
   record(name, "sweep: at 900 ms the page is still the front page", front, lateAddress, "");
+  // A page that does not sweep, at the same clock time: the sweep's picture is much nearer the Workspace's ground.
+  const control = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "no-preference",
+  });
+  const idle = await control.newPage();
+  await idle.clock.install({ time: 0 });
+  await idle.clock.pauseAt(1000);
+  await idle.goto(`${base}/front.html`);
+  await ready(idle);
+  await idle.clock.runFor(1400);
+  await idle.waitForTimeout(300);
+  const [swept, quiet] = [
+    await groundDistance(page, late),
+    await groundDistance(page, await idle.screenshot()),
+  ];
+  await control.close();
+  record(name, "sweep: the field is above the form while it runs", true, above, "");
   record(
     name,
-    "sweep: the picture changes as it runs",
+    "sweep: at 900 ms the picture is nearer the Workspace's ground than a page that does not sweep",
     true,
-    !early.equals(resting) && !late.equals(early),
+    swept < quiet * 0.8,
     "",
   );
   await page.clock.runFor(300);
@@ -895,6 +961,13 @@ async function proveFrames(browser, base) {
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
+  // The WebGL canvas, not the still, must be the one shown at both ends of the five seconds.
+  const live = () =>
+    page.evaluate(() => {
+      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+      return !moving.hidden && flat.hidden;
+    });
+  const startedLive = await live();
   const gaps = await page.evaluate(
     () =>
       new Promise((resolve) => {
@@ -910,6 +983,18 @@ async function proveFrames(browser, base) {
         requestAnimationFrame(next);
       }),
   );
+  const endedLive = await live();
+  if (gaps.length === 0 || !startedLive || !endedLive) {
+    record(
+      "1920x1080",
+      "frames: the WebGL canvas shown at both ends, with at least one gap",
+      [true, true, true],
+      [startedLive, endedLive, gaps.length > 0],
+      "",
+    );
+    await context.close();
+    return;
+  }
   gaps.sort((a, b) => a - b);
   const [median, slowest] = [gaps[gaps.length >> 1], gaps[Math.floor(gaps.length * 0.95)]];
   const [load, cores] = [os.loadavg()[0], os.cpus().length];

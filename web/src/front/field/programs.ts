@@ -11,13 +11,16 @@ out float L;
 out float W;
 const float WAVES = 1.2, SPEED = .14, CREST = .7;
 void main(){
-  float crest = a.w < 0. ? 0. : exp(-pow((fract(a.w*WAVES - t*SPEED) - .5)*7., 2.))*CREST;
+  float away = (fract(a.w*WAVES - t*SPEED) - .5)*7.;
+  float crest = a.w < 0. ? 0. : exp(-(away*away))*CREST;
   L = a.w < 0. ? a.z*(.86 + .14*sin(t*.9 + r*40.)) : a.z*(1. + crest*.5);
   W = crest;
   vec2 d = a.xy - P;
   L *= 1. + exp(-dot(d, d)/(c*c*240.))*.55;
+  // A dot with no light is sent out of the clip volume; a point size of 0 is undefined.
+  if (L < .004) { gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; return; }
   gl_Position = vec4(a.x/R.x*2. - 1., 1. - a.y/R.y*2., 0., 1.);
-  gl_PointSize = c*sqrt(clamp(L, 0., 1.25))*1.06*dpr*step(.004, L);
+  gl_PointSize = c*sqrt(clamp(L, 0., 1.25))*1.06*dpr;
 }`;
 
 export const DOT_FRAGMENT = `#version 300 es
@@ -66,14 +69,14 @@ void main(){
     float c = i == 0 ? mix(.289,.070,S) : i == 1 ? .498 : mix(.927,.707,S);
     float loose = away + u_settle*.9;
     c += loose*(.20*sin(p.x*1.15 - t*.42 + fi*1.1) + .13*sin(p.x*2.3 + t*.31 + fi*2.2));
-    vec2 m = (u_mouse - u_box.xy)/s; float g = exp(-pow((p.x - m.x)*1.7, 2.)); c += away*g*(m.y - c)*.22;
-    float w = .0695*(1. + loose*2.1); w *= 1. + pow(u_sweep, 2.)*5.;
+    vec2 m = (u_mouse - u_box.xy)/s; float dx = (p.x - m.x)*1.7; float g = exp(-(dx*dx)); c += away*g*(m.y - c)*.22;
+    float w = .0695*(1. + loose*2.1); w *= 1. + u_sweep*u_sweep*5.;
     float front = smoothstep(0., .22, u_sweep*(r.x/r.y + .5) - abs(uv.x - (u_box.x + s*.5))*.9);
     float v = (p.y - c)/w; float aa = 1.5/(r.y*s*w);
     float body = 1. - smoothstep(1. - aa - away*.45, 1. + aa, abs(v));
     float flow = n(vec2(p.x*1.5 - t*.55, v*1.6 + fi*7.));
     float fil = .5 + .5*sin(v*(9. + 3.*fi) + flow*5. + p.x*.7);
-    float a = body*mix(1., mix(.16, 1., pow(fil, 2.2)), clamp(loose*1.25, 0., 1.));
+    float a = body*mix(1., mix(.16, 1., pow(max(fil, 0.), 2.2)), clamp(loose*1.25, 0., 1.));
     float e = 2./(r.y*s); float ins = smoothstep(-e, e, p.x)*(1. - smoothstep(1. - e, 1. + e, p.x));
     float outside = mix(.42, .3, away)*(1. - smoothstep(r.x/r.y*.50, r.x/r.y*.66, uv.x)*.85); a *= mix(outside, 1., max(ins, 0.));
     vec3 deep = vec3(.07,.20,.78), lite = vec3(.50,.74,1.);
