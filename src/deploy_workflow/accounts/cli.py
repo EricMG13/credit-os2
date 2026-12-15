@@ -24,7 +24,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 from deploy_workflow.accounts import credentials, invites, passcodes, store
 
@@ -54,6 +54,10 @@ _NAME_NEEDED = "error: no account holds this email, so --name is required; nothi
 _QUESTION = "Type yes to continue: "
 _NOT_CONFIRMED = "error: not confirmed; nothing was changed"
 _NO_ANSWER = "error: the answer could not be read; nothing was changed"
+_NOT_SHOWN = (
+    "error: the account was changed but the invite code could not be shown; run the command"
+    " again to get a new code"
+)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -102,7 +106,7 @@ def _parser() -> argparse.ArgumentParser:
     analyst_name.add_argument("name", nargs="+")
     invite_admin = command(accounts, "invite-admin")
     invite_admin.add_argument("--name", default=None)
-    invite_admin.add_argument("--email", required=True)
+    invite_admin.add_argument("--email", default=None)  # a missing one is refused in order
     return parser
 
 
@@ -225,14 +229,26 @@ def _holder(db: sqlite3.Connection, email_key: str) -> store.Account | None:
     return None if row is None else store.account_by_id(db, int(row["id"]))
 
 
+def _printable(text: str) -> str:
+    """`text` with what the terminal's encoding cannot hold replaced, so a name never crashes."""
+    encoding = sys.stdout.encoding or "utf-8"
+    return text.encode(encoding, "replace").decode(encoding, "replace")
+
+
 def _confirmed() -> bool:
-    """Ask once. Only exactly `yes` (the line end removed) is a yes; the answer is never echoed."""
+    """Ask once, on standard output. Only exactly `yes` (the line end removed) is a yes; a line
+    with no line end is input that ended. The answer is never echoed."""
     try:
-        answer = input(_QUESTION)
-    except (EOFError, KeyboardInterrupt, UnicodeDecodeError):  # fixed text: no typed byte shown
+        sys.stdout.write(_QUESTION)
+        sys.stdout.flush()
+        line = sys.stdin.readline()
+    except (EOFError, KeyboardInterrupt, UnicodeDecodeError, OSError):  # fixed text, no typed byte
         print(_NO_ANSWER, file=sys.stderr)
         return False
-    if answer != "yes":
+    if not line.endswith("\n"):
+        print(_NO_ANSWER, file=sys.stderr)
+        return False
+    if line.removesuffix("\n").removesuffix("\r") != "yes":
         print(_NOT_CONFIRMED, file=sys.stderr)
         return False
     return True
@@ -244,10 +260,10 @@ def _recover(
     """Make an existing account an enabled Admin with a fresh invite, after a yes. One transaction;
     a failure inside changes nothing. None when the answer was not a yes."""
     if name_given:
-        print(f"--name is ignored: the account keeps its name {account.display_name}")
+        print(f"--name is ignored: the account keeps its name {_printable(account.display_name)}")
     print(
-        f"This makes {account.display_name} an Admin, enables the account, ends its sessions and"
-        " removes its passcode."
+        f"This makes {_printable(account.display_name)} an Admin, enables the account, ends its"
+        " sessions and removes its passcode."
     )
     if not _confirmed():
         return None
@@ -260,13 +276,24 @@ def _recover(
 
 
 def _print_invite(account: store.Account, invite: invites.Invite) -> None:
+    """One line at a time, so the ASCII code line never shares a string with the name."""
+    print(f"Invite for {_printable(account.display_name)} <{account.email}> (Admin)")
+    print(f"Code: {invite.code}")
     print(
-        f"Invite for {account.display_name} <{account.email}> (Admin)\n"
-        f"Code: {invite.code}\n"
         f"Valid until {invite.expires_at:%Y-%m-%d %H:%M} UTC. It works once and cannot be shown"
-        " again.\n"
-        'Open Credit OS, choose "I have an invite", and set your passcode.'
+        " again."
     )
+    print('Open Credit OS, choose "I have an invite", and set your passcode.')
+
+
+def _show(account: store.Account, invite: invites.Invite) -> int:
+    """Show the invite after the commit. If that fails the change stands: say so, with no code."""
+    try:
+        _print_invite(account, invite)
+    except (OSError, UnicodeError):  # the message is fixed: the code is in no message
+        print(_NOT_SHOWN, file=sys.stderr)
+        return 2
+    return 0
 
 
 def _invite_in(
@@ -284,48 +311,56 @@ def _invite_in(
         )
     if done is None:
         return 2
-    _print_invite(*done)  # only after the commit
-    return 0
+    return _show(*done)  # only after the commit
 
 
-def _checked_name(given: str | None) -> tuple[bool, str | None]:
-    """(ok, cleaned name); a refused name is reported without being echoed."""
-    if given is None:
-        return True, None
-    try:
-        return True, invites._check_name(given)
-    except invites.InvalidName:
-        print(_BAD_NAME, file=sys.stderr)
-        return False, None
+class _Checked(NamedTuple):
+    email: str
+    email_key: str
+    name: str | None
+    folder: Path
+
+
+def _checked(
+    args: argparse.Namespace, extra: Sequence[str], env: Mapping[str, str]
+) -> _Checked | str:
+    """Spec section 8, in order: terminals, extras, email, name, folder. The values, or the
+    refusal sentence (it never echoes what was typed)."""
+    if not _both_terminals():
+        return _NO_TERMINAL
+    if extra:  # never repeated: it may be a code or a passcode
+        return _EXTRA
+    email_key = None if args.email is None else credentials.normalise_email(args.email)
+    if email_key is None:
+        return _BAD_EMAIL
+    name = None
+    if args.name is not None:
+        try:
+            name = invites._check_name(args.name)
+        except invites.InvalidName:
+            return _BAD_NAME
+    folder = _folder(args.accounts_dir, env)
+    if folder is None:
+        return _NO_FOLDER
+    return _Checked(args.email, email_key, name, folder)
 
 
 def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[str, str]) -> int:
-    """Spec section 8, in order: terminals, then the arguments, only then the store."""
-    if not _both_terminals():
-        print(_NO_TERMINAL, file=sys.stderr)
+    """Spec section 8, in order: the arguments, only then the store."""
+    checked = _checked(args, extra, env)
+    if isinstance(checked, str):
+        print(checked, file=sys.stderr)
         return 2
-    if extra:  # never repeated: it may be a code or a passcode
-        print(_EXTRA, file=sys.stderr)
-        return 2
-    email_key = credentials.normalise_email(args.email)
-    if email_key is None:
-        print(_BAD_EMAIL, file=sys.stderr)
-        return 2
-    ok, name = _checked_name(args.name)
-    if not ok:
-        return 2
-    folder = _folder(args.accounts_dir, env)
-    if folder is None:
-        print(_NO_FOLDER, file=sys.stderr)
-        return 2
-    if name is None and _absent(folder / "accounts.db"):  # a new email: nothing to create yet
-        print(_NAME_NEEDED, file=sys.stderr)
+    email, email_key, name, folder = checked
+    if name is None and folder.is_absolute() and _absent(folder / "accounts.db"):
+        print(_NAME_NEEDED, file=sys.stderr)  # a new email: nothing to create yet
         return 2
     try:
-        db = store.open_db(folder)  # the one accounts action that may create the store
+        # only a run with a name may create the store; a relative folder is open_db's refusal
+        db = store.open_db(folder, create=name is not None)
         try:
             return _invite_in(
-                db, args.email, name, name_given=args.name is not None, email_key=email_key
+                db, email, name, name_given=args.name is not None, email_key=email_key
             )
         finally:
             db.close()
