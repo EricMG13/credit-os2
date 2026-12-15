@@ -1,0 +1,133 @@
+// Where the explainer reads the page and when it stops waiting for a scroll (W3-02, W3-04, mx-precise L5),
+// with the sections laid out by stand-ins, since jsdom lays nothing out.
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installDoubles } from "../field/canvasDouble";
+import type { Picture } from "../field/scenes";
+import copy from "../keys/explainer-copy.json";
+import { Explainer } from "./Explainer";
+
+installDoubles();
+
+const WINDOW = 900;
+// [top, height] of each section, with the window 900 high.
+const LAYOUT: Record<string, [number, number]> = {
+  "explainer-intro": [WINDOW, WINDOW * 1.35],
+  "explainer-flow": [WINDOW * 2.35, WINDOW * 3.4],
+  "explainer-ai": [WINDOW * 5.75, WINDOW * 3.6],
+};
+const AI_TITLE_HEIGHT = 150;
+const [FLOW_TOP, FLOW_HEIGHT] = LAYOUT["explainer-flow"] ?? [0, 0];
+const STAGES = copy.stages.map(([name]) => name as string);
+/** The scroll position in the middle of a stage of "How information flows". */
+const inStage = (k: number) => FLOW_TOP + (FLOW_HEIGHT - WINDOW) * ((k + 0.5) / STAGES.length);
+
+const undo: (() => void)[] = [];
+afterEach(() => {
+  while (undo.length) undo.pop()?.();
+});
+function patch(target: object, name: string, descriptor: PropertyDescriptor) {
+  const before = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, { configurable: true, ...descriptor });
+  undo.push(() => {
+    if (before) Object.defineProperty(target, name, before);
+    else Reflect.deleteProperty(target, name);
+  });
+}
+let scrolledTo = 0;
+function layOut() {
+  patch(HTMLElement.prototype, "offsetHeight", {
+    get(this: HTMLElement) {
+      return this.classList.contains("ai") ? AI_TITLE_HEIGHT : (LAYOUT[this.id]?.[1] ?? 0);
+    },
+  });
+  const plain = Reflect.get(Element.prototype, "getBoundingClientRect") as () => DOMRect;
+  patch(Element.prototype, "getBoundingClientRect", {
+    writable: true,
+    value(this: Element) {
+      const place = LAYOUT[this.id];
+      return place ? ({ top: place[0] - scrolledTo } as DOMRect) : plain.call(this);
+    },
+  });
+  patch(window, "scrollTo", { writable: true, value: vi.fn() });
+}
+function scrollAt(y: number) {
+  scrolledTo = y;
+  patch(window, "scrollY", { get: () => y });
+}
+const moveTo = (y: number, event = "scroll") => {
+  scrollAt(y);
+  act(() => {
+    window.dispatchEvent(new Event(event));
+  });
+};
+async function open(y = 0) {
+  layOut();
+  scrollAt(y);
+  const pictures: Picture[] = [];
+  const onPicture = (picture: Picture) => pictures.push(picture);
+  render(<Explainer onSignIn={vi.fn()} onPicture={onPicture} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return pictures;
+}
+const stage = (k: number) => screen.getByRole("button", { name: STAGES[k] ?? "" });
+const marked = () => STAGES.filter((_, k) => stage(k).getAttribute("aria-current") === "step");
+
+describe("a page that opens part way down", () => {
+  it("marks the stage it is at, shows the bar and asks for the picture of that stage", async () => {
+    // Wrong: the page reads nothing until the first scroll: stage 0, an inert bar, the symbol.
+    const where = 3;
+    const pictures = await open(inStage(where));
+    expect(marked()).toEqual([STAGES[where]]);
+    expect(document.querySelector("header")).not.toHaveAttribute("inert");
+    expect(pictures.at(-1)).toEqual({ scene: "flow", step: where });
+  });
+
+  it("at the top asks for the symbol and keeps the bar inert", async () => {
+    const pictures = await open(0);
+    expect(pictures.at(-1)).toEqual({ scene: "symbol", step: 0 });
+    expect(document.querySelector("header")).toHaveAttribute("inert");
+  });
+});
+
+describe("waiting for a scroll the page started", () => {
+  it("does not wait for a scroll the page is already at, so a drag of the scroll bar moves the marks", async () => {
+    // Wrong: the wait begins at once, and no scroll or scrollend comes to end it.
+    await open(inStage(3));
+    fireEvent.click(stage(3));
+    moveTo(inStage(1));
+    expect(marked()).toEqual([STAGES[1]]);
+  });
+
+  it("ends when the pointer is pressed, as on the scroll bar, while a scroll goes on", async () => {
+    await open(0);
+    fireEvent.click(stage(3)); // a scroll to stage 3 begins; the stand-in does not scroll
+    moveTo(inStage(1), "pointerdown");
+    moveTo(inStage(1));
+    expect(marked()).toEqual([STAGES[1]]);
+  });
+});
+
+describe("the explainer's place in the page", () => {
+  it("is a labelled region of its own", async () => {
+    await open(0);
+    const region = screen.getByRole("region", { name: "What is Credit OS" });
+    expect(region).toHaveAttribute("id", "explainer");
+    expect(region).toContainElement(document.querySelector("header"));
+  });
+
+  it("keeps a margin to the right of its sentences as to the left", async () => {
+    await open(0);
+    const sentence = document.querySelector<HTMLElement>(".say");
+    expect(sentence?.style.right).toBe(sentence?.style.left);
+    expect(sentence?.style.right).not.toBe("");
+  });
+
+  it("starts the AI chapter sentences under its heading, whatever lines it takes", async () => {
+    await open(0);
+    const section = document.getElementById("explainer-ai");
+    expect(section?.style.getPropertyValue("--ai-head")).toBe(`${String(AI_TITLE_HEIGHT)}px`);
+  });
+});
