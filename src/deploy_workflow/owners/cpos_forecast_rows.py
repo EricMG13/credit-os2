@@ -137,11 +137,13 @@ def _money_figure(cell: str) -> str:
 def figure(cell: str, *, amount: bool = True) -> tuple[Decimal, int] | None:
     """The signed figure and its displayed decimal places, or None for a non-number."""
     text = _money_figure(cell) if amount else plain(cell)
-    suffix = "xX" if amount else "xX×"
-    text = re.sub(rf"[{suffix}]$", "", text).strip()
+    if not amount:
+        text = re.sub(r"[xX×]$", "", text).strip()
     negative = text.startswith("(") and text.endswith(")")
     if negative:
-        text = re.sub(rf"[{suffix}]$", "", text[1:-1].strip()).strip()
+        text = text[1:-1].strip()
+        if not amount:
+            text = re.sub(r"[xX×]$", "", text).strip()
     elif text[:1] in ("+", "-", "−", "–"):
         negative, text = text[0] != "+", text[1:].strip()
     match = _FIGURE.fullmatch(text)
@@ -241,29 +243,68 @@ def _published_at(cases: Cases, case: str, index: int, key: str) -> Decimal | No
     return None if amount is None else Decimal(amount)
 
 
-def _reason_slash(cell: str, at: int, before: str) -> bool:
-    if not _said_none(before) or plain(before).casefold() in _NULL_WORDS:
+def _head_index(text: str, start: int) -> int:
+    end = len(text)
+    while start < end and text[start] in " \t\r\n*_`":
+        start += 1
+    return start
+
+
+def _last_non_space(text: str, start: int, end: int) -> int:
+    pos = end - 1
+    while pos >= start and text[pos].isspace():
+        pos -= 1
+    return pos
+
+
+def _after_said_none(cell: str, pos: int) -> bool:
+    head = _head_index(cell, pos)
+    if head >= len(cell) or cell[head] not in "nN":
         return False
-    # A closed bracket or spaces can end the reason before another reading.
-    after = cell[at + 1 :].strip()
-    spaced = cell[at - 1 : at].isspace() and cell[at + 1 : at + 2].isspace()
-    separates = spaced or before.endswith((")", "]"))
-    return not (separates and (_said_none(after) or _figure_written(after)))
+    tail = cell[head:] if len(cell) - head <= 64 else cell[head : head + 64]
+    return _said_none(tail)
+
+
+def _segment_is_reason(cell: str, start: int, head: int, at: int, tail_pos: int) -> bool:
+    """Whether `cell[start:at]` opens with a reasoned null phrase rather than a bare null word."""
+    if tail_pos < head or tail_pos - head < 120:
+        before = cell[start:at].strip()
+        return _said_none(before) and plain(before).casefold() not in _NULL_WORDS
+    return _said_none(cell[head : head + 64])
+
+
+def _reason_continues(cell: str, at: int, start: int, tail_pos: int, last_slash: int) -> bool:
+    """Whether a slash at `at` stays inside a null reason rather than starting a second part."""
+    spaced = at > 0 and cell[at - 1].isspace() and cell[at + 1 : at + 2].isspace()
+    separates = spaced or (tail_pos >= start and cell[tail_pos] in ")]")
+    if not separates:
+        return True
+    if _after_said_none(cell, at + 1):
+        return False
+    return not (at == last_slash and _figure_written(cell[at + 1 :].strip()))
 
 
 def _pair_parts(cell: str) -> list[str]:
-    parts = []
+    parts: list[str] = []
     start = depth = 0
+    head = _head_index(cell, 0)
+    last_slash = cell.rfind("/")
     for mark in _PAIR_MARK.finditer(cell):
-        if mark[0] in "([":
+        ch = mark[0]
+        if ch in "([":
             depth += 1
-        elif mark[0] in ")]":
+        elif ch in ")]":
             depth = max(depth - 1, 0)
         elif depth == 0:
-            before = cell[start : mark.start()].strip()
-            if not _reason_slash(cell, mark.start(), before):
-                parts.append(before)
-                start = mark.end()
+            at = mark.start()
+            tail_pos = _last_non_space(cell, start, at)
+            if _segment_is_reason(cell, start, head, at, tail_pos) and _reason_continues(
+                cell, at, start, tail_pos, last_slash
+            ):
+                continue
+            parts.append(cell[start:at].strip())
+            start = mark.end()
+            head = _head_index(cell, start)
     return [*parts, cell[start:].strip()]
 
 

@@ -1091,12 +1091,39 @@ def _coupon_terms(cell: str) -> tuple[Decimal | None, Decimal | None, Decimal | 
         return None, None, None
     rate = Decimal(spread["rate"])
     with localcontext(cp2g._EXACT):
-        return None, rate if spread["unit"] == "%" else rate.scaleb(-2), floor
+        try:
+            return None, rate if spread["unit"] == "%" else rate.scaleb(-2), floor
+        except Inexact:
+            return None, None, None
+
+
+def _signed_or_none(cell: str) -> Decimal | None:
+    try:
+        return _signed(cell)
+    except Inexact:
+        return None
 
 
 def _bps(cell: str) -> Decimal | None:
-    bps = _signed(_BPS_UNIT.sub("", _plain(cell)))
-    return None if bps is None else bps.scaleb(-2)
+    bps = _signed_or_none(_BPS_UNIT.sub("", _plain(cell)))
+    if bps is None:
+        return None
+    with localcontext(cp2g._EXACT):
+        try:
+            return bps.scaleb(-2)
+        except Inexact:
+            return None
+
+
+def _bps_terms(row: dict[str, str], *, ignore_zero: bool) -> tuple[Decimal | None, Decimal | None]:
+    spread_bps = _bps(row.get("Spread (bps)", ""))
+    floor_bps = _bps(row.get("Floor (bps)", ""))
+    if ignore_zero:
+        return (
+            None if spread_bps == 0 else spread_bps,
+            None if floor_bps == 0 else floor_bps,
+        )
+    return spread_bps, floor_bps
 
 
 def _row_facility_rates(
@@ -1107,7 +1134,9 @@ def _row_facility_rates(
     unspecified = rate_type in ("", "-", "–", "—", "n/a") or rate_type.startswith("not ")
     if rate_type == "fixed":
         return "fixed", {"fixed_rate_pct": fixed}
-    spread_bps, floor_bps = _bps(row.get("Spread (bps)", "")), _bps(row.get("Floor (bps)", ""))
+    spread_bps, floor_bps = _bps_terms(
+        row, ignore_zero=rate_type != "floating" and fixed is not None and spread is None
+    )
     if rate_type == "floating" or spread_bps is not None or floor_bps is not None:
         return "floating", {
             "spread_pct": spread if spread_bps is None else spread_bps,
@@ -1121,19 +1150,22 @@ def _row_facility_rates(
 
 
 def _row_facility_terms(row: dict[str, str]) -> tuple[_RateKind, dict[str, Decimal | None]]:
-    drawn = _signed(row.get("Drawn", ""))
-    commitment = _signed(row.get("Commitment", ""))
+    drawn = _signed_or_none(row.get("Drawn", ""))
+    commitment = _signed_or_none(row.get("Commitment", ""))
     with localcontext(cp2g._EXACT):
         kind, rates = _row_facility_rates(row)
-        undrawn = (
-            max(commitment - drawn, Decimal(0))
-            if commitment is not None and drawn is not None
-            else None
-        )
+        try:
+            undrawn = (
+                max(commitment - drawn, Decimal(0))
+                if commitment is not None and drawn is not None
+                else None
+            )
+        except Inexact:
+            undrawn = None
         if drawn is not None and drawn < 0:
             undrawn = None
     return kind, {
-        "balance": _signed(row.get("Principal", "")) if drawn is None else drawn,
+        "balance": _signed_or_none(row.get("Principal", "")) if drawn is None else drawn,
         "undrawn": undrawn,
         **rates,
     }
@@ -1218,27 +1250,31 @@ def _expiry_row_issue(
 def _rate_kind_issue(
     kind: _RateKind, facility: Facility, corrections: dict[str, str | None]
 ) -> str | None:
-    if (
-        kind == "fixed"
-        and facility.spread_pct is not None
-        and (fixed := corrections.get("fixed_rate_pct"))
-    ):
+    if kind == "fixed" and facility.spread_pct is not None:
+        if fixed := corrections.get("fixed_rate_pct"):
+            return (
+                f"has a floating rate but its CP-1 debt row is fixed: write fixed_rate_pct as "
+                f"{fixed}% and the other rate fields as null"
+            )
         return (
-            f"has a floating rate but its CP-1 debt row is fixed: write fixed_rate_pct as {fixed}% "
-            "and the other rate fields as null"
+            "has a floating rate but its CP-1 debt row is fixed: write fixed_rate_pct and the "
+            "other rate fields as null, or leave the facility out"
         )
-    if (
-        kind == "floating"
-        and facility.fixed_rate_pct is not None
-        and (spread := corrections.get("spread_pct"))
-    ):
-        issue = (
-            f"has a fixed rate but its CP-1 debt row is floating: write spread_pct as {spread}% "
-            "with reference_rate, and fixed_rate_pct as null"
-        )
-        floor = corrections.get("floor_pct")
+    if kind == "floating" and facility.fixed_rate_pct is not None:
+        if spread := corrections.get("spread_pct"):
+            issue = (
+                f"has a fixed rate but its CP-1 debt row is floating: write spread_pct as "
+                f"{spread}% with reference_rate, and fixed_rate_pct as null"
+            )
+            floor = corrections.get("floor_pct")
+            return (
+                f"{issue}. Also write floor_pct as {floor}%"
+                if floor and Decimal(floor) > 0
+                else issue
+            )
         return (
-            f"{issue}. Also write floor_pct as {floor}%" if floor and Decimal(floor) > 0 else issue
+            "has a fixed rate but its CP-1 debt row is floating: write spread_pct with "
+            "reference_rate and fixed_rate_pct as null, or leave the facility out"
         )
     return None
 
@@ -1889,7 +1925,9 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
     """Each case's years as `model_files` would publish their cells, from CP-2G's inputs block
     alone; ValueError when the block supports no calculation (a declined forecast included).
     The checks of the block against CP-1 are `parse`'s."""
-    inputs, _ = _stated_block(text, "CP-2G", False)
+    inputs, stated = _stated_block(text, "CP-2G", False)
+    if inputs.facilities is not None:
+        _check_undrawn(inputs, inputs.facilities, stated, _spans(inputs))
     _, results, _ = _computed(inputs)
     return {case: [_published(y) for y in result.years] for case, result in results.items()}
 
