@@ -8,15 +8,24 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from test_cpos_launch import RULING, answer, covenant_answer, prepare_routes, provider  # noqa: F401
+from test_cpos_launch import (  # noqa: F401
+    RULING,
+    answer,
+    covenant_answer,
+    prepare_routes,
+    provider,
+    published_models,
+)
 from test_cpos_launch import launch as live_argv
 from test_cpos_launch_host import host_argv
 from test_qa_s8a_scope_writer import MODULE_ID, written_by
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos_launch import checker, main, prepare, run_live_handoffs
@@ -236,11 +245,8 @@ def test_verified_delivery_scope_reaches_snapshot_without_forecast(tmp_path, pro
     routes = prepare_routes(tmp_path, "sol-medium", modules=None)
     provider.answer = lambda context: covenant_answer(context, routes)
     assert main(argv) == 0
-    snapshot = json.loads(
-        (tmp_path / "library/data.js")
-        .read_text()
-        .removeprefix("window.CREDIT_OS_DATA=")
-        .removesuffix(";\n")
-    )
-    assert snapshot["workspace"]["models"] == []
-    assert snapshot["workspace"]["runs"]["case"]["scope"] == receipt(run)["scope"]
+    with closing(library_store.open_db(tmp_path / "library", immutable=True)) as db:
+        payload = library_store.get_run_payload(db, "case")
+    assert payload is not None
+    assert published_models(tmp_path)["workspace"]["models"] == []
+    assert payload["run"]["scope"] == receipt(run)["scope"]

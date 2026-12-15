@@ -16,10 +16,10 @@ from urllib.parse import quote, urlsplit
 
 import credit_snapshot_case as cs
 import pytest
+from account_fixtures import account as account_value
 from openpyxl import load_workbook
 
 from deploy_workflow import http_base
-from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -519,7 +519,7 @@ def test_market_request_uses_lightweight_db_issuer_scope(
 ) -> None:
     now = datetime(2026, 12, 1, tzinfo=UTC)
     desk = market.Desk(tmp_path / "desk", lambda: now)
-    admin = account_store.Account(1, "t", "oid", "Admin", "a@b.c", None, None, "admin", now, False)
+    admin = account_value(1, "Admin", "a@b.c", "admin", created_at=now)
     handler = SimpleNamespace(_layout=published.layout, account=admin, command="GET", headers={})
     routes = SimpleNamespace(market_desk=desk, signal=None, accounts=None)
     with closing(desk):
