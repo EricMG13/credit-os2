@@ -352,9 +352,7 @@ MAX_MODULE_WIDTH = 4
 def _check_width(width: int | None) -> None:
     """``None`` is no limit; a number asks for fewer modules at once."""
     if width is not None and (
-        isinstance(width, bool)
-        or not isinstance(width, int)
-        or not 1 <= width <= MAX_MODULE_WIDTH
+        isinstance(width, bool) or not isinstance(width, int) or not 1 <= width <= MAX_MODULE_WIDTH
     ):
         raise ValueError(
             f"cpos_width: no limit (None) or between 1 and {MAX_MODULE_WIDTH} modules at once"
@@ -2485,6 +2483,11 @@ def _live_binding(
             execute.budget.cap_usd != request.provider_cap_usd
             or execute.directory.resolve() != (directory / "live").resolve()
             or execute.check is not check
+            or (
+                isinstance(request, HandoffPlan)
+                and request.cp5_hybrid
+                and execute.audit_check is None
+            )
         )
     ):
         raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")

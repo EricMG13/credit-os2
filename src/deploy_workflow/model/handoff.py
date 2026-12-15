@@ -3003,9 +3003,7 @@ class HandoffExecutor:
         self._sessions: list[_Session] = []
         self._init_run_folder(adapter, cap_usd, efforts, _locked)
 
-    def _validate_web_search(
-        self, config_id: str, web_search: bool, host_web_search: bool
-    ) -> None:
+    def _validate_web_search(self, config_id: str, web_search: bool, host_web_search: bool) -> None:
         if web_search and self.config.provider != "openai":
             raise ValueError(f"web search is offered on OpenAI only, not {config_id}")
         if host_web_search and web_search:

@@ -4231,9 +4231,7 @@ def _planned_efforts(args: argparse.Namespace, prepared: Prepared) -> dict[str, 
         else {}
     )
     if prepared.plan.cp5_hybrid and efforts:
-        efforts.update(
-            {audit_id(m): "high" for m in audited(prepared.ordered) if m in efforts}
-        )
+        efforts.update({audit_id(m): "high" for m in audited(prepared.ordered) if m in efforts})
     return efforts
 
 

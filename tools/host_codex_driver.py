@@ -1791,7 +1791,7 @@ def _validate_manifest_tasks(
 ) -> dict[str, object]:
     tasks = record.get("instructions")
     if not isinstance(tasks, dict):
-        raise ValueError("launcher manifest has no instructions object")
+        raise TypeError("launcher manifest has no instructions object")
     expected_audits = (
         {
             "CP-5Q" + m.removeprefix("CP-").replace("-", "")

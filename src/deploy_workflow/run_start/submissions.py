@@ -2477,9 +2477,7 @@ def _module_task_inputs_with_signal(
 ) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
     sources, instructions = pinned
     accepted_bytes, producers = deps
-    task_order = (
-        hybrid_order(prepared.ordered) if prepared.plan.cp5_hybrid else prepared.ordered
-    )
+    task_order = hybrid_order(prepared.ordered) if prepared.plan.cp5_hybrid else prepared.ordered
     supplied = {m: accepted_bytes[m] for m in task_order if m in producers[module_id]}
     task_sources = _module_task_sources(prepared, module_id, sources, supplied, signal_root)
     if task_sources is None:

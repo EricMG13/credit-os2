@@ -422,9 +422,7 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
             if mod.startswith("CP-5Q"):
                 md = _audit(_row("Minor", f"# {mod[5:]}")).encode()
             else:
-                handoffs = {
-                    k: v for k, v in ctx["handoffs"].items() if not registry.is_audit_id(k)
-                }
+                handoffs = {k: v for k, v in ctx["handoffs"].items() if not registry.is_audit_id(k)}
                 text = canned_handoff({**ctx, "handoffs": handoffs}, hybrid.case, gated=True)
                 limit = f"The {mod} margin view rests on group figures only, so it changes."
                 md = f"{text}\n\n### Limitations\n\n- {limit}\n".encode()
@@ -541,9 +539,8 @@ def test_driver_refuses_corrupted_manifest_keys_even_when_cp5_hybrid_is_true(
         *argv,
     ]
     assert driver.main(driver_argv) == 2
-    assert capsys.readouterr().err.strip().endswith(
-        "launcher manifest instructions differ from the Modules: line"
-    )
+    err = capsys.readouterr().err.strip()
+    assert err.endswith("launcher manifest instructions differ from the Modules: line")
 
 
 # ---------------------------------------------------------------- Fix 3: cp5_hybrid staged resume

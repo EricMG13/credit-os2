@@ -2822,10 +2822,6 @@ def _launched(root: Path, width: str | None, monkeypatch) -> dict[str, str]:
 
 
 RETAINED_LINE = "Parallel: one module at a time: the plan has retained handoffs"
-NO_LIMIT_LINE = (
-    "Parallel: no limit; every module starts when its upstream is accepted; "
-    "ask for fewer with --parallel-modules or CREDIT_OS_PARALLEL_MODULES"
-)
 
 
 @pytest.mark.parametrize(

@@ -213,4 +213,25 @@ describe("the module the checks stopped at", () => {
       ).map(({ state }) => state),
     ).toEqual(["Finished", "Finished", "Not assessable", "Not run"]);
   });
+
+  it("ignores a last module_started whose state in run.modules is done", () => {
+    expect(
+      moduleSteps(
+        {
+          ...stopped,
+          modules: [
+            ["CP-0", "done"],
+            ["CP-1", "done"],
+            ["CP-1A", "stopped"],
+            ["Report", "waiting"],
+          ],
+          events: [
+            { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+            { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+          ],
+        },
+        false,
+      ).map(({ state }) => state),
+    ).toEqual(["Finished", "Finished", "Interrupted", "Not run"]);
+  });
 });

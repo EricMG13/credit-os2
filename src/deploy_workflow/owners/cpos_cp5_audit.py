@@ -59,9 +59,12 @@ def _limitation_spans(handoff: str) -> list[tuple[int, list[str]]]:
             start = None
         if is_h2:
             current_h2 = line[3:].strip().casefold()
-        elif match is not None and match[1].casefold() == "limitations":
-            if current_h2 in (None, "findings"):
-                start, body = idx + 1, []
+        elif (
+            match is not None
+            and match[1].casefold() == "limitations"
+            and current_h2 in (None, "findings")
+        ):
+            start, body = idx + 1, []
         elif start is not None:
             body.append(line)
     if start is not None:
@@ -149,7 +152,7 @@ def _check_audit_row(
     if not finding.strip():
         issues.append(f"Finding {number}: Finding cell must not be empty.")
     if grade.casefold() == "minor":
-        if not quote.strip() or not _parts(quote):
+        if not _parts(quote):
             issues.append(
                 f"Finding {number} is graded Minor and must quote the text it is about: "
                 "Quoted text must not be empty."

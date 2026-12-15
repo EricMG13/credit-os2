@@ -19,9 +19,7 @@ LEGACY_RESUME_ORIGINS_VARIABLE = "DEPLOY_WORKFLOW_LEGACY_RESUME_ORIGINS"
 
 def is_audit_task(module_id: str, instructions: bytes) -> bool:
     """Whether the task has both a CP-5 audit id and the audit contract marker."""
-    return is_audit_id(module_id) and AUDIT_MARKER in instructions.decode(
-        "utf-8", errors="replace"
-    )
+    return is_audit_id(module_id) and AUDIT_MARKER in instructions.decode("utf-8", errors="replace")
 
 
 class LegacySignalOrigin(Contract):

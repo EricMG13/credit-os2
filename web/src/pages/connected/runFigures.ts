@@ -271,10 +271,12 @@ function refusedModule(run: Run) {
       .map((event) => event.module),
   );
   const rejected = run.modules.map(([code]) => code).find((code) => rejectedCodes.has(code));
+  const lastStarted = events.filter((event) => event.kind === "module_started").at(-1)?.module;
+  const lastDone = run.modules.some(([code, state]) => code === lastStarted && state === "done");
   return (
     rejected ??
     run.modules.map(([code]) => code).find((code) => openStart.has(code)) ??
-    events.filter((event) => event.kind === "module_started").at(-1)?.module
+    (lastDone ? undefined : lastStarted)
   );
 }
 
