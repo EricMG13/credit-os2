@@ -42,7 +42,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.registry import modules, plan
+from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -154,6 +154,7 @@ from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
+    cpos_cp5_plan,
     cpos_custom,
     cpos_forecast,
     cpos_history,
@@ -1699,14 +1700,14 @@ def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
 def _custom_resume_advice(
     held: HandoffPlan | None,
     request: HandoffPlan,
-    cap_for: Callable[[frozenset[str]], int],
+    estimate_for: Callable[[frozenset[str]], cpos_custom.Estimate],
     config: str,
     ordered: Sequence[str],
 ) -> str:
     """Why a custom run folder's request differs when its cap is the cause: the effort flags it
     was started with. A custom run's cap follows from them and never from ``--cap``, so the advice
-    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``cap_for`` is
-    the cap the estimate gives for the modules sent at high effort."""
+    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``estimate_for``
+    prices the modules sent at high effort before adding any audit costs."""
     if held is None or held.provider_cap_usd == request.provider_cap_usd:
         return ""
     options = (
@@ -1715,7 +1716,16 @@ def _custom_resume_advice(
     )
     advice = "with the --high-modules it was started with"
     for high, words in options:
-        if Decimal(cap_for(high)) == held.provider_cap_usd:
+        estimate = estimate_for(high)
+        candidate: cpos_custom.Estimate | None = estimate
+        if request.cp5_hybrid and config != HOST:
+            try:
+                candidate = cpos_cp5_plan.audited_estimate(
+                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused
+                )
+            except LaunchRefused:
+                continue  # An over-cap option could never have started this folder.
+        if candidate is not None and candidate.cap == held.provider_cap_usd:
             advice = words
             break
     return (
@@ -2247,7 +2257,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
-    host_pins = host_instruction_pins(directory, held if host else None, ordered)
+    hybrid = cpos_cp5_plan.planned(settings.run.pathway, held, ordered)  # D653, flag off: False
+    host_pins = host_instruction_pins(
+        directory, held if host else None, hybrid_order(ordered) if hybrid else ordered
+    )
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
@@ -2301,6 +2314,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if host_pins is None
         else {}
     )
+    scope_note = upstream_scope_note(ordered, phase_selection)
+    texts = (
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+    )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
@@ -2313,7 +2330,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
-        ("CP-5", upstream_scope_note(ordered, phase_selection), True),
+        ("CP-5", scope_note, True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
@@ -2396,6 +2413,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         high=high,
         hold=hold,
     )
+    # With the hybrid the audits count inside the pathway's cap, or the plan is refused.
+    estimate = (
+        cpos_cp5_plan.audited_estimate(estimate, ordered, run, (high, hold), LaunchRefused)
+        if hybrid and not host
+        else estimate
+    )
     provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
     items = expectations(
         ordered,
@@ -2433,6 +2456,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         selection=selection,
         direction_comparison=direction_comparison,
+        cp5_hybrid=hybrid,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
@@ -2471,10 +2495,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             _custom_resume_advice(
                 held,
                 request,
-                lambda high: (
-                    cpos_custom.estimate(
-                        completion, compared=prior is not None, high=high, hold=estimate_hold
-                    ).cap
+                lambda high: cpos_custom.estimate(
+                    completion, compared=prior is not None, high=high, hold=estimate_hold
                 ),
                 config,
                 ordered,
@@ -2670,7 +2692,7 @@ def checker(layout: MarkdownLayout) -> Check:
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
         for name, handoff in task.handoffs.items():
-            if _sha(handoff) not in text:
+            if not is_audit_id(name) and _sha(handoff) not in text:
                 issues.append(f"List the current {name} handoff with its exact sha256.")
         evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
         if not any(digest in text for digest in evidence):
