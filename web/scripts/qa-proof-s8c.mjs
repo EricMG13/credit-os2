@@ -63,9 +63,9 @@ export async function checkQaS8c({ context, endpoint, workspace, run, artifacts,
     const records = report.getByRole("button", { name: /^Audit records$/u });
     await records.waitFor();
     if ((await records.getAttribute("aria-expanded")) !== "true") await records.click();
-    const opener = report.locator("summary").filter({ hasText: /^Show the run record/u });
+    const opener = report.getByRole("button", { name: /^Show the run record/u });
     await opener.waitFor();
-    if (!(await opener.evaluate((el) => el.parentElement.open))) await opener.click();
+    if ((await opener.getAttribute("aria-expanded")) !== "true") await opener.click();
     const summary = report.locator("section").filter({
       has: page.getByRole("heading", { name: "Run record", exact: true }),
     });

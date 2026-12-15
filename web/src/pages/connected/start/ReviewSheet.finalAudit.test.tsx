@@ -144,6 +144,7 @@ describe("final audit: review wording", () => {
         },
       ],
     });
+    fireEvent.click(screen.getByRole("button", { name: "How to lift it" }));
     fireEvent.click(screen.getByRole("button", { name: "Choose the Portfolio workbook" }));
     expect(edit).toHaveBeenCalledWith("context");
   });

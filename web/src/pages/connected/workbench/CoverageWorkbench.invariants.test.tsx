@@ -72,7 +72,7 @@ it.each([
       );
       const count = queries.length;
       fireEvent.click(heading);
-      expect(heading.closest("th")).toHaveAttribute(
+      expect(heading.closest('[role="columnheader"]' /* D645 */)).toHaveAttribute(
         "aria-sort",
         dir === "asc" ? "ascending" : "descending",
       );
