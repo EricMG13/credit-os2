@@ -64,8 +64,8 @@ def is_error_text(text: str) -> bool:
 
 def row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
     """The Rating cell split on its one " / ": Moody's, then S&P, `date` None. A cell that is not
-    text, or has no or more than one separator, gives no ratings; an error-token half is left
-    out."""
+    text, or has no or more than one separator, gives no ratings; an error-token half or a half
+    that is exactly `-` is left out."""
     if not isinstance(cell.value, str):
         return []
     halves = [half.strip() for half in cell.value.split(_RATING_SEPARATOR)]
@@ -74,7 +74,7 @@ def row_ratings(cell: RvValue) -> list[tuple[str, str, str | None]]:
     return [
         (agency, half, None)
         for agency, half in zip(_RATING_AGENCIES, halves, strict=True)
-        if not is_error_text(half)
+        if half != "-" and not is_error_text(half)
     ]
 
 

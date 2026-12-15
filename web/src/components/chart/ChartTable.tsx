@@ -92,87 +92,124 @@ function Cell({ cell }: { cell: TableCell }) {
   throw new Error(`unknown cell shape: ${JSON.stringify(cell)}`);
 }
 
+/** Adds a visual cue at the right edge without covering the sticky labels at the left. */
+export function ScrollableTable({
+  children,
+  showScrollCue = false,
+  className = "",
+  "data-statement-surface": statementSurface,
+}: {
+  children: ReactNode;
+  showScrollCue?: boolean;
+  className?: string;
+  "data-statement-surface"?: boolean;
+}) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const edge = useRef<HTMLDivElement>(null);
+  const [scrollable, setScrollable] = useState(false);
+  useEffect(() => {
+    const node = wrapper.current;
+    const fade = edge.current;
+    if (!node || !fade) return;
+    const update = () => {
+      const { scrollWidth, clientWidth, scrollLeft } = node;
+      const overflow = scrollWidth - clientWidth;
+      const atRightEdge = overflow <= 1 || scrollLeft >= overflow - 1;
+      // Update the decorative edge before the next paint, including under reduced motion.
+      if (fade.hidden !== atRightEdge) fade.hidden = atRightEdge;
+      if (showScrollCue) setScrollable(overflow > 0);
+    };
+    const frame = requestAnimationFrame(update);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    if (node.firstElementChild) observer?.observe(node.firstElementChild);
+    node.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      node.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [showScrollCue]);
+  return (
+    <>
+      {showScrollCue && scrollable ? (
+        <p className="text-small text-text-tertiary">Scroll horizontally to see every column.</p>
+      ) : null}
+      <div className="relative min-w-0">
+        <div
+          ref={wrapper}
+          data-statement-surface={statementSurface || undefined}
+          className={`relative overflow-x-auto ${className}`}
+        >
+          {children}
+        </div>
+        <div
+          ref={edge}
+          aria-hidden="true"
+          hidden
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 rounded-r-xl bg-gradient-to-l from-surface-card/90 to-transparent print:hidden"
+        />
+      </div>
+    </>
+  );
+}
+
 /** The Table side every chart kind shares: the same data as the chart, one row per series or part. */
 export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps) {
   check({ head, rows, endHeading });
   const hasEnd = rows.some((r) => r.end !== undefined);
   const prose = proseColumns(head, rows);
-  const wrapper = useRef<HTMLDivElement>(null);
-  const [scrollable, setScrollable] = useState(false);
-  useEffect(() => {
-    const node = wrapper.current;
-    if (!node) return;
-    const update = () => {
-      setScrollable(node.scrollWidth > node.clientWidth);
-    };
-    const frame = requestAnimationFrame(update);
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    if (node.firstElementChild) observer.observe(node.firstElementChild);
-    window.addEventListener("resize", update);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [caption]);
   return (
-    <>
-      {scrollable ? (
-        <p className="text-small text-text-tertiary">Scroll horizontally to see every column.</p>
-      ) : null}
-      <div
-        ref={wrapper}
-        className="relative overflow-x-auto [&_a]:scroll-mx-2 [&_button]:scroll-mx-2"
-      >
-        <table className="w-full border-collapse text-body">
-          <caption className="sr-only">{caption}</caption>
-          <thead>
-            <tr className="border-b-2 border-border-hairline">
-              {head.map((h, i) => (
-                <th
-                  key={i}
-                  scope="col"
-                  className={`px-3 py-2 font-medium whitespace-nowrap text-text-tertiary ${headAlign(i, prose)}`}
-                >
-                  {h}
-                </th>
-              ))}
-              {hasEnd ? (
-                <th scope="col" className="w-11 px-2 py-2 font-medium text-text-tertiary">
-                  <span className="sr-only">{endHeading}</span>
-                </th>
-              ) : null}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, r) => (
-              <tr
-                key={r}
-                data-trace-item={row.end ? true : undefined}
-                aria-current={row.current || undefined}
-                className={`group/trace relative border-b border-border-hairline ${row.current ? "bg-surface-selected" : ""}`}
+    <ScrollableTable showScrollCue className="[&_a]:scroll-mx-2 [&_button]:scroll-mx-2">
+      <table className="w-full border-collapse text-body">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr className="border-b-2 border-border-hairline">
+            {head.map((h, i) => (
+              <th
+                key={i}
+                scope="col"
+                className={`px-3 py-2 font-medium whitespace-nowrap text-text-tertiary ${headAlign(i, prose)}`}
               >
-                <th
-                  scope="row"
-                  className={`sticky left-0 px-3 py-2 text-left font-medium ${row.current ? "bg-surface-selected" : "bg-surface-card"}`}
-                >
-                  {row.label}
-                </th>
-                {row.cells.map((cell, i) => (
-                  <td
-                    key={i}
-                    className={`px-3 py-2 ${prose.has(i + 1) ? "text-left tabular-nums whitespace-normal" : "text-right tabular-nums whitespace-nowrap"}`}
-                  >
-                    <Cell cell={cell} />
-                  </td>
-                ))}
-                {hasEnd ? <td className="w-11 px-2 py-2">{row.end}</td> : null}
-              </tr>
+                {h}
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+            {hasEnd ? (
+              <th scope="col" className="w-11 px-2 py-2 font-medium text-text-tertiary">
+                <span className="sr-only">{endHeading}</span>
+              </th>
+            ) : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr
+              key={r}
+              data-trace-item={row.end ? true : undefined}
+              aria-current={row.current || undefined}
+              className={`group/trace relative border-b border-border-hairline ${row.current ? "bg-surface-selected" : ""}`}
+            >
+              <th
+                scope="row"
+                className={`sticky left-0 px-3 py-2 text-left font-medium ${row.current ? "bg-surface-selected" : "bg-surface-card"}`}
+              >
+                {row.label}
+              </th>
+              {row.cells.map((cell, i) => (
+                <td
+                  key={i}
+                  className={`px-3 py-2 ${prose.has(i + 1) ? "text-left tabular-nums whitespace-normal" : "text-right tabular-nums whitespace-nowrap"}`}
+                >
+                  <Cell cell={cell} />
+                </td>
+              ))}
+              {hasEnd ? <td className="w-11 px-2 py-2">{row.end}</td> : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </ScrollableTable>
   );
 }

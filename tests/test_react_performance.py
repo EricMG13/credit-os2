@@ -412,15 +412,20 @@ def _verify_static_compression(server: Any, chunk: bytes) -> None:
     assert status == 200 and b"connected</body>" in html
 
 
+def _write_synthetic_publication(library_dir: Path, snapshot: dict[str, Any]) -> None:
+    library_dir.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        (library_dir / f"library.db{suffix}").unlink(missing_ok=True)
+    (library_dir / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};")
+
+
 def test_http_source_download_only_checks_requested_file_and_rechecks_hash(
     publication: tuple[Layout, dict[str, Any]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     layout, snapshot = publication
-    library = layout.engine / "library"
-    library.mkdir(parents=True)
-    (library / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};")
+    _write_synthetic_publication(layout.engine / "library", snapshot)
     layout.state.mkdir(parents=True, exist_ok=True)
     runs.save(
         layout,
@@ -462,9 +467,7 @@ def test_http_source_download_only_checks_requested_file_and_rechecks_hash(
         root = Path(directory)
         shutil.copytree(layout.engine, root / "_engine")
         with make_server(root, web=web) as server:
-            publication_path = server.scheduler.layout.engine / "library" / "data.js"
-            publication_path.parent.mkdir(parents=True, exist_ok=True)
-            publication_path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};")
+            _write_synthetic_publication(server.scheduler.layout.engine / "library", snapshot)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:

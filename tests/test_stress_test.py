@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,9 +17,11 @@ from deploy_workflow import credit_snapshot, credit_snapshot_workbook
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import sessions as account_sessions
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio
 from deploy_workflow.signal import store as signal_store
+from react_frontend import admission, sources
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,6 +61,13 @@ def test_fixture_builder_produces_valid_data_js_auth_signal_and_deliverable() ->
         data = json.loads(raw_js.removeprefix(prefix).rstrip().rstrip(";"))
         assert len(data["catalogue"]["real"]) == 12
         assert len(data["workspace"]["runs"]) == 12
+        lib_dir = info.root / "_engine" / "library"
+        assert library_store.db_path(lib_dir).is_file()
+        with closing(library_store.open_db(lib_dir, read_only=True)) as ldb:
+            assert set(library_store.list_run_folders(ldb)) == set(info.all_run_folders)
+            pub = sources.db_publication(ldb, admission._EMPTY_ADMISSION)
+            assert len(pub["catalogue"]["real"]) == 12
+            assert len(pub["workspace"]["runs"]) == 12
 
         now = datetime.now(UTC)
         adb = account_store.open_db(info.accounts_dir, create=False)

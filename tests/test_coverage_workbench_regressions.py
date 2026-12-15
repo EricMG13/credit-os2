@@ -136,7 +136,8 @@ def test_instrument_export_uses_tranche_currency_and_asset_class(workbench):
     assert _instrument_csv(workbench, "currency", "asset_class") == {
         "A30": ["USD", "Bond"],
         "A31": ["GBP", "Loan"],
-        "B30": ["", ""],
+        # V9: a blank Loans Currency is read as USD.
+        "B30": ["USD", ""],
     }
     rows = workbench.query(LOCAL, {})["data"]["rows"]
     assert {row["currency"] for row in rows} == {"EUR"}
@@ -153,14 +154,14 @@ def test_currency_facets_match_the_workbench_query_grain(workbench):
     meta = json.loads(reply.body)
     assert meta["data"]["currencies"] == ["EUR"]
     assert meta["data"].get("instrumentCurrencies") == ["GBP", "USD"]
-    for currency, bloomberg in (("GBP", "A31"), ("USD", "A30")):
+    for currency, bloomberg in (("GBP", ["A31"]), ("USD", ["A30", "B30"])):
         query = {
             "snapshotRevision": meta["snapshotRevision"],
             "mode": "instruments",
             "filter": {"field": "currency", "op": "eq", "value": currency},
         }
         rows = workbench.query(LOCAL, query)["data"]["rows"]
-        assert [row["rv"]["Bloomberg"] for row in rows] == [bloomberg]
+        assert [row["rv"]["Bloomberg"] for row in rows] == bloomberg
 
 
 def test_instrument_size_under_plain_header_has_no_million_scale(workbench):

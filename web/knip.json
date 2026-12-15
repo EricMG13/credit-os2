@@ -4,7 +4,9 @@
     "scripts/*.mjs",
     "src/connected-main.tsx",
     "src/motion/probe/main.tsx",
-    "vite.connected.config.ts"
+    "src/front/main.tsx",
+    "vite.connected.config.ts",
+    "vite.front.config.ts"
   ],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs"],
   "ignoreBinaries": ["uv"],
