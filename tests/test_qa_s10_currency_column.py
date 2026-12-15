@@ -279,17 +279,30 @@ def test_issuer_names_ending_in_nz_still_name_us_dollars() -> None:
     assert refused("USD 486 million", CANADIAN + "\n\nPaid in Hong\nKong dollars.")
 
 
-@pytest.mark.parametrize("name", ["kEUR", "MEUR", "TEUR", "Mio. EUR", "Mio EUR"])
+@pytest.mark.parametrize("name", ["kEUR", "MEUR", "TEUR", "Mio. EUR", "Mio EUR", "Mio.EUR"])
 def test_a_prefix_scale_form_names_the_currency_in_rule_two(name: str) -> None:
     assert not issues(*with_name("EUR", name))
 
 
 @pytest.mark.parametrize(
     ("heading", "label", "cell"),
-    [("Amount (kEUR)", "Loan kUSD", "1,500"), ("Amount (MEUR)", "Loan MUSD", "1.5")],
+    [
+        ("Amount (kEUR)", "Loan kUSD", "1,500"),
+        ("Amount (MEUR)", "Loan MUSD", "1.5"),
+        ("Amount (TEUR)", "Loan TUSD", "1,500"),
+    ],
 )
 def test_a_row_noting_another_prefix_scale_currency_is_not_given_the_headings(
     heading: str, label: str, cell: str
 ) -> None:
     held = table(["Facility", heading], [label, cell])
     assert issues("USD 1.5 million", held) == ()
+
+
+def test_a_row_noting_the_headings_own_currency_keeps_it() -> None:
+    held = table(["Facility", "Amount (kEUR)"], ["Loan kEUR", "1,500"])
+    assert refused("USD 1.5 million", held)
+
+
+def test_mio_glued_to_the_code_is_not_a_prefix_scale_form() -> None:
+    assert refused(*with_name("EUR", "MioEUR"))
