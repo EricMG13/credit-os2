@@ -51,8 +51,7 @@ CLAIM_HEADERS = ("finding", "bottom line")
 BASIS = "Basis: "
 _LOG = logging.getLogger(__name__)
 _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
-PAGE_LIST = rf"{_SPAN}(?:, {_SPAN})*"  # the pages of a citation: "3", "47–48, 52"
-BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{PAGE_LIST})")
+BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
 BASIS_CALCULATION = re.compile(r"calculation \S+")
 # Beside a page citation: the page's text was read by OCR (the CP-OS checker asks for it).
@@ -198,13 +197,19 @@ def key_index(keys: tuple[str, ...], alternates: frozenset[str] = frozenset()) -
     return KeyIndex(pattern, exact, {k: tuple(v) for k, v in prefixes.items()}, alternates)
 
 
-def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
-    """One locator per page or range the citation lists; a plural marker may list several."""
-    items = [(match["a"], match["b"])]
+def cited_spans(match: re.Match[str]) -> list[tuple[str, str]]:
+    """The (first, last) page texts of a ``MARKER`` + ``NUMBERS`` match, ``last`` empty for one
+    page: a singular marker reads its first page or range only, a plural one the list."""
+    items = [(match["a"], match["b"] or "")]
     if match["marker"].lower() in ("pages", "pp."):
         items += ITEM.findall(match["more"])
+    return items
+
+
+def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
+    """One locator per page or range the citation lists; a plural marker may list several."""
     result = []
-    for first_text, last_text in items:
+    for first_text, last_text in cited_spans(match):
         if max(len(first_text), len(last_text or "")) > MAX_PAGE_DIGITS:
             label = f"p.{first_text[:12]}… · not a page number"
             result.append(locator("gap", label=label, note="the cited number is not a page"))

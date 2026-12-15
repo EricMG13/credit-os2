@@ -69,7 +69,16 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import BASIS_OCR, PAGE_LIST, basis_pages, module_names
+from deploy_workflow.credit_os_chips import (
+    BASIS,
+    BASIS_OCR,
+    FILE_START,
+    MARKER,
+    MAX_PAGE_DIGITS,
+    NUMBERS,
+    cited_spans,
+    module_names,
+)
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
@@ -2696,23 +2705,36 @@ def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
     return found
 
 
+_ITEMS = re.compile(r"; |\|")  # Basis items and table cells
+
+
+def _marked_ocr(line: str) -> bool:
+    """The line carries `read by OCR` as an item of its own, the one form the library reads."""
+    items = (item.strip().removeprefix(BASIS).rstrip(".").strip() for item in _ITEMS.split(line))
+    return BASIS_OCR in items
+
+
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
-    """A line that cites a page read by OCR (`<file>, page N` or a page list covering it) must
-    say `read by OCR`: OCR digits are not trusted unchecked (CP1H-R23.23). One issue per page."""
+    """A line that cites a page read by OCR, in any page form the issuer library draws as that
+    file's page (`credit_os_chips` patterns), must carry `read by OCR` as its own item: OCR
+    digits are not trusted unchecked (CP1H-R23.23). One issue per page."""
     flagged: dict[tuple[str, int], None] = {}
     for name, pages in _ocr_pages(task).items():
-        cited = re.compile(rf"{re.escape(name)}, (pages?) ({PAGE_LIST})")
+        cited = re.compile(rf"{FILE_START}{re.escape(name)},?\s*{MARKER}{NUMBERS}")
         for line in text.splitlines():
-            if BASIS_OCR in line:
+            if _marked_ocr(line):
                 continue
             for match in cited.finditer(line):
-                for first, last in basis_pages(match[1], match[2]) or ():
+                for first, last in cited_spans(match):
+                    if max(len(first), len(last)) > MAX_PAGE_DIGITS:
+                        continue  # no page number: the library draws it as a gap
                     span = range(int(first), int(last or first) + 1)
                     flagged |= {(name, number): None for number in sorted(pages) if number in span}
     return tuple(
         f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
-        "figure taken from it against the original's arithmetic or another page, and add "
-        f"`{BASIS_OCR}` to the Basis line or Source cell that cites it."
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"so the line ends `page {number}; {BASIS_OCR}`."
         for name, number in sorted(flagged)
     )
 

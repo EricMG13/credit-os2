@@ -9,13 +9,22 @@ import pytest
 from deploy_vii import preparation
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos_launch
-from tests.test_pdf_text import FOOTER, _make_pdf, _mock_ocr, _text_stream
+from tests.test_cpos_launch import good_task
+from tests.test_pdf_text import (
+    CHART_OCR,
+    FOOTER,
+    _blank_image_pdf,
+    _make_pdf,
+    _mock_ocr,
+    _text_stream,
+)
 
 NAME = "Annual Report 2025.pdf"
 ISSUE = (
     f"`{NAME}` page 2 was read by OCR, so its figures may be misread: check each figure taken "
-    "from it against the original's arithmetic or another page, and add `read by OCR` to the "
-    "Basis line or Source cell that cites it."
+    "from it against the original's arithmetic or another page, then add `; read by OCR` as its "
+    "own item after the citation in the Basis line or Source cell, so the line ends "
+    "`page 2; read by OCR`."
 )
 
 
@@ -40,6 +49,15 @@ def task(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         f"| Net debt | 4,003.0 | {NAME}, page 2 |",
         f"Basis: {NAME}, pages 1-3.",
         f"Basis: {NAME}, pages 1–2, 3.",
+        f"| Net debt | 4,003.0 | {NAME}, page 2, 2025 accounts |",  # a number after the page
+        f"| Net debt | 4,003.0 | {NAME} p. 2 |",  # the library's other page markers
+        f"| Net debt | 4,003.0 | {NAME}, pp. 1–3 |",
+        f"| Net debt | 4,003.0 | {NAME}, page: 2 |",
+        # The marker counts only as its own item: these forms are no Basis item the library reads.
+        f"Basis: {NAME}, page 2 (read by OCR).",
+        f"Basis: {NAME}, page 2, read by OCR.",
+        f"Basis: {NAME}, page 2; Read by OCR.",
+        f"Basis: {NAME}, page 2 (not read by OCR).",
     ],
 )
 def test_a_citation_of_an_ocr_page_without_the_marker_is_flagged(
@@ -56,6 +74,9 @@ def test_a_citation_of_an_ocr_page_without_the_marker_is_flagged(
         f"Basis: {NAME}, page 3.",  # a page with a text layer
         f"Basis: {NAME}, page 12.",  # not page 2
         "Basis: Other.pdf, page 2.",  # another file
+        f"Basis: Draft {NAME}, page 2.",  # a longer file name ending in this one
+        f"Basis: Old{NAME}, page 2.",
+        f"Basis: {NAME}, page 20.",
         "Net debt was 4,003.0 on page 2.",  # no file named
     ],
 )
@@ -73,3 +94,63 @@ def test_without_ocr_nothing_is_flagged(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
     task = SimpleNamespace(sources={NAME: raw})
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 2.") == ()
+
+
+def test_a_page_ocr_added_text_to_is_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mostly-image page keeps its own text and gains OCR text after it: its figures may be
+    OCR's, so a citation of it must say so."""
+    _mock_ocr(monkeypatch, CHART_OCR)
+    task = SimpleNamespace(sources={NAME: _blank_image_pdf(1000, 700)})
+    issue = ISSUE.replace("page 2", "page 1")
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == (issue,)
+
+
+def test_an_image_page_ocr_added_nothing_to_is_not_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When OCR finds nothing on a mostly-image page, its text is the page's own: no OCR figures."""
+    _mock_ocr(monkeypatch, "")
+    task = SimpleNamespace(sources={NAME: _blank_image_pdf(1000, 700)})
+    page = handoff._pages(NAME, task.sources[NAME])[0]
+    assert preparation.IMAGE_PAGE in page  # the page was judged mostly an image
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == ()
+
+
+def test_issues_are_ordered_by_file_then_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    blank = _make_pdf([b"", _text_stream(FOOTER), b""])
+    task = SimpleNamespace(sources={"b.pdf": blank, "a.pdf": blank})
+    text = "Basis: b.pdf, pages 1, 3; a.pdf, page 3; a.pdf, page 1."
+    issues = cpos_launch._ocr_citation_issues(task, text)
+    assert [issue.split(" was")[0] for issue in issues] == [
+        "`a.pdf` page 1",
+        "`a.pdf` page 3",
+        "`b.pdf` page 1",
+        "`b.pdf` page 3",
+    ]
+
+
+def test_a_file_name_with_pattern_characters_is_read_literally(task: SimpleNamespace) -> None:
+    name = "AR (2025) [final]+.pdf"
+    task.sources = {name: task.sources[NAME]}
+    (issue,) = cpos_launch._ocr_citation_issues(task, f"Basis: {name}, page 2.")
+    assert issue.startswith(f"`{name}` page 2 was read by OCR")
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {name}, page 2; read by OCR.") == ()
+
+
+def test_the_module_checker_returns_the_ocr_issues(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checker a module's loop runs carries the OCR citation issues for its answer."""
+    from tests.test_cpos_launch import answer
+
+    prepared, task, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes)).encode()
+    seen: list[str] = []
+
+    def issues(got, text: str) -> tuple[str, ...]:
+        seen.append(text)
+        return ("OCR issue",) if got is task else ()
+
+    monkeypatch.setattr(cpos_launch, "_ocr_citation_issues", issues)
+    check = cpos_launch.checker(prepared.layout)
+    assert "OCR issue" in check(task, raw)
+    assert seen == [raw.decode()]
