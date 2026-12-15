@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -122,3 +123,48 @@ def test_the_run_start_reading_accepts_a_scan_the_launch_accepts(
     assert readable
     assert "Net debt 4,003.0 2025" in first_pages[0]
     assert first_pages[0].startswith(f"[{preparation.OCR_MARK}")
+
+
+CAP_NOTE = "[No extractable text; OCR page cap reached]"
+FAILED_NOTE = "[No extractable text; OCR failed: TimeoutExpired]"
+
+
+def test_a_scanned_page_past_the_ocr_cap_says_it_was_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([b""] * 25)
+    calls = _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    pages = handoff._read_pages("scan.pdf", raw)
+    read = NO_LAYER + pdf_text.lines_to_markdown("Net debt 4,003.0 2025\n")
+    assert calls == list(range(1, 21))
+    assert pages == [read] * 20 + [CAP_NOTE] * 5
+
+
+def test_a_long_scan_that_ocr_reads_nothing_from_stays_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No page of the file is readable, so launch must still refuse it."""
+    raw = _make_pdf([b""] * 25)
+    _mock_ocr(monkeypatch, "  \n")
+    assert handoff._read_pages("scan.pdf", raw) == [""] * 25
+
+
+def test_a_page_ocr_fails_on_says_so_beside_readable_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([_text_stream(FOOTER), b""])
+    _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
+    pages = handoff._read_pages("report.pdf", raw)
+    assert pages == [pdf_text.extract_pdf_pages(raw)[0], FAILED_NOTE]
+
+
+def test_a_scan_ocr_fails_on_entirely_stays_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _make_pdf([b"", b""])
+    _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
+    assert handoff._read_pages("scan.pdf", raw) == ["", ""]
+
+
+def test_a_scanned_page_says_the_ocr_tools_are_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _make_pdf([_text_stream(FOOTER), b""])
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
+    assert handoff._read_pages("report.pdf", raw)[1] == f"[{preparation.OCR_UNAVAILABLE}]"

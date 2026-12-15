@@ -239,3 +239,13 @@ def test_an_answer_sent_back_before_and_clean_now_is_judged_afresh_for_ocr(
     issues = cpos._judge(task, raw, check, review)
     assert "Another issue." not in issues
     assert any("`annual.pdf` page 1 was read by OCR" in issue for issue in issues)
+
+
+def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page was not read, so no figure on it came from OCR."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    task = SimpleNamespace(prior_issues=None, sources={NAME: _make_pdf([b""] * 25)})
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 21.") == ()
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 20.") != ()
