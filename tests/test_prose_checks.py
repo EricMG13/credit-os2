@@ -8,6 +8,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from deploy_workflow.owners.cpos_launch_prompts import (
+    CP8_BLOCK,
+    LEAD_EXAMPLE,
+    READER_METADATA_RULES,
+    VOICE_RULES,
+)
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -598,14 +604,15 @@ def test_a_note_in_a_table_cell_holds_no_reader_figure(
 def test_a_figure_held_only_in_a_note_is_told_so() -> None:
     cell = "| ID | Result |\n| --- | --- |\n| C-1 | 0.3150 (about 0.39x on another basis) |"
     expected = (
-        'Fidelity check, line 11: "0.39x" appears only in a note beside a different table value, '
-        "and a note states no value: state the sourced figure for this metric as a table value "
-        "with its sign, unit and scale, or correct the passage against that metric's evidence."
+        'Fidelity check, line 11: "0.39x" does not match the handoff: the handoff holds it only '
+        "in a note beside a different table value, and a note states no value. Hold the figure "
+        "in a table cell of its own, without brackets, for example `0.39x`. Or correct the "
+        "passage against that metric's evidence."
     )
     assert fidelity("Leverage rose 0.39x.", cell) == (expected,)
-    # A number the handoff also states as a value is not "only in a note": its sign is named.
+    # A number the handoff also holds in brackets is told both reasons.
     (issue,) = fidelity("Leverage rose 0.39x.", cell + "\n| C-2 | (0.39x) |")
-    assert "does not match the handoff. Other figures using those digits include (0.39x)." in issue
+    assert "only in brackets, as (0.39x), and in a note" in issue
 
 
 FORECAST_BLOCK_DOC = (
@@ -1539,6 +1546,117 @@ def test_lead_year_must_be_stated_in_the_paragraph() -> None:
     assert "name only years the paragraph states" in issue
 
 
+_LEAD_DOC = "## Findings\n\n### Key findings\n\n"
+_SIXTEEN_WORDS = "Free cash flow was -€12mm and a long tail of extra words here again and again."
+
+
+def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
+    assert LEAD_EXAMPLE in READER_METADATA_RULES
+    assert lead_issues("CP-1", _LEAD_DOC + LEAD_EXAMPLE) == ()
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "complaint"),
+    [
+        ("mm.\n  **", "mm.\n\n  **", "immediately after exactly one Lead line"),
+        ("\n  **", "\n  - **", "immediately after exactly one Lead line"),
+        ("was -€12mm.\n", "was weak.\n", "include a stated figure"),
+        ("-€12mm.\n", "-€12bn.\n", "sign, unit and scale"),
+        ("-€12mm.\n", "-€12mm, 3.1x.\n", "sign, unit and scale"),
+        ("-€12mm.\n", "-€12mm by 2031.\n", "name only years"),
+        ("- Lead: Free cash flow was -€12mm.\n", "", "separate `Lead:"),
+        (
+            "Free cash flow was -€12mm.",
+            _SIXTEEN_WORDS,
+            "one to 15 words",
+        ),
+    ],
+)
+def test_each_break_of_the_lead_rule_example_is_refused(old: str, new: str, complaint: str) -> None:
+    assert old in LEAD_EXAMPLE
+    broken = LEAD_EXAMPLE.replace(old, new, 1)
+    issues = lead_issues("CP-1", _LEAD_DOC + broken)
+    assert issues
+    assert any(complaint in issue for issue in issues)
+
+
+def test_the_too_long_break_has_exactly_16_words() -> None:
+    assert len(_SIXTEEN_WORDS.split()) == 16
+
+
+@pytest.mark.parametrize(
+    ("paragraph", "lead", "complaint"),
+    [
+        (
+            "Free cash flow was €12mm in FY2025.",
+            "Free cash flow was -€12mm.",
+            "sign, unit and scale",
+        ),
+        (
+            "Net debt fell €5mm and cash rose €7mm.",
+            "Net debt and cash together moved €12mm.",
+            "sign, unit and scale",
+        ),
+    ],
+)
+def test_a_lead_figure_the_paragraph_does_not_state_is_refused(
+    paragraph: str, lead: str, complaint: str
+) -> None:
+    doc = f"{_LEAD_DOC}- Lead: {lead}\n  **Claim.** {paragraph}\n"
+    issues = lead_issues("CP-1", doc)
+    assert issues
+    assert any(complaint in issue for issue in issues)
+
+
+def test_a_figure_only_on_the_basis_line_needs_no_lead_figure_and_cannot_be_copied() -> None:
+    paragraph = "  **Disclosure is thin.** The note gives no quantified exposure.\n"
+    basis = "  Basis: Note 19, p. 42.\n"
+    doc = f"{_LEAD_DOC}- Lead: Disclosure is thin.\n{paragraph}{basis}"
+    assert lead_issues("CP-1", doc) == ()
+    copied = doc.replace("Lead: Disclosure is thin.", "Lead: Disclosure is thin, see 19.")
+    issues = lead_issues("CP-1", copied)
+    assert issues
+    assert any("sign, unit and scale" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("label", ["31 December 2025", "Q3 2025", "H1 2025", "FY2025", "9M"])
+def test_each_date_and_label_form_the_rule_names_needs_no_figure_in_the_lead(label: str) -> None:
+    assert label in READER_METADATA_RULES
+    paragraph = f"  **Liquidity is adequate.** It held at {label}.\n"
+    doc = f"{_LEAD_DOC}- Lead: Liquidity is adequate.\n{paragraph}"
+    assert lead_issues("CP-1", doc) == ()
+
+
+def test_a_label_the_rule_does_not_name_is_still_refused() -> None:
+    assert "3Q25" not in READER_METADATA_RULES
+    assert "31/12/2025" not in READER_METADATA_RULES
+    paragraph = "  **Liquidity is adequate.** It held at 3Q25.\n"
+    doc = f"{_LEAD_DOC}- Lead: Liquidity is adequate.\n{paragraph}"
+    (issue,) = lead_issues("CP-1", doc)
+    assert "include a stated figure" in issue
+    dated = doc.replace("3Q25", "31/12/2025")
+    (issue,) = lead_issues("CP-1", dated)
+    assert "include a stated figure" in issue
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "Chart data: Leverage",
+        "Map: Sources",
+        "Events: Calendar",
+        "Forecast inputs",
+        "Confidence inputs",
+        "Governance gap register",
+    ],
+)
+def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None:
+    body = "Free cash flow was -€12mm in FY2025.\n"
+    assert lead_issues("CP-1", f"## Findings\n\n### {section}\n\n{body}") == ()
+    (issue,) = lead_issues("CP-1", f"## Findings\n\n### Analytical appendix\n\n{body}")
+    assert "separate `Lead:" in issue
+
+
 @pytest.mark.parametrize(
     "passage",
     [
@@ -1553,3 +1671,36 @@ def test_lead_year_must_be_stated_in_the_paragraph() -> None:
 def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
     figs = _figures(passage, passage=True)
     assert figs[-1].negative is True and figs[-1].bracketed is True
+
+
+@pytest.mark.parametrize(
+    ("example", "value", "unit"),
+    [
+        ("$3.2bn", "3,200", "USD millions"),
+        ("$3.2bn", "3,200", "US$m"),
+        ("\u20ac250mm", "250", "EUR millions"),
+        ("\u20ac250mm", "250", "EURm"),
+        ("CHF 250mm", "250", "CHF millions"),
+        ("-€12.3mm", "-12.3", "EUR millions"),
+    ],
+)
+def test_the_money_style_examples_are_taught_and_pass_the_checks(
+    example: str, value: str, unit: str
+) -> None:
+    assert example in VOICE_RULES
+    table = f"| Metric | Value | Unit |\n| --- | --- | --- |\n| Item | {value} | {unit} |"
+    passage = f"Item stands at {example}, which matters."
+    assert fidelity(passage, table) == ()
+    assert not any("Prose check 8" in i for i in prose_issues(bottom(passage)))
+
+
+NEW_CP8_SENTENCE = (
+    "This module never rounds and never uses `bn`: in a sentence write the pack's figure as "
+    "`$6,261mm` or `€6,261mm`; a register cell copies the pack's value and unit as the method "
+    "says."
+)
+
+
+def test_cp8_block_says_the_module_never_rounds_and_never_uses_bn() -> None:
+    flat = " ".join(CP8_BLOCK.split())
+    assert NEW_CP8_SENTENCE in flat

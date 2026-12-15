@@ -19,13 +19,13 @@ it only re-checks those places.
 | `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
 | `WORK-PC-PROMPT.md` | The change-pack prompt for every later update. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
+| `WORK-PC-PERFORMANCE.md` | Work-PC performance notes: data stays on the local disk, an owner-approval option to mirror the shared release locally, and remaining HTTP serving improvements. |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
-Packs and the current `manifest.json` are published on `work-pc-packs`, which is `main`
-plus the packs. `main`'s own `manifest.json` stops at the last pack the old workflow
-committed. Read `head` and `last_pack` in `docs/work-pc/manifest.json` on `main`.
+Packs are made by hand (see [Making a pack](#making-a-pack)) and merged to `main`. Read `head`
+and `last_pack` in `docs/work-pc/manifest.json` on `main`.
 Packs chain: each starts at the `head` of the one before it. Gaps are normal. A number is
-issued once and never reused while the pack branch is neither deleted nor rewritten.
+issued once and never reused.
 
 ## Old packs are removed
 
@@ -52,7 +52,7 @@ For a missing-packs recovery, use the old upstream version for the uncovered ran
 3. Merges: the old upstream text of a file is that file in the old download.
 
 With git, use `git diff <adapted-head> <commit>`. Take `<adapted-head>` from the adapted
-manifest and `<commit>` from the run summary for the download.
+manifest and `<commit>` from the download.
 
 ## On the work PC, after downloading
 
@@ -86,36 +86,20 @@ next `plan` starts from it. `check` and `plan` need only Python 3.11 or later; n
 
 ## Making a pack
 
-After each push to `main`, the workflow updates `work-pc-packs` with any new packs.
-To run it by hand, open "work-pc pack" in Actions, choose **Run workflow**, select `main`,
-and leave `start` empty.
+On a new branch from an up-to-date `main`:
 
-To download a pack, open the latest successful "work-pc pack" run on `main` for
-`.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
-says `download: yes`. Open the run from
-<https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
-A run saying `download: no` is never a source. A failed run is never a source.
-Never use the `work-pc-packs` branch's ZIP.
-On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
-A tag named `main` can also appear on the run page. Verify the branch on the commit page.
-Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
-Stop if either check fails. Copy `commit` from the summary and download
+```
+uv run python tools/work_pc_delta.py generate
+uv run python tools/work_pc_delta.py prune
+```
+
+Commit `docs/work-pc/` and merge it by PR. To download the pack, use the SHA of that PR's
+head commit (the commit that added the pack, not a later `main`):
 `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
-`docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
-Use the extracted repository folder as `<DOWNLOAD>`.
-Run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
+`docs/work-pc/manifest.json` `head` equals the newest pack's `SYNC.json` `head`. Use the
+extracted repository folder as `<DOWNLOAD>`, and run
+`python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
 prints `identical`. Otherwise, stop and ask.
-
-A refused run changes nothing. For `no record`, `invalid record` or `unrecorded tip`, the
-owner dispatches `start: from-main`. It publishes no pack and no download. The next push to
-`main` publishes the next pack if the tree at `main` differs from the published `head`
-within pack scope, including changes from earlier pushes. The pack's `base` is main's own
-manifest `head`. Use the missing-packs procedure. `refused: anchor`, `refused: anchor changed`,
-`refused: anchor below published packs` and every `candidate rejected: …` refusal
-(such as `candidate rejected: archive`) are repaired on main by PR.
-
-- **Owner step O4**. Before readers use this download route, create a tag ruleset that restricts
-  creation of tags matching the exact pattern `main`. Leave the bypass list empty.
 
 ## A large patch is split into numbered parts
 

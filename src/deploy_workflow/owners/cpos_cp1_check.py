@@ -599,6 +599,50 @@ def _completeness(
     return ["; ".join(parts) + ". Add what is missing; nothing is filled in for you."]
 
 
+INTERIM_FORMS = ("Q1", "Q2", "Q3", "H1", "9M")  # Q4 is the year end; the rule does not test it.
+_INTERIM = re.compile(rf"({'|'.join(INTERIM_FORMS)}) (\d{{4}})", re.ASCII)
+_RANK = {"Q1": 1, "Q2": 2, "H1": 2, "Q3": 3, "9M": 3, "Q4": 4, "FY": 4}
+
+
+def _span(period: str) -> tuple[int, int] | None:
+    """(year, quarter position) of a period header: `Q3 2025` and `9M 2025` share one."""
+    if not _PERIOD_HEADER.fullmatch(period):
+        return None
+    if period.startswith("FY"):
+        return int(period[2:]), _RANK["FY"]
+    rank = _RANK.get(period[:2])
+    return None if rank is None else (int(period[-4:]), rank)
+
+
+def _year_earlier(text: str, statements: list[Statement | None]) -> list[str]:
+    """For the income and cash flow statements, each interim column ending the latest period
+    needs the same period one year earlier as a column or named in `## Gaps`."""
+    gaps = "\n".join(_findings(text, "## Gaps"))
+    issues = []
+    for found in statements[:2]:
+        spans = {p: _span(p) for p in (found.periods if found else ())}
+        if not found or not spans or not all(spans.values()):
+            continue  # an unreadable header is refused by `_header_issues`, once
+        latest = max(s for s in spans.values() if s)
+        missing = []
+        for period, span in spans.items():
+            interim = _INTERIM.fullmatch(period)
+            if span != latest or not interim:
+                continue
+            earlier = f"{interim[1]} {int(interim[2]) - 1}"
+            if earlier not in found.periods and not re.search(
+                rf"(?<!\w){re.escape(earlier)}(?!\w)", gaps, re.ASCII
+            ):
+                missing.append(earlier)
+        if missing:
+            issues.append(
+                f"`{found.spec.heading}` has no year-earlier figures for its latest period: "
+                f"{_names(missing)}. Add the column (write `Not supplied: <reason>` in each cell "
+                "the source does not print), or name the period in `## Gaps`."
+            )
+    return issues
+
+
 def _period_cells(
     lines: list[str], regs: list[Reg], net_debt: list[dict[str, str]]
 ) -> dict[str, list[str]]:
@@ -1454,6 +1498,7 @@ def cp1_issues(text: str, *, require_asset_type: bool = False) -> tuple[str, ...
         lambda: _transport(text),
         lambda: _adjacent(text, TRACKED),
         lambda: _completeness(lines, statements, periods),
+        lambda: _year_earlier(text, statements),
         lambda: _period_issues(
             periods,
             statements,

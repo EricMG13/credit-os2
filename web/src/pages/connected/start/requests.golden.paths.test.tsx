@@ -625,9 +625,11 @@ describe("the requests the Start run page sends on the remaining paths", { timeo
     await toContext();
     noAgreement();
     await review();
+    fireEvent.click(screen.getByRole("button", { name: "How to lift it" }));
     fireEvent.click(screen.getByRole("button", { name: /^Leave out Legal & covenants/ }));
     await screen.findByRole("heading", { name: "More context" });
     await review();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
     fireEvent.click(await screen.findByRole("button", { name: "Put back" }));
     await screen.findByRole("heading", { name: "More context" });
     await review();

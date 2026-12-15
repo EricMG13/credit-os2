@@ -46,6 +46,7 @@ const BASE = {
   in_flight_since: null,
   tabs: [TAB],
   header_changes: [],
+  notices: [],
   mapping: [STORED] as { tab: string; l1: string; l2: string }[],
   bics: BICS,
   aliases: [] as { name: string; borrower_name: string }[],

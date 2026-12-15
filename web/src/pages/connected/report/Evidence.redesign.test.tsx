@@ -132,10 +132,17 @@ it("keeps the supplied-but-unused file in its own group on the Sources tab", () 
   expect(screen.queryByRole("table", { name: "Used by a module" })).toBeNull();
 });
 
+// D646: The address still scopes each record block; its button now exposes the open state.
+function recordTrigger(block: "run" | "notes") {
+  const target = document.getElementById(`evidence-record-${block}`);
+  if (!target) throw new Error(`Missing ${block} record address`);
+  const name = block === "run" ? /^Show the run record/u : /^Show model notes/u;
+  return within(target).getByRole("button", { name });
+}
+
 it("closes the run record by default on the Record tab", () => {
   show("record");
-  const summary = screen.getByText("Show the run record", { selector: "summary" });
-  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(recordTrigger("run")).toHaveAttribute("aria-expanded", "false");
 });
 
 const model = {
@@ -182,12 +189,12 @@ it.each([
 
 it("opens only the block the Record address names, and keeps #evidence/record working", () => {
   const view = showRecord("record");
-  expect(document.getElementById("evidence-record-run")).not.toHaveAttribute("open");
-  expect(document.getElementById("evidence-record-notes")).not.toHaveAttribute("open");
+  expect(recordTrigger("run")).toHaveAttribute("aria-expanded", "false");
+  expect(recordTrigger("notes")).toHaveAttribute("aria-expanded", "false");
   view.unmount();
   showRecord("record/notes");
-  expect(document.getElementById("evidence-record-notes")).toHaveAttribute("open");
-  expect(document.getElementById("evidence-record-run")).not.toHaveAttribute("open");
+  expect(recordTrigger("notes")).toHaveAttribute("aria-expanded", "true");
+  expect(recordTrigger("run")).toHaveAttribute("aria-expanded", "false");
 });
 
 it("treats a module after record as the module filter, not a target", () => {
@@ -197,5 +204,5 @@ it("treats a module after record as the module filter, not a target", () => {
 
 it("opens the run record on arrival when the run has a comparison note", () => {
   showRecord("record", { changes: { note: "changes: not produced" } });
-  expect(document.getElementById("evidence-record-run")).toHaveAttribute("open");
+  expect(recordTrigger("run")).toHaveAttribute("aria-expanded", "true");
 });

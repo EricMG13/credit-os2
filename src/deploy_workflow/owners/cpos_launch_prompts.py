@@ -18,6 +18,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+from deploy_workflow.owners.cpos_cp5_audit import MARKER
 from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
@@ -96,11 +97,28 @@ PROSE_PASSAGES = (
     "rules (6 columns and 8 body rows).\n\n"
 )
 READER_METADATA_PIN = "Reader metadata contract R06 v1"
+# The rule states what `prose_checks.lead_issues` refuses; tests/test_prose_checks.py passes this
+# example, and breaks of each clause, through that check.
+LEAD_EXAMPLE = (
+    "- Lead: Free cash flow was -€12mm.\n"
+    "  **Free cash flow no longer covers debt service.** It was -€12mm in FY2025.\n"
+)
 READER_METADATA_RULES = (
-    f"{READER_METADATA_PIN}. Give each Findings prose paragraph a separate `Lead: …` line of one "
-    "to 15 words with its claim and a figure if present, preserving sign and unit. For a "
-    "list item use `- Lead: …` and indent the following paragraph. Reader rules still govern "
-    "the paragraph, including a blocked Bottom line. In Gaps and named gap registers retain method "
+    f"{READER_METADATA_PIN}. Under `## Findings`, directly above every paragraph and list item, "
+    "appendix text and table notes included, write one `Lead: …` line of one to 15 words giving "
+    "its claim, with no blank line between. For a list item use `- Lead: …` and indent its "
+    "paragraph, with no second bullet. If the paragraph's sentences have any figure in digits, "
+    "copy one into the lead, even when the claim is qualitative; figures on the Basis line do "
+    "not count. Only years and dates or "
+    "labels in exactly these forms do not count: `31 December 2025`, `Q3 2025`, `H1 2025`, "
+    "`FY2025`, `9M`; any other form counts. "
+    "Every figure and year in the lead must stand in that paragraph with the same sign, unit "
+    "and scale: no total of your own. Leave a blank line after the paragraph and its Basis "
+    "line. The report selectors' chart, map and event sections, forecast and confidence "
+    "inputs, and gap registers need no lead. Reader rules still govern the paragraph, "
+    "including a blocked Bottom line. Format example, not issuer evidence:\n"
+    f"{LEAD_EXAMPLE}\n"
+    "In Gaps and named gap registers retain method "
     "columns. Include `Gap` (non-empty title) and `Severity` (Critical, Material, Minor or Scope "
     "limit) table columns. With no gaps write `None.`.\n\n"
 )
@@ -157,26 +175,30 @@ _VOICE_HEAD = (
     "Basis line on one line, never wrapped.\n"
     "- In the reader passages give every figure its currency or unit, with at most two "
     "decimals (eighth-point 3-decimal bond coupons such as `6.375%`, `6.000%`, `5.875%`, "
-    "`7.125%` are permitted directly in reader prose): `USD 1,250 million` or `GBP 1,250 "
-    "million`, `$3.2bn` or `€3.2bn`, `$250mm` or `€250mm`, `3.1x`, `61 bp`, `45%`, `18 months`. "
-    "The accepted "
+    "`7.125%` are permitted directly in reader prose). Write money one way: currency "
+    "symbol, figure, then `bn` from 1,000 million or `mm` below it, as in `$3.2bn` or "
+    "`€250mm`. `$` is US dollars only; a currency with no symbol of its own keeps its code "
+    "(`CHF 250mm`). Write other figures as `3.1x`, `61 bp`, `45%`, `18 months`, with a comma "
+    "at thousands (`1,250`). The accepted "
     "units are exactly: %, x, bp, bps, basis points, percentage points, pp, times, notch(es), "
     "day(s), week(s), month(s), quarter(s), year(s), MW, GW, tonnes, bbl, bpd, stores, aircraft, "
     "theatres, rooms, customers, countries, hotels, casinos, facilities, plants, locations, "
     "employees, subscribers, dealerships, branches, vessels, clinics, hospitals, beds, or a "
-    "currency code or symbol before the figure; the scale words thousand, million, billion, "
-    "trillion, k, m, mm and bn are accepted only with a currency. Any other number (a count of "
+    "currency symbol or code before the figure; `mm` and `bn` are accepted only with a "
+    "currency. Any other number (a count of "
     "100 or more, a model, section or index number) does not belong in a reader sentence: reword "
     "it in words or put it in a table. Keep a figure and its currency on one line. Years, dates, "
     "period labels (`Q3`, `FY2024`, `LTM`, `9M`) and whole counts below 100 need no unit. "
     "Write a range with the unit on both ends (`100 bp to 150 bp`). This overrides any method "
     "rule against bare figures or for `{ref|unit}` references in text fields: those belong to "
     "the JSON transport.\n"
+    "- Write a negative figure with a minus sign only (`-€12.3mm`). In a sentence put no figure "
+    "in brackets except a period such as FY2024 or Q3 2024: beside an amount write `€50mm, "
+    "12.5% of EBITDA`.\n"
     "- Every figure in a reader passage must also appear in the handoff's tables or "
-    "`## Calculations` with the same sign, unit and scale. Reader passages may use institutional "
-    "scale-equivalent shorthand (`$29.5bn`, `USD 29.5bn`, or `€29.5bn` when tables hold "
-    "`USD 29,544 million` or `EUR 29,544 million`) and coarser 1-decimal display rounding for "
-    "ratios, percentages, and decimal durations (`6.0x` "
+    "`## Calculations` with the same sign, unit and scale. A reader amount may be rounded "
+    "(`$29.5bn` or `€29.5bn` where a table holds `29,544` in `USD millions` or `EUR "
+    "millions`), and so may ratios, percentages and decimal durations, to one decimal (`6.0x` "
     "from `6.02x`, `16.3%` from `16.29%`, `3.8 years` from `3.75 years`), while full exact "
     "figures stay in tables and `## Calculations` (never round a non-zero figure to zero).\n"
     "- In `## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets, "
@@ -312,6 +334,42 @@ UPSTREAM_SCOPE_NOTE = (
     "consumption, event use or downstream readiness register and neither of the tables "
     "`cp2g.cp_model_forecast_drivers` and `cp2b.cp_model_catalysts` was asked for, so their "
     "absence is not a finding either.\n\n"
+)
+# CP-5 hybrid (D653), flag on only. A limitation the audited module declared is never a fault: the
+# audit check (`cpos_cp5_audit.audit_issues`) rejects a Critical or Major row quoting one.
+DECLARED_LIMITATION_RULE = (
+    "A limitation the audited module declared in its `### Limitations` is never graded a fault: "
+    "do not grade it Critical or Major, and do not ask for the data it says is missing. Grade a "
+    "finding Critical or Major only on text the module wrote outside its declared limitations.\n\n"
+)
+# The per-module audit text: sent in place of CP-5's own answer format, ahead of CP-5's method.
+CP5_AUDIT_TEXT = (
+    f"{MARKER}\n\n"
+    "This task audits one module's handoff, the only handoff supplied, against the method below "
+    "and the sources. This contract replaces the six-heading handoff format and every output rule "
+    "in the text below, in the reading rules, the transport rules and the method alike: write no "
+    "`##` heading, no front matter and no other section. Where a rule below asks for a row of "
+    "`## Calculations`, put the arithmetic in that finding's Finding cell. A rule below that "
+    "asks for a gap in the Limitations passage or under `## Gaps` does not apply: what this task "
+    "was not given is no finding. Write no row for a check that needs a second handoff, a tool, "
+    "a web lookup or a file you do not have, or for a heading the method expects and this handoff "
+    "does not use. A claim the supplied sources do not support is still a finding, at the "
+    "severity the method gives it; the method's Material is `Major` here. Answer with the one "
+    "section `### Audit findings`, a table `| # | Severity | Finding | Quoted text |`. Severity is "
+    "`Critical`, `Major` or `Minor`; Critical and Major are faults. Quoted text is the exact "
+    "passage of the handoff the finding is about, copied character for character in whole words "
+    "and figures, with their signs, units and brackets, and never empty: "
+    "write a `|` inside it as `\\|`, and mark a gap inside it with `...`. With no finding write "
+    "no row under the header. " + DECLARED_LIMITATION_RULE
+)
+# CP-5's own text when the flag is on: the audits come first and it reads them.
+CP5_HYBRID_BLOCK = (
+    "Per-module audits: each module before you was audited on its own (task ids `CP-5Q...`); "
+    "every audit is supplied beside the handoffs. Read them and judge across modules; do not "
+    "repeat a finding that holds inside one module. The audits are working notes of this run: "
+    "do not list them in `## Sources`, and do not name an audit or its task id anywhere in the "
+    "handoff; cite the module handoff or the issuer source itself. This overrides the rule to list "
+    "each supplied handoff. " + DECLARED_LIMITATION_RULE
 )
 # CP-2A only. Its two methods disagree on who sets the stress sizes; run tdg-forecast-005 followed
 # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is
@@ -660,7 +718,12 @@ CP1_CHECK_BLOCK = (
     "statement table is headed `| Line item | <one column per period> | Unit | Basis | Source |`; "
     "a period header is "
     f"exactly one of {', '.join(f'`{f}`' for f in cp1_check.PERIOD_FORMS)}; the Unit of a fixed "
-    f"row is a currency code and `millions` or `thousands` ({cp1_check.UNIT_EXAMPLE}). Keep the "
+    f"row is a currency code and `millions` or `thousands` ({cp1_check.UNIT_EXAMPLE}). In "
+    f"`{STATEMENTS[0].heading}` and `{STATEMENTS[1].heading}`, each "
+    f"{', '.join(f'`{f}`' for f in cp1_check.INTERIM_FORMS[:-1])} or "
+    f"`{cp1_check.INTERIM_FORMS[-1]}` column ending the latest period needs the same period one "
+    "year earlier as a column (`Not supplied: <reason>` in cells the source does not print) or "
+    "named, as `Q3 2025`, under `## Gaps`, else it is sent back. Keep the "
     "issuer's own lines and labels and add these rows beside them, labels exact, one row each: "
     + "; ".join(_fixed_rows(spec) for spec in STATEMENTS)
     + f". A cell is {cp1_check.PLAIN}; a missing figure is never zero, and no words go beside a "
@@ -794,9 +857,12 @@ CP8_BLOCK = (
     "against the pack measure it names, every difference you print against the pack's, every "
     "module and every limitation ref of the pack for exactly one row, and the fixed Status and "
     "Cause lists, and sends the handoff back if one fails. A difference stated without a "
-    "direction word keeps the pack's sign: a negative one a leading minus (`-30 US$m` or "
-    "`-30 EURm`, `-0.60x`), a positive one none; after a direction word (rose, fell, "
-    "increased, declined) it carries no sign. The earlier run's "
+    "direction word keeps the pack's sign: a negative one a leading minus (a sentence "
+    "writes `-$30mm` or `-€30mm`, `-0.60x`; a register cell keeps the pack's form, "
+    "`-30 US$m`), a positive one none; after a direction word (rose, fell, "
+    "increased, declined) it carries no sign. This module never rounds and never uses `bn`: in a "
+    "sentence write the pack's figure as `$6,261mm` or `€6,261mm`; a register cell copies the "
+    "pack's value and unit as the method says. The earlier run's "
     "handoffs and the pack are evidence for this module alone.\n"
     "For this module the Basis item forms above are replaced by these three: `<plain module "
     "name> (<code>)` for a handoff of this run, `<plain module name> (<code>), earlier run` for "
@@ -1003,7 +1069,7 @@ def cp2_scorecard_block() -> str:
         "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
         "statements report in: for another currency, convert each threshold into it with "
         "calculate at the FX rate the source materials state for the reporting (for example "
-        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "$1bn at 0.92 EUR per USD is €920mm), never a rate looked up or derived, and compare "
         "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
         "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
         f"stated rate, Scale is `{scorecard.NOT_SCORED}` and listed in `## Gaps`. "

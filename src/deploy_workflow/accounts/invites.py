@@ -81,6 +81,8 @@ class PendingInvite:
 
 def normalise_code(text: str) -> str | None:
     """The 12 characters a typed code stands for, or None when it is not a code."""
+    if not text.isascii():
+        return None
     squeezed = text.upper().replace(" ", "").replace("-", "").translate(_READ_AS)
     if len(squeezed) != CODE_LENGTH or any(ch not in ALPHABET for ch in squeezed):
         return None
@@ -146,13 +148,14 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
 
 def _make_invite(now: datetime) -> _NewInvite:
     """A fresh code with its salt and hash, made outside any transaction."""
+    created = store.utc_text(now)  # a clock without a zone is refused before any hashing
     code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
     salt = secrets.token_bytes(credentials.SALT_BYTES)
     return _NewInvite(
         code,
         salt,
         credentials.hash_passcode(code, salt),
-        store.utc_text(now),
+        created,
         now.astimezone(UTC) + VALID_FOR,
     )
 
@@ -283,8 +286,10 @@ def finish(  # noqa: PLR0913 - the interface is fixed by the brief
     """Step 3, only after `judge` said True: redeem in one transaction.
 
     None, with nothing written, when the account is gone or disabled or the invite is no longer
-    the one judged or has expired. An exception rolls everything back.
+    the one judged or has expired. An exception rolls everything back. `now` is read just before
+    this call, never reused from `begin`.
     """
+    store.utc_text(now)
     if pending.account_id is None:
         return None
     with store.write_transaction(db):

@@ -2,14 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
+import { fetchArtifactList, preloadedArtifactList } from "./artifactList";
 import { Tile } from "./overview/Tile";
-
-type FileLink = { label: string; href: string; sha256?: string };
 
 /** How long "Copied" stays after a successful copy. */
 const COPIED_MS = 2000;
-
-const NOT_LISTED = "The original model and calculation files could not be listed.";
 
 /** The 12-character prefix, the full hash by title, and a named control that copies all 64. */
 function FileHash({ value, name }: { value: string; name: string }) {
@@ -63,19 +60,15 @@ function FileHash({ value, name }: { value: string; name: string }) {
 }
 
 export function ArtifactDownloads({ folder }: { folder: string }) {
+  const preloaded = preloadedArtifactList(folder);
   const load = useCallback(
-    async (signal: AbortSignal) => {
-      const response = await fetch(`/connected/artifacts/${encodeURIComponent(folder)}`, {
-        signal,
-      });
-      if (!response.ok) throw new Error(NOT_LISTED);
-      const data = (await response.json()) as { files?: FileLink[] };
-      if (!Array.isArray(data.files)) throw new Error(NOT_LISTED);
-      return data.files;
-    },
-    [folder],
+    (signal: AbortSignal) =>
+      preloaded ? Promise.resolve(preloaded) : fetchArtifactList(folder, signal),
+    [folder, preloaded],
   );
-  const { value, error } = useResource(load);
+  const resource = useResource(load);
+  const value = resource.value ?? preloaded;
+  const { error } = resource;
   return (
     <Tile
       span={12}

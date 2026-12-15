@@ -1302,7 +1302,7 @@ def _present(row: MarketRow) -> dict[str, str]:
     if pe.FIGI.fullmatch(figi):
         found["FIGI"] = figi
     bloomberg = row.cells.get("Bloomberg ID", "").strip()
-    if bloomberg and not pe.TOKEN.match(bloomberg):
+    if bloomberg not in ("", "-") and not pe.TOKEN.match(bloomberg):
         found["Bloomberg ID"] = row.cells["Bloomberg ID"]
     return found
 

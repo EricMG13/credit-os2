@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import pytest
-from test_invites import NOW, make_active, open_store
+from test_invites import NOW, make_active, open_store, prepared
 
 from deploy_workflow.accounts import credentials, invites, store
+
+
+def ben(db: sqlite3.Connection) -> tuple[store.Account, invites.Invite]:
+    return invites.create_account(
+        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
+    )
 
 
 def test_the_shown_email_is_trimmed_of_spaces_and_nothing_else(tmp_path: Path) -> None:
@@ -28,21 +38,23 @@ def test_a_one_word_name_has_no_given_or_family_name(tmp_path: Path) -> None:
 
 def test_salts_are_sixteen_bytes(tmp_path: Path) -> None:
     db = open_store(tmp_path)
-    account, _ = invites.create_account(
-        db, name="Ben Example", email="ben@example.org", profile_type="reader", now=NOW
-    )
+    account, _ = ben(db)
     held = db.execute("SELECT code_salt FROM invites WHERE account_id=?", (account.id,)).fetchone()
-    assert (
-        len(held[0]) == credentials.SALT_BYTES == len(credentials.prepare_passcode("p" * 12).salt)
-    )
+    assert len(held[0]) == 16
+    assert len(credentials.prepare_passcode("p" * 12).salt) == 16
 
 
 def test_the_longest_passcode_is_accepted() -> None:
-    assert credentials.prepare_passcode("p" * credentials.MAX_LENGTH).digest
+    assert credentials.prepare_passcode("p" * 1024).digest
 
 
-@pytest.mark.parametrize("actor", ["reader", "disabled admin"])
-def test_the_actor_is_rechecked_inside_the_transaction(tmp_path: Path, actor: str) -> None:
+@pytest.mark.parametrize(
+    ("actor", "refusal"),
+    [("reader", store.NotAdmin), ("disabled admin", store.ActorDisabled)],
+)
+def test_the_actor_is_rechecked_inside_the_transaction(
+    tmp_path: Path, actor: str, refusal: type[store.StoreError]
+) -> None:
     db = open_store(tmp_path)
     admin = make_active(db, "Ada Admin", "ada@example.org", "admin")
     if actor == "disabled admin":
@@ -50,7 +62,7 @@ def test_the_actor_is_rechecked_inside_the_transaction(tmp_path: Path, actor: st
     else:
         store.set_profile_type(db, admin.id, "reader")
     before = store.list_accounts(db)
-    with pytest.raises((store.NotAdmin, store.ActorDisabled)):
+    with pytest.raises(refusal):
         invites.create_account_as_admin(
             db,
             admin.id,
@@ -60,3 +72,64 @@ def test_the_actor_is_rechecked_inside_the_transaction(tmp_path: Path, actor: st
             now=NOW,
         )
     assert store.list_accounts(db) == before
+
+
+@pytest.mark.parametrize("typed", ["ß" * 6, "ı" * 12])
+def test_text_that_is_not_ascii_is_never_a_code(typed: str) -> None:
+    assert invites.normalise_code(typed) is None
+
+
+def test_finish_refuses_a_clock_without_a_zone_and_writes_nothing(tmp_path: Path) -> None:
+    db = open_store(tmp_path)
+    _, invite = ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None and invites.judge(pending, invite.code)
+    with pytest.raises(store.StoreError):
+        invites.finish(db, pending, prepared()[1], now=datetime(2026, 12, 14, 9, 0))
+    assert db.execute("SELECT COUNT(*) FROM invites").fetchone()[0] == 1
+    assert db.execute("SELECT passcode_hash FROM accounts").fetchone()[0] is None
+
+
+def test_creating_and_judging_hash_through_the_helper_outside_any_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = open_store(tmp_path)
+    seen: list[bool] = []
+    real = credentials.hash_passcode
+
+    def watch(passcode: str, salt: bytes) -> bytes:
+        seen.append(db.in_transaction)
+        return real(passcode, salt)
+
+    monkeypatch.setattr(credentials, "hash_passcode", watch)
+    ben(db)
+    assert seen == [False]  # one hash, made before the write lock
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None
+    invites.judge(pending, "0000-0000-0000")
+    assert seen == [False, False]
+
+
+def test_two_connections_creating_one_email_make_one_account(tmp_path: Path) -> None:
+    open_store(tmp_path).close()
+    barrier = threading.Barrier(2, timeout=30)
+
+    def create(n: int) -> str:
+        conn = store.open_db(tmp_path / "store")
+        try:
+            barrier.wait()
+            invites.create_account(
+                conn, name=f"Ben {n}", email="ben@example.org", profile_type="reader", now=NOW
+            )
+            return "made"
+        except invites.EmailInUse:
+            return "in use"
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = sorted(f.result(timeout=60) for f in [pool.submit(create, n) for n in (1, 2)])
+    assert outcomes == ["in use", "made"]
+    db = open_store(tmp_path)
+    assert db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM invites").fetchone()[0] == 1

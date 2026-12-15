@@ -510,10 +510,11 @@ it("shows the service's comparison note in full on the Record tab", () => {
   render(
     <ReportEvidence snapshot={snapshot} run={run} entries={[]} target="record" mode="synthetic" />,
   );
-  // A comparison note opens the run record, so the link that sends a reader to it lands on it.
-  expect(
-    screen.getByText("Show the run record", { selector: "summary" }).closest("details"),
-  ).toHaveAttribute("open");
+  // D646: A comparison note opens the addressed run record.
+  expect(screen.getByRole("button", { name: /^Show the run record/u })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
   expect(screen.getByText("Comparison note:")).toBeVisible();
   expect(screen.getByText(note)).toBeVisible();
   vi.unstubAllGlobals();

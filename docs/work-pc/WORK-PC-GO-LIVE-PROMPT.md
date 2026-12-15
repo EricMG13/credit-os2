@@ -78,20 +78,11 @@ not need it.
    [React workflow](../react-workflow.md), [quality gate](../QUALITY-GATE.md),
    [Copilot setup](../COPILOT.md), [PDF and OCR guide](WORK-PC-PDF-OCR.md), the
    [change-pack guide](README.md), the five [checklists](checklists/) and the rulings they cite.
-2. To obtain `<SOURCE>`, open the latest successful "work-pc pack" run on `main` for
-   `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
-   says `download: yes`. Open the run from
-   <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
-   A run saying `download: no` is never a source. A failed run is never a source.
-   Never use the `work-pc-packs` branch's ZIP.
-   On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
-   A tag named `main` can also appear on the run page. Verify the branch on the commit page.
-   Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
-   Stop if either check fails. Copy `commit` from the summary and download
-   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
-   `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
+2. To obtain `<SOURCE>`, ask the owner for the commit that added the newest pack and download
+   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`
+   ([Making a pack](README.md#making-a-pack)). Never use a later `main` or a branch ZIP.
    Run `python "<SOURCE>/tools/work_pc_delta.py" check "<SOURCE>"`. Continue only if it prints
-   `identical`. Otherwise, stop and ask. Record the summary's `commit` and the verified
+   `identical`. Otherwise, stop and ask. Record that `commit` and the verified
    `head` and `last_pack` from `<SOURCE>/docs/work-pc/manifest.json`. If you have the ZIP,
    record its SHA-256 (`Get-FileHash -Algorithm SHA256`). The tool needs only Python 3.11 or later.
 3. Inventory this PC into `<RECORD>/ENVIRONMENT.md`: Windows build, launch account (by role),
