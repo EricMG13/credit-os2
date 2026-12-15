@@ -1,0 +1,84 @@
+/* The signed-out front page. Plain CSS, one file; the two fonts are served at /fonts/. */
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/Geist-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/Geist-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: dark;
+  scrollbar-color: var(--scrollbar-thumb) var(--navy);
+}
+
+html {
+  background: var(--navy);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font:
+    400 17px/1.55 Geist,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--navy);
+}
+
+::selection {
+  background: var(--dot);
+  color: var(--navy);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.ground {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.stillmark {
+  position: absolute;
+  left: 20vw;
+  top: 27vh;
+  height: min(42vh, 34vw);
+  fill: var(--dot);
+}
+
+.noscript {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--navy);
+  color: var(--ink);
+  font-size: 20px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

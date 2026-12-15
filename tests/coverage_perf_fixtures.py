@@ -10,6 +10,7 @@ from functools import reduce
 from pathlib import Path
 from typing import Any
 
+from account_fixtures import make_account
 from test_coverage_http_answer_key import _Client
 
 from deploy_workflow import http_base
@@ -90,11 +91,17 @@ def open_perf_fixture(root: Path, scale: int, *, text_pad: int = 0) -> Any:
         for label, role in (("A", "analyst"), ("B", "analyst"), ("Admin", "admin")):
             oid = f"perf-{label.lower()}"
             fn = "Desk" if role == "admin" else "Analyst"
-            vals = ("t-perf", oid, f"{fn} {label}", f"{oid}@e.org", fn, label)
-            a = store.register_reader(
-                db, **dict(zip(_CFG["k"].split(), vals, strict=True)), now=now
+            a = make_account(
+                db,
+                f"{fn} {label}",
+                f"{oid}@e.org",
+                role,
+                now=now,
+                tenant_id="t-perf",
+                object_id=oid,
+                given_name=fn,
+                family_name=label,
             )
-            store.set_profile_type(db, a.id, role)
             accts.append(store.account_by_id(db, a.id))
             toks.append(sessions.mint_session(db, a.id, now=now))
     its = (["iss-0000", "iss-0001"], ["iss-0002", "iss-0003"])

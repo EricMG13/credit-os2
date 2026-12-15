@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { getLatestIssuerRun, type BicsList } from "../api";
 import { loanRows, pairInList } from "./sector";
 import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
@@ -111,7 +118,9 @@ export function useIntakeFocus(
   busy: IntakeView["busy"],
   focusedBeforeRef: RefObject<{ node: HTMLElement; text: string } | null>,
 ) {
-  useEffect(() => {
+  // A layout effect, so the field's section opens in the commit that shows its message, before
+  // paint and before anything waiting on that message can see the section still closed.
+  useLayoutEffect(() => {
     if (fieldError?.focus && busy === undefined) focusField(fieldError.field);
   }, [fieldError, busy]);
 

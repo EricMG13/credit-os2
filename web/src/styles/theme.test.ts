@@ -12,6 +12,11 @@ const design = lf(readFileSync(path.resolve(webRoot, "..", "DESIGN.md"), "utf8")
 const themePath = path.join(here, "theme.css");
 const theme = existsSync(themePath) ? lf(readFileSync(themePath, "utf8")) : "";
 
+// The two files that may hold a hex colour: the Workspace's theme and the front page's own.
+const HEX_FILES = ["src/styles/theme.css", "src/front/theme.css"];
+const frontThemePath = path.join(webRoot, "src", "front", "theme.css");
+const frontTheme = existsSync(frontThemePath) ? lf(readFileSync(frontThemePath, "utf8")) : "";
+
 // 8-, 6-, 4- and 3-digit hex colours; the longest alternatives come first.
 const HEX = /#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{3})\b/g;
 
@@ -59,6 +64,40 @@ function tracking(value: string | undefined, unit?: string): string {
   const m = /^(-?[\d.]+)(em|px)?$/.exec(need(value, "tracking"));
   const number = Number.parseFloat(need(m?.[1], "tracking number"));
   return number === 0 ? "0" : `${String(number)}${m?.[2] ?? unit ?? ""}`;
+}
+
+// A sample colour for the checks below, built so that this file itself holds no hex literal.
+const hex = (digits: string): string => `#${digits}`;
+
+// What is wrong with the front page's colour file: it is one :root block of `--name: #hex;` lines
+// and nothing else, and its names and hexes are DESIGN.md's front page table, both ways.
+function frontThemeProblems(css: string, designText: string): string[] {
+  const problems: string[] = [];
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, "").trim();
+  const block = /^:root\s*\{([^{}]*)\}$/.exec(body);
+  if (!block) return ["not exactly one :root block"];
+  const file = new Map<string, string>();
+  for (const line of need(block[1], "block")
+    .split(";")
+    .map((t) => t.trim())) {
+    if (line === "") continue;
+    const declaration = /^(--[a-z-]+):\s*(#[0-9A-Fa-f]{6})$/.exec(line);
+    if (declaration)
+      file.set(need(declaration[1], "name"), need(declaration[2], "hex").toLowerCase());
+    else problems.push(`not a colour declaration: ${line}`);
+  }
+  const table = new Map<string, string>();
+  for (const row of designText.matchAll(/^\s*\|\s*`(--[a-z-]+)`\s*\|\s*`(#[0-9A-Fa-f]{6})`\s*\|/gm))
+    table.set(need(row[1], "name"), need(row[2], "hex").toLowerCase());
+  for (const [name, hex] of file) {
+    const listed = table.get(name);
+    if (listed === undefined) problems.push(`${name} is not in the DESIGN.md table`);
+    else if (listed !== hex)
+      problems.push(`${name} is ${hex} in the file and ${listed} in the table`);
+  }
+  for (const name of table.keys())
+    if (!file.has(name)) problems.push(`${name} is in the DESIGN.md table but not in the file`);
+  return problems;
 }
 
 function walk(dir: string): string[] {
@@ -238,12 +277,40 @@ describe("theme.css", () => {
     }
   });
 
-  it("is the only file under web/src with a hex colour", () => {
+  it("is, with the front page's own colour file, the only file under web/src with a hex colour", () => {
     const offenders = walk(path.resolve(webRoot, "src"))
-      .filter((f) => path.relative(here, f) !== "theme.css")
+      .filter((f) => !HEX_FILES.includes(path.relative(webRoot, f).replaceAll("\\", "/")))
       .filter((f) => new RegExp(HEX.source).test(readFileSync(f, "utf8")))
       .map((f) => path.relative(webRoot, f));
     expect(offenders).toEqual([]);
+  });
+
+  it("keeps the front page's colours in front/theme.css, the same as DESIGN.md's table", () => {
+    expect(frontThemeProblems(frontTheme, design)).toEqual([]);
+  });
+
+  it("fails the front theme check on a token missing from the table, one missing from the file, and a declaration that is not a colour", () => {
+    const navy = hex("040713");
+    const ink = hex("f3f7ff");
+    const table = `| \`--navy\` | \`${navy}\` | ground |\n`;
+    const good = `:root {\n  --navy: ${navy};\n}\n`;
+    expect(frontThemeProblems(good, table)).toEqual([]);
+    expect(frontThemeProblems(`:root {\n  --navy: ${navy};\n  --ink: ${ink};\n}\n`, table)).toEqual(
+      ["--ink is not in the DESIGN.md table"],
+    );
+    expect(frontThemeProblems(good, `${table}| \`--ink\` | \`${ink}\` | text |\n`)).toEqual([
+      "--ink is in the DESIGN.md table but not in the file",
+    ]);
+    expect(
+      frontThemeProblems(`:root {\n  --navy: ${navy};\n  color-scheme: dark;\n}\n`, table),
+    ).toEqual(["not a colour declaration: color-scheme: dark"]);
+    expect(frontThemeProblems(`${good}a { color: red; }\n`, table)).toEqual([
+      "not exactly one :root block",
+    ]);
+    const other = hex("040714");
+    expect(frontThemeProblems(`:root {\n  --navy: ${other};\n}\n`, table)).toEqual([
+      `--navy is ${other} in the file and ${navy} in the table`,
+    ]);
   });
 
   it("is the only non-test file under web/src with raw rgb/rgba/hsl/hsla/oklch colour functions", () => {
