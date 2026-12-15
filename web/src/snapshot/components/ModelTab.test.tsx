@@ -1,0 +1,405 @@
+// The Model tab, drawn inside the Snapshot. The figures are a small hand-worked run: the Base case
+// grows revenue 10% a year on a 20% margin, the Downside case is flat. Expected figures are worked
+// by hand from the forward model's year rule, never read back from the engine.
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SnapshotApp } from "../SnapshotApp";
+import type {
+  ForecastYearBaseline,
+  ModelCell,
+  ModelPeriod,
+  ModelRow,
+  SnapshotPayload,
+} from "../types";
+import { makePayload } from "./payload.fixture";
+
+type Model = SnapshotPayload["model"];
+
+const period = (id: string, group: ModelPeriod["group"], compact = id): ModelPeriod => ({
+  id,
+  label: id,
+  compactLabel: compact,
+  group,
+  endDate: null,
+  yearIndex: null,
+});
+
+const PERIODS: readonly ModelPeriod[] = [
+  ...["Q1", "Q2", "Q3", "Q4", "Q5"].map((id) => period(id, "quarterly")),
+  period("FY25", "historic"),
+  period("LTM", "ltm"),
+  ...["B1", "B2", "B3"].map((id, i) => period(id, "base", `Y${String(i + 1)}`)),
+  ...["D1", "D2", "D3"].map((id, i) => period(id, "downside", `Y${String(i + 1)}`)),
+];
+
+interface Series {
+  base: readonly number[];
+  down: readonly number[];
+}
+
+const figures = (base: readonly number[], down: readonly number[]): Series => ({ base, down });
+
+const REVENUE = figures([1100, 1210, 1331], [1000, 1000, 1000]);
+const EBITDA = figures([220, 242, 266.2], [180, 180, 180]);
+const INTEREST = figures([60, 60, 60], [60, 60, 60]);
+const TAX = figures([55, 60.5, 66.55], [50, 50, 50]);
+const CFO = figures([105, 121.5, 139.65], [70, 70, 70]);
+const CAPEX = figures([44, 48.4, 53.24], [40, 40, 40]);
+const FCF = figures([61, 73.1, 86.41], [30, 30, 30]);
+
+const money = (value: number): string =>
+  value.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function cellsFor(series: Series | null, format: (value: number) => string): ModelRow["cells"] {
+  return Object.fromEntries(
+    PERIODS.map((p): [string, ModelCell] => {
+      const index = Number(p.id.slice(1)) - 1;
+      const value =
+        series === null ? undefined : (p.group === "base" ? series.base : series.down)[index];
+      const forecast = p.group === "base" || p.group === "downside";
+      return value === undefined || !forecast
+        ? [p.id, { value: null, display: "–", traceId: null, reason: "not in handoff" }]
+        : [
+            p.id,
+            { value: String(value), display: format(value), traceId: "t.profile", reason: null },
+          ];
+    }),
+  );
+}
+
+function row(
+  id: string,
+  label: string,
+  series: Series | null,
+  extra: Partial<ModelRow> = {},
+  format: (value: number) => string = money,
+): ModelRow {
+  return {
+    id,
+    label,
+    display: label,
+    style: "plain",
+    groupParentId: null,
+    editable: true,
+    formatKind: "money",
+    unit: null,
+    cells: cellsFor(series, format),
+    ...extra,
+  };
+}
+
+function year(id: string, i: number, base: boolean, noCapex: boolean): ForecastYearBaseline {
+  const pick = (series: Series) => String((base ? series.base : series.down)[i]);
+  return {
+    period_id: id,
+    revenue: pick(REVENUE),
+    ebitda: pick(EBITDA),
+    interest: pick(INTEREST),
+    tax_wc: pick(TAX),
+    cfo: pick(CFO),
+    capex: noCapex ? null : pick(CAPEX),
+    fcf: pick(FCF),
+    closing_debt: "1000",
+    closing_cash: "100",
+    undrawn: "100",
+    liquidity: "200",
+    net_debt: "900",
+    drivers: {},
+  };
+}
+
+function buildModel(noDownsideCapex = false): Model {
+  const section = (title: string, rows: ModelRow[]) => ({ id: title, title, rows });
+  const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+  return {
+    unit: "USD millions",
+    periods: PERIODS,
+    sections: [
+      section("Income statement", [
+        row("r-rev", "Revenue", REVENUE),
+        row(
+          "r-yoy",
+          "Revenue YoY",
+          figures([0.1, 0.1, 0.1], [0, 0, 0]),
+          { editable: false, formatKind: "percent", groupParentId: "r-rev" },
+          percent,
+        ),
+        row("r-ebitda", "Adj. EBITDA", EBITDA),
+      ]),
+      section("Cash flow", [
+        row("r-int", "Cash interest", INTEREST),
+        row("r-tax", "Cash taxes and working capital, combined", TAX),
+        row("r-cfo", "CFO", CFO),
+        row("r-capex", "Capex and intangibles", CAPEX),
+        row("r-fcf", "FCF", FCF),
+      ]),
+      section("Balance sheet", [
+        row("r-debt", "Total debt", figures([1000, 1000, 1000], [1000, 1000, 1000])),
+      ]),
+      section("As reported", [row("r-rep", "Reported revenue", REVENUE, { editable: false })]),
+    ],
+    forecastEngine: {
+      ebitda_basis: "adj_ebitda",
+      downside_mode: "drivers",
+      outflow_signs: {},
+      anchor_period_id: null,
+      anchor_revenue: null,
+      anchor_closing_debt: null,
+      anchor_closing_cash: null,
+      anchor_undrawn: null,
+      base_years: ["B1", "B2", "B3"].map((id, i) => year(id, i, true, false)),
+      downside_years: ["D1", "D2", "D3"].map((id, i) => year(id, i, false, noDownsideCapex)),
+    },
+  };
+}
+
+function draw(noDownsideCapex = false) {
+  const payload = makePayload();
+  payload.model = buildModel(noDownsideCapex);
+  payload.kpis = {
+    ...payload.kpis,
+    ltmAdjEbitda: {
+      ...payload.kpis.ltmAdjEbitda,
+      value: "220",
+      display: "220.0",
+      modelRef: {
+        section: "Income statement",
+        rowId: "r-ebitda",
+        primaryPeriodId: "B1",
+        comparePeriodIds: [],
+        formatKind: "money",
+      },
+    },
+  };
+  return render(
+    <SnapshotApp payload={payload} initialAnalyst={null} pristineDocHtml="<!doctype html>" />,
+  );
+}
+
+const queryCell = (rowId: string, periodId: string) =>
+  document.querySelector<HTMLElement>(`[data-cell="${rowId}:${periodId}"]`);
+
+function cellAt(rowId: string, periodId: string): HTMLElement {
+  const found = queryCell(rowId, periodId);
+  if (found === null) throw new Error(`No cell ${rowId}:${periodId} is drawn`);
+  return found;
+}
+
+const press = (el: HTMLElement, key: string, shiftKey = false) =>
+  fireEvent.keyDown(el, { key, shiftKey });
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const field = (name: string) => screen.getByRole("spinbutton", { name });
+
+// Select a cell, open its editor with Enter, type, and commit with Enter.
+function enter(rowId: string, periodId: string, text: string) {
+  fireEvent.click(cellAt(rowId, periodId));
+  press(cellAt(rowId, periodId), "Enter");
+  const box = screen.getByRole("textbox", { name: /^Edit / });
+  fireEvent.change(box, { target: { value: text } });
+  press(box, "Enter");
+}
+
+function drag(name: string, from: number, to: number) {
+  fireEvent.pointerDown(field(name), { clientX: from, button: 0, pointerId: 1 });
+  fireEvent.pointerMove(field(name), { clientX: to, pointerId: 1 });
+}
+
+beforeEach(() => {
+  window.location.hash = "#model";
+  // jsdom does not implement pointer capture.
+  Element.prototype.setPointerCapture = vi.fn();
+});
+
+afterEach(() => {
+  window.location.hash = "";
+});
+
+describe("formula bar and navigation", () => {
+  it("shows the coordinate, the working and a trace control, and follows the keys", () => {
+    draw();
+    expect(screen.getByText("Select a cell to see how it is worked.")).toBeInTheDocument();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    expect(screen.getByText("I3")).toBeInTheDocument();
+    expect(screen.getByText("Baseline run figure")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trace Revenue/ })).toBeInTheDocument();
+    press(cellAt("r-rev", "B1"), "ArrowRight");
+    expect(screen.getByText("J3")).toBeInTheDocument();
+    press(cellAt("r-rev", "B2"), "ArrowDown");
+    expect(screen.getByText("J4")).toBeInTheDocument();
+    press(cellAt("r-yoy", "B2"), "Tab");
+    expect(screen.getByText("K4")).toBeInTheDocument();
+    press(cellAt("r-yoy", "B3"), "Tab", true);
+    expect(screen.getByText("J4")).toBeInTheDocument();
+  });
+});
+
+describe("overrides", () => {
+  it("overrides a cell inline, moves what follows, and resets it", () => {
+    draw();
+    enter("r-rev", "B1", "1400");
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,400.0");
+    expect(screen.getByText("Manual override")).toBeInTheDocument();
+    // EBITDA is a share of revenue: 220 + (1400 − 1100) × 220 / 1100.
+    expect(cellAt("r-ebitda", "B1")).toHaveTextContent("280.0");
+    click("Reset cell");
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,100.0");
+    expect(screen.queryByText("Manual override")).not.toBeInTheDocument();
+  });
+
+  it("clears an override with Delete", () => {
+    draw();
+    enter("r-rev", "B1", "1400");
+    press(cellAt("r-rev", "B1"), "Delete");
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,100.0");
+  });
+
+  it("makes no override when an editor is left unchanged", () => {
+    draw();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    press(cellAt("r-rev", "B1"), "Enter");
+    fireEvent.blur(screen.getByRole("textbox", { name: "Edit Revenue" }));
+    expect(screen.queryByRole("textbox", { name: "Edit Revenue" })).not.toBeInTheDocument();
+    expect(cellAt("r-rev", "B1")).not.toHaveAttribute("data-overridden");
+    expect(screen.queryByText("Manual override")).not.toBeInTheDocument();
+  });
+
+  it("does not open a read-only row", () => {
+    draw();
+    fireEvent.click(cellAt("r-yoy", "B1"));
+    press(cellAt("r-yoy", "B1"), "Enter");
+    expect(screen.queryByRole("textbox", { name: /^Edit / })).not.toBeInTheDocument();
+  });
+
+  it("pastes a block, skipping the read-only row", () => {
+    draw();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    fireEvent.paste(cellAt("r-rev", "B1"), {
+      clipboardData: { getData: () => "1400\t1500\n320\t350" },
+    });
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,400.0");
+    expect(cellAt("r-rev", "B2")).toHaveTextContent("1,500.0");
+    expect(cellAt("r-yoy", "B1")).not.toHaveAttribute("data-overridden");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Pasted 2 values; skipped 2 read-only cells",
+    );
+  });
+});
+
+describe("cursor-drag scrubbers", () => {
+  it("drags the Base case, lights the cells it moves and leaves Downside alone", () => {
+    draw();
+    drag("Revenue growth", 100, 120);
+    // 20px is five steps of 0.5 points; year one is 1,100 × 1.025.
+    expect(field("Revenue growth")).toHaveValue(2.5);
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,127.5");
+    expect(cellAt("r-rev", "D1")).toHaveTextContent("1,000.0");
+    expect(cellAt("r-rev", "B1")).toHaveAttribute("data-highlighted", "true");
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    expect(cellAt("r-rev", "B1")).not.toHaveAttribute("data-highlighted");
+  });
+
+  it("treats a small move as a click that focuses the box", () => {
+    draw();
+    drag("Revenue growth", 100, 101);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    expect(field("Revenue growth")).toHaveValue(0);
+    expect(field("Revenue growth")).toHaveFocus();
+  });
+
+  it("resets on double-click and on the reset button", () => {
+    draw();
+    drag("Revenue growth", 100, 120);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    expect(screen.getByRole("button", { name: "Reset Revenue growth" })).toHaveClass(
+      "min-h-8",
+      "min-w-8",
+    );
+    click("Reset Revenue growth");
+    expect(field("Revenue growth")).toHaveValue(0);
+    drag("Revenue growth", 100, 120);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    fireEvent.doubleClick(field("Revenue growth"));
+    expect(field("Revenue growth")).toHaveValue(0);
+  });
+
+  it("edits each case and each year on its own", () => {
+    draw();
+    drag("Revenue growth", 100, 120);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    click("Downside");
+    expect(field("Revenue growth")).toHaveValue(0);
+    drag("Revenue growth", 100, 108);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    expect(field("Revenue growth")).toHaveValue(1);
+    click("Base");
+    expect(field("Revenue growth")).toHaveValue(2.5);
+    click("Y1");
+    fireEvent.change(field("Revenue growth"), { target: { value: "3" } });
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,133.0");
+    // Year two kept the 2.5 the All scope gave it.
+    click("Y2");
+    expect(field("Revenue growth")).toHaveValue(2.5);
+    click("Y1");
+    expect(field("Revenue growth")).toHaveValue(3);
+  });
+
+  it("disables a driver whose baseline account the run does not supply", () => {
+    draw(true);
+    expect(field("Capex % revenue")).toBeEnabled();
+    click("Downside");
+    expect(field("Capex % revenue")).toBeDisabled();
+    expect(screen.getAllByTitle("Not supplied in this run's forecast").length).toBeGreaterThan(0);
+  });
+});
+
+describe("toolbar and folding", () => {
+  it("shows quarters on request", () => {
+    draw();
+    expect(queryCell("r-rev", "Q1")).toBeNull();
+    click("Show quarters");
+    expect(cellAt("r-rev", "Q1")).toBeInTheDocument();
+  });
+
+  it("filters the forecast by scenario", () => {
+    draw();
+    click("Base only");
+    expect(queryCell("r-rev", "B1")).not.toBeNull();
+    expect(queryCell("r-rev", "D1")).toBeNull();
+    click("Downside only");
+    expect(queryCell("r-rev", "B1")).toBeNull();
+    expect(queryCell("r-rev", "D1")).not.toBeNull();
+    click("Base + Downside");
+    expect(queryCell("r-rev", "B1")).not.toBeNull();
+    expect(queryCell("r-rev", "D1")).not.toBeNull();
+  });
+
+  it("folds a parent row and opens the As reported section", () => {
+    draw();
+    click("Collapse Revenue");
+    expect(queryCell("r-yoy", "B1")).toBeNull();
+    click("Expand Revenue");
+    expect(queryCell("r-yoy", "B1")).not.toBeNull();
+    expect(queryCell("r-rep", "B1")).toBeNull();
+    click("As reported");
+    expect(queryCell("r-rep", "B1")).not.toBeNull();
+  });
+
+  it("resets every override at once", () => {
+    draw();
+    enter("r-rev", "B1", "1400");
+    click(/Reset all overrides/);
+    expect(cellAt("r-rev", "B1")).toHaveTextContent("1,100.0");
+    expect(screen.queryByRole("button", { name: /Reset all overrides/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the rest of the Snapshot follows the Model", () => {
+  it("updates the key figures and the edited count", async () => {
+    draw();
+    enter("r-rev", "B1", "1400");
+    window.location.hash = "#snapshot";
+    await screen.findByRole("region", { name: "Key figures" });
+    expect(screen.getByTestId("kpi-ltmAdjEbitda")).toHaveTextContent("280.0");
+    expect(screen.getByRole("link", { name: /Model and forecast/ })).toHaveTextContent("1 edited");
+  });
+});

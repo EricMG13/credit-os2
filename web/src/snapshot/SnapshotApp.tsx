@@ -1,7 +1,8 @@
 // The interactive Credit Snapshot: header, four hash-addressed tabs, the analyst's state and the
-// trace drawer. Later slices fill the render slots.
+// trace drawer. Later slices fill the render slots; the Model tab is drawn here by default.
 import {
   useCallback,
+  useMemo,
   useState,
   useSyncExternalStore,
   type Dispatch,
@@ -11,6 +12,7 @@ import {
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
 import { HeaderBar } from "./components/HeaderBar";
 import { KpiStrip } from "./components/KpiStrip";
+import { ModelTab } from "./components/ModelTab";
 import { Panel } from "./components/Panel";
 import { ProfileAssessments } from "./components/ProfileAssessments";
 import { RecommendationsStrip } from "./components/RecommendationsStrip";
@@ -19,6 +21,7 @@ import { ThesisCatalysts } from "./components/ThesisCatalysts";
 import { TraceContext } from "./components/TraceButton";
 import { TraceDrawer } from "./components/TraceDrawer";
 import { TransactionSummaryCard } from "./components/TransactionSummaryCard";
+import { evaluateModel, type EvaluatedModel } from "./engines/modelEngine";
 import { downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload, ViewMode } from "./types";
 
@@ -34,6 +37,8 @@ export type SnapshotTabId = keyof typeof TAB_LABELS;
 interface SlotContext {
   mode: ViewMode;
   analyst: AnalystState;
+  // The Model as the analyst's drivers and overrides leave it, for the slots that draw from it.
+  evaluated: EvaluatedModel;
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
   onTrace: (traceId: string) => void;
 }
@@ -73,6 +78,17 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
   };
 }
 
+// Drivers the analyst has moved off the baseline, counted across both cases.
+function scrubbedDrivers({ base, downside }: AnalystState["assumptions"]): number {
+  return [base, downside].reduce(
+    (total, side) =>
+      total +
+      Object.values(side.deltas).filter((list) => list.some((delta) => delta !== 0)).length +
+      (side.cashSweep ? 1 : 0),
+    0,
+  );
+}
+
 function onHashChange(changed: () => void): () => void {
   window.addEventListener("hashchange", changed);
   return () => {
@@ -100,13 +116,6 @@ function Lines({ lines }: { lines: readonly string[] }) {
 }
 
 // What a tab shows until its own slice is slotted in: the run's data, summarised.
-function modelSummary({ model }: SnapshotPayload): string[] {
-  return [
-    `${String(model.periods.length)} model periods · ${model.unit ?? "–"}`,
-    ...model.sections.map((section) => `${section.title}: ${String(section.rows.length)} rows`),
-  ];
-}
-
 function valuationSummary({ recommendations }: SnapshotPayload): string[] {
   const { matrixRules: rules, creditScore } = recommendations;
   return [
@@ -152,8 +161,12 @@ export function SnapshotApp({
   const closeTrace = useCallback(() => {
     setOpenTrace(null);
   }, []);
-  const slot = { mode, analyst, setAnalyst, onTrace: setOpenTrace };
-  const edited = editedModelCount ?? Object.keys(analyst.manualOverrides).length;
+  const evaluated = useMemo(
+    () => evaluateModel(payload.model, payload.kpis, analyst.assumptions, analyst.manualOverrides),
+    [payload.model, payload.kpis, analyst.assumptions, analyst.manualOverrides],
+  );
+  const slot = { mode, analyst, evaluated, setAnalyst, onTrace: setOpenTrace };
+  const edited = editedModelCount ?? evaluated.overrideCount + scrubbedDrivers(analyst.assumptions);
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
     model: `${String(payload.model.periods.length)}${edited > 0 ? ` · ${String(edited)} edited` : ""}`,
@@ -181,7 +194,7 @@ export function SnapshotApp({
           setAnalyst={setAnalyst}
         />
         <ProfileAssessments header={payload.header} />
-        <KpiStrip kpis={liveKpis ?? payload.kpis} />
+        <KpiStrip kpis={liveKpis ?? evaluated.liveKpis} />
         <ThesisCatalysts
           catalysts={payload.narrative.catalysts}
           mode={mode}
@@ -201,9 +214,13 @@ export function SnapshotApp({
     ),
     model: () =>
       renderModelTab?.(slot) ?? (
-        <Panel title={TAB_LABELS.model}>
-          <Lines lines={modelSummary(payload)} />
-        </Panel>
+        <ModelTab
+          model={payload.model}
+          evaluated={evaluated}
+          mode={mode}
+          analyst={analyst}
+          setAnalyst={setAnalyst}
+        />
       ),
     valuation: () =>
       renderValuationTab?.(slot) ?? (
