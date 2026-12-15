@@ -70,6 +70,24 @@ def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Acc
     return _account(row)
 
 
+def _is_due(last_used_at: object, now: datetime) -> bool:
+    """The one rule: a session last used ``REFRESH_AFTER`` or more ago is due for a refresh."""
+    return now - datetime.fromisoformat(str(last_used_at)) >= REFRESH_AFTER
+
+
+def refresh_due(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
+    """Whether ``token`` names a session whose last use is ``REFRESH_AFTER`` or more ago. A read:
+    it writes and locks nothing, and no session means not due. ``refresh`` decides for itself,
+    under the write lock, whether the session may be extended."""
+    utc_text(now)  # rejects a naive time
+    if not TOKEN.fullmatch(token):
+        return False
+    row = db.execute(
+        "SELECT last_used_at FROM sessions WHERE token_hash=?", (_hash(token),)
+    ).fetchone()
+    return row is not None and _is_due(row["last_used_at"], now)
+
+
 def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
     """Extend a live session that was last used ``REFRESH_AFTER`` or more ago; True when it wrote.
 
@@ -90,7 +108,7 @@ def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
             return False  # no session, a disabled account, or a revoked row
         if now >= datetime.fromisoformat(row["expires_at"]):
             return False
-        if now - datetime.fromisoformat(row["last_used_at"]) < REFRESH_AFTER:
+        if not _is_due(row["last_used_at"], now):
             return False
         start = now.astimezone(UTC)
         db.execute(
