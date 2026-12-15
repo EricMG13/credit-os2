@@ -442,6 +442,8 @@ it("syncs saved pins when the parent watchlists prop reloads unless a save is pe
     inFlight.resolve(Response.json(list("L1", ["epsilon", "delta", "gamma"], 5)));
     expect(await pendingWrite).toBe(true);
   });
+  expect(result.current.pending).toBe(false);
+  expect(result.current.pinnedKeys).toEqual(["epsilon", "delta", "gamma"]);
 });
 
 it("reconciles parent reload after a failed pending write", async () => {

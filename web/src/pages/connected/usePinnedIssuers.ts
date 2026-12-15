@@ -175,6 +175,10 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
     };
     setState(effectiveState);
   }
+  const latestWatchlists = useRef(watchlists);
+  useLayoutEffect(() => {
+    latestWatchlists.current = watchlists;
+  }, [watchlists]);
   // A second call may arrive before React commits the first call's state.
   const current = useRef(state);
   useLayoutEffect(() => {
@@ -183,8 +187,13 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
     }
   }, [state]);
   const update = useCallback((patch: Partial<WriteState>) => {
-    current.current = { ...current.current, ...patch };
-    setState(current.current);
+    const prev = current.current;
+    const next = { ...prev, ...patch };
+    current.current = next;
+    setState(next);
+    if (next.saved !== prev.saved) {
+      setPrevWatchlists(latestWatchlists.current);
+    }
   }, []);
   const matches = effectiveState.saved ?? hydrated;
   const confirmedKeys = useMemo(() => orderedKeys(matches), [matches]);
