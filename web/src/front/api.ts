@@ -1,0 +1,55 @@
+// The two posts and the one read the front page makes. Nothing here puts the passcode in a URL,
+// a log or a thrown message: it travels only in the JSON body of a POST.
+
+export type PostReply =
+  { kind: "signed-in" } | { kind: "refused"; status: number; error: string } | { kind: "no-reply" };
+
+export type Confirmation = "account" | "none" | "no-reply";
+
+async function errorText(response: Response): Promise<string> {
+  // An error reply need not be JSON (a proxy's 502 is HTML); the status alone then decides.
+  const body: unknown = await response.json().catch(() => null);
+  if (typeof body === "object" && body !== null && "error" in body)
+    return typeof body.error === "string" ? body.error : "";
+  return "";
+}
+
+async function post(path: "/auth/sign-in" | "/auth/invite", fields: object): Promise<PostReply> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+  } catch {
+    // No reply at all is a state the page words ("could not be reached"); the cause is not
+    // shown, and nothing from the request is kept.
+    return { kind: "no-reply" };
+  }
+  if (response.ok) return { kind: "signed-in" };
+  return { kind: "refused", status: response.status, error: await errorText(response) };
+}
+
+export function signIn(email: string, passcode: string): Promise<PostReply> {
+  return post("/auth/sign-in", { email, passcode });
+}
+
+export function redeemInvite(email: string, code: string, passcode: string): Promise<PostReply> {
+  return post("/auth/invite", { email, code, passcode });
+}
+
+// After a 200 the page asks who the browser now is. `account: null` means the cookie was not
+// kept; a reply with no `account` member at all is not an answer to the question.
+export async function confirmAccount(): Promise<Confirmation> {
+  try {
+    const response = await fetch("/auth/me", { cache: "no-store" });
+    if (!response.ok) return "no-reply";
+    const body: unknown = await response.json();
+    if (typeof body !== "object" || body === null || !("account" in body)) return "no-reply";
+    if (body.account === null) return "none";
+    return typeof body.account === "object" ? "account" : "no-reply";
+  } catch {
+    return "no-reply";
+  }
+}

@@ -2,6 +2,7 @@ import { createElement as h } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { ScreenerLens } from "./ScreenerLens";
 import * as P from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
 import type { QueryRow, SortSpec } from "./workbenchTypes";
@@ -109,7 +110,14 @@ describe("screenerPacks", () => {
     );
     expect(sc).toHaveLength(17);
     expect(avail("issuers").some((c) => c.instrumentsOnly)).toBe(false);
-    expect(iIds).toEqual(["rv.Bloomberg", "rv.FIGI"]);
+    expect(iIds).toEqual([
+      "rv.RV Signal",
+      "rv.DM vs Peer",
+      "rv.Peer 3Y DM",
+      "rv.Peer Basis",
+      "rv.Bloomberg",
+      "rv.FIGI",
+    ]);
     expect(tog(b, "rv.FIGI", "issuers")).toEqual(b);
     expect(san(both, "issuers")).toEqual(b);
     expect(tog(o, "issuer.name", "issuers")).toEqual(o);
@@ -138,6 +146,122 @@ describe("screenerPacks", () => {
     expect(sort(dt, "rv.Maturity")).toBe("2026-03-01,2027-11-30,2029-06-15,,–");
     expect(sort(tx, "run.sector")).toMatch(/^alpha,Zeta,/);
     expect(sort(["10.5", null, "2.1"], "rec.credit_score", "desc")).toBe("10.5,2.1,");
+  });
+});
+
+const HELP =
+  "From the desk's RV sheet as saved. It depends on the sheet's filters and settings at that time. Not a Credit OS calculation.";
+const DESK = ["rv.RV Signal", "rv.DM vs Peer", "rv.Peer 3Y DM", "rv.Peer Basis"];
+const EIGHT = [
+  ["rv.Loan Name", "Loan name", "Market & RV", undefined, undefined],
+  ["rv.Issue Date", "Issue date", "Market & RV", undefined, undefined],
+  ["rv.Sponsor", "Sponsor", "Issuer", undefined, undefined],
+  ["rv.Domiciled", "Domicile", "Issuer", undefined, undefined],
+  ["rv.RV Signal", "Desk RV signal", "Market & RV", undefined, true],
+  ["rv.DM vs Peer", "Desk DM vs peer (bps)", "Market & RV", "bps", true],
+  ["rv.Peer 3Y DM", "Desk peer 3Y DM (bps)", "Market & RV", "bps", true],
+  ["rv.Peer Basis", "Desk peer basis", "Market & RV", undefined, true],
+] as const;
+const icol = (id: string) => {
+  const c = P.availableColumnsForMode("instruments").find((x) => x.id === id);
+  if (!c) throw new Error(`no instruments column ${id}`);
+  return c;
+};
+const lens = (mode: P.ScreenerMode) => {
+  const onViewStateChange = vi.fn();
+  const props = { sort: [{ field: "issuer.name", dir: "asc" as const }], columns: null, mode };
+  const rows: QueryRow[] = [];
+  render(
+    h(ScreenerLens, {
+      ...props,
+      rows,
+      totalCount: 0,
+      onModeChange: () => {},
+      onViewStateChange,
+      onIssuer: () => {},
+    }),
+  );
+  return onViewStateChange;
+};
+
+describe("desk RV columns", () => {
+  it("appends the two desk columns to the Market & RV pack in Instruments mode only", () => {
+    const inst = P.packColumns("market_rv", "instruments");
+    expect(inst.slice(-2).map((c) => c.label)).toEqual(["Desk RV signal", "Desk DM vs peer (bps)"]);
+    expect(inst.at(-3)?.id).toBe("rv.ΔYTD");
+    const ids = P.packColumns("market_rv", "issuers").map((c) => c.id);
+    expect(ids).toContain("rv.ΔYTD");
+    expect(ids.filter((id) => DESK.includes(id))).toEqual([]);
+  });
+  it("defines the eight columns as ruled, in order after rv.ΔYTD", () => {
+    const shape = (c: P.ScreenerColumn) => [c.id, c.label, c.group, c.unit, c.instrumentsOnly];
+    const at = (m: P.ScreenerMode) => {
+      const all = P.availableColumnsForMode(m);
+      return all.slice(all.findIndex((c) => c.id === "rv.ΔYTD") + 1);
+    };
+    expect(at("instruments").slice(0, 8).map(shape)).toEqual(EIGHT.map((r) => [...r]));
+    expect(at("issuers").slice(0, 4).map(shape)).toEqual(EIGHT.slice(0, 4).map((r) => [...r]));
+    expect(at("issuers").some((c) => DESK.includes(c.id))).toBe(false);
+  });
+  it("returns the help text alone for the desk four and for no other of the eight", () => {
+    for (const id of DESK) expect(P.screenerColumnHelp(icol(id))).toBe(HELP);
+    for (const id of ["rv.Loan Name", "rv.Issue Date", "rv.Sponsor", "rv.Domiciled"])
+      expect(P.screenerColumnHelp(icol(id)) ?? "").not.toContain("Not a Credit OS calculation");
+  });
+  it("gives only the desk four a title in the Instruments chooser", () => {
+    lens("instruments");
+    const chooser = screen.getByText(/^Columns \(/).closest("details");
+    if (!chooser) throw new Error("missing chooser");
+    const entries = within(chooser)
+      .getAllByRole("checkbox")
+      .map((box) => box.closest("li") as HTMLElement);
+    const titles = (li: HTMLElement) =>
+      [li, ...li.querySelectorAll("*")].flatMap((n) => n.getAttribute("title") ?? []);
+    const drawn = Object.fromEntries(entries.map((li) => [li.textContent, titles(li)]));
+    expect(entries.length).toBeGreaterThan(8);
+    for (const label of [
+      "Desk RV signal",
+      "Desk DM vs peer (bps)",
+      "Desk peer 3Y DM (bps)",
+      "Desk peer basis",
+    ])
+      expect(drawn[label]).toEqual([HELP]);
+    const others = Object.entries(drawn).filter(([label]) => !label.startsWith("Desk "));
+    expect(others.length).toBe(entries.length - 4);
+    expect(others.filter(([, ts]) => ts.length > 0)).toEqual([]);
+  });
+  it("draws desk values as written", () => {
+    const rich = P.screenerCell(
+      { key: "a", rv: { "RV Signal": "RICH" } },
+      icol("rv.RV Signal"),
+      null,
+    );
+    const cheap = P.screenerCell(
+      { key: "b", rv: { "RV Signal": "CHEAP" } },
+      icol("rv.RV Signal"),
+      null,
+    );
+    expect([rich.text, rich.shade, cheap.text, cheap.shade]).toEqual(["RICH", "", "CHEAP", ""]);
+    const dm = P.screenerCell(
+      { key: "c", rv: { "DM vs Peer": -120 } },
+      icol("rv.DM vs Peer"),
+      null,
+    );
+    expect(dm.text).toBe("(120bps)");
+  });
+  it("hands the pack's columns for the mode to onViewStateChange", () => {
+    const issuers = lens("issuers");
+    clk("Market & RV");
+    const ids = issuers.mock.lastCall?.[0] as string[];
+    expect(ids).toContain("rv.ΔYTD");
+    expect(ids.filter((id) => DESK.includes(id))).toEqual([]);
+    cleanup();
+    const instruments = lens("instruments");
+    clk("Market & RV");
+    expect((instruments.mock.lastCall?.[0] as string[]).slice(-2)).toEqual([
+      "rv.RV Signal",
+      "rv.DM vs Peer",
+    ]);
   });
 });
 

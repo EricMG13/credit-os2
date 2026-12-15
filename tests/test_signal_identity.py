@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from account_fixtures import account as value_account
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -13,15 +14,13 @@ from deploy_workflow.signal.identity import IdentityError, User, clean_name, cur
 
 
 def account(profile_type: str, name: str = "Test Reader", *, disabled: bool = False) -> Account:
-    return Account(
-        id=1,
+    return value_account(
+        1,
+        name,
+        "reader@example.org",
+        profile_type,
         tenant_id="00000000-0000-4000-8000-000000000001",
         object_id="00000000-0000-4000-8000-000000000002",
-        display_name=name,
-        email="reader@example.org",
-        given_name=None,
-        family_name=None,
-        profile_type=profile_type,
         created_at=datetime(2026, 11, 26, tzinfo=UTC),
         disabled=disabled,
     )

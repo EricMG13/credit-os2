@@ -332,3 +332,141 @@ def test_downstream_open_feed_filing_and_parallel_width_two(
     assert list(out_par.glob("requests/CP-0/*/1.response.md")) and not list(
         out_par.glob("requests/CP-1/*/1.response.md")
     )
+
+
+@pytest.mark.parametrize("variant", ["c1", "c2"])
+@pytest.mark.parametrize("revoker", ["CP-DR", "CP-1D"])
+def test_ak14c_a_news_module_in_flight_is_purged_whichever_module_revokes_first(
+    tmp_path: Path, monkeypatch: Any, revoker: str, variant: str
+) -> None:
+    """CP-NEWS is in flight with the admitted set of its sealed news pack when CP-DR or CP-1D
+    reports a revocation of the store. c1: it proceeds, and its own failure is the revocation,
+    not a halt (it verifies its own set first). c2: it does not proceed and ends halted. Either
+    way it is purged."""
+    from test_cpos_news_pack_isolation import _make_sealed, _prepare_with_pack
+
+    sig_root = tmp_path / "sig"
+    _, _, sealed, _ = _make_sealed(sig_root)
+    prepared = _prepare_with_pack(tmp_path, sig_root, sealed)
+    assert {"CP-DR", "CP-1D", "CP-NEWS"} <= set(prepared.ordered)
+    plan_obj = json.loads(prepared.manifest.read_text(encoding="utf-8"))
+    route = {
+        "module_id": "CP-0",
+        "heading": "Findings",
+        "kind": "prose",
+        "block_id": "key-findings",
+    }
+    plan_obj.update(execution="synthetic", provider_cap_usd="0", max_attempts=1)
+    plan_obj["publish_forecast"] = False
+    plan_obj["layout"] = {"blocks": ["key-findings"], "routes": [route], "scope": "Test scope."}
+    manifest = prepared.directory / "synth.workflow.json"
+    manifest.write_text(json.dumps(plan_obj), encoding="utf-8")
+
+    out, db = tmp_path / "out", sig_root / "signal" / "signal.db"
+    reported, report = threading.Event(), cpos._ModuleLoop._report
+
+    def watched(board: Any, module_id: str, error: Exception) -> None:
+        report(board, module_id, error)
+        reported.set()
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_report", staticmethod(watched))
+    news: dict[str, Any] = {}
+    in_flight = threading.Event()
+
+    def execute(task: hc.HandoffTask) -> bytes:
+        if task.module_id == revoker:
+            assert in_flight.wait(10)  # CP-NEWS was dispatched before the store changed
+            _upd(db, "UPDATE sources SET ai_permitted=0")  # every admitted source is revoked
+            raise hc.SignalAuthorityRevoked("signal_ai_revoked")
+        if task.module_id == "CP-NEWS":
+            live = out / "live" / "modules" / "CP-NEWS"
+            live.mkdir(parents=True)
+            (live / "invocation.json").write_text("{}", encoding="utf-8")
+            in_flight.set()
+            news["sent"] = bool(list(out.glob("requests/CP-NEWS/*/1.request.json")))
+            news["view"] = (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).is_file()
+            assert task.admitted_signal.items and reported.wait(10)
+            try:
+                if variant == "c1":
+                    task.proceed()  # its own set is verified first: its failure is the revocation
+                raise cpos.ModuleHalted(  # c2: as the executor's last look does, no proceed
+                    "cpos_halted: CP-NEWS: a Signal authority revocation was reported"
+                )
+            except Exception as error:
+                news["ended"] = type(error)
+                raise
+        return _md()
+
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos.run_handoffs(
+            manifest,
+            out,
+            execute=execute,
+            check=lambda _t, _r: (),
+            events=out,
+            width=None,
+            signal_root=sig_root,
+        )
+    assert news["sent"] and news["view"]
+    assert news["ended"] is (hc.SignalAuthorityRevoked if variant == "c1" else cpos.ModuleHalted)
+    left = [p for p in (out / "requests" / "CP-NEWS").rglob("*") if p.is_file()]
+    assert not [p for p in left if cpos._is_purged_request_file(p.name)]
+    assert not [p for p in (out / "live" / "modules").rglob("*") if p.is_file()]
+    assert not (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).exists()
+
+
+@pytest.mark.parametrize("variant", ["c1", "c2"])
+def test_a_filing_admitted_mid_run_is_purged_when_another_module_revokes(
+    tmp_path: Path, monkeypatch: Any, variant: str
+) -> None:
+    """CP-DR admits a feed item in its first call, through ``ModuleTools``, and writes its
+    request and live files; CP-1A, running beside it, reports the store's revocation before CP-DR's
+    second call. c1: CP-DR proceeds, and verifies the set it admitted first, so its failure is the
+    revocation. c2: it ends halted without proceeding. Either way it is purged (the admitted set
+    is known to the launch when it is admitted, not only at dispatch or acceptance); CP-0, clean,
+    survives."""
+    sig_root = tmp_path / "sig"
+    db, ids, _ = _seed(sig_root)
+    out = tmp_path / "out"
+    ex = _executor(sig_root, out, _dr_handler("News"))
+    admitted, reported, report = threading.Event(), threading.Event(), cpos._ModuleLoop._report
+
+    def watched(board: Any, module_id: str, error: Exception) -> None:
+        report(board, module_id, error)
+        reported.set()
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_report", staticmethod(watched))
+    turn_of = ex._turn
+
+    def turn(task: hc.HandoffTask, folder: Path, digest: str, index: int, request: Any) -> Any:
+        if task.module_id == "CP-1A":
+            assert admitted.wait(10)  # CP-DR admitted its filing before the store changes
+            _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
+            raise hc.SignalAuthorityRevoked("signal_ai_revoked")
+        if task.module_id == "CP-DR" and index == 1:
+            assert task.admitted_signal == hc.AdmittedSignalSet()  # nothing sent at dispatch
+            admitted.set()
+            assert reported.wait(10)
+            if variant == "c2":
+                raise cpos.ModuleHalted("cpos_halted: CP-DR: a Signal authority revocation")
+        return turn_of(task, folder, digest, index, request)
+
+    monkeypatch.setattr(ex, "_turn", turn)
+    with pytest.raises(hc.SignalAuthorityRevoked) as raised:
+        cpos.run_handoffs(
+            _manifest(tmp_path / "in", ("CP-0", "CP-1", "CP-1A", "CP-DR")),
+            out,
+            execute=ex,
+            check=lambda _t, _r: (),
+            events=out,
+            width=None,
+        )
+    notes = getattr(raised.value, "__notes__", [])
+    assert any(n.startswith("CP-DR also stopped") for n in notes) == (variant == "c1")
+    assert list(out.glob("requests/CP-0/*/1.response.md"))
+    assert list(out.glob("requests/CP-1/*/1.response.md"))
+    assert not [p for p in (out / "requests" / "CP-DR").rglob("*") if p.is_file()]
+    live = {
+        cpos._invocation_module_id(p) for p in (out / "live" / "modules").glob("*/invocation.json")
+    }
+    assert live == {"CP-0", "CP-1"}

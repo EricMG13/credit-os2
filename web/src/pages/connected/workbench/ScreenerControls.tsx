@@ -103,7 +103,7 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
         </li>
         {P.availableColumnsForMode(mode).map((column) => (
           <li key={column.id}>
-            <label>
+            <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
               <input
                 type="checkbox"
                 checked={activeIds.includes(column.id)}

@@ -5,21 +5,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+from account_fixtures import account as value_account
+
 from deploy_workflow.accounts import watchlists
-from deploy_workflow.accounts.store import Account
 
 AT = datetime(2026, 12, 6, tzinfo=UTC)
-ADMIN = Account(
+ADMIN = value_account(
     1,
-    "desk",
-    "one",
     "Admin Owner",
     "admin@example.org",
-    "Admin Owner",
-    None,
     "admin",
-    AT,
-    False,
+    tenant_id="desk",
+    object_id="one",
+    given_name="Admin Owner",
+    created_at=AT,
 )
 
 
