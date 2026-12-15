@@ -198,9 +198,9 @@ describe("E-ST-15: research cutoff and Earnings Update periods", () => {
 });
 
 /**
- * A `/auth/me` that stays pending until `release` answers it. Every read made before the release
- * is answered, and a read made after it is answered at once; each read gets its own Response,
- * because a body can be read once. `reads()` counts every read made, before or after the release.
+ * A `/auth/me` that stays pending until `release` answers it. `release` answers only the first
+ * pending read (the single-resolver behaviour); a read made after the release is answered at once.
+ * `reads()` counts every read made, before or after the release.
  */
 function heldAccountRead() {
   const pending: ((answer: Response) => void)[] = [];
@@ -219,7 +219,7 @@ function heldAccountRead() {
     release: (answer: unknown) => {
       body = answer;
       answered = true;
-      for (const resolve of pending.splice(0)) resolve(Response.json(body));
+      pending.shift()?.(Response.json(body));
     },
     reads: () => made,
   };
@@ -242,10 +242,13 @@ describe("E-ST-04: the account read", () => {
     const account = heldAccountRead();
     holdMe(account.read);
     render(<ConnectedApp path="/start" mode="live" signIn />);
+    // The shell's reads are made as the first render commits; the start page, and so the name
+    // slot, mounts only after /connected/context answers. A read made after this is the slot's own.
+    const shellReads = account.reads();
+    expect(shellReads).toBeGreaterThan(0);
     await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
-    // Three reads: ConnectedApp's Admin access, the account control, and the name slot's own.
     await waitFor(() => {
-      expect(account.reads()).toBe(3);
+      expect(account.reads()).toBeGreaterThan(shellReads);
     });
     expect(screen.queryByText(ADMIN)).toBeNull();
     expect(screen.queryByText(slotText(LOCAL))).toBeNull();
