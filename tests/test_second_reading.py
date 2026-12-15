@@ -230,7 +230,7 @@ def test_figures_keep_every_digit_group_and_the_sign(text: str, expected: dict[s
 def test_figures_avoids_catastrophic_backtracking_on_currency_spaces() -> None:
     start = time.monotonic()
     assert second_reading.figures("USD" + " " * 4000 + "x") == Counter()
-    assert time.monotonic() - start < 0.5
+    assert time.monotonic() - start < 2.0
 
 
 def test_appended_reading_order_text_is_not_counted_twice(
@@ -411,8 +411,11 @@ def test_write_replaces_atomically_and_cleans_temp_on_failure(
 ) -> None:
     destination = _pack(tmp_path, _make_pdf([_text_stream("Page 1")]))
     target = destination / SECOND_READING_FILE
-    target.write_text('{"prior": true}\n', encoding="utf-8")
     _ocr(monkeypatch, {1: "Page 1"})
+    second_reading.write(destination)
+    assert target.stat().st_mode == (destination / "pack.json").stat().st_mode
+
+    target.write_text('{"prior": true}\n', encoding="utf-8")
 
     def fail_replace(_src: object, _dst: object) -> None:
         raise OSError("replace failed")

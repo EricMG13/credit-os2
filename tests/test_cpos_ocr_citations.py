@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from deploy_vii import preparation
+from deploy_workflow.credit_os_chips import Resolved, key_index, scan
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos, cpos_launch
 from tests.test_cpos_launch import answer, good_task
@@ -302,21 +303,21 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
     )
     assert (
         cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |")
-        == ()
+        == expected
     )
     assert (
         cpos_launch._ocr_citation_issues(
             task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1, page 2 |"
         )
-        == ()
+        == expected
     )
     assert (
         cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf: page 1 |")
-        == ()
+        == expected
     )
     assert (
         cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf (page 1) |")
-        == ()
+        == expected
     )
     assert (
         cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Note 1.a page 1 |")
@@ -334,3 +335,43 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
         "| Net debt | 4,003.0 | `a.pdf` | page 1 |"
     )
     assert cpos_launch._ocr_citation_issues(task, backtick_table) == expected
+
+
+def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every OCR page chip `credit_os_chips.scan` draws must be flagged by
+    `_ocr_citation_issues`."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    ocr_pdf = _make_pdf([b"", b"", b""])
+    text_pdf = _make_pdf([_text_stream(FOOTER)])
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
+    idx = key_index(("a.pdf", "b.pdf"))
+    row_a = Resolved("a.pdf", None, "a.pdf")
+
+    cases = [
+        ("a.pdf: page 1", {1}),
+        ("a.pdf (page 1)", {1}),
+        ("b.pdf (page 1)", {1}),
+        ("Revenue, page 3, page 1", {1}),
+        ("Other.pdf, page 1, page 2", {1, 2}),
+        ("Revenue, page 1", set()),
+        ("web-abcdef, page 1, page 2", set()),
+        ("b.pdf, page 1", set()),
+    ]
+    for cell, expected_pages in cases:
+        drawn = {
+            loc["page"]
+            for _, loc in scan(cell, idx, row_key=row_a)
+            if loc["kind"] == "issuer_page" and loc["source"] == "a.pdf"
+        }
+        assert drawn == expected_pages
+        issues = cpos_launch._ocr_citation_issues(task, f"| a.pdf | Net debt | 4,003.0 | {cell} |")
+        expected_issues = tuple(
+            f"`a.pdf` page {n} was read by OCR, so its figures may be misread: check each "
+            "figure taken from it against the original's arithmetic or another page, then add "
+            "`; read by OCR` as its own item after the citation in the Basis line or Source cell, "
+            f"as in `a.pdf, page {n}; read by OCR`."
+            for n in sorted(drawn)
+        )
+        assert issues == expected_issues

@@ -18,6 +18,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 import zlib
 from collections import Counter
 from collections.abc import Callable
@@ -32,6 +33,7 @@ from pypdf.errors import DependencyError, PyPdfError
 from deploy_vii import preparation
 from deploy_vii.contracts import Source
 from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR
+from deploy_vii.platform_io import flags
 
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
@@ -266,22 +268,20 @@ def record(
 
 
 def _write_atomic(target: Path, payload: str) -> None:
-    tmp_path: Path | None = None
+    tmp_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_BINARY"), 0o666)
     try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            tmp_path = Path(handle.name)
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    try:
+        with handle:
             handle.write(payload)
         os.replace(tmp_path, target)
     except BaseException:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
 
 

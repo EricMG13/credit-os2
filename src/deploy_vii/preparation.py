@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zlib
 from bisect import bisect_right
 from collections.abc import Mapping
@@ -92,6 +93,19 @@ _ROW_REF = re.compile(r"[0-9]{1,7}")
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 LOGGER = logging.getLogger(__name__)
+_LAST_OCR_FAILURE = threading.local()
+
+
+def reset_last_ocr_failure() -> None:
+    """Clear the per-thread transient OCR failure marker before reading a PDF."""
+    _LAST_OCR_FAILURE.value = False
+
+
+def last_ocr_had_failure() -> bool:
+    """True when the most recent `ocr_pdf_pages` call on this thread hit a transient OCR error."""
+    return bool(getattr(_LAST_OCR_FAILURE, "value", False))
+
+
 OCR_PAGE_CAP = 20  # pages OCR'd per document; one subprocess pair each
 # ponytail: ceiling: a very large page renders at a low dpi and OCRs poorly, so its arithmetic
 # checks fail closed; upgrade: tile the page if real documents need it.
@@ -255,6 +269,7 @@ class _Ocr:
         self.version: str | None = None
         self.read_pages: list[str] = []
         self.added_pages: list[str] = []
+        self.had_failure = False
         self._attempts = 0
         self._available: bool | None = None
         self._directory: tempfile.TemporaryDirectory[str] | None = None
@@ -306,6 +321,7 @@ class _Ocr:
                 self.version = _tesseract_version()
             text = _ocr_page(self._file(), number, _dpi(page))
         except OCR_ERRORS as error:
+            self.had_failure = True
             LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
             return None, f"OCR failed: {type(error).__name__}"
         if not _substantive(text):
@@ -485,6 +501,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     (page cap, OCR failure or missing tools) carries that reason in brackets, but only where
     another page of the file has text: a file with none stays all empty and is still refused.
     A file with no empty or near-empty page is returned as it is, without being read again."""
+    reset_last_ocr_failure()
     if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     try:
@@ -494,19 +511,20 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     except _OCR_PDF_READER_ERRORS as error:
         LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
         return pages
+    total_chars = sum(len(text) for text in pages)
+    if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+        raise ValueError("extracted PDF text exceeds limit")
     ocr = _Ocr(raw)
     read: list[tuple[str, str | None]] = []
-    ocr_chars = 0
     with closing(ocr):
         for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1):
-            remaining = max(0, pdf_text.MAX_PDF_TEXT_CHARS - ocr_chars)
+            remaining = pdf_text.MAX_PDF_TEXT_CHARS - total_chars
             page_text, unread, added_chars = _ocr_page_result(
                 ocr, index, text, page, max_chars=remaining
             )
-            ocr_chars += added_chars
-            if ocr_chars > pdf_text.MAX_PDF_TEXT_CHARS:
-                raise ValueError("extracted PDF text exceeds limit")
+            total_chars += added_chars
             read.append((page_text, unread))
+    _LAST_OCR_FAILURE.value = ocr.had_failure
     if not any(text.strip() for text, _ in read):
         return [text for text, _ in read]
     return [f"[{unread}]" if unread else text for text, unread in read]
@@ -530,14 +548,6 @@ def _ocr_page_result(
         return f"{text}\n\n[{note}]", None, 0
     md = lines_to_markdown(added, max_chars=max_chars)
     return f"{text}\n\n[{note}]\n{md}", None, len(md)
-
-
-def _ocr_text(
-    ocr: _Ocr, index: int, text: str, page: PageObject, *, max_chars: int | None = None
-) -> tuple[str, str | None]:
-    """The page's handoff text and, for a page with no text that was not read, the reason."""
-    limit = pdf_text.MAX_PDF_TEXT_CHARS if max_chars is None else max_chars
-    return _ocr_page_result(ocr, index, text, page, max_chars=limit)[:2]
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:

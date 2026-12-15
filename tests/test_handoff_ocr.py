@@ -200,16 +200,35 @@ def test_run_start_and_launch_refuse_a_long_scan_alike_without_ocr(
             assert str(refused.value) == message
 
 
-def test_failed_or_unavailable_ocr_is_not_cached_in_page_text(
+def test_permanent_ocr_outcomes_are_cached_in_page_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A transient OCR tool absence or timeout must not poison subsequent `_pages` reads."""
+    """Deterministic OCR outcomes (missing tools and legitimately blank scans) are cached."""
     handoff._PAGE_TEXT.clear()
     mixed = _make_pdf([_text_stream(FOOTER), b""])
     monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
     assert handoff._pages("report.pdf", mixed)[1] == f"[{preparation.OCR_UNAVAILABLE}]"
-    assert handoff._PAGE_TEXT == {}
+    assert len(handoff._PAGE_TEXT) == 1
 
+    img = _blank_image_pdf(1000, 700)
+    assert preparation.OCR_MISSING in handoff._pages("chart.pdf", img)[0]
+    assert len(handoff._PAGE_TEXT) == 2
+
+    handoff._PAGE_TEXT.clear()
+    calls = _mock_ocr(monkeypatch, "  \n")
+    blank = _make_pdf([b""])
+    assert handoff._pages("blank.pdf", blank) == [""]
+    assert handoff._pages("blank.pdf", blank) == [""]
+    assert calls == [1]
+    assert len(handoff._PAGE_TEXT) == 1
+
+
+def test_transient_ocr_failure_retries_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient OCR failure does not poison `_PAGE_TEXT` and recovers on retry."""
+    handoff._PAGE_TEXT.clear()
+    mixed = _make_pdf([_text_stream(FOOTER), b""])
     _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
     assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
     assert handoff._PAGE_TEXT == {}
@@ -218,6 +237,7 @@ def test_failed_or_unavailable_ocr_is_not_cached_in_page_text(
     got = handoff._pages("report.pdf", mixed)
     assert got[1] == NO_LAYER + pdf_text.lines_to_markdown("Revenue 1,003.0 2025\n")
     assert len(handoff._PAGE_TEXT) == 1
+    assert handoff._OCR_TRANSIENT_FAILURES == {}
 
     handoff._PAGE_TEXT.clear()
     scan = _make_pdf([b"", b""])
@@ -229,6 +249,39 @@ def test_failed_or_unavailable_ocr_is_not_cached_in_page_text(
     expected = NO_LAYER + pdf_text.lines_to_markdown("Net debt 4,003.0 2025\n")
     assert handoff._pages("scan.pdf", scan) == [expected] * 2
     assert len(handoff._PAGE_TEXT) == 1
+
+
+def test_persistent_ocr_failure_caches_after_retry_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persistent OCR timeouts cache after bounded retries rather than re-running forever."""
+    handoff._PAGE_TEXT.clear()
+    mixed = _make_pdf([_text_stream(FOOTER), b""])
+    calls = _mock_ocr(monkeypatch, subprocess.TimeoutExpired("tesseract", 120))
+
+    assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
+    assert handoff._PAGE_TEXT == {}
+    assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
+    assert handoff._PAGE_TEXT == {}
+    assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
+    assert len(handoff._PAGE_TEXT) == 1
+    assert handoff._OCR_TRANSIENT_FAILURES == {}
+    assert calls == [2, 2, 2]
+
+    # Subsequent calls hit the cache without invoking OCR again.
+    assert handoff._pages("report.pdf", mixed)[1] == FAILED_NOTE
+    assert calls == [2, 2, 2]
+
+
+def test_ocr_pdf_pages_counts_text_layer_towards_max_pdf_text_chars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([_text_stream("Revenue 1,003.0"), b""])
+    pages = pdf_text.extract_pdf_pages(raw)
+    _mock_ocr(monkeypatch, "Net debt 4,003.0\n")
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", len(pages[0]) + 5)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        preparation.ocr_pdf_pages(raw, pages)
 
 
 def test_ocr_pdf_pages_enforces_max_pdf_text_chars(monkeypatch: pytest.MonkeyPatch) -> None:

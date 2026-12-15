@@ -73,13 +73,12 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os_chips import BASIS as BASIS_LINE
 from deploy_workflow.credit_os_chips import (
     BASIS_OCR,
-    MAX_PAGE_DIGITS,
-    SENTENCE_END,
     SOURCE_ID_HEADERS,
     KeyIndex,
-    cited_spans,
+    Resolved,
     key_index,
     module_names,
+    scan,
 )
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
@@ -2727,10 +2726,6 @@ def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
     return found
 
 
-_UNLISTED_FILE_SUFFIX = re.compile(
-    r"[^\s.()\[\]]+\.(?:pdf|xlsx|xls|docx|pptx|csv|txt|html|htm|md|jsonl|json)$",
-    re.IGNORECASE,
-)
 _TABLE_SEP = re.compile(r":?-{3,}:?")
 
 
@@ -2787,38 +2782,6 @@ def _ocr_segments(
             yield cell, row_src if col_index > 0 else None
 
 
-def _stray_key_before(prefix: str) -> bool:
-    stripped = prefix.rstrip()
-    if not stripped:
-        return False
-    comma = stripped.endswith(",")
-    tail = (stripped[:-1] if stripped[-1] in ",:(" else stripped).rstrip()
-    if not tail:
-        return False
-    token = tail.rsplit(None, 1)[-1].strip("\"'`")
-    if not token:
-        return False
-    if _UNLISTED_FILE_SUFFIX.search(token):
-        return True
-    return comma and token[0].isupper() and token.replace("_", "").isalnum()
-
-
-def _flag_ocr_pages(
-    target: str | None,
-    match: re.Match[str],
-    ocr_pages: Mapping[str, frozenset[int]],
-    flagged: dict[tuple[str, int], None],
-) -> None:
-    if target is None or target not in ocr_pages:
-        return
-    pages = ocr_pages[target]
-    for first, last in cited_spans(match):
-        if max(len(first), len(last)) > MAX_PAGE_DIGITS:
-            continue
-        span = range(int(first), int(last or first) + 1)
-        flagged |= {(target, number): None for number in sorted(pages) if number in span}
-
-
 def _scan_ocr_segment(
     segment: str,
     index: KeyIndex,
@@ -2828,24 +2791,16 @@ def _scan_ocr_segment(
 ) -> None:
     if _marked_ocr(segment):
         return
-    last_key: str | None = None
-    previous = 0
-    for match in index.pattern.finditer(segment):
-        spelled = match.groupdict().get("key")
-        written = index.lookup(spelled) if spelled else None
-        begin = match.start() + len(spelled) - len(spelled.lstrip()) if spelled else match.start()
-        if SENTENCE_END.search(segment, previous, begin):
-            last_key = None
-        previous = match.end()
-        if written is not None:
-            last_key = written.source or ""
-            target = written.source
-        elif _stray_key_before(segment[:begin]):
-            last_key = ""
-            target = None
-        else:
-            target = (last_key or None) if last_key is not None else row_src
-        _flag_ocr_pages(target, match, ocr_pages, flagged)
+    row_key = Resolved(row_src, None, row_src) if row_src else None
+    for _, loc in scan(segment, index, row_key=row_key):
+        if loc["kind"] != "issuer_page":
+            continue
+        target = loc["source"]
+        first = loc["page"]
+        if target is None or first is None or target not in ocr_pages:
+            continue
+        span = range(first, (loc["page_end"] or first) + 1)
+        flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
