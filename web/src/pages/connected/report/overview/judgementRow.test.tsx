@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { Block, OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
@@ -47,6 +47,10 @@ const draw = (entry: OutputEntry) =>
     />,
   );
 
+function openPassageTable(section: HTMLElement) {
+  fireEvent.click(within(section).getByRole("button", { name: "Read the module's text" }));
+}
+
 it("draws a table in Key findings as a table, cells in the reader's words, sources in Evidence", () => {
   draw(
     lead(
@@ -64,7 +68,7 @@ it("draws a table in Key findings as a table, cells in the reader's words, sourc
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
   expect(within(findings).getAllByRole("listitem")).toHaveLength(2);
-  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
+  openPassageTable(findings);
   const shown = within(findings).getByRole("table");
   expect(
     within(shown)
@@ -87,7 +91,7 @@ it("draws a table-only contrary passage, never as a passage the module did not w
   );
   const counter = screen.getByRole("region", { name: CONTRARY });
   expect(counter).not.toHaveTextContent(MISSING);
-  for (const disclosure of counter.querySelectorAll("details")) disclosure.open = true;
+  openPassageTable(counter);
   expect(
     within(within(counter).getByRole("table")).getByRole("cell", { name: "4.0x" }),
   ).toBeVisible();
@@ -129,7 +133,7 @@ it("says under a passage table which columns are held in Evidence, and links the
     ),
   );
   const findings = screen.getByRole("region", { name: "Key findings" });
-  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
+  openPassageTable(findings);
   const shown = within(findings).getByRole("table");
   expect(
     within(shown)
@@ -176,7 +180,7 @@ it("draws findings, counter paragraphs and table cells without inline markers or
   expect(
     within(findings).getByRole("link", { name: "Read this passage in Evidence" }),
   ).toBeVisible();
-  for (const disclosure of findings.querySelectorAll("details")) disclosure.open = true;
+  openPassageTable(findings);
   const shown = within(findings).getByRole("table");
   expect(within(shown).getByRole("cell", { name: "Thin" })).toBeVisible();
   expect(within(shown).getByRole("link", { name: "Read this cell in Evidence" })).toBeVisible();
