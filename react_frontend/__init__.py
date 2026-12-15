@@ -514,6 +514,7 @@ class _SignalReplies(service.Handler):
 
     def parse_request(self) -> bool:
         self.renewed = None  # one request's state: a kept-alive connection starts the next clean
+        self.account = None
         return super().parse_request()
 
     def draft_actor(self) -> DraftActor | None:

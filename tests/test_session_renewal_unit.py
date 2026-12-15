@@ -286,6 +286,34 @@ def test_the_second_request_on_one_connection_does_not_inherit_the_renewal(
         connection.close()
 
 
+def test_the_second_request_on_one_connection_does_not_inherit_the_account(
+    server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = server.RequestHandlerClass
+    monkeypatch.setattr(handler, "protocol_version", "HTTP/1.1")
+    real = handler.send_reply
+    seen: list[object] = []
+
+    def watched(self: Any, reply: http_base.Reply) -> None:
+        seen.append(self.account)
+        real(self, reply)
+
+    monkeypatch.setattr(handler, "send_reply", watched)
+    port = server.server_address[1]
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        for host in (f"127.0.0.1:{port}", "wrong.example"):  # the second is refused at the Host
+            connection.putrequest("GET", "/auth/me", skip_host=True, skip_accept_encoding=True)
+            connection.putheader("Host", host)
+            connection.putheader("Cookie", f"{NAME}={new_session(accounts, datetime.now(UTC))}")
+            connection.endheaders()
+            connection.getresponse().read()
+    finally:
+        connection.close()
+    assert seen[0] is not None
+    assert seen[1] is None
+
+
 def test_sign_out_over_https_clears_the_host_bound_cookie(tmp_path: Path) -> None:
     origin = "https://credit.example"
     with front_server(tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": origin}) as server:
