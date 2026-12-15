@@ -201,15 +201,47 @@ describe("a control the browser finds invalid", () => {
     await screen.findByRole("heading", { name: "More context" });
     const turns = screen.getByLabelText("Turns per module");
     fireEvent.change(turns, { target: { value: "0" } });
-    turns.dispatchEvent(new Event("invalid", { cancelable: true }));
-    await waitFor(() => {
+    // Pin the clock the handler reads, so a slow runner cannot move the 600 ms window.
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      turns.dispatchEvent(new Event("invalid", { cancelable: true }));
+      await waitFor(() => {
+        expect(turns).toHaveFocus();
+      });
+      const heading = disclosure(/^Model and modules\b/u);
+      // fireEvent returns false when the event's default was prevented.
+      expect(fireEvent.mouseDown(heading, { detail: 2 })).toBe(false);
+      expect(fireEvent.click(heading, { detail: 2 })).toBe(false);
       expect(turns).toHaveFocus();
-    });
-    const heading = disclosure(/^Model and modules\b/u);
-    // fireEvent returns false when the event's default was prevented.
-    expect(fireEvent.mouseDown(heading, { detail: 2 })).toBe(false);
-    expect(fireEvent.click(heading, { detail: 2 })).toBe(false);
-    expect(turns).toHaveFocus();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("lets a second press through once 600 ms have passed", async () => {
+    await documents();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
+    await screen.findByRole("heading", { name: "Purpose" });
+    chooseControl("Run form level", "advanced");
+    fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+    await screen.findByRole("heading", { name: "More context" });
+    const turns = screen.getByLabelText("Turns per module");
+    fireEvent.change(turns, { target: { value: "0" } });
+    // Pin the clock the handler reads, so a slow runner cannot move the 600 ms window.
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      turns.dispatchEvent(new Event("invalid", { cancelable: true }));
+      await waitFor(() => {
+        expect(turns).toHaveFocus();
+      });
+      const heading = disclosure(/^Model and modules\b/u);
+      now.mockReturnValue(start + 600);
+      expect(fireEvent.mouseDown(heading, { detail: 2 })).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("marks each field once when a double click checks the step twice in one task", async () => {

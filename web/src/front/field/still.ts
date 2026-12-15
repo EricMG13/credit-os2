@@ -6,8 +6,9 @@ const LEVELS = 8;
 
 /** Draw the symbol on `canvas` for a window of `width` x `height` CSS pixels at `ratio` canvas pixels each. */
 export function drawStill(canvas: HTMLCanvasElement, width: number, height: number, ratio: number) {
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
+  // Rounded down, so the canvas never holds more pixels than the budget.
+  canvas.width = Math.floor(width * ratio);
+  canvas.height = Math.floor(height * ratio);
   // A flat canvas that gives no context stays blank: the sign-in form does not depend on it.
   const paint = canvas.getContext("2d");
   if (!paint) return;

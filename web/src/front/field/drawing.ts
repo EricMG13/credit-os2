@@ -115,6 +115,7 @@ export function createDrawing(
       gl.uniform1f(onDots("c"), height / 150);
       gl.uniform1f(onDots("dpr"), pixels[0] / width);
       gl.bindVertexArray(vertices);
+      // Until the next slice adds the blend, the opaque symbol pass below covers this whole point pass.
       gl.drawArrays(gl.POINTS, 0, DOT_COUNT);
 
       gl.useProgram(symbol);
