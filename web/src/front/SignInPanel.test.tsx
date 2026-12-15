@@ -124,6 +124,16 @@ describe("what /auth/me says after a 200", () => {
     expect(onSignedIn).not.toHaveBeenCalled();
   });
 
+  it("a 201 from /auth/me, even with an account, is not an answer", async () => {
+    stubFetch((call) => (call.path === "/auth/me" ? reply(201, { account: ADA }) : signedIn()));
+    const onSignedIn = vi.fn();
+    render(<SignInPanel onSignedIn={onSignedIn} />);
+    fillSignIn();
+    press(copy.signIn.button);
+    await expectMessage(copy.messages.unreachable);
+    expect(onSignedIn).not.toHaveBeenCalled();
+  });
+
   it("an account member that is null is the cookie message", async () => {
     stubFetch((call) => (call.path === "/auth/me" ? me(null) : signedIn()));
     render(<SignInPanel onSignedIn={vi.fn()} />);

@@ -499,13 +499,12 @@ async function proveAnswers(browser, base) {
     asked.length = 0;
     await page.goto(`${base}/front.html`);
     await page.waitForSelector("svg.stillmark");
-    return path.join(out, `${name}-answer-${slug(state)}.png`);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
   const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
 
   let state = "sign-in 401";
-  let shot = await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.signIn401);
@@ -514,7 +513,7 @@ async function proveAnswers(browser, base) {
     `${state}: passcode empty and focused`,
     ["", "front-passcode"],
     [await passcode.inputValue(), await activeId(page)],
-    shot,
+    "",
   );
   await cleanAddress(page, name, state, base);
 
@@ -597,8 +596,11 @@ async function proveAnswers(browser, base) {
   record(
     name,
     `${state}: Back gives a fresh, enabled sign-in form`,
-    [true, ""],
-    [await signInButton.isEnabled(), await email.inputValue()],
+    [copy.signIn.button, false, ""],
+    await page.evaluate(() => {
+      const submit = document.querySelector("button[type=submit]");
+      return [submit?.textContent, submit?.disabled, document.getElementById("front-email")?.value];
+    }),
     "",
   );
   await email.fill("again@example.org");
