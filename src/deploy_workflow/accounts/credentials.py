@@ -33,6 +33,8 @@ EMAIL_LIMIT = 254
 HASH_PLACES = 4  # 4 x 16 MiB of scrypt memory, plus headroom: the spec's 64 MB
 
 SALT_BYTES = 16
+DUMMY_SALT = secrets.token_bytes(SALT_BYTES)  # judged against when there is nothing to check
+DUMMY_HASH = bytes(64)
 _SCRYPT = {"n": 2**14, "r": 8, "p": 5, "dklen": 64, "maxmem": 64 * 1024 * 1024}
 _EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _places = threading.BoundedSemaphore(HASH_PLACES)
@@ -154,3 +156,99 @@ def start_session_in(
     if account is None:
         raise Missing(f"no account {account_id}")
     return SignedIn(account, token, new_device)
+
+
+_NOT_A_PASSCODE = "!" * (MIN_LENGTH - 1)  # one short of the rule, so no real passcode is this text
+
+
+@dataclass(frozen=True)
+class PendingSignIn:
+    """What `begin_sign_in` read: the account (None when there is nothing to check), the stored
+    hash and salt (the dummy ones then) and the receipt for taking this attempt's count back."""
+
+    account_id: int | None
+    passcode_hash: bytes = field(repr=False)
+    passcode_salt: bytes = field(repr=False)
+    receipt: attempts.Receipt = field(repr=False)
+
+
+def knows_browser(db: sqlite3.Connection, email_key: str, device: str) -> bool:
+    """Whether `device` belongs to the account with this email key. One read; writes nothing."""
+    return attempts.known_device_of(db, email_key, device)
+
+
+def begin_sign_in(
+    db: sqlite3.Connection, email_key: str, *, device: str | None = None, now: datetime
+) -> PendingSignIn | None:
+    """Step 1: count one attempt in its own transaction, then say what to check.
+
+    The count goes to this browser's bucket when `device` is one of the account's, else to the
+    new-browser bucket of the email. None only when that bucket is locked. With nothing to check
+    (unknown email, disabled account, no passcode) the answer is still a `PendingSignIn`, judged
+    against a dummy salt and never True.
+    """
+    with write_transaction(db):
+        row = db.execute(
+            "SELECT id, disabled, passcode_hash, passcode_salt FROM accounts WHERE email_key=?",
+            (email_key,),
+        ).fetchone()
+        account_id = 0 if row is None else int(row["id"])
+        known = device is not None and attempts.known_device(db, account_id, device)
+        bucket = (
+            attempts.device_bucket(device) if known and device else attempts.new_bucket(email_key)
+        )
+        receipt = attempts.count_in(db, bucket, now=now)
+    if receipt is None:
+        return None
+    if row is None or bool(row["disabled"]) or row["passcode_hash"] is None:
+        return PendingSignIn(None, DUMMY_HASH, DUMMY_SALT, receipt)
+    return PendingSignIn(account_id, row["passcode_hash"], row["passcode_salt"], receipt)
+
+
+def judge_sign_in(pending: PendingSignIn, typed: str) -> bool:
+    """Step 2: exactly one scrypt, whatever was typed; no transaction. True only for a match.
+
+    Text outside the passcode rule (too short or long, a lone surrogate) is a wrong passcode.
+    """
+    in_rule = MIN_LENGTH <= len(typed) <= MAX_LENGTH and is_text(typed)
+    digest = hash_passcode(typed if in_rule else _NOT_A_PASSCODE, pending.passcode_salt)
+    same = hmac.compare_digest(digest, pending.passcode_hash)
+    return same and in_rule and pending.account_id is not None
+
+
+def finish_sign_in(
+    db: sqlite3.Connection,
+    pending: PendingSignIn,
+    *,
+    now: datetime,
+    old_session: str | None = None,
+    device: str | None = None,
+) -> SignedIn | None:
+    """Step 3, only after `judge_sign_in` said True: sign in, in one transaction.
+
+    None, with nothing written and the count kept, when the account is gone or disabled or no
+    longer holds the hash and salt that were judged. An exception rolls everything back.
+
+    `now` is read just before this call. Call it once, only after `judge_sign_in` said True; retry
+    it only after it raised, since a refusal (None) is final for that `pending`.
+    """
+    utc_text(now)  # a clock without a zone is refused before anything is read or written
+    if pending.account_id is None:
+        return None
+    with write_transaction(db):
+        row = db.execute(
+            "SELECT disabled, passcode_hash, passcode_salt FROM accounts WHERE id=?",
+            (pending.account_id,),
+        ).fetchone()
+        if (
+            row is None
+            or bool(row["disabled"])
+            or row["passcode_hash"] is None
+            or not hmac.compare_digest(row["passcode_hash"], pending.passcode_hash)
+            or not hmac.compare_digest(row["passcode_salt"], pending.passcode_salt)
+        ):
+            return None
+        attempts.take_back_in(db, pending.receipt)
+        return start_session_in(
+            db, pending.account_id, now=now, old_session=old_session, device=device
+        )
