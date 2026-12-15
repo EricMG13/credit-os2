@@ -306,3 +306,67 @@ def test_a_row_noting_the_headings_own_currency_keeps_it() -> None:
 
 def test_mio_glued_to_the_code_is_not_a_prefix_scale_form() -> None:
     assert refused(*with_name("EUR", "MioEUR"))
+
+
+def test_currency_names_rejects_other_prefixed_signs_and_dollar_countries() -> None:
+    bare_m = table(["L", "Amount (m)"], ["Notes", "500"])
+    # Other prefixed signs must not switch off the bare-number rule
+    for other_hdr in ("C$ millions", "A$ millions", "HK$ millions", "NZ$ millions", "S$ millions"):
+        assert refused("USD 500 million", table(["ID", other_hdr], ["R", "500"]) + "\n\n" + bare_m)
+    for cny_hdr in ("CN¥ millions", "CN￥ millions", "RMB¥ millions"):
+        assert refused("JPY 500 million", table(["ID", cny_hdr], ["R", "500"]) + "\n\n" + bare_m)
+    us_note = table(["ID", "US$ millions"], ["R", "500"]) + "\n\nIn US dollars.\n\n" + bare_m
+    assert refused("CAD 500 million", us_note)
+    assert refused("AUD 500 million", us_note)
+    assert refused("CAD 500 million", USD_500 + "In Australian dollars.\n\n" + bare_m)
+    assert refused("AUD 500 million", USD_500 + "In Canadian dollars.\n\n" + bare_m)
+    # Matching prefixes, bare signs, and unqualified "dollars" must still pass (no needless refusal)
+    for sent, note in (
+        ("USD 500 million", "Fee was US$10m."),
+        ("USD 500 million", "Fee was $10m."),
+        ("CAD 500 million", "Fee was C$10m."),
+        ("CAD 500 million", "Amounts in dollars."),
+        ("AUD 500 million", "Fee was A$10m."),
+        ("AUD 500 million", "Amounts in dollars."),
+        ("JPY 500 million", "Fee was JP¥10m."),
+    ):
+        assert not refused(sent, EUR_500 + note + "\n\n" + bare_m)
+
+
+def test_declared_ccy_pairs_yen_code_with_yen_sign_scale() -> None:
+    jpy_bn = table(["Metric", "JPY (¥bn)"], ["Debt", "500"])
+    jpy_fw = table(["Metric", "JPY (￥m)"], ["Debt", "500"])
+    cny_bn = table(["Metric", "CNY (¥bn)"], ["Debt", "500"])
+    assert refused("EUR 500 billion", jpy_bn)
+    assert refused("CNY 500 million", jpy_fw)
+    assert refused("JPY 500 billion", cny_bn)
+    assert not issues("JPY 500 billion", jpy_bn)
+    assert not issues("¥500 billion", jpy_bn)
+    assert not issues("CNY 500 billion", cny_bn)
+    assert not issues("¥500 billion", cny_bn)
+    # A code beside the wrong sign stays unknown (fail-open)
+    assert not refused("EUR 500 billion", table(["Metric", "USD (¥bn)"], ["Debt", "500"]))
+    assert not refused("EUR 500 million", table(["Metric", "JPY ($m)"], ["Debt", "500"]))
+
+
+def test_yen_prefix_and_prefix_scale_case_insensitive() -> None:
+    jp_tbl = table(["Metric", "jp¥ millions"], ["Debt", "500"])
+    cn_tbl = table(["Metric", "cn¥ millions"], ["Debt", "500"])
+    assert refused("EUR 500 million", jp_tbl)
+    assert not issues("JPY 500 million", jp_tbl)
+    assert refused("JPY 500 million", cn_tbl)
+    assert not issues("CNY 500 million", cn_tbl)
+    meur_tbl = table(["Metric", "mEUR"], ["Debt", "500"])
+    keur_tbl = table(["Metric", "KEUR"], ["Debt", "500"])
+    assert not issues("EUR 500 million", meur_tbl)
+    assert refused("USD 500 million", meur_tbl)
+    assert not issues("EUR 500 thousand", keur_tbl)
+    assert refused("USD 500 thousand", keur_tbl)
+
+
+def test_mio_dot_heading_is_a_prefix_scale_and_mio_glued_heading_is_not() -> None:
+    dotted = table(["L", "Amount (Mio.EUR)"], ["A", "500"])
+    assert not issues("EUR 500 million", dotted)
+    assert refused("USD 500 million", dotted)
+    glued = table(["L", "Amount (MioEUR)"], ["A", "500"])
+    assert not refused("USD 500", glued)
