@@ -329,6 +329,36 @@ describe("CapitalStructureTable", () => {
     expect(screen.queryByRole("textbox", { name: "EV multiple (x)" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
+
+  it("SW-5: marks Clear button with snap-no-print in Edit mode", () => {
+    draw(capital);
+    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("snap-no-print");
+  });
+
+  it("SW-1: catches RangeError on extreme EV multiple without crashing and recovers", () => {
+    draw(capital);
+    fireEvent.change(field("EV multiple (x)"), { target: { value: "1e308" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/out of range/i);
+    expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
+    const table = tableRegion();
+    expect(within(table).getByRole("row", { name: /Enterprise value/ })).toHaveTextContent("–");
+    fireEvent.change(field("EV multiple (x)"), { target: { value: "8" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(table).getByRole("row", { name: /Enterprise value/ })).toHaveTextContent("800");
+  });
+
+  it("SW-1: catches RangeError on overflowing Equity value with positive net debt", () => {
+    draw((p) => {
+      capital(p);
+      p.capitalStructure.netDebt = "1e308";
+    });
+    fireEvent.change(field("Equity value"), { target: { value: "1e308" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/out of range/i);
+    expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
+  });
 });
 
 describe("RelativeValueSection", () => {
@@ -382,6 +412,25 @@ describe("RelativeValueSection", () => {
   it("is absent with no market and no gap", () => {
     draw(() => undefined);
     expect(screen.queryByRole("region", { name: "Relative value" })).toBeNull();
+  });
+
+  it("SW-4: shows public valuation peers when hasLoans and hasBonds are false and marketGap is null", () => {
+    draw((p) => {
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: false,
+        hasBonds: false,
+        indexRow: null,
+        issuerRows: [],
+        peerRows: [],
+        totalSelectedPeers: 0,
+        valuationPeers: [row("Public comp")],
+        marketGap: null,
+      };
+    });
+    expect(screen.queryByRole("region", { name: "Relative value table" })).toBeNull();
+    const peers = screen.getByRole("region", { name: "Valuation peers" });
+    expect(within(peers).getByText("Public comp")).toBeInTheDocument();
   });
 });
 

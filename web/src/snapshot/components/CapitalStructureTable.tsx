@@ -1,7 +1,10 @@
 // The capital structure at the run's LTM: every instrument, the totals, and the analyst's own
 // EV multiple or equity value, which sets each line's share of enterprise value.
 import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { solveCapitalStructureValuation } from "../engines/recommendationEngine";
+import {
+  solveCapitalStructureValuation,
+  type CapitalStructureValuation,
+} from "../engines/recommendationEngine";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import { fmtNum, parseNum, ScrollRegion } from "./ChartPrimitives";
 import { BUTTON, FIELD_BASE, orDash, Panel } from "./Panel";
@@ -86,6 +89,23 @@ function NumberField({
   );
 }
 
+function solveValuation(inputs: Parameters<typeof solveCapitalStructureValuation>[0]): {
+  valuation: CapitalStructureValuation;
+  error: string | null;
+} {
+  try {
+    return { valuation: solveCapitalStructureValuation(inputs), error: null };
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return {
+        valuation: { ev: null, equity: null, multiple: null },
+        error: "Value is out of range.",
+      };
+    }
+    throw error;
+  }
+}
+
 export function CapitalStructureTable({
   capital,
   mode,
@@ -104,7 +124,10 @@ export function CapitalStructureTable({
   const structuring = parseNum(capital.ltmStructuringEbitda);
   const onStructuring = !(adj !== null && adj > 0) && structuring !== null && structuring > 0;
   const ltmEbitda = onStructuring ? structuring : adj;
-  const { ev, equity, multiple } = solveCapitalStructureValuation({
+  const {
+    valuation: { ev, equity, multiple },
+    error: valuationError,
+  } = solveValuation({
     ltmEbitda,
     netDebt,
     evMultipleInput: analyst.evMultiple,
@@ -167,7 +190,7 @@ export function CapitalStructureTable({
         {edit && (
           <button
             type="button"
-            className={`${BUTTON} text-action`}
+            className={`${BUTTON} snap-no-print text-action`}
             onClick={() => {
               setAnalyst((s) => ({ ...s, evMultiple: null, equityValue: null }));
             }}
@@ -181,6 +204,11 @@ export function CapitalStructureTable({
             {multiple === null ? "–" : `${fmtNum(multiple, 2)}x`}
           </span>
         </span>
+        {valuationError !== null && (
+          <span role="alert" className="text-sm text-pastel-red-ink">
+            {valuationError}
+          </span>
+        )}
       </div>
       <ScrollRegion label="Capital structure table">
         <table className="w-full text-sm text-text-primary">

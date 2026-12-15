@@ -545,4 +545,21 @@ describe("display polish", () => {
     expect(screen.getByRole("cell", { name: /5\.0/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Trace Senior notes FY24/ })).toBeInTheDocument();
   });
+
+  it("SW-3: disables Automatic cash sweep when forecast years are empty and wraps action bar", () => {
+    const view = draw(false, (model) => {
+      model.forecastEngine.base_years = [];
+      model.forecastEngine.downside_years = [];
+    });
+    expect(screen.getByRole("checkbox", { name: "Automatic cash sweep" })).toBeDisabled();
+    view.unmount();
+
+    draw();
+    const sweep = screen.getByRole("checkbox", { name: "Automatic cash sweep" });
+    expect(sweep).toBeEnabled();
+    fireEvent.click(sweep);
+    expect(screen.getByRole("button", { name: "Copy Base to Downside" }).parentElement).toHaveClass(
+      "flex-wrap",
+    );
+  });
 });

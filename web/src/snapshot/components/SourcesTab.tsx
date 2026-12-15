@@ -81,15 +81,18 @@ export function SourcesTab({
           Review of conflicting figures: {d666.label} ({d666.ran ? "ran" : "did not run"},{" "}
           {d666.contradictions.length} found)
         </p>
-        {d666.contradictions.map((c) => (
-          <p key={`${c.factor}-${String(c.level)}`} className="text-sm text-text-primary">
+        {d666.contradictions.map((c, index) => (
+          <p
+            key={`${c.factor}-${String(c.level)}-${String(index)}`}
+            className="text-sm text-text-primary"
+          >
             {c.factor} (level {c.level}): {c.figures.join(" vs ")}
           </p>
         ))}
         <ul className="pt-2">
-          {sources.limitations.map((line) => (
+          {sources.limitations.map((line, index) => (
             <li
-              key={line}
+              key={`${line}-${String(index)}`}
               className="border-t border-border-hairline py-1 text-sm text-text-primary"
             >
               {line}

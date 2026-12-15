@@ -261,12 +261,16 @@ export function AssumptionsScrubberRail({
             );
           })}
           {group.title === "Debt & liquidity" && (
-            <label className="flex min-h-8 items-center gap-2 text-sm text-text-primary">
+            <label
+              className={`flex min-h-8 items-center gap-2 text-sm ${
+                years.length === 0 ? "text-text-secondary" : "text-text-primary"
+              }`}
+            >
               <input
                 type="checkbox"
                 className="h-4 w-4"
                 checked={current.cashSweep}
-                disabled={reader}
+                disabled={reader || years.length === 0}
                 onChange={(event) => {
                   update({ ...current, cashSweep: event.currentTarget.checked });
                 }}
@@ -277,7 +281,7 @@ export function AssumptionsScrubberRail({
         </section>
       ))}
       {!reader && isChanged(current) && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {caseId === "base" && spec.downside_years.length > 0 && (
             <button
               type="button"

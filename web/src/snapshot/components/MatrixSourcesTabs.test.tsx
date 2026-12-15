@@ -299,4 +299,22 @@ describe("Save HTML, polish and print", () => {
     expect(css).toContain(".snap-no-print");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
+
+  it("SW-6: disambiguates duplicate contradictions and limitations without React key warnings", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    draw("#sources", (p) => {
+      p.recommendations.d666Review = {
+        label: "proposed · to review",
+        ran: true,
+        contradictions: [
+          { factor: "Leverage", level: 2, figures: ["6.4x", "4.1x"] },
+          { factor: "Leverage", level: 2, figures: ["5.0x", "3.9x"] },
+        ],
+      };
+      p.sources.limitations = ["Same limitation", "Same limitation"];
+    });
+    const logged = err.mock.calls.map((c) => String(c[0]));
+    err.mockRestore();
+    expect(logged.filter((m) => /same key/u.test(m))).toEqual([]);
+  });
 });

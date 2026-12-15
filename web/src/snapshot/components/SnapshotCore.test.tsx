@@ -209,6 +209,12 @@ describe("recommendations", () => {
     expect(strip).toHaveTextContent("Holdings could not be read");
     expect(screen.getByRole("button", { name: "Confirm Indexed HY" })).toBeDisabled();
   });
+
+  it("SW-5: marks Confirm buttons with snap-no-print in Edit mode", () => {
+    draw();
+    expect(screen.getByRole("button", { name: "Confirm CLO" })).toHaveClass("snap-no-print");
+    expect(screen.getByRole("button", { name: "Confirm Indexed HY" })).toHaveClass("snap-no-print");
+  });
 });
 
 describe("risk rubric", () => {
@@ -358,6 +364,27 @@ describe("trace drawer", () => {
     draw((p) => (p.sources.traceById = {}));
     click("Trace Credit score (gap)");
     expect(drawer()).toHaveTextContent("No trace is recorded for this figure.");
+  });
+
+  it("SW-6: disambiguates duplicate operand labels without React key warnings", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    draw((p) => {
+      const base = must(p.sources.traceById["t.kpi"]);
+      p.sources.traceById = {
+        ...p.sources.traceById,
+        "t.kpi": {
+          ...base,
+          operands: [
+            { label: "Bond", value: "100" },
+            { label: "Bond", value: "200" },
+          ],
+        },
+      };
+    });
+    click("Trace Credit score (source)");
+    const logged = err.mock.calls.map((c) => String(c[0]));
+    err.mockRestore();
+    expect(logged.filter((m) => /same key/u.test(m))).toEqual([]);
   });
 });
 

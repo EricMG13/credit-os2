@@ -73,7 +73,13 @@ export function RelativeValueSection({
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
 }) {
   const { traceById } = useContext(TraceContext);
-  if (!rv.hasLoans && !rv.hasBonds && rv.peerRows.length === 0 && rv.marketGap === null)
+  if (
+    !rv.hasLoans &&
+    !rv.hasBonds &&
+    rv.peerRows.length === 0 &&
+    rv.valuationPeers.length === 0 &&
+    rv.marketGap === null
+  )
     return null;
   const peers = rv.peerRows.slice(0, SHOWN);
   const issuer = points(rv.issuerRows);

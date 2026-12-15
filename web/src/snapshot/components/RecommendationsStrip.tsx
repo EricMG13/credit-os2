@@ -92,7 +92,7 @@ function Portfolio({
             aria-label={`Confirm ${name}`}
             aria-pressed={override.confirmed}
             disabled={override.view === null && proposedName === null}
-            className={`${BUTTON} border border-border-container text-text-primary disabled:text-text-disabled`}
+            className={`${BUTTON} snap-no-print border border-border-container text-text-primary disabled:text-text-disabled`}
             onClick={() => {
               onOverride({ ...override, confirmed: !override.confirmed });
             }}

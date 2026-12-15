@@ -67,14 +67,19 @@ def default_project_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _reject_link(path: Path) -> None:
+    # `is_junction` is new in Python 3.12.
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise ValueError(f"{path} is a link and cannot be inlined")
+
+
 def _safe_asset(root: Path, *parts: str) -> Path:
-    """The regular file at `parts` under `root`, with no link or junction below `root`."""
+    """The regular file at `parts` under `root`, with no link or junction at or below `root`."""
+    _reject_link(root)
     path = root
     for part in parts:
         path /= part
-        # `is_junction` is new in Python 3.12.
-        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
-            raise ValueError(f"{path} is a link and cannot be inlined")
+        _reject_link(path)
         if not path.exists():
             raise FileNotFoundError(f"{path} is missing")
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():

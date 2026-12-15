@@ -24,8 +24,8 @@ function EntryBody({ entry }: { entry: TraceEntry }) {
       <Field term="Basis">{orDash(entry.basis)}</Field>
       {entry.operands.length > 0 && (
         <Field term="Computed from">
-          {entry.operands.map((operand) => (
-            <span key={operand.label} className="flex justify-between gap-4">
+          {entry.operands.map((operand, index) => (
+            <span key={`${operand.label}-${String(index)}`} className="flex justify-between gap-4">
               <span>{operand.label}</span>
               <span className="font-mono">{orDash(operand.value)}</span>
             </span>

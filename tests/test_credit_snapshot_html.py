@@ -373,6 +373,17 @@ def test_a_symlinked_asset_fails_closed(tmp_path: Path, linked: str) -> None:
         page.render_html({}, assets_dir=directory, public_dir=public)
 
 
+@pytest.mark.parametrize("root_name", ["snapshot-assets", "public"])
+def test_a_symlinked_asset_root_fails_closed(tmp_path: Path, root_name: str) -> None:
+    directory, public = assets(tmp_path), public_copy(tmp_path)
+    target = tmp_path / "elsewhere"
+    (tmp_path / root_name).rename(target)
+    (tmp_path / root_name).symlink_to(target)
+
+    with pytest.raises(ValueError, match="link"):
+        page.render_html({}, assets_dir=directory, public_dir=public)
+
+
 def test_a_symlink_above_the_asset_roots_is_allowed(tmp_path: Path) -> None:
     real = tmp_path / "real"
     assets(real)
