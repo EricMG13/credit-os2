@@ -879,14 +879,23 @@ async function proveSweep(browser, base) {
   const layers = () =>
     page.evaluate(() => {
       const order = (selector) => {
-        const value = Number.parseInt(getComputedStyle(document.querySelector(selector)).zIndex, 10);
+        const value = Number.parseInt(
+          getComputedStyle(document.querySelector(selector)).zIndex,
+          10,
+        );
         return Number.isNaN(value) ? 0 : value;
       };
       return { canvas: order("canvas.dotfield"), panel: order(".panel") };
     });
   await page.clock.runFor(100);
   const during = await layers();
-  record(name, "sweep: at 100 ms the canvas is under the fading panel", true, during.canvas < during.panel, "");
+  record(
+    name,
+    "sweep: at 100 ms the canvas is under the fading panel",
+    true,
+    during.canvas < during.panel,
+    "",
+  );
   const at = async (ms, label) => {
     await page.clock.runFor(ms);
     await page.waitForTimeout(300);
@@ -895,7 +904,13 @@ async function proveSweep(browser, base) {
   };
   const [early, earlyAddress] = await at(200, "300ms");
   const after = await layers();
-  record(name, "sweep: at 300 ms the canvas is over the panel", true, after.canvas > after.panel, "");
+  record(
+    name,
+    "sweep: at 300 ms the canvas is over the panel",
+    true,
+    after.canvas > after.panel,
+    "",
+  );
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
