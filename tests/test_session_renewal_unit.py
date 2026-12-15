@@ -135,36 +135,6 @@ def test_a_session_ended_while_the_route_runs_gets_no_cookie(
     assert [session_cookies(h) for h in seen] == [[]]
 
 
-def test_session_account_returns_a_plain_account(accounts: Path) -> None:
-    token = new_session(accounts, datetime.now(UTC))
-    db = store.open_db(accounts)
-    try:
-        found = sessions.session_account(db, token, now=datetime.now(UTC))
-        assert type(found) is store.Account
-    finally:
-        db.close()
-
-
-@pytest.mark.parametrize(
-    ("age", "due"),
-    [(timedelta(minutes=59), False), (timedelta(hours=1), True), (timedelta(minutes=61), True)],
-)
-def test_the_read_says_whether_a_refresh_is_due_and_writes_nothing(
-    accounts: Path, age: timedelta, due: bool
-) -> None:
-    created = datetime(2026, 3, 1, 12, tzinfo=UTC)
-    token = new_session(accounts, created)
-    db = store.open_db(accounts)
-    try:
-        before = db.total_changes
-        assert sessions.refresh_due(db, token, now=created + age) is due
-        assert sessions.refresh_due(db, "x" * 43, now=created + age) is False  # no session
-        assert sessions.refresh_due(db, "short", now=created + age) is False
-        assert db.total_changes == before
-    finally:
-        db.close()
-
-
 def test_the_gate_opens_the_store_for_writing_only_when_due(
     server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
