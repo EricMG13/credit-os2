@@ -4301,6 +4301,7 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 # S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
 # S5 (QA root cause): repin the sent reader headings and screening boundaries.
+# 2026-12-15 (number style wording): CP-4C (skill example E5) and CP-8 (cp8.md money style) repinned; runs before this are marked as answered under an earlier method for those two modules. Prior: CP-4C d4112193…, CP-8 e7e94745….
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
@@ -4319,13 +4320,13 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     # S5 (D874): the market comparison and T3E.7 cite CP-2H when supplied.
     "CP-3D": "af2febf6d3438d61e2bd6193c1255d068fd634137b3349704bf63f4c7d8ac7f5",
     "CP-4": "f70de651dc63ebd425f686d3289b5312a6f2876a8272b7e6b80b1148fcb77008",
-    "CP-4C": "d41121931804a4de30b5459c5f6c38792cc5b0657198aa5040ca5e0268e08415",
+    "CP-4C": "d2d08d316bd8e1dbd0eb855a3acdac1e371810868a8ba7c2ab4de5816aeeb4e0",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
     "CP-5": "0e4258a5a487be067a61fac2dde5d507b43a92ca84cd49060ef84c3b46cb59ee",
     "CP-6": "56d08f7482ccb84b2a35fadf8923a3dc889e0c0f69bd8ec4f98893283ff8857b",
-    "CP-8": "e7e94745b4298aea6e660613f531e2a610aede4af2107f32b0e215368bddc34c",
+    "CP-8": "2da50d4d2861361c4d07382ddff57ba6c42ab5e1b3c32357ede90101cd260a32",
     "CP-DR": "b3066b507d05d773cdcee86d3e423b4640b0c3a99ec7abc5a5b222109476bf26",
     "CP-NEWS": "d2e1d45df50b5a9fc0632c0c89e715585ba52e8e823bdd91838e8d5274cde95a",
     "CP-L10": "db3c4a085cd58e0ebe9b4f4293a1d6b10c9aec621d4727f67c55046a5c9b4a18",
