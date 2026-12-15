@@ -485,7 +485,8 @@ def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modul
         *("--config", CUSTOM_CONFIG, "--modules", "CP-2", "--out", str(out), "--no-library"),
     ]
     assert main([*argv, "--live", "--ruling", str(CUSTOM_RULING)]) == 0
-    assert tuple(calls) == (*CUSTOM, "CP-8")
+    assert sorted(calls) == sorted((*CUSTOM, "CP-8"))
+    assert calls[-1] == "CP-8"
     assert_history(
         workspace,
         out,

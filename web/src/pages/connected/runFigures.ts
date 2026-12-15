@@ -230,11 +230,13 @@ export function moduleWord(
 }
 
 /** The module the checks stopped the run at, in a failed run whose recorded stop was the checks':
- * the open module (started and not accepted since) whose drafts the record says were rejected last;
- * where it names none, the earliest open module in plan order (`run.modules`: modules can run at
- * once and the others in flight are bystanders), then the last started module. A run that ended any
- * other way (a model provider's call, the ruling, an interruption, a launcher that exited, a
- * failure the scheduler found after a clean exit) has none. */
+ * the earliest in plan order (`run.modules`: modules can run at once and the others in flight are
+ * bystanders) of the open modules (started and not accepted since) whose drafts the record says
+ * were rejected; where it names none, the earliest open module in plan order, then the last
+ * started module. A module that ended without ever submitting a draft leaves no `draft_rejected`
+ * event, so it cannot be named by its drafts; the fallbacks apply. A run that ended any other way (a model provider's call, the ruling, an
+ * interruption, a launcher that exited, a failure the scheduler found after a clean exit) has
+ * none. */
 function refusedModule(run: Run) {
   if (run.status !== "failed" || run.stopped_by !== "checker") return;
   const started = new Map<string, number>();
@@ -245,10 +247,14 @@ function refusedModule(run: Run) {
     if (event.kind === "module_accepted") accepted.set(event.module, index);
   });
   const open = (code: string) => (started.get(code) ?? -1) > (accepted.get(code) ?? -1);
-  // The module whose drafts the record says the checks rejected last is where the run stopped.
-  const rejected = (run.events ?? [])
-    .filter((event) => event.kind === "draft_rejected" && event.module && open(event.module))
-    .at(-1)?.module;
+  // The first module in plan order with a rejected draft is where the run stopped: the failure
+  // reported is the earliest in plan order, and a later rejection elsewhere is a bystander's.
+  const rejectedCodes = new Set(
+    (run.events ?? [])
+      .filter((event) => event.kind === "draft_rejected" && event.module && open(event.module))
+      .map((event) => event.module),
+  );
+  const rejected = run.modules.map(([code]) => code).find((code) => rejectedCodes.has(code));
   return (
     rejected ??
     run.modules.map(([code]) => code).find((code) => code !== "Report" && open(code)) ??

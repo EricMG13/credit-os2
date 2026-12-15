@@ -141,6 +141,10 @@ def _unheard(error: Exception) -> None:
     """Nobody waits to hear of the failure of a module that runs alone: it is raised."""
 
 
+def _admitted_unheard(admitted: AdmittedSignalSet) -> None:
+    """Nobody keeps the Signal set a module admits as it runs: its own checks read it."""
+
+
 @dataclass(frozen=True)
 class HandoffTask:
     """Exact local model inputs; bytes and mapping proxies prevent in-place edits."""
@@ -153,9 +157,10 @@ class HandoffTask:
     attempt: int
     feedback: tuple[str, ...]
     draft: bytes | None = None  # Explicit targeted repair; never automatic retry of a sent call.
-    # Every handoff accepted so far in the run: read by the checker alone (prose check 7), so it
-    # is not in the request fingerprint. With modules in flight at once it is still every module
-    # the plan lists before this one (``_Before``): reading it waits for them.
+    # The handoffs of this module's upstream chain (the modules it reads from, and those they read
+    # from, transitively), in plan order, at every width (rule R3, ``cpos.check_reads``): read by
+    # the checker alone (prose check 7), so it is not in the request fingerprint. Reading it
+    # never waits.
     accepted: Mapping[str, bytes] = MappingProxyType({})
     # Raises ``ModuleHalted`` once the launch can no longer accept this module; the executor asks
     # before each paid exchange, so a module in flight stops at its next call.
@@ -163,8 +168,15 @@ class HandoffTask:
     # Called by the executor the moment this module's run is known to have failed: when a
     # reply is known bad, before the settlement and the log are written, and again with the
     # failure raised, before the session is drained. With modules in flight at once, nothing
-    # starts after it and no module after this one sends another call.
+    # starts after it. Only a revocation or a call that stopped the ledger also halts the modules
+    # in flight; after a plain failure they finish and are accepted.
     failed: Callable[[Exception], None] = _unheard
+    # Called with the module's whole admitted set each time the run admits Signal items, before the
+    # content is used: the launch must know the set of a module that is halted before acceptance.
+    # Runtime only, never fingerprinted.
+    on_admitted_signal: Callable[[AdmittedSignalSet], None] = field(
+        default=_admitted_unheard, repr=False, compare=False
+    )
     # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
     first_turn_source: str | None = None
     # The issues an earlier check gave the response under check (empty: it accepted it), None

@@ -110,6 +110,33 @@ describe("the module the checks stopped at", () => {
     ).toEqual(["Finished", "Interrupted", "Not assessable", "Not run"]);
   });
 
+  it("is the first rejected module in plan order, not the last rejected in the log", () => {
+    const steps = moduleSteps(
+      {
+        ...stopped,
+        events: [
+          { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+          { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
+          { kind: "draft_rejected", at: "2026-11-16T12:01:40Z", module: "CP-1" },
+          { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
+          { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+        ],
+      },
+      false,
+    );
+    expect(steps.map(({ state }) => state)).toEqual([
+      "Finished",
+      "Not assessable",
+      "Interrupted",
+      "Not run",
+    ]);
+    const [, stoppedAt, bystander] = steps.map((step) => (step.kind === "module" ? step : null));
+    expect(stoppedAt?.detail).toBe(
+      "The run stopped here after the checks rejected its draft once.",
+    );
+    expect(bystander?.detail).toBeNull();
+  });
+
   it("does not blame an earlier module that was accepted after its last start", () => {
     expect(
       states([
