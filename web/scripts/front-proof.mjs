@@ -11,9 +11,10 @@
 // sign-in redirect and proves nothing about the Workspace.
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
 import { createServer } from "node:http";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { sourceProvenance } from "./source-provenance.mjs";
 
@@ -44,16 +45,37 @@ const TYPES = {
 const GROUND = "rgb(4, 7, 19)";
 const SYMBOL = "rgb(115, 173, 255)";
 
-function option(name, fallback) {
-  const at = process.argv.indexOf(`--${name}`);
-  const value = at === -1 ? undefined : process.argv[at + 1];
-  return value ?? fallback;
+const CHANNELS = ["chrome", "msedge"];
+
+export function option(name, fallback, argv = process.argv) {
+  const flag = `--${name}`;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === flag) {
+      const value = argv[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) {
+        throw new Error(`missing value for ${flag}`);
+      }
+      return value;
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      const value = arg.slice(flag.length + 1);
+      if (value === "") throw new Error(`missing value for ${flag}`);
+      return value;
+    }
+  }
+  return fallback;
 }
 
-const channel = option("channel", "msedge");
-const givenDist = option("dist", undefined);
-const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
-const out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
+export function parseChannel(argv = process.argv) {
+  const chosen = option("channel", "msedge", argv);
+  if (!CHANNELS.includes(chosen)) {
+    throw new Error(`--channel must be chrome or msedge, not ${JSON.stringify(chosen)}`);
+  }
+  return chosen;
+}
+
+let out = "";
 
 const WIDE = 1024;
 const isWide = (page) => page.viewportSize().width >= WIDE;
@@ -213,13 +235,69 @@ function serve(files) {
 }
 
 const records = [];
-function record(viewport, state, expected, observed, capture) {
+function record(viewport, state, expected, observed, capture, { judged = true } = {}) {
+  if (!judged) {
+    records.push({
+      viewport,
+      state,
+      expected,
+      observed,
+      capture,
+      judged: false,
+      status: "unjudged",
+      ok: null,
+    });
+    console.warn(`UNJUDGED ${viewport} ${state}`);
+    return;
+  }
   const ok = JSON.stringify(expected) === JSON.stringify(observed);
   records.push({ viewport, state, expected, observed, capture, ok });
   if (!ok)
     console.error(
       `FAIL ${viewport} ${state}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(observed)}`,
     );
+}
+
+export function summarizeRecords(entries) {
+  const judged = entries.filter((one) => one.judged !== false);
+  const failedCount = judged.filter((one) => !one.ok).length;
+  return {
+    total: judged.length,
+    failedCount,
+    unjudgedCount: entries.length - judged.length,
+    failed: failedCount > 0,
+  };
+}
+
+export function judgeFrames(gaps, { load = os.loadavg()[0], cores = os.cpus().length } = {}) {
+  if (!Array.isArray(gaps) || gaps.length === 0) return { empty: true };
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[sorted.length >> 1];
+  const slowest = sorted[Math.floor(sorted.length * 0.95)];
+  if (!Number.isFinite(median) || !Number.isFinite(slowest)) return { empty: true };
+  const judged = cores > 0 && load < cores;
+  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
+  return {
+    empty: false,
+    judged,
+    words,
+    pass: median <= 17 && slowest <= 34,
+  };
+}
+
+function trackProblems(target, problems = []) {
+  const attach = (page) => {
+    page.on("console", (message) => {
+      // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
+      if (message.location().url.includes("/auth/")) return;
+      if (message.type() === "error" || /content security policy|refused/iu.test(message.text()))
+        problems.push(message.text());
+    });
+    page.on("pageerror", (error) => problems.push(error.message));
+  };
+  if (typeof target.newPage === "function") target.on("page", attach);
+  else attach(target);
+  return problems;
 }
 
 async function proveShell(page, viewport, problems) {
@@ -591,6 +669,7 @@ async function proveAnswers(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "reduce",
   });
+  const problems = trackProblems(context);
   const page = await context.newPage();
   const fresh = async (state, reply) => {
     answers.clear();
@@ -711,6 +790,7 @@ async function proveAnswers(browser, base) {
     await email.inputValue(),
     "",
   );
+  record(name, "answers: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
@@ -718,8 +798,10 @@ async function proveAnswers(browser, base) {
 // pictures at the same time can be compared; everything else runs on the real clock.
 async function proveField(browser, base, viewport) {
   const name = viewport.name;
+  const problems = [];
   const open = async (options, { clock = false, init } = {}) => {
     const context = await browser.newContext({ viewport, ...options });
+    trackProblems(context, problems);
     if (init) await context.addInitScript(init);
     const page = await context.newPage();
     if (clock) {
@@ -749,12 +831,16 @@ async function proveField(browser, base, viewport) {
   await page.context().close();
 
   page = await open(still, { clock: true });
+  const stillWebgl = await page.evaluate(() => {
+    const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+    return Boolean(moving && flat && !moving.hidden && flat.hidden);
+  });
   const resting = await shot(page, "rest");
   await page.clock.runFor(500);
   await pairs(
-    "field: under reduced motion a symbol, and two frames 500 ms apart are the same",
-    [true, true],
-    [(await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
+    "field: under reduced motion WebGL is shown, a symbol, and two frames 500 ms apart are the same",
+    [true, true, true],
+    [stillWebgl, (await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
   );
   await page.context().close();
 
@@ -872,6 +958,7 @@ async function proveField(browser, base, viewport) {
   await page.waitForTimeout(300);
   await pairs("field: frames are asked for again when shown", true, (await asked()) > after);
   await page.context().close();
+  record(name, "field: policy and script errors in the console", [], problems, "");
 }
 
 // The mean distance of a capture's pixels from the Workspace's ground, decoded in `decoder`: a page that is
@@ -899,6 +986,7 @@ async function proveSweep(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "no-preference",
   });
+  const problems = trackProblems(context);
   const page = await context.newPage();
   answers.clear();
   answers.set("/workspace", WORKSPACE);
@@ -971,7 +1059,7 @@ async function proveSweep(browser, base) {
     const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
     return [picture, page.url()];
   };
-  const [, earlyAddress] = await at(200, "300ms");
+  const [, earlyAddress] = await at(300, "300ms");
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
@@ -981,6 +1069,7 @@ async function proveSweep(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "no-preference",
   });
+  trackProblems(control, problems);
   const idle = await control.newPage();
   await idle.clock.install({ time: 0 });
   await idle.clock.pauseAt(1000);
@@ -1000,10 +1089,11 @@ async function proveSweep(browser, base) {
     swept < quiet * 0.8,
     "",
   );
-  // Frames land on 16 ms steps under the fake clock, so the total (200 + 600 + 400 = 1.2 s) must pass 1.1 s by a frame.
-  await page.clock.runFor(400);
+  // Frames land on 16 ms steps under the fake clock, so the total (300 + 600 + 300 = 1.2 s) must pass 1.1 s by a frame.
+  await page.clock.runFor(300);
   await page.waitForURL(`${base}/workspace`);
   record(name, "sweep: after 1.1 s the address is /workspace", `${base}/workspace`, page.url(), "");
+  record(name, "sweep: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
@@ -1013,6 +1103,7 @@ async function proveFrames(browser, base) {
     viewport: { width: 1920, height: 1080 },
     reducedMotion: "no-preference",
   });
+  const problems = trackProblems(context);
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
@@ -1020,7 +1111,7 @@ async function proveFrames(browser, base) {
   const live = () =>
     page.evaluate(() => {
       const [moving, flat] = document.querySelectorAll("canvas.dotfield");
-      return !moving.hidden && flat.hidden;
+      return Boolean(moving && flat && !moving.hidden && flat.hidden);
     });
   const startedLive = await live();
   const gaps = await page.evaluate(
@@ -1039,108 +1130,112 @@ async function proveFrames(browser, base) {
       }),
   );
   const endedLive = await live();
-  if (gaps.length === 0 || !startedLive || !endedLive) {
+  const frameResult = judgeFrames(gaps);
+  if (frameResult.empty || !startedLive || !endedLive) {
     record(
       "1920x1080",
       "frames: the WebGL canvas shown at both ends, with at least one gap",
       [true, true, true],
-      [startedLive, endedLive, gaps.length > 0],
+      [startedLive, endedLive, !frameResult.empty],
       "",
     );
-    await context.close();
-    return;
+  } else {
+    record("1920x1080", frameResult.words, true, frameResult.pass, "", {
+      judged: frameResult.judged,
+    });
   }
-  gaps.sort((a, b) => a - b);
-  const [median, slowest] = [gaps[gaps.length >> 1], gaps[Math.floor(gaps.length * 0.95)]];
-  const [load, cores] = [os.loadavg()[0], os.cpus().length];
-  const judged = load < cores;
-  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
-  record(
-    "1920x1080",
-    words,
-    judged ? true : "not judged",
-    judged ? median <= 17 && slowest <= 34 : "not judged",
-    "",
-  );
+  record("1920x1080", "frames: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
-await mkdir(out, { recursive: true });
-const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
-let browser;
-let server;
-let failed = false;
-try {
-  let dist;
-  let built;
-  if (givenDist) {
-    dist = path.resolve(givenDist);
-    built = `unverified: ${dist}`;
-  } else {
-    dist = path.join(temporary, "dist");
-    buildFront(dist);
-    built = "from source";
-  }
-  const served = await serve(await servedFiles(dist, givenDist ? dist : path.join(web, "public")));
-  server = served.server;
-  const port = served.port;
-  browser = await chromium.launch({ channel, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
-  const version = browser.version();
-  for (const viewport of VIEWPORTS) {
-    const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
-    const page = await context.newPage();
-    const problems = [];
-    page.on("console", (message) => {
-      // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
-      if (message.location().url.includes("/auth/")) return;
-      if (message.type() === "error" || /content security policy|refused/iu.test(message.text()))
-        problems.push(message.text());
-    });
-    page.on("pageerror", (error) => problems.push(error.message));
-    await page.goto(`http://127.0.0.1:${port}/front.html`);
-    await ready(page);
-    await page.evaluate(() => document.fonts.ready);
-    await proveShell(page, viewport, problems);
-    await proveSignIn(page, viewport.name);
-    await proveInvite(page, viewport.name);
-    record(
-      viewport.name,
-      "no sideways scroll after the states",
-      false,
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      ),
-      "",
+async function main() {
+  const channel = parseChannel();
+  const givenDist = option("dist", undefined);
+  const sha = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: repo,
+    encoding: "utf8",
+  }).stdout.trim();
+  out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
+  await mkdir(out, { recursive: true });
+  const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
+  let browser;
+  let server;
+  let summary = { total: 0, failedCount: 0, unjudgedCount: 0, failed: false };
+  try {
+    let dist;
+    let built;
+    if (givenDist) {
+      dist = path.resolve(givenDist);
+      built = `unverified: ${dist}`;
+    } else {
+      dist = path.join(temporary, "dist");
+      buildFront(dist);
+      built = "from source";
+    }
+    const served = await serve(
+      await servedFiles(dist, givenDist ? dist : path.join(web, "public")),
     );
-    record(viewport.name, "script errors after the states", [], problems.splice(0), "");
-    await context.close();
+    server = served.server;
+    const port = served.port;
+    browser = await chromium.launch({
+      channel,
+      ignoreDefaultArgs: ["--disable-back-forward-cache"],
+    });
+    const version = browser.version();
+    for (const viewport of VIEWPORTS) {
+      const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+      const problems = trackProblems(context);
+      const page = await context.newPage();
+      await page.goto(`http://127.0.0.1:${port}/front.html`);
+      await ready(page);
+      await page.evaluate(() => document.fonts.ready);
+      await proveShell(page, viewport, problems);
+      await proveSignIn(page, viewport.name);
+      await proveInvite(page, viewport.name);
+      record(
+        viewport.name,
+        "no sideways scroll after the states",
+        false,
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        ),
+        "",
+      );
+      record(viewport.name, "script errors after the states", [], problems.splice(0), "");
+      await context.close();
+    }
+    for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
+      await proveField(browser, `http://127.0.0.1:${port}`, viewport);
+    await proveSweep(browser, `http://127.0.0.1:${port}`);
+    await proveFrames(browser, `http://127.0.0.1:${port}`);
+    await proveAnswers(browser, `http://127.0.0.1:${port}`);
+    summary = summarizeRecords(records);
+    await writeFile(
+      path.join(out, "record.json"),
+      `${JSON.stringify(
+        {
+          commit: sha,
+          built,
+          source: await sourceProvenance(repo),
+          browser: `${channel} ${version}`,
+          records,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } finally {
+    await browser?.close();
+    server?.close();
+    if (temporary) await rm(temporary, { recursive: true, force: true });
   }
-  for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
-    await proveField(browser, `http://127.0.0.1:${port}`, viewport);
-  await proveSweep(browser, `http://127.0.0.1:${port}`);
-  await proveFrames(browser, `http://127.0.0.1:${port}`);
-  await proveAnswers(browser, `http://127.0.0.1:${port}`);
-  failed = records.some((one) => !one.ok);
-  await writeFile(
-    path.join(out, "record.json"),
-    `${JSON.stringify(
-      {
-        commit: sha,
-        built,
-        source: await sourceProvenance(repo),
-        browser: `${channel} ${version}`,
-        records,
-      },
-      null,
-      2,
-    )}\n`,
+  const unjudgedNote = summary.unjudgedCount ? `, ${summary.unjudgedCount} unjudged` : "";
+  console.log(
+    `${summary.total} checks, ${summary.failedCount} failed${unjudgedNote}; captures in ${out}`,
   );
-} finally {
-  await browser?.close();
-  server?.close();
-  if (temporary) await rm(temporary, { recursive: true, force: true });
+  process.exit(summary.failed ? 1 : 0);
 }
-console.log(
-  `${records.length} checks, ${records.filter((one) => !one.ok).length} failed; captures in ${out}`,
-);
-process.exit(failed ? 1 : 0);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}
