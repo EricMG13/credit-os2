@@ -36,6 +36,7 @@ NO_VALUATION = (
     "No Valuation: the run states no rating bucket, level or price for the issuer's instruments."
 )
 NO_SPONSORS = "The run's snapshot does not carry the sponsor names."
+_UNNAMED_ROW = "Unnamed row, name on Sources"
 _MISSING_KINDS = (snap.GAP, snap.ANALYST, snap.BLANK)
 _CURRENCY_SYMBOLS = {
     "USD": "$",
@@ -414,6 +415,8 @@ def _unique(label: str, taken: set[str], suffix: str = "") -> str:
     drawn, place = label, 1
     base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
     tail = label[len(base) :]
+    if tail and snap.contains_reference(f"{base} (2){tail}"):
+        base, tail = label, ""
     while drawn in taken:
         place += 1
         drawn = f"{base} ({place}){tail}"
@@ -444,9 +447,7 @@ def _model_section(
         )
         for name in names
     }
-    cleaned = {
-        n: (base or "Unnamed row, name on Sources") + tail for n, (base, tail) in parts.items()
-    }
+    cleaned = {n: (base or _UNNAMED_ROW) + tail for n, (base, tail) in parts.items()}
     # a name the cleaning left as written keeps its place; a later alike one is numbered
     taken.update(name for name in names if cleaned[name] == name)
     labels = {
@@ -1564,17 +1565,33 @@ class _Cleaner:
         """A row label: the name drawn without its closing code, the suffixes the builders added
         (and the run's `extras`) kept as they are."""
         base, suffix = self.label_parts(value, extras)
-        out = (base or "Unnamed row, name on Sources") + suffix
-        if snap.contains_reference(out):  # a suffix that reads as a reference with the name
-            return self._phrase(out) or "Unnamed row, name on Sources"
-        return out
+        return (base or _UNNAMED_ROW) + suffix
 
     def label_parts(self, value: str, extras: Sequence[str] = ()) -> tuple[str, str]:
         """(the drawn name, the drawn suffixes); the name is empty when none of its own remains."""
         base, parts = _peel_suffixes(value, extras, self.written)
-        if base == self.issuer:
-            return self.text(self.text(base) + "".join(self._suffix(p) for p in parts)), ""
-        return self._phrase(base), "".join(self._suffix(part) for part in parts)
+        head = self._head(base)
+        tail = ""
+        for part in parts:
+            drawn = self._suffix(part)
+            if drawn and self._safe_suffix(head, tail, drawn):
+                tail += drawn
+        return head, tail
+
+    def _head(self, base: str) -> str:
+        if base != self.issuer:
+            return self._phrase(base)
+        cleaned = self.text(base)
+        return "" if cleaned == snap.SOURCE_REFERENCE else cleaned
+
+    def _safe_suffix(self, head: str, tail: str, drawn: str) -> bool:
+        combined = head + tail + drawn
+        probe = (head or _UNNAMED_ROW) + tail + drawn
+        return not (
+            snap.contains_reference(probe)
+            or self._runs(combined)
+            or (combined != self.issuer and bool(_LEAKS.search(probe)))
+        )
 
     def _phrase(self, value: str) -> str:
         """One label phrase without its references (`snap.label_text`, never the sentence
@@ -1594,7 +1611,8 @@ class _Cleaner:
         if snap._balanced_brackets(body)[-1:] == [(0, len(body))] and body.startswith("("):
             name, tail = self.label_parts(body[1:-1])
             return f"{lead}({name}{tail})" if name else ""
-        return lead + self._phrase(body)
+        cleaned = self._phrase(body)
+        return f"{lead}{cleaned}" if cleaned else ""
 
     def issuer_slug(self, cleaned_issuer: str) -> str:
         slug = _slug(cleaned_issuer)

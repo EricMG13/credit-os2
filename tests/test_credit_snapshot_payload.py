@@ -1161,3 +1161,95 @@ def test_m1r_other_composed_and_numbered_surfaces_strip_bloomberg_codes(snapshot
     )
     p = payload_mod.build_payload(replace(interim, blocks=blocks))
     assert not any(code in text for _, text in outside_sources(p))
+
+
+# --- Fix round 2: row labels with a reference suffix (root-cause plan) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "extras", "issuer", "parts", "label"),
+    (
+        ("Closing Cash (G1)", (" (G1)",), "Acme plc", ("Closing Cash", ""), "Closing Cash"),
+        (
+            "Closing Cash (G1) (USD)",
+            (" (G1)", " (USD)"),
+            "Acme plc",
+            ("Closing Cash", " (USD)"),
+            "Closing Cash (USD)",
+        ),
+        ("Series A (G1)", (" (G1)",), "Acme plc", ("Series A", " (G1)"), "Series A (G1)"),
+        ("Acme plc (G1)", (" (G1)",), "Acme plc", ("Acme plc", ""), "Acme plc"),
+        ("p. 4 (G1)", (" (G1)",), "Acme plc", ("", ""), "Unnamed row, name on Sources"),
+        ("Closing Cash p. 4", (" p. 4",), "Acme plc", ("Closing Cash", ""), "Closing Cash"),
+        ("Fee (Acme CP-1)", (" (Acme CP-1)",), "Acme CP-1", ("Fee", ""), "Fee"),
+    ),
+)
+def test_r2_label_parts_drop_a_reference_suffix_and_keep_a_named_one(
+    value, extras, issuer, parts, label
+):
+    c = cleaner(issuer=issuer)
+    assert c.label_parts(value, extras) == parts
+    assert c.label(value, extras) == label
+
+
+def _model_rows(p: dict, title: str) -> list[dict]:
+    return [r for s in p["model"]["sections"] if s["title"] == title for r in s["rows"]]
+
+
+def _rows_named(snapshot: snap.Snapshot, rows: dict[str, str]) -> dict:
+    """The payload with the model rows renamed `rows` (old name to new name), in the
+    cells and in the CP-1 handoff alike, each new name's closing `(...)` as the row's own suffix."""
+    raw = snapshot.model_handoffs["CP-1"]
+    for old, new in rows.items():
+        raw = raw.replace(old.encode(), new.encode())
+    blocks = tuple(
+        replace(
+            b,
+            cells=tuple(
+                replace(
+                    c,
+                    row=rows[c.row],
+                    row_suffix=rows[c.row][rows[c.row].index(" (") :] if "(" in rows[c.row] else "",
+                )
+                if c.row in rows
+                else c
+                for c in b.cells
+            ),
+        )
+        for b in snapshot.blocks
+    )
+    return payload_mod.build_payload(
+        replace(snapshot, blocks=blocks, model_handoffs={**snapshot.model_handoffs, "CP-1": raw})
+    )
+
+
+def test_r2_a_repeated_reference_suffixed_row_is_numbered_without_the_reference(tmp_path):
+    interim = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    p = _rows_named(
+        interim,
+        {
+            "Restructuring costs": "Closing Cash",
+            "Pro forma acquisition EBITDA": "Closing Cash (G1)",
+        },
+    )
+    rows = [r for r in _model_rows(p, "Income statement") if r["label"].startswith("Closing")]
+    assert sorted(r["label"] for r in rows) == ["Closing Cash", "Closing Cash (2)"]
+    for r in rows:
+        assert "(G1)" not in r["id"] + r["label"] + r["display"]
+        assert r["label"] == r["display"]
+
+
+def test_r2_a_named_series_suffix_is_kept_and_numbered_whole(tmp_path):
+    interim = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    p = _rows_named(
+        interim,
+        {
+            "Restructuring costs": "Series A (G1)",
+            "Pro forma acquisition EBITDA": "Series A (G1) (G1)",
+        },
+    )
+    labels = sorted(
+        r["label"] for r in _model_rows(p, "Income statement") if r["label"].startswith("Series")
+    )
+    assert len(labels) == 2
+    assert all(not snap.contains_reference(label) for label in labels)

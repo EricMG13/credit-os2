@@ -9,11 +9,14 @@ and no traceback for a missing run, a refused run or a missing asset.
 
 from __future__ import annotations
 
+import errno
+import importlib.util
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Self
 
 import credit_snapshot_case as cs
 import pytest
@@ -171,4 +174,41 @@ def test_a_dot_run_folder_finds_its_stores_from_the_resolved_path(built, assets,
         cwd=built.folder,
     )
     assert "Traceback" not in done.stderr
-    assert done.returncode in (0, 2), done.stderr
+    assert done.returncode == 0, done.stderr
+    assert out.exists()
+
+
+def test_a_flush_that_cannot_reach_the_disk_raises_and_leaves_no_temporary_file(
+    tmp_path, monkeypatch
+):
+    spec = importlib.util.spec_from_file_location("credit_snapshot_preview_under_test", TOOL)
+    assert spec is not None and spec.loader is not None
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+
+    class FullDisk:
+        def __init__(self, folder: Path) -> None:
+            self.name = str(folder / "partial.tmp")
+            Path(self.name).write_text("", encoding="utf-8")
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self.close()
+
+        def write(self, _text: str) -> int:
+            return 0
+
+        def flush(self) -> None:
+            raise OSError(errno.ENOSPC, "disk full")
+
+        def close(self) -> None:
+            raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(
+        tool.tempfile, "NamedTemporaryFile", lambda *_, dir, **__: FullDisk(Path(dir))
+    )
+    with pytest.raises(OSError, match="disk full"):
+        tool._write(tmp_path / "out.html", "<html></html>")
+    assert list(tmp_path.iterdir()) == []

@@ -74,8 +74,10 @@ def _write(out: Path, text: str) -> None:
         temp = Path(handle.name)
         try:
             handle.write(text)
+            handle.flush()
         except BaseException:
-            handle.close()
+            with contextlib.suppress(OSError):
+                handle.close()
             with contextlib.suppress(OSError):
                 temp.unlink()
             raise

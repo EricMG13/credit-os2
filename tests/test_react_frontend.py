@@ -1829,3 +1829,46 @@ def test_uncached_fallback_rejects_a_non_bytes_page(
     monkeypatch.setattr(credit_snapshot_html, "html_bytes", lambda _p, *, assets_dir=None: None)
     with pytest.raises(TypeError, match="bytes"):
         deliverables._cached_report(run, assets_dir=tmp_path)
+
+
+def test_a_swapped_public_fonts_folder_misses_the_cache_and_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = tmp_path / "project" / "web"
+    shutil.copytree(credit_snapshot_html.default_project_root() / "web" / "public", web / "public")
+    _bundle(web / "dist" / "snapshot-assets", "/* v1 */\n")
+    monkeypatch.setattr(credit_snapshot_html, "default_project_root", lambda: web.parent)
+    run = _asset_run(tmp_path)
+    deliverables.clear_cache()
+    before = deliverables._cache_key(run, None)
+    assert b"/* v1 */" in deliverables._cached_report(run)
+    moved = tmp_path / "moved-fonts"
+    (web / "public" / "fonts").rename(moved)  # the files keep their inodes and bytes
+    (web / "public" / "fonts").symlink_to(moved, target_is_directory=True)
+    assert deliverables._cache_key(run, None) != before
+    with pytest.raises(ValueError, match="link"):
+        deliverables._cached_report(run)
+
+
+def test_feed_asset_reads_through_read_regular_and_folds_a_failed_read_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asset = tmp_path / "a.bin"
+    asset.write_bytes(b"abc")
+    seen: list[Path] = []
+
+    def digest(read: Any) -> bytes:
+        monkeypatch.setattr(deliverables.http_base, "read_regular", read)
+        hasher = hashlib.sha256()
+        deliverables._feed_asset(hasher, asset)
+        return hasher.digest()
+
+    def none(path: Path, _log: Any, **_: Any) -> None:
+        seen.append(path)
+
+    def broken(path: Path, _log: Any, **_: Any) -> bytes:
+        raise OSError(5, "input/output error")
+
+    assert digest(none) == digest(broken)
+    assert seen == [asset]
+    assert digest(lambda path, _log, **_: b"abc") != digest(none)

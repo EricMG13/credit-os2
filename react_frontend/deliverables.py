@@ -233,9 +233,10 @@ def _feed_asset(hasher: Any, path: Path) -> None:
     else:
         hasher.update(f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}".encode())
         try:
-            hasher.update(hashlib.sha256(path.read_bytes()).digest())
+            data = http_base.read_regular(path, _LOG)
         except OSError:
-            hasher.update(b"MISS")
+            data = None
+        hasher.update(b"MISS" if data is None else hashlib.sha256(data).digest())
 
 
 def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str:
@@ -249,6 +250,7 @@ def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str
         effective / "snapshot.js",
         effective / "snapshot.css",
         root / "public" / "symbol.svg",
+        root / "public" / "fonts",
         *(root / "public" / "fonts" / name for _, name, _, _ in credit_snapshot_html.FONT_FILES),
     ):
         _feed_asset(hasher, asset)
