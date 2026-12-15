@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — fast tests run in shards (owner: "all fast test should be sharded")
+
+- **Scope:** `tools/fast_tests.sh` runs one pytest process per core through the existing `PYTEST_SHARD_*` hook and fails if any shard fails; `tests/test_fast_tests_script.py` covers that.
+- **Ledger:** written by the session, without sub-agents.
+  - task=shard-fast-tests agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** no independent review.
+
 ## 2026-12-15 — nothing heavy runs on the owner's Mac (owner ruling)
 
 - **Scope:** ruling `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `AGENTS.md`, the PR manager skill, `docs/QUALITY-GATE.md` and the `fast_tests.sh` comment updated to match.
