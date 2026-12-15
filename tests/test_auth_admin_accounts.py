@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from account_fixtures import make_account
 from auth_provider import TENANT_ID
 from test_auth_routes import (
     ADMIN_PASSCODE,
@@ -53,20 +54,16 @@ def create_account(
     created = at or datetime.now(UTC)
     db = store.open_db(accounts_dir)
     try:
-        account = store.register_reader(
+        account = make_account(
             db,
+            name,
+            f"{name.lower().replace(' ', '.')}@example.org",
+            profile_type,
+            now=created,
             tenant_id=TENANT_ID,
             object_id=str(uuid4()),
-            name=name,
-            email=f"{name.lower().replace(' ', '.')}@example.org",
-            given_name=None,
-            family_name=None,
-            now=created,
         )
-        if profile_type != "reader":
-            store.set_profile_type(db, account.id, profile_type)
-            account = store.account_by_id(db, account.id)
-            assert account is not None
+        assert account is not None
         token = sessions.mint_session(db, account.id, now=created) if mint else ""
         return account, token
     finally:

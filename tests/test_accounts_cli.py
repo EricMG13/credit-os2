@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import cli, store
 from deploy_workflow.accounts.passcodes import set_passcode
@@ -83,16 +84,7 @@ def seed(d: Path) -> None:
         ("o-1", "A. Kovac", "a.kovac@example.org"),
         ("o-2", "B. Novak", "b.novak@example.org"),
     ):
-        store.register_reader(
-            db,
-            tenant_id="t-1",
-            object_id=oid,
-            name=name,
-            email=email,
-            given_name=None,
-            family_name=None,
-            now=now,
-        )
+        make_account(db, name, email, now=now, tenant_id="t-1", object_id=oid)
     store.disable_account(db, 2)
     store.set_profile_type(db, 2, "admin")
     db.close()

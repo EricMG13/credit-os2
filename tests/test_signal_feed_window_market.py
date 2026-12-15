@@ -13,25 +13,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from account_fixtures import account as value_account
 from signal_ai_fakes import environ, write_ruling
 
-from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply
 from deploy_workflow.signal import ai_ledger, ai_run, feedview, issuers, market, service, store
 from deploy_workflow.signal.routing import Incoming
 from deploy_workflow.signal.store import MARKET, VENDOR_EMAIL, open_db, set_source_state
 
-READER = Account(
-    id=1,
+READER = value_account(
+    1,
+    "Reader",
+    "reader@example.org",
+    "reader",
     tenant_id="00000000-0000-4000-8000-000000000001",
     object_id="00000000-0000-4000-8000-000000000002",
-    display_name="Reader",
-    email="reader@example.org",
-    given_name=None,
-    family_name=None,
-    profile_type="reader",
     created_at=datetime(2026, 11, 26),
-    disabled=False,
 )
 
 
