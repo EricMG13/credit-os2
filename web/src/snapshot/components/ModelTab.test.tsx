@@ -516,6 +516,7 @@ describe("display polish", () => {
     expect(cellAt("r-ebitda", "B1")).toHaveTextContent("298.1");
     expect(cellAt("r-ebitda", "B1")).not.toHaveTextContent(RAW);
     fireEvent.click(cellAt("r-ebitda", "B1"));
+    expect(screen.getByRole("textbox", { name: "Cell value" })).toHaveValue(RAW);
     press(cellAt("r-ebitda", "B1"), "Enter");
     expect(screen.getByRole("textbox", { name: "Edit Adj. EBITDA" })).toHaveValue(RAW);
   });

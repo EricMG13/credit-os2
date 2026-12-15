@@ -4,7 +4,7 @@ import { useState, type Dispatch, type ReactNode, type SetStateAction } from "re
 import { solveCapitalStructureValuation } from "../engines/recommendationEngine";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import { fmtNum, parseNum, ScrollRegion } from "./ChartPrimitives";
-import { BUTTON, FIELD, orDash, Panel } from "./Panel";
+import { BUTTON, FIELD_BASE, orDash, Panel } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const HEAD = [
@@ -68,7 +68,7 @@ function NumberField({
           aria-label={label}
           inputMode="decimal"
           disabled={note !== undefined}
-          className={`${FIELD} w-24`}
+          className={`${FIELD_BASE} w-24`}
           value={text}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -117,7 +117,7 @@ export function CapitalStructureTable({
     edit && written === null ? (
       <input
         aria-label={label}
-        className={`${FIELD} ${width}`}
+        className={`${FIELD_BASE} ${width}`}
         value={analyst.inputs[key] ?? ""}
         onChange={(e) => {
           setInput(key, e.target.value);

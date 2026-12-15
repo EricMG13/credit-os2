@@ -21,7 +21,7 @@ import {
   GRID,
   parseNum,
 } from "./ChartPrimitives";
-import { FIELD, orDash } from "./Panel";
+import { FIELD_BASE, orDash } from "./Panel";
 import { TraceButton, TraceContext } from "./TraceButton";
 
 type Row = SnapshotPayload["relativeValue"]["peerRows"][number];
@@ -85,7 +85,7 @@ export function RelativeValueSection({
     return edit && row[side] === null ? (
       <input
         aria-label={`${side === "bid" ? "Bid" : "Ask"} ${row.name}`}
-        className={`${FIELD} w-20`}
+        className={`${FIELD_BASE} w-20`}
         value={analyst.inputs[key] ?? ""}
         onChange={(e) => {
           const { value } = e.target;

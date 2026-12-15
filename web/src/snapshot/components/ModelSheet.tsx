@@ -459,8 +459,8 @@ function AsReportedTables({ tables }: { tables: readonly AsReportedTable[] }) {
         </span>
       </button>
       {open &&
-        tables.map((table) => (
-          <div key={table.title} className="space-y-1">
+        tables.map((table, index) => (
+          <div key={`${table.title}-${String(index)}`} className="space-y-1">
             <h3 className="text-sm font-medium text-text-primary">{table.title}</h3>
             <div
               {...SCROLL_FOCUS}
@@ -498,13 +498,17 @@ function AsReportedTables({ tables }: { tables: readonly AsReportedTable[] }) {
                         const cell = row.cells[column];
                         return (
                           <td key={column} className="px-2 py-1 text-right text-text-primary">
-                            {cell === undefined || cell.display.trim() === "" ? "–" : cell.display}
-                            {cell?.traceId != null && (
-                              <TraceButton
-                                traceId={cell.traceId}
-                                label={`${row.label} ${column}`}
-                              />
-                            )}
+                            <span className="inline-flex items-center gap-1">
+                              {cell === undefined || cell.display.trim() === ""
+                                ? "–"
+                                : cell.display}
+                              {cell?.traceId != null && (
+                                <TraceButton
+                                  traceId={cell.traceId}
+                                  label={`${row.label} ${column}`}
+                                />
+                              )}
+                            </span>
                           </td>
                         );
                       })}

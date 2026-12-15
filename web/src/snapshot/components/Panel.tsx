@@ -7,8 +7,10 @@ export const orDash = (value: string | null): string =>
 
 export const SELECTED = "bg-surface-selected ring-1 ring-inset ring-action";
 
-export const FIELD =
-  "min-h-8 w-full border-0 border-b border-border-control bg-transparent text-sm text-text-primary";
+export const FIELD_BASE =
+  "min-h-8 border-0 border-b border-border-control bg-transparent text-sm text-text-primary";
+
+export const FIELD = `${FIELD_BASE} w-full`;
 
 export const BUTTON =
   "inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-ds-xs px-3 text-sm font-medium";
