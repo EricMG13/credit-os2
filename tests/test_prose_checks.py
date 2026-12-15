@@ -1612,9 +1612,13 @@ def test_each_date_and_label_form_the_rule_names_needs_no_figure_in_the_lead(lab
 
 def test_a_label_the_rule_does_not_name_is_still_refused() -> None:
     assert "3Q25" not in READER_METADATA_RULES
+    assert "31/12/2025" not in READER_METADATA_RULES
     paragraph = "  **Liquidity is adequate.** It held at 3Q25.\n"
     doc = f"{_LEAD_DOC}- Lead: Liquidity is adequate.\n{paragraph}"
     (issue,) = lead_issues("CP-1", doc)
+    assert "include a stated figure" in issue
+    dated = doc.replace("3Q25", "31/12/2025")
+    (issue,) = lead_issues("CP-1", dated)
     assert "include a stated figure" in issue
 
 
