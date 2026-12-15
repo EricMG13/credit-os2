@@ -236,8 +236,9 @@ def _printable(text: str) -> str:
 
 
 def _confirmed(lines: Sequence[str]) -> bool:
-    """Print `lines`, then ask once, on standard output. Only exactly `yes` (the line end removed) is a yes; a line
-    with no line end is input that ended. The answer is never echoed."""
+    """Print `lines`, then ask once, on standard output. Only exactly `yes` (the line end
+    removed) is a yes; a line with no line end is input that ended. The answer is never
+    echoed."""
     try:
         for text in lines:
             print(text)
