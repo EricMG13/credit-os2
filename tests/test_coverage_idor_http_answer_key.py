@@ -222,6 +222,8 @@ def _seed_workspace(root: Path, *, analyst_a_id: int | None) -> tuple[str, str]:
         "activity": {},
         "chips": {},
     }
+    for suffix in ("", "-wal", "-shm"):
+        (layout.engine / "library" / f"library.db{suffix}").unlink(missing_ok=True)
     (layout.engine / "library" / "data.js").write_text(
         f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8"
     )

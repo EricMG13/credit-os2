@@ -133,6 +133,7 @@ const FULL = {
     },
   ],
   header_changes: ["header changed: Towers, Maturity date moved from column F to G"],
+  notices: [],
   mapping: [
     { tab: "Telecoms", l1: "Communications", l2: "Telecommunications" },
     { tab: "Cable", l1: "Communications", l2: "Media" },
@@ -200,6 +201,7 @@ const EMPTY = {
   reader: "not started",
   tabs: [],
   header_changes: [],
+  notices: [],
   mapping: [],
   aliases: [],
   unmatched: [],
@@ -864,5 +866,60 @@ describe("K7-8 the path field help", () => {
     await loaded();
     // PROPOSED copy (coordinator, L-S4b2): the owner may reword it; change this line with it.
     expect(helpOf()).toContain("Absolute path to the RV book (.xlsx).");
+  });
+});
+
+describe("RV-N the RV book notices", () => {
+  const BLANK = "Currency blank, read as USD: Loans row 11";
+  const OTHER = "Currency other than USD: Loans row 10 (EUR)";
+
+  /** The list that follows the exact `Notices` heading, found through the heading. */
+  const noticeList = () => {
+    const heading = screen.getByRole("heading", { name: "Notices" });
+    const list = heading.parentElement?.querySelector("ul");
+    if (!list) throw new Error("no list under the Notices heading");
+    return list;
+  };
+  const texts = () =>
+    within(noticeList())
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+
+  it("draws each notice word for word, in the order sent, after Header changes", async () => {
+    stubFetch(() => ({ body: { ...FULL, notices: [BLANK, OTHER] } }));
+    render(<MarketFileSettings />);
+    await loaded();
+    const changes = screen.getByRole("heading", { name: "Header changes" });
+    const notices = screen.getByRole("heading", { name: "Notices" });
+    expect(texts()).toEqual([BLANK, OTHER]);
+    expect(
+      changes.compareDocumentPosition(notices) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("draws a repeated notice twice without a duplicate-key error", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubFetch(() => ({ body: { ...FULL, notices: [BLANK, OTHER, BLANK] } }));
+    render(<MarketFileSettings />);
+    await loaded();
+    expect(texts()).toEqual([BLANK, OTHER, BLANK]);
+    const logged = errors.mock.calls.map((call) => call.map(String).join(" "));
+    expect(logged.filter((line) => /same key|unique "key"/i.test(line))).toEqual([]);
+  });
+
+  it("draws no Notices heading for an empty list", async () => {
+    stubFetch(() => ({ body: { ...FULL, notices: [] } }));
+    render(<MarketFileSettings />);
+    await loaded();
+    expect(screen.getByRole("heading", { name: "Header changes" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Notices" })).toBeNull();
+  });
+
+  it("draws notices when there are no header changes, and no Header changes heading", async () => {
+    stubFetch(() => ({ body: { ...FULL, header_changes: [], notices: [BLANK, OTHER] } }));
+    render(<MarketFileSettings />);
+    await loaded();
+    expect(texts()).toEqual([BLANK, OTHER]);
+    expect(screen.queryByRole("heading", { name: "Header changes" })).toBeNull();
   });
 });

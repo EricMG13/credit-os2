@@ -1,12 +1,17 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { MotionGlobalConfig } from "motion/react";
 import { afterEach, expect, it } from "vitest";
 import { MonitorLens } from "./MonitorLens";
 import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
+import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { ScreenerLens } from "./ScreenerLens";
 import { resolveColumns, screenerCell } from "./screenerPacks";
-import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
+import type { MetaPayload, QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  MotionGlobalConfig.skipAnimations = true;
+});
 
 it("shows each instrument's currency and its best available identifier in the name cell", () => {
   const name = "Alder Fabrication Inc";
@@ -37,7 +42,7 @@ it("shows each instrument's currency and its best available identifier in the na
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
   const nameCells = screen
     .getAllByRole("button", { name: `Open details for ${name}` })
-    .map((button) => button.closest("td"));
+    .map((button) => button.closest('[role="cell"]')); // D645
   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
     expect.stringMatching(/EUR.*alder-eur/),
     expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*GBP · BBG000ALDGBP$/),
@@ -131,4 +136,31 @@ it("keeps a plain workbook Size on its written scale in the Screener", () => {
   const [column] = resolveColumns(["rv.Size"], "market_rv", "instruments");
   if (!column) throw new Error("Size column is unavailable");
   expect(screenerCell(row, column, null).text).toBe("250,000,000");
+});
+
+it("keeps the active Coverage lens marker opaque at mount and lens buttons visible in forced colors", () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const meta: MetaPayload = {
+    totalCount: 0,
+    rvLoaded: false,
+    taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
+    runSectors: [],
+    runStates: [],
+    pathways: [],
+    currencies: [],
+    instrumentCurrencies: [],
+    ratingBuckets: [],
+    portfolios: [],
+    recReferences: [],
+    watchlists: [],
+    periods: [],
+    signalState: "ok",
+  };
+  render(<ScopeBar meta={meta} selection={DEFAULT_SELECTION} onChange={() => {}} />);
+  const nav = screen.getByRole("navigation", { name: "Coverage lenses" });
+  const marker = nav.querySelector<HTMLElement>("[data-motion]");
+  expect(marker?.style.opacity).toBe("1");
+  for (const button of within(nav).getAllByRole("button")) {
+    expect(button.className).toContain("forced-colors:border-[Canvas]");
+  }
 });

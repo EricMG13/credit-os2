@@ -60,7 +60,7 @@ it("AK-X5: the details button is reachable by name and opens the drawer", () => 
 it("AK-X6: with no report the name is text plus No report yet and the row still opens the drawer", () => {
   const onIssuer = draw([{ ...base, runFolder: undefined }]);
   expect(screen.queryByRole("link", { name: NAME })).toBeNull();
-  const cell = screen.getByText(NAME).closest("td");
+  const cell = screen.getByText(NAME).closest('[role="cell"]'); // D645
   expect(cell).not.toBeNull();
   expect(within(cell as HTMLElement).getByText("No report yet")).toBeVisible();
   fireEvent.click(screen.getByRole("cell", { name: "Industrials" }));

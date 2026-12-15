@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
 import { ReviewSheet } from "./ReviewSheet";
@@ -101,20 +101,29 @@ describe("ReviewSheet", () => {
     expect(
       within(decision).getByRole("region", { name: "What leaves the building" }),
     ).toBeInTheDocument();
-    const inputs = screen.getByRole("region", { name: "What will run" });
+    const trigger = screen.getByRole("button", {
+      name: /^Everything Submit sends/u,
+      expanded: false,
+    });
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing Everything Submit sends panel");
+    expect(panel).toHaveAttribute("hidden", "until-found");
+    const inputs = within(panel).getByRole("region", { hidden: true });
+    expect(inputs).toHaveAttribute("aria-label", "What will run");
     expect(followsInDocument(limits, inputs)).toBe(true);
     expect(decision).not.toContainElement(inputs);
     // One disclosure, closed until opened, holds every input; nothing is left out of it.
-    const disclosure = inputs.closest("details");
+    const disclosure = inputs.closest('[hidden="until-found"]');
     expect(disclosure).not.toBeNull();
-    expect(disclosure).not.toHaveAttribute("open");
-    expect(disclosure?.querySelector("summary")).toHaveTextContent("Everything Submit sends");
+    expect(disclosure?.id).toBe(trigger.getAttribute("aria-controls"));
+    expect(trigger).toHaveTextContent("Everything Submit sends");
     for (const title of ["Issuer and documents", "Purpose and modules", "Context"])
       expect(within(decision).queryByRole("group", { name: title })).toBeNull();
   });
 
   it("C2-007 still draws every block and its rows, including those that are not given", () => {
     renderSheet();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = screen.getByRole("region", { name: "What will run" });
     for (const title of [
       "Issuer and documents",
@@ -139,6 +148,7 @@ describe("ReviewSheet", () => {
   // (StartRun.tsx, "wrap-anywhere" with "min-w-0"); the C2-001 probe measures it in a browser.
   it("C2-001 lets an unbroken file name and issuer name wrap inside the sheet", () => {
     renderSheet();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = screen.getByRole("region", { name: "What will run" });
     expect(inputs).toHaveClass("min-w-0", "wrap-anywhere");
     for (const name of ["Issuer and documents", "Purpose and modules", "Context"]) {
@@ -157,6 +167,7 @@ describe("ReviewSheet", () => {
   // the button below the title instead, and the title then breaks only if one word cannot fit.
   it("C2-001 lets a block's Edit button drop below its title instead of squeezing the title", () => {
     renderSheet();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = screen.getByRole("region", { name: "What will run" });
     for (const name of ["Issuer and documents", "Purpose and modules", "Context"]) {
       const group = within(inputs).getByRole("group", { name });
@@ -173,6 +184,7 @@ describe("ReviewSheet", () => {
   it("C2-001 lets the Leave out label wrap inside the limit card", () => {
     renderSheet(deepNoAgreement);
     const limits = screen.getByRole("region", { name: "Limits to decide" });
+    fireEvent.click(screen.getByRole("button", { name: /^How to lift it$/u, expanded: false }));
     const leave = within(limits).getByRole("button", {
       name: "Leave out Legal & covenants and Recovery & fulcrum",
     });
@@ -208,6 +220,7 @@ describe("the files fetched from the SEC", () => {
         ],
       },
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const inputs = screen.getByRole("region", { name: "What will run" });
     const heading = within(inputs).getByText("Fetched from the SEC");
     expect(heading.nextElementSibling).toHaveTextContent(
@@ -245,6 +258,7 @@ describe("ReviewSheet comparison history", () => {
         overflow_count: overflow,
       },
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const context = screen.getByRole("group", { name: "Context" });
     expect(within(context).getByText(line, { exact: true })).toBeInTheDocument();
   });

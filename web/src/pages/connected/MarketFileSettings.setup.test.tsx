@@ -75,6 +75,7 @@ const FRESH = {
   in_flight_since: null,
   tabs: [TELECOMS_TAB, SOFTWARE_TAB],
   header_changes: [],
+  notices: [],
   mapping: [] as { tab: string; l1: string; l2: string }[],
   bics: BICS,
   aliases: [] as { name: string; borrower_name: string }[],
