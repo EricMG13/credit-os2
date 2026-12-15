@@ -1,11 +1,16 @@
 """The accounts command line.
 
 Commands: `passcode set <type>`, `accounts list`, `accounts disable <id>`, `accounts enable <id>`,
-`accounts type <id> <type>` and `accounts analyst-name <id> <name>`. `--accounts-dir` goes before
+`accounts type <id> <type>`, `accounts analyst-name <id> <name>` and
+`accounts invite-admin --email <email> [--name <name>]`. `--accounts-dir` goes before
 the group, between the group and the action, or after the action; the rightmost one wins.
 
 A passcode is read only with `getpass.getpass` at a terminal, never from an argument, an
 environment variable or a pipe. Nothing here logs, and no message carries a passcode.
+
+`invite-admin` shows an invite code once, on standard output at a terminal; the code is never
+logged, put in a message, an argument, the environment or a file. What it says before the question,
+the question and the invite go to standard output; a refusal goes only to the error stream.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from deploy_workflow.accounts import passcodes, store
+from deploy_workflow.accounts import credentials, invites, passcodes, store
 
 _ENV_FOLDER = "CREDIT_OS_ACCOUNTS_DIR"
 _NO_FOLDER = f"error: name the account store's folder with --accounts-dir or {_ENV_FOLDER}"
@@ -37,6 +42,18 @@ _NOT_UNDERSTOOD = (
 _NO_STORE = f"error: there is no account store in {{folder}}; check --accounts-dir or {_ENV_FOLDER}"
 _NOT_TEXT = "error: the passcode could not be read as text; nothing was set"
 _DIFFER = "error: the two entries differ; nothing was set"
+_NO_TERMINAL = (
+    "error: run this at a terminal: the invite code is shown once on screen and written nowhere"
+)
+_EXTRA = "error: invite-admin takes only --name and --email; nothing was changed"
+_BAD_EMAIL = "error: --email is not a usable sign-in address; nothing was changed"
+_BAD_NAME = (
+    f"error: --name needs 1 to {store.MAX_DISPLAY_NAME} printable characters; nothing was changed"
+)
+_NAME_NEEDED = "error: no account holds this email, so --name is required; nothing was changed"
+_QUESTION = "Type yes to continue: "
+_NOT_CONFIRMED = "error: not confirmed; nothing was changed"
+_NO_ANSWER = "error: the answer could not be read; nothing was changed"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -83,6 +100,9 @@ def _parser() -> argparse.ArgumentParser:
     analyst_name = command(accounts, "analyst-name")
     analyst_name.add_argument("id", type=_account_id)
     analyst_name.add_argument("name", nargs="+")
+    invite_admin = command(accounts, "invite-admin")
+    invite_admin.add_argument("--name", default=None)
+    invite_admin.add_argument("--email", required=True)
     return parser
 
 
@@ -190,11 +210,142 @@ def _serve(folder: Path, args: argparse.Namespace) -> int:
     return 2
 
 
+def _both_terminals() -> bool:
+    return (
+        sys.stdin is not None
+        and sys.stdout is not None
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    )
+
+
+def _holder(db: sqlite3.Connection, email_key: str) -> store.Account | None:
+    """The account whose `email_key` is this one; an account without a key holds no email here."""
+    row = db.execute("SELECT id FROM accounts WHERE email_key=?", (email_key,)).fetchone()
+    return None if row is None else store.account_by_id(db, int(row["id"]))
+
+
+def _confirmed() -> bool:
+    """Ask once. Only exactly `yes` (the line end removed) is a yes; the answer is never echoed."""
+    try:
+        answer = input(_QUESTION)
+    except (EOFError, KeyboardInterrupt, UnicodeDecodeError):  # fixed text: no typed byte shown
+        print(_NO_ANSWER, file=sys.stderr)
+        return False
+    if answer != "yes":
+        print(_NOT_CONFIRMED, file=sys.stderr)
+        return False
+    return True
+
+
+def _recover(
+    db: sqlite3.Connection, account: store.Account, *, name_given: bool
+) -> tuple[store.Account, invites.Invite] | None:
+    """Make an existing account an enabled Admin with a fresh invite, after a yes. One transaction;
+    a failure inside changes nothing. None when the answer was not a yes."""
+    if name_given:
+        print(f"--name is ignored: the account keeps its name {account.display_name}")
+    print(
+        f"This makes {account.display_name} an Admin, enables the account, ends its sessions and"
+        " removes its passcode."
+    )
+    if not _confirmed():
+        return None
+    made = invites._make_invite(datetime.now(UTC))  # hashed before the write lock
+    with store.write_transaction(db):
+        store._enable_account_locked(db, account.id)
+        db.execute("UPDATE accounts SET profile_type='admin' WHERE id=?", (account.id,))
+        reset = invites._reset_locked(db, account.id, made)
+    return reset, invites.Invite(invites.print_code(made.code), made.expires)
+
+
+def _print_invite(account: store.Account, invite: invites.Invite) -> None:
+    print(
+        f"Invite for {account.display_name} <{account.email}> (Admin)\n"
+        f"Code: {invite.code}\n"
+        f"Valid until {invite.expires_at:%Y-%m-%d %H:%M} UTC. It works once and cannot be shown"
+        " again.\n"
+        'Open Credit OS, choose "I have an invite", and set your passcode.'
+    )
+
+
+def _invite_in(
+    db: sqlite3.Connection, email: str, name: str | None, *, name_given: bool, email_key: str
+) -> int:
+    account = _holder(db, email_key)
+    if account is not None:
+        done = _recover(db, account, name_given=name_given)
+    elif name is None:
+        print(_NAME_NEEDED, file=sys.stderr)
+        return 2
+    else:
+        done = invites.create_account(
+            db, name=name, email=email, profile_type="admin", now=datetime.now(UTC)
+        )
+    if done is None:
+        return 2
+    _print_invite(*done)  # only after the commit
+    return 0
+
+
+def _checked_name(given: str | None) -> tuple[bool, str | None]:
+    """(ok, cleaned name); a refused name is reported without being echoed."""
+    if given is None:
+        return True, None
+    try:
+        return True, invites._check_name(given)
+    except invites.InvalidName:
+        print(_BAD_NAME, file=sys.stderr)
+        return False, None
+
+
+def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[str, str]) -> int:
+    """Spec section 8, in order: terminals, then the arguments, only then the store."""
+    if not _both_terminals():
+        print(_NO_TERMINAL, file=sys.stderr)
+        return 2
+    if extra:  # never repeated: it may be a code or a passcode
+        print(_EXTRA, file=sys.stderr)
+        return 2
+    email_key = credentials.normalise_email(args.email)
+    if email_key is None:
+        print(_BAD_EMAIL, file=sys.stderr)
+        return 2
+    ok, name = _checked_name(args.name)
+    if not ok:
+        return 2
+    folder = _folder(args.accounts_dir, env)
+    if folder is None:
+        print(_NO_FOLDER, file=sys.stderr)
+        return 2
+    if name is None and _absent(folder / "accounts.db"):  # a new email: nothing to create yet
+        print(_NAME_NEEDED, file=sys.stderr)
+        return 2
+    try:
+        db = store.open_db(folder)  # the one accounts action that may create the store
+        try:
+            return _invite_in(
+                db, args.email, name, name_given=args.name is not None, email_key=email_key
+            )
+        finally:
+            db.close()
+    except store.StoreError as error:
+        print(f"error: {error}", file=sys.stderr)
+    except (sqlite3.Error, OSError) as error:
+        print(
+            f"error: the account store {folder / 'accounts.db'} cannot be used: {error}",
+            file=sys.stderr,
+        )
+    return 2
+
+
 def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     env = os.environ if environ is None else environ
     try:
         parser = _parser()
         args, extra = parser.parse_known_args(argv)
+        if args.group == "accounts" and args.action == "invite-admin":
+            return _invite_admin(args, extra, env)
         if any(item.startswith("-") for item in extra):  # an unknown or abbreviated option
             parser.error("")
     except SystemExit as exit_:
