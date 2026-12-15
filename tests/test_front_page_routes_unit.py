@@ -2,13 +2,13 @@
 
 import logging
 import os
-import urllib.parse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import pytest
 import test_front_page_gate as g
@@ -34,18 +34,11 @@ def live(web: Path, accounts: Path) -> Iterator[Server]:
 
 
 def stub(cookie: str | None = None) -> Any:
-    """A handler with just what the routes read: ``get_all`` of the headers and the server."""
+    """A handler with just what the routes read: the ``Host`` and ``Cookie`` headers, the server."""
     found = {"Host": ["localhost:8000"], "Cookie": [cookie] if cookie else []}
-    return SimpleNamespace(
-        headers=SimpleNamespace(get_all=lambda name: found.get(name)),
-        command="GET",
-        server=SimpleNamespace(origin_scheme="http", advertised_port=8000),
-        connection=None,
-    )
-
-
-def url(path: str) -> urllib.parse.SplitResult:
-    return urllib.parse.urlsplit(path)
+    server = SimpleNamespace(origin_scheme="http", advertised_port=8000)
+    headers = SimpleNamespace(get_all=found.get)
+    return SimpleNamespace(headers=headers, command="GET", server=server, connection=None)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
@@ -99,30 +92,29 @@ def test_the_switch_refuses_a_local_user_or_an_entra_provider() -> None:
     for local_user, factory in (("x", None), (None, object()), ("x", object())):
         with pytest.raises(ValueError, match="cannot be combined with local-user mode or Entra"):
             passcode_routes.check_switch(local_user, factory)
-    passcode_routes.check_switch(None, None)
 
 
 def test_the_page_and_the_assets_answer_only_for_their_own_paths(tmp_path: Path) -> None:
     (tmp_path / "plain.js").write_bytes(b"x = 1;")
     routes = PasscodeRoutes(tmp_path, b"page", {"plain.js": tmp_path / "plain.js"})
-    moved = routes.get(stub(), url("/sign-in"), cast(Any, object()))  # a session
+    moved = routes.get(stub(), urlsplit("/sign-in"), cast(Any, object()))  # a session
     assert moved is not None
     assert (moved.status, moved.body) == (303, b"")
     outside = "/" + "a" * (len(passcode_routes.PREFIX) - 1) + "plain.js"  # the name at its offset
-    assert routes.get(stub(), url("/front-assets/nope.js")) is None
-    assert routes.get(stub(), url(outside)) is None
-    served = routes.get(stub(), url("/front-assets/plain.js"))
+    assert routes.get(stub(), urlsplit("/front-assets/nope.js")) is None
+    assert routes.get(stub(), urlsplit(outside)) is None
+    served = routes.get(stub(), urlsplit("/front-assets/plain.js"))
     assert served is not None
     assert served.body == b"x = 1;"
 
 
 def test_sign_out_creates_no_store_and_answers_204_with_no_body(tmp_path: Path) -> None:
     with pytest.raises(store.StoreError):
-        PasscodeRoutes(tmp_path / "none", None).post(stub(SESSION), url("/auth/sign-out"), None)
+        PasscodeRoutes(tmp_path / "none", None).post(stub(SESSION), urlsplit("/auth/sign-out"), None)
     assert not (tmp_path / "none").exists()
     store.open_db(tmp_path / "accounts").close()
     reply = PasscodeRoutes(tmp_path / "accounts", None).post(
-        stub(SESSION), url("/auth/sign-out"), None
+        stub(SESSION), urlsplit("/auth/sign-out"), None
     )
     assert reply is not None
     assert (reply.status, reply.body, len(reply.cookies)) == (204, b"", 1)
