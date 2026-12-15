@@ -7,69 +7,75 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-15 — B3c: host command `accounts invite-admin` (#786, merged `69a79e800`)
 
 - **Scope:** `src/deploy_workflow/accounts/cli.py`, first Admin and recovery, plus `tests/test_invite_admin_tty.py` from the fix round. Answer key (`tests/test_invite_admin_cli.py`, `tests/test_invite_admin_refusals.py`) written first on `fp/b3c-key`; no writer edited it. Candidate `b308a58e6` (899 lines, accepted D1150).
-- **Reviews:** Gemini (`gemini-4-neon-xhigh`), one batched review of the whole diff: approved, two Low, both fixed. Five in-diff Lows applied after it with no review round. 66 affected test files: 1,326 passed, 46 skipped on the earlier head; on the final commit 1,327 passed and one failed, `test_perf_budgets` (a millisecond limit under load).
+- **Reviews** (from the PR body; seats read the code, none ran anything): Gemini `gemini-4-neon-xhigh` slot B at `8e3a7a4cd` APPROVED, 3 Low, applied in the fix round; `mx-adversary` at `8e3a7a4cd` reopened with 2 Medium, fixed in round 1 and closed by its scoped re-review at `21488fd10` (pass, 2 Low, applied in `65c1435f9`); pre-merge `mx-architect` at `2dfd300c0` pass, 2 Low; Gemini pre-merge and combined pass 2 at `2dfd300c0` APPROVED; `/security-review` at `2dfd300c0` no findings; `/code-review` 5 nits, the in-diff ones applied after in `b14221dc3`, `d77826ebd` and `b308a58e6` with no review round. A mypy gate fix at head `bd675fb84` was not re-reviewed.
+- **Tests:** no test was run before merge. The sub-session ran nothing locally, and fast-test runs 49503331545 and 49505929990 were cancelled to free the queue. The 12 jobs of workflow `checks` on `bd675fb84` all succeeded (ruff, format, complexity and mypy; connected application static checks; browser proofs in Chrome and Edge; web test shards 1 to 4; gitleaks; bandit, pip-audit and npm audit; connected application checks and tests), and none of them runs the Python tests for `cli.py` or the three `invite-admin` test files.
 - **Ledger:**
   - task=B3c-T1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=1 gates-first-pass=n
   - task=B3c-F1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=0 gates-first-pass=n/a
-- **Not verified:** the Codex review seat (out of usage until 20 December); tests outside the 66 affected files, which CI runs.
+- **Not verified:** every Python test of `accounts/cli.py` (none ran); the answer key failing on its own commit `5b9077af2` and the tty test failing on `8e3a7a4cd` (pending a cloud session that never started); `mutmut` on `cli.py` (pending); the reviewers' probes (not run); Windows and a real terminal on macOS; the `bd675fb84` gate fix (not re-reviewed); the Codex review seats (out of usage until 20 December).
 
 ## 2026-12-15 — Side fixes: S1 print hold (#761, merged `26807c295`) and S13 page time (#776, merged `74d13172b`)
 
 - **Scope:** #761 holds the S1 glide while the print sample is taken; #776 times the S13 highlights proof in page time (`web/scripts/motion-proof-s13.mjs` only; clock stop, paused animations, mid-sweep hold).
-- **Reviews:** #761 Gemini `gemini-4-neon-xhigh` slot B (2 Medium, fixed by replacing the design), Neon re-review PASS with three Lows, pre-merge Neon PASS. #776 Neon xhigh at `96444bf12` FAIL (2 Medium in `evidencePrint`), fixed at `f143ecfeb`; the fix was not re-reviewed by Neon. All 12 PR checks green on #776.
-- **Ledger** (#761 from the side session's lines in the decision log; #776 gave none, so route and counts are `unknown`):
+- **Reviews:** #761 Gemini `gemini-4-neon-xhigh` slot B (2 Medium, fixed by replacing the design), Neon re-review PASS with three Lows, pre-merge Neon PASS. #776 Neon xhigh at `96444bf12` FAIL (2 Medium in `evidencePrint`), fixed at `f143ecfeb`; the fix was not re-reviewed by Neon. All 12 jobs of workflow `checks` succeeded on `f143ecfeb` (no fast-test jobs among them); the S13 proof ran in that run's connected browser proof jobs.
+- **Ledger** (#761 from the side session's lines in the decision log; #776 gave none, so its agent, the four parts of its route, fix rounds and first-pass are all `unknown`):
   - task=S1-print-hold.write agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
   - task=S1-print-hold.lows agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
-  - task=S13-page-time agent=unknown route=unknown fix-rounds=unknown gates-first-pass=unknown
-- **Not verified:** #776's exact original failure under injected delay and on a real CI runner; cases 3 to 5 on Edge; #761 ran on the Sonnet fallback route; fast tests (requirement removed, 2026-12-15).
+  - task=S13-page-time agent=unknown route=unknown/unknown/unknown/unknown fix-rounds=unknown gates-first-pass=unknown
+- **Not verified:** #776's exact original failure under injected delay and on a real CI runner; #776's cases 3 to 5 on Edge; #776's fix `f143ecfeb` (not re-reviewed by Neon); #761 (only `web/scripts/motion-proof-s1.mjs` changed) ran on the Sonnet fallback route and its S1 proof ran on macOS with injected delays only, CI's Linux runners aside; #761 Codespace fast-test run is two runs combined (25,364 passed, then the 575 failures rerun and passed on `7d6b9697c`), not one clean run; fast tests (requirement removed, 2026-12-15).
 
 ## 2026-12-15 — W2 front page dot field, parts 1 to 3 (#767 `791ffe2b8`, #768 `c9c70af50`, #769 `4386e955c`; parts 4 and 5, #770 and #771, still open)
 
 - **Scope:** part 1 the base, part 2 the two WebGL2 programs (dots and symbol), part 3 the `DotField` component with the still picture, lost context, hidden tab, resize and reduced motion. The five parts are reviewed as one change.
-- **Reviews:** Gemini `gemini-4-neon-xhigh` asked for changes (1 High, 8 Medium), all fixed in part 5, then approved all five with five Lows; `mx-precise` re-check pass; `mx-architect` pre-merge pass. Neon seats on the merges raised Mediums and a High fixed in #770 and #771. Fast tests and all PR checks green on each merged head.
-- **Ledger** (one line for the five parts, written in #767):
+- **Reviews:** Gemini `gemini-4-neon-xhigh` asked for changes (1 High, 8 Medium), all fixed in part 5 (#771), then approved all five with five Lows; `mx-precise` re-check of the fixes pass (every finding closed); `mx-architect` pre-merge pass. Neon xhigh seats on the merges raised Mediums and a High (a shader `pow` of a negative base, dot phase, point size, a z-index transition, a proof timed on a fake clock), fixed in the open #770 and #771; no Neon re-review of those fixes is recorded.
+- **Checks:** workflow `checks` on `ce13a5203` (#767), `c2be36aad` (#768) and `53cd5ab62` (#769): 20 jobs each, all succeeded, including fast tests shards 0 to 9.
+- **Ledger** (one line for the five parts, as the PR bodies wrote it; it covers the whole stack, parts 1 to 3 merged and parts 4 and 5 not; a fix-round line for #770 and #771 is added when they merge):
   - task=W2 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
-- **Not verified:** real graphics cards (Edge with SwiftShader only); frame times under load; the blend, which comes with the later parts; the Codex seats; the line for parts 4 and 5 waits until they land.
+- **Not verified:** real graphics cards (Edge with SwiftShader only); frame times under load; the blend, which comes with the later parts; the Codex seats; the High and Medium review fixes in the open #770 and #771 are not on `main`, so the merged #767 to #769 still hold the defects those fixes close; the Neon re-review of them.
 
 ## 2026-12-15 — B2 invites, passcode resets and sign-in (#753 `629e09c0b`, #754 `f9e92e503`, #755 `5b6808f1d`, #756 `3e27c1631`) and the B2e helper (#781, `9fb8ef491`)
 
 - **Scope:** invite codes made and redeemed (B2a, B2b), passcode resets and account states (B2c), email and passcode sign-in in three steps (B2d); #781 judges an attempt once and finishes it once, and the test helper makes accounts through invites.
-- **Reviews:** security and ordering (Claude Opus), Gemini on the parts and on all four, pre-merge on the four; no High or Medium open. Neon xhigh on #755 PASS (1 Low, 4 Info) and on #756 PASS (2 Low, 2 Info). #781: Gemini `gemini-4-neon-xhigh` REVISE (1 High, 3 Medium), fixed in its fix round 1; 52 files referencing the helpers, 2,426 passed on `5828ecfe7`.
-- **Ledger** (#754 is covered by task=B2ab; the B2 lines come from the PR bodies; #781's route is as the PR wrote it):
+- **Reviews:** per the #753 to #756 bodies: a security review and an ordering review (Claude Opus; the agents are not named), Gemini (model not named) on the parts and on all four, a pre-merge review of the four (reviewer not named); no High or Medium open. Neon xhigh pre-merge on #755 at `0da5a3b7c` PASS (1 Low, 4 Info) and on #756 at `b86082282` PASS (2 Low, 2 Info). #781: Gemini `gemini-4-neon-xhigh` REVISE (1 High, 3 Medium), High and one Medium accepted and fixed in its fix round 1; closed by `mx-architect` PASS (no High or Medium) and Neon xhigh PASS, both at `0760f7366`, not by a Gemini re-review.
+- **Checks:** workflow `checks` on `849a3e3f8` (#753), `1d6a7e137` (#754), `0da5a3b7c` (#755) and `b86082282` (#756): 20 jobs each, all succeeded, including fast tests shards 0 to 9. #781 at `0760f7366`: 12 jobs, all succeeded, no fast-test jobs. From the #781 body (cloud sessions; the pytest command is not named): 52 files referencing the helpers, 2,426 passed on `5828ecfe7`; quality gate and its security mode exit 0 on `0760f7366`; `test_sign_in_unit`, `test_invites_unit`, `test_sign_in_flow` and `test_account_fixtures` pass. #755 and #756 bodies: the frozen answer key and unit tests pass; 275 account tests on #756.
+- **Ledger** (#754 is covered by task=B2ab; the B2 lines come from the PR bodies; #781's route is as the PR wrote it; B2-T3 and B2e-F1 are both #781's lines, B2-T3 being the build of the helper and F1 its review fixes):
   - task=B2ab agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B2c agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B2d agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B2-T3 agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n/a
   - task=B2e-F1 agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
-- **Not verified:** Windows; real web traffic (no page or route used it when #753 to #756 merged); equal timing for known and unknown emails (read, not measured); `mutmut` after the last tests; mutants in `reset_as_admin`; the full suite and `fast_tests.sh` on #781's final head; the Codex seats.
+- **Not verified:** Windows; real web traffic (no page or route used it when #753 to #756 merged); equal timing for known and unknown emails (read, not measured); `mutmut` after the last tests; mutants in `reset_as_admin`; the full suite and `fast_tests.sh` on #781's final head; the agents and models of the #753 to #756 security, ordering, Gemini and pre-merge reviews (not named in the PR bodies); the Codex seats.
 
 ## 2026-12-15 — W1 sign-in page, five stacked parts (#747 `480e74754`, #748 `30dca8e9f`, #749 `392913ae8`, #750 `b3aee2196`, #751 `8b9530de1`)
 
 - **Scope:** the signed-out front page in its own small bundle (1), the sign-in form (2), browser checks (3), the invite form (4), every ending of sign-in and invite leaving a usable form (5).
-- **Reviews:** Gemini asked for changes twice, then approved; `mx-architect` blocked parts 1 to 4 on one Medium (Back button) with six Lows; `/code-review` added two Mediums; after two fix rounds `mx-autonomous` traced the cause (the endings of a sign-in were never listed) and part 5 fixes them; `mx-precise` re-check pass. Neon xhigh found two Mediums (Back leaves the form busy, no fetch time limit), fixed by `0997498bc` in #751. Fast tests green on the heads.
-- **Ledger** (one line for the five parts; the third round is the owner-requested root-cause round, so the owner has been told):
-  - task=W1 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=3 gates-first-pass=n (owner notified)
-- **Not verified:** the real sign-in service (routes came later); a real 75 second wait; Back outside Edge; a screen reader; the full web and Python suites outside GitHub; the Codex seats.
+- **Reviews:** Gemini `gemini-4-neon-xhigh` asked for changes twice, then approved the first four parts and, separately, the fifth; `mx-architect` blocked parts 1 to 4 on one Medium (Back button) with six Lows; `/code-review` added two Mediums; after two fix rounds `mx-autonomous` traced the cause (the endings of a sign-in were never listed) and part 5 fixes them; `mx-precise` re-check of the Mediums pass (two Low). The merge seats then reported the stack PASS (`mx-architect` and Gemini), and Neon xhigh found two Mediums on #748 and #750 (Back leaves the form busy, no fetch time limit), fixed by `0997498bc` in #751 and closed by Neon xhigh PASS at `67d6dd4b2`, which carries it.
+- **Checks:** workflow `checks` on `29c1f610d` (#748), `6f1d4b7fd` (#749), `ad24aa3c2` (#750) and `67d6dd4b2` (#751): 20 jobs each, all succeeded, including fast tests shards 0 to 9. #747 at `415152fcc`: 12 jobs in `checks` succeeded; the fast tests passed there as GitHub Actions `ci/fast-run`, all ten shards (the PR manager's note). #751 body: 71 unit tests, 248 browser checks none failed, 12 of 13 deliberate mistakes caught.
+- **Ledger** (one line for the five parts; the third round is the owner-requested root-cause round, so the owner has been told, as the line above 2 fix rounds requires):
+  - task=W1 agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=3 gates-first-pass=n
+- **Not verified:** the real sign-in service (routes came later); a real 75 second wait; Back outside Edge; a screen reader; the full web and Python suites outside GitHub; whether `mx-precise`'s re-check covered `0997498bc` (not stated); the Codex seats.
 
 ## 2026-12-15 — B1 account store version 3 and passcode rules (#742 `a3cc76d1e`, #743 `79cda46ef`, #744 `9464fb5a3`, #745 `ed0b3cbfb`)
 
 - **Scope:** store version 3 with one permanent `identity_key`, email key, passcode columns and empty tables (B1a, #742); email, length and hashing rules (B1c, #743); wrong-attempt counts (B1b, #744); known browsers and the 30-a-minute limit (B1d, #745). Entra stays the live route.
-- **Reviews:** `mx-adversary` approved (3 Low fixed); `mx-invariants` approved on the counts; Gemini `gemini-4-neon-xhigh` asked for changes (#742: 2 Medium, 1 Low; #744: 4 Medium, 2 Low; fixes approved on #744 with one Low); pre-merge `mx-architect` pass on each. #742 and #743 candidate checks: 2,480 passed, 47 skipped across 119 account test files.
-- **Ledger** (from the PR bodies, plus the `mutmut` fix in the decision log):
+- **Reviews:** `mx-adversary` on #742 approved (3 Low fixed); `mx-invariants` approved on the counts; Gemini `gemini-4-neon-xhigh` asked for changes (#742: 2 Medium, 1 Low, two fixed and one declined; #744: 4 Medium, 2 Low, fixes re-reviewed and approved with one Low); pre-merge `mx-architect` pass on each. No Gemini re-review of #742's fixes is recorded; the `mx-architect` pass (no findings) at `814af2949` is the only later review of them.
+- **Checks:** workflow `checks` on `313adc62b` (#742), `f1af609c8` (#743), `3c25eb099` (#744) and `cd99ec7c0` (#745): 20 jobs each, all succeeded, including fast tests shards 0 to 9. From the #742 and #743 bodies (pytest command not named): all 119 account test files, 2,480 passed, 47 skipped, with the hashing change on top; 226 affected tests on #742 alone. #744 and #745 bodies give no counts, only "every test for this code passes".
+- **Ledger** (from the PR bodies; `B1-ci1` is the `mutmut` fix, taken from the decision log, and which of #742 to #745 carried it is not recorded):
   - task=B1a agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B1c agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B1b agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B1d agent=mx-feature route=claude-code/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n
   - task=B1-ci1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
-- **Not verified:** Windows; any SQLite other than 3.53.1; real web traffic (nothing called these yet); an old build left running during the upgrade; the Codex seats; CI ran on an earlier base, so no test ran on the combination with current main.
+- **Not verified:** Windows; any SQLite other than 3.53.1; real web traffic (nothing called these yet); an old build left running during the upgrade; the test counts of #744 and #745; which PR carried `B1-ci1`; #742's Gemini fixes (no re-review); the Codex seats; CI ran on an earlier base, so no test ran on the combination with current main.
 
 ## 2026-12-15 — P0 account test helper (#739, merged `eb773bee4`)
 
 - **Scope:** tests build accounts through one helper (the base for B1). Fix round 1 repaired `mint_account` refusing a second call for one person, which broke 7 market-match cases in CI.
-- **Reviews:** Gemini `gemini-4-neon-xhigh`, one batched review, approved with two Lows fixed. 66 affected files: 1,326 passed, 46 skipped before the last commit.
+- **Reviews:** Gemini `gemini-4-neon-xhigh`, one batched review of the whole diff, approved with two Low, both fixed.
+- **Tests** (from the PR body; the runs were local, before the 2026-12-15 ruling): 66 affected files as one batch, twice before the last two helper commits: 1,326 passed, 46 skipped, none failed. On the final helper commit one failed, `test_coverage_perf_budget.py::test_perf_budgets` (a millisecond limit; the base fails it the same way at load 120 to 166 and both pass at normal load). After the CI fix `305c05191`: 84 files, 1,638 passed, 47 skipped. Quality gate and security checks: no findings. Workflow `checks` on `305c05191`: 20 jobs all succeeded, including fast tests shards 0 to 9.
 - **Ledger:**
   - task=P0 agent=mx-scaffold route=claude-code/claude-sonnet-5-5/low/default fix-rounds=1 gates-first-pass=n
-- **Not verified:** the Codex seat; tests outside the affected files beyond CI; the load-sensitive perf test, which failed under load on base as well.
+- **Not verified:** the Codex seat; tests outside the 84 affected files beyond CI; the two helper fixes made after Gemini's review (the `mint_account` repair among them) were not re-reviewed; CI ran against an earlier base, so no test ran on the combination with `main`; `test_perf_budgets` failed under load here and passed in CI on `a28d4a9b1`, not re-run on the final head by hand.
 
 ## 2026-12-15 — Core figures: an interim latest period needs its year-earlier figures (#779, merged `ad2f58826`)
 
