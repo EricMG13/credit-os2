@@ -2783,7 +2783,7 @@ def checker(layout: MarkdownLayout) -> Check:
                 {m: v.decode("utf-8") for m, v in task.accepted.items()},
                 exempt_blocked_repeats=has_carry_marker(task),
             ),
-            *figure_issues(text),
+            *figure_issues(text, exact=task.module_id == "CP-8"),
             *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),

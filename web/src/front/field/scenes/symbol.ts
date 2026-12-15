@@ -3,7 +3,7 @@
 // The three bands of the symbol are lit; faint currents of the same bands run on to both edges of the window.
 import { hash } from "../hash";
 
-const DOT_COUNT = 17_000;
+export const DOT_COUNT = 17_000;
 const ROWS = 150;
 const AMBIENT_LIGHT = 0.05;
 const CURRENT_LIGHT = 0.16;
@@ -22,7 +22,7 @@ const BANDS: readonly ((along: number) => number)[] = [
 ];
 
 /** The symbol's square: left 0.2 of the width, top 0.27 of the height, a side of 0.42 of the height, kept clear of the form's column. */
-function symbolBox(width: number, height: number) {
+export function symbolBox(width: number, height: number) {
   return { left: width * 0.2, top: height * 0.27, side: Math.min(height * 0.42, width * 0.34) };
 }
 
