@@ -2060,8 +2060,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,122,277 to 1,128,868 (+6,591).
 # short_snapshot: 169,167 to 170,688 (+1,521).
 # 2026-12-14 (LR-2a, number style wording), remeasured: every pathway fits; none lowered.
+# 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text), measured: the others fit.
+# credit_screening: 369,178 to 369,288 (+110); short_snapshot: 170,688 to 170,872 (+184).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 369_178,
+    "credit_screening": 369_288,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
@@ -2073,7 +2075,7 @@ INSTRUCTION_BUDGET = {
     "earnings_update": 699_481,
     "portfolio_decision": 982_762,
     "relative_value": 1_128_868,
-    "short_snapshot": 170_688,
+    "short_snapshot": 170_872,
 }
 
 
@@ -2518,7 +2520,12 @@ def _with_quarter_and_ltm(raw: str) -> str:
         text,
         flags=re.MULTILINE,
     )
-    return text.replace(dated, "\n".join([dated, *periods]))
+    text = text.replace(dated, "\n".join([dated, *periods]))
+    # CF-1: the latest interim column keeps its year-earlier figures or names the period as a gap.
+    gaps = "| Severity | Gap |\n| --- | --- |\n| Minor | Q1 2024 is not stated |\n\n"
+    return re.sub(
+        r"## Gaps\n.*?(?=^## )", f"## Gaps\n\n{gaps}", text, flags=re.MULTILINE | re.DOTALL
+    )
 
 
 def test_a_cp1_answer_following_the_period_sentence_passes_the_check(tmp_path):  # G-28, G-29
@@ -10142,7 +10149,9 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md): "A figure in another currency is
 # `Not supplied: reported in <unit>`" gains "unless converted at a rate the sources state, as
 # step 3 allows"; nothing else in the block changed (was 0e1cae26d664...).
-CP1_CHECK_DIGEST = "cb7ecce133723825187343cc2e31dc30865e0635709b092394606f5147a18549"
+# Re-pinned 2026-12-15 (CF-1): the block gains the one year-earlier sentence for the latest
+# interim period of the income and cash flow statements (was cb7ecce13372...); nothing else changed.
+CP1_CHECK_DIGEST = "b5a53f57c99b9c15b7a02030c2fad2af8acdd3145fe02dde36bb2f6000afbe05"
 MONEY_UNIT_DEFINITION = (
     "The money unit is the unit of Financial foundation's statements: `US$m` when they are in "
     "USD, else their currency code and `m` (`GBPm`, `EURm`, `CHFm`), in millions."
