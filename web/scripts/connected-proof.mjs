@@ -28,6 +28,7 @@ import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import { proofBrowsers } from "./proof-browsers.mjs";
 import {
   assertManifestMatches,
   builtBundleHashes,
@@ -40,6 +41,7 @@ import {
 const desktopOnly = !process.argv.includes("--include-mobile");
 const project = path.resolve(import.meta.dirname, "../..");
 const runAsScript = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const selectedBrowsers = runAsScript ? proofBrowsers() : [];
 const builtSource = await sourceProvenance(project);
 const sourceCommit = await readFile(path.join(project, "SOURCE-COMMIT.txt"), "utf8").then(
   (text) => text.trim(),
@@ -111,7 +113,8 @@ const s1Proofs = [];
 
 if (runAsScript)
   after(async () => {
-    if (browserProofs.length === 2 && s1Proofs.length === 2) {
+    const expected = selectedBrowsers.length;
+    if (browserProofs.length === expected && s1Proofs.length === expected) {
       await writeFile(
         path.join(artifacts, "proof.json"),
         JSON.stringify(
@@ -2431,9 +2434,34 @@ const browserCases = runAsScript
   ? [
       ["chrome", "Google Chrome", "CHROME_PATH"],
       ["msedge", "Microsoft Edge", "EDGE_PATH"],
-    ]
+    ].filter(([channel]) => selectedBrowsers.includes(channel))
   : [];
 for (const [channel, brand, envName] of browserCases) {
+  // The first browser start on a fresh runner can take over a minute; pay it here, on its own
+  // limit, so the report test below times only the workflow.
+  test(`${brand} first start`, { timeout: 120000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const launchStarted = performance.now();
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const launchMs = Math.round(performance.now() - launchStarted);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    resources.defer(() => context.close());
+    const guard = await installOfflineGuard(context);
+    const pageStarted = performance.now();
+    const page = await context.newPage();
+    await page.goto("about:blank");
+    const pageMs = Math.round(performance.now() - pageStarted);
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${channel}-first-start.json`),
+      JSON.stringify({ browser: brand, version: browser.version(), launchMs, pageMs }, null, 2) +
+        "\n",
+    );
+    console.log(`${brand} first start: launch ${launchMs} ms, first page ${pageMs} ms`);
+  });
   test(
     `${brand} uploads, submits and opens a finished connected report`,
     { timeout: 120000 },
