@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LibraryReply } from "./libraryTable/adapter";
 import { CoverageHttpError, watchlistBody, watchlistsApi } from "./workbench/workbenchApi";
 
@@ -167,20 +167,20 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
   const [prevWatchlists, setPrevWatchlists] = useState(watchlists);
   const [state, setState] = useState<WriteState>({ status: "idle", error: null });
   let effectiveState = state;
-  if (prevWatchlists !== watchlists) {
+  if (prevWatchlists !== watchlists && state.status !== "pending") {
     setPrevWatchlists(watchlists);
-    if (state.status !== "pending") {
-      effectiveState = {
-        status: state.status === "unavailable" ? "idle" : state.status,
-        error: null,
-      };
-      setState(effectiveState);
-    }
+    effectiveState = {
+      status: state.status === "unavailable" ? "idle" : state.status,
+      error: null,
+    };
+    setState(effectiveState);
   }
   // A second call may arrive before React commits the first call's state.
   const current = useRef(state);
-  useEffect(() => {
-    current.current = state;
+  useLayoutEffect(() => {
+    if (current.current.status !== "pending" || state.status === "pending") {
+      current.current = state;
+    }
   }, [state]);
   const update = useCallback((patch: Partial<WriteState>) => {
     current.current = { ...current.current, ...patch };

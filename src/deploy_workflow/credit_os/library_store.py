@@ -246,17 +246,19 @@ def _check_path(path: Path, *, directory: bool = False) -> None:
         raise LibraryStoreError(f"Invalid library publication path: {path}")
 
 
-_MACOS_SYSTEM_LINKS = (
-    frozenset({Path("/tmp"), Path("/var"), Path("/etc")})
-    if sys.platform == "darwin"
-    else frozenset()
-)
+def _is_macos_system_link(ancestor: Path) -> bool:
+    return (
+        sys.platform == "darwin"
+        and ancestor.parent == Path("/")
+        and ancestor.name in ("tmp", "var", "etc")
+        and ancestor.resolve() == Path("/private") / ancestor.name
+    )
 
 
 def _check_ancestors(library_dir: Path) -> None:
     _check_path(library_dir, directory=True)
     for ancestor in library_dir.parents:
-        if ancestor in _MACOS_SYSTEM_LINKS and ancestor.resolve() == Path(f"/private{ancestor}"):
+        if _is_macos_system_link(ancestor):
             continue
         _check_path(ancestor, directory=True)
 

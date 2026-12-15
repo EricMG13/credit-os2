@@ -1083,9 +1083,11 @@ class _DbIntrinsics:
     def _read(
         self, folder: str, content_key: str, version: str, keys: library_store.RunCacheKeys
     ) -> tuple[Row | None, bool]:
-        if (memory := self.deps.intrinsic_cache) is not None:
-            if (held := memory.get_cached(folder, content_key, version)) is not None:
-                return held, True
+        if (
+            (memory := self.deps.intrinsic_cache) is not None
+            and (held := memory.get_cached(folder, content_key, version)) is not None
+        ):
+            return held, True
         payload = library_store.get_cached(
             self.db, folder, _DB_CACHE_KIND, extractor_version=version, expected_keys=keys
         )

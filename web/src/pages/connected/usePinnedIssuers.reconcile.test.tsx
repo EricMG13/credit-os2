@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
 import type { LibraryReply } from "./libraryTable/adapter";
@@ -436,8 +444,39 @@ it("syncs saved pins when the parent watchlists prop reloads unless a save is pe
   });
 });
 
+it("reconciles parent reload after a failed pending write", async () => {
+  const initial = [list("L1", ["alpha"], 1)];
+  const reloaded = [list("L1", ["reloaded"], 2)];
+  const inFlight = deferredReply();
+  serve(inFlight.promise);
+  const { result, rerender } = renderHook(
+    ({ watchlists }: { watchlists: Watchlist[] }) =>
+      usePinnedIssuers({ watchlists, preview: false, readOnly: false }),
+    { initialProps: { watchlists: initial } },
+  );
+
+  let pendingWrite: Promise<boolean> | undefined;
+  act(() => {
+    pendingWrite = result.current.pin("beta");
+  });
+  expect(result.current.pending).toBe(true);
+  rerender({ watchlists: reloaded });
+  expect(result.current.pinnedKeys).toEqual(["beta", "alpha"]);
+
+  await act(async () => {
+    inFlight.resolve(problem(500, "internal_error", "Down"));
+    expect(await pendingWrite).toBe(false);
+  });
+  expect(result.current.pending).toBe(false);
+  expect(result.current.pinnedKeys).toEqual(["reloaded"]);
+  expect(result.current.error).toBeNull();
+});
+
 it("lets the Library alert dismiss a pin error even when unavailable hides all pin buttons", async () => {
-  serve(Response.json(library()), problem(404, "not_available", "Watchlists are unavailable here."));
+  serve(
+    Response.json(library()),
+    problem(404, "not_available", "Watchlists are unavailable here."),
+  );
   render(<ReportLibrary />);
   const pin = await screen.findByRole("button", { name: "Pin Alpha Foods" });
   fireEvent.click(pin);
