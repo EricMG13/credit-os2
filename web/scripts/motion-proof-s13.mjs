@@ -798,8 +798,7 @@ async function evidencePrint(page, capture) {
           (node) => {
             const clip = getComputedStyle(node).clipPath;
             if (!clip || clip === "none") return false;
-            const pattern =
-              /^inset\(0(?:px|%)? ([\d.]+(?:e[+-]?\d+)?)% 0(?:px|%)? 0(?:px|%)?\)/iu;
+            const pattern = /^inset\(0(?:px|%)? ([\d.]+(?:e[+-]?\d+)?)% 0(?:px|%)? 0(?:px|%)?\)/iu;
             const match = pattern.exec(clip);
             if (!match) return false;
             const right = Number(match[1]);
