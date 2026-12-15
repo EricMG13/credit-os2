@@ -79,6 +79,8 @@ import {
   type ExportId,
   type ReportExportsMeta,
 } from "./export/reportExportMeta";
+import { preloadArtifactList } from "./report/artifactList";
+import { opensAuditRecords } from "./report/evidenceAddress";
 
 const loadRunHistory = () =>
   import("./report/History").then((file) => ({ default: file.RunHistory }));
@@ -1012,6 +1014,23 @@ async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded>
   }
 }
 
+/**
+ * The report, and with an Evidence address that opens Audit records, the run's file list too, so
+ * that block draws the list in its first render. A failed list is logged and left to the block,
+ * which asks again and shows that the files could not be listed.
+ */
+async function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
+  const route = reportRoute(window.location.hash);
+  const files =
+    route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))
+      ? preloadArtifactList(id).catch((error: unknown) => {
+          console.error("Could not preload the run's model and calculation files", error);
+        })
+      : undefined;
+  const [loaded] = await Promise.all([loadReport(signal, id), files]);
+  return loaded;
+}
+
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
   try {
     return { snapshot: await getSnapshot(signal, id) };
@@ -1259,7 +1278,7 @@ function useReportExportsMeta(value: Snapshot | null | undefined, id: string, mo
 }
 
 function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: () => void }) {
-  const load = useCallback((signal: AbortSignal) => loadReport(signal, id), [id]);
+  const load = useCallback((signal: AbortSignal) => loadReportPage(signal, id), [id]);
   const resource = useResource(load);
   const loaded: Loaded | undefined =
     resource.value ?? (resource.error ? { failure: "failed" } : undefined);
