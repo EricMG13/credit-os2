@@ -1,0 +1,130 @@
+// S15 stillness: an Evidence address that opens Audit records draws the run's file list in the
+// same render as its tile, so the open block does not grow after first paint.
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ReportReader } from "./ReportLibrary";
+import type { PublishedRun, Snapshot } from "./publishedReport";
+
+const snapshotFor = (folder: string) =>
+  ({
+    catalogue: {
+      real: [
+        {
+          id: folder,
+          name: "Acme",
+          issuer: "Acme",
+          title: "",
+          date: "",
+          period: "FY2026",
+          sector: "",
+          metrics: {},
+        },
+      ],
+    },
+    workspace: {
+      runs: {
+        acmeKey: {
+          folder,
+          issuer: "Acme",
+          asOf: "2026-11-16",
+          period: "FY2026",
+          pathway: "credit_snapshot",
+          modules: {},
+          evidence: {
+            sources: [],
+            unused: [],
+            unrecorded: [],
+            noSourcesModules: [],
+            handoffs: [],
+            downloads: [{ label: "HTML Model", path: "model.html" }],
+            zip: null,
+            record: { hashes: [], instructions: [], calls: [], cap: null },
+          },
+        } as unknown as PublishedRun,
+      },
+      outputs: {},
+      handoffs: {},
+      models: [],
+    },
+    chips: {},
+  }) as unknown as Snapshot;
+
+// The list cache is per module, so each test reads its own run folder.
+const artifactsOf = (folder: string) => `/connected/artifacts/${folder}`;
+const files = { files: [{ label: "HTML Model", href: "/files/model.html" }] };
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+// The report's snapshot, the run's file list (or `listing`), and no run record behind the report.
+function reply(folder: string, url: string, listing = Response.json(files)) {
+  if (url === artifactsOf(folder)) return listing;
+  if (url.startsWith("/connected/activity/"))
+    return Response.json({ error: "unknown run" }, { status: 404 });
+  return Response.json(snapshotFor(folder));
+}
+
+function serve(folder: string) {
+  const fetch = vi.fn((url: string) => Promise.resolve(reply(folder, url)));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+it("draws the file list with its tile when the address opens Audit records", async () => {
+  const fetch = serve("preload-open");
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  render(<ReportReader id="preload-open" mode="synthetic" />);
+  const tile = await screen.findByRole(
+    "region",
+    { name: /Model and calculation files/u },
+    { timeout: 10_000 },
+  );
+  // Checked in the render that first draws the tile: no loading line, the list already there.
+  expect(within(tile).queryByText("Loading the model and calculation files…")).toBeNull();
+  expect(within(tile).getByRole("link", { name: "HTML Model" })).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([url]) => url === artifactsOf("preload-open"))).toHaveLength(1);
+});
+
+it("does not request the file list for an Evidence address that keeps Audit records closed", async () => {
+  const fetch = serve("preload-closed");
+  window.history.replaceState(null, "", "/#evidence/audit");
+  render(<ReportReader id="preload-closed" mode="synthetic" />);
+  await screen.findByRole("button", { name: "Audit records" }, { timeout: 10_000 });
+  expect(fetch.mock.calls.some(([url]) => url === artifactsOf("preload-closed"))).toBe(false);
+});
+
+it("opens the report when the preloaded list fails, and the block says the files could not be listed", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetch = vi.fn((url: string) =>
+    Promise.resolve(
+      reply("preload-failed", url, Response.json({ error: "unreadable" }, { status: 500 })),
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  try {
+    render(<ReportReader id="preload-failed" mode="synthetic" />);
+    const tile = await screen.findByRole(
+      "region",
+      { name: /Model and calculation files/u },
+      { timeout: 10_000 },
+    );
+    expect(
+      await within(tile).findByText(
+        "The original model and calculation files could not be listed.",
+      ),
+    ).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url]) => url === artifactsOf("preload-failed"))).toHaveLength(
+      2,
+    );
+    expect(errors).toHaveBeenCalledWith(
+      "Could not preload the run's model and calculation files",
+      expect.any(Error),
+    );
+  } finally {
+    errors.mockRestore();
+  }
+});
