@@ -910,28 +910,60 @@ async function proveSweep(browser, base) {
   await ready(page);
   await page.clock.runFor(500);
   await fillSignIn(page, "proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
-  await page.waitForSelector(".panel.leaving");
   // The opaque canvas stays under the panel while the panel's 250 ms fade runs, then covers it.
+  // Read from the computed style and a real-time wait, so the checks do not depend on runner speed.
   const layers = () =>
     page.evaluate(() => {
-      const order = (selector) => {
-        const value = Number.parseInt(
-          getComputedStyle(document.querySelector(selector)).zIndex,
-          10,
-        );
-        return Number.isNaN(value) ? 0 : value;
+      const canvas = getComputedStyle(document.querySelector("canvas.dotfield"));
+      const panel = getComputedStyle(document.querySelector(".panel"));
+      const toMs = (text) =>
+        text.endsWith("ms") ? Number.parseFloat(text) : Number.parseFloat(text) * 1000;
+      const names = canvas.transitionProperty.split(",").map((part) => part.trim());
+      const at = names.indexOf("z-index");
+      const delays = canvas.transitionDelay.split(",").map((part) => part.trim());
+      return {
+        canvasZ: canvas.zIndex,
+        panelZ: panel.zIndex,
+        property: canvas.transitionProperty,
+        delay: at < 0 ? Number.NaN : toMs(delays[at % delays.length]),
+        fade: toMs(panel.transitionDuration.split(",")[0].trim()),
       };
-      return { canvas: order("canvas.dotfield"), panel: order(".panel") };
     });
-  await page.clock.runFor(100);
+  const restingLayers = await layers();
+  record(name, "sweep: before it the canvas z-index is 0", "0", restingLayers.canvasZ, "");
+  record(
+    name,
+    "sweep: before it the canvas is under the panel",
+    true,
+    Number.parseInt(restingLayers.canvasZ, 10) < Number.parseInt(restingLayers.panelZ, 10),
+    "",
+  );
+  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await page.waitForSelector(".panel.leaving");
   const during = await layers();
   record(
     name,
-    "sweep: at 100 ms the canvas is under the fading panel",
+    "sweep: the canvas z-index is transitioned",
     true,
-    during.canvas < during.panel,
+    during.property.split(",").some((part) => part.trim() === "z-index"),
+    during.property,
+  );
+  record(
+    name,
+    "sweep: the canvas z-index waits for the panel's fade",
+    during.fade,
+    during.delay,
     "",
+  );
+  record(name, "sweep: the panel's fade is 250 ms", 250, during.fade, "");
+  await page.waitForTimeout(600);
+  const over = await layers();
+  record(
+    name,
+    "sweep: after the fade the canvas is over the panel",
+    true,
+    Number.parseInt(over.canvasZ, 10) > Number.parseInt(over.panelZ, 10),
+    `${over.canvasZ} vs ${over.panelZ}`,
   );
   const at = async (ms, label) => {
     await page.clock.runFor(ms);
@@ -940,14 +972,6 @@ async function proveSweep(browser, base) {
     return [picture, page.url()];
   };
   const [, earlyAddress] = await at(200, "300ms");
-  const after = await layers();
-  record(
-    name,
-    "sweep: at 300 ms the canvas is over the panel",
-    true,
-    after.canvas > after.panel,
-    "",
-  );
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");

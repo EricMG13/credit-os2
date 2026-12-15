@@ -1,10 +1,15 @@
 // Plain-source checks of the two programs (the picture itself is proved in the browser).
 import { describe, expect, it } from "vitest";
-import { DOT_VERTEX, SYMBOL_FRAGMENT } from "./programs";
+import * as programs from "./programs";
+import { DOT_VERTEX } from "./programs";
+
+// Every shader string the module exports, so a program added later is scanned too.
+const everyShader = Object.values(programs).filter((value) => typeof value === "string");
 
 describe("no undefined arithmetic", () => {
   it("has no pow with a base that can be below zero: squares are products, the one pow is guarded", () => {
-    const sources = DOT_VERTEX + SYMBOL_FRAGMENT;
+    const sources = everyShader.join("\n");
+    expect(everyShader.length).toBeGreaterThanOrEqual(4);
     expect(sources.match(/\bpow\s*\(/gu)).toHaveLength(1);
     expect(sources).toContain("pow(max(fil, 0.), 2.2)");
   });

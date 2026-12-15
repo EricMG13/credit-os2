@@ -107,8 +107,9 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   // Any 90 frames in a row: the last 90 gaps. Time with no frames (hidden, lost, still) is not a gap.
   const watchSpeed = (now: number) => {
     if (previousFrame >= 0) {
-      gaps.push(now - previousFrame);
-      gapTotal += now - previousFrame;
+      const gap = Math.max(0, now - previousFrame);
+      gaps.push(gap);
+      gapTotal += gap;
       if (gaps.length > SLOW_FRAMES) gapTotal -= gaps.shift() ?? 0;
     }
     previousFrame = now;
@@ -130,7 +131,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     if (!drawing || document.hidden) return;
     if (began < 0) [began, last] = [now, now];
     watchSpeed(now);
-    const dt = Math.min(now - last, LONGEST_FRAME_MS) / 1000;
+    const dt = Math.min(Math.max(0, now - last), LONGEST_FRAME_MS) / 1000;
     last = now;
     const k = 1 - Math.exp(-dt * FOLLOW);
     pointer = [
