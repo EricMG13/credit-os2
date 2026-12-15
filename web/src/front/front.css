@@ -160,6 +160,69 @@ button:disabled {
   opacity: 0.7;
 }
 
+.hint {
+  margin: 0;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+/* The new passcode and its Show control share one bordered row, so the control cannot cover the
+   text. The focus outline goes round the row when the input has the focus. */
+.row {
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+}
+
+.row input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.row input:focus-visible {
+  outline: none;
+}
+
+.row:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.show {
+  flex: none;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--dot);
+  white-space: nowrap;
+}
+
+.show[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.link {
+  justify-self: start;
+  padding: 6px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--dot);
+  font-size: 14px;
+}
+
+.link:disabled,
+.show:disabled {
+  opacity: 0.6;
+}
+
 @media (max-width: 1023px) {
   .ground {
     flex-direction: column;

@@ -173,7 +173,7 @@ async function expectAlert(page, name, state, words) {
 const outlineOf = (page) =>
   page.evaluate(() => {
     const now = document.activeElement;
-    const style = getComputedStyle(now.closest(".row") ?? now);
+    const style = getComputedStyle(now.tagName === "INPUT" ? (now.closest(".row") ?? now) : now);
     return `${style.outlineWidth} ${style.outlineColor}`;
   });
 
@@ -284,11 +284,16 @@ async function proveSignIn(page, name) {
   await symbolSteady(page, name);
   await button.click();
   await expectAlert(page, name, "sign-in: email empty", copy.messages.emailEmpty);
-  await reachable(page, name, "sign-in with a message", "button.primary");
+  await reachable(page, name, "sign-in with a message", "button.link");
   await labelled(page, words.fields[0]).fill("proof@example.org");
   await button.click();
   await expectAlert(page, name, "sign-in: passcode empty", copy.messages.passcodeEmpty);
-  await tabOrder(page, name, "sign-in", [words.fields[0], words.fields[1], words.button]);
+  await tabOrder(page, name, "sign-in", [
+    words.fields[0],
+    words.fields[1],
+    words.button,
+    words.switch,
+  ]);
   // A request that gets no reply keeps every field.
   await page.route("**/auth/sign-in", (route) => route.abort());
   await labelled(page, words.fields[1]).fill("proof-passcode-not-real");
@@ -328,6 +333,80 @@ async function proveSignIn(page, name) {
   );
 }
 
+async function proveInvite(page, name) {
+  const words = copy.invite;
+  const button = page.getByRole("button", { name: words.button, exact: true });
+  const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
+  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
+  await email.fill("");
+  await button.click();
+  await expectAlert(page, name, "invite: email empty", copy.messages.emailEmpty);
+  await email.fill("proof@example.org");
+  await button.click();
+  await expectAlert(page, name, "invite: code empty", copy.messages.codeEmpty);
+  await code.fill("ABCD-EFGH-JKLM");
+  await passcode.fill("short");
+  await button.click();
+  await expectAlert(page, name, "invite: passcode short", copy.messages.passcodeShort);
+  await reachable(page, name, "invite with a message", "button.link");
+  await passcode.fill("x".repeat(1025));
+  await button.click();
+  await expectAlert(
+    page,
+    name,
+    "invite: passcode over 1,024 characters",
+    copy.messages.passcodeLong,
+  );
+  await tabOrder(page, name, "invite", [
+    words.fields[0],
+    words.fields[1],
+    words.fields[2],
+    words.showPasscode,
+    words.button,
+    words.switch,
+  ]);
+  const show = page.getByRole("button", { name: words.showPasscode, exact: true });
+  await show.click();
+  record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
+  const clear = await page.evaluate(() => {
+    const input = document.getElementById("front-passcode").getBoundingClientRect();
+    const control = document.querySelector("button.show").getBoundingClientRect();
+    return control.left >= input.right - 1;
+  });
+  record(name, "invite: Show passcode sits beside the input, not over it", true, clear, "");
+  await passcode.fill("proof-passcode-not-real");
+  await submitAndWait(page, button, "/auth/invite", words.button);
+  await expectAlert(page, name, "invite: refused as unreachable", copy.messages.unreachable);
+  record(
+    name,
+    "invite: refusal empties the passcode, keeps email and code, focuses the passcode",
+    ["", "proof@example.org", "ABCD-EFGH-JKLM", "front-passcode"],
+    [
+      await passcode.inputValue(),
+      await email.inputValue(),
+      await code.inputValue(),
+      await page.evaluate(() => document.activeElement?.id),
+    ],
+    "",
+  );
+  record(
+    name,
+    "invite: refusal leaves the focus outline on the passcode row",
+    FOCUS,
+    await outlineOf(page),
+    "",
+  );
+  await page.getByRole("button", { name: words.switch, exact: true }).click();
+  record(
+    name,
+    "back to sign in: Show passcode does not carry over",
+    "password",
+    await labelled(page, copy.signIn.fields[1]).getAttribute("type"),
+    "",
+  );
+}
+
 await mkdir(out, { recursive: true });
 const { server, port } = await serve(await servedFiles());
 const browser = await chromium.launch({ channel });
@@ -350,6 +429,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await proveShell(page, viewport, problems);
     await proveSignIn(page, viewport.name);
+    await proveInvite(page, viewport.name);
     record(
       viewport.name,
       "no sideways scroll after the states",
