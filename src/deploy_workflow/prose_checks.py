@@ -1677,7 +1677,9 @@ def _attach_inferred(
     return out
 
 
-_CURRENCY_HEADING = re.compile(r"(?:currency|ccy)(?:\s*(?:and|&|/)\s*scale)?", re.IGNORECASE)
+_CURRENCY_HEADING = re.compile(
+    r"(?:currency|ccy)(?:\s+and\s+scale|\s*[&/]\s*scale)?", re.IGNORECASE
+)
 _OWN_AMOUNT_HEADING = re.compile(
     r"amount|principal(?: outstanding)?|drawn|undrawn|commitment|committed|notional|face value"
     r"|(?:principal|drawn|undrawn|committed|outstanding|facility|notional) amount",
@@ -1686,13 +1688,20 @@ _OWN_AMOUNT_HEADING = re.compile(
 _SCALE_BRACKET = re.compile(rf"\s*\(\s*{_SCALE_WORDS}\s*\)$")
 
 
-def _currency_column(headers: list[str]) -> tuple[int | None, set[int]]:
+def _currency_column(rows: list[list[str]]) -> tuple[int | None, set[int]]:
     """The one `Currency` column of a table, and the columns whose amounts are in it: only the
     headings of a figure that is its row's own amount (a carrying or market value, a revenue or a
-    rate may be in another currency or not be money)."""
-    plain = [re.sub(r"[*_`]", "", h).strip() for h in headers]
+    rate may be in another currency or not be money). The column is read only when every row
+    states the same currency: with mixed rows it may be each row's denomination while the
+    amounts are all in one reporting currency."""
+    plain = [re.sub(r"[*_`]", "", h).strip() for h in rows[0]]
     columns = [i for i, h in enumerate(plain) if _CURRENCY_HEADING.fullmatch(h)]
     if len(columns) != 1:
+        return None, set()
+    stated = {
+        _declared_ccy(c[columns[0]], bare=True) if columns[0] < len(c) else None for c in rows[2:]
+    }
+    if len(stated) != 1 or None in stated:
         return None, set()
     own = {
         i for i, h in enumerate(plain) if _OWN_AMOUNT_HEADING.fullmatch(_SCALE_BRACKET.sub("", h))
@@ -1726,7 +1735,7 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     col_scales = [_declared_scale(h) for h in headers]
     col_units = [_declared_unit(h) for h in headers]
     col_ccys = [_declared_ccy(h) for h in headers]
-    ccy_col, own_cols = _currency_column(headers)
+    ccy_col, own_cols = _currency_column(rows)
     figures = _figures(block[0])
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
@@ -2344,7 +2353,7 @@ _NOTE_ONLY = (
 )
 
 
-_SUFFIX = r"(?:mm|mn|mln|mio|bln|bn|tn|[kmbt])?"
+_SUFFIX = r"(?:mm|mn|mln|mio|bln|bn|tn|trn|[kmbt])?"
 _USD_WORDS = ("dollars?", f"usd{_SUFFIX}", "sofr")
 _CAD_WORDS = ("dollars?", f"cad{_SUFFIX}", "canadian", "corra")
 _AUD_WORDS = ("dollars?", f"aud{_SUFFIX}", "australian", "bbsw", "bbsy")
@@ -2357,8 +2366,20 @@ _CURRENCY_NAMES = {
     )
     for code, signs, words in (
         ("EUR", "€", (f"eur{_SUFFIX}", "euros?", "euribor", "estr")),
-        ("GBP", "£", (f"gbp{_SUFFIX}", "stg", "gbx", "sterling", "pounds?", "pence", "sonia")),
-        ("CHF", "", (f"chf{_SUFFIX}", "sfr", "swiss", "francs?", "saron")),
+        (
+            "GBP",
+            "£",
+            (
+                f"gbp{_SUFFIX}",
+                f"stg{_SUFFIX}",
+                f"gbx{_SUFFIX}",
+                "sterling",
+                "pounds?",
+                "pence",
+                "sonia",
+            ),
+        ),
+        ("CHF", "", (f"chf{_SUFFIX}", f"sfr{_SUFFIX}", "swiss", "francs?", "saron")),
         ("JPY", "[¥￥]", (f"jpy{_SUFFIX}", "yen", "japanese", "tonar?", "tibor")),
         ("USD", r"\$", _USD_WORDS),
         ("CAD", r"\$", _CAD_WORDS),
