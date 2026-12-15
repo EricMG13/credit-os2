@@ -810,9 +810,9 @@ function forecastCase(
   caseId: CaseId,
   assumptions: CaseAssumptions,
   overridden: readonly string[],
+  anchorId: string | null,
 ): void {
   const years = caseId === "base" ? spec.base_years : spec.downside_years;
-  const anchorId = findAnchorPeriodId(grid, spec);
   if (!isActive(grid, anchorId, assumptions, years, overridden)) return;
   const baseRevenue = parseFigure(spec.anchor_revenue);
   const baseDebt = parseFigure(spec.anchor_closing_debt);
@@ -851,11 +851,18 @@ function priorFigure(base: Figure, growth: number, prior: Working | undefined): 
 }
 
 // Growth on the prior column moves by the change in both figures, keeping the run's own base.
-function deriveGrowth(grid: Grid, target: Ref, source: Ref, ids: readonly string[]): void {
+function deriveGrowth(
+  grid: Grid,
+  target: Ref,
+  source: Ref,
+  ids: readonly string[],
+  anchorId: string | null,
+): void {
   ids.forEach((periodId, index) => {
     const cell = grid.get(target, periodId);
     const now = grid.get(source, periodId);
-    const prior = index === 0 ? undefined : grid.get(source, ids[index - 1] ?? "");
+    const priorId = index === 0 ? anchorId : (ids[index - 1] ?? null);
+    const prior = priorId === null ? undefined : grid.get(source, priorId);
     if (cell === undefined || cell.base === null || now === undefined) return;
     if (!isChanged(now) && !isChanged(prior)) return;
     const growth = ratio(now.value, priorFigure(now.base, cell.base, prior));
@@ -863,14 +870,14 @@ function deriveGrowth(grid: Grid, target: Ref, source: Ref, ids: readonly string
   });
 }
 
-function derive(grid: Grid, spec: ForecastEngineSpec): void {
+function derive(grid: Grid, spec: ForecastEngineSpec, anchorId: string | null): void {
   for (const rule of RULES) {
     for (const period of grid.periods) grid.derive(rule, period);
   }
   for (const years of [spec.base_years, spec.downside_years]) {
     const ids = years.map((year) => year.period_id);
-    deriveGrowth(grid, REVENUE_YOY, REVENUE, ids);
-    deriveGrowth(grid, ADJ_YOY, ADJ, ids);
+    deriveGrowth(grid, REVENUE_YOY, REVENUE, ids, anchorId);
+    deriveGrowth(grid, ADJ_YOY, ADJ, ids, anchorId);
   }
 }
 
@@ -1030,9 +1037,10 @@ export function evaluateModel(
   const spec = model.forecastEngine;
   const grid = new Grid(model);
   const overridden = grid.override(manualOverrides);
-  forecastCase(grid, spec, "base", assumptions.base, overridden);
-  forecastCase(grid, spec, "downside", assumptions.downside, overridden);
-  derive(grid, spec);
+  const anchorId = findAnchorPeriodId(grid, spec);
+  forecastCase(grid, spec, "base", assumptions.base, overridden, anchorId);
+  forecastCase(grid, spec, "downside", assumptions.downside, overridden, anchorId);
+  derive(grid, spec, anchorId);
   const cells = grid.evaluated();
   const kpiState = liveKpis(kpis, cells, model.periods);
   return {

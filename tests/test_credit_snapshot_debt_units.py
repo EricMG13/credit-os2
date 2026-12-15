@@ -502,3 +502,29 @@ def test_ev_comparable_is_false_when_model_unit_is_missing():
     capital = _capital(gathered)
     assert capital["evComparable"] is False
     assert all(inst["evShareComparable"] is False for inst in capital["instruments"])
+
+
+@pytest.mark.parametrize(
+    ("lease_unit", "expected"),
+    [
+        ("GBP millions", True),
+        ("GBP thousands", False),
+        ("USD millions", False),
+        ("", False),
+    ],
+)
+def test_ev_comparable_checks_finance_leases_unit_against_model(tmp_path, lease_unit, expected):
+    def edit(text: str) -> str:
+        text = one_currency("All money columns below are GBP millions.", "GBP")(text)
+        lines = text.split("\n")
+        (at,) = [i for i, line in enumerate(lines) if line.startswith("| Total Debt |")]
+        lease_row = (
+            f"| Finance leases | 10.0 | 8.0 | {lease_unit} | Reported | "
+            "NBG_annual_2025.pdf, page 38 |"
+        )
+        lines.insert(at, lease_row)
+        return "\n".join(lines)
+
+    capital = _capital(full_case(tmp_path, edit))
+    assert capital["financeLeases"] == "10.0"
+    assert capital["evComparable"] is expected

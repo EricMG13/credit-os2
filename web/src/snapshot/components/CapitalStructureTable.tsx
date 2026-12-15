@@ -198,7 +198,9 @@ export function CapitalStructureTable({
           }}
         />
         {!capital.evComparable && (
-          <span className="text-sm text-text-secondary">EBITDA and Net debt units differ</span>
+          <span className="text-sm text-text-secondary">
+            EV unavailable: reporting units missing or differ
+          </span>
         )}
         {edit && (
           <button

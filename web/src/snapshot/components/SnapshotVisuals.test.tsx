@@ -341,6 +341,70 @@ describe("MaturityWallChart", () => {
         .map((c) => c.textContent),
     ).toEqual(["2029", "0", "–", "–"]);
   });
+
+  it("R2-L1: splits stackId and shows note for non-ISO, qualified, nested-paren, and unstated currency suffixes", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWall: [
+          { year: "2027", seniority: "Senior secured (US$)", amount: "200" },
+          { year: "2027", seniority: "Senior unsecured (US$)", amount: "50" },
+          { year: "2027", seniority: "Notes (€)", amount: "100" },
+          { year: "2028", seniority: "Term loan (USD millions)", amount: "150" },
+          { year: "2028", seniority: "Bridge (GBP (millions))", amount: "120" },
+          { year: "2029", seniority: "Other (currency not stated)", amount: "80" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (US$)", stackId: "US$" },
+      { dataKey: "Senior unsecured (US$)", stackId: "US$" },
+      { dataKey: "Notes (€)", stackId: "€" },
+      { dataKey: "Term loan (USD millions)", stackId: "USD millions" },
+      { dataKey: "Bridge (GBP (millions))", stackId: "GBP (millions)" },
+      { dataKey: "Other (currency not stated)", stackId: "currency not stated" },
+    ]);
+    expect(screen.getByText("Shown in native currency (unconverted).")).toBeInTheDocument();
+  });
+
+  it("R2-L1: keeps stackId 'm' and hides note on single-currency wall when one ranking has parentheses", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    const view = draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWall: [
+          { year: "2027", seniority: "Senior secured (1L)", amount: "200" },
+          { year: "2027", seniority: "Senior unsecured", amount: "100" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (1L)", stackId: "m" },
+      { dataKey: "Senior unsecured", stackId: "m" },
+    ]);
+    expect(screen.queryByText("Shown in native currency (unconverted).")).toBeNull();
+    view.unmount();
+
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWall: [
+          { year: "2027", seniority: "Senior secured (DIP)", amount: "200" },
+          { year: "2027", seniority: "Senior unsecured", amount: "100" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (DIP)", stackId: "m" },
+      { dataKey: "Senior unsecured", stackId: "m" },
+    ]);
+    expect(screen.queryByText("Shown in native currency (unconverted).")).toBeNull();
+  });
 });
 
 describe("CapitalStructureTable", () => {
@@ -504,7 +568,7 @@ describe("CapitalStructureTable", () => {
     expect(within(row).getAllByRole("cell")[7]).toHaveTextContent("–");
   });
 
-  it("C-M2: disables EV solver and blanks all % EV when EBITDA and Net debt units differ", () => {
+  it("C-M2: disables EV solver and blanks all % EV when reporting units are missing or differ", () => {
     const payload = makePayload();
     capital(payload);
     payload.capitalStructure.evComparable = false;
@@ -517,7 +581,10 @@ describe("CapitalStructureTable", () => {
     );
     expect(screen.getByRole("textbox", { name: /EV multiple/ })).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "Equity value" })).toBeDisabled();
-    expect(screen.getByText("EBITDA and Net debt units differ")).toBeInTheDocument();
+    expect(
+      screen.getByText("EV unavailable: reporting units missing or differ"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("EBITDA and Net debt units differ")).toBeNull();
     expect(screen.getByTestId("implied-multiple")).toHaveTextContent("–");
     const table = tableRegion();
     for (const pattern of [

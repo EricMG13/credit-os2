@@ -23,13 +23,32 @@ import {
   parseNum,
 } from "./ChartPrimitives";
 
-const currencyOf = (tier: string): string => /\(([A-Z]{3})\)\s*$/.exec(tier)?.[1] ?? "";
+function currencyOf(tier: string): string {
+  const trimmed = tier.trimEnd();
+  if (!trimmed.endsWith(")")) return "";
+  let depth = 0;
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+    const ch = trimmed[i];
+    if (ch === ")") depth += 1;
+    else if (ch === "(") {
+      depth -= 1;
+      if (depth === 0) {
+        if (i === 0 || !/\s/.test(trimmed[i - 1] ?? "") || trimmed.slice(0, i).trim() === "") {
+          return "";
+        }
+        return trimmed.slice(i + 1, -1).trim();
+      }
+    }
+  }
+  return "";
+}
 
 export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capitalStructure"] }) {
   const { maturityWall: wall } = capital;
   const years = [...new Set(wall.map((w) => w.year))].sort();
   const tiers = [...new Set(wall.map((w) => w.seniority))];
-  const multiCurrency = new Set(tiers.map(currencyOf).filter(Boolean)).size > 1;
+  const currencies = tiers.map(currencyOf);
+  const multiCurrency = currencies.every((c) => c !== "") && new Set(currencies).size > 1;
   const amountAt = (year: string, tier: string): number | null => {
     const amounts = wall
       .filter((w) => w.year === year && w.seniority === tier)
@@ -68,7 +87,7 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
                   <Bar
                     key={tier}
                     dataKey={tier}
-                    stackId={currencyOf(tier) || "m"}
+                    stackId={multiCurrency ? currencyOf(tier) : "m"}
                     fill={categoryColor(i, 6)}
                     isAnimationActive={false}
                   />

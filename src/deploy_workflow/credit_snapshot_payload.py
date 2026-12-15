@@ -60,7 +60,7 @@ _CURRENCY_SYMBOLS = {
 # What may not be drawn outside `sources`: a module code, a file name, a hash, an address, a local
 # path, a run code or a gap mark. The run id is checked beside it.
 _PROVENANCE = (
-    r"CP-\w+|(?<!\.)\b(?:[0-9a-f]{64}|(?=[0-9a-f]*[a-f])[0-9a-f]{32,})\b"
+    r"CP-\w+|(?<!\.)\b[0-9a-f]{64}\b|\b(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b"
     r"|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
     r"|(?:/Users|/home|/private|/tmp|/var/folders)/[^\s'\"]+|[A-Za-z]:\\[^\s'\"]+"
     r"|\b\d{8}-\d{6}-\d{2}\b|∅"
@@ -1390,12 +1390,11 @@ def _ev_comparable(
     model_money: _Money,
     tile: _Tile,
     ebitda_pair: tuple[str | None, str | None],
-    debt_pair: tuple[str | None, str | None],
+    balance_rows: Sequence[tuple[str, str | None]],
 ) -> bool:
     if model_money.currency is None or model_money.scale is None:
         return False
     ltm_adj, ltm_struct = ebitda_pair
-    total_debt, net_debt = debt_pair
     if ltm_adj is not None and Decimal(ltm_adj) > 0:
         active_ebitda: str | None = "Adj. EBITDA"
     elif ltm_struct is not None and Decimal(ltm_struct) > 0:
@@ -1403,12 +1402,10 @@ def _ev_comparable(
     else:
         active_ebitda = None
     return (
-        (active_ebitda is None or _ebitda_money(ctx, tile, active_ebitda) == model_money)
-        and (net_debt is None or _row_money(ctx, tile, "Balance sheet", "Net debt") == model_money)
-        and (
-            total_debt is None
-            or _row_money(ctx, tile, "Balance sheet", "Total debt") == model_money
-        )
+        active_ebitda is None or _ebitda_money(ctx, tile, active_ebitda) == model_money
+    ) and all(
+        value is None or _row_money(ctx, tile, "Balance sheet", label) == model_money
+        for label, value in balance_rows
     )
 
 
@@ -1424,11 +1421,15 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
     model_money = _Money.of(model.get("unit"))
     ltm_adj = ebitda("Adj. EBITDA")
     ltm_struct = ebitda("Structuring EBITDA")
+    finance_leases = tile.value("Balance sheet", "Finance leases")
     total_debt = tile.value("Balance sheet", "Total debt")
     net_debt = tile.value("Balance sheet", "Net debt")
-    ev_comparable = _ev_comparable(
-        ctx, model_money, tile, (ltm_adj, ltm_struct), (total_debt, net_debt)
+    balance_rows = (
+        ("Net debt", net_debt),
+        ("Total debt", total_debt),
+        ("Finance leases", finance_leases),
     )
+    ev_comparable = _ev_comparable(ctx, model_money, tile, (ltm_adj, ltm_struct), balance_rows)
     strict_unit = _verified_debt_unit(ctx, principal_unit) if ev_comparable else None
     strict_ok = strict_unit is not None and _Money.of(strict_unit) == model_money
     for item in instruments:
@@ -1443,7 +1444,7 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
         "ltmAdjEbitda": ltm_adj,
         "ltmStructuringEbitda": ltm_struct,
         "instruments": instruments,
-        "financeLeases": tile.value("Balance sheet", "Finance leases"),
+        "financeLeases": finance_leases,
         "totalDebt": total_debt,
         "cash": tile.value("Balance sheet", "Cash"),
         "netDebt": net_debt,

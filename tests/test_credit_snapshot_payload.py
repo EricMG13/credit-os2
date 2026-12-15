@@ -1538,7 +1538,15 @@ def test_repeating_decimal_fractions_survive_while_hex_and_64_digit_hashes_are_s
     ):
         assert payload_mod._LEAKS.search(fraction) is None
         assert c.text(fraction) == fraction
-    for digest in ("a1b2c3d4" * 4, "0" * 64, "1234567890" * 6 + "1234"):
+    for digest in (
+        "a1b2c3d4" * 4,
+        "0" * 64,
+        "1234567890" * 6 + "1234",
+        "file." + "a" * 64,
+        "file." + "a1b2c3d4" * 8,
+        "file." + "a1b2c3d4" * 4,
+    ):
         assert payload_mod._LEAKS.search(digest) is not None
+        assert payload_mod._ISSUER_LEAKS.search(digest) is not None
         assert c.text(f"digest {digest}") == snap.SOURCE_REFERENCE
         assert c.label(digest) == payload_mod._UNNAMED_ROW

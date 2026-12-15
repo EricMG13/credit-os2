@@ -1253,6 +1253,81 @@ describe("C-L1: anchor period overrides cascade into forecast", () => {
       [key(IS, "Revenue", "PF")]: 1200,
     });
     expect(num(out, IS, "Revenue", "B1")).toBeCloseTo(1320, 6);
+    expect(num(out, IS, "Revenue YoY", "B1")).toBeCloseTo(0.1, 6);
+    expect(cell(out, IS, "Revenue YoY", "B1").isScrubbed).toBe(false);
+    expect(num(out, IS, "Revenue YoY", "D1")).toBeCloseTo(0, 6);
+    expect(cell(out, IS, "Revenue YoY", "D1").isScrubbed).toBe(false);
+  });
+
+  it("keeps Y1 Revenue YoY intact on anchor override and compounds growth changes", () => {
+    const baseOut = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "LTM")]: 1200,
+    });
+    expect(num(baseOut, IS, "Revenue YoY", "B1")).toBeCloseTo(0.1, 6);
+    expect(cell(baseOut, IS, "Revenue YoY", "B1").isScrubbed).toBe(false);
+    expect(num(baseOut, IS, "Revenue YoY", "D1")).toBeCloseTo(0, 6);
+    expect(cell(baseOut, IS, "Revenue YoY", "D1").isScrubbed).toBe(false);
+
+    const grownOut = run(buildModel(), assume("base", { revenueGrowthPp: [2] }), {
+      [key(IS, "Revenue", "LTM")]: 1200,
+    });
+    expect(num(grownOut, IS, "Revenue", "B1")).toBeCloseTo(1344, 6);
+    expect(num(grownOut, IS, "Revenue YoY", "B1")).toBeCloseTo(0.12, 6);
+
+    const fyModel = buildModel();
+    fyModel.forecastEngine = { ...fyModel.forecastEngine, anchor_period_id: "FY2025" };
+    const fyOut = run(fyModel, DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "FY2025")]: 1200,
+    });
+    expect(num(fyOut, IS, "Revenue", "B1")).toBeCloseTo(1320, 6);
+    expect(num(fyOut, IS, "Revenue YoY", "B1")).toBeCloseTo(0.1, 6);
+    expect(cell(fyOut, IS, "Revenue YoY", "B1").isScrubbed).toBe(false);
+    expect(num(fyOut, IS, "Revenue YoY", "D1")).toBeCloseTo(0, 6);
+    expect(cell(fyOut, IS, "Revenue YoY", "D1").isScrubbed).toBe(false);
+  });
+
+  it("marks Y1 Revenue YoY as a gap when anchor Revenue is overridden to 0", () => {
+    const out = run(buildModel(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "LTM")]: 0,
+    });
+    expect(cell(out, IS, "Revenue YoY", "B1")).toMatchObject({
+      value: null,
+      display: "–",
+      reason: "The prior-year figure is not positive.",
+    });
+  });
+
+  it("updates Y1 Adj. EBITDA YoY from anchor Adj. EBITDA and Revenue overrides", () => {
+    const withAdjYoy = (): Model => {
+      const withB1 = withRow(buildModel(), IS, "Adj. EBITDA YoY", "B1", "0.1");
+      const withD1 = withRow(withB1, IS, "Adj. EBITDA YoY", "D1", "-0.1");
+      return {
+        ...withD1,
+        sections: withD1.sections.map((s) => ({
+          ...s,
+          rows: s.rows.map((r) =>
+            r.label === "Adj. EBITDA YoY" ? { ...r, formatKind: "percent" } : r,
+          ),
+        })),
+      };
+    };
+
+    const ebitdaOnly = run(withAdjYoy(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Adj. EBITDA", "LTM")]: 250,
+    });
+    expect(num(ebitdaOnly, IS, "Adj. EBITDA YoY", "B1")).toBeCloseTo(-0.12, 6);
+    expect(num(ebitdaOnly, IS, "Adj. EBITDA YoY", "D1")).toBeCloseTo(-0.28, 6);
+
+    const both = run(withAdjYoy(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "LTM")]: 1200,
+      [key(IS, "Adj. EBITDA", "LTM")]: 240,
+    });
+    expect(num(both, IS, "Adj. EBITDA YoY", "B1")).toBeCloseTo(0.1, 6);
+
+    const revOnly = run(withAdjYoy(), DEFAULT_MODEL_ASSUMPTIONS, {
+      [key(IS, "Revenue", "LTM")]: 1200,
+    });
+    expect(num(revOnly, IS, "Adj. EBITDA YoY", "B1")).toBeCloseTo(0.32, 6);
   });
 });
 
