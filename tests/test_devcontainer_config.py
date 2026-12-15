@@ -679,6 +679,8 @@ def test_the_start_script_removes_a_folders_default_acl(tmp_path):
     # u::rwx, g::r-x, o::rw-: the list a Codespace's /tmp was found to carry.
     listed = "0200000001000700ffffffff04000500ffffffff20000600ffffffff"
     os.setxattr(tmp_path, attribute, bytes.fromhex(listed))
+    earlier = tmp_path / "pytest-of-someone"  # there before the start, list inherited
+    earlier.mkdir()
     script = str(DEVCONTAINER / "clear-tmp-acl.py")
     for _ in range(2):  # the second start finds nothing to remove
         subprocess.run([sys.executable, script, str(tmp_path)], check=True)  # nosec B603
@@ -686,3 +688,5 @@ def test_the_start_script_removes_a_folders_default_acl(tmp_path):
     child.mkdir()
     assert attribute not in os.listxattr(tmp_path)
     assert attribute not in os.listxattr(child)
+    (earlier / "new").mkdir()
+    assert attribute not in os.listxattr(earlier / "new")
