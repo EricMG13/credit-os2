@@ -395,11 +395,25 @@ def _largest_image(resources: Any, content: bytes, seen: set[int]) -> int:
     return largest
 
 
+_TABLE_RULE = re.compile(r"\|(?:\s*---\s*\|)+")
+
+
+def _visible(text: str) -> int:
+    """Visible characters of a page's own text, leaving out the pipes and separator rows that
+    `pdf_text.lines_to_markdown` adds to a table."""
+    return sum(
+        not char.isspace() and char != "|"
+        for line in text.splitlines()
+        if not _TABLE_RULE.fullmatch(line.strip())
+        for char in line
+    )
+
+
 def _mostly_image(text: str, page: PageObject) -> bool:
     """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and draws
     an image of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is
     not one: it keeps its text as before, and the failure is logged."""
-    if sum(not char.isspace() for char in text) >= OCR_TEXT_LIMIT:
+    if _visible(text) >= OCR_TEXT_LIMIT:
         return False
     try:
         content = page.get_contents()
@@ -454,7 +468,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     or a note that none was added, after its own text. A page with no text that OCR cannot read
     stays empty, so a file with no readable text is still refused. A file with no empty or
     near-empty page is returned as it is, without being read again."""
-    if all(sum(not char.isspace() for char in text) >= OCR_TEXT_LIMIT for text in pages):
+    if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     try:
         objects = PdfReader(io.BytesIO(raw)).pages

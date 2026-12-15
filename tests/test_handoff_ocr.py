@@ -91,3 +91,15 @@ def test_real_ocr_reaches_the_handoff_page(tmp_path: Path) -> None:
     assert own == pdf_text.extract_pdf_pages(raw)[0]
     for word in ("Holdco", "Opco", "Finco", "75%"):
         assert word in ocr
+
+
+def test_markdown_table_marks_do_not_count_as_page_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """20 label rows (160 visible characters) become a Markdown table of over 200: the page is
+    still mostly an image."""
+    raw = _blank_image_pdf(1000, 700, text="Opco 75 12", lines=20)
+    own = pdf_text.extract_pdf_pages(raw)[0]
+    assert "| --- |" in own
+    assert sum(not char.isspace() for char in own) >= preparation.OCR_TEXT_LIMIT
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    handoff._read_pages("report.pdf", raw)
+    assert calls == [1]
