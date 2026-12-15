@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — nothing heavy runs on the owner's Mac (owner ruling)
+
+- **Scope:** ruling `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `AGENTS.md`, the PR manager skill, `docs/QUALITY-GATE.md` and the `fast_tests.sh` comment updated to match.
+- **Ledger:** written by the session, without sub-agents.
+  - task=nothing-heavy-local agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** nothing enforces the rule by machine. No independent review. The owner directed the merge without waiting for CI.
+
 ## 2026-12-15 — fast tests move out of CI (owner ruling)
 
 - **Scope:** `checks.yml` drops the fast-test shard, narrow and aggregate jobs; `tools/fast_tests.sh` and the ruling `docs/rulings/2026-12-15-fast-tests-outside-ci.md`; merged with `main` `8c4d89aca` (conflicts with #746 in three files).
