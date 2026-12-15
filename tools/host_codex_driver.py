@@ -1818,11 +1818,18 @@ def _drive(args: argparse.Namespace) -> int:
             raise ValueError(CP8_REFUSAL)
         if not all(MODULE.fullmatch(module) for module in modules):
             raise ValueError("invalid launcher Modules: line")
-        directory = _absolute(_one(lines, "Manifest:")).parent.resolve()
+        manifest = _absolute(_one(lines, "Manifest:"))
+        directory = manifest.parent.resolve()
         _separate_logs(logs, directory)
         logs.mkdir(parents=True, exist_ok=True)
         if limit is None:
-            limit = len(modules) * 3
+            record = _read_record(manifest, "Launcher manifest")
+            tasks = record.get("instructions")
+            if not isinstance(tasks, dict):
+                raise ValueError("launcher manifest has no instructions object")
+            if record.get("cp5_hybrid") is not True and tasks.keys() != set(modules):
+                raise ValueError("launcher manifest instructions differ from the Modules: line")
+            limit = len(tasks) * 3
         driver.answer(_request(launch.stdout, directory), limit)
 
 

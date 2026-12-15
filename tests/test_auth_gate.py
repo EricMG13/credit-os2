@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+from account_fixtures import get_or_make_account
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
@@ -98,15 +99,13 @@ def send(
 def make_account(accounts_dir: Path) -> store.Account:
     db = store.open_db(accounts_dir)
     try:
-        return store.register_reader(
+        return get_or_make_account(
             db,
+            "A. Kovac",
+            "a.kovac@example.org",
+            now=datetime.now(UTC),
             tenant_id="t-1",
             object_id="o-1",
-            name="A. Kovac",
-            email="a.kovac@example.org",
-            given_name=None,
-            family_name=None,
-            now=datetime.now(UTC),
         )
     finally:
         db.close()

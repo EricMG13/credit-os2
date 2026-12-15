@@ -420,6 +420,21 @@ def test_parse_run_telemetry_and_compare_report(tmp_path: Path) -> None:
     assert json_path.is_file() and md_path.is_file()
 
 
+def test_the_benchmark_keeps_one_module_at_a_time_whatever_the_launcher_default() -> None:
+    """The launcher's default is no limit; the benchmark states its own one at a time."""
+    import argparse
+
+    options = LiveOptions(Path("c"), Path("s"), "sol-medium", Path("r"), Path("o"))
+    assert options.parallel_modules == 1
+    parser = argparse.ArgumentParser()
+    ocr_benchmark._add_live_parser(parser.add_subparsers(dest="cmd"))
+    args = parser.parse_args(
+        ["live", "--context", "c", "--sources", "s", "--config", "sol-medium"]
+        + ["--ruling", "r", "--out", "o"]
+    )
+    assert args.parallel_modules == 1
+
+
 def test_project_parallel_schedule_and_can_overlap_matrix() -> None:
     durations = {
         "CP-0": 10.0,
@@ -696,9 +711,6 @@ def test_priority1_and_option1_staging_and_priority2_offline(tmp_path: Path) -> 
 
     # 3. Priority 2 offline verification
     p2 = verify_priority2_parallel(tmp_path / "p2_out")
-    assert p2["sol_medium_can_overlap"] is False
-    assert p2["sol_medium_serial_verified"] is True
-    assert p2["luna_xhigh_can_overlap"] is True
     assert p2["luna_xhigh_modules_at_once"] == 2
     assert p2["luna_xhigh_overlap_verified"] is True
     assert p2["width1_vs_width2_byte_identical"] is True

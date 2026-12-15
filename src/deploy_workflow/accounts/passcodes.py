@@ -7,39 +7,26 @@ ever put in a message here.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import secrets
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+from deploy_workflow.accounts import credentials
 from deploy_workflow.accounts.store import StoreError, utc_text, write_transaction
 
 PASSCODE_TYPES = ("analyst", "admin")
-MIN_LENGTH = 12
-MAX_LENGTH = 1024
+MIN_LENGTH = credentials.MIN_LENGTH
+MAX_LENGTH = credentials.MAX_LENGTH
 LOCK_AFTER = 5
 WINDOW = timedelta(hours=1)
 LOCK_FOR = timedelta(hours=1)
 
 Attempt = Literal["analyst", "admin", "wrong passcode", "locked"]
 
-_SALT_BYTES = 16
-_SCRYPT = {"n": 2**14, "r": 8, "p": 5, "dklen": 64, "maxmem": 64 * 1024 * 1024}
-
-
-def _hash(passcode: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(passcode.encode("utf-8"), salt=salt, **_SCRYPT)
-
-
-def _is_text(passcode: str) -> bool:
-    """False for a str that cannot be encoded as UTF-8 (a lone surrogate)."""
-    try:
-        passcode.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+_hash = credentials.hash_passcode
+_is_text = credentials.is_text
 
 
 def _matches(passcode: str, row: sqlite3.Row) -> bool:
@@ -65,7 +52,7 @@ def set_passcode(
         ).fetchone()
         if other is not None and _matches(passcode, other):
             raise StoreError("the analyst and admin passcodes must differ")
-        salt = secrets.token_bytes(_SALT_BYTES)
+        salt = secrets.token_bytes(credentials.SALT_BYTES)
         db.execute(
             "INSERT OR REPLACE INTO passcodes(profile_type, hash, salt, set_at)"
             " VALUES (?, ?, ?, ?)",

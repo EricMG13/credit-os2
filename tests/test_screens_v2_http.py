@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as screen_store
@@ -21,11 +22,15 @@ from react_frontend import screens
 from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
 
 NOW = datetime(2026, 12, 5, tzinfo=UTC)
-OWNER = Account(1, "tenant", "owner", "Owner", "o@example.org", None, None, "analyst", NOW, False)
-READER = Account(
-    2, "tenant", "reader", "Reader", "r@example.org", None, None, "analyst", NOW, False
+OWNER = value_account(
+    1, "Owner", "o@example.org", "analyst", tenant_id="tenant", object_id="owner", created_at=NOW
 )
-ADMIN = Account(3, "tenant", "admin", "Admin", "admin@example.org", None, None, "admin", NOW, False)
+READER = value_account(
+    2, "Reader", "r@example.org", "analyst", tenant_id="tenant", object_id="reader", created_at=NOW
+)
+ADMIN = value_account(
+    3, "Admin", "admin@example.org", "admin", tenant_id="tenant", object_id="admin", created_at=NOW
+)
 V2: dict[str, Any] = {
     "schemaVersion": 2,
     "name": "Screen",

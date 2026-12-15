@@ -18,25 +18,15 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
 ## 1. Back up and gather
 
 1. Copy `<ADAPTED>` to `<ADAPTED>-backup-<today's date>` before changing anything.
-2. To obtain `<DOWNLOAD>`, open the latest successful "work-pc pack" run on `main` for
-   `.github/workflows/work-pc-pack.yml` with event `push` or `workflow_dispatch` whose summary
-   says `download: yes`. Open the run from
-   <https://github.com/EricMG13/credit-os2/actions/workflows/work-pc-pack.yml>.
-   A run saying `download: no` is never a source. A failed run is never a source.
-   Never use the `work-pc-packs` branch's ZIP.
-   On the run page, open the run's own commit and confirm GitHub shows it on branch `main`.
-   A tag named `main` can also appear on the run page. Verify the branch on the commit page.
-   Open the summary's commit and confirm GitHub shows it on branch `work-pc-packs`.
-   Stop if either check fails. Copy `commit` from the summary and download
-   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
-   `docs/work-pc/manifest.json` `head` equals the summary's `head` before running anything from it.
+2. To obtain `<DOWNLOAD>`, ask the owner for the commit that added the newest pack and download
+   `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`
+   ([Making a pack](README.md#making-a-pack)). Never use a later `main` or a branch ZIP.
    Then run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
    prints `identical`. Otherwise, stop and ask.
 3. Read `head` and `last_pack` from `<ADAPTED>/docs/work-pc/manifest.json`. On the first sync,
    if that file is missing, use the bundled baseline named in step 2. It has no `last_pack` cutoff.
    Before looking for new packs, exclude folders numbered at or below the adapted `last_pack`.
-   Gaps are normal. A number is issued once and never reused while the pack branch is neither
-   deleted nor rewritten.
+   Gaps are normal. A number is issued once and never reused.
 4. If the lowest-numbered pack above the adapted `last_pack` has a `SYNC.json` `base` that
    is not the adapted manifest's `head`, folders numbered at or below the adapted `last_pack`
    are history, are not new packs and are never applied. Package and dependency changes come
