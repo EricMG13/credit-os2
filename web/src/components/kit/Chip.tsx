@@ -339,7 +339,12 @@ export function RemovableChips({
           }}
         >
           {items.map((item) => (
-            <RailChip key={item.key} item={item} entityClassName={entityClassName} remove={remove} />
+            <RailChip
+              key={item.key}
+              item={item}
+              entityClassName={entityClassName}
+              remove={remove}
+            />
           ))}
         </AnimatePresence>
         {items.length > 0 && action && (

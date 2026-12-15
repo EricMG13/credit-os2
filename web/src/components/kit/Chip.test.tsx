@@ -68,55 +68,49 @@ it("keeps RemovableChips in-flow until the last exiting chip finishes", async ()
 
   function Rail({ reduced }: { reduced: boolean }) {
     const [items, setItems] = useState(["Telecoms"]);
+    const clear = () => {
+      setItems([]);
+    };
     return (
       <MotionConfig reducedMotion={reduced ? "always" : "user"}>
         <RemovableChips
           label="Active filters"
-          className={(hasVisibleChips) =>
-            hasVisibleChips ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0"
+          className={(vis) =>
+            vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0"
           }
-          items={items.map((item) => ({
-            key: item,
-            label: item,
-            onRemove: () => {
-              setItems([]);
-            },
-          }))}
+          items={items.map((label) => ({ key: label, label, onRemove: clear }))}
           focusFallback={() => null}
         />
       </MotionConfig>
     );
   }
 
-  const { container, rerender } = render(<Rail reduced={false} />);
-  const chip = screen.getByRole("button", { name: "Remove filter Telecoms" });
-  const rail = chip.closest("div");
-  if (!rail) throw new Error("Expected RemovableChips rail div");
-  expect(rail).toHaveClass("relative");
+  const mountRail = () => {
+    const view = render(<Rail reduced={false} />);
+    const chip = screen.getByRole("button", { name: "Remove filter Telecoms" });
+    const rail = chip.closest("div");
+    if (!rail) throw new Error("Expected RemovableChips rail div");
+    return { ...view, chip, rail };
+  };
 
-  fireEvent.click(chip);
-  expect(rail).toHaveClass("relative");
-  expect(rail).not.toHaveClass("absolute");
-  expect(rail.style.minHeight).toBe("32px");
-  expect(container.querySelector('[data-motion="leaving"]')).not.toBeNull();
-
-  await waitFor(() => {
-    expect(container.querySelector('[data-motion="leaving"]')).toBeNull();
-  });
-  expect(rail).toHaveClass("absolute");
-  expect(rail.style.minHeight).toBe("");
+  const a = mountRail();
+  expect(a.rail).toHaveClass("relative");
+  fireEvent.click(a.chip);
+  expect(a.rail).toHaveClass("relative");
+  expect(a.rail).not.toHaveClass("absolute");
+  expect(a.rail.style.minHeight).toBe("32px");
+  expect(a.container.querySelector('[data-motion="leaving"]')).not.toBeNull();
+  await waitFor(() => expect(a.container.querySelector('[data-motion="leaving"]')).toBeNull());
+  expect(a.rail).toHaveClass("absolute");
+  expect(a.rail.style.minHeight).toBe("");
 
   cleanup();
-  const { container: secondContainer, rerender: rerenderSecond } = render(<Rail reduced={false} />);
-  const secondChip = screen.getByRole("button", { name: "Remove filter Telecoms" });
-  const secondRail = secondChip.closest("div");
-  if (!secondRail) throw new Error("Expected second RemovableChips rail div");
-  fireEvent.click(secondChip);
-  expect(secondRail).toHaveClass("relative");
-  expect(secondRail.style.minHeight).toBe("32px");
-
-  rerenderSecond(<Rail reduced />);
-  expect(secondContainer.querySelector('[data-motion="leaving"]')).toBeNull();
-  expect(secondRail).toHaveClass("absolute");
-  expect(secondRail.style.minHeight).toBe("");
+  const b = mountRail();
+  fireEvent.click(b.chip);
+  expect(b.rail).toHaveClass("relative");
+  expect(b.rail.style.minHeight).toBe("32px");
+  b.rerender(<Rail reduced />);
+  expect(b.container.querySelector('[data-motion="leaving"]')).toBeNull();
+  expect(b.rail).toHaveClass("absolute");
+  expect(b.rail.style.minHeight).toBe("");
 });

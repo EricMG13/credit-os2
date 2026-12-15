@@ -177,46 +177,42 @@ async function assertRailHoldsDuringExit(
   expect(rail).toHaveClass("relative", ...extraInFlow);
   expect(rail).not.toHaveClass("absolute", ...extraCollapsed);
   expect(rail.querySelector('[data-motion="leaving"]')).not.toBeNull();
-  await waitFor(() => {
-    expect(rail.querySelector('[data-motion="leaving"]')).toBeNull();
-  });
+  await waitFor(() => expect(rail.querySelector('[data-motion="leaving"]')).toBeNull());
   expect(rail).toHaveClass("absolute", ...extraCollapsed);
 }
 
 it("keeps ScopeBar, FilterDrawer, and FilterDrawerTabs rails in-flow during exit", async () => {
   MotionGlobalConfig.skipAnimations = false;
-
   function ScopeScene() {
-    const [selection, setSelection] = useState<Selection>({
+    const [sel, setSel] = useState<Selection>({
       ...DEFAULT_SELECTION,
       period: { label: "Q4 2025 · FY", selector: { kind: "group", key: "FY:2025-Q4" } },
     });
-    return <ScopeBar meta={meta} selection={selection} onChange={setSelection} />;
+    return <ScopeBar meta={meta} selection={sel} onChange={setSel} />;
+  }
+  function FilterScene({ drawer }: { drawer?: boolean }) {
+    const [filters, setFilters] = useState<FilterSet>({
+      ...NO_FILTERS,
+      leaves: [
+        drawer
+          ? { op: "eq", field: "completeness.forecast", value: true }
+          : { op: "in", field: "run.sector", values: ["Industrials"] },
+      ],
+    });
+    return drawer ? (
+      <FilterDrawer meta={meta} filters={filters} onApply={setFilters} />
+    ) : (
+      <FilterDrawerTabs meta={meta} filters={filters} onChange={setFilters} />
+    );
   }
   render(<ScopeScene />);
   await assertRailHoldsDuringExit("Remove filter Q4 2025 · FY");
   cleanup();
-
-  function DrawerScene() {
-    const [filters, setFilters] = useState<FilterSet>({
-      ...NO_FILTERS,
-      leaves: [{ op: "eq", field: "completeness.forecast", value: true }],
-    });
-    return <FilterDrawer meta={meta} filters={filters} onApply={setFilters} />;
-  }
-  render(<DrawerScene />);
+  render(<FilterScene drawer />);
   fireEvent.click(screen.getByRole("button", { name: "Filters 1" }));
   await screen.findByRole("dialog", { name: "Filters" });
   await assertRailHoldsDuringExit("Remove filter Has Forecast", ["overflow-y-auto"], ["bottom-3"]);
   cleanup();
-
-  function TabsScene() {
-    const [filters, setFilters] = useState<FilterSet>({
-      ...NO_FILTERS,
-      leaves: [{ op: "in", field: "run.sector", values: ["Industrials"] }],
-    });
-    return <FilterDrawerTabs meta={meta} filters={filters} onChange={setFilters} />;
-  }
-  render(<TabsScene />);
+  render(<FilterScene />);
   await assertRailHoldsDuringExit("Remove filter Industrials");
 });

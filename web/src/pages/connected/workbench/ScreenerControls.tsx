@@ -72,7 +72,7 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
       className="cs-cov-chooser"
       onBlur={(event) => {
         const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
-        if (open && !host.current?.contains(next)) setState(closedState);
+        if (open && next && !host.current?.contains(next)) setState(closedState);
       }}
     >
       <button

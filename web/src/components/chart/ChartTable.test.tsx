@@ -198,8 +198,7 @@ describe("ChartTable", () => {
       <ChartTable caption="C" head={HEAD} rows={[{ label: "Base case", cells: ["1", "2"] }]} />,
     );
     const scroller = screen.getByRole("table").parentElement;
-    if (!scroller?.parentElement) throw new Error("Expected ScrollableTable container");
-    const fade = scroller.parentElement.querySelector('[aria-hidden="true"].pointer-events-none');
+    const fade = scroller?.parentElement?.querySelector('[aria-hidden="true"].pointer-events-none');
     if (!fade) throw new Error("Expected right-edge fade element");
 
     act(() => {
@@ -224,8 +223,7 @@ describe("ChartTable", () => {
       </ScrollableTable>,
     );
     const surface = document.querySelector("[data-statement-surface]");
-    if (!surface?.parentElement) throw new Error("Expected statement surface wrapper");
-    const fade = surface.parentElement.querySelector('[aria-hidden="true"].pointer-events-none');
+    const fade = surface?.parentElement?.querySelector('[aria-hidden="true"].pointer-events-none');
     if (!fade) throw new Error("Expected right-edge fade element");
     expect(fade).toHaveClass("inset-y-px", "right-px", "rounded-r-xl");
     expect(fade).not.toHaveClass("inset-y-0", "right-0");

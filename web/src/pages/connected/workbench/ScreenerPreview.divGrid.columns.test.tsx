@@ -130,18 +130,10 @@ it("honors explicit grid and cell roles", () => {
 });
 
 it("uses minHeight on Screener body rows so wrapped rating.rank badges cannot overflow", () => {
+  const r = (agency: string, symbol: string) => ({ agency, symbol, watch: null, date: null });
   render(
     <ScreenerLens
-      rows={[
-        {
-          key: "alder",
-          name: "Alder",
-          ratings: [
-            { agency: "S&P", symbol: "BB-", watch: null, date: null },
-            { agency: "Moody's", symbol: "Ba3", watch: null, date: null },
-          ],
-        },
-      ]}
+      rows={[{ key: "alder", name: "Alder", ratings: [r("S&P", "BB-"), r("Moody's", "Ba3")] }]}
       totalCount={1}
       columns={["issuer.name", "rating.rank"]}
       mode="issuers"
@@ -161,39 +153,27 @@ it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcel
     <DivGrid className="cs-cov-div-grid" columns="auto" role="grid">
       <GridGroup className="cs-cov-div-grid-body">
         <GridRow>
-          <GridCell role="gridcell" className="bg-pastel-green-fill">
-            Alder
-          </GridCell>
+          <GridCell role="gridcell" className="bg-pastel-green-fill">Alder</GridCell>
         </GridRow>
       </GridGroup>
     </DivGrid>,
   );
   const gridcell = screen.getByRole("gridcell", { name: "Alder" });
   const rules = readCoverageRules();
-  const componentRules = rules.filter(({ scope }) => scope === "@layer components");
-  const printRules = rules.filter(({ scope }) => scope === "@layer components > @media print");
+  const hasRule = (scope: string, ...patterns: RegExp[]) =>
+    rules.some(
+      (r) =>
+        r.scope === scope &&
+        gridcell.matches(r.selector) &&
+        patterns.every((re) => re.test(r.declarations)),
+    );
 
   expect(
-    componentRules.some(
-      ({ selector, declarations }) =>
-        gridcell.matches(selector) &&
-        /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/.test(
-          declarations,
-        ),
+    hasRule(
+      "@layer components",
+      /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/,
     ),
   ).toBe(true);
-  expect(
-    componentRules.some(
-      ({ selector, declarations }) =>
-        gridcell.matches(selector) &&
-        /whitespace-nowrap/.test(declarations) &&
-        /tabular-nums/.test(declarations),
-    ),
-  ).toBe(true);
-  expect(
-    printRules.some(
-      ({ selector, declarations }) =>
-        gridcell.matches(selector) && /print-color-adjust:\s*exact/.test(declarations),
-    ),
-  ).toBe(true);
+  expect(hasRule("@layer components", /whitespace-nowrap/, /tabular-nums/)).toBe(true);
+  expect(hasRule("@layer components > @media print", /print-color-adjust:\s*exact/)).toBe(true);
 });
