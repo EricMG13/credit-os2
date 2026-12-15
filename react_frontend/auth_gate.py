@@ -29,6 +29,7 @@ __all__ = [
     "LIBRARY_PATHS",
     "OPEN_GETS",
     "OPEN_PAIRS",
+    "SESSION_POSTS",
     "SIGN_IN_ASSETS",
     "check",
     "renew",
@@ -120,8 +121,8 @@ def session_account(
         db.close()
 
 
-# The posts that replace or may end the session they were sent with are never renewed.
-KEEPS_SESSION = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
+# The posts that start, replace or end a session (and are open when signed out) are never renewed.
+SESSION_POSTS = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
 DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
 
 
@@ -148,7 +149,7 @@ def renew(handler: http_base.Handler, folder: Path, account: store.Account | Non
     is granted that the store had not granted. Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
     if account is None or (
-        handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path))
+        handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
     ):
         return None
     token = session_token(

@@ -46,7 +46,7 @@ POLICY = (
 )
 PREFIX = "/front-assets/"
 OPEN_GETS = frozenset({"/sign-in", "/auth/me", *auth_gate.SIGN_IN_ASSETS})
-OPEN_POSTS = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
+OPEN_POSTS = auth_gate.SESSION_POSTS
 
 
 def front_assets(dist: Path) -> dict[str, Path]:

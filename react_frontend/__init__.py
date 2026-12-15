@@ -509,7 +509,6 @@ class _SignalReplies(service.Handler):
     account: account_store.Account | None = None  # who the gate found (None without a session)
     auth_config: EntraRuntimeConfig | None = None
     auth_routes: auth_routes.AuthRoutes | PasscodeRoutes | None = None
-    front: PasscodeRoutes | None = None  # set only under the test-only front page switch
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
 
@@ -539,6 +538,7 @@ class _SignalReplies(service.Handler):
             self.account = account
             return
         if self.accounts is not None:
+            front = self.auth_routes if isinstance(self.auth_routes, PasscodeRoutes) else None
             self.account = auth_gate.check(
                 self,
                 self.accounts,
@@ -546,9 +546,9 @@ class _SignalReplies(service.Handler):
                     path, signal=self.hosted is not None, sign_in=self.accounts is not None
                 ),
                 configured=self.auth_config is not None,
-                is_open=None if self.front is None else self.front.is_open,
+                is_open=None if front is None else front.is_open,
             )
-            if self.front is not None:
+            if front is not None:
                 self.renewed = auth_gate.renew(self, self.accounts, self.account)
             if (
                 self.auth_config is not None
@@ -1418,7 +1418,6 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_config = auth_config
-        handler.front = front
         handler.auth_routes = (
             auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else front
         )
