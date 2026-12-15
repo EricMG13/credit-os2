@@ -1,5 +1,5 @@
 // Answer key for what the explainer asks of the drawing (plan rows KW3.1 to KW3.4, carried W2 findings):
-// the symbol pass and the dot pass blend (W2 pre-merge L2, the #768 ruling), the programs are unbound
+// the symbol pass and the dot pass blend (W2 pre-merge L2, the PR 768 ruling), the programs are unbound
 // before they are deleted (W2F-03), and a scene change swaps what the dot pass reads. Interface: see the
 // comment block of explainer/Explainer.answerKey.test.tsx. W2F-01, W2F-04 and W2F-05 are browser-proof
 // items. Shared recorder: ./glRecorder.ts (part of the key).

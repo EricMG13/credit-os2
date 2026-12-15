@@ -64,7 +64,7 @@ export function recordContexts() {
     ...args: [string]
   ) {
     const context = real.apply(this, args);
-    if (!context) return context as never;
+    if (!context) return context;
     if (!wrapped.has(context)) {
       if (args[0] === "webgl2") {
         const made = recordGl(context as WebGL2RenderingContext);
