@@ -61,8 +61,7 @@ def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Acc
         return None
     # Read the account and session from the same snapshot of the store.
     row = db.execute(
-        "SELECT a.*, s.expires_at FROM sessions AS s "
-        "JOIN accounts AS a ON a.id=s.account_id "
+        "SELECT a.*, s.expires_at FROM sessions AS s JOIN accounts AS a ON a.id=s.account_id "
         "WHERE s.token_hash=? AND a.disabled=0 AND s.expires_at != s.created_at",
         (_hash(token),),
     ).fetchone()
