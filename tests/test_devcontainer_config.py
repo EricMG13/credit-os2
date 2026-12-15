@@ -774,7 +774,7 @@ def test_clear_tmp_acl_uses_nofollow_skips_symlinks_and_clears_both_acl_attrs(
 
 
 def test_clear_tmp_acl_rejects_symlink_target_even_with_trailing_slash(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     mod = _load_clear_tmp_acl()
     outside = tmp_path / "outside"
@@ -806,6 +806,7 @@ def test_clear_tmp_acl_rejects_symlink_target_even_with_trailing_slash(
     monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
 
     assert mod.main(f"{sym_target}{os.sep}") == 0
+    assert f"clear-tmp-acl: cannot open {sym_target}:" in capsys.readouterr().err
     required_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     assert len(open_calls) == 1
     assert open_calls[0][0] == str(sym_target)
@@ -820,12 +821,13 @@ def test_clear_tmp_acl_rejects_symlink_target_even_with_trailing_slash(
 
     monkeypatch.setattr(os, "open", eloop_open)
     assert mod.main(str(outside)) == 0
+    assert f"clear-tmp-acl: cannot open {outside}:" in capsys.readouterr().err
     assert listed == []
     assert removed == []
 
 
 def test_clear_tmp_acl_rejects_intermediate_symlink_swap_during_traversal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     mod = _load_clear_tmp_acl()
     root = tmp_path / "root"
@@ -864,6 +866,9 @@ def test_clear_tmp_acl_rejects_intermediate_symlink_swap_during_traversal(
     monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
 
     assert mod.main(str(root)) == 0
+    err = capsys.readouterr().err
+    assert "clear-tmp-acl: skipped victim:" in err
+    assert "clear-tmp-acl: skipped eloop_dir:" in err
     assert set(fd_paths) == closed_fds
     assert set(listed) == {root, safe}
     assert set(removed) == {
@@ -924,8 +929,37 @@ def test_clear_tmp_acl_propagates_unexpected_oserror(
         mod.main(str(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        PermissionError(errno.EACCES, "denied"),
+        OSError(errno.EIO, "i/o error"),
+    ],
+    ids=["eacces", "eio"],
+)
+def test_clear_tmp_acl_logs_and_propagates_unexpected_root_oserror(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc: OSError,
+) -> None:
+    mod = _load_clear_tmp_acl()
+
+    def failing_open(
+        path: str | bytes, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        raise exc
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "open", failing_open)
+
+    with pytest.raises(type(exc)):
+        mod.main(str(tmp_path))
+    assert f"clear-tmp-acl: cannot open {tmp_path}:" in capsys.readouterr().err
+
+
 def test_clear_tmp_acl_bounds_walk_depth_and_avoids_hardcoded_tmp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = _read(CLEAR_TMP_ACL)
     tree = ast.parse(source)
@@ -955,6 +989,7 @@ def test_clear_tmp_acl_bounds_walk_depth_and_avoids_hardcoded_tmp(
 
     assert mod.main(str(tmp_path / "d0")) == 0
     assert len(seen) == mod.MAX_DEPTH + 1
+    assert f"clear-tmp-acl: max depth {mod.MAX_DEPTH} reached" in capsys.readouterr().err
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="POSIX ACL attributes are Linux")
