@@ -28,10 +28,6 @@ from typing import NamedTuple, NoReturn, TextIO
 
 from deploy_workflow.accounts import credentials, invites, passcodes, store
 
-if sys.platform == "win32":
-    import ctypes
-    import msvcrt
-
 _ENV_FOLDER = "CREDIT_OS_ACCOUNTS_DIR"
 _NO_FOLDER = f"error: name the account store's folder with --accounts-dir or {_ENV_FOLDER}"
 _NO_ARGUMENT = (
@@ -226,18 +222,22 @@ def _serve(folder: Path, args: argparse.Namespace) -> int:
 def _console(stream: TextIO) -> bool:
     """Windows only: does the console API accept the stream's handle? `isatty()` is true there for
     every character device, NUL included. A stand-in with no descriptor keeps its `isatty()`."""
-    if sys.platform != "win32":
-        return True
-    try:
-        descriptor = stream.fileno()
-    except (OSError, ValueError):
-        return True
-    try:
-        handle = msvcrt.get_osfhandle(descriptor)
-    except OSError:
-        return False
-    mode = ctypes.c_uint32()
-    return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode)))
+    if sys.platform == "win32":
+        import ctypes
+        import msvcrt
+
+        try:
+            descriptor = stream.fileno()
+        except (OSError, ValueError):
+            return True
+        try:
+            handle = msvcrt.get_osfhandle(descriptor)
+        except OSError:
+            return False
+        mode = ctypes.c_uint32()
+        get_mode = ctypes.windll.kernel32.GetConsoleMode
+        return bool(get_mode(ctypes.c_void_p(handle), ctypes.byref(mode)))
+    return True
 
 
 def _is_terminal(stream: TextIO | None) -> bool:
