@@ -240,31 +240,11 @@ def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
     assert not (tmp_path / "none").exists()
 
 
-@pytest.mark.parametrize("error", FAILURES, ids=["operational", "database", "store", "permission"])
-def test_a_store_or_os_error_from_the_refresh_skips_renewal_and_logs_once(
-    server: Server,
-    accounts: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    error: Exception,
-) -> None:
-    def broken(*_: object, **__: object) -> bool:
-        raise error
-
-    monkeypatch.setattr(sessions, "refresh", broken)
-    caplog.set_level(logging.WARNING)
-    status, headers, _ = ask(server, stale(accounts))
-    assert status == 200
-    assert session_cookies(headers) == []
-    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == 1 and warnings[0].startswith("session renewal failed (")
-
-
-def test_a_non_store_error_from_the_refresh_is_the_ordinary_500(
+def test_a_store_error_from_the_refresh_is_the_ordinary_500(
     server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(*_: object, **__: object) -> bool:
-        raise ValueError("unexpected")
+        raise store.StoreError("the store is broken")
 
     monkeypatch.setattr(sessions, "refresh", broken)
     status, headers, _ = ask(server, stale(accounts))

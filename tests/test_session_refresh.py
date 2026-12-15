@@ -342,6 +342,17 @@ def test_refresh_due_returns_false_for_revoked_expired_or_disabled_sessions(
     assert due_revoked is False
     assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_revoked)
 
+    # revoked and not yet "expired" by the clock: only s.expires_at != s.created_at refuses it
+    later = utc_text(BASE + timedelta(days=10))
+    db.execute(
+        "UPDATE sessions SET created_at=?, expires_at=? WHERE token_hash=?",
+        (later, later, revoked_hash),
+    )
+    db.commit()
+    due_revoked_future, sql_revoked_future = trace_due(revoked, BASE + timedelta(minutes=61))
+    assert due_revoked_future is False
+    assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_revoked_future)
+
     expired = new_session(db, BASE, "expired@example.org")
     expiry = BASE + sessions.SESSION_LENGTH
     west = timezone(timedelta(hours=-8))
@@ -358,7 +369,10 @@ def test_refresh_due_returns_false_for_revoked_expired_or_disabled_sessions(
     assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_disabled)
 
 
-@pytest.mark.parametrize("bad", [OWN, OWN.encode("ascii")])
+@pytest.mark.parametrize(
+    "bad",
+    [OWN, OWN.encode("ascii"), bytearray(OWN.encode("ascii")), {OWN: "1"}],
+)
 def test_reply_rejects_bare_str_or_bytes_cookies(bad: Any) -> None:
     with pytest.raises(TypeError):
         http_base.Reply(200, b"", cookies=bad)
