@@ -44,6 +44,25 @@ yet. In short:
   Workspace on sign-in. Under reduced motion, or where WebGL2 is not available, every figure is
   still and the sweep is skipped. The dot field is the project's own component; no package is
   added for it. The exception does not reach the Workspace, any signed-in page, a report or an export.
+
+  The front page is its own build and cannot load the Workspace's theme file, so its colours sit in
+  one file of its own, `web/src/front/theme.css`, and a test holds the file to this table both ways:
+
+  | Token | Hex | Use |
+  | :--- | :--- | :--- |
+  | `--navy` | `#040713` | ground |
+  | `--ink` | `#f3f7ff` | text |
+  | `--soft` | `#b4c3e2` | secondary text |
+  | `--dot` | `#73adff` | symbol and dots |
+  | `--blue` | `#2563eb` | primary button |
+  | `--scrollbar-thumb` | `#2b406f` | scroll bar |
+  | `--focus` | `#8fbdff` | focus outline |
+  | `--field-border` | `#5a6f9c` | field border |
+  | `--field` | `#0a1330` | field ground |
+  | `--alert` | `#ffb4b4` | message line |
+  | `--blue-hover` | `#2f6bf0` | primary button on hover |
+  | `--on-blue` | `#ffffff` | text on the primary button |
+
 - **Layout:** each module page has fixed slots whatever its handoff holds.
 
 The design grill (owner, 2026-12-01) amends that ruling and that specification:
