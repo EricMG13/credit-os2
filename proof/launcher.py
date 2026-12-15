@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from deploy_vii.registry import is_audit_id
 from deploy_workflow.credit_os_chips import module_names
 from proof import DUMMY_KEY
 from proof.admission import (
@@ -145,9 +146,14 @@ def _custom_selectors(module: str, findings: str) -> str:
 
 def _carry_basis(findings: str, context: dict[str, Any]) -> str:
     """Cite each handoff except CP-0 in the first Key findings paragraph, or in Bottom line
-    when Key findings is absent. Extend the paragraph's final Basis line if one exists."""
+    when Key findings is absent. Extend the paragraph's final Basis line if one exists. CP-5
+    audit handoffs have no module name and are left out; any other unknown module still raises."""
     names = module_names(context.get("run", {}).get("pathway"))
-    items = "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
+    items = "; ".join(
+        f"{names[code]} ({code})"
+        for code in context["handoffs"]
+        if code != "CP-0" and not is_audit_id(code)
+    )
     heading = "Key findings" if "### Key findings" in findings.splitlines() else "Bottom line"
     found = re.search(rf"(?ms)^### {heading}\n+(.+?)(?=\n\n|\Z)", findings)
     if not items or found is None:

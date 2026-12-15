@@ -224,6 +224,8 @@ def stopped_public_run(
 
     case_kind = "synthetic" if getattr(request, "param", 0) == "synthetic" else "public"
     searches = getattr(request, "param", 0) if case_kind == "public" else 0
+    # it makes a stopped run as one made one module at a time
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     monkeypatch.setenv(
         "RESUME_TEST_PLAN",
         json.dumps({"fail_on": "CP-DR", "billed_usd": "0", "searches_before_failure": searches}),
