@@ -162,12 +162,13 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # origin/main base (924111d12), after the Lead rule in READER_METADATA_RULES.
 # 2026-12-15 (number style wording): from the lead branch tip (31c4562ef), CP-0 76637 to 76614
 # (-23), CP-1 67542 to 67519 (-23), after the voice wording.
+# 2026-12-15 (CF-1, #779): CP-1 67519 -> 67822 (+303), year-earlier sentence in the CP-1 check text.
 LITE_INSTRUCTIONS_AT_BASE = {
     # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
     "CP-0": (76614, "a8ea6935ed5b0493c8eb2e253d72db9df9733c0430d2c666016ffbe32ef6223a"),
     "CP-1": (
-        67519,
-        "b3b49cb088b6a65e461a284434437e56746dc2683f80518dffe0858faf094f57",
+        67822,
+        "40eaf6586c378aefe57bd4240c7a0192041bd97b7cd4d96c4ddc1d3d0b5dda64",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 
