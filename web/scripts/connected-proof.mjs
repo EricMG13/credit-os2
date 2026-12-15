@@ -23,6 +23,7 @@ import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-pr
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
 import {
@@ -651,6 +652,47 @@ async function checkRecord(report, page, channel) {
   await report.getByRole("heading", { name: "Highest gaps", exact: true }).waitFor();
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("");
   await page.waitForURL((url) => url.hash === "#evidence/trust");
+}
+
+// AK-20: a run that may run every module at once shows four modules running, two finished and the
+// rest waiting, read from the rendered pipeline. The run's record and log are on disk and the service answers.
+async function checkParallelRun(context, endpoint, workspace, channel) {
+  await writeParallelRun(workspace, process.pid);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    await page.goto(new URL(`/run/${PARALLEL_RUN_ID}`, endpoint).href);
+    const pipeline = page.getByRole("list", { name: "Modules in this run", exact: true });
+    await pipeline.waitFor();
+    const nodes = (state) => pipeline.locator(`[data-node="${state}"]`);
+    // The rows carry the module's reader name (the Lite plan's `MODULE_NAMES` in src/pages/connected/api.ts).
+    const names = async (state) =>
+      (
+        await nodes(state).evaluateAll((rows) =>
+          rows.map((row) => row.innerText.split("\n")[0].trim()),
+        )
+      ).sort();
+    assert.deepEqual(
+      await names("delivered"),
+      ["Financial foundation", "Source readiness"],
+      "CP-0 and CP-1 are the finished modules",
+    );
+    assert.deepEqual(
+      await names("running"),
+      ["Business & governance", "Earnings changes", "Issuer news", "Research questions"],
+      "CP-1A, CP-1B, CP-DR and CP-NEWS are the running modules",
+    );
+    assert.equal(await nodes("running").count(), 4, "four modules running");
+    assert.equal(await nodes("delivered").count(), 2, "two modules finished");
+    // The five other rows (CP-1C, CP-1D, CP-2, CP-2A and the report) wait.
+    assert.equal(await nodes("queued").count(), 5, "every other row waiting");
+    assert.equal(await pipeline.locator("[data-node]").count(), 11);
+    assert.equal(await pipeline.locator('li[aria-current="step"]').count(), 4);
+    await page.screenshot({ path: path.join(artifacts, `${channel}-run-parallel.png`) });
+  } finally {
+    await page.close();
+    await removeParallelRun(workspace);
+  }
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -2131,7 +2173,16 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   return report;
 }
 
-async function checkPublishedRun({ context, page, report, endpoint, run, publicationRequests }) {
+async function checkPublishedRun({
+  context,
+  page,
+  report,
+  endpoint,
+  run,
+  publicationRequests,
+  workspace,
+  channel,
+}) {
   // Redo spec §5: the download link is in Audit's Handoffs table.
   await report
     .getByRole("navigation", { name: "Evidence sections" })
@@ -2157,6 +2208,7 @@ async function checkPublishedRun({ context, page, report, endpoint, run, publica
     maxRedirects: 0,
   });
   await checkChangesTrace(context, endpoint, run);
+  await checkParallelRun(context, endpoint, workspace, channel);
   await checkCompactLibrary(page, endpoint, run);
   await checkLibrarySearch(context, endpoint);
   assert.ok(publicationRequests.includes("/connected/library"));
@@ -2203,6 +2255,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "paid-confirmation",
       "run-confirmation",
       "run-activity",
+      "run-parallel",
       "finished-report",
       "calendar",
       "debt-maturities",
@@ -2228,6 +2281,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "paid cap confirmation and cancel without submission",
       "synthetic confirmation and exactly one submission",
       "run activity spend, module count, elapsed time and delivery feed",
+      "run with no module limit shows four modules running, two finished, the rest waiting",
       "finished publication and retired library pages unavailable",
       "compact library index, repeated issuer searches and report-scoped browser requests",
       "Run loads only connected route bundles without the report reader or offline app",
@@ -2317,6 +2371,8 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     endpoint: service.endpoint,
     run,
     publicationRequests,
+    workspace,
+    channel,
   });
   await page.screenshot({
     path: path.join(artifacts, `${channel}-evidence.png`),
@@ -2411,6 +2467,31 @@ const browserCases = [
   ["msedge", "Microsoft Edge", "EDGE_PATH"],
 ].filter(([channel]) => selectedBrowsers.includes(channel));
 for (const [channel, brand, envName] of browserCases) {
+  // The first browser start on a fresh runner can take over a minute; pay it here, on its own
+  // limit, so the report test below times only the workflow.
+  test(`${brand} first start`, { timeout: 120000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const launchStarted = performance.now();
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const launchMs = Math.round(performance.now() - launchStarted);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    resources.defer(() => context.close());
+    const guard = await installOfflineGuard(context);
+    const pageStarted = performance.now();
+    const page = await context.newPage();
+    await page.goto("about:blank");
+    const pageMs = Math.round(performance.now() - pageStarted);
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${channel}-first-start.json`),
+      JSON.stringify({ browser: brand, version: browser.version(), launchMs, pageMs }, null, 2) +
+        "\n",
+    );
+    console.log(`${brand} first start: launch ${launchMs} ms, first page ${pageMs} ms`);
+  });
   test(
     `${brand} uploads, submits and opens a finished connected report`,
     { timeout: 120000 },
