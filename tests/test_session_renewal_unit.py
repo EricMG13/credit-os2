@@ -222,6 +222,26 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     assert warnings == ["session renewal failed (unknown)"]  # a hand-made error has no name
 
 
+def test_an_error_reply_never_renews_again(
+    server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+
+    def broken(*_: object, **__: object) -> bool:
+        calls.append(1)
+        raise ValueError("a defect")
+
+    def returned(*_: object) -> http_base.Reply:
+        return http_base.Reply(200, b"x", TEXT)
+
+    monkeypatch.setattr(auth_gate, "still_live", broken)
+    monkeypatch.setattr(server.RequestHandlerClass, "_get", returned)
+    status, headers, _ = ask(server, stale(accounts), "/anything")
+    assert status == 500
+    assert session_cookies(headers) == []
+    assert calls == [1]
+
+
 def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
     assert auth_gate.still_live(tmp_path / "none", "x" * 43) is False
     assert not (tmp_path / "none").exists()

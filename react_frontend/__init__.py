@@ -898,8 +898,9 @@ def _handler(
             return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
-            if self.renewed is not None and self.accounts is not None:
-                reply = with_renewal(self, reply, self.renewed, self.accounts)
+            renewed, self.renewed = self.renewed, None  # taken once: an error reply never renews
+            if renewed is not None and self.accounts is not None:
+                reply = with_renewal(self, reply, renewed, self.accounts)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
             else:
