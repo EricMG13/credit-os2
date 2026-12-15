@@ -196,9 +196,12 @@ class PasscodeRoutes:
         if data is None:
             return _refused(404, "not found")
         cache = "public, max-age=31536000, immutable" if HASHED.search(path.name) else "no-store"
-        return http_base.Reply(
-            200, data, {"Content-Type": TYPES[path.suffix], "Cache-Control": cache}
-        )
+        headers = {
+            "Content-Type": TYPES[path.suffix],
+            "Cache-Control": cache,
+            "Referrer-Policy": "no-referrer",
+        }
+        return http_base.Reply(200, data, headers)
 
     def _sign_out(self, handler: http_base.Handler) -> http_base.Reply:
         """End the request's session and clear its cookie, sent in ``cookies`` as the spec says."""
