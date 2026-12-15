@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryReply } from "./libraryTable/adapter";
 import { CoverageHttpError, watchlistBody, watchlistsApi } from "./workbench/workbenchApi";
 
@@ -12,6 +12,15 @@ type Intent = "pin" | "unpin";
 
 const NAME = "Pinned issuers";
 const DUPLICATE_ERROR = "Pinned issuers were saved, but duplicate watchlists could not be removed.";
+const SAVE_FALLBACK = "Pinned issuers could not be saved; previous order restored.";
+const UNAVAILABLE_ERROR = "Pinned issuers are unavailable here.";
+const COVERAGE_FALLBACKS = new Set([
+  "",
+  "Coverage could not be loaded.",
+  "Coverage snapshot expired. Refresh to continue.",
+  "Coverage is busy. Retry shortly.",
+  "Watchlists are unavailable here.",
+]);
 const findPinnedWatchlists = (watchlists: Options["watchlists"]) =>
   (watchlists ?? []).filter(
     ({ name, kind, shared, deskDefault, preset }) =>
@@ -29,7 +38,7 @@ const isNotFound = (error: unknown) =>
 async function reloadPins() {
   const watchlists = await watchlistsApi.list();
   if (watchlists === null) {
-    throw new CoverageHttpError(404, "not_available", "Watchlists are unavailable here.");
+    throw new CoverageHttpError(404, "not_available", UNAVAILABLE_ERROR);
   }
   return findPinnedWatchlists(watchlists);
 }
@@ -134,11 +143,15 @@ function formatSaveError(error: unknown): string {
     if (error.code === "not_found") {
       return "Pinned issuers could not be saved because the list no longer exists.";
     }
-    return error.code
-      ? error.message
-      : "Pinned issuers could not be saved; previous order restored.";
+    if (error.code === "not_available") return UNAVAILABLE_ERROR;
+    if (!error.code || COVERAGE_FALLBACKS.has(error.message.trim())) {
+      if (error.status === 401) return "Sign in to save pinned issuers.";
+      if (error.status === 404) return UNAVAILABLE_ERROR;
+      return SAVE_FALLBACK;
+    }
+    return error.message;
   }
-  return "Pinned issuers could not be saved; previous order restored.";
+  return SAVE_FALLBACK;
 }
 
 type WriteState = {
@@ -151,20 +164,35 @@ type WriteState = {
 
 export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
   const hydrated = useMemo(() => findPinnedWatchlists(watchlists), [watchlists]);
+  const [prevWatchlists, setPrevWatchlists] = useState(watchlists);
   const [state, setState] = useState<WriteState>({ status: "idle", error: null });
+  let effectiveState = state;
+  if (prevWatchlists !== watchlists) {
+    setPrevWatchlists(watchlists);
+    if (state.status !== "pending") {
+      effectiveState = {
+        status: state.status === "unavailable" ? "idle" : state.status,
+        error: null,
+      };
+      setState(effectiveState);
+    }
+  }
   // A second call may arrive before React commits the first call's state.
   const current = useRef(state);
+  useEffect(() => {
+    current.current = state;
+  }, [state]);
   const update = useCallback((patch: Partial<WriteState>) => {
     current.current = { ...current.current, ...patch };
     setState(current.current);
   }, []);
-  const matches = state.saved ?? hydrated;
+  const matches = effectiveState.saved ?? hydrated;
   const confirmedKeys = useMemo(() => orderedKeys(matches), [matches]);
-  const pinnedKeys = state.optimistic ?? confirmedKeys;
+  const pinnedKeys = effectiveState.optimistic ?? confirmedKeys;
   const isPinned = useCallback((key: string) => pinnedKeys.includes(key), [pinnedKeys]);
   // Keep the Library filter on the confirmed membership while the row button is optimistic.
   const confirmedWatchlists = useMemo(() => {
-    if (state.saved === undefined && hydrated.length < 2) return watchlists;
+    if (effectiveState.saved === undefined && hydrated.length < 2) return watchlists;
     const [primary] = matches;
     const consolidated =
       primary && matches.length > 1
@@ -177,7 +205,7 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
     });
     if (!firstHydrated && consolidated) lists.push(consolidated);
     return lists;
-  }, [confirmedKeys, hydrated, matches, state.saved, watchlists]);
+  }, [confirmedKeys, effectiveState.saved, hydrated, matches, watchlists]);
 
   const mutate = useCallback(
     async (key: string, action: Intent | "toggle"): Promise<boolean> => {
@@ -250,10 +278,10 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
   return {
     watchlists: confirmedWatchlists,
     pinnedKeys,
-    canPin: !readOnly && !preview && state.status !== "unavailable",
-    pending: state.status === "pending",
-    error: state.error,
-    unavailable: state.status === "unavailable",
+    canPin: !readOnly && !preview && effectiveState.status !== "unavailable",
+    pending: effectiveState.status === "pending",
+    error: effectiveState.error,
+    unavailable: effectiveState.status === "unavailable",
     isPinned,
     pin: useCallback((key: string) => mutate(key, "pin"), [mutate]),
     unpin: useCallback((key: string) => mutate(key, "unpin"), [mutate]),

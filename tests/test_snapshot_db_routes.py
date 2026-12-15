@@ -17,9 +17,10 @@ from urllib.parse import quote, urlsplit
 import credit_snapshot_case as cs
 import pytest
 from account_fixtures import account as account_value
+from library_fixtures import make_run, method
 from openpyxl import load_workbook
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, update_library
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -554,3 +555,50 @@ def test_market_request_uses_lightweight_db_issuer_scope(
         assert sqlite_reply.value.body == legacy_reply.value.body
         expected_keys = {"northbridge", "north", "alpha", "beta", "gamma"}
         assert {row["issuer"] for row in sqlite_reply.value.body["unmatched"]} == expected_keys
+
+
+def test_publisher_to_route_preserves_revisions_identically_to_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("deploy_workflow.library_index.current_method", lambda: method())
+
+    def seed_workspace(root: Path) -> Layout:
+        layout = Layout(root)
+        make_run(layout.engine, "prior-run", as_of="2024-12-31")
+        current = make_run(layout.engine, "current-run", as_of="2025-03-31")
+        (current / "research").mkdir()
+        (current / "research" / "attachments.json").write_text(
+            json.dumps({"supersedes": "nbg-2024-12-31-credit_snapshot"}), encoding="utf-8"
+        )
+        return layout
+
+    legacy_layout = seed_workspace(tmp_path / "legacy")
+    update_library.update_library(legacy_layout.engine, write_legacy_data_js=True)
+    library_store.db_path(legacy_layout.engine / "library").unlink()
+    legacy_scoped = _get(legacy_layout, "/connected/snapshot?run=current-run")
+    legacy_unscoped = _get(legacy_layout, "/connected/snapshot")
+
+    sqlite_layout = seed_workspace(tmp_path / "sqlite")
+    update_library.update_library(sqlite_layout.engine)
+    assert not (sqlite_layout.engine / "library" / "data.js").exists()
+    monkeypatch.setattr(admission, "published", _forbid_legacy)
+
+    sqlite_scoped = _get(sqlite_layout, "/connected/snapshot?run=current-run")
+    sqlite_unscoped = _get(sqlite_layout, "/connected/snapshot")
+    assert sqlite_scoped[0] == legacy_scoped[0] == 200
+    assert sqlite_unscoped[0] == legacy_unscoped[0] == 200
+
+    def current_run(reply_body: dict[str, Any]) -> dict[str, Any]:
+        return next(
+            run
+            for run in reply_body["workspace"]["runs"].values()
+            if run["folder"] == "current-run"
+        )
+
+    expected_revisions = [
+        {"word": "Supersedes", "id": "nbg-2024-12-31-credit_snapshot", "run": "prior-run"}
+    ]
+    assert current_run(legacy_scoped[1])["revisions"] == expected_revisions
+    assert current_run(sqlite_scoped[1])["revisions"] == expected_revisions
+    assert current_run(sqlite_unscoped[1])["revisions"] == expected_revisions
+    assert current_run(legacy_unscoped[1])["revisions"] == expected_revisions

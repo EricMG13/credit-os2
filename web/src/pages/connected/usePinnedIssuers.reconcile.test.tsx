@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
 import type { LibraryReply } from "./libraryTable/adapter";
@@ -392,3 +392,83 @@ it("F5: replaces raw network failure text with a friendly restore message", asyn
   expect(result.current.error).toBe("Pinned issuers could not be saved; previous order restored.");
   expect(result.current.error).not.toContain("Failed to fetch");
 });
+
+it("syncs saved pins when the parent watchlists prop reloads unless a save is pending", async () => {
+  const initial = [list("L1", ["alpha"], 1)];
+  const saved = list("L1", ["beta", "alpha"], 2);
+  const reloaded = [list("L1", ["gamma"], 3)];
+  const nextSaved = list("L1", ["delta", "gamma"], 4);
+  const calls = serve(Response.json(saved), Response.json(nextSaved));
+  const { result, rerender } = renderHook(
+    ({ watchlists }: { watchlists: Watchlist[] }) =>
+      usePinnedIssuers({ watchlists, preview: false, readOnly: false }),
+    { initialProps: { watchlists: initial } },
+  );
+
+  await act(async () => {
+    expect(await result.current.pin("beta")).toBe(true);
+  });
+  expect(result.current.pinnedKeys).toEqual(["beta", "alpha"]);
+
+  rerender({ watchlists: reloaded });
+  expect(result.current.pinnedKeys).toEqual(["gamma"]);
+
+  await act(async () => {
+    expect(await result.current.pin("delta")).toBe(true);
+  });
+  expect(calls()).toEqual([put("L1", ["beta", "alpha"], 1), put("L1", ["delta", "gamma"], 3)]);
+  expect(result.current.pinnedKeys).toEqual(["delta", "gamma"]);
+
+  const inFlight = deferredReply();
+  serve(inFlight.promise);
+  let pendingWrite: Promise<boolean> | undefined;
+  act(() => {
+    pendingWrite = result.current.pin("epsilon");
+  });
+  expect(result.current.pending).toBe(true);
+  expect(result.current.pinnedKeys).toEqual(["epsilon", "delta", "gamma"]);
+  rerender({ watchlists: [list("L1", ["stale"], 5)] });
+  expect(result.current.pending).toBe(true);
+  expect(result.current.pinnedKeys).toEqual(["epsilon", "delta", "gamma"]);
+  await act(async () => {
+    inFlight.resolve(Response.json(list("L1", ["epsilon", "delta", "gamma"], 5)));
+    expect(await pendingWrite).toBe(true);
+  });
+});
+
+it("lets the Library alert dismiss a pin error even when unavailable hides all pin buttons", async () => {
+  serve(Response.json(library()), problem(404, "not_available", "Watchlists are unavailable here."));
+  render(<ReportLibrary />);
+  const pin = await screen.findByRole("button", { name: "Pin Alpha Foods" });
+  fireEvent.click(pin);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Pinned issuers are unavailable here.");
+  expect(screen.queryByRole("button", { name: /^Pin / })).toBeNull();
+
+  fireEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each([
+  [500, "internal_error", undefined, "Pinned issuers could not be saved; previous order restored."],
+  [503, "service_busy", "Busy", "Pinned issuers could not be saved; previous order restored."],
+  [401, "unauthorized", undefined, "Sign in to save pinned issuers."],
+  [
+    404,
+    "not_available",
+    "Watchlists are unavailable here.",
+    "Pinned issuers are unavailable here.",
+  ],
+] as const)(
+  "replaces leaked Coverage or generic watchlist messages on HTTP %i (%s)",
+  async (status, code, message, expected) => {
+    serve(Response.json(message ? { error: code, message } : { error: code }, { status }));
+    const { result } = openPins([list("L1", ["alpha"], 1)]);
+    await act(async () => {
+      expect(await result.current.pin("beta")).toBe(false);
+    });
+    expect(result.current.error).toBe(expected);
+    expect(result.current.error).not.toContain("Coverage");
+  },
+);

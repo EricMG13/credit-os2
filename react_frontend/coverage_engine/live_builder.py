@@ -1077,30 +1077,40 @@ class _DbIntrinsics:
     def cache_enabled(self) -> bool:
         return not (self.preview or self.deps.read_only)
 
-    def _read(self, folder: str, version: str, keys: library_store.RunCacheKeys) -> Row | None:
+    def _content_key(self, keys: library_store.RunCacheKeys) -> str:
+        return _digest((str(self.directory), keys))
+
+    def _read(
+        self, folder: str, content_key: str, version: str, keys: library_store.RunCacheKeys
+    ) -> tuple[Row | None, bool]:
         if (memory := self.deps.intrinsic_cache) is not None:
-            key = _digest((str(self.directory), keys))
-            if (held := memory.get_cached(folder, key, version)) is not None:
-                return held
+            if (held := memory.get_cached(folder, content_key, version)) is not None:
+                return held, True
         payload = library_store.get_cached(
             self.db, folder, _DB_CACHE_KIND, extractor_version=version, expected_keys=keys
         )
         if payload is not None and not isinstance(payload, dict):
             raise library_store.LibraryStoreError("Coverage run cache must contain an object")
-        return payload
+        return payload, False
 
     def _stored(
         self, folder: str, version: str, keys: library_store.RunCacheKeys
     ) -> tuple[RunIntrinsic, list[Row], str | None] | None:
         if not self.cache_enabled:
             return None
+        content_key = self._content_key(keys)
         try:
-            if (payload := self._read(folder, version, keys)) is not None:
-                return (
-                    RunIntrinsic.from_json(payload),
-                    payload.get("downloads", []),
-                    payload.get("forecast_digest"),
-                )
+            payload, from_memory = self._read(folder, content_key, version, keys)
+            if payload is None:
+                return None
+            result = (
+                RunIntrinsic.from_json(payload),
+                payload.get("downloads", []),
+                payload.get("forecast_digest"),
+            )
+            if not from_memory and (memory := self.deps.intrinsic_cache) is not None:
+                memory.put_cached(folder, content_key, version, payload)
+            return result
         except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError):
             _LOG.warning("Re-extracting an unreadable Coverage cache entry for %s", folder)
         return None
@@ -1144,15 +1154,18 @@ class _DbIntrinsics:
             value, downloads, verified = self._extract(item, folder)
             digest = verified[1] if verified else None
             if self.cache_enabled:
+                payload = dict(value.to_json(), downloads=downloads, forecast_digest=digest)
                 library_store.put_cached(
                     self.directory,
                     folder,
                     _DB_CACHE_KIND,
                     extractor_version=version,
                     keys=keys,
-                    payload=dict(value.to_json(), downloads=downloads, forecast_digest=digest),
+                    payload=payload,
                     read_only=not self.cache_enabled,
                 )
+                if (memory := self.deps.intrinsic_cache) is not None:
+                    memory.put_cached(folder, self._content_key(keys), version, payload)
         else:
             value, downloads, digest = stored
             verified = None

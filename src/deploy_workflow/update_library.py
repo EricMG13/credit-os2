@@ -753,16 +753,52 @@ def _build_digests(
     }
 
 
+def _shown_name(name: str) -> str:
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _workspace_run_entries(workspace: Path) -> dict[str, Path | None]:
+    root = workspace / "runs"
+    if not root.is_dir():
+        return {}
+    entries: dict[str, Path | None] = {}
+    for folder in sorted(root.iterdir(), key=lambda path: path.name):
+        name = folder.name
+        if name.startswith("."):
+            continue
+        shown = _shown_name(name)
+        if folder.is_symlink() or folder.is_junction():
+            entries[shown] = None
+        elif folder.is_dir():
+            entries[shown] = folder
+    return entries
+
+
+def _excluded_marker(workspace: Path, path: Path | None) -> str:
+    if path is None:
+        return "link"
+    try:
+        return _run_fingerprint(workspace, path)
+    except OSError as error:
+        return f"oserror:{type(error).__name__}"
+
+
+def _runs_digest(workspace: Path) -> str:
+    entries = _workspace_run_entries(workspace)
+    return _digest([[name, _excluded_marker(workspace, path)] for name, path in entries.items()])
+
+
 def published_by_current_inputs(workspace: Path) -> bool:
-    """False when ``library.db`` was built from other publisher, method or visual inputs, or its
-    record of them cannot be read (logged; the next publish rebuilds or refuses it)."""
+    """False when ``library.db`` was built from other publisher, method, visual or run inputs,
+    or its record of them cannot be read (logged; the next publish rebuilds or refuses it)."""
     try:
         with closing(library_store.open_db(workspace / "library", read_only=True)) as db:
             meta = library_store.read_meta(db)
-    except (LibraryStoreError, sqlite3.DatabaseError) as error:
+        runs_digest = _runs_digest(workspace)
+    except (LibraryStoreError, sqlite3.DatabaseError, OSError) as error:
         logging.getLogger(__name__).warning("Could not check the library publication: %s", error)
         return False
-    digests = _build_digests(_method_inputs(), visual_catalogue())
+    digests = {**_build_digests(_method_inputs(), visual_catalogue()), "runs_digest": runs_digest}
     return all(meta.get(key) == value for key, value in digests.items())
 
 
@@ -1102,6 +1138,7 @@ def _run_row(part: dict[str, Any], old: Mapping[str, Any], listing: dict[str, An
         "publishedAt",
         "executionMode",
         "forecastWithheld",
+        "revisions",
     )
     summary = {name: run[name] for name in fields if name in run}
     summary.update(
@@ -1465,6 +1502,7 @@ def _new_publication(
         **build.digests,
         **{f"{key}_json": _compact(value) for key, value in values.items()},
         "catalogue_built_at": cat["built_at"],
+        "runs_digest": _runs_digest(workspace),
     }
     result = Publication(discovered, [], [], set(), meta, data)
     for key, part in parts.items():
