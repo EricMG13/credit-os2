@@ -3,7 +3,7 @@ import { moneyCode, symbolFigure } from "./moneyNotation";
 
 export type NumberContext = "inline" | "table" | "grid";
 
-const MISSING =
+export const MISSING =
   /^(?:[-–—]|not (?:stated|reported|supplied|available|calculated|calculable|applicable)(?::.*)?)?$/i;
 
 const percentage = (unit: string) => /^(?:%|percent|percentage)$/i.test(unit);
