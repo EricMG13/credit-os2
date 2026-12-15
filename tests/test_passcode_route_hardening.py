@@ -3,7 +3,6 @@ the store, and a chunked request is never an empty body. Reuses the key's helper
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Iterator
 from http.client import HTTPConnection
 from pathlib import Path
@@ -71,18 +70,20 @@ def test_a_full_minute_answers_busy_without_opening_the_store(
     fill(site, 30)
     real = store.open_db
 
-    def refused_here(*args: Any, **kwargs: Any) -> Any:
-        if str(sys._getframe(1).f_globals.get("__name__", "")).endswith("passcode_routes"):
-            raise AssertionError("the route opened the store before the service-wide limit")
+    opened: list[tuple[Any, ...]] = []
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        opened.append(args)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(store, "open_db", refused_here)
+    monkeypatch.setattr(store, "open_db", recording)
     typed = prepared()[0]
     for answer in (
         rt.sign_in(site, ann.email, typed),
         rt.use_invite(site, ann.email, rt.other_code(), typed),
     ):
         assert (answer.status, answer.json) == (429, BUSY)
+    assert opened == []
 
 
 def test_a_chunked_reset_is_refused_before_the_route_and_resets_nothing(site: Site) -> None:
