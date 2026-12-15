@@ -58,8 +58,9 @@ export function createDrawing(
   }
 
   // Ordinary vertex buffers: the dots (x, y, light, phase) and one hash each, fixed for this size.
-  const vertices = gl.createVertexArray();
-  const buffers = [gl.createBuffer(), gl.createBuffer()];
+  // The DOM types say these cannot fail; a lost context returns null.
+  const vertices = gl.createVertexArray() as WebGLVertexArrayObject | null;
+  const buffers = [gl.createBuffer(), gl.createBuffer()] as (WebGLBuffer | null)[];
   if (!vertices || !buffers[0] || !buffers[1]) {
     gl.deleteProgram(dots);
     gl.deleteProgram(symbol);
