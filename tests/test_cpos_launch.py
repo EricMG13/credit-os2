@@ -2072,7 +2072,7 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,132,885 to 1,132,584 (-301).
 # short_snapshot: 171,615 to 171,546 (-69).
 # 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text): remeasured on the merge with the
-# number style commit (3af81c090); every pathway grows by +303 and each ceiling is the measured total.
+# number style commit (3af81c090); every pathway grows by +303, each ceiling the measured total.
 # credit_screening: 370,608 to 370,911 (+303).
 # lite_credit_assessment: 740,473 to 740,776 (+303).
 # credit_snapshot: 1,704,731 to 1,705,034 (+303).
@@ -4317,8 +4317,8 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 # S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
 # S5 (QA root cause): repin the sent reader headings and screening boundaries.
-# 2026-12-15 (merge of number style, 3af81c090): CP-4C d4112193... to d2d08d31... and CP-8 e7e94745... to
-# 2da50d4d..., measured on the merged text (the CP-4C money example and CP-8 currency wording).
+# 2026-12-15 (merge of number style, 3af81c090): CP-4C d4112193... to d2d08d31... and CP-8
+# e7e94745... to 2da50d4d..., measured on the merged text (CP-4C money example, CP-8 currency).
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
