@@ -34,6 +34,7 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: require single-shard support in tools/fast_tests.sh
         run: |
           grep -qF '${PYTEST_SHARD_INDEX:-}' tools/fast_tests.sh || { echo "this head's tools/fast_tests.sh has no single-shard mode; merge main into the branch first" >&2; exit 1; }
@@ -43,8 +44,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
       - run: npm --prefix web ci
       - name: tools/fast_tests.sh (sets CI=true, deselects known failures, syncs with uv)
