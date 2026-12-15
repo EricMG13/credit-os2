@@ -44,7 +44,7 @@ function Page() {
   return (
     <main className="ground">
       {wide ? <DotField sweeping={signedIn} onSwept={leave} /> : <Mark />}
-      <div className={signedIn ? "panel leaving" : "panel"}>
+      <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
         <SignInPanel
           onSignedIn={() => {
             setSignedIn(true);
