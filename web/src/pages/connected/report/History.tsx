@@ -1,3 +1,4 @@
+import { Expanding } from "@/components/kit/Expanding";
 import { TextLink } from "../../run/TextLink";
 import { moduleName } from "../api";
 import {
@@ -47,12 +48,13 @@ function ModulesRun({ details }: { details: Details }) {
   const count = details.modules.length;
   if (count === 0) return <p className="text-small text-text-secondary">{modulesCount(0)}</p>;
   return (
-    <details className="text-small text-text-secondary">
-      <summary className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm font-medium text-text-link focus-visible:ring-2 focus-visible:ring-focus max-[480px]:min-h-11">
-        {modulesCount(count)}
-      </summary>
+    <Expanding
+      className="text-small text-text-secondary"
+      summary={modulesCount(count)}
+      triggerClassName="min-h-8 rounded-ds-sm focus-visible:outline-offset-2 max-[480px]:min-h-11"
+    >
       <p className="wrap-anywhere">{details.modules.join(", ")}</p>
-    </details>
+    </Expanding>
   );
 }
 

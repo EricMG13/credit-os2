@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ScatterAndCurveView } from "./ScatterAndCurveView";
+import { SideBySideCompareView } from "./SideBySideCompareView";
 import type { QueryRow } from "./workbenchTypes";
 afterEach(vi.unstubAllGlobals);
 const context = { periodKey: null, snapshotRevision: "r1", selectedKeys: new Set<string>() };
@@ -94,4 +95,81 @@ it("plots validated UTC maturities by currency and offers the same curve as a ta
   fireEvent.click(button("Data Table"));
   expect(button("Data Table")).toHaveClass("bg-surface-selected");
   expect(screen.getByRole("table")).toHaveTextContent(date);
+});
+const DESK = [
+  "Desk RV signal",
+  "Desk DM vs peer (bps)",
+  "Desk peer 3Y DM (bps)",
+  "Desk peer basis",
+];
+const desk = {
+  "RV Signal": "RICH",
+  "DM vs Peer": -120,
+  "Peer 3Y DM": 460,
+  "Peer Basis": "Sector+Rtg (11)",
+};
+it("AK-C1: the scatter axes hold none of the desk columns", () => {
+  render(
+    <ScatterAndCurveView {...props} rows={rows.map((r) => ({ ...r, rv: { ...r.rv, ...desk } }))} />,
+  );
+  for (const axis of ["X axis", "Y axis"]) {
+    const labels = within(screen.getByLabelText(axis))
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+    expect(labels).toContain("Mid 3Y DM");
+    expect(labels.filter((l) => DESK.includes(l))).toEqual([]);
+  }
+});
+const tranche = (n: number, rv: Record<string, string | null>) => ({
+  key: `t${String(n)}`,
+  rv: { Maturity: "2031-11-15", ...rv },
+});
+const loans = [
+  tranche(1, { "Loan Name": "SYN1 TL B 1L USD", "Loan Type": null }),
+  tranche(2, { "Loan Name": "SYN2 TL B 1L USD", "Loan Type": "B1" }),
+  tranche(3, { "Loan Name": null, "Loan Type": "B" }),
+];
+const renderCompare = () => {
+  const compared = loans.slice(0, 2).map((t, i) => ({
+    ...t,
+    isBenchmark: false,
+    deltaVsBenchmark: {},
+    rv: { ...t.rv, ...desk },
+    creditScore: i,
+  }));
+  const envelope = {
+    data: { columns: compared },
+    schemaVersion: 2,
+    snapshotRevision: "r1",
+    warnings: [],
+  };
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(envelope)));
+  const row = { key: "syn1", name: "Syn 1", tranches: loans };
+  const view = { ...props, rows: [row], cohortRevision: "r1", getRevision: () => "r1" };
+  render(
+    <SideBySideCompareView
+      {...view}
+      context={{ scope: { kind: "all" }, recommendationReference: { kind: "none" } }}
+      selectedKeys={new Set(loans.map((t) => t.key))}
+      onTrace={vi.fn()}
+      revisionPending={false}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Entity type"), { target: { value: "instruments" } });
+};
+it("AK-C3: the compare option names a loan by Loan Name, then Loan Type", () => {
+  renderCompare();
+  const names = [
+    "Syn 1 · SYN1 TL B 1L USD · 2031-11-15 · Tranche 1",
+    "Syn 1 · SYN2 TL B 1L USD · 2031-11-15 · Tranche 2",
+    "Syn 1 · B · 2031-11-15 · Tranche 3",
+  ];
+  for (const name of names) expect(button(`Remove ${name}`)).toBeVisible();
+});
+it("AK-C1: the compare view draws Loan name and none of the desk columns", async () => {
+  renderCompare();
+  expect(await screen.findByRole("rowheader", { name: "Loan type" })).toBeVisible();
+  expect(screen.getByRole("rowheader", { name: "Loan name" })).toBeVisible();
+  expect(screen.queryAllByRole("rowheader", { name: /^Desk / })).toEqual([]);
+  expect(screen.queryByText(/RICH|Sector\+Rtg/)).toBeNull();
 });

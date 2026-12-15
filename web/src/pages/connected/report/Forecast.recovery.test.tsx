@@ -311,6 +311,11 @@ it.each(["matching", "swapped headers", "duplicate row"])(
         ]}
       />,
     );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /^Show model notes, limitations and assumption registers/u,
+      }),
+    );
     const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
     expect(region.getByRole("cell", { name: "Debt only" })).toBeInTheDocument();
     if (variant === "matching") {
@@ -350,6 +355,11 @@ it("draws the parser's fault for a truncated assumption register as a stated gap
         },
       ]}
     />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Show model notes, limitations and assumption registers/u,
+    }),
   );
   const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
   expect(
@@ -1084,6 +1094,11 @@ it("draws the parser's fault on Evidence where no assumption register was read",
       mode="synthetic"
       models={[{ ...model, register: null, registerFault }]}
     />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /^Show model notes, limitations and assumption registers/u,
+    }),
   );
   const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
   expect(
