@@ -2712,7 +2712,8 @@ def _marked_ocr(line: str) -> bool:
     if line.startswith(BASIS_LINE):
         items = line.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
     else:
-        items = [item for cell in line.split("|") for item in cell.split("; ")]
+        items = [item for cell in line.split("|") for item in cell.strip().split("; ")]
+        items = [item.removesuffix(".") for item in items]  # a cell or list line's full stop
     return BASIS_OCR in (item.strip() for item in items)
 
 
@@ -2723,7 +2724,7 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     flagged: dict[tuple[str, int], None] = {}
     for name, pages in _ocr_pages(task).items():
         words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
-        cited = re.compile(rf"{FILE_START}{words},?\s*{MARKER}{NUMBERS}")
+        cited = re.compile(rf"{FILE_START}{words}(?:\s*,\s*|\s+){MARKER}{NUMBERS}")
         for line in text.splitlines():
             if _marked_ocr(line):
                 continue
