@@ -2049,31 +2049,30 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
-# 2026-12-14 (lead rule wording, LR-1), measured: the Lead rule is stated exactly in every module.
-# credit_screening: 366,643 to 369,178 (+2,535).
-# lite_credit_assessment: 732,545 to 737,615 (+5,070).
-# credit_snapshot: 1,690,459 to 1,699,585 (+9,126).
-# covenant_refinancing: 1,181,870 to 1,188,461 (+6,591).
-# distressed_restructuring: 1,218,230 to 1,225,328 (+7,098).
-# earnings_update: 694,918 to 699,481 (+4,563).
-# portfolio_decision: 977,692 to 982,762 (+5,070).
-# relative_value: 1,122,277 to 1,128,868 (+6,591).
-# short_snapshot: 169,167 to 170,688 (+1,521).
-# 2026-12-14 (LR-2a, number style wording), remeasured: every pathway fits; none lowered.
+# 2026-12-14 (lead rule wording, LR-3a), measured: the Lead rule's "exactly these forms" wording.
+# credit_screening: 370,263 to 370,453 (+190).
+# lite_credit_assessment: 739,785 to 740,165 (+380).
+# credit_snapshot: 1,703,491 to 1,704,175 (+684).
+# covenant_refinancing: 1,191,282 to 1,191,776 (+494).
+# distressed_restructuring: 1,228,366 to 1,228,898 (+532).
+# earnings_update: 701,434 to 701,776 (+342).
+# portfolio_decision: 984,932 to 985,312 (+380).
+# relative_value: 1,131,689 to 1,132,183 (+494).
+# short_snapshot: 171,339 to 171,453 (+114).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 369_178,
+    "credit_screening": 370_453,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 737_615,
-    "credit_snapshot": 1_699_585,
-    "covenant_refinancing": 1_188_461,
-    "distressed_restructuring": 1_225_328,
-    "earnings_update": 699_481,
-    "portfolio_decision": 982_762,
-    "relative_value": 1_128_868,
-    "short_snapshot": 170_688,
+    "lite_credit_assessment": 740_165,
+    "credit_snapshot": 1_704_175,
+    "covenant_refinancing": 1_191_776,
+    "distressed_restructuring": 1_228_898,
+    "earnings_update": 701_776,
+    "portfolio_decision": 985_312,
+    "relative_value": 1_132_183,
+    "short_snapshot": 171_453,
 }
 
 
@@ -2851,10 +2850,10 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
 # 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
-# 2026-12-14 (lead rule wording, LR-1): READER_METADATA_RULES states the Lead rule exactly; with the
-# old rule text the text hashes to 0c37de13...
+# 2026-12-14 (lead rule wording, LR-3a): READER_METADATA_RULES says "exactly these forms"; with the
+# LR-3 sentence the text hashes to 67f49a11...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "df771be03a6681bcfc58bb69d211bb1c4c35a7235321d081a535dbc35234fa7f"
+    "93b1ae9d03aad01b47482ac2b5c2cc0597e7cb897145e18d7acae66d72c1687f"
 )
 # 2026-12-14 (LR-2a, number style wording): remeasured; the only change is the shared voice text.
 
