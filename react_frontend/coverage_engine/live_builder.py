@@ -1,39 +1,248 @@
 """Build Coverage snapshots from admitted, locally published data."""
 
 import json
+import logging
 import re
-from collections.abc import Callable
-from contextlib import suppress
-from dataclasses import asdict, dataclass
+import sqlite3
+import sys
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, suppress
+from copy import deepcopy
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
-from decimal import localcontext
-from functools import partial
+from decimal import Decimal, localcontext
+from functools import cache, partial
 from hashlib import sha256
+from importlib import import_module
+from inspect import getsource
+from math import isfinite
 from pathlib import Path
+from threading import Lock
 from time import monotonic
+from types import ModuleType
+from typing import Any, Protocol
 
 from deploy_workflow import http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
+from deploy_workflow.cp2_scorecard import Assessment, FactorScore, Scorecard, ScorecardError
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os.evidence import run_downloads
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, artifacts, coverage, coverage_market, library_cards, market
+from react_frontend import (
+    admission,
+    artifacts,
+    coverage,
+    coverage_market,
+    library_cards,
+    market,
+)
 
 from ..coverage_periods import NOT_GROUPED
-from . import live_market, profiles, risk_extractors, statements
+from . import live_market, profiles, query_engine, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
 from .live_market import ListedPortfolio, Row, _has_symlink
-from .query_engine import _number
 from .service import CoverageService, SnapshotBuild
 from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
 from .snapshot_store import SnapshotExpired, SnapshotKey, SnapshotRing
 
 type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
+type _CacheKey = tuple[str, str, str]
 
 _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
+_LIBRARY_LOCK = Lock()
+_decoded_library: tuple[str, Row] | None = None
+_INTRINSIC_LOCK = Lock()
+_INTRINSIC_LIMIT = 512
+# Single-flight extraction without holding the LRU lock during an adapter's disk I/O.
+_RUN_LOCKS = tuple(Lock() for _ in range(32))
+_DB_CACHE_KIND = "coverage_v2_issuer"
+_MODEL_LINK_FIELDS = {"id", "issuerKey", "runId", "runFolder", "sources", "files", "download"}
+_LOG = logging.getLogger(__name__)
+
+
+class IntrinsicCache(Protocol):
+    """Optional persistent storage scoped to the publishing workspace.
+
+    Implementations bind both operations to the corresponding publication row and
+    treat a payload for a different content key as a miss.
+    """
+
+    def get_cached(self, folder: str, content_key: str, extractor_version: str) -> Row | None: ...
+
+    def put_cached(
+        self, folder: str, content_key: str, extractor_version: str, payload: Row
+    ) -> bool: ...
+
+
+@dataclass(frozen=True)
+class RunIntrinsic:
+    fields: Row
+    trace: Row
+    trace_meta: Row
+    lead: Row | None
+    scorecard: Scorecard | None
+    handoff_modules: tuple[str, ...]
+    forecast: tuple[Row, Row] | None = None
+
+    def to_json(self) -> Row:
+        return {
+            "fields": _encode_intrinsic(self.fields),
+            "trace": _encode_intrinsic(self.trace),
+            "trace_meta": _encode_intrinsic(self.trace_meta),
+            "lead": _encode_intrinsic(self.lead),
+            "scorecard": asdict(self.scorecard) if self.scorecard is not None else None,
+            "handoff_modules": list(self.handoff_modules),
+            "forecast": _encode_intrinsic(self.forecast),
+        }
+
+    @classmethod
+    def from_json(cls, payload: Row) -> "RunIntrinsic":
+        raw = payload["scorecard"]
+        scorecard = (
+            Scorecard(
+                tuple(FactorScore(**row) for row in raw["factors"]),
+                tuple(Assessment(**row) for row in raw["assessments"]),
+            )
+            if raw is not None
+            else None
+        )
+        return cls(
+            fields=_decode_intrinsic(payload["fields"]),
+            trace=_decode_intrinsic(payload["trace"]),
+            trace_meta=_decode_intrinsic(payload["trace_meta"]),
+            lead=_decode_intrinsic(payload["lead"]),
+            scorecard=scorecard,
+            handoff_modules=tuple(payload["handoff_modules"]),
+            forecast=_decode_intrinsic(payload["forecast"]),
+        )
+
+
+@dataclass(frozen=True)
+class _IntrinsicEntry:
+    value: RunIntrinsic
+    persisted_to: IntrinsicCache | None = None
+
+
+_intrinsic_cache: OrderedDict[_CacheKey, _IntrinsicEntry] = OrderedDict()
+_DECODE_SCALARS: dict[str, Callable[[str], Any]] = {
+    "decimal": Decimal,
+    "date": date.fromisoformat,
+    "float": float,
+}
+
+
+def _encode_intrinsic(value: Any) -> Any:
+    if isinstance(value, datetime):
+        raise TypeError("datetime is unsupported in run-intrinsic cache payloads")
+    if isinstance(value, Decimal):
+        return {"$type": "decimal", "value": str(value)}
+    if isinstance(value, date):
+        return {"$type": "date", "value": value.isoformat()}
+    if isinstance(value, float) and not isfinite(value):
+        return {"$type": "float", "value": repr(float(value))}
+    if isinstance(value, (tuple, list)):
+        items = [_encode_intrinsic(item) for item in value]
+        return {"$type": "tuple", "value": items} if isinstance(value, tuple) else items
+    if isinstance(value, dict):
+        encoded = {key: _encode_intrinsic(item) for key, item in value.items()}
+        return {"$type": "mapping", "value": encoded} if "$type" in encoded else encoded
+    return value
+
+
+def _decode_intrinsic(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_decode_intrinsic(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    tag = value.get("$type")
+    if isinstance(tag, str) and (decode := _DECODE_SCALARS.get(tag)) is not None:
+        return decode(value["value"])
+    match tag:
+        case "tuple":
+            return tuple(_decode_intrinsic(item) for item in value["value"])
+        case "mapping":
+            value = value["value"]
+    return {key: _decode_intrinsic(item) for key, item in value.items()}
+
+
+def clear_intrinsic_cache() -> None:
+    with _INTRINSIC_LOCK:
+        _intrinsic_cache.clear()
+
+
+def _source_digest(module: ModuleType) -> str:
+    path = getattr(module, "__file__", None)
+    if path and Path(path).suffix == ".py":
+        with suppress(OSError):
+            return sha256(Path(path).read_bytes()).hexdigest()
+    try:
+        source = getsource(module)
+    except (OSError, TypeError):
+        spec = module.__spec__
+        source = repr(
+            (module.__name__, spec.origin if spec else None, sys.implementation.cache_tag)
+        )
+    return sha256(source.encode()).hexdigest()
+
+
+_EXTRACTOR_PACKAGES = ("deploy_vii", "deploy_workflow", "react_frontend")
+
+
+def _file_digest(path: Path, module_name: str) -> str:
+    try:
+        source = path.read_bytes()
+    except OSError:
+        source = repr((module_name, str(path), sys.implementation.cache_tag)).encode()
+    return sha256(source).hexdigest()
+
+
+def _loaded_package_digests(package_name: str) -> dict[str, str]:
+    prefix = f"{package_name}."
+    return {
+        name: _source_digest(module)
+        for name, module in sys.modules.copy().items()
+        if (name == package_name or name.startswith(prefix))
+        and isinstance(module, ModuleType)
+        and getattr(module, "__name__", None) == name
+    }
+
+
+def _package_digests(package_name: str) -> dict[str, str]:
+    package = sys.modules.get(package_name) or import_module(package_name)
+    digests: dict[str, str] = {}
+    for location in getattr(package, "__path__", ()):
+        root = Path(location)
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            parts = path.relative_to(root).with_suffix("").parts
+            if any(part == "__pycache__" or part.startswith(".") for part in parts):
+                continue
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            module_name = ".".join((package_name, *parts))
+            loaded = sys.modules.get(module_name)
+            # Compatibility shims may point to a different module in sys.modules.
+            if isinstance(loaded, ModuleType) and getattr(loaded, "__name__", None) == module_name:
+                digests[module_name] = _source_digest(loaded)
+            else:
+                digests[module_name] = _file_digest(path, module_name)
+    return digests or _loaded_package_digests(package_name)
+
+
+@cache
+def extractor_version() -> str:
+    digests = {
+        name: digest
+        for package in _EXTRACTOR_PACKAGES
+        for name, digest in _package_digests(package).items()
+    }
+    return f"v1:{_digest(sorted(digests.items()))[:16]}"
 
 
 @dataclass(frozen=True)
@@ -44,6 +253,8 @@ class LiveDeps:
     watchlist_store: WatchlistStore | None = None
     preview: bool = False
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    intrinsic_cache: IntrinsicCache | None = None
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,13 +302,56 @@ def _valid_output(output: object) -> bool:
     )
 
 
-def _publication(layout: Layout) -> Row:
-    if _library_file(layout) is None or (published := admission.published(layout)) is None:
-        return {"catalogue": {"real": []}, "workspace": {"runs": {}}, "publicationLoaded": False}
-    workspace = published["workspace"]
+def _decode_library(raw: bytes, revision: str) -> Row:
+    global _decoded_library
+    with _LIBRARY_LOCK:
+        if _decoded_library is None or _decoded_library[0] != revision:
+            _decoded_library = revision, admission._decoded(raw)
+        return _decoded_library[1]
+
+
+def _read_library(layout: Layout) -> tuple[bytes | None, str]:
+    path = _library_file(layout)
+    raw = http_base.read_regular(path) if path is not None else None
+    return raw, "none" if raw is None else sha256(raw).hexdigest()
+
+
+def _empty_publication() -> Row:
+    return {
+        "catalogue": {"real": []},
+        "workspace": {"runs": {}, "outputs": {}, "handoffs": {}, "models": []},
+        "publicationLoaded": False,
+    }
+
+
+def _legacy_publication(
+    layout: Layout, raw: bytes | None, revision: str, flt: admission.AdmissionFilter
+) -> Row:
+    if flt.state_blocked or raw is None:
+        return _empty_publication()
+    return _admitted_publication(layout, _decode_library(raw, revision), state=flt)
+
+
+def _publication(layout: Layout, *, state: admission.AdmissionFilter | None = None) -> Row:
+    flt = admission.admitted_filter(layout) if state is None else state
+    if flt.state_blocked:
+        return _empty_publication()
+    raw, revision = _read_library(layout)
+    return _legacy_publication(layout, raw, revision, flt)
+
+
+def _admitted_publication(
+    layout: Layout, snapshot: Row, *, state: admission.AdmissionFilter | None = None
+) -> Row:
+    flt = admission.admitted_filter(layout) if state is None else state
+    if flt.state_blocked:
+        return _empty_publication()
+    workspace = snapshot["workspace"]
     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
-    return admission.admitted(dict(published, workspace=workspace, publicationLoaded=True), layout)
+    return admission.admitted(
+        dict(snapshot, workspace=workspace, publicationLoaded=True), layout, state=flt
+    )
 
 
 def _digest(value: object) -> str:
@@ -154,15 +408,76 @@ def read_portfolio_data(
     )
 
 
-def _run_portfolio_revisions(layout: Layout, preview: bool) -> tuple[tuple[str, str], ...]:
-    if preview or _has_symlink(reference_portfolio.standing_root(layout), layout.root):
+def _run_portfolio_revisions(
+    layout: Layout, preview: bool, *, folders: Iterable[str] | None = None
+) -> tuple[tuple[str, str], ...]:
+    if (
+        preview
+        or folders == ()
+        or _has_symlink(reference_portfolio.standing_root(layout), layout.root)
+    ):
         return ()
+    if folders is None:
+        folders = _current_run_folders(layout)
     filename = f"{reference_portfolio.KEY}.json"
     return tuple(
         (folder, sha256(raw).hexdigest())
-        for folder, store in live_market.run_stores(layout, _publication(layout)["workspace"])
+        for folder, store in live_market.run_stores_for_folders(layout, folders)
         if (raw := http_base.read_regular(store.root / filename)) is not None
     )
+
+
+def _db_folders(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> list[str]:
+    if flt.state_blocked:
+        return []
+    return library_store.list_run_folders(
+        db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+    )
+
+
+def _current_run_folders(layout: Layout) -> Iterable[str]:
+    if (directory := coverage._library_db_dir(layout)) is not None:
+        flt = admission.admitted_filter(layout)
+        with coverage._open_publication(directory) as db:
+            return _db_folders(db, flt)
+    return (row["folder"] for row in _publication(layout)["workspace"]["runs"].values())
+
+
+def _admitted_folders(
+    layout: Layout,
+    raw: bytes | None,
+    revision: str,
+    *,
+    state: admission.AdmissionFilter | None = None,
+) -> Iterable[str]:
+    if raw is not None:
+        workspace = _admitted_publication(layout, _decode_library(raw, revision), state=state)[
+            "workspace"
+        ]
+        yield from (row["folder"] for row in workspace["runs"].values())
+
+
+def _db_revision(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> str:
+    state = library_store.get_publication_state(db)
+    return f"sqlite:{state.revision}:{state.digest}:{flt.digest}:{int(flt.state_blocked)}"
+
+
+def _publication_key_inputs(layout: Layout, preview: bool) -> tuple[str, Iterable[str]]:
+    if (directory := coverage._library_db_dir(layout)) is not None:
+        flt = admission.admitted_filter(layout)
+        portfolio_root = reference_portfolio.standing_root(layout) / "runs"
+        have_portfolios = (
+            not preview
+            and portfolio_root.is_dir(follow_symlinks=False)
+            and not _has_symlink(portfolio_root, layout.root)
+        )
+        with coverage._open_publication(directory) as db:
+            return _db_revision(db, flt), _db_folders(db, flt) if have_portfolios else ()
+    flt = admission.admitted_filter(layout)
+    if flt.state_blocked:
+        return "state-blocked", ()
+    raw, revision = _read_library(layout)
+    return revision, _admitted_folders(layout, raw, revision, state=flt)
 
 
 def _band_fields(deps: LiveDeps, principal: Principal) -> dict[str, object]:
@@ -190,14 +505,13 @@ def build_snapshot_key(
         signal_inputs = _SignalInputs(signal, pins)
     else:
         signal_inputs = prepared.signal
-    path = _library_file(layout)
-    library = http_base.read_regular(path) if path is not None else None
     inputs = prepared.market if prepared is not None else live_market.market_inputs(desk)
     snap = inputs.snapshot
     signal_revision = _signal_revision(signal_inputs.read, signal_inputs.pins)
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
     preview = deps.preview or principal.mode == "preview"
+    library_revision, folders = _publication_key_inputs(layout, preview)
     if store is not None and account is not None and not preview and not principal.background:
         watchlist = _digest(store.list_for(account))
     standing_revision, _ = (
@@ -207,14 +521,14 @@ def build_snapshot_key(
         "creditBands"
     ]
     return SnapshotKey(
-        library_revision="none" if library is None else sha256(library).hexdigest(),
+        library_revision=library_revision,
         market_read_at=snap.read_at if snap else None,
         market_catalog_version=snap.catalog_version if snap else 0,
         market_history_revision=inputs.history_revision,
         market_history_state=inputs.history_state,
         market_book_version=inputs.book_version,
         standing_store_revision=standing_revision,
-        run_portfolio_revisions=_run_portfolio_revisions(layout, preview),
+        run_portfolio_revisions=_run_portfolio_revisions(layout, preview, folders=folders),
         signal_store_revision=signal_revision,
         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
         caller_watchlist_revision=watchlist,
@@ -420,31 +734,7 @@ def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, ris
     return trace
 
 
-def _issuer_row(
-    workspace: Row,
-    item: tuple[str, Row, Row],
-    names: tuple[str, str],
-    *,
-    preview: bool,
-    trace_meta: Row | None = None,
-) -> tuple[Row, Row, Scorecard | None]:
-    key, run, entry = item
-    issuer, name = names
-    handoffs, sources = _handoffs(workspace, run, key)
-    as_of = entry.get("date") or run.get("asOf")
-    data = statements.extract_statements(
-        issuer_key=issuer,
-        run_folder=run["folder"],
-        run_as_of=as_of or "",
-        sections=handoffs.get("CP-1"),
-    )
-    cp1 = _financials(data, trace_meta)
-    currencies = {cell.currency for cell in data.cells if cell.currency}
-    forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
-    if forecast.suppress_handoff_tables:
-        handoffs.pop("CP-2G", None)
-    lead = run.get("lead") or coverage._published_lead(workspace, run, key)
-    eligibility = profiles.classify_run_state(dict(run, lead=lead), preview=preview)
+def _reader_fields(handoffs: dict[str, list[Row]]) -> Row:
     passages: list[str | None] = []
     events: list[dict[str, str]] = []
     withheld_events = 0
@@ -456,38 +746,107 @@ def _issuer_row(
         events.extend(map(dict, view.events))
         withheld_events += view.withheld_event_count
         excluded_sources += view.excluded_source_bearing_count
+    return {
+        "qualitativeText": "\n".join(text for text in passages if text),
+        "events": events,
+        "withheldEventCount": withheld_events,
+        "excludedSourceBearingCount": excluded_sources,
+    }
+
+
+def extract_run_intrinsic(
+    workspace: Row,
+    item: live_market.IssuerRun,
+    issuer: str,
+    *,
+    verified_forecast: tuple[bytes, str] | None = None,
+) -> RunIntrinsic:
+    """Extract fields owned by one run from its published handoffs."""
+    key, run, entry = item
+    handoffs, sources = _handoffs(workspace, run, key)
+    as_of = entry.get("date") or run.get("asOf")
+    data = statements.extract_statements(
+        issuer_key=issuer,
+        run_folder=run["folder"],
+        run_as_of=as_of or "",
+        sections=handoffs.get("CP-1"),
+    )
+    trace_meta: Row = {}
+    cp1 = _financials(data, trace_meta)
+    currencies = {cell.currency for cell in data.cells if cell.currency}
+    # An explicit withholding is part of the run record. Ineligibility due to the
+    # cross-run model budget alone leaves the CP-2G reader passages visible.
+    if run.get("forecastWithheld"):
+        handoffs.pop("CP-2G", None)
     scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
     risk = _risks(handoffs, as_of)
     trace = _handoff_trace(sources, data, risk)
-    row = dict(
-        key=issuer,
-        name=name,
+    fields = dict(
         runFolder=run["folder"],
         _monitorSources={source["module"]: source["output"] for source in sources},
         runAsOf=as_of,
         pathway=run.get("pathway"),
-        runState=eligibility.state,
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={
-            "report": bool(handoffs),
-            "forecast": forecast.eligible,
-            "creditAssessment": "CP-2" in handoffs,
-        },
         cp1=cp1,
-        ratios=cp1["ratios"],
         **scorecard_fields,
         **_run_ratings(entry),
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
-        qualitativeText="\n".join(text for text in passages if text),
-        events=events,
-        withheldEventCount=withheld_events,
-        excludedSourceBearingCount=excluded_sources,
+        **_reader_fields(handoffs),
         **risk,
     )
-    return row, trace, scorecard
+    lead = run.get("lead") or coverage._published_lead(workspace, run, key)
+    forecast = None
+    if verified_forecast is not None:
+        raw, digest = verified_forecast
+        # Defer data errors until the live model budget makes this forecast eligible.
+        with suppress(
+            ArithmeticError, AttributeError, KeyError, RecursionError, TypeError, ValueError
+        ):
+            forecast = _extract_forecast(raw, digest, fields["currency"] or "")
+    return RunIntrinsic(fields, trace, trace_meta, lead, scorecard, tuple(handoffs), forecast)
+
+
+def _issuer_row(
+    workspace: Row,
+    item: live_market.IssuerRun,
+    names: tuple[str, str],
+    *,
+    preview: bool,
+    intrinsic: RunIntrinsic | None = None,
+) -> tuple[Row, Row, Scorecard | None]:
+    issuer, name = names
+    _, run, _ = item
+    if intrinsic is None:
+        intrinsic = extract_run_intrinsic(workspace, item, issuer)
+    fields = intrinsic.fields.copy()
+    forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
+    run_state = profiles.classify_run_state(dict(run, lead=intrinsic.lead), preview=preview)
+    cp1 = fields.pop("cp1")
+    row = dict(
+        key=issuer,
+        name=name,
+        runFolder=fields.pop("runFolder"),
+        _monitorSources=fields.pop("_monitorSources"),
+        runAsOf=fields.pop("runAsOf"),
+        pathway=fields.pop("pathway"),
+        runState=run_state.state,
+        runSector=fields.pop("runSector"),
+        currency=fields.pop("currency"),
+        completeness={
+            "report": bool(intrinsic.handoff_modules),
+            "forecast": forecast.eligible,
+            "creditAssessment": "CP-2" in intrinsic.handoff_modules,
+        },
+        cp1=cp1,
+        ratios=cp1["ratios"],
+        **fields,
+    )
+    if forecast.eligible and intrinsic.forecast is not None:
+        _append_forecast(row, intrinsic.trace_meta, intrinsic.forecast)
+    return row, intrinsic.trace, intrinsic.scorecard
 
 
 def _live_market_payload(
@@ -523,7 +882,7 @@ def _forecast_points(model: Row, currency: str, series: Row, trace_meta: Row, di
         for key, cell in (year | stated).items():
             if not isinstance(cell, dict):
                 continue
-            value = _number(cell.get("amount"))
+            value = query_engine._number(cell.get("amount"))
             is_written = key in stated
             if value is None and not is_written:
                 continue
@@ -548,48 +907,290 @@ def _forecast_points(model: Row, currency: str, series: Row, trace_meta: Row, di
             trace_meta.setdefault(metric, {})[period] = dict(cell, source=digest)
 
 
-def _forecast_series(layout: Layout, run: Row, row: Row, trace_meta: Row) -> None:
-    if not row["completeness"]["forecast"]:
-        return
+def _verified_forecast(layout: Layout, run: Row) -> tuple[bytes, str] | None:
+    if run.get("forecastWithheld") or not run.get("evidence", {}).get("downloads"):
+        return None
     for (_, name), file in artifacts.artifacts(run, layout.runs, run["folder"]).items():
         if name != "forecast_exact.json" or (raw := http_base.read_regular(file)) is None:
             continue
         digest = sha256(raw).hexdigest()
         if digest != artifacts.published_hash(file, name):
             continue
-        _forecast_points(
-            json.loads(raw), row.get("currency") or "", row["cp1"]["series"], trace_meta, digest
-        )
-        break
+        return raw, digest
+    return None
 
 
-def build_live_universe(
-    deps: LiveDeps,
-    principal: Principal,
-    reader: SignalProjectionReader,
-    *,
-    prepared: _SnapshotInputs | None = None,
-    snapshot_key: SnapshotKey | None = None,
-) -> Row:
-    inputs = prepared.signal if prepared is not None else _signal_inputs(deps, reader)
-    signal = inputs.read
-    pub = _publication(deps.layout)
-    workspace = pub["workspace"]
-    projection = signal.projection
-    news = projection.news_by_library_key if projection else {}
-    stories = {
-        key: {
-            "count7d": item.get("count7d", 0),
-            "stories": item.get("recent", item.get("stories", ()))[:3],
-        }
-        for key, item in news.items()
-    }
-    market_inputs = (
-        prepared.market if prepared is not None else live_market.market_inputs(deps.market_desk)
+def _extract_forecast(raw: bytes, digest: str, currency: str) -> tuple[Row, Row]:
+    series: Row = {}
+    metadata: Row = {}
+    _forecast_points(json.loads(raw), currency, series, metadata, digest)
+    return series, metadata
+
+
+def _append_forecast(row: Row, trace_meta: Row, forecast: tuple[Row, Row]) -> None:
+    series, metadata = forecast
+    for metric, points in series.items():
+        row["cp1"]["series"].setdefault(metric, []).extend(points)
+        trace_meta.setdefault(metric, {}).update(metadata[metric])
+
+
+def _forecast_series(layout: Layout, run: Row, row: Row, trace_meta: Row) -> None:
+    if row["completeness"]["forecast"] and (published := _verified_forecast(layout, run)):
+        raw, digest = published
+        _append_forecast(row, trace_meta, _extract_forecast(raw, digest, row.get("currency") or ""))
+
+
+def _run_content_key(workspace: Row, item: live_market.IssuerRun, issuer: str, digest: str) -> str:
+    key, run, entry = item
+    handoffs = workspace.get("handoffs", {})
+    outputs = []
+    # The publication binds the section trees to their verified handoff byte digests. Capture
+    # designated output order and status too, since both affect reader text and trace operands.
+    for code in run.get("modules", {}):
+        output = library_cards._designated_output(workspace, run, key, code)
+        if output is not None:
+            sha = output.get("sha256")
+            outputs.append(
+                (
+                    code,
+                    output.get("id"),
+                    sha,
+                    output.get("state"),
+                    output.get("parseError"),
+                    isinstance(sha, str) and bool(handoffs.get(sha)),
+                )
+            )
+    fields = ("pathway", "sector", "currency", "lead", "publicationVerified", "requested")
+    inputs = (
+        issuer,
+        entry.get("date") or run.get("asOf"),
+        entry.get("ratings"),
+        [run.get(field) for field in fields],
+        bool(run.get("forecastWithheld")),
+        tuple(run.get("modules", {})),
+        outputs,
+        digest,
     )
-    snap = market_inputs.snapshot
-    market_rows, market_only = live_market.market_fields(pub, snap, inputs.pins)
-    newest = _latest(pub)
+    return _digest(inputs)
+
+
+def _run_intrinsic(
+    layout: Layout,
+    workspace: Row,
+    item: live_market.IssuerRun,
+    issuer: str,
+    persistent: IntrinsicCache | None,
+) -> RunIntrinsic:
+    run = item[1]
+    verified = _verified_forecast(layout, run)
+    content_key = _run_content_key(workspace, item, issuer, verified[1] if verified else "")
+    with _INTRINSIC_LOCK:
+        key = run["folder"], content_key, extractor_version()
+    with _RUN_LOCKS[hash(key) % len(_RUN_LOCKS)]:
+        with _INTRINSIC_LOCK:
+            entry = _intrinsic_cache.get(key)
+        if entry is None:
+            payload = persistent.get_cached(*key) if persistent is not None else None
+            entry = (
+                _IntrinsicEntry(RunIntrinsic.from_json(payload), persistent)
+                if payload is not None
+                else _IntrinsicEntry(
+                    extract_run_intrinsic(workspace, item, issuer, verified_forecast=verified)
+                )
+            )
+        value = entry.value
+        if (
+            persistent is not None
+            and entry.persisted_to is not persistent
+            and persistent.put_cached(*key, value.to_json())
+        ):
+            entry = _IntrinsicEntry(value, persistent)
+        with _INTRINSIC_LOCK:
+            _intrinsic_cache[key] = entry
+            _intrinsic_cache.move_to_end(key)
+            if len(_intrinsic_cache) > _INTRINSIC_LIMIT:
+                _intrinsic_cache.popitem(last=False)
+    # Verified bytes with no projection failed parsing. Replay that exact failure
+    # only for an eligible forecast, outside the cache and its locks.
+    if (
+        verified is not None
+        and value.forecast is None
+        and statements.check_forecast_eligibility(
+            run_record=run, models=workspace["models"]
+        ).eligible
+    ):
+        raw, digest = verified
+        points = _extract_forecast(raw, digest, value.fields.get("currency") or "")
+        value = replace(value, forecast=points)
+    # Snapshot assembly and callers can mutate these trees.
+    return deepcopy(value)
+
+
+def _db_publication(rows: list[Row], models: list[Row], *, loaded: bool = True) -> Row:
+    return {
+        "catalogue": {"real": [json.loads(row["catalogue_json"]) for row in rows]},
+        "workspace": {
+            "runs": {row["run_key"]: json.loads(row["run_summary_json"]) for row in rows},
+            "models": models,
+        },
+        "publicationLoaded": loaded,
+    }
+
+
+def _bind_statement_issuer(value: RunIntrinsic, issuer: str) -> None:
+    # Physical cell provenance carries the issuer assigned by the current publication.
+    for cell in value.trace["operands"]:
+        if "issuer_key" in cell:
+            cell["issuer_key"] = issuer
+    for periods in value.trace_meta.values():
+        for cell in periods.values():
+            if "issuer_key" in cell:
+                cell["issuer_key"] = issuer
+
+
+def _db_forecast(
+    layout: Layout, item: live_market.IssuerRun, downloads: list[Row], published_models: list[Row]
+) -> tuple[bytes, str] | None:
+    key, run, _ = item
+    # A publisher can change model links without changing any of the four run hashes.
+    # Native models carry the file links. Older compact metadata uses the run's links.
+    if published_models:
+        issuer = run.get("issuerKey")
+        # The publisher stores a folder fallback with a null heading for ungrouped runs.
+        if issuer == run["folder"] and "issuerHeading" in run and run["issuerHeading"] is None:
+            issuer = None
+        downloads = run_downloads(dict(run, issuerKey=issuer), key, published_models)
+    return _verified_forecast(layout, dict(run, evidence={"downloads": downloads}))
+
+
+@dataclass(frozen=True)
+class _DbIntrinsics:
+    deps: LiveDeps
+    directory: Path
+    db: sqlite3.Connection
+    rows_by_folder: dict[str, Row]
+    models: list[Row]
+    published_models: list[Row]
+    preview: bool
+
+    @property
+    def cache_enabled(self) -> bool:
+        return not (self.preview or self.deps.read_only)
+
+    def _read(self, folder: str, version: str, keys: library_store.RunCacheKeys) -> Row | None:
+        if (memory := self.deps.intrinsic_cache) is not None:
+            key = _digest((str(self.directory), keys))
+            if (held := memory.get_cached(folder, key, version)) is not None:
+                return held
+        payload = library_store.get_cached(
+            self.db, folder, _DB_CACHE_KIND, extractor_version=version, expected_keys=keys
+        )
+        if payload is not None and not isinstance(payload, dict):
+            raise library_store.LibraryStoreError("Coverage run cache must contain an object")
+        return payload
+
+    def _stored(
+        self, folder: str, version: str, keys: library_store.RunCacheKeys
+    ) -> tuple[RunIntrinsic, list[Row], str | None] | None:
+        if not self.cache_enabled:
+            return None
+        try:
+            if (payload := self._read(folder, version, keys)) is not None:
+                return (
+                    RunIntrinsic.from_json(payload),
+                    payload.get("downloads", []),
+                    payload.get("forecast_digest"),
+                )
+        except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError):
+            _LOG.warning("Re-extracting an unreadable Coverage cache entry for %s", folder)
+        return None
+
+    def _extract(
+        self, item: live_market.IssuerRun, folder: str
+    ) -> tuple[RunIntrinsic, list[Row], tuple[bytes, str] | None]:
+        key, current, entry = item
+        payload = coverage._db_run_payload(self.db, folder)
+        run = payload["run"] | current
+        downloads = [
+            link
+            for link in run.get("evidence", {}).get("downloads", [])
+            if (link.get("href") or "").endswith("/forecast_exact.json")
+        ]
+        verified = _verified_forecast(self.deps.layout, run)
+        workspace = {
+            "outputs": {key: out for key, out in payload["outputs"].items() if _valid_output(out)},
+            "handoffs": payload["handoffs"],
+        }
+        value = extract_run_intrinsic(
+            workspace, (key, run, entry), folder, verified_forecast=verified
+        )
+        return value, downloads, verified
+
+    def load(self, item: live_market.IssuerRun, issuer: str) -> RunIntrinsic:
+        folder = item[1]["folder"]
+        row = self.rows_by_folder[folder]
+        keys = library_store.RunCacheKeys(
+            row["delivery_sha256"],
+            row["workflow_sha256"],
+            row["completion_sha256"],
+            row["run_fingerprint_sha256"],
+        )
+        version = extractor_version()
+        eligible = statements.check_forecast_eligibility(
+            run_record=item[1], models=self.models
+        ).eligible
+        stored = self._stored(folder, version, keys)
+        if stored is None:
+            value, downloads, verified = self._extract(item, folder)
+            digest = verified[1] if verified else None
+            if self.cache_enabled:
+                library_store.put_cached(
+                    self.directory,
+                    folder,
+                    _DB_CACHE_KIND,
+                    extractor_version=version,
+                    keys=keys,
+                    payload=dict(value.to_json(), downloads=downloads, forecast_digest=digest),
+                    read_only=not self.cache_enabled,
+                )
+        else:
+            value, downloads, digest = stored
+            verified = None
+        _bind_statement_issuer(value, issuer)
+        if eligible:
+            if stored is not None or self.published_models:
+                verified = _db_forecast(self.deps.layout, item, downloads, self.published_models)
+            return _current_forecast(value, verified, digest)
+        return value
+
+
+def _current_forecast(
+    value: RunIntrinsic, verified: tuple[bytes, str] | None, digest: str | None
+) -> RunIntrinsic:
+    if verified is None:
+        return replace(value, forecast=None)
+    if verified[1] == digest and value.forecast is not None:
+        return value
+    # Surface parse errors only when the currently admitted model budget exposes the forecast.
+    raw, current = verified
+    return replace(value, forecast=_extract_forecast(raw, current, value.fields["currency"] or ""))
+
+
+@dataclass(frozen=True)
+class _IssuerRows:
+    rows: list[Row]
+    traces: dict[str, Row]
+    trace_meta: dict[str, Row]
+    scorecards: dict[str, Scorecard | None]
+
+
+@dataclass(frozen=True)
+class _CoveragePublication:
+    pub: Row
+    extract: Callable[[live_market.IssuerRun, str], RunIntrinsic]
+
+
+def _drawn_names(newest: dict[str, live_market.IssuerRun]) -> dict[str, str]:
     raw = {
         k: next(
             (
@@ -605,18 +1206,25 @@ def build_live_universe(
         [name for name in raw.values() if name is not None],
         reserved={key for key, name in raw.items() if name is None},
     )
+    return {key: drawn[name] if name is not None else key for key, name in raw.items()}
+
+
+def _issuer_rows(
+    publication: _CoveragePublication,
+    newest: dict[str, live_market.IssuerRun],
+    market_rows: dict[str, Row],
+    stories: dict[str, Row],
+    *,
+    preview: bool,
+) -> _IssuerRows:
+    names = _drawn_names(newest)
     rows, traces, trace_meta = [], {}, {}
     scorecards = {}
-    preview = deps.preview or principal.mode == "preview"
+    workspace = publication.pub["workspace"]
     for key, item in newest.items():
-        name = raw[key]
-        metadata: Row = {}
+        intrinsic = publication.extract(item, key)
         row, trace, scorecard = _issuer_row(
-            workspace,
-            item,
-            (key, drawn[name] if name is not None else key),
-            preview=preview,
-            trace_meta=metadata,
+            workspace, item, (key, names[key]), preview=preview, intrinsic=intrinsic
         )
         scorecards[key] = scorecard
         row["completeness"].update(
@@ -630,17 +1238,95 @@ def build_live_universe(
         watches = market_row.get("ratingOutlookWatch", ())
         row.update(traceId=trace_id, **market_row)
         row["ratingOutlookWatch"] = tuple(dict.fromkeys((*outlooks, *watches)))
-        _forecast_series(deps.layout, item[1], row, metadata)
-        trace_meta[key] = metadata
+        trace_meta[key] = intrinsic.trace_meta
         traces[trace_id] = trace
         rows.append(row)
+    return _IssuerRows(rows, traces, trace_meta, scorecards)
+
+
+@contextmanager
+def _coverage_publication(
+    deps: LiveDeps, preview: bool, snapshot_key: SnapshotKey | None
+) -> Iterator[_CoveragePublication]:
+    layout = deps.layout
+    if (directory := coverage._library_db_dir(layout)) is None:
+        if snapshot_key is not None and snapshot_key.library_revision.startswith("sqlite:"):
+            raise SnapshotExpired("", snapshot_key.revision_id())
+        flt = admission.admitted_filter(layout)
+        raw, effective_revision = (
+            (None, "state-blocked") if flt.state_blocked else _read_library(layout)
+        )
+        if snapshot_key is not None and effective_revision != snapshot_key.library_revision:
+            raise SnapshotExpired("", snapshot_key.revision_id())
+        pub = _legacy_publication(layout, raw, effective_revision, flt)
+        persistent = None if preview or deps.read_only else deps.intrinsic_cache
+        extract = partial(_run_intrinsic, layout, pub["workspace"], persistent=persistent)
+        yield _CoveragePublication(pub, extract)
+        return
+    flt = admission.admitted_filter(layout)
+    with coverage._open_publication(directory) as db:
+        if snapshot_key is not None and _db_revision(db, flt) != snapshot_key.library_revision:
+            raise SnapshotExpired("", snapshot_key.revision_id())
+        meta = library_store.read_meta(db)
+        rows = coverage._db_run_rows(db, flt, meta)
+        all_models = [] if flt.state_blocked else json.loads(meta["models_json"])
+        models = coverage._admitted_models(all_models, flt)
+        intrinsics = _DbIntrinsics(
+            deps,
+            directory,
+            db,
+            {row["folder"]: row for row in rows},
+            models,
+            [model for model in all_models if _MODEL_LINK_FIELDS <= model.keys()],
+            preview,
+        )
+        yield _CoveragePublication(
+            _db_publication(rows, models, loaded=not flt.state_blocked), intrinsics.load
+        )
+
+
+def build_live_universe(
+    deps: LiveDeps,
+    principal: Principal,
+    reader: SignalProjectionReader,
+    *,
+    prepared: _SnapshotInputs | None = None,
+    snapshot_key: SnapshotKey | None = None,
+) -> Row:
+    inputs = prepared.signal if prepared is not None else _signal_inputs(deps, reader)
+    signal = inputs.read
+    projection = signal.projection
+    news = projection.news_by_library_key if projection else {}
+    stories = {
+        key: {
+            "count7d": item.get("count7d", 0),
+            "stories": item.get("recent", item.get("stories", ()))[:3],
+        }
+        for key, item in news.items()
+    }
+    market_inputs = (
+        prepared.market if prepared is not None else live_market.market_inputs(deps.market_desk)
+    )
+    snap = market_inputs.snapshot
+    preview = deps.preview or principal.mode == "preview"
+    with _coverage_publication(deps, preview, snapshot_key) as publication:
+        pub = publication.pub
+        workspace = pub["workspace"]
+        market_rows, market_only = live_market.market_fields(pub, snap, inputs.pins)
+        newest = _latest(pub)
+        result = _issuer_rows(publication, newest, market_rows, stories, preview=preview)
+    rows = result.rows
     portfolio_data = {}
     if not preview:
         _, standing = (
             prepared.standing if prepared is not None else _standing_read(deps.layout, False)
         )
         portfolio_data = live_market.portfolio_data(
-            standing, live_market.run_stores(deps.layout, workspace), rows, newest, scorecards
+            standing,
+            live_market.run_stores(deps.layout, workspace),
+            rows,
+            newest,
+            result.scorecards,
         )
     history = _live_market_payload(deps, market_inputs, rows, snapshot_key)
     rv_history = history.pop("rvHistory", {})
@@ -655,8 +1341,8 @@ def build_live_universe(
         "signalStories": stories,
         "signalGeneration": projection.generation if projection else 0,
         "periods": sorted({period for row in rows for period in row["ratios"]}, key=chronological),
-        "traces": traces,
-        "_trace_meta": trace_meta,
+        "traces": result.traces,
+        "_trace_meta": result.trace_meta,
         "rvHistory": rv_history,
         **(prepared.bands if prepared is not None else _band_fields(deps, principal)),
         **portfolio_data,
