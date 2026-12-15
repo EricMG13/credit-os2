@@ -178,7 +178,7 @@ uv run pytest tests/test_library_index.py tests/test_update_library.py tests/tes
 npm --prefix web test
 ```
 
-- Fast tests are not in CI (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
+- `checks.yml` does not run the fast tests (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
   merges, the fast tests pass on its head SHA in the cloud: the `fast-tests.yml` workflow
   (`gh workflow run fast-tests.yml -f sha=<head sha>`, on demand) is the default, or a Codespace running
   `tools/fast_tests.sh`; never the owner's Mac. The PR body records the run link (or Codespace command), the SHA and the pass. They are the tests

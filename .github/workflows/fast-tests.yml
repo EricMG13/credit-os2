@@ -36,7 +36,6 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -44,14 +43,11 @@ jobs:
           cache-dependency-path: web/package-lock.json
       # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
       - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
+      - name: tools/fast_tests.sh (sets CI=true, deselects known failures, syncs with uv)
         env:
-          CI: "true"
           PYTEST_SHARD_INDEX: ${{ matrix.shard }}
           PYTEST_SHARD_TOTAL: 10
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider --durations=15 -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py
+        run: bash tools/fast_tests.sh
 
   fast-tests:
     name: fast tests passed
@@ -71,5 +67,5 @@ jobs:
           SHARDS: ${{ needs.shard.result }}
         run: |
           echo "shard: $SHARDS"
-          [[ "$SHARDS" == "success" ]]
+          [[ "$SHARDS" == "success" ]] || exit 1
           echo "fast tests passed at $SHA"
