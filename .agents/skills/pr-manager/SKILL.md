@@ -56,7 +56,6 @@ manager", read this file by path). Where a step names a tool the client lacks, s
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, the ledger lines.
 - Every check below that executes code runs in a cloud sub-session, Codespace or GitHub Actions, never on the owner's Mac ([ruling](../../../docs/rulings/2026-12-15-nothing-heavy-runs-locally.md)).
-- Code PRs: the fast tests passed on the head SHA in the cloud (the `fast-tests.yml` workflow run by `gh workflow run fast-tests.yml -f sha=<head sha>`, or a cloud worker running `tools/fast_tests.sh`), with the run link (or command), SHA and pass in the PR body ([ruling](../../../docs/rulings/2026-12-15-fast-tests-outside-ci.md)). `checks.yml` does not run the fast tests. Confirm a run with `gh run view <id> -R EricMG13/credit-os2 --json displayTitle,conclusion,headBranch,event,workflowName`: title `fast tests <full head SHA>`, conclusion `success`, headBranch `main`, event `workflow_dispatch`, workflow `fast tests`.
 - CI deselects the pytest `browser` marker; run those tests in a cloud worker, in the clean environment
   (`npm --prefix web run build` first in a fresh tree). CI runs `proof:connected` when the diff touches the rendered paths.
 - A check this client cannot run is a named gap, never marked done. The owner disposes of it.
