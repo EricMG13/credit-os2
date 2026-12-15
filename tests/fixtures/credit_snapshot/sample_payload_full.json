@@ -20,7 +20,7 @@
         "spreadBps": "375",
         "status": "",
         "structuringMultiple": null,
-        "traceId": "t0211"
+        "traceId": "t0309"
       },
       {
         "ask": null,
@@ -39,7 +39,7 @@
         "spreadBps": "250",
         "status": "",
         "structuringMultiple": null,
-        "traceId": "t0212"
+        "traceId": "t0310"
       },
       {
         "ask": null,
@@ -58,7 +58,7 @@
         "spreadBps": null,
         "status": "",
         "structuringMultiple": null,
-        "traceId": "t0213"
+        "traceId": "t0311"
       },
       {
         "ask": null,
@@ -77,7 +77,7 @@
         "spreadBps": null,
         "status": "",
         "structuringMultiple": null,
-        "traceId": "t0214"
+        "traceId": "t0312"
       },
       {
         "ask": null,
@@ -96,7 +96,7 @@
         "spreadBps": "175",
         "status": "",
         "structuringMultiple": null,
-        "traceId": "t0215"
+        "traceId": "t0313"
       }
     ],
     "ltmAdjEbitda": null,
@@ -125,7 +125,7 @@
     ],
     "netDebt": "1275.7",
     "totalDebt": "1450.0",
-    "traceId": "t0216",
+    "traceId": "t0314",
     "unit": null
   },
   "ebitdaBridge": {
@@ -136,7 +136,7 @@
     "realisedAddBacks": [],
     "reported": "312.4",
     "structuringEbitda": "351.2",
-    "traceId": "t0210",
+    "traceId": "t0308",
     "unclassifiedAddBacks": [
       {
         "label": "Restructuring costs",
@@ -162,67 +162,67 @@
     "assessments": [
       {
         "label": "Management",
-        "traceId": "t0191",
+        "traceId": "t0289",
         "value": "Positive"
       },
       {
         "label": "Sector Outlook",
-        "traceId": "t0192",
+        "traceId": "t0290",
         "value": "Neutral"
       },
       {
         "label": "Sponsor Quality",
-        "traceId": "t0193",
+        "traceId": "t0291",
         "value": "Not assessed"
       },
       {
         "label": "Credit Direction",
-        "traceId": "t0194",
+        "traceId": "t0292",
         "value": "Stable"
       }
     ],
     "company": {
-      "traceId": "t0182",
+      "traceId": "t0280",
       "value": "Northbridge Holdings plc"
     },
     "country": {
-      "traceId": "t0184",
+      "traceId": "t0282",
       "value": "United Kingdom"
     },
     "issuerFigi": {
-      "traceId": "t0190",
+      "traceId": "t0288",
       "value": null
     },
     "ratings": {
       "fitch": {
-        "traceId": "t0189",
+        "traceId": "t0287",
         "value": null
       },
       "moodys": {
-        "traceId": "t0187",
+        "traceId": "t0285",
         "value": "B2 Stable"
       },
       "sp": {
-        "traceId": "t0188",
+        "traceId": "t0286",
         "value": "B Negative"
       }
     },
     "sector": {
-      "traceId": "t0183",
+      "traceId": "t0281",
       "value": "Capital Goods"
     },
     "shareholders": [
       {
-        "traceId": "t0186",
+        "traceId": "t0284",
         "value": "Northbridge Capital LP (sponsor): 62.4%"
       },
       {
-        "traceId": "t0186",
+        "traceId": "t0284",
         "value": "Public shareholders: 37.6%"
       }
     ],
     "sponsors": {
-      "traceId": "t0185",
+      "traceId": "t0283",
       "value": null
     }
   },
@@ -233,7 +233,7 @@
       "subline": [
         "16/17 factors · stable"
       ],
-      "traceId": "t0198",
+      "traceId": "t0296",
       "unit": null,
       "value": "3"
     },
@@ -305,7 +305,7 @@
       "display": "–",
       "modelRef": null,
       "subline": [],
-      "traceId": "t0199",
+      "traceId": "t0297",
       "unit": null,
       "value": null
     }
@@ -323,6 +323,671 @@
     "unitLabel": "£m"
   },
   "model": {
+    "asReportedTables": [
+      {
+        "columns": [
+          "Bridge",
+          "Unit",
+          "Add-back status"
+        ],
+        "rows": [
+          {
+            "cells": {
+              "Add-back status": {
+                "display": "not applicable",
+                "reason": null,
+                "traceId": "t0183",
+                "value": null
+              },
+              "Bridge": {
+                "display": "312.4",
+                "reason": null,
+                "traceId": "t0181",
+                "value": "312.4"
+              },
+              "Unit": {
+                "display": "GBP millions",
+                "reason": null,
+                "traceId": "t0182",
+                "value": null
+              }
+            },
+            "label": "Reported EBITDA"
+          },
+          {
+            "cells": {
+              "Add-back status": {
+                "display": "not applicable",
+                "reason": null,
+                "traceId": "t0186",
+                "value": null
+              },
+              "Bridge": {
+                "display": "351.2",
+                "reason": null,
+                "traceId": "t0184",
+                "value": "351.2"
+              },
+              "Unit": {
+                "display": "GBP millions",
+                "reason": null,
+                "traceId": "t0185",
+                "value": null
+              }
+            },
+            "label": "Adjusted EBITDA"
+          },
+          {
+            "cells": {
+              "Bridge": {
+                "display": "351.2",
+                "reason": null,
+                "traceId": "t0187",
+                "value": "351.2"
+              },
+              "Unit": {
+                "display": "GBP millions",
+                "reason": null,
+                "traceId": "t0188",
+                "value": null
+              }
+            },
+            "label": "Structuring EBITDA"
+          }
+        ],
+        "title": "EBITDA bridge"
+      },
+      {
+        "columns": [
+          "Type",
+          "Asset type",
+          "Carrying Value",
+          "Principal",
+          "Drawn",
+          "Commitment",
+          "Security",
+          "Ranking",
+          "Currency",
+          "Reporting Currency Amount",
+          "FX Rate",
+          "Coupon or Margin",
+          "Rate Type",
+          "Reference Rate",
+          "Spread (bps)",
+          "Floor (bps)",
+          "Maturity",
+          "Annual Amortisation"
+        ],
+        "rows": [
+          {
+            "cells": {
+              "Annual Amortisation": {
+                "display": "6.0",
+                "reason": null,
+                "traceId": "t0206",
+                "value": "6.0"
+              },
+              "Asset type": {
+                "display": "loan",
+                "reason": null,
+                "traceId": "t0190",
+                "value": null
+              },
+              "Carrying Value": {
+                "display": "588.0",
+                "reason": null,
+                "traceId": "t0191",
+                "value": "588.0"
+              },
+              "Commitment": {
+                "display": "Not applicable: term loan",
+                "reason": null,
+                "traceId": "t0194",
+                "value": null
+              },
+              "Coupon or Margin": {
+                "display": "SOFR + 3.75%",
+                "reason": null,
+                "traceId": "t0200",
+                "value": null
+              },
+              "Currency": {
+                "display": "USD",
+                "reason": null,
+                "traceId": "t0197",
+                "value": null
+              },
+              "Drawn": {
+                "display": "600.0",
+                "reason": null,
+                "traceId": "t0193",
+                "value": "600.0"
+              },
+              "FX Rate": {
+                "display": "0.7875",
+                "reason": null,
+                "traceId": "t0199",
+                "value": "0.7875"
+              },
+              "Floor (bps)": {
+                "display": "50",
+                "reason": null,
+                "traceId": "t0204",
+                "value": "50"
+              },
+              "Maturity": {
+                "display": "2031-03-31",
+                "reason": null,
+                "traceId": "t0205",
+                "value": null
+              },
+              "Principal": {
+                "display": "600.0",
+                "reason": null,
+                "traceId": "t0192",
+                "value": "600.0"
+              },
+              "Ranking": {
+                "display": "Senior secured",
+                "reason": null,
+                "traceId": "t0196",
+                "value": null
+              },
+              "Rate Type": {
+                "display": "floating",
+                "reason": null,
+                "traceId": "t0201",
+                "value": null
+              },
+              "Reference Rate": {
+                "display": "Term SOFR",
+                "reason": null,
+                "traceId": "t0202",
+                "value": null
+              },
+              "Reporting Currency Amount": {
+                "display": "472.5",
+                "reason": null,
+                "traceId": "t0198",
+                "value": "472.5"
+              },
+              "Security": {
+                "display": "First lien",
+                "reason": null,
+                "traceId": "t0195",
+                "value": null
+              },
+              "Spread (bps)": {
+                "display": "375",
+                "reason": null,
+                "traceId": "t0203",
+                "value": "375"
+              },
+              "Type": {
+                "display": "Term loan",
+                "reason": null,
+                "traceId": "t0189",
+                "value": null
+              }
+            },
+            "label": "Term Loan B"
+          },
+          {
+            "cells": {
+              "Annual Amortisation": {
+                "display": "–",
+                "reason": "Not supplied: none stated",
+                "traceId": "t0224",
+                "value": null
+              },
+              "Asset type": {
+                "display": "loan",
+                "reason": null,
+                "traceId": "t0208",
+                "value": null
+              },
+              "Carrying Value": {
+                "display": "–",
+                "reason": "Not supplied: no balance printed",
+                "traceId": "t0209",
+                "value": null
+              },
+              "Commitment": {
+                "display": "150.0",
+                "reason": null,
+                "traceId": "t0212",
+                "value": "150.0"
+              },
+              "Coupon or Margin": {
+                "display": "SONIA + 2.50%",
+                "reason": null,
+                "traceId": "t0218",
+                "value": null
+              },
+              "Currency": {
+                "display": "GBP",
+                "reason": null,
+                "traceId": "t0215",
+                "value": null
+              },
+              "Drawn": {
+                "display": "–",
+                "reason": "Not supplied: no drawn balance printed",
+                "traceId": "t0211",
+                "value": null
+              },
+              "FX Rate": {
+                "display": "1.0000",
+                "reason": null,
+                "traceId": "t0217",
+                "value": "1.0000"
+              },
+              "Floor (bps)": {
+                "display": "–",
+                "reason": "Not supplied: floor not stated",
+                "traceId": "t0222",
+                "value": null
+              },
+              "Maturity": {
+                "display": "2029-06-30",
+                "reason": null,
+                "traceId": "t0223",
+                "value": null
+              },
+              "Principal": {
+                "display": "–",
+                "reason": "Not supplied: no drawn principal printed",
+                "traceId": "t0210",
+                "value": null
+              },
+              "Ranking": {
+                "display": "Senior secured",
+                "reason": null,
+                "traceId": "t0214",
+                "value": null
+              },
+              "Rate Type": {
+                "display": "floating",
+                "reason": null,
+                "traceId": "t0219",
+                "value": null
+              },
+              "Reference Rate": {
+                "display": "SONIA",
+                "reason": null,
+                "traceId": "t0220",
+                "value": null
+              },
+              "Reporting Currency Amount": {
+                "display": "–",
+                "reason": "Not supplied: no drawn balance",
+                "traceId": "t0216",
+                "value": null
+              },
+              "Security": {
+                "display": "First lien",
+                "reason": null,
+                "traceId": "t0213",
+                "value": null
+              },
+              "Spread (bps)": {
+                "display": "250",
+                "reason": null,
+                "traceId": "t0221",
+                "value": "250"
+              },
+              "Type": {
+                "display": "Revolver",
+                "reason": null,
+                "traceId": "t0207",
+                "value": null
+              }
+            },
+            "label": "Revolving Credit Facility"
+          },
+          {
+            "cells": {
+              "Annual Amortisation": {
+                "display": "–",
+                "reason": "Not supplied: none stated",
+                "traceId": "t0242",
+                "value": null
+              },
+              "Asset type": {
+                "display": "bond",
+                "reason": null,
+                "traceId": "t0226",
+                "value": null
+              },
+              "Carrying Value": {
+                "display": "349.1",
+                "reason": null,
+                "traceId": "t0227",
+                "value": "349.1"
+              },
+              "Commitment": {
+                "display": "Not applicable: notes",
+                "reason": null,
+                "traceId": "t0230",
+                "value": null
+              },
+              "Coupon or Margin": {
+                "display": "4.50%",
+                "reason": null,
+                "traceId": "t0236",
+                "value": null
+              },
+              "Currency": {
+                "display": "GBP",
+                "reason": null,
+                "traceId": "t0233",
+                "value": null
+              },
+              "Drawn": {
+                "display": "350.0",
+                "reason": null,
+                "traceId": "t0229",
+                "value": "350.0"
+              },
+              "FX Rate": {
+                "display": "1.0000",
+                "reason": null,
+                "traceId": "t0235",
+                "value": "1.0000"
+              },
+              "Floor (bps)": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0240",
+                "value": null
+              },
+              "Maturity": {
+                "display": "2030-06-15",
+                "reason": null,
+                "traceId": "t0241",
+                "value": null
+              },
+              "Principal": {
+                "display": "350.0",
+                "reason": null,
+                "traceId": "t0228",
+                "value": "350.0"
+              },
+              "Ranking": {
+                "display": "Senior unsecured",
+                "reason": null,
+                "traceId": "t0232",
+                "value": null
+              },
+              "Rate Type": {
+                "display": "fixed",
+                "reason": null,
+                "traceId": "t0237",
+                "value": null
+              },
+              "Reference Rate": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0238",
+                "value": null
+              },
+              "Reporting Currency Amount": {
+                "display": "350.0",
+                "reason": null,
+                "traceId": "t0234",
+                "value": "350.0"
+              },
+              "Security": {
+                "display": "Unsecured",
+                "reason": null,
+                "traceId": "t0231",
+                "value": null
+              },
+              "Spread (bps)": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0239",
+                "value": null
+              },
+              "Type": {
+                "display": "Notes",
+                "reason": null,
+                "traceId": "t0225",
+                "value": null
+              }
+            },
+            "label": "4.50% Senior Notes 2030"
+          },
+          {
+            "cells": {
+              "Annual Amortisation": {
+                "display": "–",
+                "reason": "Not supplied: none stated",
+                "traceId": "t0260",
+                "value": null
+              },
+              "Asset type": {
+                "display": "bond",
+                "reason": null,
+                "traceId": "t0244",
+                "value": null
+              },
+              "Carrying Value": {
+                "display": "495.0",
+                "reason": null,
+                "traceId": "t0245",
+                "value": "495.0"
+              },
+              "Commitment": {
+                "display": "Not applicable: notes",
+                "reason": null,
+                "traceId": "t0248",
+                "value": null
+              },
+              "Coupon or Margin": {
+                "display": "6.25%",
+                "reason": null,
+                "traceId": "t0254",
+                "value": null
+              },
+              "Currency": {
+                "display": "EUR",
+                "reason": null,
+                "traceId": "t0251",
+                "value": null
+              },
+              "Drawn": {
+                "display": "500.0",
+                "reason": null,
+                "traceId": "t0247",
+                "value": "500.0"
+              },
+              "FX Rate": {
+                "display": "0.8600",
+                "reason": null,
+                "traceId": "t0253",
+                "value": "0.8600"
+              },
+              "Floor (bps)": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0258",
+                "value": null
+              },
+              "Maturity": {
+                "display": "2032-09-01",
+                "reason": null,
+                "traceId": "t0259",
+                "value": null
+              },
+              "Principal": {
+                "display": "500.0",
+                "reason": null,
+                "traceId": "t0246",
+                "value": "500.0"
+              },
+              "Ranking": {
+                "display": "Senior unsecured",
+                "reason": null,
+                "traceId": "t0250",
+                "value": null
+              },
+              "Rate Type": {
+                "display": "fixed",
+                "reason": null,
+                "traceId": "t0255",
+                "value": null
+              },
+              "Reference Rate": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0256",
+                "value": null
+              },
+              "Reporting Currency Amount": {
+                "display": "430.0",
+                "reason": null,
+                "traceId": "t0252",
+                "value": "430.0"
+              },
+              "Security": {
+                "display": "Unsecured",
+                "reason": null,
+                "traceId": "t0249",
+                "value": null
+              },
+              "Spread (bps)": {
+                "display": "Not applicable: fixed",
+                "reason": null,
+                "traceId": "t0257",
+                "value": null
+              },
+              "Type": {
+                "display": "Notes",
+                "reason": null,
+                "traceId": "t0243",
+                "value": null
+              }
+            },
+            "label": "6.25% Senior Notes 2032"
+          },
+          {
+            "cells": {
+              "Annual Amortisation": {
+                "display": "–",
+                "reason": "Not supplied: none stated",
+                "traceId": "t0278",
+                "value": null
+              },
+              "Asset type": {
+                "display": "other",
+                "reason": null,
+                "traceId": "t0262",
+                "value": null
+              },
+              "Carrying Value": {
+                "display": "80.0",
+                "reason": null,
+                "traceId": "t0263",
+                "value": "80.0"
+              },
+              "Commitment": {
+                "display": "100.0",
+                "reason": null,
+                "traceId": "t0266",
+                "value": "100.0"
+              },
+              "Coupon or Margin": {
+                "display": "SONIA + 1.75%",
+                "reason": null,
+                "traceId": "t0272",
+                "value": null
+              },
+              "Currency": {
+                "display": "GBP",
+                "reason": null,
+                "traceId": "t0269",
+                "value": null
+              },
+              "Drawn": {
+                "display": "80.0",
+                "reason": null,
+                "traceId": "t0265",
+                "value": "80.0"
+              },
+              "FX Rate": {
+                "display": "1.0000",
+                "reason": null,
+                "traceId": "t0271",
+                "value": "1.0000"
+              },
+              "Floor (bps)": {
+                "display": "–",
+                "reason": "Not supplied: floor not stated",
+                "traceId": "t0276",
+                "value": null
+              },
+              "Maturity": {
+                "display": "2027-12-31",
+                "reason": null,
+                "traceId": "t0277",
+                "value": null
+              },
+              "Principal": {
+                "display": "80.0",
+                "reason": null,
+                "traceId": "t0264",
+                "value": "80.0"
+              },
+              "Ranking": {
+                "display": "Secured",
+                "reason": null,
+                "traceId": "t0268",
+                "value": null
+              },
+              "Rate Type": {
+                "display": "floating",
+                "reason": null,
+                "traceId": "t0273",
+                "value": null
+              },
+              "Reference Rate": {
+                "display": "SONIA",
+                "reason": null,
+                "traceId": "t0274",
+                "value": null
+              },
+              "Reporting Currency Amount": {
+                "display": "80.0",
+                "reason": null,
+                "traceId": "t0270",
+                "value": "80.0"
+              },
+              "Security": {
+                "display": "Trade receivables",
+                "reason": null,
+                "traceId": "t0267",
+                "value": null
+              },
+              "Spread (bps)": {
+                "display": "175",
+                "reason": null,
+                "traceId": "t0275",
+                "value": "175"
+              },
+              "Type": {
+                "display": "Receivables facility",
+                "reason": null,
+                "traceId": "t0261",
+                "value": null
+              }
+            },
+            "label": "Receivables facility"
+          }
+        ],
+        "title": "Debt instruments"
+      }
+    ],
     "forecastEngine": {
       "anchor_closing_cash": "174.3",
       "anchor_closing_debt": "1450.0",
@@ -2579,7 +3244,7 @@
   },
   "narrative": {
     "businessDescription": {
-      "traceId": "t0200",
+      "traceId": "t0298",
       "value": "Northbridge designs and makes flow-control equipment for industrial customers in Europe and North America."
     },
     "catalysts": {
@@ -2588,24 +3253,24 @@
           "date": "2026-Q2",
           "event": "Launch of the term loan refinancing",
           "relevance": "Removes the 2027 maturity.",
-          "traceId": "t0206"
+          "traceId": "t0304"
         },
         {
           "date": "2026-H2",
           "event": "Completion of the Cedar Valves acquisition",
           "relevance": "Raises leverage by about 0.2x until integrated.",
-          "traceId": "t0207"
+          "traceId": "t0305"
         }
       ],
       "triggers": [
         {
           "signal": "Two consecutive quarters",
-          "traceId": "t0208",
+          "traceId": "t0306",
           "trigger": "Net leverage above 5.0x"
         },
         {
           "signal": "Launch date passes",
-          "traceId": "t0209",
+          "traceId": "t0307",
           "trigger": "Refinancing not launched by 2026-09-30"
         }
       ]
@@ -2613,28 +3278,28 @@
     "creditSummary": {
       "strengths": [
         {
-          "traceId": "t0201",
+          "traceId": "t0299",
           "value": "Aftermarket annuity: Aftermarket is 38% of sales and recurs, so cash flow is steadier and supports debt service."
         },
         {
-          "traceId": "t0202",
+          "traceId": "t0300",
           "value": "Diversified end markets: No customer is above 5% of sales, so a single loss cannot break cover."
         }
       ],
       "weaknesses": [
         {
-          "traceId": "t0203",
+          "traceId": "t0301",
           "value": "Sponsor-led financial policy: The sponsor can fund distributions with debt, which raises leverage."
         },
         {
-          "traceId": "t0204",
+          "traceId": "t0302",
           "value": "Floating-rate term debt: About half of debt floats, so higher rates cut cash after interest."
         }
       ]
     },
     "geoMix": [],
     "recentPerformance": {
-      "traceId": "t0205",
+      "traceId": "t0303",
       "value": "Northbridge grew revenue and EBITDA in FY2025 while leverage stayed near 4.6x, so the earnings trend supports the current credit view.\n\nCash generation improved but is still thin after interest and capital spending."
     },
     "segmentMix": []
@@ -2826,7 +3491,7 @@
           }
         ],
         "state": "stored",
-        "traceId": "t0195",
+        "traceId": "t0293",
         "weight": "3.25",
         "weightNote": ""
       },
@@ -2864,7 +3529,7 @@
         "proposedName": null,
         "ratingLimits": [],
         "state": "stored",
-        "traceId": "t0196",
+        "traceId": "t0294",
         "weight": null,
         "weightNote": "not held / not matched"
       },
@@ -2885,7 +3550,7 @@
         "proposedName": null,
         "ratingLimits": [],
         "state": "not stored",
-        "traceId": "t0197",
+        "traceId": "t0295",
         "weight": null,
         "weightNote": "not held / not matched"
       }
@@ -2899,7 +3564,7 @@
     "marketGap": null,
     "peerRows": [],
     "totalSelectedPeers": 0,
-    "traceId": "t0217",
+    "traceId": "t0315",
     "valuationPeers": [
       {
         "ask": null,
@@ -2907,7 +3572,7 @@
         "figures": {},
         "mid": null,
         "name": "Alder Valves plc",
-        "traceId": "t0217"
+        "traceId": "t0315"
       },
       {
         "ask": null,
@@ -2915,7 +3580,7 @@
         "figures": {},
         "mid": null,
         "name": "Birch Pumps Inc.",
-        "traceId": "t0218"
+        "traceId": "t0316"
       },
       {
         "ask": null,
@@ -2923,7 +3588,7 @@
         "figures": {},
         "mid": null,
         "name": "Cedar Controls AG",
-        "traceId": "t0219"
+        "traceId": "t0317"
       },
       {
         "ask": null,
@@ -2931,7 +3596,7 @@
         "figures": {},
         "mid": null,
         "name": "Dune Hydraulics Ltd",
-        "traceId": "t0220"
+        "traceId": "t0318"
       },
       {
         "ask": null,
@@ -2939,7 +3604,7 @@
         "figures": {},
         "mid": null,
         "name": "Elm Fluid Systems",
-        "traceId": "t0221"
+        "traceId": "t0319"
       }
     ]
   },
@@ -2948,22 +3613,22 @@
     "assessments": [
       {
         "label": "Management",
-        "traceId": "t0191",
+        "traceId": "t0289",
         "value": "Positive"
       },
       {
         "label": "Sector Outlook",
-        "traceId": "t0192",
+        "traceId": "t0290",
         "value": "Neutral"
       },
       {
         "label": "Sponsor Quality",
-        "traceId": "t0193",
+        "traceId": "t0291",
         "value": "Not assessed"
       },
       {
         "label": "Credit Direction",
-        "traceId": "t0239",
+        "traceId": "t0337",
         "value": "Stable"
       }
     ],
@@ -2973,119 +3638,119 @@
         "factor": "Scale",
         "level": 2,
         "shortLabel": "Scale",
-        "traceId": "t0222"
+        "traceId": "t0320"
       },
       {
         "basis": "Top-tier competitor in industrial flow control.",
         "factor": "Market position",
         "level": 2,
         "shortLabel": "Position",
-        "traceId": "t0223"
+        "traceId": "t0321"
       },
       {
         "basis": "Moderate oversight with a manageable compliance burden.",
         "factor": "Regulatory exposure",
         "level": 2,
         "shortLabel": "Regul.",
-        "traceId": "t0224"
+        "traceId": "t0322"
       },
       {
         "basis": "Competitive adopter; technology is embedded in strategy.",
         "factor": "Technology",
         "level": 2,
         "shortLabel": "Tech",
-        "traceId": "t0225"
+        "traceId": "t0323"
       },
       {
         "basis": "Moderate barriers from know-how and cost efficiency.",
         "factor": "Barriers to entry",
         "level": 3,
         "shortLabel": "Barriers",
-        "traceId": "t0226"
+        "traceId": "t0324"
       },
       {
         "basis": "Net leverage of about 4.1x is elevated but stable.",
         "factor": "Leverage",
         "level": 3,
         "shortLabel": "Lever.",
-        "traceId": "t0227"
+        "traceId": "t0325"
       },
       {
         "basis": "Modest free cash flow, positive in stable years only.",
         "factor": "Free cash flow",
         "level": 3,
         "shortLabel": "FCF",
-        "traceId": "t0228"
+        "traceId": "t0326"
       },
       {
         "basis": "Cash and the undrawn revolver cover 12–24 months.",
         "factor": "Liquidity",
         "level": 2,
         "shortLabel": "Liquid.",
-        "traceId": "t0229"
+        "traceId": "t0327"
       },
       {
         "basis": "Balanced risk of upgrade or downgrade.",
         "factor": "Rating trend",
         "level": 3,
         "shortLabel": "Rating trend",
-        "traceId": "t0230"
+        "traceId": "t0328"
       },
       {
         "basis": "Two major regions, one contributing 40–50% of revenue.",
         "factor": "Geographic diversification",
         "level": 2,
         "shortLabel": "Geogr.",
-        "traceId": "t0231"
+        "traceId": "t0329"
       },
       {
         "basis": "One main product line contributes 60–70% of sales.",
         "factor": "Product diversification",
         "level": 3,
         "shortLabel": "Mix",
-        "traceId": "t0232"
+        "traceId": "t0330"
       },
       {
         "basis": "Not supplied: no reliable market share data.",
         "factor": "Market share",
         "level": null,
         "shortLabel": "Share",
-        "traceId": "t0233"
+        "traceId": "t0331"
       },
       {
         "basis": "Top three customers are under 20% of sales.",
         "factor": "Customer concentration",
         "level": 2,
         "shortLabel": "Cust.",
-        "traceId": "t0234"
+        "traceId": "t0332"
       },
       {
         "basis": "Regular market access with a well-followed credit.",
         "factor": "Market access",
         "level": 2,
         "shortLabel": "Access",
-        "traceId": "t0235"
+        "traceId": "t0333"
       },
       {
         "basis": "Moderate maturities, likely refinanced in 2026.",
         "factor": "Maturity profile",
         "level": 3,
         "shortLabel": "Matur.",
-        "traceId": "t0236"
+        "traceId": "t0334"
       },
       {
         "basis": "EBITDA to cash interest of 5.1x is solid for the band.",
         "factor": "Interest cover",
         "level": 3,
         "shortLabel": "Cover",
-        "traceId": "t0237"
+        "traceId": "t0335"
       },
       {
         "basis": "Neutral policy with some shareholder bias.",
         "factor": "Financial policy",
         "level": 3,
         "shortLabel": "Policy",
-        "traceId": "t0238"
+        "traceId": "t0336"
       }
     ]
   },
@@ -11702,6 +12367,1182 @@
         "written": "–"
       },
       {
+        "block": "EBITDA bridge",
+        "column": "Bridge",
+        "kind": "copied",
+        "line": "85",
+        "module": "CP-1",
+        "row": "Reported EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "312.4"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Unit",
+        "kind": "copied",
+        "line": "85",
+        "module": "CP-1",
+        "row": "Reported EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP millions"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Add-back status",
+        "kind": "computed",
+        "line": "85",
+        "module": "CP-1",
+        "row": "Reported EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "not applicable"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Bridge",
+        "kind": "copied",
+        "line": "90",
+        "module": "CP-1",
+        "row": "Adjusted EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "351.2"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Unit",
+        "kind": "copied",
+        "line": "90",
+        "module": "CP-1",
+        "row": "Adjusted EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP millions"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Add-back status",
+        "kind": "computed",
+        "line": "90",
+        "module": "CP-1",
+        "row": "Adjusted EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "not applicable"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Bridge",
+        "kind": "computed",
+        "line": "85",
+        "module": "CP-1",
+        "row": "Structuring EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "351.2"
+      },
+      {
+        "block": "EBITDA bridge",
+        "column": "Unit",
+        "kind": "copied",
+        "line": "85",
+        "module": "CP-1",
+        "row": "Structuring EBITDA",
+        "section": "Chart data: EBITDA bridge",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP millions"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Type",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Term loan"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Asset type",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "loan"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Carrying Value",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "588.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Principal",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "600.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Drawn",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "600.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Commitment",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: term loan"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Security",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "First lien"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Ranking",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Senior secured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Currency",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "USD"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reporting Currency Amount",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "472.5"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "FX Rate",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "0.7875"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Coupon or Margin",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "SOFR + 3.75%"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Rate Type",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "floating"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reference Rate",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Term SOFR"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Spread (bps)",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "375"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Floor (bps)",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "50"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Maturity",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "2031-03-31"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Annual Amortisation",
+        "kind": "copied",
+        "line": "50",
+        "module": "CP-1",
+        "row": "Term Loan B",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "6.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Type",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Revolver"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Asset type",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "loan"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Carrying Value",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: no balance printed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Principal",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: no drawn principal printed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Drawn",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: no drawn balance printed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Commitment",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "150.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Security",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "First lien"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Ranking",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Senior secured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Currency",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reporting Currency Amount",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: no drawn balance"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "FX Rate",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "1.0000"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Coupon or Margin",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "SONIA + 2.50%"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Rate Type",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "floating"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reference Rate",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "SONIA"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Spread (bps)",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "250"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Floor (bps)",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: floor not stated"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Maturity",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "2029-06-30"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Annual Amortisation",
+        "kind": "copied",
+        "line": "51",
+        "module": "CP-1",
+        "row": "Revolving Credit Facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: none stated"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Type",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Notes"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Asset type",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "bond"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Carrying Value",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "349.1"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Principal",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "350.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Drawn",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "350.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Commitment",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: notes"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Security",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Unsecured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Ranking",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Senior unsecured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Currency",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reporting Currency Amount",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "350.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "FX Rate",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "1.0000"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Coupon or Margin",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "4.50%"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Rate Type",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reference Rate",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Spread (bps)",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Floor (bps)",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Maturity",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "2030-06-15"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Annual Amortisation",
+        "kind": "copied",
+        "line": "52",
+        "module": "CP-1",
+        "row": "4.50% Senior Notes 2030",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: none stated"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Type",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Notes"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Asset type",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "bond"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Carrying Value",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "495.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Principal",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "500.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Drawn",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "500.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Commitment",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: notes"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Security",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Unsecured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Ranking",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Senior unsecured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Currency",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "EUR"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reporting Currency Amount",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "430.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "FX Rate",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "0.8600"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Coupon or Margin",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "6.25%"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Rate Type",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reference Rate",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Spread (bps)",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Floor (bps)",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not applicable: fixed"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Maturity",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "2032-09-01"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Annual Amortisation",
+        "kind": "copied",
+        "line": "53",
+        "module": "CP-1",
+        "row": "6.25% Senior Notes 2032",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: none stated"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Type",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Receivables facility"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Asset type",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "other"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Carrying Value",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "80.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Principal",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "80.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Drawn",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "80.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Commitment",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "100.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Security",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Trade receivables"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Ranking",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Secured"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Currency",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "GBP"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reporting Currency Amount",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "80.0"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "FX Rate",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "1.0000"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Coupon or Margin",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "SONIA + 1.75%"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Rate Type",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "floating"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Reference Rate",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "SONIA"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Spread (bps)",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "175"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Floor (bps)",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: floor not stated"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Maturity",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "2027-12-31"
+      },
+      {
+        "block": "Debt instruments",
+        "column": "Annual Amortisation",
+        "kind": "copied",
+        "line": "54",
+        "module": "CP-1",
+        "row": "Receivables facility",
+        "section": "T4.18 Debt instruments",
+        "sha256": "0e30a36df812a4a5006e2d24f0a13e12a57b1a977665510ed60db5399a9a9284",
+        "sheet": "Model",
+        "written": "Not supplied: none stated"
+      },
+      {
         "block": "Scorecard",
         "column": "Row basis",
         "kind": "basis",
@@ -14174,366 +16015,27 @@
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
-        "line": 31,
-        "moduleName": "Business & governance",
+        "line": 85,
+        "moduleName": "Financial foundation",
         "operands": [],
         "reason": null,
-        "section": "transaction_summary",
+        "section": "Chart data: EBITDA bridge",
         "state": "source",
-        "written": "Refinancing of the 2027 term loan"
+        "written": "312.4"
       },
       "t0182": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
-        "line": 11,
-        "moduleName": "Business & governance",
+        "line": 85,
+        "moduleName": "Financial foundation",
         "operands": [],
         "reason": null,
-        "section": "company_description",
+        "section": "Chart data: EBITDA bridge",
         "state": "source",
-        "written": "Northbridge Holdings plc"
+        "written": "GBP millions"
       },
       "t0183": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 11,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "company_description",
-        "state": "source",
-        "written": "Capital Goods"
-      },
-      "t0184": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 11,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "company_description",
-        "state": "source",
-        "written": "United Kingdom"
-      },
-      "t0185": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "gap",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": "The run's snapshot does not carry the sponsor names.",
-        "section": null,
-        "state": "gap",
-        "written": null
-      },
-      "t0186": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 17,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "1. ownership_register",
-        "state": "source",
-        "written": "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%"
-      },
-      "t0187": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "entered at run start",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": null,
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0188": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "entered at run start",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": null,
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0189": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "analyst",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": null,
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0190": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "analyst",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": null,
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0191": {
-        "basis": "Management delivered the FY2025 plan.",
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 46,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "T2.14 - Credit assessment",
-        "state": "source",
-        "written": "Positive"
-      },
-      "t0192": {
-        "basis": "Industrial demand is flat.",
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 47,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "T2.14 - Credit assessment",
-        "state": "source",
-        "written": "Neutral"
-      },
-      "t0193": {
-        "basis": "Not supplied: no sponsor track record in the sources.",
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 48,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "T2.14 - Credit assessment",
-        "state": "source",
-        "written": "Not assessed"
-      },
-      "t0194": {
-        "basis": "Leverage and cover are unchanged.",
-        "d666Figures": [],
-        "kind": "computed",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": null,
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0195": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "computed",
-        "line": null,
-        "moduleName": null,
-        "operands": [
-          {
-            "label": "Credit Score",
-            "value": "3"
-          }
-        ],
-        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0196": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "computed",
-        "line": null,
-        "moduleName": null,
-        "operands": [
-          {
-            "label": "Credit Score",
-            "value": "3"
-          }
-        ],
-        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0197": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "computed",
-        "line": null,
-        "moduleName": null,
-        "operands": [
-          {
-            "label": "Credit Score",
-            "value": "3"
-          }
-        ],
-        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0198": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "computed",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": "Credit Score 3: mean 2.50 of 16 scored factors.",
-        "section": null,
-        "state": "note",
-        "written": null
-      },
-      "t0199": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "gap",
-        "line": null,
-        "moduleName": null,
-        "operands": [],
-        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
-        "section": null,
-        "state": "gap",
-        "written": null
-      },
-      "t0200": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 11,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "company_description",
-        "state": "source",
-        "written": "Northbridge designs and makes flow-control equipment for industrial customers in Europe and North America."
-      },
-      "t0201": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 55,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "cp2.cp_model_strengths_weaknesses",
-        "state": "source",
-        "written": "Aftermarket is 38% of sales and recurs, so cash flow is steadier and supports debt service."
-      },
-      "t0202": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 56,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "cp2.cp_model_strengths_weaknesses",
-        "state": "source",
-        "written": "No customer is above 5% of sales, so a single loss cannot break cover."
-      },
-      "t0203": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 57,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "cp2.cp_model_strengths_weaknesses",
-        "state": "source",
-        "written": "The sponsor can fund distributions with debt, which raises leverage."
-      },
-      "t0204": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 58,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "cp2.cp_model_strengths_weaknesses",
-        "state": "source",
-        "written": "About half of debt floats, so higher rates cut cash after interest."
-      },
-      "t0205": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 8,
-        "moduleName": "Earnings changes",
-        "operands": [],
-        "reason": null,
-        "section": "Bottom line",
-        "state": "source",
-        "written": "Northbridge grew revenue and EBITDA in FY2025 while leverage stayed near 4.6x, so the earnings trend supports the current credit view."
-      },
-      "t0206": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 38,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "cp1a.events_timeline",
-        "state": "source",
-        "written": "Launch of the term loan refinancing"
-      },
-      "t0207": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 39,
-        "moduleName": "Business & governance",
-        "operands": [],
-        "reason": null,
-        "section": "cp1a.events_timeline",
-        "state": "source",
-        "written": "Completion of the Cedar Valves acquisition"
-      },
-      "t0208": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 17,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "T2.12 Monitoring triggers",
-        "state": "source",
-        "written": "Net leverage above 5.0x"
-      },
-      "t0209": {
-        "basis": null,
-        "d666Figures": [],
-        "kind": "copied",
-        "line": 18,
-        "moduleName": "Fundamental credit",
-        "operands": [],
-        "reason": null,
-        "section": "T2.12 Monitoring triggers",
-        "state": "source",
-        "written": "Refinancing not launched by 2026-09-30"
-      },
-      "t0210": {
         "basis": null,
         "d666Figures": [],
         "kind": "computed",
@@ -14545,7 +16047,103 @@
         "state": "note",
         "written": null
       },
-      "t0211": {
+      "t0184": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 90,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "source",
+        "written": "351.2"
+      },
+      "t0185": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 90,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "source",
+        "written": "GBP millions"
+      },
+      "t0186": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": 90,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "note",
+        "written": null
+      },
+      "t0187": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": 85,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "note",
+        "written": null
+      },
+      "t0188": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 85,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "source",
+        "written": "GBP millions"
+      },
+      "t0189": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Term loan"
+      },
+      "t0190": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "loan"
+      },
+      "t0191": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "588.0"
+      },
+      "t0192": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14557,7 +16155,211 @@
         "state": "source",
         "written": "600.0"
       },
-      "t0212": {
+      "t0193": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "600.0"
+      },
+      "t0194": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: term loan"
+      },
+      "t0195": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "First lien"
+      },
+      "t0196": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Senior secured"
+      },
+      "t0197": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "USD"
+      },
+      "t0198": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "472.5"
+      },
+      "t0199": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "0.7875"
+      },
+      "t0200": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "SOFR + 3.75%"
+      },
+      "t0201": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "floating"
+      },
+      "t0202": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Term SOFR"
+      },
+      "t0203": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "375"
+      },
+      "t0204": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "50"
+      },
+      "t0205": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "2031-03-31"
+      },
+      "t0206": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "6.0"
+      },
+      "t0207": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Revolver"
+      },
+      "t0208": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "loan"
+      },
+      "t0209": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: no balance printed"
+      },
+      "t0210": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14569,7 +16371,211 @@
         "state": "source",
         "written": "Not supplied: no drawn principal printed"
       },
+      "t0211": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: no drawn balance printed"
+      },
+      "t0212": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "150.0"
+      },
       "t0213": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "First lien"
+      },
+      "t0214": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Senior secured"
+      },
+      "t0215": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "GBP"
+      },
+      "t0216": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: no drawn balance"
+      },
+      "t0217": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "1.0000"
+      },
+      "t0218": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "SONIA + 2.50%"
+      },
+      "t0219": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "floating"
+      },
+      "t0220": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "SONIA"
+      },
+      "t0221": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "250"
+      },
+      "t0222": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: floor not stated"
+      },
+      "t0223": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "2029-06-30"
+      },
+      "t0224": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: none stated"
+      },
+      "t0225": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Notes"
+      },
+      "t0226": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "bond"
+      },
+      "t0227": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "349.1"
+      },
+      "t0228": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14581,7 +16587,211 @@
         "state": "source",
         "written": "350.0"
       },
-      "t0214": {
+      "t0229": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "350.0"
+      },
+      "t0230": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: notes"
+      },
+      "t0231": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Unsecured"
+      },
+      "t0232": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Senior unsecured"
+      },
+      "t0233": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "GBP"
+      },
+      "t0234": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "350.0"
+      },
+      "t0235": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "1.0000"
+      },
+      "t0236": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "4.50%"
+      },
+      "t0237": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "fixed"
+      },
+      "t0238": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0239": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0240": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0241": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "2030-06-15"
+      },
+      "t0242": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: none stated"
+      },
+      "t0243": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Notes"
+      },
+      "t0244": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "bond"
+      },
+      "t0245": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "495.0"
+      },
+      "t0246": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14593,7 +16803,199 @@
         "state": "source",
         "written": "500.0"
       },
-      "t0215": {
+      "t0247": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "500.0"
+      },
+      "t0248": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: notes"
+      },
+      "t0249": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Unsecured"
+      },
+      "t0250": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Senior unsecured"
+      },
+      "t0251": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "EUR"
+      },
+      "t0252": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "430.0"
+      },
+      "t0253": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "0.8600"
+      },
+      "t0254": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "6.25%"
+      },
+      "t0255": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "fixed"
+      },
+      "t0256": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0257": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0258": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not applicable: fixed"
+      },
+      "t0259": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "2032-09-01"
+      },
+      "t0260": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: none stated"
+      },
+      "t0261": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Receivables facility"
+      },
+      "t0262": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "other"
+      },
+      "t0263": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14605,7 +17007,622 @@
         "state": "source",
         "written": "80.0"
       },
-      "t0216": {
+      "t0264": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "80.0"
+      },
+      "t0265": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "80.0"
+      },
+      "t0266": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "100.0"
+      },
+      "t0267": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Trade receivables"
+      },
+      "t0268": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Secured"
+      },
+      "t0269": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "GBP"
+      },
+      "t0270": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "80.0"
+      },
+      "t0271": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "1.0000"
+      },
+      "t0272": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "SONIA + 1.75%"
+      },
+      "t0273": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "floating"
+      },
+      "t0274": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "SONIA"
+      },
+      "t0275": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "175"
+      },
+      "t0276": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: floor not stated"
+      },
+      "t0277": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "2027-12-31"
+      },
+      "t0278": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: none stated"
+      },
+      "t0279": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 31,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "transaction_summary",
+        "state": "source",
+        "written": "Refinancing of the 2027 term loan"
+      },
+      "t0280": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 11,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "company_description",
+        "state": "source",
+        "written": "Northbridge Holdings plc"
+      },
+      "t0281": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 11,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "company_description",
+        "state": "source",
+        "written": "Capital Goods"
+      },
+      "t0282": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 11,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "company_description",
+        "state": "source",
+        "written": "United Kingdom"
+      },
+      "t0283": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "gap",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": "The run's snapshot does not carry the sponsor names.",
+        "section": null,
+        "state": "gap",
+        "written": null
+      },
+      "t0284": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 17,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "1. ownership_register",
+        "state": "source",
+        "written": "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%"
+      },
+      "t0285": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "entered at run start",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": null,
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0286": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "entered at run start",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": null,
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0287": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "analyst",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": null,
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0288": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "analyst",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": null,
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0289": {
+        "basis": "Management delivered the FY2025 plan.",
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 46,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "T2.14 - Credit assessment",
+        "state": "source",
+        "written": "Positive"
+      },
+      "t0290": {
+        "basis": "Industrial demand is flat.",
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 47,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "T2.14 - Credit assessment",
+        "state": "source",
+        "written": "Neutral"
+      },
+      "t0291": {
+        "basis": "Not supplied: no sponsor track record in the sources.",
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 48,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "T2.14 - Credit assessment",
+        "state": "source",
+        "written": "Not assessed"
+      },
+      "t0292": {
+        "basis": "Leverage and cover are unchanged.",
+        "d666Figures": [],
+        "kind": "computed",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": null,
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0293": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": null,
+        "moduleName": null,
+        "operands": [
+          {
+            "label": "Credit Score",
+            "value": "3"
+          }
+        ],
+        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0294": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": null,
+        "moduleName": null,
+        "operands": [
+          {
+            "label": "Credit Score",
+            "value": "3"
+          }
+        ],
+        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0295": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": null,
+        "moduleName": null,
+        "operands": [
+          {
+            "label": "Credit Score",
+            "value": "3"
+          }
+        ],
+        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0296": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": "Credit Score 3: mean 2.50 of 16 scored factors.",
+        "section": null,
+        "state": "note",
+        "written": null
+      },
+      "t0297": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "gap",
+        "line": null,
+        "moduleName": null,
+        "operands": [],
+        "reason": "No Valuation: the run states no rating bucket, level or price for the issuer's instruments.",
+        "section": null,
+        "state": "gap",
+        "written": null
+      },
+      "t0298": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 11,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "company_description",
+        "state": "source",
+        "written": "Northbridge designs and makes flow-control equipment for industrial customers in Europe and North America."
+      },
+      "t0299": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 55,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "cp2.cp_model_strengths_weaknesses",
+        "state": "source",
+        "written": "Aftermarket is 38% of sales and recurs, so cash flow is steadier and supports debt service."
+      },
+      "t0300": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 56,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "cp2.cp_model_strengths_weaknesses",
+        "state": "source",
+        "written": "No customer is above 5% of sales, so a single loss cannot break cover."
+      },
+      "t0301": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 57,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "cp2.cp_model_strengths_weaknesses",
+        "state": "source",
+        "written": "The sponsor can fund distributions with debt, which raises leverage."
+      },
+      "t0302": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 58,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "cp2.cp_model_strengths_weaknesses",
+        "state": "source",
+        "written": "About half of debt floats, so higher rates cut cash after interest."
+      },
+      "t0303": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 8,
+        "moduleName": "Earnings changes",
+        "operands": [],
+        "reason": null,
+        "section": "Bottom line",
+        "state": "source",
+        "written": "Northbridge grew revenue and EBITDA in FY2025 while leverage stayed near 4.6x, so the earnings trend supports the current credit view."
+      },
+      "t0304": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 38,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "cp1a.events_timeline",
+        "state": "source",
+        "written": "Launch of the term loan refinancing"
+      },
+      "t0305": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 39,
+        "moduleName": "Business & governance",
+        "operands": [],
+        "reason": null,
+        "section": "cp1a.events_timeline",
+        "state": "source",
+        "written": "Completion of the Cedar Valves acquisition"
+      },
+      "t0306": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 17,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "T2.12 Monitoring triggers",
+        "state": "source",
+        "written": "Net leverage above 5.0x"
+      },
+      "t0307": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 18,
+        "moduleName": "Fundamental credit",
+        "operands": [],
+        "reason": null,
+        "section": "T2.12 Monitoring triggers",
+        "state": "source",
+        "written": "Refinancing not launched by 2026-09-30"
+      },
+      "t0308": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "computed",
+        "line": 85,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "Chart data: EBITDA bridge",
+        "state": "note",
+        "written": null
+      },
+      "t0309": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 50,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "600.0"
+      },
+      "t0310": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 51,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "Not supplied: no drawn principal printed"
+      },
+      "t0311": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 52,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "350.0"
+      },
+      "t0312": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 53,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "500.0"
+      },
+      "t0313": {
+        "basis": null,
+        "d666Figures": [],
+        "kind": "copied",
+        "line": 54,
+        "moduleName": "Financial foundation",
+        "operands": [],
+        "reason": null,
+        "section": "T4.18 Debt instruments",
+        "state": "source",
+        "written": "80.0"
+      },
+      "t0314": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14617,7 +17634,7 @@
         "state": "source",
         "written": "Term Loan B"
       },
-      "t0217": {
+      "t0315": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14629,7 +17646,7 @@
         "state": "source",
         "written": "Alder Valves plc"
       },
-      "t0218": {
+      "t0316": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14641,7 +17658,7 @@
         "state": "source",
         "written": "Birch Pumps Inc."
       },
-      "t0219": {
+      "t0317": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14653,7 +17670,7 @@
         "state": "source",
         "written": "Cedar Controls AG"
       },
-      "t0220": {
+      "t0318": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14665,7 +17682,7 @@
         "state": "source",
         "written": "Dune Hydraulics Ltd"
       },
-      "t0221": {
+      "t0319": {
         "basis": null,
         "d666Figures": [],
         "kind": "copied",
@@ -14677,7 +17694,7 @@
         "state": "source",
         "written": "Elm Fluid Systems"
       },
-      "t0222": {
+      "t0320": {
         "basis": "**Adjusted EBITDA** of GBP 351.2m sits in the 200–500m band *(FY2025)*.",
         "d666Figures": [],
         "kind": "copied",
@@ -14689,7 +17706,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0223": {
+      "t0321": {
         "basis": "Top-tier competitor in industrial flow control.",
         "d666Figures": [],
         "kind": "copied",
@@ -14701,7 +17718,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0224": {
+      "t0322": {
         "basis": "Moderate oversight with a manageable compliance burden.",
         "d666Figures": [],
         "kind": "copied",
@@ -14713,7 +17730,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0225": {
+      "t0323": {
         "basis": "Competitive adopter; technology is embedded in strategy.",
         "d666Figures": [],
         "kind": "copied",
@@ -14725,7 +17742,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0226": {
+      "t0324": {
         "basis": "Moderate barriers from know-how and cost efficiency.",
         "d666Figures": [],
         "kind": "copied",
@@ -14737,7 +17754,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0227": {
+      "t0325": {
         "basis": "Net leverage of about 4.1x is elevated but stable.",
         "d666Figures": [],
         "kind": "copied",
@@ -14749,7 +17766,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0228": {
+      "t0326": {
         "basis": "Modest free cash flow, positive in stable years only.",
         "d666Figures": [],
         "kind": "copied",
@@ -14761,7 +17778,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0229": {
+      "t0327": {
         "basis": "Cash and the undrawn revolver cover 12–24 months.",
         "d666Figures": [],
         "kind": "copied",
@@ -14773,7 +17790,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0230": {
+      "t0328": {
         "basis": "Balanced risk of upgrade or downgrade.",
         "d666Figures": [],
         "kind": "copied",
@@ -14785,7 +17802,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0231": {
+      "t0329": {
         "basis": "Two major regions, one contributing 40–50% of revenue.",
         "d666Figures": [],
         "kind": "copied",
@@ -14797,7 +17814,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0232": {
+      "t0330": {
         "basis": "One main product line contributes 60–70% of sales.",
         "d666Figures": [],
         "kind": "copied",
@@ -14809,7 +17826,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0233": {
+      "t0331": {
         "basis": "Not supplied: no reliable market share data.",
         "d666Figures": [],
         "kind": "copied",
@@ -14821,7 +17838,7 @@
         "state": "source",
         "written": "Not scored"
       },
-      "t0234": {
+      "t0332": {
         "basis": "Top three customers are under 20% of sales.",
         "d666Figures": [],
         "kind": "copied",
@@ -14833,7 +17850,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0235": {
+      "t0333": {
         "basis": "Regular market access with a well-followed credit.",
         "d666Figures": [],
         "kind": "copied",
@@ -14845,7 +17862,7 @@
         "state": "source",
         "written": "2"
       },
-      "t0236": {
+      "t0334": {
         "basis": "Moderate maturities, likely refinanced in 2026.",
         "d666Figures": [],
         "kind": "copied",
@@ -14857,7 +17874,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0237": {
+      "t0335": {
         "basis": "EBITDA to cash interest of 5.1x is solid for the band.",
         "d666Figures": [],
         "kind": "copied",
@@ -14869,7 +17886,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0238": {
+      "t0336": {
         "basis": "Neutral policy with some shareholder bias.",
         "d666Figures": [],
         "kind": "copied",
@@ -14881,7 +17898,7 @@
         "state": "source",
         "written": "3"
       },
-      "t0239": {
+      "t0337": {
         "basis": "Leverage and cover are unchanged.",
         "d666Figures": [],
         "kind": "computed",
@@ -15102,6 +18119,6 @@
         "value": null
       }
     ],
-    "traceId": "t0181"
+    "traceId": "t0279"
   }
 }

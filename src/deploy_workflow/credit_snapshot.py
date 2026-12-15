@@ -1,6 +1,6 @@
-"""The Credit Snapshot workbook's reading side: a verified finished run, every block the workbook
-shows, and where each cell came from. Imports no spreadsheet library; the writer is
-`credit_snapshot_workbook`.
+"""The Credit Snapshot's reading side: a verified finished run, every block the report
+shows, and where each cell came from. Imports no spreadsheet library; the report is built by
+`credit_snapshot_payload` and `credit_snapshot_html`.
 
 `load_run` takes a run folder through `library_index` (the completion record, the verified
 delivery, hash-checked reads) and returns a `SnapshotRun`: the issuer, date, pathway and run id

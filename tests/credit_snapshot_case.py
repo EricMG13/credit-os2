@@ -11,7 +11,7 @@ Nothing here is production code: the helper builds finished run folders on top o
 `library_fixtures.make_run` (which it does not edit), pins a context, and builds reference
 portfolios through `reference_portfolios`' public classes. It also holds the test's own readers (a
 pipe splitter, a line counter and a number renderer) so the fidelity comparison does not share the
-writer's code.
+payload builder's code.
 """
 
 from __future__ import annotations
@@ -39,12 +39,6 @@ TDG_CP1 = TESTS / "fixtures" / "live_2026_11_15" / "earnings_update-CP-1-draft3-
 ISSUER_ID = "northbridge"
 ISSUER_NAME = "Northbridge Holdings plc"
 AS_OF = "2026-03-31"
-# The five sheets, in workbook order.
-SHEETS = ("Snapshot", "Model", "Inputs", "Matrix", "Sources")
-SOURCES_HEADER = (
-    *("Sheet", "Cell", "Kind", "Block", "Row", "Column", "Module", "Section", "Line"),
-    *("Handoff text", "Handoff sha256", "Run", "As of"),
-)
 
 
 @dataclass(frozen=True)
@@ -189,7 +183,7 @@ def _amount(text: str) -> dict:
 
 def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
     """The synthetic `calculation.json` and `forecast_exact.json` of the interim cases, written by
-    hand to the shapes `credit_snapshot_workbook` reads (`cpos-model/1`, `cpos-history/1`,
+    hand to the shapes `credit_snapshot_model_blocks` reads (`cpos-model/1`, `cpos-history/1`,
     `cpos-forecast-exact/1`). History: each of the eight quarters has its leverage missing with the
     app's part-year reason (M8); Q4 2025 holds the undrawn revolver and liquidity; the LTM column
     `LTM FY2025` holds the app's own LTM figures, including one total leverage (4.71) that differs
@@ -716,7 +710,7 @@ def verified(folder: Path) -> dict:
     return library_index.verified_delivery(folder, completion)
 
 
-# --- The test's own readers (independent of the writer's) -----------------------------------------
+# --- The test's own readers (independent of the builder's) ----------------------------------------
 
 
 def physical_lines(text: str) -> list[str]:

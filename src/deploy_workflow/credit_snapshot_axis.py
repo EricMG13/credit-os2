@@ -1,8 +1,8 @@
 """Pure Model axis and projection of the Credit Snapshot: period groups, row units, the figures no
 template row takes, latest balances, and the typed forecast inputs of the interactive report.
 
-It draws nothing. `project_snapshot_model` is the public adapter; `credit_snapshot_workbook` still
-reaches the helpers here until it is retired (slice R1).
+It draws nothing. `project_snapshot_model` is the public adapter, read by
+`credit_snapshot_payload`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, NamedTuple
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow import credit_snapshot_model as pm
 from deploy_workflow import credit_snapshot_template as tpl
 from deploy_workflow import handoff_delivery as hd
@@ -269,6 +268,9 @@ class _ColumnTable:
     rows: tuple[tuple[str, dict[str, snap.SnapshotCell]], ...]
 
 
+AsReportedTable = _ColumnTable  # the name the projected model exposes it under
+
+
 def _unit_key(unit: str) -> str:
     """A unit by the repository's money-unit reading (`US$m` and `USD millions` agree, RC24)."""
     parts = snap._money_unit_parts(unit)
@@ -332,57 +334,6 @@ class _ModelSheet:
     folded: dict[tuple[str, str], _Origin]  # (folded row name, period) -> a projected cell
     net_debt_units: Mapping[int, str]  # CP-1 Net debt data line -> its Reporting unit
     statement_units: Mapping[tuple[str, str], str]  # (block, row) -> non-app statement unit
-
-    def mirror(self, cell: snap.SnapshotCell) -> fx.At | None:
-        """Where a Snapshot Financials cell is on the Model, or None: the unit and the currency
-        are the corner cell when they read the shared unit; any other cell is the projected cell
-        of the row its reader's row went to, in the same period, when it reads the same."""
-        if cell.column in ("Unit", "Currency"):
-            same = self.unit is not None and cell.text == self.unit.text
-            return fx.At(MODEL, HEADER_NAME, UNIT_ROW, CORNER) if same else None
-        label = self.axis.label(cell.column)
-        twin = self.legacy.by_name.get((cell.row, label))
-        if twin is None:
-            return None
-        repeat = self._balance_sheet_repeat(twin[1], label)
-        if repeat is not None:
-            return fx.At(
-                MODEL, "Balance sheet", repeat, self.columns["Balance sheet", repeat, label]
-            )
-        section, name = self.homes.get(twin[0], (pm.AS_REPORTED, twin[1].row))
-        found = self.grid.get((section, name, label))
-        if found is None or not self._same_text(found, twin[1]):
-            section, name = self.folded.get((_fold_name(twin[1].row), label), ("", ""))
-            found = self.grid.get((section, name, label))
-        if found is None or not self._same_text(found, twin[1]):
-            return None
-        return fx.At(MODEL, section, name, self.columns[section, name, label])
-
-    def _balance_sheet_repeat(self, twin: snap.SnapshotCell, label: str) -> str | None:
-        """The Balance sheet row a Net debt table cell repeats and the Model shows only there
-        (13.3 item 20, RC39): the row name, or None."""
-        if twin.section != "Net debt data":
-            return None
-        target = _NET_DEBT_REPEATS.get(_fold_name(twin.row))
-        found = self.grid.get(("Balance sheet", target, label)) if target else None
-        if (
-            target is None
-            or found is None
-            or (pm.AS_REPORTED, twin.row, label) in self.grid
-            or found.kind != snap.COPIED
-            or (value := _decimal(twin.text)) is None
-            or _decimal(found.text) != value
-        ):
-            return None
-        return None if _units_clash(self.legacy, twin, found, self.net_debt_units) else target
-
-    @staticmethod
-    def _same_text(found: snap.SnapshotCell, twin: snap.SnapshotCell) -> bool:
-        """The projected cell reads what the reader's cell did: the same text, or both say there
-        is no figure."""
-        if found.kind != snap.GAP:
-            return found.text == twin.text
-        return twin.text.strip() in ("", pm.DASH) or twin.text == found.written
 
 
 def _statement_row_units(
@@ -1383,6 +1334,7 @@ class ProjectedModel:
     row_suffixes: Mapping[tuple[str, str], str]
     period_dates: Mapping[str, str]
     forecast_engine: ForecastEngineSpec
+    tables: tuple[AsReportedTable, ...] = ()  # figures found in columns that are not periods
 
 
 def _short_label(label: str, group: PeriodGroup) -> str | None:
@@ -1771,4 +1723,5 @@ def project_snapshot_model(snapshot: snap.Snapshot) -> ProjectedModel:
             label: item.text for label, item in sheet.periods.items() if item.text != label
         },
         forecast_engine=_forecast_engine(snapshot, sheet, periods),
+        tables=sheet.tables,
     )

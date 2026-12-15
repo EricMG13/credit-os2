@@ -20,8 +20,8 @@ import credit_snapshot_case as cs
 import pytest
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow import credit_snapshot_payload as payload_mod
+from deploy_workflow import drawn_names as dn
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.cp2_scorecard import FACTORS, FactorScore, Scorecard
@@ -47,8 +47,7 @@ KPIS = {
     *("creditScore", "valuation", "ltmAdjEbitda", "ltmNetLeverage", "ltmInterestCover"),
     "liquidity",
 }
-# A copy of `credit_snapshot_workbook._LEAKS` (lines 310-315), held here so that the retirement of
-# that module (slice R1) does not take the check with it.
+# The leak pattern the retired workbook writer used: provenance never reaches the drawn report.
 LEAKS = re.compile(
     r"CP-\w+|\w\.[A-Za-z]{2,7}\b|\b[0-9a-f]{64}\b"
     r"|https?://|/Users/|/tmp/|\b\d{8}-\d{6}-\d{2}\b|∅",
@@ -187,7 +186,7 @@ def test_the_payload_has_the_contracts_keys_and_is_strict_json(payloads, name):
 def _interface_keys(name: str) -> set[str]:
     body = re.search(rf"interface {name} (?:extends \w+ )?\{{\n(.*?)\n\}}", TYPES, re.DOTALL)
     assert body is not None, name
-    return set(re.findall(r"^  (\w+):", body[1], re.MULTILINE))
+    return set(re.findall(r"^  (\w+)\??:", body[1], re.MULTILINE))
 
 
 def test_every_object_has_exactly_the_keys_of_the_typescript_interface(payloads):
@@ -219,6 +218,7 @@ def test_every_object_has_exactly_the_keys_of_the_typescript_interface(payloads)
         "ModelRow": section["rows"][0],
         "ModelCell": next(iter(section["rows"][0]["cells"].values())),
         "ModelPeriod": p["model"]["periods"][0],
+        "AsReportedTable": p["model"]["asReportedTables"][0],
         "ForecastEngineSpec": p["model"]["forecastEngine"],
         "SnapshotSources": p["sources"],
         "TraceEntry": next(iter(p["sources"]["traceById"].values())),
@@ -730,39 +730,54 @@ def test_portfolio_proposal_vectors(case):
     assert name == expected["recommendation_name"]
 
 
-# --- Debt units: parity with `credit_snapshot_formulas` until slice R1 deletes it --------------
+# --- Debt units: the retained T4.18 reading rules ------------------------------------------------
+
+RECONCILIATION_NOTE = (
+    "Individual term-tranche carrying values are not allocated; their combined carrying value "
+    "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument "
+    "balances to total carrying-value debt without treating either net proceeds or commitments "
+    "as debt."
+)
+FIXED_RATE_NOTE = (
+    "Fixed-rate notes have no scheduled principal payments before maturity; their annual "
+    "amortisation is therefore zero. The term facility is shown at aggregate carrying value "
+    "because tranche-level carrying values are not stated."
+)
 
 
 def test_debt_notes_are_the_retained_ones():
-    assert payload_mod._DEBT_RECONCILIATION_NOTE == fx._DEBT_RECONCILIATION_NOTE
-    assert payload_mod._DEBT_FIXED_RATE_NOTE == fx._DEBT_FIXED_RATE_NOTE
+    assert payload_mod._DEBT_RECONCILIATION_NOTE == RECONCILIATION_NOTE
+    assert payload_mod._DEBT_FIXED_RATE_NOTE == FIXED_RATE_NOTE
 
 
 @pytest.mark.parametrize(
-    ("declaration", "principal", "heading"),
+    ("declaration", "principal", "heading", "noted"),
     [
-        ("", None, None),
-        ("All money columns below are GBP millions.", "GBP millions", "GBP millions"),
+        ("", None, None, False),
+        ("All money columns below are GBP millions.", "GBP millions", "GBP millions", True),
         (
             "All money columns below are GBP millions at the annual end.",
             "GBP millions",
             "GBP millions",
+            True,
         ),
         (
-            f"All money columns below are GBP millions. {fx._DEBT_RECONCILIATION_NOTE}",
+            f"All money columns below are GBP millions. {RECONCILIATION_NOTE}",
             "GBP millions",
             "GBP millions",
+            True,
         ),
         (
-            f"All monetary entries in this table are USD m. {fx._DEBT_FIXED_RATE_NOTE}",
+            f"All monetary entries in this table are USD m. {FIXED_RATE_NOTE}",
             None,
             "USD m",
+            True,
         ),
-        ("All monetary entries in this table are USD m. Another sentence.", None, None),
-        ("All money columns below are widgets.", None, None),
+        ("All monetary entries in this table are USD m. Another sentence.", None, None, True),
+        ("All money columns below are widgets.", None, None, True),
     ],
 )
-def test_debt_units_match_the_workbook_readers(declaration, principal, heading):
+def test_debt_units_follow_the_retained_reading_rules(declaration, principal, heading, noted):
     text = handoffs()["CP-1"]
     lines = text.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("### T4.18"))
@@ -770,9 +785,9 @@ def test_debt_units_match_the_workbook_readers(declaration, principal, heading):
     assert lines[start + 2].startswith("All money columns below")
     lines[start + 2] = declaration
     doc = snap._doc("CP-1", "\n".join(lines).encode())
-    assert payload_mod.principal_unit(doc) == fx.principal_unit(doc) == principal
-    assert payload_mod.debt_heading_unit(doc) == fx.debt_heading_unit(doc) == heading
-    assert payload_mod.debt_noted(doc) == fx.debt_noted(doc)
+    assert payload_mod.principal_unit(doc) == principal
+    assert payload_mod.debt_heading_unit(doc) == heading
+    assert payload_mod.debt_noted(doc) is noted
 
 
 def test_the_portfolio_names_are_the_stores_own_and_distinct(tmp_path):
@@ -1253,3 +1268,208 @@ def test_r2_a_named_series_suffix_is_kept_and_numbered_whole(tmp_path):
     )
     assert len(labels) == 2
     assert all(not snap.contains_reference(label) for label in labels)
+
+
+# --- Fix round 1 of R1: as-reported tables keep every column and row, and draw clean labels ------
+
+
+def as_reported(snapshot: snap.Snapshot, columns: tuple[str, ...], rows) -> dict:
+    ctx = payload_mod._context(snapshot, {}, cleaner())
+    table = payload_mod.axis_mod.AsReportedTable("Debt facilities", columns, tuple(rows))
+    return payload_mod._as_reported_table(ctx, table)
+
+
+def table_cell(row: str, column: str, text: str) -> snap.SnapshotCell:
+    return snap.SnapshotCell("Model", "Debt facilities", row, column, snap.COPIED, text)
+
+
+def test_r1_two_columns_cleaning_alike_both_stay_with_their_figures(snapshots):
+    a, b = "Note a.pdf", "Note b.pdf"
+    drawn = as_reported(
+        snapshots["full"],
+        (a, b),
+        [
+            (
+                "Term Loan B",
+                {a: table_cell("Term Loan B", a, "10"), b: table_cell("Term Loan B", b, "20")},
+            )
+        ],
+    )
+    assert len(set(drawn["columns"])) == len(drawn["columns"]) == 2
+    assert sorted(c["display"] for c in drawn["rows"][0]["cells"].values()) == ["10", "20"]
+
+
+def test_r1_two_rows_cleaning_alike_get_distinct_labels(snapshots):
+    col = "Amount"
+    rows = [("Term Loan B", {col: table_cell("Term Loan B", col, "1")}) for _ in range(2)]
+    drawn = as_reported(snapshots["full"], (col,), rows)
+    assert [r["label"] for r in drawn["rows"]] == ["Term Loan B", "Term Loan B (2)"]
+
+
+def test_r1_a_code_closing_a_column_name_is_left_off_before_its_unit(snapshots):
+    col = "Security / BL4793859 (USD m)"
+    drawn = as_reported(
+        snapshots["full"], (col,), [("Term Loan B", {col: table_cell("Term Loan B", col, "5")})]
+    )
+    assert drawn["columns"] == ["Security (USD m)"]
+
+
+# --- Fix round 1 of R1: a computed tile takes the unit of the EBITDA row it is computed from -----
+
+
+def interim_tile(tmp_path: Path, unit: str) -> dict:
+    """The interim run's Adj. EBITDA tile with the stated EBITDA row's unit set."""
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim"])
+
+    def edit(c: snap.SnapshotCell) -> snap.SnapshotCell:
+        if c.block != "Financials" or c.row != "EBITDA (Reported)":
+            return c
+        return replace(c, text=unit) if c.column == "Unit" else c
+
+    blocks = tuple(replace(b, cells=tuple(edit(c) for c in b.cells)) for b in snapshot.blocks)
+    return payload_mod.build_payload(replace(snapshot, blocks=blocks))["kpis"]["ltmAdjEbitda"]
+
+
+def test_r1_a_computed_adj_ebitda_tile_keeps_the_ebitda_rows_unit(tmp_path):
+    tile = interim_tile(tmp_path, "GBP millions")
+    assert (tile["display"], tile["unit"]) == ("£308.0m", "£m")
+
+
+def test_r1_a_thousands_ebitda_row_gives_a_thousands_tile(tmp_path):
+    tile = interim_tile(tmp_path, "GBP thousands")
+    assert (tile["display"], tile["unit"]) == ("£308.0k", "£k")
+
+
+def test_r1_an_ebitda_row_with_no_unit_gives_no_invented_money(tmp_path):
+    tile = interim_tile(tmp_path, "")
+    assert tile["unit"] is None
+    assert "£" not in tile["display"] and not tile["display"].endswith("m")
+
+
+# --- Fix round 2 of R1: a unit is drawn only from a row the model computed the figure from --------
+
+
+def edited_payload(tmp_path: Path, name: str, edit, **others: Path) -> dict:
+    """The payload of case `name` (a `CASES` or `MODEL_CASES` key) with its CP-1 text edited and
+    the handoffs `others` (by module with `_` for `-`) swapped in."""
+    case = cs.CASES.get(name) or cs.MODEL_CASES[name]
+    path = tmp_path / "CP-1.md"
+    path.write_text(edit(case.handoffs["CP-1"].read_text("utf-8")), encoding="utf-8")
+    handoffs = {
+        **case.handoffs,
+        "CP-1": path,
+        **{k.replace("_", "-"): v for k, v in others.items()},
+    }
+    built = cs.build_case(tmp_path / "run", replace(case, handoffs=handoffs))
+    return payload_mod.build_payload(snap.gather(snap.load_run(built.folder, built.stores.both())))
+
+
+@pytest.mark.parametrize("reported_unit", ["GBP millions", "GBP thousands"])
+def test_r1_copied_structuring_ebitda_with_blank_unit_invents_no_money(tmp_path, reported_unit):
+    def blanked(text: str) -> str:
+        lines = text.split("\n")
+        assert lines[14].startswith("| EBITDA (Reported) |")
+        assert lines[15].startswith("| EBITDA (Adjusted) |")
+        lines[14] = lines[14].replace("| GBP millions |", f"| {reported_unit} |")
+        lines[15] = lines[15].replace("| GBP millions |", "|  |")
+        return "\n".join(lines)
+
+    kpis = edited_payload(tmp_path, "full", blanked)["kpis"]
+    assert kpis["ltmAdjEbitda"]["subline"] == ["Structuring EBITDA 351.2"]
+
+
+def test_r1_copied_liquidity_with_blank_unit_invents_no_money(snapshots):
+    cell = snap.SnapshotCell(
+        "Snapshot",
+        "Financials",
+        "Accessible liquidity",
+        "FY2025",
+        snap.COPIED,
+        "324.3",
+        module="Model output",
+        section="calculation.json",
+    )
+    blocks = tuple(
+        replace(b, cells=(*b.cells, cell)) if (b.sheet, b.name) == ("Snapshot", "Financials") else b
+        for b in snapshots["full"].blocks
+    )
+    assert any(cell in b.cells for b in blocks)
+    card = payload_mod.build_payload(replace(snapshots["full"], blocks=blocks))["kpis"]["liquidity"]
+    assert (card["display"], card["unit"]) == ("324.3", None)
+
+
+def bridge_free(text: str) -> str:
+    """The full CP-1 with its bridge chart replaced by a FY2025 T4.17 register (CS-R8 case 3):
+    312.4 + 20.0 + 8.0 + 10.8 = 351.2, of which AB-2 (8.0) CP-1D calls unrealised."""
+    head, _, _ = text.partition("### Chart data: EBITDA bridge")
+    rows = (("AB-1", "Restructuring costs", "20.0"), ("AB-2", "Run-rate synergies", "8.0"))
+    rows += (("AB-3", "Pro forma acquisition EBITDA", "10.8"),)
+    return (
+        head + "### T4.14 Model Period Register\n\n"
+        "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date | "
+        "currency | unit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| fy25 | 2025 |  | FY | 2025-01-01 | 2025-12-31 | GBP | millions |\n\n"
+        "### T4.17 Adjusted EBITDA Bridge\n\n"
+        "| addback_id | addback_label | addback_classification | realization_status | "
+        "display_priority | period_id | value | status | source_definition | source_id | "
+        "source_locator |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        + "".join(
+            f"| {i} | {label} | addback | realised | 1 | fy25 | {value} | rep | P | s | p.2 |\n"
+            for i, label, value in rows
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("reported", "adjusted", "expected"),
+    [
+        ("GBP millions", "GBP millions", ("£343.2m", "£m")),
+        ("GBP thousands", "GBP millions", ("£343.2m", "£m")),
+        ("GBP millions", "", ("343.2", None)),
+    ],
+)
+def test_r1_t417_computed_adj_ebitda_uses_structuring_unit_never_reported_on_blank(
+    tmp_path, reported, adjusted, expected
+):
+    def edit(text: str) -> str:
+        lines = bridge_free(text).split("\n")
+        for label, unit in (("EBITDA (Reported)", reported), ("EBITDA (Adjusted)", adjusted)):
+            (at,) = [i for i, line in enumerate(lines) if line.startswith(f"| {label} |")]
+            lines[at] = lines[at].replace("| GBP millions |", f"| {unit} |")
+        return "\n".join(lines)
+
+    others = {"CP_1D": cs.HANDOFFS / "CP-1D-interim.md"}
+    card = edited_payload(tmp_path, "full", edit, **others)["kpis"]["ltmAdjEbitda"]
+    assert (card["display"], card["unit"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("undrawn_unit", "expected"),
+    [
+        ("GBP millions", ("£324.3m", "£m")),
+        (None, ("£324.3m", "£m")),
+        ("USD millions", ("324.3", None)),
+    ],
+)
+def test_r1_computed_liquidity_takes_cash_unit_only_when_undrawn_agrees(
+    snapshots, payloads, undrawn_unit, expected
+):
+    snapshot = snapshots["full"]
+    ctx = payload_mod._context(
+        snapshot, {}, payload_mod._Cleaner(dn.Names({}), {}, "", "", frozenset())
+    )
+    model = json.loads(json.dumps(payloads["full"]["model"]))
+    rows = {r["id"]: r for s in model["sections"] for r in s["rows"]}
+    period = payload_mod._Tile.of(model).period
+    computed_trace = ctx.traces.add("computed", "note")
+    cell = {"value": "324.3", "display": "324.3", "traceId": computed_trace}
+    rows["Balance sheet|Liquidity"]["cells"][period] = cell
+    rows["Balance sheet|Liquidity"]["unit"] = None
+    rows["Balance sheet|Undrawn revolver"]["unit"] = undrawn_unit
+    rows["Balance sheet|Undrawn revolver"]["cells"][period] = {
+        "value": "150.0",
+        "display": "150.0",
+        "traceId": None,
+    }
+    card = payload_mod._liquidity_card(ctx, payload_mod._Tile.of(model))
+    assert (card["display"], card["unit"]) == expected

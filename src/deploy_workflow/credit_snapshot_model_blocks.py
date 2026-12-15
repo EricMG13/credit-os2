@@ -2,7 +2,7 @@
 
 Turns a `credit_snapshot.Snapshot` into the blocks and period axis of the Model: the handoff
 tables, the model outputs, the bound forecast and its recorded assumptions. It draws nothing and
-lays nothing out; `credit_snapshot_workbook` does that.
+lays nothing out; `credit_snapshot_payload` does that.
 """
 
 from __future__ import annotations
