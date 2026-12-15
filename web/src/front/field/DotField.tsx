@@ -116,7 +116,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     if (!drawing || document.hidden) return;
     if (began < 0) [began, last] = [now, now];
     watchSpeed(now);
-    const dt = Math.min(now - last, LONGEST_FRAME_MS) / 1000;
+    const dt = Math.min(Math.max(0, now - last), LONGEST_FRAME_MS) / 1000;
     last = now;
     const k = 1 - Math.exp(-dt * FOLLOW);
     pointer = [
