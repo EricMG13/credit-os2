@@ -12,12 +12,18 @@ import {
   type SetStateAction,
 } from "react";
 import { scrubbedDrivers } from "./components/AssumptionsScrubberRail";
+import { BusinessMixCard } from "./components/BusinessMixCard";
+import { CapitalStructureTable } from "./components/CapitalStructureTable";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
+import { EbitdaBridgeChart } from "./components/EbitdaBridgeChart";
 import { HeaderBar } from "./components/HeaderBar";
 import { KpiStrip } from "./components/KpiStrip";
+import { LeverageChart } from "./components/LeverageChart";
+import { MaturityWallChart } from "./components/MaturityWallChart";
 import { ModelTab } from "./components/ModelTab";
 import { ProfileAssessments } from "./components/ProfileAssessments";
 import { RecommendationsStrip } from "./components/RecommendationsStrip";
+import { RelativeValueSection } from "./components/RelativeValueSection";
 import { RiskRubricStrip } from "./components/RiskRubricStrip";
 import { SourcesTab } from "./components/SourcesTab";
 import { ThesisCatalysts } from "./components/ThesisCatalysts";
@@ -180,13 +186,51 @@ export function SnapshotApp({
           thesis={analyst.thesis}
           setAnalyst={setAnalyst}
         />
-        {renderVisuals?.(slot)}
+        {renderVisuals?.(slot) ?? (
+          <>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <LeverageChart
+                  payload={payload}
+                  liveSeries={
+                    evaluated.hasAnyChanges && evaluated.leverageSeries.length > 0
+                      ? evaluated.leverageSeries
+                      : undefined
+                  }
+                />
+              </div>
+              <div className="lg:col-span-5">
+                <EbitdaBridgeChart bridge={payload.ebitdaBridge} />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="lg:col-span-5">
+                <BusinessMixCard narrative={payload.narrative} />
+              </div>
+              <div className="lg:col-span-7">
+                <MaturityWallChart capital={payload.capitalStructure} />
+              </div>
+            </div>
+          </>
+        )}
         <RiskRubricStrip factors={payload.scorecard.factors} />
         <CreditSummaryCard narrative={payload.narrative} />
         <TransactionSummaryCard
           transaction={payload.transaction}
           mode={mode}
           inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
+        <CapitalStructureTable
+          capital={payload.capitalStructure}
+          mode={mode}
+          analyst={analyst}
+          setAnalyst={setAnalyst}
+        />
+        <RelativeValueSection
+          rv={payload.relativeValue}
+          mode={mode}
+          analyst={analyst}
           setAnalyst={setAnalyst}
         />
       </>

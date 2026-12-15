@@ -1,0 +1,238 @@
+// The capital structure at the run's LTM: every instrument, the totals, and the analyst's own
+// EV multiple or equity value, which sets each line's share of enterprise value.
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { solveCapitalStructureValuation } from "../engines/recommendationEngine";
+import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
+import { fmtNum, parseNum, ScrollRegion } from "./ChartPrimitives";
+import { BUTTON, FIELD, orDash, Panel } from "./Panel";
+import { TraceButton } from "./TraceButton";
+
+const HEAD = [
+  "Instrument",
+  "Currency",
+  "Coupon / margin",
+  "Spread (bps)",
+  "Maturity",
+  "Outstanding",
+  "Structuring multiple",
+  "Multiple",
+  "% EV",
+  "FIGI",
+  "Facility ratings",
+  "Bid / Ask",
+  "Proposed / Status",
+  "",
+] as const;
+
+function Share({ amount, ev }: { amount: number | null; ev: number | null }) {
+  if (amount === null || ev === null || ev <= 0) return <>–</>;
+  const pct = (amount / ev) * 100;
+  return (
+    <span className="flex items-center justify-end gap-1">
+      <span className="h-2 w-12 bg-surface-subtle">
+        <span
+          className="block h-2 bg-action"
+          style={{ width: `${String(Math.min(100, Math.max(0, pct)))}%` }}
+        />
+      </span>
+      {fmtNum(pct)}%
+    </span>
+  );
+}
+
+// The shown text follows the analyst's state; while the field has focus it keeps what is typed
+// for as long as it still parses to the state.
+function NumberField({
+  label,
+  value,
+  onValue,
+  edit,
+  note,
+}: {
+  label: string;
+  value: number | null;
+  onValue: (n: number | null) => void;
+  edit: boolean;
+  note?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft !== null && parseNum(draft) === value ? draft : (value?.toString() ?? "");
+  return (
+    <label className="flex items-center gap-2 text-sm text-text-secondary">
+      {label}
+      {edit ? (
+        <input
+          aria-label={label}
+          inputMode="decimal"
+          disabled={note !== undefined}
+          className={`${FIELD} w-24`}
+          value={text}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            onValue(parseNum(e.target.value));
+          }}
+          onBlur={() => {
+            setDraft(null);
+          }}
+        />
+      ) : (
+        <span className="text-text-primary">{text === "" ? "–" : text}</span>
+      )}
+      {note !== undefined && <span>{note}</span>}
+    </label>
+  );
+}
+
+export function CapitalStructureTable({
+  capital,
+  mode,
+  analyst,
+  setAnalyst,
+}: {
+  capital: SnapshotPayload["capitalStructure"];
+  mode: ViewMode;
+  analyst: AnalystState;
+  setAnalyst: Dispatch<SetStateAction<AnalystState>>;
+}) {
+  const edit = mode === "edit";
+  const netDebt = parseNum(capital.netDebt);
+  // CS-R8: Adj. EBITDA when positive, else Structuring EBITDA, said so; else no multiple input.
+  const adj = parseNum(capital.ltmAdjEbitda);
+  const structuring = parseNum(capital.ltmStructuringEbitda);
+  const onStructuring = !(adj !== null && adj > 0) && structuring !== null && structuring > 0;
+  const ltmEbitda = onStructuring ? structuring : adj;
+  const { ev, equity, multiple } = solveCapitalStructureValuation({
+    ltmEbitda,
+    netDebt,
+    evMultipleInput: analyst.evMultiple,
+    equityValueInput: analyst.equityValue,
+  });
+  const setInput = (key: string, value: string) => {
+    setAnalyst((s) => ({ ...s, inputs: { ...s.inputs, [key]: value } }));
+  };
+  const entry = (key: string, label: string, written: string | null): ReactNode =>
+    edit && written === null ? (
+      <input
+        aria-label={label}
+        className={`${FIELD} w-24`}
+        value={analyst.inputs[key] ?? ""}
+        onChange={(e) => {
+          setInput(key, e.target.value);
+        }}
+      />
+    ) : (
+      orDash(written ?? analyst.inputs[key] ?? null)
+    );
+  const sharePct = (v: string | null) => <Share amount={parseNum(v)} ev={ev} />;
+  const total = (label: string, value: ReactNode, share: ReactNode = "–") => (
+    <tr key={label} className="border-t border-border-hairline font-medium">
+      <th scope="row" className="py-1 text-left">
+        {label}
+      </th>
+      <td colSpan={4} />
+      <td className="text-right tabular-nums">{value}</td>
+      <td colSpan={2} />
+      <td className="text-right">{share}</td>
+      <td colSpan={5} />
+    </tr>
+  );
+  const money = (v: number | null) => (v === null ? "–" : fmtNum(v, 1));
+  const amount = (v: string | null) => (parseNum(v) === null ? orDash(v) : money(parseNum(v)));
+  return (
+    <Panel
+      title={`Capital structure${capital.unit === null ? "" : ` (${capital.unit})`}`}
+      action={<TraceButton traceId={capital.traceId} label="Capital structure" />}
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-4 border-b border-border-hairline pb-2">
+        <NumberField
+          label={onStructuring ? "EV multiple (x, on Structuring EBITDA)" : "EV multiple (x)"}
+          value={analyst.evMultiple}
+          edit={edit}
+          note={ltmEbitda === null || ltmEbitda <= 0 ? "LTM EBITDA unavailable" : undefined}
+          onValue={(n) => {
+            setAnalyst((s) => ({ ...s, evMultiple: n, equityValue: null }));
+          }}
+        />
+        <NumberField
+          label="Equity value"
+          value={analyst.equityValue}
+          edit={edit}
+          onValue={(n) => {
+            setAnalyst((s) => ({ ...s, equityValue: n, evMultiple: null }));
+          }}
+        />
+        {edit && (
+          <button
+            type="button"
+            className={`${BUTTON} text-action`}
+            onClick={() => {
+              setAnalyst((s) => ({ ...s, evMultiple: null, equityValue: null }));
+            }}
+          >
+            Clear
+          </button>
+        )}
+        <span className="text-sm text-text-secondary">
+          Implied multiple{" "}
+          <span data-testid="implied-multiple" className="text-text-primary">
+            {multiple === null ? "–" : `${fmtNum(multiple, 2)}x`}
+          </span>
+        </span>
+      </div>
+      <ScrollRegion label="Capital structure table">
+        <table className="w-full text-sm text-text-primary">
+          <thead>
+            <tr>
+              {HEAD.map((h, i) => (
+                <th
+                  key={i}
+                  scope="col"
+                  className="py-1 text-left text-xs font-medium text-text-secondary"
+                >
+                  {h === "" ? <span className="sr-only">Trace</span> : h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {capital.instruments.map((inst) => (
+              <tr key={inst.id} className="border-t border-border-hairline">
+                <th scope="row" className="py-1 text-left font-normal">
+                  {inst.name}
+                </th>
+                <td>{orDash(inst.currency)}</td>
+                <td>{orDash(inst.couponMargin)}</td>
+                <td>{orDash(inst.spreadBps)}</td>
+                <td>{orDash(inst.maturity)}</td>
+                <td className="text-right tabular-nums">{orDash(inst.outstanding)}</td>
+                <td className="text-right tabular-nums">{orDash(inst.structuringMultiple)}</td>
+                <td className="text-right tabular-nums">{orDash(inst.multiple)}</td>
+                <td className="text-right">{sharePct(inst.outstanding)}</td>
+                <td>{entry(`figi:${inst.id}`, `FIGI ${inst.name}`, inst.figi)}</td>
+                <td>{orDash(inst.facilityRatings)}</td>
+                <td>
+                  {entry(`bid:${inst.id}`, `Bid ${inst.name}`, inst.bid)} /{" "}
+                  {entry(`ask:${inst.id}`, `Ask ${inst.name}`, inst.ask)}
+                </td>
+                <td>{[inst.proposedName, inst.status].filter(Boolean).join(" · ") || "–"}</td>
+                <td>
+                  <TraceButton traceId={inst.traceId} label={inst.name} />
+                </td>
+              </tr>
+            ))}
+            {total(
+              "Finance leases",
+              amount(capital.financeLeases),
+              sharePct(capital.financeLeases),
+            )}
+            {total("Total debt", amount(capital.totalDebt), sharePct(capital.totalDebt))}
+            {total("Cash", amount(capital.cash))}
+            {total("Net debt", amount(capital.netDebt))}
+            {total("Equity (implied)", money(equity), <Share amount={equity} ev={ev} />)}
+            {total("Enterprise value", money(ev), ev !== null && ev > 0 ? "100%" : "–")}
+          </tbody>
+        </table>
+      </ScrollRegion>
+    </Panel>
+  );
+}
