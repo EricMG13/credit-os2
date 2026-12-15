@@ -354,7 +354,9 @@ def column_figures(cell: str, currency: str = "USD") -> list[tuple[str, str | No
     "cell", ["486%", "4.2x", "250 bps", "5 years", "approx 486 million", "486 / 500"]
 )
 def test_a_cell_that_is_not_just_an_amount_gets_no_currency(cell: str) -> None:
-    assert all(ccy is None for _, ccy in column_figures(cell))
+    figures = column_figures(cell)
+    assert figures  # the cell yields figures, so the check below is not vacuous
+    assert all(ccy is None for _, ccy in figures)
 
 
 def test_a_bracketed_amount_takes_the_rows_currency() -> None:
@@ -369,3 +371,103 @@ def test_an_amount_that_states_its_currency_keeps_it() -> None:
 def test_the_word_and_needs_spaces_in_a_currency_heading(heading: str) -> None:
     held = table(["L", "Amount", heading], ["A", "486 million", "USD"])
     assert not issues("EUR 486 million", held)
+
+
+# Fix round 2 (code review of PR 773)
+BONDS = table(
+    ["Bond", "Currency", "Amount (m)"], ["2029 notes", "USD", "486"], ["2031 notes", "USD", "300"]
+)
+
+
+def test_a_heading_naming_another_currency_stops_the_column_being_read() -> None:
+    held = "### Bonds (EUR millions)\n\n" + BONDS
+    assert issues("EUR 486 million", held) == ()
+    assert refused("GBP 486 million", "### Bonds (USD millions)\n\n" + BONDS)
+    assert refused("GBP 486 million", "### Bonds\n\n" + BONDS)
+    assert refused("GBP 486 million", "### Bonds (US$ millions)\n\n" + BONDS)
+
+
+def test_the_nearest_line_above_a_second_table_is_its_caption() -> None:
+    held = "### Bonds (EUR millions)\n\n" + table(["B", "P"], ["x", "1"]) + "\n\n" + BONDS
+    assert refused("GBP 486 million", held)
+
+
+def test_a_total_row_does_not_stop_the_column_being_read() -> None:
+    drawn = table(
+        ["Facility", "Currency", "Drawn (m)"], ["TLB", "EUR", "500"], ["**Total**", "", "500"]
+    )
+    assert refused("USD 500 million", drawn)
+    mixed = table(
+        ["Facility", "Currency", "Drawn (m)"],
+        ["TLB", "EUR", "500"],
+        ["RCF", "USD", "200"],
+        ["Total", "", "700"],
+    )
+    assert issues("GBP 500 million", mixed) == ()
+    assert issues("USD 500 million", mixed) == ()
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Amount Outstanding",
+        "Outstanding",
+        "Nominal",
+        "Amount*",
+        "Principal†",
+        "Drawn ‡",
+        "Notional²",
+    ]
+    + ["Amount [1]", "Nominal (m) [12]", "Amount outstanding (m)"],
+)
+def test_more_own_amount_headings_and_footnote_marks(heading: str) -> None:
+    cell = "486" if "(m)" in heading else "486 million"
+    assert refused("EUR 486 million", table(["L", heading, "Currency"], ["A", cell, "USD"]))
+
+
+def test_a_row_with_an_escaped_pipe_keeps_its_cells_in_step() -> None:
+    row = table(["L", "Amount", "Currency"], ["A \\| B", "486 million", "USD"])
+    assert refused("EUR 486 million", row)
+
+
+CANADIAN = table(["ID", "CAD millions"], ["A", "486"]) + "\n\n" + table(["L", "P"], ["N", "486"])
+
+
+def test_canadian_dollars_do_not_name_us_dollars() -> None:
+    assert refused("USD 486 million", CANADIAN + "\n\nPaid in Canadian dollars.")
+    assert refused("USD 486 million", CANADIAN + "\n\nPaid in Hong Kong\ndollars.")
+    assert not issues("USD 486 million", CANADIAN + "\n\nPaid in US dollars.")
+    assert not issues("USD 486 million", CANADIAN + "\n\nPaid in dollars.")
+
+
+@pytest.mark.parametrize(
+    ("heading", "cell", "code", "other"),
+    [
+        ("Amount (kEUR)", "1,500", "EUR", "USD"),
+        ("Amount (MEUR)", "1.5", "EUR", "USD"),
+        ("Amount (TEUR)", "1,500", "EUR", "USD"),
+        ("Amount (Mio. EUR)", "1.5", "EUR", "USD"),
+        ("Amount (Mio EUR)", "1.5", "EUR", "USD"),
+        ("Amount (kUSD)", "1,500", "USD", "EUR"),
+        ("Amount (MGBP)", "1.5", "GBP", "USD"),
+        ("Amount (TCHF)", "1,500", "CHF", "USD"),
+    ],
+)
+def test_prefix_scale_headings_name_their_currency_and_scale(
+    heading: str, cell: str, code: str, other: str
+) -> None:
+    held = table(["Facility", heading], ["A", cell])
+    assert issues(f"{code} 1.5 million", held) == ()
+    assert refused(f"{other} 1.5 million", held)
+
+
+@pytest.mark.parametrize("sign", ["¥", "￥"])
+def test_a_yen_sign_heading_gives_yen(sign: str) -> None:
+    held = table(["Facility", f"Amount ({sign}bn)"], ["A", "2"])
+    assert refused("USD 2 billion", held)
+    assert "JPY" in issues("USD 2 billion", held)[0]
+
+
+@pytest.mark.parametrize("name", ["kEUR", "MEUR", "TEUR", "Mio. EUR", "Mio EUR"])
+def test_a_prefix_scale_form_names_the_currency_in_rule_two(name: str) -> None:
+    assert not issues(*with_name("EUR", name))
