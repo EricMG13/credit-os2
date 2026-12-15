@@ -1,4 +1,4 @@
-import { createContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { MotionGlobalConfig, motion } from "motion/react";
 import { mountInitial } from "./mountInitial";
@@ -16,11 +16,14 @@ export function CrossFade({
   stateKey,
   children,
   className,
+  propagateSwap = true,
 }: {
   stateKey: string;
   children: ReactNode;
   className?: string;
+  propagateSwap?: boolean;
 }) {
+  const parent = useContext(CrossFadeSwapContext);
   const [swap, setSwap] = useState<Swap>({ stateKey, children, revision: 0, leaving: null });
 
   if (swap.stateKey !== stateKey || (swap.children === null) !== (children === null)) {
@@ -68,7 +71,7 @@ export function CrossFade({
               });
             }}
           >
-            <CrossFadeSwapContext value={layer.revision !== 0}>
+            <CrossFadeSwapContext value={parent || (propagateSwap && layer.revision !== 0)}>
               {layer.children}
             </CrossFadeSwapContext>
           </motion.div>

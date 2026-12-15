@@ -12,6 +12,7 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
+import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
@@ -2468,10 +2469,27 @@ function launchBrowser(channel, envName, proxy) {
   });
 }
 
-const browserCases = [
-  ["chrome", "Google Chrome", "CHROME_PATH"],
-  ["msedge", "Microsoft Edge", "EDGE_PATH"],
-].filter(([channel]) => selectedBrowsers.includes(channel));
+export async function withProofResources(t, fn) {
+  const resources = new AsyncDisposableStack();
+  let disposal;
+  const dispose = () => {
+    disposal ??= resources.disposeAsync();
+    return disposal;
+  };
+  t.after(dispose);
+  try {
+    return await fn(resources);
+  } finally {
+    await dispose();
+  }
+}
+
+const browserCases = runAsScript
+  ? [
+      ["chrome", "Google Chrome", "CHROME_PATH"],
+      ["msedge", "Microsoft Edge", "EDGE_PATH"],
+    ].filter(([channel]) => selectedBrowsers.includes(channel))
+  : [];
 for (const [channel, brand, envName] of browserCases) {
   // The first browser start on a fresh runner can take over a minute; pay it here, on its own
   // limit, so the report test below times only the workflow.
@@ -2769,6 +2787,41 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} S14 charts and tiles proof`, { timeout: 300000 }, (t) =>
+    withProofResources(t, async (resources) => {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(service.endpoint);
+      const run = await submit(page, `${channel}-s14`);
+      await waitForFinishedRun(page, service.endpoint, workspace, `${channel}-s14`, run);
+      await page.close();
+      const s14 = await checkMotionS14(context, {
+        endpoint: service.endpoint,
+        run,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s14.json`),
+        JSON.stringify({ run, s14 }, null, 2) + "\n",
+      );
+    }),
+  );
   test(`${brand} S7b toast and audit records exits proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();
     try {
