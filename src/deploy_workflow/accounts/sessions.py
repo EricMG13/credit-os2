@@ -6,7 +6,6 @@ import hashlib
 import re
 import secrets
 import sqlite3
-from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 
 from deploy_workflow.accounts.store import (
@@ -22,13 +21,6 @@ from deploy_workflow.accounts.store import (
 SESSION_LENGTH = timedelta(hours=12)
 REFRESH_AFTER = timedelta(hours=1)  # a session in use is extended at most once in this time
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)  # 32 random bytes, URL-safe base64
-
-
-@dataclass(frozen=True)
-class SessionAccount(Account):
-    """The account a live session names, with when that session was last used."""
-
-    last_used_at: datetime | None = None
 
 
 def _hash(token: str) -> str:
@@ -69,18 +61,31 @@ def session_account(db: sqlite3.Connection, token: str, *, now: datetime) -> Acc
         return None
     # Read the account and session from the same snapshot of the store.
     row = db.execute(
-        "SELECT a.*, s.expires_at, s.last_used_at FROM sessions AS s "
-        "JOIN accounts AS a ON a.id=s.account_id "
+        "SELECT a.*, s.expires_at FROM sessions AS s JOIN accounts AS a ON a.id=s.account_id "
         "WHERE s.token_hash=? AND a.disabled=0 AND s.expires_at != s.created_at",
         (_hash(token),),
     ).fetchone()
     if row is None or now >= datetime.fromisoformat(str(row["expires_at"])):
         return None
-    account = _account(row)
-    return SessionAccount(
-        **{f.name: getattr(account, f.name) for f in fields(Account)},
-        last_used_at=datetime.fromisoformat(str(row["last_used_at"])),
-    )
+    return _account(row)
+
+
+def _is_due(last_used_at: object, now: datetime) -> bool:
+    """The one rule: a session last used ``REFRESH_AFTER`` or more ago is due for a refresh."""
+    return now - datetime.fromisoformat(str(last_used_at)) >= REFRESH_AFTER
+
+
+def refresh_due(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
+    """Whether ``token`` names a session whose last use is ``REFRESH_AFTER`` or more ago. A read:
+    it writes and locks nothing, and no session means not due. ``refresh`` decides for itself,
+    under the write lock, whether the session may be extended."""
+    utc_text(now)  # rejects a naive time
+    if not TOKEN.fullmatch(token):
+        return False
+    row = db.execute(
+        "SELECT last_used_at FROM sessions WHERE token_hash=?", (_hash(token),)
+    ).fetchone()
+    return row is not None and _is_due(row["last_used_at"], now)
 
 
 def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
@@ -103,7 +108,7 @@ def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
             return False  # no session, a disabled account, or a revoked row
         if now >= datetime.fromisoformat(row["expires_at"]):
             return False
-        if now - datetime.fromisoformat(row["last_used_at"]) < REFRESH_AFTER:
+        if not _is_due(row["last_used_at"], now):
             return False
         start = now.astimezone(UTC)
         db.execute(

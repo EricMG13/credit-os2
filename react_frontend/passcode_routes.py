@@ -46,7 +46,7 @@ POLICY = (
 )
 PREFIX = "/front-assets/"
 OPEN_GETS = frozenset({"/sign-in", "/auth/me", *auth_gate.SIGN_IN_ASSETS})
-OPEN_POSTS = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
+OPEN_POSTS = auth_gate.SESSION_POSTS
 
 
 def front_assets(dist: Path) -> dict[str, Path]:
@@ -55,6 +55,9 @@ def front_assets(dist: Path) -> dict[str, Path]:
     Each other entry is logged once, by name. More than ``MOST_ASSETS`` raises ``ValueError``: an
     arbitrary sixteen is never served. A missing folder is an empty list."""
     folder = dist / "front-assets"
+    if folder.is_symlink():
+        log.warning("front-assets is a link and is not served")
+        return {}
     try:
         entries = sorted(folder.iterdir())
     except (FileNotFoundError, NotADirectoryError):
@@ -87,13 +90,19 @@ def read_front_page(dist: Path) -> bytes | None:
 
 
 def with_renewal(
-    handler: http_base.Handler, reply: http_base.Reply, token: str | None
-) -> tuple[str, ...]:
-    """The reply's cookies, with the renewed session cookie added when ``token`` was renewed and the
-    reply does not itself set or clear that cookie. The token does not change."""
+    handler: http_base.Handler, reply: http_base.Reply, token: str | None, folder: Path
+) -> http_base.Reply:
+    """The reply to send: ``reply`` itself, or, when ``token`` was renewed, still names a live
+    session and the reply does not itself set or clear the session cookie, a copy with the renewed
+    cookie added and its ``Cache-Control`` (any letter case) replaced by ``no-store``, so that no
+    shared cache can store a reply that carries a session. The token does not change."""
     name = auth_gate.session_cookie_name(handler)
-    if token is None or auth_gate.sets_session_cookie(reply, name):
-        return reply.cookies
+    if (
+        token is None
+        or auth_gate.sets_session_cookie(reply, name)
+        or not auth_gate.still_live(folder, token)
+    ):
+        return reply
     renewed = auth_routes._cookie(
         name=name,
         value=token,
@@ -101,7 +110,14 @@ def with_renewal(
         max_age=int(sessions.SESSION_LENGTH.total_seconds()),
         secure=auth_routes._is_secure(handler),
     )
-    return (*reply.cookies, renewed)
+    headers = {k: v for k, v in reply.headers.items() if k.lower() != "cache-control"}
+    headers["Cache-Control"] = "no-store"
+    return http_base.Reply(reply.status, reply.body, headers, cookies=(*reply.cookies, renewed))
+
+
+def _refused(status: int, text: str) -> http_base.Reply:
+    """A refusal that, like every reply of these routes, says ``Referrer-Policy: no-referrer``."""
+    return http_base.Reply(status, {"error": text}, {"Referrer-Policy": "no-referrer"})
 
 
 def _security_headers() -> dict[str, str]:
@@ -145,7 +161,7 @@ class PasscodeRoutes:
         """Only sign-out is answered here; the sign-in and invite routes come in a later change."""
         if url.path == "/auth/sign-out":
             if url.query or url.fragment:
-                return http_base.refuse(400, "invalid sign-out request")
+                return _refused(400, "invalid sign-out request")
             return self._sign_out(handler)
         return None
 
@@ -156,13 +172,13 @@ class PasscodeRoutes:
         account: store.Account | None,
     ) -> http_base.Reply:
         if url.query or url.fragment:
-            return http_base.refuse(400, "a query is not accepted here")
+            return _refused(400, "a query is not accepted here")
         if (redirect := auth_routes._canonical_localhost(handler, url)) is not None:
             return redirect
         if account is not None:
             return http_base.Reply(303, b"", {"Location": "/workspace", **_security_headers()})
         if self.page is None:
-            return http_base.refuse(404, "not found")
+            return _refused(404, "not found")
         return http_base.Reply(
             200,
             self.page,
@@ -178,11 +194,14 @@ class PasscodeRoutes:
     def _asset(path: Path) -> http_base.Reply:
         data = http_base.read_regular(path, log)
         if data is None:
-            return http_base.refuse(404, "not found")
+            return _refused(404, "not found")
         cache = "public, max-age=31536000, immutable" if HASHED.search(path.name) else "no-store"
-        return http_base.Reply(
-            200, data, {"Content-Type": TYPES[path.suffix], "Cache-Control": cache}
-        )
+        headers = {
+            "Content-Type": TYPES[path.suffix],
+            "Cache-Control": cache,
+            "Referrer-Policy": "no-referrer",
+        }
+        return http_base.Reply(200, data, headers)
 
     def _sign_out(self, handler: http_base.Handler) -> http_base.Reply:
         """End the request's session and clear its cookie, sent in ``cookies`` as the spec says."""

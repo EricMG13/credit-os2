@@ -21,6 +21,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
 
 log = logging.getLogger(__name__)
+RENEWAL_WAIT_MS = 1000
 
 __all__ = [
     "COOKIE",
@@ -28,6 +29,7 @@ __all__ = [
     "LIBRARY_PATHS",
     "OPEN_GETS",
     "OPEN_PAIRS",
+    "SESSION_POSTS",
     "SIGN_IN_ASSETS",
     "check",
     "renew",
@@ -35,6 +37,7 @@ __all__ = [
     "session_cookie_name",
     "session_token",
     "sets_session_cookie",
+    "still_live",
 ]
 
 COOKIE = "credit_os_session"
@@ -118,37 +121,66 @@ def session_account(
         db.close()
 
 
-# The posts that replace or may end the session they were sent with are never renewed.
-KEEPS_SESSION = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
+# The posts that start, replace or end a session (and are open when signed out) are never renewed.
+SESSION_POSTS = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
 DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
+
+
+def _quick_db(folder: Path) -> sqlite3.Connection:
+    """The store for the renewal: a lock is waited for at most ``RENEWAL_WAIT_MS``."""
+    db = store.open_db(folder, create=False)
+    db.execute(f"PRAGMA busy_timeout={RENEWAL_WAIT_MS}")
+    return db
+
+
+def _failed(error: Exception) -> None:
+    """Log a failed renewal read (SQLite's error name or ``unknown``; never a message or token)."""
+    log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
 
 
 def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
-    the store was written, else None. The last use comes with the account, so the store is not
-    opened for writing otherwise. A locked store is logged (no token) and the request goes on: the
-    session is still valid by its stored expiry (documented fail-open, spec section 5)."""
+    the store was written, else None. The store is read first and opened for writing only when a
+    refresh is due. ``sqlite3.OperationalError`` (a locked store) fails open: logged, the request
+    goes on, and the session is still valid by its stored expiry. Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
-    if handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path)):
-        return None
-    now = datetime.now(UTC)
-    last_used = getattr(account, "last_used_at", None)
-    if last_used is None or now - last_used < sessions.REFRESH_AFTER:
+    if account is None or (
+        handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
+    ):
         return None
     token = session_token(
         handler.headers.get_all("Cookie") or [], name=session_cookie_name(handler)
     )
     if token is None:
         return None
+    now = datetime.now(UTC)
     try:
-        db = store.open_db(folder, create=False)
+        db = _quick_db(folder)
         try:
+            if not sessions.refresh_due(db, token, now=now):
+                return None
             return token if sessions.refresh(db, token, now=now) else None
         finally:
             db.close()
     except sqlite3.OperationalError as error:
-        log.warning("session renewal failed (%s)", type(error).__name__)
+        _failed(error)
         return None
+
+
+def still_live(folder: Path, token: str) -> bool:
+    """Whether ``token`` still names a live session, read just before its renewed cookie is sent,
+    so a reply that finishes after a sign-out or a new sign-in does not put the old cookie back.
+    The gap between this read and the browser is accepted. It fails closed: a store that cannot
+    be read counts as not live, is logged, and no cookie is sent; the reply itself is unchanged."""
+    try:
+        db = _quick_db(folder)
+        try:
+            return sessions.session_account(db, token, now=datetime.now(UTC)) is not None
+        finally:
+            db.close()
+    except (sqlite3.Error, OSError, store.StoreError) as error:
+        _failed(error)
+        return False
 
 
 def check(
@@ -174,6 +206,9 @@ def check(
         opened = is_open(handler.command, path)
     if opened:
         return None
+    policy = {} if is_open is None else {"Referrer-Policy": "no-referrer"}  # the switch's refusals
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
-        raise http_base.Reply(303, b"", {"Location": "/sign-in", "Cache-Control": "no-store"})
-    raise http_base.refuse(401, "sign in first")
+        raise http_base.Reply(
+            303, b"", {"Location": "/sign-in", "Cache-Control": "no-store", **policy}
+        )
+    raise http_base.Reply(401, {"error": "sign in first"}, policy)
