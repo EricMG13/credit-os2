@@ -187,12 +187,14 @@ def test_whether_a_figure_is_held_does_not_change_with_the_new_wording(rounding:
         for figure in dict.fromkeys(_figures(passage, passage=True)):
             for held_text in GRID_HELD:
                 held = _held_figures([_stated(f"| R | {cell} |") for cell in (held_text,) if cell])
-                # Main's rule (owner 2026-12-14): a held figure of another known currency holds
-                # nothing; a figure with no currency agrees with every held figure.
-                if figure.ccy is not None:
-                    held = [h for h in held if _ccy_agree(figure.ccy, h.ccy)]
-                same = [h for h in held if h.number == figure.number]
-                frozen = _exact_match(figure, same) or (rounding and _rounding_match(figure, held))
+                # Main's rule (owner 2026-12-14), applied to the frozen oracle only: a held
+                # figure of another known currency holds nothing; a figure with no currency
+                # agrees with every held figure. The implementation gets the unfiltered list.
+                usable = [h for h in held if _ccy_agree(figure.ccy, h.ccy)]
+                same = [h for h in usable if h.number == figure.number]
+                frozen = _exact_match(figure, same) or (
+                    rounding and _rounding_match(figure, usable)
+                )
                 problem = _fidelity_problem(figure, held, allow_rounding=rounding)
                 assert (problem is None) == frozen, (passage, held_text, rounding, problem)
                 checked += 1
@@ -308,6 +310,11 @@ def test_cp8_is_offered_digits_it_can_use_and_every_other_module_the_billions() 
     assert not any("check 8" in i.lower() for i in prose_issues(fixed))
     assert _passage_issues([offered], CP8_PACK) == []
     assert _passage_issues(["Net debt $6.26bn rose."], CP8_PACK) != []
+    # A rounded passage figure is offered with the held figure's own digits, not its own.
+    (rounded,) = figure_issues(
+        handoff("Net debt (USD 6,261 million) rose.", "6261.4 US$m"), exact=True
+    )
+    assert "for example `$6,261.4mm`" in rounded
 
 
 def test_exact_changes_what_is_offered_and_never_what_is_refused() -> None:
@@ -373,3 +380,25 @@ def test_the_cp4c_fulcrum_example_sentence_passes_the_figure_check() -> None:
     cells = ("200 EUR millions", "400 EUR millions", "700 EUR millions", "50%", "25%")
     text = handoff(f"The fulcrum moves: {example} is whole.", *cells)
     assert figure_issues(text) == ()
+
+
+@pytest.mark.parametrize("exact", [False, True])
+@pytest.mark.parametrize(
+    ("passage", "held"),
+    [
+        ("Revenue was USD 1,534 million.", "(1,534) USD million"),
+        ("Revenue was USD 486 million.", "(486) USD million"),
+        ("Revenue was USD 3,200 million.", "(3,200) USD million"),
+        ("Revenue was USD 1,534 million.", "12.5 US$m (USD 1,534 million of it)"),
+        ("Revenue was EUR 250 million.", "(EUR 250 million)"),
+        ("Revenue was USD 10,000 million.", "(10,000) USD million"),
+    ],
+)
+def test_the_cell_a_held_only_message_offers_clears_the_issue(
+    passage: str, held: str, exact: bool
+) -> None:
+    import re
+
+    (issue,) = figure_issues(handoff(passage, held), exact=exact)
+    (cell,) = re.findall(r"table cell of its own, without brackets, for example `([^`]*)`", issue)
+    assert figure_issues(handoff(passage, held, cell), exact=exact) == ()

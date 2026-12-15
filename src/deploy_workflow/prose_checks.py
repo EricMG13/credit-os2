@@ -1966,7 +1966,19 @@ def _bracket_problem(
         or (allow_rounding and _rounding_match(bare, stated))
     ):
         return None
-    text = _example_amount(figure, stated, allow_rounding=allow_rounding and not exact_examples)
+    shown = figure
+    if exact_examples:
+        # CP-8 compares digits: offer the held figure's own, not the passage's rounding of them.
+        own = next(
+            (h for h in stated if _held_reading(bare, h, allow_rounding=allow_rounding)), None
+        )
+        if own is not None:
+            shown = figure._replace(
+                number=own.number,
+                raw_places=own.raw_places,
+                unit=own.unit or own.inferred_scale or figure.unit,
+            )
+    text = _example_amount(shown, stated, allow_rounding=allow_rounding and not exact_examples)
     return (
         f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
         "minus. If it is positive, write it without the brackets, for example "
@@ -2376,16 +2388,16 @@ def _held_only_in(
     with another unit, or not at all)."""
     if figure.bracketed:
         return None
-    code = _figure_key(figure)[3]
 
     def own_currency(figures: list[_Figure]) -> list[_Figure]:
-        return [h for h in figures if code is None or _figure_key(h)[3] in (None, code)]
+        return [h for h in figures if _ccy_agree(figure.ccy, h.ccy)]
 
     same = [h for h in held if h.number == figure.number]
     bracketed = [
         h
         for h in own_currency(same)
-        if not figure.negative
+        if h.bracketed
+        and not figure.negative
         and _exact_match(figure._replace(negative=h.negative, bracketed=h.bracketed), [h])
     ]
     if len(bracketed) < len(same):
@@ -2396,7 +2408,7 @@ def _held_only_in(
         return None
     written = ", ".join(dict.fromkeys(h.shown for h in bracketed[:3]))
     reason = (_IN_BOTH if in_note else _IN_BRACKETS) if bracketed else _IN_A_NOTE
-    text = _example_amount(figure, [*held, *noted], allow_rounding=not exact)
+    text = _example_amount(figure, [*held, *noted], allow_rounding=False)
     fix = (_FIX_BRACKETS if bracketed else _FIX_NOTE).format(text=text.removeprefix("-"))
     if not bracketed and figure.negative:
         fix = _FIX_NOTE.format(text=text)
