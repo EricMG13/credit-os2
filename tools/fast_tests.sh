@@ -10,8 +10,8 @@ fi
 head=$(git rev-parse HEAD)
 deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
 uv sync --locked --group dev --extra work-pc
-# One shard per core, all at once (hook in tests/conftest.py).
-shards=${FAST_TESTS_SHARDS:-$(nproc)}
+# Ten shards, as CI ran them, all at once (hook in tests/conftest.py).
+shards=${FAST_TESTS_SHARDS:-10}
 logs=$(mktemp -d)
 pids=()
 for ((i = 0; i < shards; i++)); do

@@ -182,7 +182,7 @@ npm --prefix web test
   merges, `tools/fast_tests.sh` passes on its head commit, in a cloud worker, never on the owner's Mac ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)): the tests
   marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
   `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
-  Signal's included. It runs them in parallel shards, one per core
+  Signal's included. It runs them in 10 parallel shards, as CI did
   (`FAST_TESTS_SHARDS` overrides). It needs `npm --prefix web ci` first.
 - `checks.yml`, on every pull request and by hand: the changed-code gate and the import
   direction above. The connected
