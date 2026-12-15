@@ -25,8 +25,8 @@ function itself, never reaches them); an attempt on another thread fails the tes
 teardown. A test may still replace ``fetch._resolve`` with its own answer (``monkeypatch.setattr``
 after this fixture).
 
-``pytest_collection_modifyitems`` splits the run into shards when ``PYTEST_SHARD_TOTAL`` is above 1
-(``checks.yml``'s fast-tests matrix); with no such variable nothing changes.
+``pytest_collection_modifyitems`` splits the run into shards when ``PYTEST_SHARD_TOTAL`` is above
+1; with no such variable nothing changes.
 """
 
 from __future__ import annotations

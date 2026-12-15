@@ -10,19 +10,15 @@ import time
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import pr_combined_check as runner
 
 
-def test_sync_matches_the_fast_tests_job():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/checks.yml").read_text())
-    steps = workflow["jobs"]["fast-tests-shard"]["steps"]
-    (sync,) = [
-        shlex.split(step["run"]) for step in steps if step.get("run", "").startswith("uv sync ")
-    ]
+def test_sync_matches_the_fast_tests_script():
+    script = (ROOT / "tools/fast_tests.sh").read_text().splitlines()
+    (sync,) = [shlex.split(line) for line in script if line.startswith("uv sync ")]
     assert [arg for arg in runner.SYNC if arg != "--offline"] == sync
     assert runner.SYNC.count("--offline") == 1
 
