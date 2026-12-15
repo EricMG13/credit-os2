@@ -2079,20 +2079,31 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 985,852 to 985,620 (-232).
 # relative_value: 1,132,885 to 1,132,584 (-301).
 # short_snapshot: 171,615 to 171,546 (-69).
+# 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text): remeasured on the merge with the
+# number style commit (3af81c090); every pathway grows by +303, each ceiling the measured total.
+# credit_screening: 370,608 to 370,911 (+303).
+# lite_credit_assessment: 740,473 to 740,776 (+303).
+# credit_snapshot: 1,704,731 to 1,705,034 (+303).
+# covenant_refinancing: 1,192,177 to 1,192,480 (+303).
+# distressed_restructuring: 1,229,332 to 1,229,635 (+303).
+# earnings_update: 702,055 to 702,358 (+303).
+# portfolio_decision: 985,620 to 985,923 (+303).
+# relative_value: 1,132,584 to 1,132,887 (+303).
+# short_snapshot: 171,546 to 171,849 (+303).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 370_608,
+    "credit_screening": 370_911,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 740_473,
-    "credit_snapshot": 1_704_731,
-    "covenant_refinancing": 1_192_177,
-    "distressed_restructuring": 1_229_332,
-    "earnings_update": 702_055,
-    "portfolio_decision": 985_620,
-    "relative_value": 1_132_584,
-    "short_snapshot": 171_546,
+    "lite_credit_assessment": 740_776,
+    "credit_snapshot": 1_705_034,
+    "covenant_refinancing": 1_192_480,
+    "distressed_restructuring": 1_229_635,
+    "earnings_update": 702_358,
+    "portfolio_decision": 985_923,
+    "relative_value": 1_132_887,
+    "short_snapshot": 171_849,
 }
 
 
@@ -2537,7 +2548,12 @@ def _with_quarter_and_ltm(raw: str) -> str:
         text,
         flags=re.MULTILINE,
     )
-    return text.replace(dated, "\n".join([dated, *periods]))
+    text = text.replace(dated, "\n".join([dated, *periods]))
+    # CF-1: the latest interim column keeps its year-earlier figures or names the period as a gap.
+    gaps = "| Severity | Gap |\n| --- | --- |\n| Minor | Q1 2024 is not stated |\n\n"
+    return re.sub(
+        r"## Gaps\n.*?(?=^## )", f"## Gaps\n\n{gaps}", text, flags=re.MULTILINE | re.DOTALL
+    )
 
 
 def test_a_cp1_answer_following_the_period_sentence_passes_the_check(tmp_path):  # G-28, G-29
@@ -10165,7 +10181,9 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md): "A figure in another currency is
 # `Not supplied: reported in <unit>`" gains "unless converted at a rate the sources state, as
 # step 3 allows"; nothing else in the block changed (was 0e1cae26d664...).
-CP1_CHECK_DIGEST = "cb7ecce133723825187343cc2e31dc30865e0635709b092394606f5147a18549"
+# Re-pinned 2026-12-15 (CF-1): the block gains the one year-earlier sentence for the latest
+# interim period of the income and cash flow statements (was cb7ecce13372...); nothing else changed.
+CP1_CHECK_DIGEST = "77c6d2d58420f730ee42eab09b6118ed3d22506814259e6f1e3e082859b2d350"
 MONEY_UNIT_DEFINITION = (
     "The money unit is the unit of Financial foundation's statements: `US$m` when they are in "
     "USD, else their currency code and `m` (`GBPm`, `EURm`, `CHFm`), in millions."

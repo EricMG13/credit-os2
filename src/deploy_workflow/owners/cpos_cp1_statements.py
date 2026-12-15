@@ -47,8 +47,9 @@ STATEMENTS = (
 STATEMENT_TAIL = ["Unit", "Basis", "Source"]
 
 
-def _findings(text: str) -> list[str]:
-    """The lines of `## Findings` outside code fences: the only place a table is read."""
+def _findings(text: str, section: str = "## Findings") -> list[str]:
+    """The lines of `section` (`## Findings`) outside code fences: the only place a table is
+    read."""
     kept: list[str] = []
     inside, fence = False, None
     for line in text.splitlines():
@@ -56,7 +57,7 @@ def _findings(text: str) -> list[str]:
         if marker in ("```", "~~~"):
             fence = None if fence == marker else (fence or marker)
         elif fence is None and line.startswith("## "):
-            inside = line.rstrip() == "## Findings"
+            inside = line.rstrip() == section
         elif fence is None and inside:
             kept.append(line)
     return kept
