@@ -31,7 +31,7 @@ not need it.
    single live service. `<SHARE>` holds a read-only release of the runtime, and the host launches
    the service from that release. Run data, the SQLite stores and the accounts stay on the host's
    local disk, never on `<SHARE>`. Colleagues open the office address in their browser, through
-   IT's proxy and Entra sign-in. Nobody else starts a second service.
+   IT's proxy and invite and passcode sign-in. Nobody else starts a second service.
 2. **Nothing about this PC is assumed.** The model's exact name, your search tool, installed
    versions, the proxy, the package sources, the browser-automation policy and the share path are
    unknown to this prompt. Find each one, and write it in `<RECORD>/ENVIRONMENT.md` with how you
@@ -101,7 +101,7 @@ not need it.
 6. List `<CORPUS>`: issuer, document types, latest period covered, and whether the issuer is
    public or private. Record file names and hashes only in `<RECORD>`.
 7. Ask the owner once for what is still missing, and IT through the owner: IT's office HTTPS
-   address, Entra tenant and client IDs, callback registration and Reader, Analyst and Admin test
+   address, the account store's folder and Reader, Analyst and Admin test
    identities; approved issuer cases (identity, case kind, as-of date); sanitised test files of
    each input kind with known answers; the legacy folder's adaptation notes; and, for Impeccable only, the owner's approved source
    to install it from (it is not in the repository). Secrets arrive
@@ -274,7 +274,7 @@ most it can cost; the offline rows that show readiness; how to stop it; and what
 afterwards.
 
 **All seven integrations must be live at go-live:** RSS feeds, SEC filings, FRED/ICE market data,
-Signal AI, the vendor email bridge, Teams cards and Entra sign-in. Enable one at a time. If IT or
+Signal AI, the vendor email bridge, Teams cards and invite and passcode sign-in. Enable one at a time. If IT or
 the firm refuses one because it is not approved, tell the owner, propose an approved alternative
 that delivers the same outcome, and log the switch in `ADAPTATIONS.md` with who refused and who
 approved the alternative. An integration that is neither live nor replaced blocks gate 4.
@@ -300,7 +300,7 @@ accepted handoffs and the published pages. If the four runs' recorded spend woul
 stop before the next Submit and ask the owner. Signal AI spends under its own monthly cap
 ([ruling](../rulings/2026-11-25-signal-ai-pass.md)); present that cap at its own gate 2.
 
-**Office sign-in before gate 4.** Entra sign-in and HTTPS (Platform P15, P16) are proven in this
+**Office sign-in before gate 4.** invite and passcode sign-in and HTTPS (Platform P15, P16) are proven in this
 gate with an IT-provided test HTTPS address that forwards to the pilot root, and a first sign-in
 from a colleague's PC. The production office address is not switched until gate 4.
 

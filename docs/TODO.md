@@ -43,24 +43,20 @@ Owner decisions, 2026-11-25:
   (2026-11-26; this replaces "single machine, other users only have offline pages").
 - Signal, the library and run start are one app in one process. Done: ericmg13/credit-os2#83,
   merged 2026-11-25.
-- Sign-in uses Microsoft Entra ID with OpenID Connect. The authorization-code flow with PKCE is
-  the one described in the note the owner attached.
-- Token checking uses Microsoft's `msal` library, a new pinned dependency.
-- Entra proves who the user is. A first sign-in makes a Reader; a passcode the owner sets
-  makes the account an Analyst (Signal's writer) or an Admin (Signal's owner). Passcodes are
-  stored as hashes only (`docs/rulings/2026-11-25-registration-passcodes.md`).
+- People sign in with work email and their own passcode, set from an Admin's single-use invite
+  code (`docs/rulings/2026-12-14-front-page-and-invite-passcodes.md`). Entra ID and `msal` were removed.
 - Users with offline pages get Signal as a read-only snapshot of stories only. Threads and
   comments stay in the running service.
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 1 | Landing page: one entry point for the library, run start and Signal, where sign-in is applied | This repository | Not started |
-| 2 | Entra sign-in in the Python service with `msal`: identity checked server-side, a session cookie, and every API route and report or source download protected, not only the page controls | This repository, proved against a stand-in identity provider only | Merged in #119 and #129. Proven with the stand-in identity provider. Network activation remains open under item 7. |
+| 1 | Landing page: one entry point for the library, run start and Signal, where sign-in is applied | This repository | Built as the front page at `/sign-in`. |
+| 2 | Entra sign-in in the Python service with `msal`: identity checked server-side, a session cookie, and every API route and report or source download protected, not only the page controls | This repository, proved against a stand-in identity provider only | Replaced by invite codes and personal passcodes (2026-12-14 ruling). |
 | 3 | SQLite store for accounts, profile types, sessions and passcode hashes. No analytical data, no passwords | This repository | Merged in #108 and #119. Native Windows acceptance remains open under item 15. |
-| 4 | Registration on first Entra sign-in: a first sign-in creates a Reader; a valid passcode makes the account an Analyst or an Admin | This repository | Merged in #129. Tested with the stand-in identity provider. |
+| 4 | Registration on first Entra sign-in: a first sign-in creates a Reader; a valid passcode makes the account an Analyst or an Admin | This repository | Replaced by invite codes and personal passcodes (2026-12-14 ruling). |
 | 5 | Replace Signal's display-name cookie (`deploy_workflow.signal.identity.current_user`) with the signed-in account, and move the owner's source and AI-cap powers into the browser | This repository | Merged in #131 and #133. Profile-gated run submission also merged in #135. |
 | 6 | Read-only Signal snapshot for offline pages: stories only, no threads, comments or posting. May not be needed now that colleagues use the live app; owner to confirm | This repository | Not started |
-| 7 | **Full deployment: Entra app registration limited to the organisation's own tenant, tenant and client ids, the network address, a certificate colleagues' browsers trust, any firewall rule, and a sign-in with real work accounts from a colleague's PC** | **Work PC only, with IT** | Not started |
+| 7 | Full deployment: the network address, a certificate colleagues' browsers trust, any firewall rule, and a sign-in with an invited account from a colleague's PC | **Work PC only, with IT** | Not started |
 | 8 | Security audit of the sign-in code with `cloudflare/security-audit-skill` once items 2 to 5 exist | This repository | Not started |
 | 14 | Serve office users over the IT-managed HTTPS reverse proxy with a fixed public origin and request limits. | Repository implementation complete. Office IT owns deployment. | D-06 selected the proxy. The app and standalone Run Start listener bind to loopback. Offline proxy-origin, session and protected-route tests passed. Item 7 covers the trusted certificate and real tenant sign-in from a colleague’s PC. |
 | 15 | Before sign-in can switch on (slice 3): the account store's folder check on Windows and for access-control lists, which slice 1 leaves unchecked (ruling R17 in #108); a person whose display name and bracketed name are both taken cannot register, and display names have no cap while Signal cuts user names at 60 characters (#108 pre-merge review L1, L2) | This repository; Windows check on the work PC | Done in #119 (folder rules in `store.open_db`: Linux POSIX ACL refused, Windows folder inside `%LOCALAPPDATA%`; display names first free of three candidates, at most 60 characters). Left: run the Windows rule on the work PC; macOS ACLs stay unchecked |

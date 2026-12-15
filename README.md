@@ -28,26 +28,27 @@ Credit analysts can provide Excel workbooks as analysis inputs. The only workboo
 
 ## Sign-in and accounts
 
-The ordinary loopback launch reports sign-in as off when neither Entra ID is set.
+The ordinary loopback launch reports sign-in as off when no account store is named.
+Sign-in is on when the launch names an account store with `--accounts-dir` or
+`CREDIT_OS_ACCOUNTS_DIR`, an absolute private directory outside the shared `--root`.
 For office deployment, IT owns the trusted HTTPS hostname and terminates TLS at its proxy.
-Configure the tenant and client IDs together and set `CREDIT_OS_HTTPS_ORIGIN` to the dedicated
-origin, for example `https://credit-os.example.org`. The backend binds only to loopback and
-enforces that configured host and browser origin. The proxy forwards the configured Host and
-routes visitors to `/workspace`. Entra's redirect address is that origin plus `/auth/callback`.
-IT sets the connection deadline and per-client request limits at the proxy.
-The Work PC checklist confirms the real tenant, proxy, account roles and a colleague's access.
+Set `CREDIT_OS_HTTPS_ORIGIN` to the dedicated origin, for example
+`https://credit-os.example.org`. The backend binds only to loopback and enforces that configured
+host and browser origin. IT sets the connection deadline and per-client request limits at the proxy.
 
-An account store uses `CREDIT_OS_ACCOUNTS_DIR`, an absolute private directory outside the shared
-`--root`. The owner can set the Analyst or Admin passcode with the accounts command. The command
-reads the passcode at a terminal prompt.
+People sign in with their work email and their own passcode. An Admin invites each person in
+Settings, under Accounts, and passes on the code shown once; the person sets their passcode with
+it. The first Admin, and an Admin who is locked out, is invited from the host:
 
 ```sh
-uv run --locked python -m deploy_workflow.accounts --accounts-dir /path/to/private-accounts passcode set admin
+uv run --locked python -m deploy_workflow.accounts --accounts-dir /path/to/private-accounts accounts invite-admin --name "First Last" --email name@example.org
 ```
 
-The offline sign-in checks run the actual application, MSAL and a loopback identity provider.
-They use an explicit constructor dependency. The ordinary launcher has no flag or environment
-setting for that test provider.
+The command shows the code once at the terminal. No passcode is typed into a shell.
+Copy `accounts.db` before the first start of this version: an earlier version cannot open the
+store once it has been upgraded.
+`CREDIT_OS_ENTRA_TENANT` and `CREDIT_OS_ENTRA_CLIENT` are no longer used; a live start that
+finds either one stops and says so.
 
 ## Signal
 
