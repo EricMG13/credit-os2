@@ -4,6 +4,42 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — Core figures: an interim latest period needs its year-earlier figures (#779, merged `ad2f58826`)
+
+- **Scope:** Financial foundation's check sends a handoff back when the latest income statement (T4.4) or cash flow statement (T4.5) column is `Q1`–`Q3`, `H1` or `9M` and neither the same period a year earlier nor a `## Gaps` entry for it is present (D1121; `cpos_cp1_check.py`, `cpos_cp1_statements.py`, one sentence in `CP1_CHECK_BLOCK`). Stacked on #778 and #777.
+- **Answer key:** the spec's five cases for both statements pass. Of 20 saved Financial foundation handoffs the check sends back one, r11, which did leave out Q3 2025 and 9M 2025.
+- **Reviews:** task review slot A (mx-precise) and slot B (Gemini `gemini-4-neon-xhigh` via `agy -p`, the model that answered not confirmed by the client), both APPROVED, all seven Lows fixed. Four hand-applied mutants were each caught. On an earlier head (merge of `47213c501`): 8 affected test files, 2142 passed and 1 skipped; quality gate and `--checks security` 0 findings.
+- **Ledger** (not registered in the run ledger: `tools/dev_ledger.py approve` needs an owner approval card; review seats ran directly, not through `tools/dev_dispatch.py`):
+  - task=CF-1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n
+- **Not verified:** `tools/fast_tests.sh` on the merged head (the Actions run never started and was cancelled; requirement removed by the owner, 2026-12-15); pins after the last two money-style merges, beyond the PR's green CI; confidence-review, rewrite-tournament, sweep discover, `/code-review`, combined passes and the pre-merge review; any live model run with the new sentence.
+
+## 2026-12-15 — Lead rule stated as checked, and money style (#777, merged `7dd4a0180`; #778, merged `af483cff0`)
+
+- **Scope:** module instructions state the Lead rule exactly as the check applies it (#777), and money in sentences is written `$3.2bn` / `$250mm` (#778, D1112). Which figures pass or fail matches main `e6b42e219` (1,998,984 cases, 0 differences); 298 saved drafts, 0 differences.
+- **Reviews** (relayed by the Lead-rule session): mx-precise with fixes re-reviewed; Gemini Neon combined pass with 2 Lows fixed; `/code-review` with 2 nits fixed; a root-cause round restored 3 test asserts lost in a merge; the main-merge `_fidelity_problem` fix (currency message, unrounded cell, oracle, exact digits) re-reviewed as a pass. Codex seat a named gap. The unused `exact` parameter of `_held_only_in` is in the end batch.
+- **Ledger** (relayed by the Lead-rule session as one list for both PRs):
+  - task=LR-1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-3 agent=mx-feature route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-3a agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-3b agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-4a agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-5 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=LR-5a agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+- **Not verified:** fewer refusals, until the same modules run again; `tools/fast_tests.sh` on the merged heads (requirement removed by the owner, 2026-12-15); confidence-review, rewrite-tournament and sweep on #778.
+
+## 2026-12-15 — OCR: image pages (#759, merged `e6b42e219`) and Tesseract's second reading of every page (#760, merged `89600fa2f`)
+
+- **Scope:** a PDF page that is mostly an image is OCR'd beside its text (#759); every PDF page is also read by Tesseract and the figures compared, recorded in `second-reading.json` beside the pack, never read by a module (#760, D1119). Parser text and pack hashes unchanged.
+- **Trial** (Telenet, 189 pages): the parser and Tesseract agree on 97% of figures; of 15 OCR-only figures 12 were misreads and 3 real, all on image page 146, which #759 now reads.
+- **Reviews:** a task review on each (spec, then quality); #759 one Medium and Lows, #760 two Mediums and Lows, all fixed in round 1 with failing tests first, #760's scoped re-review passed.
+- **Gates:** quality gate and `--checks security` 0 findings on each.
+- **Ledger** (from the PR bodies; written by the OCR cloud session without sub-agents):
+  - task=ocr-image-pages agent=coordinator-direct route=claude-code/opus/default/subscription fix-rounds=1 gates-first-pass=n
+  - task=ocr-second-reading agent=coordinator-direct route=claude-code/opus/default/subscription fix-rounds=1 gates-first-pass=n
+- **Not verified:** no pre-merge or `/code-review` seat recorded; the library does not draw the record yet.
+
 ## 2026-12-15 — Codespace /tmp access-control list (fast test failures)
 
 - **Cause:** a Codespace's `/tmp` carries a default ACL; folders made there inherit it and the account store refuses them.
