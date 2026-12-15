@@ -7,7 +7,8 @@ in the allow-list below. Anything else runs both: an unnamed path, a rename or c
 diff, which is also what the shell script passes on any event but a pull request and when the
 checkout is not the request's merge commit with both parents.
 
-Where the shards are skipped, the tests in `TESTS_WHEN_SKIPPED` still run, in their own job.
+The workflow no longer runs Python tests (docs/rulings/2026-12-15-fast-tests-outside-ci.md), so it
+reads only `web=`.
 
 Standard library only: the workflow runs it with the runner's python3, before any install.
 """

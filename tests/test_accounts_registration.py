@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,8 +63,7 @@ def test_exact_claims_create_stable_reader_account(db: sqlite3.Connection) -> No
     second = _register(db)
 
     assert first.id == second.id
-    assert first.tenant_id == TENANT
-    assert first.object_id == OID
+    assert first.identity_key == json.dumps([TENANT, OID], separators=(",", ":"))
     assert first.given_name == "Rae"
     assert first.family_name == "Example"
     assert first.profile_type == "reader"

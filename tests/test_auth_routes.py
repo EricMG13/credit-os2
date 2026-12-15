@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
+from account_fixtures import make_account
 from auth_provider import (
     CLIENT_ID,
     TENANT_ID,
@@ -536,15 +537,13 @@ def test_disabled_identity_does_not_get_a_new_session(
     caplog.set_level(logging.DEBUG)
     db = store.open_db(accounts_dir)
     try:
-        account = store.register_reader(
+        account = make_account(
             db,
+            "A. Kovac",
+            "a.kovac@example.org",
+            now=datetime.now(UTC),
             tenant_id=TENANT_ID,
             object_id="00000000-0000-4000-8000-000000000102",
-            name="A. Kovac",
-            email="a.kovac@example.org",
-            given_name=None,
-            family_name=None,
-            now=datetime.now(UTC),
         )
         store.disable_account(db, account.id)
     finally:
