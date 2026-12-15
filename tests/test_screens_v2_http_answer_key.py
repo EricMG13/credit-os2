@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import sessions, store
 from react_frontend import Server, make_server
@@ -90,17 +91,17 @@ def _mint_accounts(accounts_dir: Path) -> tuple[str, str, str]:
             ("oid-b", "Analyst B", "analyst"),
             ("oid-adm", "Desk Admin", "admin"),
         ):
-            acct = store.register_reader(
+            acct = make_account(
                 db,
+                name,
+                f"{oid}@example.org",
+                role,
+                now=now,
                 tenant_id="t-1",
                 object_id=oid,
-                name=name,
-                email=f"{oid}@example.org",
                 given_name=name.split()[0],
                 family_name=name.split()[1],
-                now=now,
             )
-            store.set_profile_type(db, acct.id, role)
             tokens.append(sessions.mint_session(db, acct.id, now=now))
         return tokens[0], tokens[1], tokens[2]
     finally:

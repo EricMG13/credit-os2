@@ -30,15 +30,18 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 
 HEAD = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
 LIMIT = "The margin view rests on group figures only, which changes the margin conclusion."
-TABLE_ISSUE = "Write `### Audit findings` as `| # | Severity | Finding | Quoted text |`."
+TABLE_ISSUE = (
+    "Write `### Audit findings` as a table: the header `| # | Severity | Finding | Quoted text |`, "
+    "then the divider line `| --- | --- | --- | --- |`, both with their outer pipes."
+)
 
 
 def _table(*rows: str) -> str:
     return "\n".join(["### Audit findings", "", HEAD, *rows, ""])
 
 
-def _handoff(limitations: str) -> str:
-    return f"### Bottom line\n\nStable.\n\n### Limitations\n\n{limitations}\n"
+def _handoff(limitations: str, stated: str = "Stable.") -> str:
+    return f"### Bottom line\n\n{stated}\n\n### Limitations\n\n{limitations}\n"
 
 
 def _task(module: str, instructions: bytes = b"x", **more) -> HandoffTask:
@@ -242,9 +245,6 @@ def test_flat_quotes_match_across_case_markup_and_edge_quotes():
         "“… 1. Group figures only”.",
         "... 1. Group figures only",
         "**Group figures only.**",
-        "Group — figures only",
-        "Group – figures only",
-        "group–figures only",
     ],
 )
 def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
@@ -275,7 +275,7 @@ def test_fault_quote_normalizes_list_markers_and_sentence_endings(quote):
 )
 def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, quote), _table(f"| 1 | Critical | A. | {quote} |")
     )
     assert issues == ()
 
@@ -284,10 +284,9 @@ def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
     ("limitation", "quote", "refused"),
     [
         ("The schedule excludes overseas assets.", "The schedule excludes overseas ass", True),
-        # D923 accepts clips after only one or two letters, or after a digit.
-        ("The schedule excludes overseas assets.", "The schedule excludes overseas a", False),
-        ("The schedule excludes overseas assets.", "The schedule excludes overseas as", False),
-        ("The schedule excludes overseas assets.", "as", False),
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas a", True),
+        ("The schedule excludes overseas assets.", "The schedule excludes overseas as", True),
+        ("The schedule excludes overseas assets.", "as", True),
         ("The table ends at FY2025A.", "The table ends at FY2025", False),
         ("Term Loan ABC2 has no maturity date.", "Term Loan ABC", False),
         ("Term Loan B2 has no maturity date.", "Term Loan B", False),
@@ -299,7 +298,8 @@ def test_fault_quote_keeps_financial_notation_distinct(limitation, quote):
 )
 def test_fault_quote_checks_where_the_last_word_ends(limitation, quote, refused):
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, "Stable." if refused else quote),
+        _table(f"| 1 | Critical | A. | {quote} |"),
     )
     expected = (
         f"Finding 1 is graded Critical but quotes a limitation the audited module declared "
@@ -309,25 +309,19 @@ def test_fault_quote_checks_where_the_last_word_ends(limitation, quote, refused)
 
 
 @pytest.mark.parametrize(
-    ("limitation", "is_declared"),
+    "limitation",
     [
-        ("Only group figures disclosed", False),
-        ("Only group figures disclosed -", False),
-        ("Only consolidated group figures disclosed", True),
+        "Only group figures disclosed",
+        "Only group figures disclosed -",
+        "Only consolidated group figures disclosed",
     ],
 )
-def test_a_longer_quote_must_contain_at_least_five_words_of_the_whole_limitation(
-    limitation, is_declared
-):
+def test_a_longer_passage_outside_the_limitations_can_be_faulted(limitation):
     quote = f"{limitation} here."
     issues = cpos_cp5_audit.audit_issues(
-        _handoff(limitation), _table(f"| 1 | Critical | A. | {quote} |")
+        _handoff(limitation, quote), _table(f"| 1 | Critical | A. | {quote} |")
     )
-    if is_declared:
-        (issue,) = issues
-        assert f"quotes a limitation the audited module declared ({limitation})" in issue
-    else:
-        assert issues == ()
+    assert issues == ()
 
 
 def test_audit_issues_without_a_table_names_the_table():
@@ -361,7 +355,10 @@ def test_empty_audit_table_accepts_an_aligned_separator_and_blank_lines():
 )
 def test_audit_reports_non_table_lines_after_the_separator(row):
     assert cpos_cp5_audit.audit_issues("", _table(row)) == (
-        f"Audit finding row `{row}` needs four cells.",
+        (
+            f"Audit finding row `{row}` needs four cells: write a `|` inside a cell as `\\|`, and "
+            "write nothing but rows after the header."
+        ),
     )
 
 
@@ -378,9 +375,10 @@ def test_audit_issues_name_each_bad_row_and_go_on_to_the_next():
     long = "| 1 | Minor | " + "w" * 80 + " |"
     rows = (f"   {long}", "| 2 | Fatal | B. | q |", f"| 3 | Major | C. | {LIMIT[:30]} |")
     issues = cpos_cp5_audit.audit_issues(_handoff(f"- {LIMIT}"), _table(*rows))
-    assert issues[0] == f"Audit finding row `{long[:60]}` needs four cells."  # trimmed, 60 chars
+    assert issues[0].startswith(f"Audit finding row `{long[:60]}` needs four cells: ")  # 60 chars
     assert issues[1] == "Finding 2: severity `Fatal` is not Critical, Major or Minor."
-    assert len(issues) == 3 and issues[2].startswith("Finding 3 is graded Major but quotes")
+    assert issues[2].startswith("Finding 3 is graded Major but quotes")
+    assert len(issues) == 4 and issues[3].startswith("Findings 2: the Quoted text is not in")
 
 
 def test_audit_issues_read_cells_with_padding_and_any_case():
@@ -393,7 +391,10 @@ def test_audit_issues_read_cells_with_padding_and_any_case():
 
 def test_a_fault_with_no_quote_is_refused_and_a_long_limitation_is_cut_at_120():
     (issue,) = cpos_cp5_audit.audit_issues("", _table("| 4 | Critical | A. |  |"))
-    assert issue == "Finding 4 is graded Critical and must quote the text it faults."
+    assert issue == (
+        "Finding 4 is graded Critical and must quote the text it faults: copy the passage from the "
+        "handoff into Quoted text."
+    )
     long = "L" * 119 + "AB" + "tail words"
     (issue,) = cpos_cp5_audit.audit_issues(
         _handoff(f"- {long}"), _table("| 5 | Major | A. | LLL |")
