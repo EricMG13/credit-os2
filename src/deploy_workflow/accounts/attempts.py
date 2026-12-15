@@ -128,6 +128,13 @@ def take_back_in(db: sqlite3.Connection, receipt: Receipt) -> None:
     )
 
 
+def clear_in(db: sqlite3.Connection, *buckets: str) -> None:
+    """Delete the named buckets inside the caller's write transaction."""
+    _need_transaction(db, "clearing attempts")
+    for bucket in buckets:
+        db.execute("DELETE FROM sign_in_attempts WHERE bucket=?", (bucket,))
+
+
 def mint_device_in(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
     """Remember a new browser for the account and return its token, once.
 
