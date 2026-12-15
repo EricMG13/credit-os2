@@ -26,11 +26,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, NoReturn, TextIO
 
+from deploy_workflow.accounts import credentials, invites, passcodes, store
+
 if sys.platform == "win32":
     import ctypes
     import msvcrt
-
-from deploy_workflow.accounts import credentials, invites, passcodes, store
 
 _ENV_FOLDER = "CREDIT_OS_ACCOUNTS_DIR"
 _NO_FOLDER = f"error: name the account store's folder with --accounts-dir or {_ENV_FOLDER}"
