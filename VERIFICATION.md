@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — fast tests move out of CI (owner ruling)
+
+- **Scope:** `checks.yml` drops the fast-test shard, narrow and aggregate jobs; `tools/fast_tests.sh` and the ruling `docs/rulings/2026-12-15-fast-tests-outside-ci.md`; merged with `main` `8c4d89aca` (conflicts with #746 in three files).
+- **Gates on the merged tree:** 313 targeted tests passed; `quality_gate.py` found 0.
+- **Ledger:** no `/dev` run; written by the session, without sub-agents.
+  - task=fast-tests-outside-ci agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n
+- **Not verified:** `tools/fast_tests.sh` was not run, so the full fast suite has not run on this tree. No independent review. The owner directed the merge without waiting for CI.
+
 ## 2026-12-14 — RV book notices on the Market file section
 
 - **Scope:** `MarketFileSettings.tsx` lists the RV book reader's notices under `Header changes`, as sent. No reader or service change.
