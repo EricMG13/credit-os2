@@ -403,7 +403,10 @@ def test_kinds() -> None:
 
 def test_modes_and_export() -> None:
     instruments = {s.id for s in fields() if tuple(s.modes) == ("instruments",)}
-    assert instruments == {"tranche.key", "tranche.identity", "rv.Bloomberg", "rv.FIGI"}
+    assert instruments == {
+        *("tranche.key", "tranche.identity", "rv.Bloomberg", "rv.FIGI"),
+        *("rv.Peer 3Y DM", "rv.DM vs Peer", "rv.Peer Basis", "rv.RV Signal"),
+    }
     assert {s.id for s in fields() if not s.export} == {
         "issuer.key",
         "tranche.key",
@@ -561,7 +564,7 @@ def test_date_kinds_equal_rv_book_dates() -> None:
     assert {_rv_key(h) for h in read} == {
         s.row_keys[0] for s in fields() if s.row_path == "rv" and s.kind == "date"
     }
-    assert read == {"Maturity", "Next Call Date", "Quote Date"}
+    assert read == {"Maturity", "Next Call Date", "Quote Date", "Issue Date"}
 
 
 def test_index_build_leaks_no_loop_variables() -> None:

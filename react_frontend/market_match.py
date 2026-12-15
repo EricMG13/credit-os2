@@ -70,7 +70,11 @@ def _loans(rows: Sequence[RvRow]) -> list[dict[str, Any]]:
             {
                 "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
                 "figi": value_token(row.values.get("FIGI", _ABSENT)),
-                "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
+                "loanType": value_token(
+                    row.values.get(
+                        "Loan Name" if _cell_text(row, "Loan Name") else "Loan Type", _ABSENT
+                    )
+                ),
                 "ranking": value_token(row.values.get("Ranking", _ABSENT)),
                 "maturity": value_token(row.values.get("Maturity", _ABSENT)),
                 "size": value_token(row.values.get("Size", _ABSENT)),

@@ -380,7 +380,7 @@ describe("final audit: connected intake", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       const picker = await screen.findByLabelText("Model");
       // The model picker is in the closed "Model and modules" section of More context.
-      fireEvent.click(screen.getByRole("heading", { level: 3, name: "Model and modules" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Model and modules\b/u }));
       const luna = within(picker).queryByRole("option", { name: "GPT-6 Luna" });
       if (!efforts.includes("xhigh")) {
         expect(luna).toBeNull();
@@ -447,6 +447,7 @@ describe("final audit: connected intake", () => {
     await purpose();
     chooseControl("Run form level", "advanced");
     fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Model and modules\b/u }));
     const requested = screen.getByText("Requested modules", { exact: true }).closest("fieldset");
     if (!requested) throw new Error("Missing requested modules");
     fireEvent.click(within(requested).getByRole("checkbox", { name: /Source readiness/ }));
@@ -464,6 +465,7 @@ describe("final audit: connected intake", () => {
     await filledDocuments();
     await purpose();
     await reviewAndApprove();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
     chooseControl("Market view", "secondary");
     expect(

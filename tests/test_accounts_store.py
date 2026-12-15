@@ -75,8 +75,17 @@ def test_open_creates_folder_and_file(tmp_path: Path) -> None:
 
 def test_tables_and_meta(tmp_path: Path) -> None:
     db = open_db(tmp_path)
-    assert _tables(db) == ["accounts", "meta", "passcodes", "registration_attempts", "sessions"]
-    assert _meta(db, "schema_version") == "2"
+    assert _tables(db) == [
+        "accounts",
+        "devices",
+        "invites",
+        "meta",
+        "passcodes",
+        "registration_attempts",
+        "sessions",
+        "sign_in_attempts",
+    ]
+    assert _meta(db, "schema_version") == "3"
     h = _meta(db, "schema_hash")
     assert len(h) == 64 and h == h.lower() and all(c in "0123456789abcdef" for c in h)
     db.close()
@@ -85,20 +94,29 @@ def test_tables_and_meta(tmp_path: Path) -> None:
 def test_reopen(tmp_path: Path) -> None:
     open_db(tmp_path).close()
     db = open_db(tmp_path)
-    assert _meta(db, "schema_version") == "2"
-    assert _tables(db) == ["accounts", "meta", "passcodes", "registration_attempts", "sessions"]
+    assert _meta(db, "schema_version") == "3"
+    assert _tables(db) == [
+        "accounts",
+        "devices",
+        "invites",
+        "meta",
+        "passcodes",
+        "registration_attempts",
+        "sessions",
+        "sign_in_attempts",
+    ]
     db.close()
 
 
 def test_later_version_refused(tmp_path: Path) -> None:
     db = open_db(tmp_path)
-    db.execute("UPDATE meta SET value='3' WHERE key='schema_version'")
+    db.execute("UPDATE meta SET value='4' WHERE key='schema_version'")
     db.commit()
     db.close()
     with pytest.raises(StoreError) as err:
         open_db(tmp_path)
     assert "accounts.db" in str(err.value)
-    assert "later than this build's 2" in str(err.value)
+    assert "later than this build's 3" in str(err.value)
 
 
 def test_other_build_refused(tmp_path: Path) -> None:
@@ -115,18 +133,18 @@ def test_other_build_refused(tmp_path: Path) -> None:
 def test_raw_constraints(tmp_path: Path) -> None:
     db = open_db(tmp_path)
     ins = (
-        "INSERT INTO accounts(tenant_id, object_id, display_name, email, profile_type,"
-        " created_at) VALUES (?, ?, ?, 'e', ?, 'x')"
+        "INSERT INTO accounts(identity_key, display_name, email, profile_type,"
+        " created_at) VALUES (?, ?, 'e', ?, 'x')"
     )
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute(ins, ("t", "o", "n", "owner"))
+        db.execute(ins, ("k", "n", "owner"))
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO passcodes VALUES ('reader', x'00', x'00', 'x')")
-    db.execute(ins, ("t", "o", "n", "reader"))
+    db.execute(ins, ("k", "n", "reader"))
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute(ins, ("t", "o", "n2", "reader"))
+        db.execute(ins, ("k", "n2", "reader"))
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute(ins, ("t", "o2", "n", "reader"))
+        db.execute(ins, ("k2", "n", "reader"))
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO sessions VALUES ('h', 999, 'x', 'x', 'x')")
     db.close()
@@ -234,7 +252,7 @@ def test_concurrent_first_open(tmp_path: Path) -> None:
         for t in threads:
             t.join()
         assert errors == []
-        assert results == ["2"] * 4
+        assert results == ["3"] * 4
 
 
 # ---- accounts ----
@@ -251,8 +269,7 @@ def test_accounts_flow(db: sqlite3.Connection) -> None:
     a = _reg(db, given_name="Ana", family_name="Kovac")
     assert a == Account(
         id=1,
-        tenant_id="t-1",
-        object_id="o-1",
+        identity_key='["t-1","o-1"]',
         display_name="A. Kovac",
         email="a.kovac@example.org",
         given_name="Ana",
@@ -385,7 +402,7 @@ def _race(tmp_path: Path, trial: int, calls: list[dict[str, str]]):
     for t in threads:
         t.join()
     check = open_db(folder)
-    rows = check.execute("SELECT object_id, display_name FROM accounts").fetchall()
+    rows = check.execute("SELECT identity_key, display_name FROM accounts").fetchall()
     check.close()
     return out, errors, {(r[0], r[1]) for r in rows}, len(rows)
 
@@ -422,8 +439,8 @@ def test_race_one_name(tmp_path: Path) -> None:
         assert errors == []
         assert count == 2
         assert names in (
-            {("o-1", "A. Kovac"), ("o-2", "A. Kovac (a.kovac2)")},
-            {("o-1", "A. Kovac (a.kovac)"), ("o-2", "A. Kovac")},
+            {('["t-1","o-1"]', "A. Kovac"), ('["t-1","o-2"]', "A. Kovac (a.kovac2)")},
+            {('["t-1","o-1"]', "A. Kovac (a.kovac)"), ('["t-1","o-2"]', "A. Kovac")},
         )
 
 
@@ -852,8 +869,8 @@ def test_ensure_local_admin(tmp_path: Path) -> None:
     db = open_db(tmp_path / "store")
     try:
         acc = store_module.ensure_local_admin(db, "  Eric   Green ", now=T0)
-        exp = ("local", "local-user", "admin", False)
-        assert (acc.tenant_id, acc.object_id, acc.profile_type, acc.disabled) == exp
+        exp = ('["local","local-user"]', "admin", False)
+        assert (acc.identity_key, acc.profile_type, acc.disabled) == exp
         assert acc.display_name == "Eric Green"
         assert store_module.effective_analyst_name(acc) == "Eric G"
         same = store_module.ensure_local_admin(db, "Eric Stone", now=T0)

@@ -30,6 +30,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, NamedTuple
 
 import pytest
+from account_fixtures import make_account
 from auth_provider import (
     CLIENT_ID,
     TENANT_ID,
@@ -325,15 +326,13 @@ def serving(root: Path, web: Path, **options: object) -> Iterator[Server]:
 def _mint(accounts_dir: Path) -> str:
     db = store.open_db(accounts_dir)
     try:
-        account = store.register_reader(
+        account = make_account(
             db,
+            "A. Kovac",
+            "a.kovac@example.org",
+            now=datetime.now(UTC),
             tenant_id="t-1",
             object_id="o-1",
-            name="A. Kovac",
-            email="a.kovac@example.org",
-            given_name=None,
-            family_name=None,
-            now=datetime.now(UTC),
         )
         return sessions.mint_session(db, account.id, now=datetime.now(UTC))
     finally:
