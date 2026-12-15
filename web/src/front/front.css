@@ -72,8 +72,10 @@ body {
   pointer-events: none;
 }
 
+/* The opaque canvas rises over the panel only when the panel's 250 ms fade (.panel) has ended. */
 .dotfield.sweeping {
   z-index: 2;
+  transition: z-index 0s 250ms;
 }
 
 .panel {

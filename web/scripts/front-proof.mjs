@@ -350,6 +350,7 @@ async function tabOrder(page, name, mode, expected) {
 // The whole form can be reached by scrolling, at any window height.
 async function reachable(page, name, state, lastControl) {
   const symbol = await symbolOf(page);
+  record(name, `${state}: the symbol is found, so its position can be compared`, true, symbol.found, "");
   const seen = await page.evaluate(
     ({ selector, markRight, markFound }) => {
       window.scrollTo(0, 0);
@@ -385,6 +386,10 @@ async function symbolSteady(page, name) {
   await side.setViewportSize({ width: page.viewportSize().width, height: 360 });
   await side.goto(page.url());
   await ready(side);
+  // One painted frame after the page is ready, so the first capture sees the symbol drawn.
+  await side.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
   const before = await symbolOf(side);
   await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await side.locator('[role="alert"]').waitFor();
@@ -901,18 +906,27 @@ async function proveSweep(browser, base) {
   await fillSignIn(page, "proof-passcode-not-real");
   await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await page.waitForSelector(".panel.leaving");
-  const above = await page.evaluate(() => {
-    const z = (selector) =>
-      Number(getComputedStyle(document.querySelector(selector) ?? document.body).zIndex);
-    return z("canvas.dotfield.sweeping") > z(".panel");
-  });
+  // The opaque canvas stays under the panel while the panel's 250 ms fade runs, then covers it.
+  const layers = () =>
+    page.evaluate(() => {
+      const order = (selector) => {
+        const value = Number.parseInt(getComputedStyle(document.querySelector(selector)).zIndex, 10);
+        return Number.isNaN(value) ? 0 : value;
+      };
+      return { canvas: order("canvas.dotfield"), panel: order(".panel") };
+    });
+  await page.clock.runFor(100);
+  const during = await layers();
+  record(name, "sweep: at 100 ms the canvas is under the fading panel", true, during.canvas < during.panel, "");
   const at = async (ms, label) => {
     await page.clock.runFor(ms);
     await page.waitForTimeout(300);
     const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
     return [picture, page.url()];
   };
-  const [, earlyAddress] = await at(300, "300ms");
+  const [, earlyAddress] = await at(200, "300ms");
+  const after = await layers();
+  record(name, "sweep: at 300 ms the canvas is over the panel", true, after.canvas > after.panel, "");
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
@@ -934,7 +948,6 @@ async function proveSweep(browser, base) {
     await groundDistance(idle, await idle.screenshot()),
   ];
   await control.close();
-  record(name, "sweep: the field is above the form while it runs", true, above, "");
   record(
     name,
     "sweep: at 900 ms the picture is nearer the Workspace's ground than a page that does not sweep",

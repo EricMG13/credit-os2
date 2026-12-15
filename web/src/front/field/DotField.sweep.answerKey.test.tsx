@@ -95,6 +95,16 @@ describe("the slow-machine step-down", () => {
     }
     unchanged();
   });
+
+  it("a visible context loss of 3 s, then a restore, on 16.7 ms frames, changes nothing", () => {
+    mount();
+    run(16.7 * 90, 16.7);
+    lose();
+    settle(3000);
+    restore();
+    run(16.7 * 200, 16.7);
+    unchanged();
+  });
 });
 
 describe("the sweep into the Workspace", () => {
