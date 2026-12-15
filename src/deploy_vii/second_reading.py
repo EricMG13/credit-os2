@@ -33,15 +33,18 @@ from deploy_vii.contracts import Source
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
 SCHEMA = "second-reading/1"
-# A figure: digit groups joined by "." or ",", with an optional sign: "-12", "−12" (minus
-# sign), "–12" (en dash) or "(12)". A comma
+# A figure: digit groups joined by "." or ",", or a decimal with no leading digit (".5", but
+# "p.12" is "12"), with an optional sign: "-12", a minus sign or en dash, or "(12)". A currency
+# symbol may stand between the sign and the digits ("-$12", "(US$ 12)"), and a percent sign, or
+# after a currency symbol a money unit, before the closing bracket ("(12%)", "($12m)"). A comma
 # before exactly three digits is a thousands comma and is removed ("1,003.0" counts as "1003.0");
 # any other comma separates two figures ("2024,2025" is "2024" and "2025", as "2024, 2025" is).
 _FIGURE = re.compile(
-    r"((?<!\w)\(\s?)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
+    r"((?<!\w)\(\s?[^\S\n]*)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
     r"((?<![\w\-\u2212\u2013])[\-\u2212\u2013])?"  # a minus, not a hyphen: "-12", not "COVID-19"
-    r"(?<!\d)(\d+(?:[.,]\d+)*)"
-    r"(\s?\))?"
+    r"(?P<currency>(?:[A-Z]{1,2}\$|[$\u20ac\u00a3\u00a5])[^\S\n]*)?"
+    r"((?<!\d)\d+(?:[.,]\d+)*|(?<![\w.])\.\d+)"
+    r"((?:[^\S\n]*%|(?(currency)(?:bn|mm|mn|m|k)(?![A-Za-z])))?\s?[^\S\n]*\))?"
 )
 _SEPARATOR = re.compile(r",(?!\d{3}(?!\d))")
 _ADDED = f"\n\n{preparation.OCR_ADDED_HEADER}\n"
@@ -64,7 +67,7 @@ class Limits:
 def figures(text: str) -> Counter[str]:
     """Every figure in `text`, counted per occurrence, thousands commas removed."""
     found: Counter[str] = Counter()
-    for opening, minus, number, closing in _FIGURE.findall(text):
+    for opening, minus, _currency, number, closing in _FIGURE.findall(text):
         sign = "-" if minus or (opening and closing) else ""
         for index, part in enumerate(_SEPARATOR.split(number)):
             found[(sign if index == 0 else "") + part.replace(",", "")] += 1
