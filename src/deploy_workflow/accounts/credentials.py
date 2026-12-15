@@ -33,6 +33,8 @@ EMAIL_LIMIT = 254
 HASH_PLACES = 4  # 4 x 16 MiB of scrypt memory, plus headroom: the spec's 64 MB
 
 SALT_BYTES = 16
+DUMMY_SALT = secrets.token_bytes(SALT_BYTES)  # judged against when there is nothing to check
+DUMMY_HASH = bytes(64)
 _SCRYPT = {"n": 2**14, "r": 8, "p": 5, "dklen": 64, "maxmem": 64 * 1024 * 1024}
 _EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _places = threading.BoundedSemaphore(HASH_PLACES)
