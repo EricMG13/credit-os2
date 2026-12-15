@@ -1162,10 +1162,13 @@ async function proveSteps(browser, base, viewport) {
         await page.getByRole("button", { name: step, exact: true }).click();
         await page.waitForTimeout(mode === "moving" ? 1600 : 200);
         const seen = await page.evaluate(
-          ({ names: all, sentence }) => {
-            const box = [...document.querySelectorAll(".say, .stepsay")]
-              .find((one) => one.textContent.includes(sentence))
-              .getBoundingClientRect();
+          ({ names: all, sentence, chapter }) => {
+            // The chapter's own sentences: the other chapter's current one would answer for this one.
+            const inChapter = document.querySelectorAll(
+              `#explainer-${chapter} .say, #explainer-${chapter} .stepsay`,
+            );
+            const holder = [...inChapter].find((one) => one.textContent.includes(sentence));
+            const box = holder.getBoundingClientRect();
             const marked = [...document.querySelectorAll("[aria-current='step']")];
             return {
               marked: marked.map((one) => one.textContent).filter((text) => all.includes(text)),
@@ -1175,11 +1178,10 @@ async function proveSteps(browser, base, viewport) {
                 box.right <= innerWidth &&
                 box.top >= 0 &&
                 box.bottom <= innerHeight,
-              animation: getComputedStyle(document.querySelector(".now > .say, .now > .stepsay"))
-                .animationName,
+              animation: getComputedStyle(holder).animationName,
             };
           },
-          { names, sentence: sentences[i] },
+          { names, sentence: sentences[i], chapter: key },
         );
         const shot = path.join(out, `${name}-explainer-${mode}-${key}-${i + 1}.png`);
         await page.screenshot({ path: shot });

@@ -34,6 +34,8 @@ interface View {
   step: number;
 }
 
+// The explainer is a labelled region of its own below the page's one <main>; the bar's chapter list shares the name.
+const NAV_LABEL = "What is Credit OS";
 // The bar can be used once the page has scrolled past this share of the window's height.
 const BAR_AFTER = 0.75;
 // A chapter counts as reached this share of a window before its top.
@@ -62,8 +64,9 @@ function readScroll(): { view: View; picture: Picture } {
   const [y, height] = [window.scrollY, window.innerHeight];
   const place = (key: Chapter) => {
     const element = sectionOf(key);
-    const span = (element?.offsetHeight ?? 0) - height;
-    return { top: element ? topOf(element) : Infinity, span };
+    // A section with no height has not been laid out (or is not shown): it is never reached.
+    const laid = element !== null && element.offsetHeight > 0;
+    return { top: laid ? topOf(element) : Infinity, span: (element?.offsetHeight ?? 0) - height };
   };
   const [intro, flow, ai] = [place("intro"), place("flow"), place("ai")];
   const through = (chapter: { top: number; span: number }, count: number) =>
@@ -92,9 +95,10 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   const [size, setSize] = useState(viewportSize);
   const [view, setView] = useState<View>({ nav: "", stage: 0, step: 0 });
   const [usable, setUsable] = useState(false);
-  const feed = useRef<Feed>({ send: onPicture, last: "symbol/0" });
+  const feed = useRef<Feed>({ send: onPicture, last: "" });
   // Where a scroll the page started is going: until it arrives, the steps it passes are not marked.
   const arriving = useRef<number | null>(null);
+  const aiTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     feed.current.send = onPicture;
   });
@@ -127,11 +131,29 @@ export function Explainer({ onSignIn, onPicture }: Props) {
       arriving.current = null;
       update();
     });
-    for (const type of ["wheel", "touchstart", "keydown"])
+    // A person who takes over (a wheel, a touch, a key, or a press on the scroll bar) ends the wait.
+    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
       listen(type, () => {
         arriving.current = null;
       });
+    // The page may open part way down (a reload, a link to a chapter, a window widened again): read where
+    // it is once it is up. Not in the effect itself, which must not set state at once.
+    queueMicrotask(() => {
+      if (!stop.signal.aborted) update();
+    });
+    // The step sentences of "How it uses AI" begin under its heading, whatever lines the heading takes.
+    const title = aiTitle.current;
+    const section = sectionOf("ai");
+    const fit = () => {
+      if (!title || !section) return;
+      section.style.setProperty("--ai-head", `${String(title.offsetHeight)}px`);
+    };
+    fit();
+    listen("resize", fit);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    if (title) watch?.observe(title);
     return () => {
+      watch?.disconnect();
       stop.abort();
     };
   }, []);
@@ -140,11 +162,16 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   const [flow, lanes] = [flowGeo(d), laneGeo(d)];
   const pin = { height: size.height };
   const aiWidth = Math.min(size.width * 0.62, 820);
+  // Wait for a scroll to `top`, if it will scroll at all: a page already there gets no scroll and no
+  // scrollend, so nothing would end the wait.
+  const hold = (top: number) => {
+    arriving.current = Math.abs(window.scrollY - top) > ARRIVED ? top : null;
+  };
   const go = (key: Chapter, fraction: number) => {
     const element = sectionOf(key);
     if (!element) return;
     const top = topOf(element) + (element.offsetHeight - window.innerHeight) * fraction;
-    arriving.current = top;
+    hold(top);
     window.scrollTo({ top, behavior: scrollBehavior() });
   };
   // A person picks a step: it is marked and shown at once, and the page scrolls to it.
@@ -156,7 +183,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   const [repairFrom, repairTo] = [lanes.p(3), lanes.p(4)];
 
   return (
-    <div id="explainer" className="what">
+    <section id="explainer" className="what" aria-label={NAV_LABEL}>
       <header
         className={usable ? "bar on" : "bar"}
         style={{ paddingInline: d.margin }}
@@ -166,14 +193,14 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           type="button"
           className="home"
           onClick={() => {
-            arriving.current = 0;
+            hold(0);
             window.scrollTo({ top: 0, behavior: scrollBehavior() });
           }}
         >
           <Mark />
           <span>Credit OS</span>
         </button>
-        <nav aria-label="What is Credit OS">
+        <nav aria-label={NAV_LABEL}>
           {BAR_CHAPTERS.map(({ key, label }) => (
             <button
               type="button"
@@ -187,7 +214,17 @@ export function Explainer({ onSignIn, onPicture }: Props) {
             </button>
           ))}
         </nav>
-        <button type="button" className="primary small" onClick={onSignIn}>Sign in</button>
+        <button
+          type="button"
+          className="primary small"
+          onClick={() => {
+            // The page goes back to the form as the home button does.
+            hold(0);
+            onSignIn();
+          }}
+        >
+          Sign in
+        </button>
       </header>
 
       <section id="explainer-intro" className="chap" style={{ height: size.height * 1.35 }}>
@@ -205,7 +242,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
 
       <section id="explainer-flow" className="chap" style={{ height: size.height * 3.4 }}>
         <div className="pin" style={pin}>
-          <h2 className="head" style={{ left: d.margin }}>{FLOW_TITLE}</h2>
+          <h2 className="head" style={{ left: d.margin, right: d.margin }}>{FLOW_TITLE}</h2>
           <ol className="stages">
             {STAGES.map(([name, rows, sentence], k) => (
               <li key={name} className={mark(k, view.stage)}>
@@ -233,7 +270,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
                     </li>
                   ))}
                 </ul>
-                <p className="say" style={{ left: d.margin }}>
+                <p className="say" style={{ left: d.margin, right: d.margin }}>
                   <b aria-hidden="true">{name}</b>
                   {sentence}
                 </p>
@@ -245,7 +282,9 @@ export function Explainer({ onSignIn, onPicture }: Props) {
 
       <section id="explainer-ai" className="chap" style={{ height: size.height * 3.6 }}>
         <div className="pin" style={pin}>
-          <h2 className="head ai" style={{ left: d.margin, width: aiWidth }}>{AI_TITLE}</h2>
+          <h2 ref={aiTitle} className="head ai" style={{ left: d.margin, width: aiWidth }}>
+            {AI_TITLE}
+          </h2>
           {LANES.map((name, lane) => (
             <b key={name} className="lane" style={{ left: d.margin, top: lanes.bandY(lane, 0.03) }}>
               {name}
@@ -266,7 +305,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
                   >
                     {name}
                   </button>
-                  <p className="stepsay" style={{ left: d.margin }}>{sentence}</p>
+                  <p className="stepsay" style={{ left: d.margin, right: d.margin }}>{sentence}</p>
                 </li>
               );
             })}
@@ -282,6 +321,6 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           </span>
         </div>
       </section>
-    </div>
+    </section>
   );
 }
