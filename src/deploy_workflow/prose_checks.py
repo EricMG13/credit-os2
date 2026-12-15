@@ -1029,7 +1029,16 @@ class _Figure(NamedTuple):
     ccy: str | None = None  # the currency to compare: written, or the table's (`_ccy`)
 
 
-_CURRENCY_CODES = {"us$": "USD", "usd": "USD", "$": "USD", "eur": "EUR", "€": "EUR", "£": "GBP"}
+_CURRENCY_CODES = {
+    "us$": "USD",
+    "usd": "USD",
+    "$": "USD",
+    "eur": "EUR",
+    "€": "EUR",
+    "£": "GBP",
+    "¥": "JPY",
+    "￥": "JPY",
+}
 # A prefixed dollar (`A$`, `HK$`, `USD$`) is a figure's currency as written, but its key is its ISO
 # code, so `A$250 million` and `AUD 250 million` are one currency (notation, not a loss).
 _DOLLAR_CODES = {
@@ -1081,7 +1090,7 @@ _LISTED = (
 # every upper-case ISO 4217 code, word-like ones included. It is never taken from inside a longer
 # word and may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
 _MENTION = re.compile(
-    r"(?P<w>(?<![A-Za-z])[A-Za-z]+\$|[$€£¥]"
+    r"(?P<w>(?<![A-Za-z])[A-Za-z]+\$|[$€£¥￥]"
     r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
     r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
 )
@@ -1506,7 +1515,19 @@ def _find_scale_tokens(text: str) -> set[str]:
     return scales
 
 
+_PREFIX_SCALE = re.compile(
+    r"(?<![A-Za-z])(?:(?P<k>k|T)|(?P<m>M|(?i:Mio)\.?[ \t]*))(?P<c>USD|EUR|GBP|CHF)(?![A-Za-z])"
+)
+
+
+def _suffix_form(text: str) -> str:
+    """A heading's prefix scale written as the suffix form the readers know: `kEUR` and `TEUR`
+    (thousand euros) as `EURk`, `MEUR` and `Mio. EUR` as `EURm`."""
+    return _PREFIX_SCALE.sub(lambda f: f["c"] + ("k" if f["k"] else "m"), text)
+
+
 def _declared_scale(text: str) -> str | None:
+    text = _suffix_form(text)
     scales = _find_scale_tokens(text)
     if len(scales) != 1 or _find_unit_tokens(text):
         return None
@@ -1515,7 +1536,7 @@ def _declared_scale(text: str) -> str | None:
 
 def _declared_unit(text: str) -> str | None:
     units = _find_unit_tokens(text)
-    if len(units) != 1 or _find_scale_tokens(text):
+    if len(units) != 1 or _find_scale_tokens(_suffix_form(text)):
         return None
     return next(iter(units))
 
@@ -1557,7 +1578,7 @@ def _declared_ccy(text: str, bare: bool = False) -> str | None:
     dollar code directly followed by its `$` scale (`USD ($m)`) is that code. Anything else is
     unknown (`USD`, `Loans in USD`, `CAD-hedged debt ($m)`, `Non-USD ($m)`); a bare currency is
     read only as a whole unit cell."""
-    text = CODE.sub(" ", text).strip(" *_`")
+    text = _suffix_form(CODE.sub(" ", text)).strip(" *_`")
     mentions = list(_MENTION.finditer(text))
     if not mentions or _find_unit_tokens(text):
         return None
@@ -1681,27 +1702,36 @@ _CURRENCY_HEADING = re.compile(
     r"(?:currency|ccy)(?:\s+and\s+scale|\s*[&/]\s*scale)?", re.IGNORECASE
 )
 _OWN_AMOUNT_HEADING = re.compile(
-    r"amount|principal(?: outstanding)?|drawn|undrawn|commitment|committed|notional|face value"
+    r"amount(?: outstanding)?|principal(?: outstanding)?|outstanding|nominal|drawn|undrawn"
+    r"|commitment|committed|notional|face value"
     r"|(?:principal|drawn|undrawn|committed|outstanding|facility|notional) amount",
     re.IGNORECASE,
 )
 _SCALE_BRACKET = re.compile(rf"\s*\(\s*{_SCALE_WORDS}\s*\)$")
+_FOOTNOTE_MARKS = re.compile(r"(?:\s*(?:[*†‡¹²³⁴⁵⁶⁷⁸⁹⁰]|\[\d+\]))+$")
 
 
-def _currency_column(rows: list[list[str]]) -> tuple[int | None, set[int]]:
+def _currency_column(rows: list[list[str]], caption: str) -> tuple[int | None, set[int]]:
     """The one `Currency` column of a table, and the columns whose amounts are in it: only the
     headings of a figure that is its row's own amount (a carrying or market value, a revenue or a
     rate may be in another currency or not be money). The column is read only when every row
     states the same currency: with mixed rows it may be each row's denomination while the
-    amounts are all in one reporting currency."""
-    plain = [re.sub(r"[*_`]", "", h).strip() for h in rows[0]]
+    amounts are all in one reporting currency. A `Total` row and a row with no currency are
+    skipped, and so is the column when the line above the table (its heading or caption) names
+    a different currency."""
+    plain = [_FOOTNOTE_MARKS.sub("", re.sub(r"[*_`]", "", h).strip()) for h in rows[0]]
     columns = [i for i, h in enumerate(plain) if _CURRENCY_HEADING.fullmatch(h)]
     if len(columns) != 1:
         return None, set()
     stated = {
-        _declared_ccy(c[columns[0]], bare=True) if columns[0] < len(c) else None for c in rows[2:]
+        _declared_ccy(c[columns[0]], bare=True)
+        for c in rows[2:]
+        if columns[0] < len(c) and c[columns[0]] and c[0].casefold() != "total"
     }
+    named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", caption))]
     if len(stated) != 1 or None in stated:
+        return None, set()
+    if any(other is None or not _ccy_agree(next(iter(stated)), other) for other in named):
         return None, set()
     own = {
         i for i, h in enumerate(plain) if _OWN_AMOUNT_HEADING.fullmatch(_SCALE_BRACKET.sub("", h))
@@ -1725,7 +1755,7 @@ def _with_column_ccy(figures: list[_Figure], cell_text: str, ccy: str) -> list[_
     return [fig._replace(ccy=ccy)]
 
 
-def _table_block_figures(block: list[str]) -> list[_Figure]:
+def _table_block_figures(block: list[str], caption: str = "") -> list[_Figure]:
     rows = [_cells(line) for line in block]
     if len(rows) < 3 or not rows[1] or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
         return _figures("\n".join(block))
@@ -1735,19 +1765,19 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     col_scales = [_declared_scale(h) for h in headers]
     col_units = [_declared_unit(h) for h in headers]
     col_ccys = [_declared_ccy(h) for h in headers]
-    ccy_col, own_cols = _currency_column(rows)
+    ccy_col, own_cols = _currency_column(rows, caption)
     figures = _figures(block[0])
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
         # any other currency mention in the row makes the inferred one unknown
         named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", line))]
-        cells = _cells(line)
+        raw = _raw_cells(line)
         row_ccy_cell = None
-        if ccy_col is not None and ccy_col < len(cells):
-            row_ccy_cell = _declared_ccy(cells[ccy_col], bare=True)
+        if ccy_col is not None and ccy_col < len(raw):
+            row_ccy_cell = _declared_ccy(raw[ccy_col], bare=True)
         if any(other is None or not _ccy_agree(row_ccy_cell, other) for other in named):
             row_ccy_cell = None
-        for idx, cell_text in enumerate(_raw_cells(line)):
+        for idx, cell_text in enumerate(raw):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
                 inferred = (None, None, None)
@@ -1773,6 +1803,7 @@ def _held_figures(outside: list[str]) -> list[_Figure]:
     figures: list[_Figure] = []
     block: list[str] = []
     plain: list[str] = []
+    caption = ""  # the nearest non-blank line above the table
     fenced = False
 
     def flush_plain() -> None:
@@ -1781,9 +1812,11 @@ def _held_figures(outside: list[str]) -> list[_Figure]:
             plain.clear()
 
     def flush_block() -> None:
+        nonlocal caption
         if block:
-            figures.extend(_table_block_figures(block))
+            figures.extend(_table_block_figures(block, caption))
             block.clear()
+            caption = ""
 
     for line in outside:
         if line.lstrip().startswith(FENCE):
@@ -1797,6 +1830,7 @@ def _held_figures(outside: list[str]) -> list[_Figure]:
         else:
             flush_block()
             plain.append(line)
+            caption = line if line.strip() else caption
     flush_plain()
     flush_block()
     return figures
@@ -2354,7 +2388,11 @@ _NOTE_ONLY = (
 
 
 _SUFFIX = r"(?:mm|mn|mln|mio|bln|bn|tn|trn|[kmbt])?"
-_USD_WORDS = ("dollars?", f"usd{_SUFFIX}", "sofr")
+_PREFIX = r"(?:[kmt])?"  # `kEUR`, `MEUR`, `TEUR`
+# `dollars` after the name of another dollar's country is not the US dollar
+_OTHER_DOLLARS = ("canadian", "australian", "nz", "new zealand", "singapore", "hong kong", "taiwan")
+_US_DOLLARS = "".join(f"(?<!{name}\\s)" for name in _OTHER_DOLLARS) + "dollars?"
+_USD_WORDS = ("dollars?", f"{_PREFIX}usd{_SUFFIX}", "sofr")
 _CAD_WORDS = ("dollars?", f"cad{_SUFFIX}", "canadian", "corra")
 _AUD_WORDS = ("dollars?", f"aud{_SUFFIX}", "australian", "bbsw", "bbsy")
 _OTHER_DOLLAR_WORDS = (f"(?:nzd|sgd|hkd|twd|ntd|mxn|clp|ars){_SUFFIX}", "pesos?")
@@ -2365,12 +2403,12 @@ _CURRENCY_NAMES = {
         re.IGNORECASE,
     )
     for code, signs, words in (
-        ("EUR", "€", (f"eur{_SUFFIX}", "euros?", "euribor", "estr")),
+        ("EUR", "€", (f"{_PREFIX}eur{_SUFFIX}", "euros?", "euribor", "estr")),
         (
             "GBP",
             "£",
             (
-                f"gbp{_SUFFIX}",
+                f"{_PREFIX}gbp{_SUFFIX}",
                 f"stg{_SUFFIX}",
                 f"gbx{_SUFFIX}",
                 "sterling",
@@ -2379,9 +2417,9 @@ _CURRENCY_NAMES = {
                 "sonia",
             ),
         ),
-        ("CHF", "", (f"chf{_SUFFIX}", f"sfr{_SUFFIX}", "swiss", "francs?", "saron")),
+        ("CHF", "", (f"{_PREFIX}chf{_SUFFIX}", f"sfr{_SUFFIX}", "swiss", "francs?", "saron")),
         ("JPY", "[¥￥]", (f"jpy{_SUFFIX}", "yen", "japanese", "tonar?", "tibor")),
-        ("USD", r"\$", _USD_WORDS),
+        ("USD", r"\$", (_US_DOLLARS, *_USD_WORDS[1:])),
         ("CAD", r"\$", _CAD_WORDS),
         ("AUD", r"\$", _AUD_WORDS),
         ("$", r"\$", _USD_WORDS + _CAD_WORDS + _AUD_WORDS + _OTHER_DOLLAR_WORDS),
