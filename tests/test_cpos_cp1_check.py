@@ -491,8 +491,7 @@ def test_the_launcher_text_names_every_fixed_row_and_metric_and_is_short():
     # sentence (owner ruling C2) added 193 (5,337 -> 5,530), so it rises by the same 193
     # fix round H: the ratio-table words (the leverage and interest-cover tables stay `x`) and the
     # shortened reconciliation sentence net +8 (5,530 -> 5,538), so it rises by the same 8
-    # CF-1: the year-earlier sentence adds under 300
-    assert len(CP1_CHECK_BLOCK) <= 4_498 + 1_200 + 250 + 180 + 193 + 8 + 300
+    assert len(CP1_CHECK_BLOCK) <= 4_498 + 1_200 + 250 + 180 + 193 + 8
 
 
 def test_the_launcher_text_states_every_refusal_of_the_rulings_from_the_constants():
@@ -615,9 +614,82 @@ def test_the_instruction_sentence_says_what_the_year_earlier_check_tests():
     for spec in check.STATEMENTS[:2]:
         assert spec.heading in CP1_CHECK_BLOCK
     sentence = next(s for s in CP1_CHECK_BLOCK.split(". ") if "year earlier" in s)
-    for words in ("quarter, half year or nine months", "`Not supplied: <reason>`", "`## Gaps`"):
+    forms = [f"`{f}`" for f in check.INTERIM_FORMS]
+    expected = f"each {', '.join(forms[:-1])} or {forms[-1]} column ending the latest period"
+    for words in (expected, "`Not supplied: <reason>`", "`## Gaps`"):
         assert words in sentence, words
-    assert "Balance sheet" not in sentence
+    assert "`Q4`" not in sentence and "Balance sheet" not in sentence
+
+
+@pytest.mark.parametrize("form", check.INTERIM_FORMS)
+def test_every_interim_form_the_sentence_names_is_tested_and_q4_is_not(form):
+    year_end = ["FY2025", f"{form} 2026"]
+    assert len(core_issues(year_end)) == 1
+    assert core_issues(["FY2025", "Q4 2026"]) == []
+
+
+def test_a_header_that_is_not_a_period_is_refused_once_not_also_as_year_earlier():
+    text = "## Findings\n\n" + table(
+        "T4.4 Income statement",
+        ["Line item", "Q3 2025 restated", "Unit", "Basis", "Source"],
+        [["Revenue", "1", UNIT, BASIS, "10-K"]],
+    )
+    issues = check.cp1_issues(text)
+    assert any("is not a period" in i for i in issues)
+    assert not any("year-earlier" in i for i in issues)
+
+
+def test_a_period_form_outside_the_rank_table_has_no_span(monkeypatch):
+    monkeypatch.setattr(check, "_PERIOD_HEADER", re.compile(r"H2 \d{4}", re.ASCII))
+    assert check._span("H2 2025") is None
+    assert check._span("FY2025") is None
+
+
+def test_the_balance_sheet_is_not_asked_for_a_year_earlier_column():
+    text = "## Findings\n\n" + table(
+        "T4.6 Balance sheet",
+        ["Line item", "FY2025", "Q3 2026", "Unit", "Basis", "Source"],
+        [["Total Debt", "1", "1", UNIT, BASIS, "10-K"]],
+    )
+    assert [i for i in check.cp1_issues(text) if "year-earlier" in i] == []
+
+
+@pytest.mark.parametrize("form", ["Q1", "Q2"])
+def test_a_missing_q1_or_q2_year_earlier_is_refused(form):
+    named(only(tuple(core_issues(["FY2025", f"{form} 2026"]))), f"`{form} 2025`")
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "\n\n## Findings\n\nThe Q3 2025 figures are not printed.\n",
+        "\n\n## Other\n\nQ3 2025 not printed.\n",
+    ],
+)
+def test_a_period_named_outside_gaps_does_not_excuse_it(tail):
+    row = ["Revenue", "1", "1", UNIT, BASIS, "10-K"]
+    head = table(
+        "T4.4 Income statement",
+        ["Line item", "FY2025", "Q3 2026", "Unit", "Basis", "Source"],
+        [row],
+    )
+    text = "## Findings\n\n" + head + "\n\n## Gaps\n\nNothing else.\n" + tail
+    issues = [i for i in check.cp1_issues(text) if "year-earlier" in i]
+    named(only(tuple(issues)), "`Q3 2025`")
+
+
+def test_both_core_statements_failing_together_give_two_issues():
+    def part(heading, label):
+        return table(
+            heading,
+            ["Line item", "Q3 2026", "Unit", "Basis", "Source"],
+            [[label, "1", UNIT, BASIS, "10-K"]],
+        )
+
+    text = "## Findings\n\n" + part("T4.4 Income statement", "Revenue") + "\n\n"
+    text += part("T4.5 Cash flow statement", "Net Cash Change") + "\n"
+    issues = [i for i in check.cp1_issues(text) if "year-earlier" in i]
+    assert len(issues) == 2
 
 
 def test_the_period_table_sentence_names_the_header_the_check_reads():

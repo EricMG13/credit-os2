@@ -599,7 +599,8 @@ def _completeness(
     return ["; ".join(parts) + ". Add what is missing; nothing is filled in for you."]
 
 
-_INTERIM = re.compile(r"(Q[1-3]|H1|9M) (\d{4})", re.ASCII)
+INTERIM_FORMS = ("Q1", "Q2", "Q3", "H1", "9M")  # Q4 is the year end; the rule does not test it.
+_INTERIM = re.compile(rf"({'|'.join(INTERIM_FORMS)}) (\d{{4}})", re.ASCII)
 _RANK = {"Q1": 1, "Q2": 2, "H1": 2, "Q3": 3, "9M": 3, "Q4": 4, "FY": 4}
 
 
@@ -609,7 +610,8 @@ def _span(period: str) -> tuple[int, int] | None:
         return None
     if period.startswith("FY"):
         return int(period[2:]), _RANK["FY"]
-    return int(period[-4:]), _RANK[period[:2]]
+    rank = _RANK.get(period[:2])
+    return None if rank is None else (int(period[-4:]), rank)
 
 
 def _year_earlier(text: str, statements: list[Statement | None]) -> list[str]:
@@ -619,10 +621,9 @@ def _year_earlier(text: str, statements: list[Statement | None]) -> list[str]:
     issues = []
     for found in statements[:2]:
         spans = {p: _span(p) for p in (found.periods if found else ())}
-        known = [s for s in spans.values() if s]
-        if not found or not known:
-            continue
-        latest = max(known)
+        if not found or not spans or not all(spans.values()):
+            continue  # an unreadable header is refused by `_header_issues`, once
+        latest = max(s for s in spans.values() if s)
         missing = []
         for period, span in spans.items():
             interim = _INTERIM.fullmatch(period)

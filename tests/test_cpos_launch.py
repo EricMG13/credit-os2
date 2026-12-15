@@ -2061,9 +2061,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # short_snapshot: 169,167 to 170,688 (+1,521).
 # 2026-12-14 (LR-2a, number style wording), remeasured: every pathway fits; none lowered.
 # 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text), measured: the others fit.
-# credit_screening: 369,178 to 369,288 (+110); short_snapshot: 170,688 to 170,872 (+184).
+# credit_screening: 369,178 to 369,296 (+118); short_snapshot: 170,688 to 170,880 (+192).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 369_288,
+    "credit_screening": 369_296,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
@@ -2075,7 +2075,7 @@ INSTRUCTION_BUDGET = {
     "earnings_update": 699_481,
     "portfolio_decision": 982_762,
     "relative_value": 1_128_868,
-    "short_snapshot": 170_872,
+    "short_snapshot": 170_880,
 }
 
 
@@ -10151,7 +10151,7 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
 # step 3 allows"; nothing else in the block changed (was 0e1cae26d664...).
 # Re-pinned 2026-12-15 (CF-1): the block gains the one year-earlier sentence for the latest
 # interim period of the income and cash flow statements (was cb7ecce13372...); nothing else changed.
-CP1_CHECK_DIGEST = "b5a53f57c99b9c15b7a02030c2fad2af8acdd3145fe02dde36bb2f6000afbe05"
+CP1_CHECK_DIGEST = "77c6d2d58420f730ee42eab09b6118ed3d22506814259e6f1e3e082859b2d350"
 MONEY_UNIT_DEFINITION = (
     "The money unit is the unit of Financial foundation's statements: `US$m` when they are in "
     "USD, else their currency code and `m` (`GBPm`, `EURm`, `CHFm`), in millions."
