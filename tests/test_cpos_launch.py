@@ -2061,7 +2061,7 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,122,277 to 1,132,885 (+10,608).
 # short_snapshot: 169,167 to 171,615 (+2,448).
 # 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and CP-8
-# wording, with the money style said once.
+# wording and the CP-4C example (E5), with the money style said once.
 # credit_screening: 370,723 to 370,608 (-115).
 # lite_credit_assessment: 740,705 to 740,473 (-232).
 # credit_snapshot: 1,705,147 to 1,704,731 (-416).
@@ -2864,8 +2864,8 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 # 2026-12-15 (lead rule wording): READER_METADATA_RULES carries the Lead rule; without this change
 # the text hashes to S10's 0c37de13...
-# 2026-12-15 (number style wording): the voice and CP-8 wording; at the lead branch tip (31c4562ef)
-# the text hashes to 7070438a...
+# 2026-12-15 (number style wording): the voice and CP-8 wording and the CP-4C example (E5); at the
+# lead branch tip (31c4562ef) the text hashes to 7070438a...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
     "063f7ac075d8397ed1c97bc62be1e4c70c7d0ab70f9ccdc797320ae2a96329d5"
 )
@@ -7634,9 +7634,8 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
         (
-            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
-            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
-            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
+            "A reader amount may be rounded (`$29.5bn` or `€29.5bn` where a table holds "
+            "`29,544` in `USD millions` or `EUR millions`), and so may ratios"
         ),
         "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
@@ -11287,7 +11286,7 @@ def test_cp2_is_asked_for_the_credit_scorecard_in_every_pathway_that_runs_it(tmp
         "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
         "statements report in: for another currency, convert each threshold into it with "
         "calculate at the FX rate the source materials state for the reporting (for example "
-        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "$1bn at 0.92 EUR per USD is €920mm), never a rate looked up or derived, and compare "
         "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
         "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
         "stated rate, Scale is `Not scored` and listed in `## Gaps`."
@@ -11951,7 +11950,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "Style exemplar (format only, not issuer evidence):",
             "6.375%",
             "MW, GW, tonnes",
-            "$250mm",
+            "€250mm",
             "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):
