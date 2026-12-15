@@ -85,3 +85,10 @@ it("E-LB-04: an unverified run reads Unverified in the amber partial style, neve
   }
   expect(chipOf(rowOf("Alpha Verified"), "Delivered")).toBeInTheDocument();
 });
+
+it("uses the blue run-state tone in the Report column for delivered assessments", async () => {
+  render(<ReportLibrary />);
+  const box = await screen.findByRole("region", { name: "Library" });
+  const row = within(box).getByText("Alpha Verified").closest("tr") as HTMLElement;
+  expect(chipOf(row, "Delivered").closest("[data-role]")).toHaveAttribute("data-role", "blue");
+});

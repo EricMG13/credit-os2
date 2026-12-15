@@ -8,14 +8,6 @@
     box-shadow: var(--cs-shadow-card);
   }
 
-  .cs-sig-rail-kicker {
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--cs-ink-muted);
-  }
-
   .cs-sig-unread-pill {
     display: inline-flex;
     align-items: center;
@@ -25,7 +17,7 @@
     padding: 0 6px;
     border-radius: var(--cs-radius-pill);
     background-color: var(--cs-accent-soft);
-    color: var(--cs-accent);
+    color: var(--color-text-small-strong);
     font-weight: 600;
   }
 
@@ -86,7 +78,6 @@
 }
 
 @media (min-width: 1024px) {
-  .cs-sig-rail-kicker,
   .cs-sig-unfurl-label {
     text-transform: none;
     letter-spacing: normal;

@@ -44,6 +44,7 @@ _PUNCTUATION = re.compile(r"['’(),.:]")
 _SEPARATORS = re.compile(r"[ /\-–—_·|]+")
 
 _PRIOR_YTD = re.compile(r"(?<![A-Z])PYTD(?![A-Z])")
+_PRIOR_LTM = re.compile(r"(?<![A-Z])PRIOR[ -]+(?=(?:LTM|TTM)(?![A-Z]))")
 # Highest class first. A word may touch digits (`LTM2025`), never another letter.
 _CLASS_WORDS: tuple[tuple[PeriodClass, re.Pattern[str]], ...] = (
     (
@@ -249,9 +250,17 @@ def _key(
 def period_key(label: str) -> tuple[int, ...] | None:
     """(class, year, month, day, span, PYTD-first) of a label; None when it is unparseable."""
     parsed = parse_period(label)
-    if parsed is None:
-        return None
-    return _key(parsed.period_class, parsed.end, parsed.span, parsed.prior_ytd)
+    if parsed is not None:
+        return _key(parsed.period_class, parsed.end, parsed.span, parsed.prior_ytd)
+    # Prior LTM/TTM orders inside LTM ahead of current LTM without changing parse_period's contract.
+    stripped, count = _PRIOR_LTM.subn(" ", _normalise(label), count=1)
+    if (
+        count
+        and (inner := parse_period(stripped)) is not None
+        and inner.period_class is PeriodClass.LTM
+    ):
+        return _key(PeriodClass.LTM, inner.end, inner.span, True)
+    return None
 
 
 def structured_period_key(period_type: str, end: date | None) -> tuple[int, ...]:

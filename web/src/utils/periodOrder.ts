@@ -25,6 +25,7 @@ const SEPARATORS = /[ /\-–—_·|]+/g;
 
 const NEXT_TWELVE = /(?<![A-Z])NTM(?![A-Z])/;
 const PRIOR_YTD = /(?<![A-Z])PYTD(?![A-Z])/;
+const PRIOR_LTM = /(?<![A-Z])PRIOR[ -]+(?=(?:LTM|TTM)(?![A-Z]))/;
 // Highest class first. A word may touch digits (`LTM2025`), never another letter.
 const CLASS_WORDS: readonly (readonly [PeriodClass, RegExp])[] = [
   [
@@ -180,11 +181,15 @@ export function parsePeriod(label: string): ParsedPeriod | null {
 /** (class, year, month, day, span, PYTD-first) of a label; null when it is unparseable. */
 export function periodKey(label: string): readonly number[] | null {
   const parsed = parsePeriod(label);
-  if (!parsed) return null;
-  const afterPrior = parsed.priorYtd ? 0 : 1;
-  const rank = CLASS_RANK[parsed.periodClass];
-  if (!parsed.end || !parsed.span) return [rank, UNDATED_YEAR * afterPrior, 0, 0, 0, afterPrior];
-  return [rank, ...parsed.end, SPAN_RANK[parsed.span], afterPrior];
+  const normal = parsed ? "" : normalise(label);
+  const inner =
+    !parsed && PRIOR_LTM.test(normal) ? parsePeriod(normal.replace(PRIOR_LTM, " ")) : null;
+  const use = parsed ?? (inner?.periodClass === "ltm" ? inner : null);
+  if (!use) return null;
+  const afterPrior = use.priorYtd || !parsed ? 0 : 1;
+  const rank = CLASS_RANK[use.periodClass];
+  if (!use.end || !use.span) return [rank, UNDATED_YEAR * afterPrior, 0, 0, 0, afterPrior];
+  return [rank, ...use.end, SPAN_RANK[use.span], afterPrior];
 }
 
 /** Negative, zero or positive as key `a` sorts before, with or after key `b`. */

@@ -298,6 +298,7 @@ it("promotes exact scope qualifications and leaves source-bearing sentences out"
   expect(screen.getByText("Not analytical review.")).toBeInTheDocument();
   expect(screen.queryByText(/CP-2G/)).toBeNull();
   expect(screen.queryByText(/secret-file/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Model scope and basis" }));
   expect(screen.getAllByRole("link", { name: "Model scope qualification" })).toHaveLength(7);
 });
 

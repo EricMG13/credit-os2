@@ -7,27 +7,33 @@ run, exact approved document digests, and a route resolved from the local regist
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import select
+import selectors
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from tarfile import TarError
 from typing import Any, cast
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import dev_codespace as cloud
 from tools.dev_ledger import (
     OVERRUN_REFUSAL,
     admissible_route,
@@ -38,7 +44,9 @@ from tools.dev_ledger import (
     model_name_parts,
     parse_policy_json,
     policy_allows_client,
+    policy_allows_cloud,
     policy_allows_route,
+    remote_termination_block,
     settle_run,
     unreconciled_overrun,
     writer_route,
@@ -275,6 +283,12 @@ def _gemini_precheck(
 
 
 def _gemini_usage(context: DispatchContext, seconds: int) -> dict[str, object]:
+    if remote := getattr(context, "remote", None):
+        try:
+            reply = cloud.run_remote_gemini_usage(*remote[:2], timeout=min(seconds, 30))
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, RecursionError) as exc:
+            raise ValueError(GEMINI_USAGE_REFUSAL) from exc
+        return {"passed": True, "bucket_ids": _gemini_bucket_ids(reply)}
     try:
         with _outside_dir(context.cwd) as empty:
             ids = verify_gemini_usage(empty, min(seconds, 30))
@@ -309,11 +323,37 @@ def cli_command(client: str, model: str, effort: str, cwd: Path, prompt: str) ->
     raise ValueError(f"unsupported local client: {client}")
 
 
-def rpc_send(process: subprocess.Popen[bytes], message: dict[str, Any]) -> None:
+def rpc_send(
+    process: subprocess.Popen[bytes], message: dict[str, Any], deadline: float | None = None
+) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired("codex app-server", 0)
     if process.stdin is None:
         raise RuntimeError("app-server stdin is unavailable")
-    process.stdin.write((json.dumps(message) + "\n").encode())
-    process.stdin.flush()
+    data = (json.dumps(message) + "\n").encode()
+    try:
+        fd = process.stdin.fileno() if deadline is not None else None
+    except (AttributeError, io.UnsupportedOperation):
+        fd = None
+    if deadline is None or fd is None:
+        process.stdin.write(data)
+        process.stdin.flush()
+        return
+    view = memoryview(data)
+    os.set_blocking(fd, False)
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_WRITE)
+        while view:
+            left = deadline - time.monotonic()
+            if left <= 0 or not selector.select(left) or time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired("codex app-server", max(left, 0.0))
+            try:
+                wrote = os.write(fd, view)
+            except BlockingIOError:
+                continue
+            if wrote <= 0:
+                raise ConnectionError("Codex app-server stdin closed during write")
+            view = view[wrote:]
 
 
 def rpc_read(
@@ -330,7 +370,7 @@ def rpc_read(
             raise subprocess.TimeoutExpired("codex app-server", remaining)
         chunk = os.read(process.stdout.fileno(), 4096)
         if not chunk:
-            raise RuntimeError("Codex app-server exited before replying")
+            raise ConnectionError("Codex app-server exited before replying")
         buffer.extend(chunk)
     line, _, remainder = buffer.partition(b"\n")
     buffer[:] = remainder
@@ -358,13 +398,15 @@ def rpc_response(
 @dataclass(frozen=True)
 class CodexRequest:
     command: list[str]
-    cwd: Path
+    cwd: Path | PurePosixPath
     prompt: str
     model: str
     effort: str
     timeout: int
     sandbox_mode: str = "workspace-write"
     service_tier: str | None = None
+    launcher_cwd: Path | None = None
+    require_service_tier: bool = False
 
 
 class TierMismatch(RuntimeError):
@@ -397,6 +439,9 @@ class DispatchContext:
     spec_path: Path
     plan_path: Path
     service_tiers: Mapping[str, set[str]] = field(default_factory=dict)
+    remote: tuple[str, PurePosixPath, PurePosixPath] | None = None
+    tracked_docs: dict[str, str] = field(default_factory=dict)
+    doc_identities: dict[Path, tuple[Path, int, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -420,16 +465,19 @@ def _initialize(process: subprocess.Popen[bytes], deadline: float, buffer: bytea
                 }
             },
         },
+        deadline,
     )
     rpc_response(process, 1, deadline, buffer)
-    rpc_send(process, {"method": "initialized", "params": {}})
+    rpc_send(process, {"method": "initialized", "params": {}}, deadline)
 
 
 def _verify_subscription(
     process: subprocess.Popen[bytes], deadline: float, buffer: bytearray
 ) -> dict[str, Any]:
     _initialize(process, deadline, buffer)
-    rpc_send(process, {"id": 4, "method": "account/read", "params": {"refreshToken": False}})
+    rpc_send(
+        process, {"id": 4, "method": "account/read", "params": {"refreshToken": False}}, deadline
+    )
     account_response = rpc_response(process, 4, deadline, buffer)
     account = account_response.get("account")
     if (
@@ -462,19 +510,22 @@ def _start_thread(
     }
     if request.service_tier is not None:
         params["serviceTier"] = request.service_tier
-    rpc_send(process, {"id": 2, "method": "thread/start", "params": params})
+    rpc_send(process, {"id": 2, "method": "thread/start", "params": params}, deadline)
     return rpc_response(process, 2, deadline, buffer)
 
 
-def _validate_thread(thread: dict[str, Any], request: CodexRequest) -> tuple[str, list[Path]]:
+def _validate_thread(thread: dict[str, Any], request: CodexRequest) -> tuple[str, list[str]]:
     sandbox = thread.get("sandbox")
     if not isinstance(sandbox, dict):
         raise TypeError("Codex app-server returned an invalid sandbox policy")
+    local = isinstance(request.cwd, Path)
+    cwd = thread.get("cwd")
+    cwd = str(PurePosixPath(cwd)) if not local and isinstance(cwd, str) else cwd
     if (
         thread.get("model") != request.model
         or thread.get("modelProvider") != "openai"
         or thread.get("reasoningEffort") != request.effort
-        or thread.get("cwd") != str(request.cwd)
+        or cwd != str(request.cwd)
         or thread.get("approvalPolicy") != "never"
         or sandbox.get("networkAccess", False)
         or not _sandbox_matches(sandbox, request)
@@ -496,7 +547,7 @@ def _validate_thread(thread: dict[str, Any], request: CodexRequest) -> tuple[str
     roots = sandbox.get("writableRoots", [])
     if not isinstance(roots, list) or not all(isinstance(path, str) for path in roots):
         raise RuntimeError("Codex app-server returned invalid writable roots")
-    writable_roots = [Path(path).resolve() for path in roots]
+    writable_roots = [Path(path).resolve() if local else PurePosixPath(path) for path in roots]
     if request.sandbox_mode == "workspace-write" and any(
         root != request.cwd for root in writable_roots
     ):
@@ -509,17 +560,20 @@ def _validate_thread(thread: dict[str, Any], request: CodexRequest) -> tuple[str
     thread_id = thread_data.get("id") if isinstance(thread_data, dict) else None
     if not isinstance(thread_id, str) or not thread_id:
         raise RuntimeError("Codex app-server did not return a thread ID")
-    return thread_id, writable_roots
+    return thread_id, [str(path) for path in writable_roots]
 
 
 def _sandbox_matches(sandbox: dict[str, Any], request: CodexRequest) -> bool:
+    roots = sandbox.get("writableRoots", [])
     if request.sandbox_mode == "read-only":
-        return sandbox.get("type") == "readOnly"
+        return sandbox.get("type") == "readOnly" and (isinstance(request.cwd, Path) or roots == [])
+    if not isinstance(request.cwd, Path) and isinstance(roots, list):
+        roots = [str(PurePosixPath(path)) if isinstance(path, str) else None for path in roots]
     return (
         sandbox.get("type") == "workspaceWrite"
         and sandbox.get("excludeSlashTmp") is True
         and sandbox.get("excludeTmpdirEnvVar") is True
-        and sandbox.get("writableRoots", []) in ([], [str(request.cwd)])
+        and roots in ([], [str(request.cwd)])
     )
 
 
@@ -560,11 +614,16 @@ def _settings_match(settings: object, request: CodexRequest) -> bool:
     if not isinstance(settings, dict):
         return False
     policy = settings.get("sandboxPolicy")
+    expected_tiers: tuple[object, ...] = (
+        (request.service_tier,)
+        if request.require_service_tier and request.service_tier
+        else (None, request.service_tier or "default")
+    )
     return (
         isinstance(policy, dict)
         and settings.get("model") == request.model
         and settings.get("effort") == request.effort
-        and settings.get("serviceTier") in (None, request.service_tier or "default")
+        and settings.get("serviceTier") in expected_tiers
         and settings.get("approvalPolicy") == "never"
         and _sandbox_matches(policy, request)
         and not policy.get("networkAccess", False)
@@ -644,16 +703,30 @@ def _cleanup_app_server(
     primary_error: BaseException | None,
     *,
     evidence: dict[str, Any] | None = None,
+    ssh: bool = False,
 ) -> None:
     try:
-        _stop_app_server(process)
+        try:
+            if ssh and evidence is not None:
+                if process.stdin is not None:
+                    process.stdin.close()
+                evidence["remote_terminated"] = (
+                    not isinstance(
+                        primary_error, (OSError, subprocess.TimeoutExpired, KeyboardInterrupt)
+                    )
+                    and process.wait(timeout=5) == 0
+                )
+        finally:
+            _stop_app_server(process)
     except (OSError, subprocess.TimeoutExpired) as exc:
         if primary_error is None and evidence is None:
             raise
         if primary_error is not None:
             primary_error.add_note(f"App-server cleanup failed: {exc}")
         if evidence is not None:
-            evidence["cleanup_error"] = str(exc)
+            evidence["cleanup_error"] = _sanitize_remote_error("cleanup", exc) if ssh else str(exc)
+            if ssh:
+                evidence["remote_terminated"] = False
 
 
 def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
@@ -673,18 +746,23 @@ def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
     return catalogue
 
 
-def read_service_tiers(cwd: Path, timeout: int) -> dict[str, set[str]]:
-    process = _open_app_server(list(CODEX_APP_SERVER), cwd)
-    deadline = time.monotonic() + timeout
+def read_service_tiers(
+    cwd: Path, timeout: int, *, command: list[str] | None = None
+) -> dict[str, set[str]]:
+    process: subprocess.Popen[bytes] | None = None
     buffer = bytearray()
     catalogue: dict[str, set[str]] = {}
     cursors: set[str] = set()
     cursor = None
     catalogue_ready = False
     try:
+        process = _open_app_server(command or list(CODEX_APP_SERVER), cwd)
+        deadline = time.monotonic() + timeout
         _initialize(process, deadline, buffer)
         while True:
-            rpc_send(process, {"id": 2, "method": "model/list", "params": {"cursor": cursor}})
+            rpc_send(
+                process, {"id": 2, "method": "model/list", "params": {"cursor": cursor}}, deadline
+            )
             page = rpc_response(process, 2, deadline, buffer)
             for model, tiers in _catalogue_page(page).items():
                 catalogue.setdefault(model, set()).update(tiers)
@@ -695,16 +773,28 @@ def read_service_tiers(cwd: Path, timeout: int) -> dict[str, set[str]]:
             if not isinstance(cursor, str) or cursor in cursors:
                 raise ValueError("model/list returned an invalid or repeated cursor")
             cursors.add(cursor)
-    except (RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f"Codex service tier catalogue unavailable: {exc}") from exc
+    except (OSError, RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
+        error = str(exc) if command is None else _sanitize_remote_error("catalogue", exc)
+        if command is not None and process is None:
+            error = error.partition(" (")[0]
+        raise ValueError(f"Codex service tier catalogue unavailable: {error}") from exc
     finally:
-        _cleanup_app_server(process, None if catalogue_ready else sys.exception())
+        if process is not None:
+            _cleanup_app_server(process, None if catalogue_ready else sys.exception())
 
 
 def run_codex(
-    request: CodexRequest, *, tier_evidence: dict[str, object] | None = None
+    request: CodexRequest,
+    *,
+    tier_evidence: dict[str, object] | None = None,
+    before_turn: Callable[[], int] | None = None,
 ) -> dict[str, Any]:
-    process = _open_app_server(request.command, request.cwd)
+    try:
+        process = _open_app_server(request.command, request.launcher_cwd or Path(request.cwd))
+    except OSError:
+        if tier_evidence is not None and request.launcher_cwd is not None:
+            tier_evidence["spawn_failed"] = True
+        raise
     started = time.monotonic()
     deadline = started + request.timeout
     buffer = bytearray()
@@ -714,12 +804,18 @@ def run_codex(
         thread = _start_thread(process, request, deadline, buffer)
         observed_tier = thread.get("serviceTier")
         if tier_evidence is not None:
-            tier_evidence["observed_service_tier"] = observed_tier
+            tier_evidence["observed_service_tier"] = (
+                observed_tier if request.launcher_cwd is None else _safe_tier(observed_tier)
+            )
         thread_id, writable_roots = _validate_thread(thread, request)
         expected_tier = request.service_tier or "default"
-        if observed_tier not in (None, expected_tier):
+        if observed_tier != expected_tier and (
+            observed_tier is not None or (request.require_service_tier and request.service_tier)
+        ):
             raise TierMismatch(expected_tier, observed_tier)
         sandbox = cast(dict[str, Any], thread["sandbox"])
+        if before_turn is not None:
+            deadline = min(deadline, time.monotonic() + before_turn())
         rpc_send(
             process,
             {
@@ -733,6 +829,7 @@ def run_codex(
                     "input": [{"type": "text", "text": request.prompt}],
                 },
             },
+            deadline,
         )
         turn, rerouted, reroutes, turn_result = _await_turn(
             process, request, thread_id, deadline, buffer
@@ -771,6 +868,7 @@ def run_codex(
             process,
             sys.exception() if result is None else None,
             evidence=result if result is not None else tier_evidence,
+            ssh=request.launcher_cwd is not None,
         )
     return result
 
@@ -798,7 +896,7 @@ def _run_git(
     )
 
 
-def validate_worktree(cwd: Path, approved_base: str) -> Path:
+def validate_worktree(cwd: Path, approved_base: str, *, coordinator_only: bool = False) -> Path:
     if re.fullmatch(r"[a-fA-F0-9]{40,64}", approved_base) is None:
         raise ValueError("approved base must be a full Git object ID")
     root = Path(
@@ -848,6 +946,10 @@ def validate_worktree(cwd: Path, approved_base: str) -> Path:
         ["git", "-C", str(root), "worktree", "list", "--porcelain"], text=True
     )
     primary = Path(worktrees.splitlines()[0].removeprefix("worktree ")).resolve()
+    if coordinator_only:
+        if root != primary:
+            raise ValueError("gh-codespace dispatch must run from the primary Credit OS2 checkout")
+        return primary
     if root == primary:
         raise ValueError("writers must run in a separate Credit OS2 worktree")
     base = _run_git(root, "merge-base", "--is-ancestor", approved_base, "HEAD", check=False)
@@ -875,7 +977,7 @@ def verify_worktree_documents(coordinator: Path, cwd: Path, documents: dict[Path
             raise ValueError("worker worktree does not contain the approved spec and plan")
 
 
-def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
+def _check_candidate(cwd: Path | None, role: str, candidate: str | None) -> None:
     if role == "builder":
         if candidate is not None:
             raise ValueError("builder cohort cannot use --candidate")
@@ -884,6 +986,8 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
         raise ValueError("reviewer cohort requires candidate isolation with --candidate")
     if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", candidate) is None:
         raise ValueError("--candidate must be a full Git commit SHA")
+    if cwd is None:
+        return
     head = _run_git(cwd, "rev-parse", "--verify", "HEAD", check=True, timeout=10).stdout.strip()
     if head != candidate:
         raise ValueError("reviewer worktree HEAD must equal --candidate")
@@ -920,15 +1024,71 @@ def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
     )
 
 
+def _remote_target(
+    args: argparse.Namespace, environment: str
+) -> tuple[str, PurePosixPath, PurePosixPath] | None:
+    options = vars(args)
+    if environment == "local":
+        flags = ("codespace", "remote_root", "publish_mode", "pull_artifacts")
+        if any(options.get(flag) is not None for flag in flags) or options.get("keep_worktree"):
+            raise ValueError("Codespace options are only allowed for a gh-codespace cohort")
+        return None
+    if not (host := options.get("codespace")):
+        raise ValueError("gh-codespace dispatch requires --codespace")
+    for subpath in options.get("pull_artifacts") or ():
+        cloud._artifact_path(subpath)
+    raw_root = "/workspaces/credit-os2" if options.get("remote_root") is None else args.remote_root
+    root = cloud.validate_remote_root(raw_root)
+    args.publish_mode = options.get("publish_mode") or "bundle_only"
+    tree = cloud.derive_remote_worktree(root, args.run, args.attempt)
+    return cloud.validate_codespace_name(host), root, tree
+
+
+def _read_doc_strict(path: Path) -> tuple[bytes, tuple[Path, int, int]]:
+    if path.is_symlink():
+        raise ValueError("symlinked document rejected")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("symlinked document rejected") from exc
+        raise
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("approved document must be a regular file")
+        return file.read(), (path.resolve(strict=True), info.st_dev, info.st_ino)
+
+
+def _load_docs(
+    spec: Path, plan: Path, remote: bool
+) -> tuple[bytes, bytes, dict[Path, tuple[Path, int, int]]]:
+    if not remote:
+        return spec.read_bytes(), plan.read_bytes(), {}
+    documents = {path: _read_doc_strict(path) for path in dict.fromkeys((spec, plan))}
+    identities = {path: identity for path, (_, identity) in documents.items()}
+    return documents[spec][0], documents[plan][0], identities
+
+
+def _verify_remote_docs(context: DispatchContext) -> None:
+    for path, identity in context.doc_identities.items():
+        data, observed = _read_doc_strict(path)
+        actual = hashlib.sha256(data).hexdigest()
+        if observed != identity or actual != context.approved_documents[path]:
+            raise ValueError("approved document changed during dispatch")
+
+
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
     if args.client == "gemini" and route_data.role == "builder":
         raise ValueError("Gemini cohorts are review-only: --mode plan cannot write")
-    _check_candidate(args.cwd, route_data.role, args.candidate)
-    if route_data.client != args.client or route_data.environment != "local":
-        raise ValueError("dispatch client or environment differs from the local cohort")
+    environment = route_data.environment
+    if route_data.client != args.client or environment not in cloud.SUPPORTED_ENVIRONMENTS:
+        raise ValueError("dispatch client or environment differs from the supported cohort")
+    remote = _remote_target(args, environment)
+    _check_candidate(None if remote else args.cwd, route_data.role, args.candidate)
     if args.registry.resolve() != args.db.resolve():
         raise ValueError("route registry and coordinator ledger must share one database")
     resolved = cast(dict[str, Any], resolve_for_dispatch(args.registry, route_data))
@@ -943,10 +1103,9 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     prompt = args.prompt.read_text()
     if args.client == "gemini":
         prompt = _gemini_review_outcome(args, prompt)
-    spec_path = args.spec.resolve(strict=True)
-    plan_path = args.plan.resolve(strict=True)
-    spec_bytes = spec_path.read_bytes()
-    plan_bytes = plan_path.read_bytes()
+    spec_path = args.spec.absolute() if remote else args.spec.resolve(strict=True)
+    plan_path = args.plan.absolute() if remote else args.plan.resolve(strict=True)
+    spec_bytes, plan_bytes, identities = _load_docs(spec_path, plan_path, bool(remote))
     approved_spec = hashlib.sha256(spec_bytes).hexdigest()
     approved_plan = hashlib.sha256(plan_bytes).hexdigest()
     spec_text = spec_bytes.decode("utf-8")
@@ -963,14 +1122,17 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         ensure_ascii=False,
         indent=2,
     )
-    if args.client == "gemini" and len(prompt.encode("utf-8")) > GEMINI_PROMPT_MAX_BYTES:
-        raise ValueError(
-            f"Gemini review prompt exceeds the {GEMINI_PROMPT_MAX_BYTES}-byte argv bound"
-        )
+    bound = GEMINI_ARGV_BOUNDS["linux"] if remote else GEMINI_PROMPT_MAX_BYTES
+    if args.client == "gemini" and len(prompt.encode("utf-8")) > bound:
+        raise ValueError(f"Gemini review prompt exceeds the {bound}-byte argv bound")
     cwd = args.cwd.resolve(strict=True)
-    coordinator = validate_worktree(cwd, args.base)
+    coordinator = validate_worktree(cwd, args.base, coordinator_only=bool(remote))
     approved_documents = {spec_path: approved_spec, plan_path: approved_plan}
-    verify_worktree_documents(coordinator, cwd, approved_documents)
+    tracked: dict[str, str] = {}
+    if remote:
+        tracked, _ = cloud.classify_approved_documents(cwd, args.base, approved_documents)
+    else:
+        verify_worktree_documents(coordinator, cwd, approved_documents)
     return DispatchContext(
         args,
         route_data,
@@ -981,6 +1143,9 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         approved_documents,
         spec_path,
         plan_path,
+        remote=remote,
+        tracked_docs=tracked,
+        doc_identities=identities,
     )
 
 
@@ -999,32 +1164,70 @@ def authorize_dispatch(
         raise ValueError("resolved client or route is outside the approved policy") from exc
     if not policy_allows_client(policy, args.client):
         raise ValueError("resolved client or route is outside the approved policy")
+    host, root, _ = context.remote or (None, None, None)
+    location = (host, str(root), args.publish_mode) if root else (None, None, None)
+    if not policy_allows_cloud(policy, context.cohort.environment, *location):
+        raise ValueError("execution location or publication is outside the approved cloud policy")
     if args.client not in ("codex", "gemini"):
         raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
     if policy.get("unmetered") is not True or args.reserve != 0:
         raise ValueError("only an explicitly approved unmetered native route is supported")
     if args.timeout < 1 or args.timeout > policy.get("max_attempt_seconds", 0):
         raise ValueError("timeout is outside the approved per-attempt limit")
-    if args.db.resolve().is_relative_to(context.cwd):
+    if context.remote is None and args.db.resolve().is_relative_to(context.cwd):
         raise ValueError("ledger and route registry must be outside the worker directory")
+    return policy, _dispatch_time(db, context)
 
-    cap, expires = check_run(
-        db,
-        RunApproval(
-            args.run,
-            args.revision,
-            context.approved_documents[context.spec_path],
-            context.approved_documents[context.plan_path],
-            args.base,
-            int(time.time()),
-        ),
-    )
+
+def _dispatch_time(
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    *,
+    require_active: bool = False,
+    attempt_deadline: float | None = None,
+) -> int:
+    _verify_remote_docs(context)
+    args = context.args
+    now = int(time.time())
+    started = not db.in_transaction
+    if started:
+        db.execute("BEGIN DEFERRED")
+    try:
+        cap, expires = check_run(
+            db,
+            RunApproval(
+                args.run,
+                args.revision,
+                context.approved_documents[context.spec_path],
+                context.approved_documents[context.plan_path],
+                args.base,
+                now,
+            ),
+        )
+        if require_active:
+            state = db.execute(
+                "SELECT state, EXISTS (SELECT 1 FROM events WHERE run=a.run AND id=?) AS exited "
+                "FROM attempts a WHERE run=? AND id=?",
+                (f"remote-terminated:{args.attempt}", args.run, args.attempt),
+            ).fetchone()
+            if state is None or state["state"] != "active":
+                raise ValueError("attempt is no longer active")
+            if state["exited"]:
+                raise ValueError("remote exit already confirmed for this attempt")
+    finally:
+        if started and db.in_transaction:
+            db.rollback()
     if args.reserve > cap or args.reserve < 0:
         raise ValueError("reservation is outside the approved run ceiling")
-    remaining_seconds = min(args.timeout, expires - int(time.time()))
+    remaining_seconds = min(int(args.timeout), expires - now)
+    if attempt_deadline is not None:
+        attempt_left = attempt_deadline - time.monotonic()
+        if attempt_left <= 0:
+            raise ValueError("not enough time remains in the approved attempt")
+        remaining_seconds = min(remaining_seconds, math.ceil(attempt_left))
     if remaining_seconds < 1:
         raise ValueError("not enough time remains in the approved run")
-    return policy, remaining_seconds
+    return remaining_seconds
 
 
 def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> None:
@@ -1052,10 +1255,38 @@ def admit_dispatch(
     context: DispatchContext,
     policy: Mapping[str, object],
     subscription: dict[str, object] | None = None,
+    remaining: int | None = None,
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
-    spec, plan = digest(context.spec_path), digest(context.plan_path)
-    if getattr(args, "service_tier", None) is not None or args.client == "gemini":
+    _verify_remote_docs(context)
+    read_digest = context.approved_documents.__getitem__ if context.remote else digest
+    spec, plan = read_digest(context.spec_path), read_digest(context.plan_path)
+    remote: dict[str, Any] = {}
+    if context.remote:
+        host, root, tree = context.remote
+        bound = _dispatch_time(db, context) if remaining is None else remaining
+        timeout = min(int(args.timeout), bound)
+        if timeout < 1:
+            raise ValueError("not enough time remains in the approved run")
+        try:
+            remote = cloud.collect_pre_admission_evidence(
+                host,
+                root,
+                args.base,
+                tree,
+                role=route_data.role,
+                candidate=args.candidate,
+                tracked_docs=context.tracked_docs,
+                run=args.run,
+                attempt=args.attempt,
+                timeout=timeout,
+            )
+        except (*_REMOTE_ERRORS, RuntimeError) as exc:
+            raise ValueError(_sanitize_remote_error("pre-admission", exc)) from exc
+        _verify_remote_docs(context)
+        remote["remote_worktree"] = remote.pop("worktree")
+        remote["publish_mode"] = args.publish_mode
+    elif getattr(args, "service_tier", None) is not None or args.client == "gemini":
         coordinator = validate_worktree(context.cwd, args.base)
         verify_worktree_documents(coordinator, context.cwd, context.approved_documents)
         if (
@@ -1075,6 +1306,18 @@ def admit_dispatch(
     )
 
     def admit(connection: sqlite3.Connection) -> None:
+        _verify_remote_docs(context)
+        if (
+            remote
+            and connection.execute(
+                "SELECT 1 FROM attempts a JOIN events e ON e.run=a.run AND e.id='route:' || a.id "
+                "WHERE a.state IN ('active', 'charge_held') "
+                "AND json_extract(e.result,'$.codespace')=? "
+                "AND json_extract(e.result,'$.remote_worktree')=?",
+                (remote["codespace"], remote["remote_worktree"]),
+            ).fetchone()
+        ):
+            raise ValueError("remote worktree is already in use by an active attempt")
         current = cast(dict[str, Any], resolve_route_db(connection, route_data))
         decision_fields = ("decision_id", "route", "canary_decision_id", "canary_route")
         if any(current.get(field) != resolved.get(field) for field in decision_fields):
@@ -1116,9 +1359,11 @@ def admit_dispatch(
                 "policy_epoch": route_data.policy_epoch,
                 **candidate,
                 **proof,
+                **remote,
             },
         )
-        _check_candidate(context.cwd, route_data.role, args.candidate)
+        if not remote:
+            _check_candidate(context.cwd, route_data.role, args.candidate)
 
     with redirect_stdout(io.StringIO()):
         launch_run(db, launch, admit=admit)
@@ -1252,21 +1497,32 @@ def _run_codex_guarded(
     selected: dict[str, Any],
     remaining_seconds: int,
     tier_evidence: dict[str, object],
+    *,
+    before_turn: Callable[[], int] | None = None,
 ) -> tuple[dict[str, Any], int]:
     model, effort = selected["route"]["model"], selected["route"]["effort"]
+    remote = context.remote
     command = cli_command(context.args.client, model, effort, context.cwd, context.prompt)
+    if remote:
+        command = cloud.build_ssh_codex_argv(remote[0])
     try:
         result = run_codex(
             CodexRequest(
                 command,
-                context.cwd,
+                remote[2] if remote else context.cwd,
                 context.prompt,
                 model,
                 effort,
                 remaining_seconds,
                 service_tier=context.args.service_tier,
+                launcher_cwd=context.cwd if remote else None,
+                require_service_tier=bool(remote),
+                sandbox_mode="read-only"
+                if remote and context.cohort.role == "reviewer"
+                else "workspace-write",
             ),
             tier_evidence=tier_evidence,
+            before_turn=before_turn,
         )
         returncode = (
             0
@@ -1276,10 +1532,316 @@ def _run_codex_guarded(
             else 125
         )
     except subprocess.TimeoutExpired as exc:
-        return {"error": str(exc)}, 124
+        err = _sanitize_remote_error("codex", exc) if remote else str(exc)
+        return {"error": err}, 124
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
-        return {"error": str(exc)}, 125
+        err = _sanitize_remote_error("codex", exc) if remote else str(exc)
+        return {"error": err}, 125
     return result, returncode
+
+
+_REMOTE_REASON_TAGS: tuple[tuple[str, str], ...] = (
+    (r"\btier mismatch\b", "tier mismatch"),
+    (r"\bno commits beyond approved base\b", "candidate has no commits beyond approved base"),
+    (r"\b(?:upstream main|approved base)\b", "upstream main differs from approved base"),
+    (r"\b(?:not enough time|deadline)\b", "approved run deadline elapsed"),
+    (
+        r"\b(?:paused|revision|superseded|cancel(?:led|ed)?|not approved)\b",
+        "run paused, stale revision, or superseded",
+    ),
+    (r"\b(?:no longer|not) active\b", "attempt is no longer active"),
+    (r"\bremote exit\b", "remote exit already confirmed"),
+    (r"\balready exists\b", "remote worktree already exists"),
+    (r"\bpush ?urls?\b|\burls?\b", "unapproved origin push URL"),
+    (r"\bcandidate branch\b|\bpush\b|\bbranch\b", "candidate branch push failed"),
+    (r"\b(?:sandbox|read-only)\b", "sandbox policy mismatch"),
+    (r"\b(?:(?:not )?clean|dirty|assume-unchanged)\b", "dirty working tree / not clean"),
+    (r"\bsymlink(?:ed|s)?\b", "symlinked path rejected"),
+    (r"\b(?:spec or plan|digest|document)\b", "approved document mismatch"),
+    (r"\b(?:detached|head)\b", "worktree HEAD mismatch / not detached"),
+    (r"\bcandidate\b", "invalid candidate"),
+    (r"\bworktree\b", "invalid remote worktree"),
+    (r"\b(?:bundle|artifact|tar|tarfile|archive)\b", "bundle or artifact transfer failed"),
+    (r"\b(?:timeout|timed out)\b", "timeout"),
+    (r"\b(?:disconnect|exited before replying|exited 255|closed|eof)\b", "remote disconnect"),
+    (r"\bagy\b", "agy failure"),
+    (r"\bcleanup\b", "cleanup failed"),
+)
+
+
+def _sanitize_remote_error(stage: str, exc: BaseException) -> str:
+    raw = str(exc)
+    encoded, low = raw.encode(errors="replace"), raw.lower()
+    digest_hex = hashlib.sha256(encoded).hexdigest()[:12]
+    if isinstance(exc, (subprocess.TimeoutExpired, TimeoutError)):
+        reason = "timeout"
+    elif isinstance(exc, KeyboardInterrupt):
+        reason = "interrupted"
+    elif isinstance(exc, ConnectionError):
+        reason = "remote disconnect"
+    elif isinstance(exc, TierMismatch):
+        reason = "tier mismatch"
+    else:
+        fallback = "cleanup failed" if stage == "cleanup" else "remote operation failed"
+        reason = next((tag for pat, tag in _REMOTE_REASON_TAGS if re.search(pat, low)), fallback)
+    fingerprint = f"sha256={digest_hex}, bytes={len(encoded)}"
+    return f"Codespace {stage} failed ({type(exc).__name__}: {reason}; {fingerprint})"
+
+
+_SAFE_SB = {"readOnly", "workspaceWrite", "dangerFullAccess"}
+_SAFE_ENUMS = {
+    "serviceTier": {"default", "priority", "fast", "ultrafast"},
+    "effort": {"low", "medium", "high", "xhigh"},
+    "approvalPolicy": {"never", "on-request", "on-failure", "untrusted"},
+    "sandboxType": _SAFE_SB,
+}
+
+
+def _safe_tier(value: object) -> str | None:
+    return value if isinstance(value, str) and value in _SAFE_ENUMS["serviceTier"] else None
+
+
+def _safe_reroute(item: object, expected_model: str) -> dict[str, object]:
+    if not isinstance(item, dict):
+        return {"redacted": True}
+    safe: dict[str, object] = {
+        key: value
+        for key, allowed in _SAFE_ENUMS.items()
+        if isinstance(value := item.get(key), str) and value in allowed
+    }
+    if item.get("model") not in (None, expected_model):
+        safe["modelChanged"] = True
+    return safe or {"redacted": True}
+
+
+def _sanitize_remote_result(
+    result: dict[str, Any], tier_evidence: dict[str, object], expected_model: str
+) -> None:
+    tier = result.get("observed_service_tier", tier_evidence["observed_service_tier"])
+    tier_evidence["observed_service_tier"] = _safe_tier(tier)
+    raw_reroutes = result.get("reroutes")
+    reroutes = raw_reroutes[:8] if isinstance(raw_reroutes, list) else []
+    result["reroutes"] = [_safe_reroute(item, expected_model) for item in reroutes]
+    tid = result.get("turn_id")
+    result["turn_id"] = (
+        f"sha256:{hashlib.sha256(tid.encode(errors='replace')).hexdigest()[:12]}"
+        if isinstance(tid, str) and tid
+        else None
+    )
+    if isinstance(sandbox := result.pop("sandbox", None), dict):
+        kind = sandbox.get("type")
+        result["sandbox"] = {
+            "type": kind if isinstance(kind, str) and kind in _SAFE_SB else None,
+            "network_access": sandbox.get("network_access") is True,
+            **{
+                key: value if isinstance(value := sandbox.get(key), bool) else None
+                for key in ("exclude_slash_tmp", "exclude_tmpdir_env_var")
+            },
+        }
+    result["usage"] = {}
+
+
+def _clear_remote_output(result: dict[str, Any], client: str) -> None:
+    result["final_text"] = ""
+    if client == "gemini" or "route_verified" in result:
+        result["route_verified"] = False
+    if not (client == "gemini" and result.get("error") == "agy-model-mismatch"):
+        result["model"] = None
+    if "structured_output" in result:
+        result["structured_output"] = None
+    if "model_verified" in result:
+        result["model_verified"] = False
+
+
+_REMOTE_UNCONFIRMED = "Codespace worker remote exit was not confirmed"
+
+
+@dataclass
+class _RemoteState:
+    created: bool = False
+    terminated: bool = True
+    worker_started: bool = False
+    published: bool = False
+    argv: list[str] = field(default_factory=list)
+    tier: dict[str, object] = field(default_factory=lambda: {"observed_service_tier": None})
+    deadline: float | None = None
+
+
+@contextmanager
+def _remote_ssh_phase(state: _RemoteState) -> Iterator[None]:
+    state.terminated = False
+    try:
+        yield
+    except (cloud.RemoteHelperError, FileNotFoundError, PermissionError):
+        state.terminated = True
+        raise
+    state.terminated = True
+
+
+def _staging_dir(context: DispatchContext) -> Path:
+    args = context.args
+    staging = context.cwd / ".superpowers" / "staging" / str(args.run) / str(args.attempt)
+    if staging.resolve() != staging or any(p.is_symlink() for p in (staging, *staging.parents)):
+        raise ValueError("Codespace staging path has a symlinked component")
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if staging.resolve(strict=True) != staging or not staging.is_dir(follow_symlinks=False):
+        raise ValueError("Codespace staging path has a symlinked component")
+    return staging
+
+
+def _publish_remote(
+    db: sqlite3.Connection, context: DispatchContext, branch: str | None, state: _RemoteState
+) -> None:
+    if context.remote is None:
+        raise ValueError("Codespace dispatch requires a remote target")
+    args = context.args
+    target, docs = (*context.remote, args.base), context.tracked_docs
+    mode = args.publish_mode
+    bundle = branch is not None and mode == "bundle_only"
+    staging = _staging_dir(context) if bundle or args.pull_artifacts else None
+    timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+    if branch is None:
+        candidate = cast(str, args.candidate)
+        with _remote_ssh_phase(state):
+            cloud.verify_remote_reviewer(*target, candidate, tracked_docs=docs, timeout=timeout)
+        timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+    if args.pull_artifacts and staging is not None:
+        with _remote_ssh_phase(state):
+            cloud.pull_remote_artifacts(
+                *context.remote, args.pull_artifacts, staging, timeout=timeout
+            )
+        timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+    if branch is None:
+        return
+    publish: cloud._Publication = {"publish_mode": mode, "tracked_docs": docs, "timeout": timeout}
+    if bundle:
+        publish["staging_parent"] = staging
+    with _remote_ssh_phase(state):
+        pub = cloud.publish_remote_candidate(*target, branch, **publish)
+    timeout = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+    options = {"run": args.run, "attempt": args.attempt, "approved_base": args.base}
+    options.update(expected_candidate=pub["candidate"], branch=branch)
+    if mode == "push_branch":
+        cloud.fetch_pushed_candidate(context.cwd, timeout=timeout, **options)
+    else:
+        cloud.import_staged_bundle(context.cwd, pub["bundle"], timeout=timeout, **options)
+    _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+
+
+_REMOTE_ERRORS = (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, TarError)
+
+
+def _run_remote_worker(
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    selected: dict[str, Any],
+    seconds: int,
+    state: _RemoteState,
+) -> tuple[dict[str, Any], int]:
+    state.worker_started = True
+    if context.args.client == "codex":
+        state.terminated = False
+        result, code = _run_codex_guarded(
+            context,
+            selected,
+            seconds,
+            state.tier,
+            before_turn=lambda: _dispatch_time(
+                db, context, require_active=True, attempt_deadline=state.deadline
+            ),
+        )
+        if state.tier.pop("spawn_failed", False):
+            state.worker_started, state.terminated = False, True
+        else:
+            state.terminated = (
+                result.get("remote_terminated", state.tier.get("remote_terminated")) is True
+            )
+        return result, code
+    if context.remote is None:
+        raise ValueError("Codespace dispatch requires a remote target")
+    model = selected["route"]["model"]
+    try:
+        with _remote_ssh_phase(state):
+            reply = cloud.run_remote_gemini_review(
+                *context.remote[:2],
+                prompt=context.prompt,
+                schema=GEMINI_REVIEW_SCHEMA,
+                model=model,
+                timeout=seconds,
+            )
+    except (FileNotFoundError, PermissionError):
+        state.worker_started = False
+        raise
+    return _gemini_judge(state.argv, context.prompt, model, reply)
+
+
+def _prune_remote(
+    db: sqlite3.Connection, context: DispatchContext, branch: str | None, attempt_deadline: float
+) -> str | None:
+    try:
+        left = int(attempt_deadline - time.monotonic())
+        row = db.execute(
+            "SELECT expires FROM deadlines WHERE run=?", (context.args.run,)
+        ).fetchone()
+        if row is not None:
+            left = min(left, int(row["expires"]) - int(time.time()))
+        if context.remote is None:
+            raise ValueError("Codespace dispatch requires a remote target")
+        timeout = max(1, min(int(context.args.timeout), 120, left))
+        cloud.prune_remote_worktree(*context.remote, branch=branch, timeout=timeout)
+    except (*_REMOTE_ERRORS, RuntimeError, sqlite3.Error, KeyboardInterrupt) as exc:
+        return _sanitize_remote_error("cleanup", exc)
+    return None
+
+
+def _execute_remote(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any], branch: str | None
+) -> DispatchOutcome:
+    if context.remote is None:
+        raise ValueError("Codespace dispatch requires a remote target")
+    args, started = context.args, time.time()
+    attempt_deadline = time.monotonic() + args.timeout
+    target, docs = (*context.remote, args.base), context.tracked_docs
+    worker = {"role": context.cohort.role, "branch": branch, "candidate": args.candidate}
+    result, code = _gemini_failure([], context.prompt, 125, "")
+    state, stage = _RemoteState(deadline=attempt_deadline), "bootstrap"
+    ssh_argv = cloud.build_ssh_codex_argv if args.client == "codex" else cloud.build_ssh_helper_argv
+    state.argv = recorded_argv(ssh_argv(context.remote[0]), context.prompt)
+    try:
+        seconds = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+        with _remote_ssh_phase(state):
+            cloud.bootstrap_remote_worktree(*target, **worker, timeout=seconds)
+        state.created, stage = True, "freshness"
+        seconds = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+        with _remote_ssh_phase(state):
+            cloud.check_remote_freshness(*target, **worker, tracked_docs=docs, timeout=seconds)
+        seconds = _dispatch_time(db, context, require_active=True, attempt_deadline=state.deadline)
+        stage = args.client
+        result, code = _run_remote_worker(db, context, selected, seconds, state)
+        if code == 0 and state.terminated:
+            stage = args.publish_mode if branch else "review verification"
+            _publish_remote(db, context, branch, state)
+            state.published = True
+    except (*_REMOTE_ERRORS, RuntimeError, sqlite3.Error, KeyboardInterrupt) as exc:
+        result["error"] = _sanitize_remote_error(stage, exc)
+        code = 125
+    finally:
+        can_prune = not branch or not state.worker_started or state.published
+        if state.created and state.terminated and can_prune and not args.keep_worktree:
+            cleanup_error = _prune_remote(db, context, branch, attempt_deadline)
+            if cleanup_error:
+                result["cleanup_error"] = cleanup_error
+    _sanitize_remote_result(result, state.tier, selected["route"]["model"])
+    result.update(state.tier, requested_service_tier=args.service_tier, argv=state.argv)
+    result["remote_terminated"] = state.terminated
+    if not state.terminated or "cleanup_error" in result:
+        result["remote_terminated"] = False
+        result.setdefault("cleanup_error", _REMOTE_UNCONFIRMED)
+        result["error"] = " | ".join(filter(None, (result.get("error"), result["cleanup_error"])))
+        code = code or 125
+    if code != 0:
+        _clear_remote_output(result, args.client)
+    return DispatchOutcome(result, code, round(time.time() - started, 3))
 
 
 def execute_dispatch(
@@ -1312,6 +1874,8 @@ def execute_dispatch(
 
 
 def _settle_attempt(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    if remote_termination_block(db, args.run, args.attempt):
+        return
     settle_args = argparse.Namespace(run=args.run, id=args.attempt, actual=0)
     try:
         with redirect_stdout(io.StringIO()):
@@ -1334,6 +1898,29 @@ def finish_dispatch(
     *,
     settle: bool = True,
 ) -> dict[str, Any]:
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if context.remote:
+            if outcome.returncode == 0:
+                try:
+                    _dispatch_time(db, context, require_active=True)
+                except (OSError, ValueError) as exc:
+                    outcome.result["error"] = _sanitize_remote_error("completion", exc)
+                    outcome = replace(outcome, returncode=125)
+            if outcome.returncode != 0:
+                _clear_remote_output(outcome.result, context.args.client)
+        response = _record_dispatch(db, context, selected, outcome)
+    if settle:
+        _settle_attempt(db, context.args)
+    return response
+
+
+def _record_dispatch(
+    db: sqlite3.Connection,
+    context: DispatchContext,
+    selected: dict[str, Any],
+    outcome: DispatchOutcome,
+) -> dict[str, Any]:
     args, route_data = context.args, context.cohort
     result, returncode = outcome.result, outcome.returncode
     timed_out = returncode == 124
@@ -1342,8 +1929,9 @@ def finish_dispatch(
         "requested_service_tier": result["requested_service_tier"],
         "observed_service_tier": result["observed_service_tier"],
     }
-    if "cleanup_error" in result:
-        tier_evidence["cleanup_error"] = result["cleanup_error"]
+    for key in ("cleanup_error", "remote_terminated"):
+        if key in result:
+            tier_evidence[key] = result[key]
     gemini_proof: dict[str, object] = (
         {
             "argv": result["argv"],
@@ -1354,7 +1942,6 @@ def finish_dispatch(
         if args.client == "gemini"
         else {}
     )
-    db.execute("BEGIN IMMEDIATE")
     event(
         db,
         args.run,
@@ -1385,11 +1972,13 @@ def finish_dispatch(
             "error": result.get("error"),
             "reroutes": result.get("reroutes", []),
             **gemini_proof,
+            **(
+                {"argv": result["argv"]}
+                if context.remote and not gemini_proof and "argv" in result
+                else {}
+            ),
         },
     )
-    db.commit()
-    if settle:
-        _settle_attempt(db, args)
     return {
         "run": args.run,
         "attempt": args.attempt,
@@ -1417,6 +2006,8 @@ def _launch_admitted_gemini(
     db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
 ) -> DispatchOutcome:
     """Launch budget from the run deadline as it stands after admission (R2)."""
+    if context.remote:
+        return _execute_remote(db, context, selected, None)
     args = context.args
     row = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
     seconds = args.timeout if row is None else min(args.timeout, row["expires"] - int(time.time()))
@@ -1431,9 +2022,9 @@ def _record_gemini_abort(
     context: DispatchContext,
     selected: dict[str, Any],
     exc: BaseException,
+    outcome: DispatchOutcome | None = None,
 ) -> dict[str, Any] | None:
-    """Roll back a half-written record; write a failed worker-result and settle. None when a
-    worker-result was already committed (then only settle)."""
+    """Recover the worker result, returning None if it was already committed."""
     if db.in_transaction:
         db.rollback()
     args = context.args
@@ -1447,26 +2038,37 @@ def _record_gemini_abort(
     reason = (
         f"dispatch-error:{type(exc).__name__}" if isinstance(exc, Exception) else "agy-interrupted"
     )
-    failure, _ = _gemini_failure([], context.prompt, code, reason)
-    return finish_dispatch(db, context, selected, DispatchOutcome(failure, code, 0.0))
+    prev = outcome.result if outcome is not None else {}
+    settle = not context.remote or prev.get("remote_terminated") is True
+    extra: dict[str, Any] = {"remote_terminated": settle} if context.remote else {}
+    if context.remote and not settle:
+        extra["cleanup_error"] = prev.get("cleanup_error") or _REMOTE_UNCONFIRMED
+    argv = cloud.build_ssh_helper_argv(context.remote[0]) if context.remote else []
+    failure, _ = _gemini_failure(argv, context.prompt, code, reason, **extra)
+    return finish_dispatch(
+        db, context, selected, DispatchOutcome(failure, code, 0.0), settle=settle
+    )
 
 
 def _run_admitted_gemini(
     db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
 ) -> dict[str, Any]:
-    """Reservation to settlement in one envelope (R1): every exit leaves one terminal
-    worker-result and a settled attempt; an interrupt is re-raised after that record."""
+    """Record one Gemini outcome (R1) and settle when exit is confirmed."""
     response: dict[str, Any] | None = None
+    outcome: DispatchOutcome | None = None
     try:
         outcome = _launch_admitted_gemini(db, context, selected)
         response = finish_dispatch(db, context, selected, outcome, settle=False)
         _settle_attempt(db, context.args)
         return response
     except BaseException as exc:
-        finished = _record_gemini_abort(db, context, selected, exc)
-        if response is not None and isinstance(exc, Exception):
+        finished = _record_gemini_abort(db, context, selected, exc, outcome)
+        recoverable = isinstance(exc, Exception) or (
+            context.remote is not None and isinstance(exc, KeyboardInterrupt)
+        )
+        if response is not None and recoverable:
             return response  # worker-result committed; the abort path settled it
-        if finished is None or not isinstance(exc, Exception):
+        if finished is None or not recoverable:
             raise
         return finished
 
@@ -1477,14 +2079,31 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         ensure_registry_schema(db)
         policy, remaining_seconds = authorize_dispatch(db, context)
         if args.service_tier is not None:
-            catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30))
+            command = cloud.build_ssh_codex_argv(context.remote[0]) if context.remote else None
+            catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30), command=command)
             context = replace(context, service_tiers=catalogue)
             policy, remaining_seconds = authorize_dispatch(db, context)
+        subscription = None
         if args.client == "gemini":
             _gemini_precheck(db, context, policy)
-            proof = _gemini_usage(context, remaining_seconds)
+            subscription = _gemini_usage(context, remaining_seconds)
             policy, remaining_seconds = authorize_dispatch(db, context)
-            selected = admit_dispatch(db, context, policy, subscription=proof)
+        branch = None
+        if context.remote and context.cohort.role == "builder":
+            prefix = policy["cloud"]["branch_prefix"]
+            branch = cloud.derive_remote_branch(prefix, args.run, args.attempt)
+        if context.remote:
+            selected = admit_dispatch(
+                db, context, policy, subscription=subscription, remaining=remaining_seconds
+            )
+            if args.client == "gemini":
+                return _run_admitted_gemini(db, context, selected)
+            outcome = _execute_remote(db, context, selected, branch)
+            return finish_dispatch(
+                db, context, selected, outcome, settle=outcome.result["remote_terminated"]
+            )
+        if args.client == "gemini":
+            selected = admit_dispatch(db, context, policy, subscription=subscription)
             return _run_admitted_gemini(db, context, selected)
         selected = admit_dispatch(db, context, policy)
         outcome = execute_dispatch(context, selected, remaining_seconds)
@@ -1509,6 +2128,11 @@ def main() -> int:
     parser.add_argument("--client", choices=("codex", "claude", "gemini"), required=True)
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
     parser.add_argument("--candidate")
+    parser.add_argument("--codespace")
+    parser.add_argument("--remote-root")
+    parser.add_argument("--publish-mode", choices=("bundle_only", "push_branch"))
+    parser.add_argument("--pull-artifacts", action="append")
+    parser.add_argument("--keep-worktree", action="store_true")
     parser.add_argument("--timeout", type=int, required=True)
     args = parser.parse_args()
     if args.task is None:

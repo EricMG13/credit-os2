@@ -34,11 +34,11 @@ export function temperatureName(level: "warm" | "hot", band: string): string {
 }
 
 const TILE =
-  "relative flex flex-col gap-2 rounded-ds-lg border border-border-hairline bg-surface-card p-4 shadow-card";
+  "relative flex min-w-0 flex-col gap-2 rounded-ds-md border border-border-hairline bg-surface-card p-3";
 const LINK =
   "transition duration-150 hover:-translate-y-px hover:shadow-card-hover motion-reduce:transition-none motion-reduce:hover:translate-y-0 has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-focus-ring";
 const STRETCH =
-  "outline-hidden after:absolute after:inset-0 after:rounded-ds-lg after:content-['']";
+  "outline-hidden after:absolute after:inset-0 after:rounded-ds-md after:content-['']";
 
 /** One headline figure: label and source, the value (with its temperature dot), then period, basis and change. */
 export function MetricTile({
@@ -67,10 +67,10 @@ export function MetricTile({
           {source}
         </span>
       </div>
-      <div className="flex items-center gap-2">
-        <span className="text-h1 tabular-nums">{value}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-h2 wrap-anywhere tabular-nums">{value}</span>
         {proForma != null && (
-          <span className="text-small text-text-secondary tabular-nums">{`· ${proForma}`}</span>
+          <span className="text-small text-text-small-strong tabular-nums">{`· ${proForma}`}</span>
         )}
         {temperature != null && (
           <Tooltip title={temperature.band}>
@@ -79,14 +79,14 @@ export function MetricTile({
               data-band={temperature.band}
               aria-label={temperatureName(temperature.level, temperature.band)}
               className={cx(
-                "relative z-10 size-2 flex-none rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2",
+                "relative z-10 size-8 flex-none rounded-ds-full bg-clip-content p-3 outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2",
                 temperature.level === "warm" ? "bg-pastel-amber-ink" : "bg-pastel-red-ink",
               )}
             />
           </Tooltip>
         )}
       </div>
-      <div className="flex items-center gap-2 text-small text-text-secondary">
+      <div className="flex flex-wrap items-center gap-2 text-small text-text-small-strong">
         <span>{basis == null ? period : `${period} · ${basis}`}</span>
         {delta != null && <DeltaBadge {...delta} />}
       </div>

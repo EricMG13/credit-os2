@@ -57,6 +57,7 @@ function CommentaryParagraph({
   pathway,
   title,
   clamp,
+  clampControl,
   renderTrace,
 }: {
   block: TextBlock;
@@ -65,6 +66,7 @@ function CommentaryParagraph({
   pathway?: string | null;
   title: string;
   clamp: boolean | 2 | 3;
+  clampControl?: boolean;
   renderTrace?: (block: TextBlock, sectionTitle: string) => ReactNode;
 }) {
   const finding = readFinding(block.text);
@@ -77,6 +79,7 @@ function CommentaryParagraph({
         pathway={pathway}
         evidenceHref={evidencePath(folder, entry, block.line)}
         clamp={clamp}
+        clampControl={clampControl}
         className="min-w-0 flex-1"
       />
       <ParagraphTrace
@@ -109,25 +112,18 @@ function CommentaryCard({
   if (!opening) return null;
 
   const count = item.paragraphs.length;
-  const countLabel = count === 1 ? "1 paragraph" : `${String(count)} paragraphs`;
-
   return (
     <section
       aria-label={item.title}
       className="cs-mod-card flex min-w-0 flex-col gap-3 self-start rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-card"
     >
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <h4
-          id={`module-section-${String(item.section.line)}`}
-          tabIndex={-1}
-          className="min-w-0 scroll-mt-4 text-body font-semibold text-balance wrap-anywhere text-text-primary first-letter:uppercase"
-        >
-          {item.title}
-        </h4>
-        <span className="shrink-0 rounded-ds-xs border border-border-subtle bg-surface-subtle px-2 py-0.5 text-caption font-medium whitespace-nowrap text-text-small-strong tabular-nums">
-          {countLabel}
-        </span>
-      </div>
+      <h4
+        id={`module-section-${String(item.section.line)}`}
+        tabIndex={-1}
+        className="min-w-0 scroll-mt-4 text-body font-semibold text-balance wrap-anywhere text-text-primary first-letter:uppercase"
+      >
+        {item.title}
+      </h4>
 
       {!expanded && (
         <CommentaryParagraph
@@ -137,6 +133,7 @@ function CommentaryCard({
           pathway={pathway}
           title={item.title}
           clamp={2}
+          clampControl={count === 1}
           renderTrace={renderTrace}
         />
       )}
@@ -199,7 +196,7 @@ export function CommentaryGrid({
   return (
     <section aria-label={heading} className="flex min-w-0 flex-col gap-3 lg:col-span-12">
       <h3 className="text-h4 font-semibold text-balance text-text-primary">{heading}</h3>
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:[&>:last-child:nth-child(odd)]:col-span-2">
         {populated.map((item) => (
           <CommentaryCard
             key={item.section.line}
