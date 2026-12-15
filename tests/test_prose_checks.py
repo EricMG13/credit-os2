@@ -1608,6 +1608,17 @@ def test_a_lead_figure_the_paragraph_does_not_state_is_refused(
     assert any(complaint in issue for issue in issues)
 
 
+def test_a_figure_only_on_the_basis_line_needs_no_lead_figure_and_cannot_be_copied() -> None:
+    paragraph = "  **Disclosure is thin.** The note gives no quantified exposure.\n"
+    basis = "  Basis: Note 19, p. 42.\n"
+    doc = f"{_LEAD_DOC}- Lead: Disclosure is thin.\n{paragraph}{basis}"
+    assert lead_issues("CP-1", doc) == ()
+    copied = doc.replace("Lead: Disclosure is thin.", "Lead: Disclosure is thin, see 19.")
+    issues = lead_issues("CP-1", copied)
+    assert issues
+    assert any("sign, unit and scale" in issue for issue in issues)
+
+
 @pytest.mark.parametrize("label", ["31 December 2025", "Q3 2025", "H1 2025", "FY2025", "9M"])
 def test_each_date_and_label_form_the_rule_names_needs_no_figure_in_the_lead(label: str) -> None:
     assert label in READER_METADATA_RULES

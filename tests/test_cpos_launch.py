@@ -2049,30 +2049,42 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
-# 2026-12-15 (LR-4, number style wording), measured on the merge with the lead rule (0820d67aa):
-# credit_screening: 370,453 to 370,338 (-115).
-# lite_credit_assessment: 740,165 to 739,933 (-232).
-# credit_snapshot: 1,704,175 to 1,703,759 (-416).
-# covenant_refinancing: 1,191,776 to 1,191,475 (-301).
-# distressed_restructuring: 1,228,898 to 1,228,576 (-322).
-# earnings_update: 701,776 to 701,569 (-207).
-# portfolio_decision: 985,312 to 985,080 (-232).
-# relative_value: 1,132,183 to 1,131,882 (-301).
-# short_snapshot: 171,453 to 171,384 (-69).
+# 2026-12-15 (lead rule wording), measured against the origin/main base (924111d12): the Lead rule
+# in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do not count).
+# credit_screening: 366,643 to 370,723 (+4,080).
+# lite_credit_assessment: 732,545 to 740,705 (+8,160).
+# credit_snapshot: 1,690,459 to 1,705,147 (+14,688).
+# covenant_refinancing: 1,181,870 to 1,192,478 (+10,608).
+# distressed_restructuring: 1,218,230 to 1,229,654 (+11,424).
+# earnings_update: 694,918 to 702,262 (+7,344).
+# portfolio_decision: 977,692 to 985,852 (+8,160).
+# relative_value: 1,122,277 to 1,132,885 (+10,608).
+# short_snapshot: 169,167 to 171,615 (+2,448).
+# 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and CP-8
+# wording, with the money style said once.
+# credit_screening: 370,723 to 370,608 (-115).
+# lite_credit_assessment: 740,705 to 740,473 (-232).
+# credit_snapshot: 1,705,147 to 1,704,731 (-416).
+# covenant_refinancing: 1,192,478 to 1,192,177 (-301).
+# distressed_restructuring: 1,229,654 to 1,229,332 (-322).
+# earnings_update: 702,262 to 702,055 (-207).
+# portfolio_decision: 985,852 to 985,620 (-232).
+# relative_value: 1,132,885 to 1,132,584 (-301).
+# short_snapshot: 171,615 to 171,546 (-69).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 370_338,
+    "credit_screening": 370_608,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 739_933,
-    "credit_snapshot": 1_703_759,
-    "covenant_refinancing": 1_191_475,
-    "distressed_restructuring": 1_228_576,
-    "earnings_update": 701_569,
-    "portfolio_decision": 985_080,
-    "relative_value": 1_131_882,
-    "short_snapshot": 171_384,
+    "lite_credit_assessment": 740_473,
+    "credit_snapshot": 1_704_731,
+    "covenant_refinancing": 1_192_177,
+    "distressed_restructuring": 1_229_332,
+    "earnings_update": 702_055,
+    "portfolio_decision": 985_620,
+    "relative_value": 1_132_584,
+    "short_snapshot": 171_546,
 }
 
 
@@ -2850,12 +2862,12 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
 # 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
-# 2026-12-14 (lead rule wording, LR-3a): READER_METADATA_RULES says "exactly these forms"; with the
-# LR-3 sentence the text hashes to 67f49a11...
-# 2026-12-15 (LR-4, number style wording): the voice and CP-8 wording; without it the text hashes
-# to 93b1ae9d... (the lead branch).
+# 2026-12-15 (lead rule wording): READER_METADATA_RULES carries the Lead rule; without this change
+# the text hashes to S10's 0c37de13...
+# 2026-12-15 (number style wording): the voice and CP-8 wording; at the lead branch tip (31c4562ef)
+# the text hashes to 7070438a...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "9d6aa3a4e9c05fc9e6f0315b355b448d30abd031d46f8426f3f7d2a18d4b5e57"
+    "063f7ac075d8397ed1c97bc62be1e4c70c7d0ab70f9ccdc797320ae2a96329d5"
 )
 
 
@@ -7622,8 +7634,9 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
         (
-            "A reader amount may be rounded (`$29.5bn` or `€29.5bn` where a table holds "
-            "`29,544` in `USD millions` or `EUR millions`), and so may ratios"
+            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
+            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
+            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
         ),
         "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
@@ -11274,7 +11287,7 @@ def test_cp2_is_asked_for_the_credit_scorecard_in_every_pathway_that_runs_it(tmp
         "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
         "statements report in: for another currency, convert each threshold into it with "
         "calculate at the FX rate the source materials state for the reporting (for example "
-        "$1bn at 0.92 EUR per USD is €920mm), never a rate looked up or derived, and compare "
+        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
         "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
         "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
         "stated rate, Scale is `Not scored` and listed in `## Gaps`."
@@ -11938,7 +11951,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "Style exemplar (format only, not issuer evidence):",
             "6.375%",
             "MW, GW, tonnes",
-            "€250mm",
+            "$250mm",
             "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):

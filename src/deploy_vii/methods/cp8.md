@@ -68,7 +68,7 @@ accepted, the run is delivered without it.
    exactly with its sign and unit, in the right column: the earlier value under Earlier, the current
    value under Current. Every other figure you write (passages, register cells, `## Gaps`) is copied
    exactly from the pack or from a handoff of either run: no rounding (`$6,261mm` or `£6,261mm`,
-   never `$6.3bn`), no percentage or move you work out, and a threshold only if a handoff states
+   never `$6.3bn` or `£6.3bn`), no percentage or move you work out, and a threshold only if a handoff states
    it. A passage figure is also printed in your registers or `## Gaps`. A difference you write
    anywhere in the handoff (in a reader passage, a register or the gaps) is a difference the pack gives, with the direction the pack's sign says
    (`fell by 0.60x` for -0.60); do not write a sign after a word of direction. Where the pack gives

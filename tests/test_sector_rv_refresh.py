@@ -1004,8 +1004,9 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # The shared ceiling is in characters. On this fixture its 1,684,055 characters occupy
     # 1,689,869 UTF-8 bytes with D997, D954 and the S4 carry paragraph (measured 2026-12-14).
     # S10 brackets and wording: 1,690,459 characters, 1,696,273 bytes (was 1,689,869).
-    # 2026-12-15 (LR-4, number style wording): 1,703,759 characters, 1,709,683 bytes.
-    assert total <= 1_709_683
+    # 2026-12-15 (number style wording): from the lead branch tip (31c4562ef), 1,705,147 to
+    # 1,704,731 characters (-416), 1,711,033 to 1,710,655 bytes (-378).
+    assert total <= 1_710_655
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(
