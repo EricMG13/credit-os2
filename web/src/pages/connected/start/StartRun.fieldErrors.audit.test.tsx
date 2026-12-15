@@ -197,6 +197,31 @@ describe("E-ST-15: research cutoff and Earnings Update periods", () => {
   });
 });
 
+/**
+ * A `/auth/me` that stays pending until `release` answers it. Every read made before the release
+ * is answered, and a read made after it is answered at once; each read gets its own Response,
+ * because a body can be read once.
+ */
+function heldAccountRead() {
+  const pending: ((answer: Response) => void)[] = [];
+  let body: unknown;
+  let answered = false;
+  return {
+    read: () =>
+      answered
+        ? Promise.resolve(Response.json(body))
+        : new Promise<Response>((resolve) => {
+            pending.push(resolve);
+          }),
+    release: (answer: unknown) => {
+      body = answer;
+      answered = true;
+      for (const resolve of pending.splice(0)) resolve(Response.json(body));
+    },
+    reads: () => pending.length,
+  };
+}
+
 describe("E-ST-04: the account read", () => {
   function holdMe(me: () => Promise<Response>) {
     const fetchMock = vi.fn((path: string) => {
@@ -211,44 +236,29 @@ describe("E-ST-04: the account read", () => {
   }
 
   it("draws no analyst-name sentence until /auth/me answers, then the one that applies", async () => {
-    let release: (answer: Response) => void = () => {};
-    let reads = 0;
-    holdMe(
-      () =>
-        new Promise<Response>((resolve) => {
-          reads += 1;
-          // Answers only the first read, which is the state the CI failure left: the reads made
-          // at mount (Admin access, the account control) come before the start page's own read,
-          // and only the start page's read draws the name slot.
-          if (reads === 1) release = resolve;
-        }),
-    );
+    const account = heldAccountRead();
+    holdMe(account.read);
     render(<ConnectedApp path="/start" mode="live" signIn />);
     await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
     expect(screen.queryByText(ADMIN)).toBeNull();
     expect(screen.queryByText(slotText(LOCAL))).toBeNull();
     // Three reads: ConnectedApp's Admin access, the account control, and the name slot's own.
     await waitFor(() => {
-      expect(reads).toBe(3);
+      expect(account.reads()).toBe(3);
     });
-    release(
-      Response.json({
-        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
-      }),
-    );
+    account.release({
+      account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
+    });
     expect(await screen.findByText(slotText(LOCAL))).toBeVisible();
     expect(screen.queryByText(ADMIN)).toBeNull();
   }, 30000);
 
   it("focuses the name slot for a Review run pressed before /auth/me answers, then words it for a local session", async () => {
-    let release: (answer: Response) => void = () => {};
+    const account = heldAccountRead();
     serve({
       "/connected/context": () =>
         Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
-      "/auth/me": () =>
-        new Promise<Response>((resolve) => {
-          release = resolve;
-        }),
+      "/auth/me": account.read,
     });
     render(<ConnectedApp path="/start" mode="live" signIn />);
     await toContext(null, false);
@@ -257,11 +267,9 @@ describe("E-ST-04: the account read", () => {
     await waitFor(() => {
       expect(document.querySelector("[data-field='submitted_by']")).toHaveFocus();
     });
-    release(
-      Response.json({
-        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
-      }),
-    );
+    account.release({
+      account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
+    });
     expect(await screen.findByRole("button", { name: new RegExp("--local-user") })).toBeVisible();
     expect(screen.queryByText(/Admin/)).toBeNull();
   }, 30000);
