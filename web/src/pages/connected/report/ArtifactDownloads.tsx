@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
-import { fetchArtifactList, preloadedArtifactList, safeArtifactHref } from "./artifactList";
+import { fetchArtifactList, preloadedArtifactList } from "./artifactList";
 import { Tile } from "./overview/Tile";
 
 /** How long "Copied" stays after a successful copy. */
@@ -67,11 +67,7 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
     [folder, preloaded],
   );
   const resource = useResource(load);
-  const value = resource.value ?? preloaded;
-  const files = value?.flatMap((file) => {
-    const href = safeArtifactHref(file.href);
-    return href ? [{ ...file, href }] : [];
-  });
+  const files = resource.value ?? preloaded;
   const { error } = resource;
   return (
     <Tile

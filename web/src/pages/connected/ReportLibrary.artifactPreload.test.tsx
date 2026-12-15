@@ -173,21 +173,23 @@ it("aborts in-flight artifact preloading when the report reader unmounts", () =>
   }
 });
 
-it("normalizes preload cache keys and bounds cached runs to 20 entries", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) =>
-      Promise.resolve(
-        Response.json({
-          files: [{ label: "HTML Model", href: `/files/${url.split("/").pop() ?? "m"}.html` }],
-        }),
-      ),
+it("preserves verbatim folder cache keys and bounds cached runs to 20 entries", async () => {
+  const fetch = vi.fn((url: string) =>
+    Promise.resolve(
+      Response.json({
+        files: [{ label: "HTML Model", href: `/files/${url.split("/").pop() ?? "m"}.html` }],
+      }),
     ),
   );
-  await preloadArtifactList(" norm%20run ");
-  expect(preloadedArtifactList("norm run")).toEqual([
-    { label: "HTML Model", href: "/files/norm%20run.html" },
+  vi.stubGlobal("fetch", fetch);
+  await preloadArtifactList(" leading-trailing ");
+  expect(fetch).toHaveBeenCalledWith("/connected/artifacts/%20leading-trailing%20", {
+    signal: undefined,
+  });
+  expect(preloadedArtifactList(" leading-trailing ")).toEqual([
+    { label: "HTML Model", href: "/files/%20leading-trailing%20.html" },
   ]);
+  expect(preloadedArtifactList("leading-trailing")).toBeUndefined();
 
   for (let index = 0; index < 21; index += 1) {
     await preloadArtifactList(`lru-${String(index)}`);
@@ -195,4 +197,58 @@ it("normalizes preload cache keys and bounds cached runs to 20 entries", async (
   expect(preloadedArtifactList("lru-0")).toBeUndefined();
   expect(preloadedArtifactList("lru-1")).toBeDefined();
   expect(preloadedArtifactList("lru-20")).toBeDefined();
+});
+
+it("draws the list in first paint when /artifacts answers 50 ms after the report", async () => {
+  const folder = "preload-slow-50ms";
+  const fetch = vi.fn((url: string) => {
+    if (url === artifactsOf(folder)) {
+      return new Promise<Response>((resolve) => {
+        setTimeout(() => {
+          resolve(Response.json(files));
+        }, 50);
+      });
+    }
+    return Promise.resolve(reply(folder, url));
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  render(<ReportReader id={folder} mode="synthetic" />);
+  const tile = await screen.findByRole(
+    "region",
+    { name: /Model and calculation files/u },
+    { timeout: 10_000 },
+  );
+  expect(within(tile).queryByText("Loading the model and calculation files…")).toBeNull();
+  expect(within(tile).getByRole("link", { name: "HTML Model" })).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([url]) => url === artifactsOf(folder))).toHaveLength(1);
+});
+
+it("renders after the preload grace window on a hung /artifacts response and reuses the in-flight request", async () => {
+  const folder = "preload-hung-reuse";
+  let answerList: ((response: Response) => void) | undefined;
+  const fetch = vi.fn((url: string) => {
+    if (url === artifactsOf(folder)) {
+      return new Promise<Response>((resolve) => {
+        answerList = resolve;
+      });
+    }
+    return Promise.resolve(reply(folder, url));
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  render(<ReportReader id={folder} mode="synthetic" />);
+  const tile = await screen.findByRole(
+    "region",
+    { name: /Model and calculation files/u },
+    { timeout: 10_000 },
+  );
+  expect(within(tile).getByText("Loading the model and calculation files…")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+  expect(fetch.mock.calls.filter(([url]) => url === artifactsOf(folder))).toHaveLength(1);
+
+  answerList?.(Response.json(files));
+  expect(await within(tile).findByRole("link", { name: "HTML Model" })).toBeInTheDocument();
+  expect(within(tile).queryByText("Loading the model and calculation files…")).toBeNull();
+  expect(fetch.mock.calls.filter(([url]) => url === artifactsOf(folder))).toHaveLength(1);
 });

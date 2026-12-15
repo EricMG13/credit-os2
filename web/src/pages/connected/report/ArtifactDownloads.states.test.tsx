@@ -89,35 +89,48 @@ it("rejects unsafe artifact hrefs and omits them from download links", async () 
     expect(safeArtifactHref(unsafe)).toBeNull();
   }
 
-  vi.stubGlobal(
-    "fetch",
-    reply({
-      files: [
-        { label: "Evil JS", href: "javascript:alert(1)" },
-        { label: "Evil Origin", href: "https://example.com/x" },
-        { label: "Traversal", href: "/connected/artifacts/%2e%2e/secret.json" },
-        { label: "HTML Model", href: "/connected/artifacts/unsafe-mix/model.html" },
-      ],
-    }),
-  );
-  render(<ArtifactDownloads folder="unsafe-mix" />);
-  expect(await screen.findByRole("link", { name: "HTML Model" })).toHaveAttribute(
-    "href",
-    "/connected/artifacts/unsafe-mix/model.html",
-  );
-  expect(screen.queryByRole("link", { name: /Evil|Traversal/ })).toBeNull();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    vi.stubGlobal(
+      "fetch",
+      reply({
+        files: [
+          { label: "Evil JS", href: "javascript:alert(1)" },
+          { label: "Evil Origin", href: "https://example.com/x" },
+          { label: "Traversal", href: "/connected/artifacts/%2e%2e/secret.json" },
+          { label: "HTML Model", href: "/connected/artifacts/unsafe-mix/model.html" },
+        ],
+      }),
+    );
+    render(<ArtifactDownloads folder="unsafe-mix" />);
+    expect(await screen.findByRole("link", { name: "HTML Model" })).toHaveAttribute(
+      "href",
+      "/connected/artifacts/unsafe-mix/model.html",
+    );
+    expect(screen.queryByRole("link", { name: /Evil|Traversal/ })).toBeNull();
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
 });
 
-it("shows unavailable state with no links when every listed href is unsafe", async () => {
-  vi.stubGlobal(
-    "fetch",
-    reply({
-      files: [{ label: "Evil Origin", href: "https://example.com/x" }],
-    }),
-  );
-  render(<ArtifactDownloads folder="unsafe-only" />);
-  expect(
-    await screen.findByText("The original calculation files are unavailable for this run."),
-  ).toBeInTheDocument();
-  expect(screen.queryAllByRole("link")).toHaveLength(0);
+it("says the files could not be listed and warns when every listed href is unsafe", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    vi.stubGlobal(
+      "fetch",
+      reply({
+        files: [{ label: "Evil Origin", href: "https://example.com/x" }],
+      }),
+    );
+    render(<ArtifactDownloads folder="unsafe-only" />);
+    expect(await screen.findByText(NOT_LISTED)).toBeInTheDocument();
+    expect(
+      screen.queryByText("The original calculation files are unavailable for this run."),
+    ).toBeNull();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
 });

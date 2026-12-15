@@ -126,7 +126,7 @@ export function Expanding({
 type ExpandingPanelProps = PropsWithChildren<{
   id: string;
   open: boolean;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange: (open: boolean) => void;
   labelledBy?: string;
 }>;
 
@@ -167,10 +167,9 @@ export function ExpandingPanel({
     if (!panel || !body) return;
 
     const handlePanelBeforeMatch = () => {
-      const notify = onOpenChangeRef.current;
-      if (!openRef.current && notify) {
+      if (!openRef.current) {
         flushSync(() => {
-          notify(true);
+          onOpenChangeRef.current(true);
         });
       }
     };

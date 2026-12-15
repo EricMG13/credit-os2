@@ -85,7 +85,7 @@ it("keeps the focused field and its edited value when motion is reduced", () => 
 
 it("does not emit a dangling aria-labelledby on ExpandingPanel when labelledBy is omitted", () => {
   render(
-    <ExpandingPanel id="detached-unlabelled" open={false}>
+    <ExpandingPanel id="detached-unlabelled" open={false} onOpenChange={vi.fn()}>
       <p>Body</p>
     </ExpandingPanel>,
   );
