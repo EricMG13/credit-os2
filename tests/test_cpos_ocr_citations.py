@@ -163,3 +163,13 @@ def test_the_module_checker_returns_the_ocr_issues(
     check = cpos_launch.checker(prepared.layout)
     assert "OCR issue" in check(task, raw)
     assert seen == [raw.decode()]
+
+
+def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page was not read, so no figure on it came from OCR."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    task = SimpleNamespace(sources={NAME: _make_pdf([b""] * 25)})
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 21.") == ()
+    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 20.") != ()

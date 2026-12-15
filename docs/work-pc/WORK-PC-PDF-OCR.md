@@ -70,8 +70,11 @@ fallback (`ocr_pdf_pages`, called by `handoff._read_pages`). Handoff pages have 
 record, so the note goes in the page text, in square brackets:
 
 - a page with no text layer: `[OCR text: the page has no text layer (tesseract X); verify
-  against the original]`, then the OCR text. When OCR is missing or reads nothing the page
-  stays empty, so a PDF with no readable text is still refused at launch;
+  against the original]`, then the OCR text. A page left unread by the page cap, an OCR
+  failure or missing tools carries the reason, for example
+  `[No extractable text; OCR page cap reached]`, when another page of the file has text. A page
+  OCR reads nothing from stays empty. A file with no readable text stays all empty, so it is
+  still refused at launch;
 - a page that is mostly an image: its own text, then `[OCR text added after the page's own
   text: …]` and the OCR text, or, when OCR adds nothing, `[The page is mostly an image with
   little text: …; <reason>]`.

@@ -465,9 +465,10 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
     handoffs, which have no coverage records: a page with no text gets its OCR text under a
     bracketed note, and a page that is mostly an image beside a little text gets its OCR text,
-    or a note that none was added, after its own text. A page with no text that OCR cannot read
-    stays empty, so a file with no readable text is still refused. A file with no empty or
-    near-empty page is returned as it is, without being read again."""
+    or a note that none was added, after its own text. A page with no text that was not read
+    (page cap, OCR failure or missing tools) carries that reason in brackets, but only where
+    another page of the file has text: a file with none stays all empty and is still refused.
+    A file with no empty or near-empty page is returned as it is, without being read again."""
     if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     try:
@@ -479,22 +480,28 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
         return pages
     ocr = _Ocr(raw)
     with closing(ocr):
-        return [
+        read = [
             _ocr_text(ocr, index, text, page)
             for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1)
         ]
+    if not any(text.strip() for text, _ in read):
+        return [text for text, _ in read]
+    return [f"[{unread}]" if unread else text for text, unread in read]
 
 
-def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> str:
+def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> tuple[str, str | None]:
+    """The page's handoff text and, for a page with no text that was not read, the reason."""
     locator = f"page:{index}"
     if not text.strip():
         kept, note = ocr.page(locator, index, page)
-        return text if kept is None else f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}"
+        if kept is None:
+            return text, None if note == EMPTY_PAGE else note
+        return f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}", None
     if not _mostly_image(text, page):
-        return text
+        return text, None
     added, note = ocr.image_page(locator, index, page)
     tail = "" if added is None else f"\n{lines_to_markdown(added, max_chars=None)}"
-    return f"{text}\n\n[{note}]{tail}"
+    return f"{text}\n\n[{note}]{tail}", None
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
