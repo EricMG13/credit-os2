@@ -2049,30 +2049,30 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
-# 2026-12-14 (lead rule wording, LR-3a), measured: the Lead rule's "exactly these forms" wording.
-# credit_screening: 370,263 to 370,453 (+190).
-# lite_credit_assessment: 739,785 to 740,165 (+380).
-# credit_snapshot: 1,703,491 to 1,704,175 (+684).
-# covenant_refinancing: 1,191,282 to 1,191,776 (+494).
-# distressed_restructuring: 1,228,366 to 1,228,898 (+532).
-# earnings_update: 701,434 to 701,776 (+342).
-# portfolio_decision: 984,932 to 985,312 (+380).
-# relative_value: 1,131,689 to 1,132,183 (+494).
-# short_snapshot: 171,339 to 171,453 (+114).
+# 2026-12-15 (LR-4, number style wording), measured on the merge with the lead rule (0820d67aa):
+# credit_screening: 370,453 to 370,338 (-115).
+# lite_credit_assessment: 740,165 to 739,933 (-232).
+# credit_snapshot: 1,704,175 to 1,703,759 (-416).
+# covenant_refinancing: 1,191,776 to 1,191,475 (-301).
+# distressed_restructuring: 1,228,898 to 1,228,576 (-322).
+# earnings_update: 701,776 to 701,569 (-207).
+# portfolio_decision: 985,312 to 985,080 (-232).
+# relative_value: 1,132,183 to 1,131,882 (-301).
+# short_snapshot: 171,453 to 171,384 (-69).
 INSTRUCTION_BUDGET = {
-    "credit_screening": 370_453,
+    "credit_screening": 370_338,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 740_165,
-    "credit_snapshot": 1_704_175,
-    "covenant_refinancing": 1_191_776,
-    "distressed_restructuring": 1_228_898,
-    "earnings_update": 701_776,
-    "portfolio_decision": 985_312,
-    "relative_value": 1_132_183,
-    "short_snapshot": 171_453,
+    "lite_credit_assessment": 739_933,
+    "credit_snapshot": 1_703_759,
+    "covenant_refinancing": 1_191_475,
+    "distressed_restructuring": 1_228_576,
+    "earnings_update": 701_569,
+    "portfolio_decision": 985_080,
+    "relative_value": 1_131_882,
+    "short_snapshot": 171_384,
 }
 
 
@@ -2852,10 +2852,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
 # 2026-12-14 (lead rule wording, LR-3a): READER_METADATA_RULES says "exactly these forms"; with the
 # LR-3 sentence the text hashes to 67f49a11...
+# 2026-12-15 (LR-4, number style wording): the voice and CP-8 wording; without it the text hashes
+# to 93b1ae9d... (the lead branch).
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "93b1ae9d03aad01b47482ac2b5c2cc0597e7cb897145e18d7acae66d72c1687f"
+    "9d6aa3a4e9c05fc9e6f0315b355b448d30abd031d46f8426f3f7d2a18d4b5e57"
 )
-# 2026-12-14 (LR-2a, number style wording): remeasured; the only change is the shared voice text.
 
 
 # Review of PR 45, finding 2: CP-4 learnt its gate only from a refusal, one full write later.

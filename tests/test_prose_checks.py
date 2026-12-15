@@ -1683,5 +1683,13 @@ def test_the_money_style_examples_are_taught_and_pass_the_checks(
     assert not any("Prose check 8" in i for i in prose_issues(bottom(passage)))
 
 
-def test_cp8_block_says_the_money_style_does_not_apply() -> None:
-    assert "The money style above does not apply to this module" in CP8_BLOCK
+NEW_CP8_SENTENCE = (
+    "This module never rounds and never uses `bn`: in a sentence write the pack's figure as "
+    "`$6,261mm` or `€6,261mm`; a register cell copies the pack's value and unit as the method "
+    "says."
+)
+
+
+def test_cp8_block_says_the_module_never_rounds_and_never_uses_bn() -> None:
+    flat = " ".join(CP8_BLOCK.split())
+    assert NEW_CP8_SENTENCE in flat

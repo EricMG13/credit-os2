@@ -149,8 +149,8 @@ def test_the_voice_rule_money_examples_pass_the_checks_in_every_table_unit(
 def test_only_cp8_carries_the_money_style_exception(tmp_path) -> None:
     from tests.test_cpos_launch import METHODS, all_instructions
 
-    sentence = "The money style above does not apply to this module"
-    assert sentence in cpos_launch_prompts.CP8_BLOCK
+    sentence = "This module never rounds and never uses `bn`"
+    assert sentence in " ".join(cpos_launch_prompts.CP8_BLOCK.split())
     carrying = [
         name
         for name, value in vars(cpos_launch_prompts).items()
@@ -341,3 +341,30 @@ def test_no_offered_example_carries_a_stray_bracket(passage: str, cell: str, exa
     for issue in figure_issues(handoff(passage, cell), exact=exact):
         for example in re.findall(r"for example `([^`]*)`", issue):
             assert "(" not in example and ")" not in example, issue
+
+
+def test_the_cp8_sentence_form_passes_every_check_against_a_pack_row() -> None:
+    from deploy_workflow.changes_check import _passage_issues
+
+    # The form CP8_BLOCK and cp8.md teach, against a pack row `6261 US$m`.
+    sentence = "Cash stands at $6,261mm."
+    fixed = handoff(sentence, "6261 US$m")
+    assert figure_issues(fixed, exact=True) == ()
+    assert not any("Prose check 8" in i for i in prose_issues(fixed))
+    assert _passage_issues([sentence], CP8_PACK) == []
+
+
+def test_the_cp4c_fulcrum_example_sentence_passes_the_figure_check() -> None:
+    from pathlib import Path
+
+    skill = Path(
+        "docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md"
+    ).read_text(encoding="utf-8")
+    example = (
+        "at the low case, \u20ac200mm, the term loan is the fulcrum at 50%; at base, "
+        "\u20ac400mm, the senior unsecured notes at 25%; at high, \u20ac700mm, every class"
+    )
+    assert example in skill
+    cells = ("200 EUR millions", "400 EUR millions", "700 EUR millions", "50%", "25%")
+    text = handoff(f"The fulcrum moves: {example} is whole.", *cells)
+    assert figure_issues(text) == ()

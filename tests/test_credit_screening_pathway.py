@@ -160,12 +160,14 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # rule and the `name: unit` lists; without them the texts are the S4 values (75537, 66349).
 # Lead rule wording (LR-3a): repinned after READER_METADATA_RULES; without it the texts are the
 # 924111d12-base values 75821 / 66726.
+# 2026-12-15 (LR-4, number style wording): repinned after the voice and money style text; the lead
+# branch values were 76583 / 67488.
 LITE_INSTRUCTIONS_AT_BASE = {
     # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
-    "CP-0": (76583, "2b11b209a9512f1cd4813ff82e46194fedb77b625e94a251bc4f006200b31a79"),
+    "CP-0": (76560, "d1281eb267e048f495e5e768fc3c3f5f84596a27c3dd4c8b9ede24a437dd52d7"),
     "CP-1": (
-        67488,
-        "b0eba80f9a7e2bf160d92c459d415a4898a28e1dd0bc5098e2392b675a08df79",
+        67465,
+        "146bafc6a4b43831af6f234c781da505b2d889dfcca3d0c7033cc9c00553e942",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 

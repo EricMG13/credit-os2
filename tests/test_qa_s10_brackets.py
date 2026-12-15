@@ -167,7 +167,8 @@ def test_the_voice_rule_names_a_period_as_allowed_in_brackets() -> None:
 
     flat = " ".join(VOICE_RULES.split())
     assert (
-        "Put no figure in brackets except a period such as FY2024 or Q3 2024: beside an amount "
+        "In a sentence put no figure in brackets except a period such as FY2024 or Q3 2024: "
+        "beside an amount "
         "write `€50mm, 12.5% of EBITDA`."
     ) in flat
 
