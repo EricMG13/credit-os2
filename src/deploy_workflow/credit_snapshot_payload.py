@@ -25,7 +25,7 @@ from deploy_workflow import recommendation as rec
 from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
 from deploy_workflow.credit_snapshot_model_blocks import _by_row
 from deploy_workflow.owners.cpos_cp1_check import asset_type_columns, stated_asset_type
-from deploy_workflow.prose_checks import without_lead_lines
+from deploy_workflow.prose_checks import ISO_4217, without_lead_lines
 
 _LOG = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ _LEAKS = re.compile(rf"{_PROVENANCE}|\w\.[A-Za-z]{{2,7}}\b", re.IGNORECASE)
 # The issuer's own name may hold a dot-extension look-alike ("Amazon.com, Inc."), nothing else.
 _ISSUER_LEAKS = re.compile(_PROVENANCE, re.IGNORECASE)
 
-# --- The T4.18 money units (the retained rules of `credit_snapshot_formulas`) ------------------
+# --- The T4.18 money units (retained from the retired workbook formulas) ------------------
 
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
@@ -206,6 +206,12 @@ _DRAWN_FORMATS: dict[str, Callable[[str], str]] = {
 class _Money:
     currency: str | None
     scale: str | None  # "m", "bn", "k" or "units"
+
+    @classmethod
+    def of(cls, unit: str | None) -> _Money:
+        """The money a row's own written unit names; no currency or scale when it writes none."""
+        parts = snap._money_unit_parts(unit) if unit else None
+        return cls(*parts) if parts else cls(None, None)
 
     @property
     def symbol(self) -> str | None:
@@ -515,6 +521,28 @@ def _remap(value: Any, ids: Mapping[str, str]) -> Any:
     return value
 
 
+def _as_reported_table(ctx: _Context, table: axis_mod.AsReportedTable) -> dict[str, Any]:
+    """A table of figures the Model grid has no period column for, each label and cell cleaned and
+    traced like a grid row."""
+    rows = []
+    for name, cells in table.rows:
+        base, tail = ctx.cleaner.label_parts(name, _row_extras(list(cells.values()), None))
+        rows.append(
+            {
+                "label": (base or _UNNAMED_ROW) + tail,
+                "cells": {
+                    ctx.clean(column): _model_cell(ctx, table.name, name, cell)
+                    for column, cell in cells.items()
+                },
+            }
+        )
+    return {
+        "title": ctx.clean(table.name),
+        "columns": [ctx.clean(column) for column in table.columns],
+        "rows": rows,
+    }
+
+
 def _build_model(ctx: _Context) -> dict[str, Any]:
     taken: set[str] = set()
     ids = {p.id: _unique(ctx.clean(p.id), taken) for p in ctx.model.periods}  # one map for all
@@ -534,6 +562,7 @@ def _build_model(ctx: _Context) -> dict[str, Any]:
         ],
         "sections": [section for section in sections if section is not None],
         "forecastEngine": _remap(_lists(asdict(ctx.model.forecast_engine)), ids),
+        "asReportedTables": [_as_reported_table(ctx, table) for table in ctx.model.tables],
     }
 
 
@@ -613,11 +642,17 @@ def _cell_trace(ctx: _Context, cell: Mapping[str, Any] | None, missing: str) -> 
     return str(cell["traceId"])
 
 
-def _money_display(ctx: _Context, cell: Mapping[str, Any] | None) -> str:
-    """The card's figure with its symbol; a figure the run states as other text stays as written."""
+def _money_display(money: _Money, cell: Mapping[str, Any] | None) -> str:
+    """The card's figure in `money`; a figure the run states as other text stays as written."""
     if cell is None:
         return DASH
-    return ctx.money.draw(cell["value"]) if cell["value"] is not None else str(cell["display"])
+    return money.draw(cell["value"]) if cell["value"] is not None else str(cell["display"])
+
+
+def _row_money(tile: _Tile, title: str, label: str) -> _Money:
+    """The money the row's own unit names (none when the row writes none)."""
+    row = tile.row(title, label)
+    return _Money.of(None if row is None else row["unit"])
 
 
 def _floor_note(score: rec.CreditScore) -> str | None:
@@ -652,12 +687,14 @@ def _ebitda_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
     value = None if cell is None else cell["value"]
     structuring = tile.value(title, "Structuring EBITDA")
     if value is None and structuring is not None:
-        subline.append(f"Structuring EBITDA {ctx.money.draw(structuring)}")
+        drawn = _row_money(tile, title, "Structuring EBITDA").draw(structuring)
+        subline.append(f"Structuring EBITDA {drawn}")
+    money = _row_money(tile, title, label)
     return _Card(
         value,
-        _money_display(ctx, cell),
+        _money_display(money, cell),
         _cell_trace(ctx, cell, "No Adj. EBITDA is stated."),
-        ctx.money.label,
+        money.label,
         subline,
         tile.ref(title, label),
     ).drawn()
@@ -690,16 +727,17 @@ def _liquidity_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
     if cell is None or cell["display"] == DASH:
         cell, label = tile.cell(title, "Cash"), "Cash"
     parts = [
-        f"{name} {ctx.money.draw(value)}"
+        f"{name} {_row_money(tile, title, row).draw(value)}"
         for name, row in (("Cash", "Cash"), ("Undrawn", "Undrawn revolver"))
         if (value := tile.value(title, row)) is not None
     ]
     subline = ["Cash only"] if label == "Cash" else [" · ".join(parts)] if parts else []
+    money = _row_money(tile, title, label)
     return _Card(
         None if cell is None else cell["value"],
-        _money_display(ctx, cell),
+        _money_display(money, cell),
         _cell_trace(ctx, cell, "No liquidity or cash is stated."),
-        ctx.money.label,
+        money.label,
         subline,
         tile.ref(title, label),
     ).drawn()
@@ -1175,9 +1213,60 @@ def _maturity_wall(
     ]
 
 
+_CURRENCY_NAMES = {
+    **dict.fromkeys(("us dollar", "us dollars", "u.s. dollar", "u.s. dollars"), "USD"),
+    **dict.fromkeys(("united states dollar", "united states dollars"), "USD"),
+    **dict.fromkeys(
+        ("british pound", "british pounds", "pound sterling", "pounds sterling"), "GBP"
+    ),
+    **dict.fromkeys(("uk pound", "uk pounds"), "GBP"),
+    **dict.fromkeys(("euro", "euros"), "EUR"),
+    "us$": "USD",
+    "€": "EUR",
+    "£": "GBP",
+}
+_CURRENCY_QUALIFIED = re.compile(
+    r"([A-Z]{3})\s+(?:(?i:reporting\s+(?:currency|equivalent))"
+    r"|(?i:\((?:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)\))"
+    r"|(?i:millions?|m|mn|mm|billions?|bn|thousands?|k|units?))"
+)
+
+
+def _row_currency(cell: str) -> str | None:
+    """The single ISO 4217 code an explicit Currency cell names, else None."""
+    cleaned = re.sub(r"\s+", " ", re.sub(r"[*_`]", "", cell).strip())
+    if cleaned in ISO_4217:
+        return cleaned
+    qualified = _CURRENCY_QUALIFIED.fullmatch(cleaned)
+    if qualified and qualified[1] in ISO_4217:
+        return qualified[1]
+    return _CURRENCY_NAMES.get(cleaned.casefold())
+
+
+def _rows_in_currency(doc: snap._Doc, unit: str) -> bool:
+    """Whether every T4.18 row's Currency cell names `unit`'s currency; a blank cell takes the
+    declaration."""
+    parts = snap._money_unit_parts(unit)
+    try:
+        table = doc.register("T4.18")
+    except (snap._Absent, ValueError):
+        return False
+    heads = [re.sub(r"[^a-z]", "", h.casefold()) for h in table.headers]
+    if parts is None or "currency" not in heads:
+        return False
+    at = heads.index("currency")
+    cells = (row.cells[at].strip() if at < len(row.cells) else "" for row in table.rows)
+    return all(not cell or _row_currency(cell) == parts[0] for cell in cells)
+
+
 def _heading_unit(ctx: _Context) -> str | None:
     raw = ctx.snapshot.model_handoffs.get("CP-1")
-    return None if raw is None else debt_heading_unit(snap._doc("CP-1", raw))
+    if raw is None:
+        return None
+    doc = snap._doc("CP-1", raw)
+    unit = debt_heading_unit(doc)
+    pinned = doc.sha256 == ctx.snapshot.handoff_sha256.get("CP-1")
+    return unit if unit is not None and pinned and _rows_in_currency(doc, unit) else None
 
 
 def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[str, Any]:

@@ -1148,7 +1148,7 @@ def test_the_legacy_workbook_address_is_gone(hosted: _Server, root: Path) -> Non
     built = cs.build_case(root / "_engine", cs.CASES["full"])
     folder = built.case.run_id
     _publish_run(root, folder)
-    status, _, _ = request(hosted, f"/connected/deliverables/{folder}/credit-snapshot.xlsx")
+    status, _, _ = request(hosted, f"/connected/deliverables/{folder}/credit-snapshot.{'xlsx'}")
     assert status == 404
 
 

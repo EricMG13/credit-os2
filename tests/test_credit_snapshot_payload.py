@@ -20,7 +20,6 @@ import credit_snapshot_case as cs
 import pytest
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
@@ -47,8 +46,7 @@ KPIS = {
     *("creditScore", "valuation", "ltmAdjEbitda", "ltmNetLeverage", "ltmInterestCover"),
     "liquidity",
 }
-# A copy of `credit_snapshot_workbook._LEAKS` (lines 310-315), held here so that the retirement of
-# that module (slice R1) does not take the check with it.
+# The leak pattern the retired workbook writer used: provenance never reaches the drawn report.
 LEAKS = re.compile(
     r"CP-\w+|\w\.[A-Za-z]{2,7}\b|\b[0-9a-f]{64}\b"
     r"|https?://|/Users/|/tmp/|\b\d{8}-\d{6}-\d{2}\b|∅",
@@ -187,7 +185,7 @@ def test_the_payload_has_the_contracts_keys_and_is_strict_json(payloads, name):
 def _interface_keys(name: str) -> set[str]:
     body = re.search(rf"interface {name} (?:extends \w+ )?\{{\n(.*?)\n\}}", TYPES, re.DOTALL)
     assert body is not None, name
-    return set(re.findall(r"^  (\w+):", body[1], re.MULTILINE))
+    return set(re.findall(r"^  (\w+)\??:", body[1], re.MULTILINE))
 
 
 def test_every_object_has_exactly_the_keys_of_the_typescript_interface(payloads):
@@ -219,6 +217,7 @@ def test_every_object_has_exactly_the_keys_of_the_typescript_interface(payloads)
         "ModelRow": section["rows"][0],
         "ModelCell": next(iter(section["rows"][0]["cells"].values())),
         "ModelPeriod": p["model"]["periods"][0],
+        "AsReportedTable": p["model"]["asReportedTables"][0],
         "ForecastEngineSpec": p["model"]["forecastEngine"],
         "SnapshotSources": p["sources"],
         "TraceEntry": next(iter(p["sources"]["traceById"].values())),
@@ -730,39 +729,54 @@ def test_portfolio_proposal_vectors(case):
     assert name == expected["recommendation_name"]
 
 
-# --- Debt units: parity with `credit_snapshot_formulas` until slice R1 deletes it --------------
+# --- Debt units: the retained T4.18 reading rules ------------------------------------------------
+
+RECONCILIATION_NOTE = (
+    "Individual term-tranche carrying values are not allocated; their combined carrying value "
+    "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument "
+    "balances to total carrying-value debt without treating either net proceeds or commitments "
+    "as debt."
+)
+FIXED_RATE_NOTE = (
+    "Fixed-rate notes have no scheduled principal payments before maturity; their annual "
+    "amortisation is therefore zero. The term facility is shown at aggregate carrying value "
+    "because tranche-level carrying values are not stated."
+)
 
 
 def test_debt_notes_are_the_retained_ones():
-    assert payload_mod._DEBT_RECONCILIATION_NOTE == fx._DEBT_RECONCILIATION_NOTE
-    assert payload_mod._DEBT_FIXED_RATE_NOTE == fx._DEBT_FIXED_RATE_NOTE
+    assert payload_mod._DEBT_RECONCILIATION_NOTE == RECONCILIATION_NOTE
+    assert payload_mod._DEBT_FIXED_RATE_NOTE == FIXED_RATE_NOTE
 
 
 @pytest.mark.parametrize(
-    ("declaration", "principal", "heading"),
+    ("declaration", "principal", "heading", "noted"),
     [
-        ("", None, None),
-        ("All money columns below are GBP millions.", "GBP millions", "GBP millions"),
+        ("", None, None, False),
+        ("All money columns below are GBP millions.", "GBP millions", "GBP millions", True),
         (
             "All money columns below are GBP millions at the annual end.",
             "GBP millions",
             "GBP millions",
+            True,
         ),
         (
-            f"All money columns below are GBP millions. {fx._DEBT_RECONCILIATION_NOTE}",
+            f"All money columns below are GBP millions. {RECONCILIATION_NOTE}",
             "GBP millions",
             "GBP millions",
+            True,
         ),
         (
-            f"All monetary entries in this table are USD m. {fx._DEBT_FIXED_RATE_NOTE}",
+            f"All monetary entries in this table are USD m. {FIXED_RATE_NOTE}",
             None,
             "USD m",
+            True,
         ),
-        ("All monetary entries in this table are USD m. Another sentence.", None, None),
-        ("All money columns below are widgets.", None, None),
+        ("All monetary entries in this table are USD m. Another sentence.", None, None, True),
+        ("All money columns below are widgets.", None, None, True),
     ],
 )
-def test_debt_units_match_the_workbook_readers(declaration, principal, heading):
+def test_debt_units_follow_the_retained_reading_rules(declaration, principal, heading, noted):
     text = handoffs()["CP-1"]
     lines = text.split("\n")
     start = next(i for i, line in enumerate(lines) if line.startswith("### T4.18"))
@@ -770,9 +784,9 @@ def test_debt_units_match_the_workbook_readers(declaration, principal, heading):
     assert lines[start + 2].startswith("All money columns below")
     lines[start + 2] = declaration
     doc = snap._doc("CP-1", "\n".join(lines).encode())
-    assert payload_mod.principal_unit(doc) == fx.principal_unit(doc) == principal
-    assert payload_mod.debt_heading_unit(doc) == fx.debt_heading_unit(doc) == heading
-    assert payload_mod.debt_noted(doc) == fx.debt_noted(doc)
+    assert payload_mod.principal_unit(doc) == principal
+    assert payload_mod.debt_heading_unit(doc) == heading
+    assert payload_mod.debt_noted(doc) is noted
 
 
 def test_the_portfolio_names_are_the_stores_own_and_distinct(tmp_path):

@@ -328,11 +328,18 @@ export interface ForecastEngineSpec {
   downside_years: readonly ForecastYearBaseline[];
 }
 
+export interface AsReportedTable {
+  title: string;
+  columns: readonly string[];
+  rows: readonly { label: string; cells: Readonly<Record<string, ModelCell>> }[];
+}
+
 interface SnapshotModel {
   unit: string | null;
   periods: readonly ModelPeriod[];
   sections: readonly ModelSection[];
   forecastEngine: ForecastEngineSpec;
+  asReportedTables?: readonly AsReportedTable[];
 }
 
 // Provenance. Drawn only on the Sources tab and in the trace drawer.
