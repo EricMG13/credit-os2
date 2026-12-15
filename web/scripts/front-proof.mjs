@@ -55,6 +55,86 @@ const givenDist = option("dist", undefined);
 const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
 const out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
 
+const WIDE = 1024;
+const isWide = (page) => page.viewportSize().width >= WIDE;
+// The page is ready when its symbol is there: the dot field's live canvas, or the small svg below 1024.
+const ready = (page) =>
+  page.waitForSelector(isWide(page) ? "canvas.dotfield:not([hidden])" : "svg.stillmark");
+const near = (colour, wanted) => {
+  const [a, b] = [colour, wanted].map((text) => (text.match(/\d+/gu) ?? []).map(Number));
+  return a.length === 3 && a.every((value, i) => Math.abs(value - b[i]) <= 3);
+};
+
+// Runs in a page of its own. Every dot has the dot colour; inside the symbol they are big and nearly touch, outside
+// they are small. The symbol is where blocks of two cells are mostly covered; give its box and the dot colour.
+async function findSymbol({ base64, cell }) {
+  const bitmap = await createImageBitmap(
+    new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: "image/png" }),
+  );
+  const paint = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+  paint.drawImage(bitmap, 0, 0);
+  const { data, width, height } = paint.getImageData(0, 0, bitmap.width, bitmap.height);
+  const covered = (at) =>
+    Math.abs(data[at] - 115) < 40 && Math.abs(data[at + 1] - 173) < 40 && data[at + 2] > 200;
+  const colours = [[], [], []];
+  const box = { left: width, top: height, right: -1, bottom: -1 };
+  const block = Math.max(2, Math.round(cell * 2));
+  for (let y = 0; y + block <= height; y += block)
+    for (let x = 0; x + block <= width; x += block) {
+      let count = 0;
+      for (let j = y; j < y + block; j += 1)
+        for (let i = x; i < x + block; i += 1) {
+          const at = (j * width + i) * 4;
+          if (!covered(at)) continue;
+          count += 1;
+          if (data[at + 2] >= 250) for (let k = 0; k < 3; k += 1) colours[k].push(data[at + k]);
+        }
+      if (count < block * block * 0.5) continue;
+      Object.assign(box, {
+        left: Math.min(box.left, x),
+        top: Math.min(box.top, y),
+        right: Math.max(box.right, x + block),
+        bottom: Math.max(box.bottom, y + block),
+      });
+    }
+  const middle = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+  return { ...box, fill: `rgb(${colours.map(middle).join(", ")})`, found: box.right > 0 };
+}
+
+// Where the symbol is. Below 1024 wide it is an svg; from 1024 it is drawn on a canvas, so its pixels are
+// found in a capture taken with the form hidden.
+async function symbolOf(page) {
+  if (!isWide(page))
+    return page.evaluate(() => {
+      const mark = document.querySelector("svg.stillmark");
+      const box = mark.getBoundingClientRect();
+      return {
+        found: true,
+        left: box.left,
+        right: box.right,
+        top: box.top + window.scrollY,
+        bottom: box.bottom + window.scrollY,
+        fill: getComputedStyle(mark).fill,
+      };
+    });
+  const form = (visibility) =>
+    page.evaluate((value) => {
+      document.querySelector(".panel").style.visibility = value;
+    }, visibility);
+  await form("hidden");
+  const picture = await page.screenshot();
+  await form("");
+  const scratch = await page.context().newPage();
+  try {
+    return await scratch.evaluate(findSymbol, {
+      base64: picture.toString("base64"),
+      cell: page.viewportSize().height / 150,
+    });
+  } finally {
+    await scratch.close();
+  }
+}
+
 // The files that may be served: this list, read once, and nothing the request names beyond it.
 async function servedFiles(dist, staticFolder) {
   const files = new Map([["/front.html", path.join(dist, "front.html")]]);
@@ -152,35 +232,38 @@ async function proveShell(page, viewport, problems) {
       document.fonts.load("400 17px Geist"),
       document.fonts.load("600 17px Geist"),
     ]);
-    const mark = document.querySelector("svg.stillmark");
-    const box = mark?.getBoundingClientRect();
     const ground = document.querySelector(".ground");
     const hidden = [document.documentElement, document.body, ground].map((element) =>
       element ? getComputedStyle(element).overflow : "missing",
     );
     return {
       ground: getComputedStyle(document.body).backgroundColor,
-      symbol: mark ? getComputedStyle(mark).fill : null,
-      symbolInside: box
-        ? box.width > 0 &&
-          box.height > 0 &&
-          box.top >= 0 &&
-          box.bottom <= innerHeight &&
-          box.left >= 0 &&
-          box.right <= innerWidth
-        : false,
-      // From 1024 wide the form takes the right 40%: the symbol stays in the left 60%.
-      symbolLeft: box ? innerWidth < 1024 || box.right <= innerWidth * 0.6 : false,
       hasGround: ground !== null,
       clipped: hidden.some((value) => value.includes("hidden")),
       sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       fonts: [...document.fonts].filter((face) => face.status === "loaded").length,
     };
   });
+  const symbol = await symbolOf(page);
+  const inside =
+    symbol.found &&
+    symbol.right > symbol.left &&
+    symbol.bottom > symbol.top &&
+    symbol.top >= 0 &&
+    symbol.bottom <= viewport.height &&
+    symbol.left >= 0 &&
+    symbol.right <= viewport.width;
   record(name, "ground", GROUND, seen.ground, shot);
-  record(name, "symbol colour", SYMBOL, seen.symbol, shot);
-  record(name, "symbol inside the window, all four sides", true, seen.symbolInside, shot);
-  record(name, "symbol left of the form column", true, seen.symbolLeft, shot);
+  record(name, "symbol colour", true, symbol.found && near(symbol.fill, SYMBOL), shot);
+  record(name, "symbol inside the window, all four sides", true, inside, shot);
+  // From 1024 wide the form takes the right 40%: the symbol stays in the left 60%.
+  record(
+    name,
+    "symbol left of the form column",
+    true,
+    symbol.found && (symbol.right <= viewport.width * 0.6 || !isWide(page)),
+    shot,
+  );
   record(name, "the .ground element exists", true, seen.hasGround, shot);
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
@@ -266,21 +349,31 @@ async function tabOrder(page, name, mode, expected) {
 
 // The whole form can be reached by scrolling, at any window height.
 async function reachable(page, name, state, lastControl) {
-  const seen = await page.evaluate((selector) => {
-    window.scrollTo(0, 0);
-    const top = document.querySelector("h1").getBoundingClientRect().top;
-    window.scrollTo(0, document.documentElement.scrollHeight);
-    const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
-    const form = document.querySelector("form").getBoundingClientRect();
-    const mark = document.querySelector("svg.stillmark").getBoundingClientRect();
-    window.scrollTo(0, 0);
-    return {
-      topReachable: top >= 0,
-      bottomReachable: bottom <= innerHeight,
-      // From 1024 wide the symbol is left of the form; being above it does not count.
-      markClear: innerWidth < 1024 || mark.right <= form.left,
-    };
-  }, lastControl);
+  const symbol = await symbolOf(page);
+  record(
+    name,
+    `${state}: the symbol is found, so its position can be compared`,
+    true,
+    symbol.found,
+    "",
+  );
+  const seen = await page.evaluate(
+    ({ selector, markRight, found }) => {
+      window.scrollTo(0, 0);
+      const top = document.querySelector("h1").getBoundingClientRect().top;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
+      const form = document.querySelector("form").getBoundingClientRect();
+      window.scrollTo(0, 0);
+      return {
+        topReachable: top >= 0,
+        bottomReachable: bottom <= innerHeight,
+        // From 1024 wide the symbol is left of the form; being above it does not count.
+        markClear: found && (innerWidth < 1024 || markRight <= form.left),
+      };
+    },
+    { selector: lastControl, markRight: symbol.right, found: symbol.found },
+  );
   record(name, `${state}: the heading is reachable`, true, seen.topReachable, "");
   record(
     name,
@@ -298,12 +391,15 @@ async function symbolSteady(page, name) {
   const side = await page.context().newPage();
   await side.setViewportSize({ width: page.viewportSize().width, height: 360 });
   await side.goto(page.url());
-  await side.waitForSelector("svg.stillmark");
-  const markTop = () =>
-    side.evaluate(
-      () => document.querySelector("svg.stillmark").getBoundingClientRect().top + scrollY,
-    );
-  const resting = await markTop();
+  await ready(side);
+  // One painted frame after the page is ready, so the first capture sees the symbol drawn.
+  await side.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  const first = await symbolOf(side);
+  record(name, "sign-in: the symbol is found in the short window", true, first.found, "");
+  const markTop = async () => (await symbolOf(side)).top;
+  const resting = first.top;
   await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await side.locator('[role="alert"]').waitFor();
   record(name, "sign-in: a message does not move the symbol", resting, await markTop(), "");
@@ -498,7 +594,7 @@ async function proveAnswers(browser, base) {
     for (const [route, one] of Object.entries(reply)) answers.set(route, one);
     asked.length = 0;
     await page.goto(`${base}/front.html`);
-    await page.waitForSelector("svg.stillmark");
+    await ready(page);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
   const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
@@ -585,7 +681,7 @@ async function proveAnswers(browser, base) {
       { timeout: 5000 },
     )
     .catch(() => undefined);
-  await page.waitForSelector("svg.stillmark");
+  await ready(page);
   record(
     name,
     `${state}: Back reloads the page`,
@@ -612,6 +708,144 @@ async function proveAnswers(browser, base) {
     "",
   );
   await context.close();
+}
+
+// The moving field in a window of one size. Pages with a fake clock stand still between steps, so two
+// pictures at the same time can be compared; everything else runs on the real clock.
+async function proveField(browser, base, viewport) {
+  const name = viewport.name;
+  const open = async (options, { clock = false, init } = {}) => {
+    const context = await browser.newContext({ viewport, ...options });
+    if (init) await context.addInitScript(init);
+    const page = await context.newPage();
+    if (clock) {
+      await page.clock.install({ time: 0 });
+      await page.clock.pauseAt(1000);
+    }
+    await page.goto(`${base}/front.html`);
+    await ready(page);
+    return page;
+  };
+  const moving = { reducedMotion: "no-preference" };
+  const still = { reducedMotion: "reduce" };
+  const shot = (page, label) =>
+    page.screenshot({ path: path.join(out, `${name}-field-${label}.png`) });
+  const pairs = async (state, expected, observed) => record(name, state, expected, observed, "");
+
+  let page = await open(moving, { clock: true });
+  await page.clock.runFor(1000);
+  const [first, second] = [
+    await shot(page, "2s"),
+    await (async () => {
+      await page.clock.runFor(500);
+      return shot(page, "2.5s");
+    })(),
+  ];
+  await pairs("field: two frames 500 ms apart differ", true, !first.equals(second));
+  await page.context().close();
+
+  page = await open(still, { clock: true });
+  const resting = await shot(page, "rest");
+  await page.clock.runFor(500);
+  await pairs(
+    "field: under reduced motion two frames 500 ms apart are the same",
+    true,
+    resting.equals(await shot(page, "after-500ms")),
+  );
+  await page.context().close();
+
+  // The pointer: the same time, with and without it.
+  const centre = { x: viewport.width * 0.2 + viewport.height * 0.21, y: viewport.height * 0.48 };
+  const pictures = [];
+  for (const pull of [false, true, false]) {
+    page = await open(moving, { clock: true });
+    if (pull) await page.mouse.move(centre.x, centre.y);
+    await page.clock.runFor(1000);
+    // The last frame is drawn on the graphics side a moment after the clock stops.
+    await page.waitForTimeout(300);
+    pictures.push(await page.screenshot());
+    await page.context().close();
+  }
+  await pairs(
+    "field: the same time without the pointer gives the same picture",
+    true,
+    pictures[0].equals(pictures[2]),
+  );
+  await pairs("field: the pointer changes the picture", true, !pictures[0].equals(pictures[1]));
+
+  // Each ending that leaves a symbol and a working form.
+  const works = async (state) => {
+    const symbol = await symbolOf(page);
+    await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+    await page.locator('[role="alert"]').filter({ hasText: copy.messages.emailEmpty }).waitFor();
+    await pairs(
+      `field: ${state}: a symbol and a working form`,
+      [true, true],
+      [symbol.found && near(symbol.fill, SYMBOL), true],
+    );
+  };
+  page = await open(moving, {
+    init: () => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        return kind === "webgl2" ? null : get.call(this, kind, ...rest);
+      };
+    },
+  });
+  await works("WebGL off");
+  await page.context().close();
+
+  page = await open(moving);
+  const lose = (action) =>
+    page.evaluate((what) => {
+      // The extension is asked for once: a lost context no longer hands it out.
+      window.loser ??= document
+        .querySelector("canvas.dotfield")
+        .getContext("webgl2")
+        .getExtension("WEBGL_lose_context");
+      window.loser[what]();
+    }, action);
+  await lose("loseContext");
+  await page.waitForSelector("canvas.dotfield:nth-of-type(2):not([hidden])");
+  await works("context lost");
+  await lose("restoreContext");
+  await page.waitForSelector("canvas.dotfield:nth-of-type(1):not([hidden])");
+  // The first frame after the return comes a moment later: look for up to five seconds.
+  let again = false;
+  for (let tries = 0; tries < 20 && !again; tries += 1) {
+    await page.waitForTimeout(250);
+    again = (await symbolOf(page)).found;
+  }
+  await pairs("field: context returned: a symbol again", true, again);
+  await page.context().close();
+
+  // Hidden: no frame is asked for. The page reads `document.hidden`, which the proof switches.
+  page = await open(moving, {
+    init: () => {
+      window.frames_asked = 0;
+      window.is_hidden = false;
+      const ask = window.requestAnimationFrame;
+      window.requestAnimationFrame = (callback) => {
+        window.frames_asked += 1;
+        return ask(callback);
+      };
+      Object.defineProperty(document, "hidden", { get: () => window.is_hidden });
+    },
+  });
+  const asked = () => page.evaluate(() => window.frames_asked);
+  const hide = (hidden) =>
+    page.evaluate((value) => {
+      window.is_hidden = value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await hide(true);
+  await page.waitForTimeout(200);
+  const [before, after] = [await asked(), await page.waitForTimeout(500).then(asked)];
+  await pairs("field: no frame is asked for while hidden", before, after);
+  await hide(false);
+  await page.waitForTimeout(300);
+  await pairs("field: frames are asked for again when shown", true, (await asked()) > after);
+  await page.context().close();
 }
 
 await mkdir(out, { recursive: true });
@@ -647,7 +881,7 @@ try {
     });
     page.on("pageerror", (error) => problems.push(error.message));
     await page.goto(`http://127.0.0.1:${port}/front.html`);
-    await page.waitForSelector("svg.stillmark");
+    await ready(page);
     await page.evaluate(() => document.fonts.ready);
     await proveShell(page, viewport, problems);
     await proveSignIn(page, viewport.name);
@@ -664,6 +898,8 @@ try {
     record(viewport.name, "script errors after the states", [], problems.splice(0), "");
     await context.close();
   }
+  for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
+    await proveField(browser, `http://127.0.0.1:${port}`, viewport);
   await proveAnswers(browser, `http://127.0.0.1:${port}`);
   failed = records.some((one) => !one.ok);
   await writeFile(

@@ -1,5 +1,7 @@
 // The two programs: the 17,000 dots as points, then the symbol as dots of its own over one triangle.
 // Both hash with unsigned integers (hash.ts), never `fract(sin(x))`.
+// Colours as numbers: vec3(.45,.68,1.) is --dot, vec3(.016,.027,.075) is --navy and
+// vec3(.961,.969,.984) is the Workspace's ground, which the sweep ends on.
 export const DOT_VERTEX = `#version 300 es
 precision highp float;
 layout(location=0) in vec4 a;
