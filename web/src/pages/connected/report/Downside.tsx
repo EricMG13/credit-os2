@@ -1,4 +1,4 @@
-import { displayNumber } from "@/utils/displayNumber";
+import { displayNumber, MISSING } from "@/utils/displayNumber";
 import { readDecimal } from "@/utils/decimalText";
 import { MissingMark } from "@/components/gap/MissingValue";
 import { Fragment } from "react";
@@ -78,7 +78,45 @@ type Scenario = {
   confidence: string;
   anchorLabel?: string;
   scopeLabel?: string;
+  /** The `Scheduled Part g` cell as written; undefined when the table has no such column. */
+  scheduled?: string;
 };
+
+/** What a case's scheduled part reads as when two columns carry the header: no share, so "not readable". */
+const TWO_SCHEDULED_COLUMNS = "two columns";
+
+/**
+ * The `Scheduled Part g` cell of one T2DS.1 row, the header matched as Python does
+ * (`_scheduled_part_problem`): trimmed and lower-cased, no other spelling. Undefined without the
+ * column, so the page stays as it was.
+ */
+export function scheduledCell(headers: readonly string[], cells: readonly string[]) {
+  const at = headers.flatMap((header, index) =>
+    header.trim().toLowerCase() === "scheduled part g" ? [index] : [],
+  );
+  if (at.length === 0) return undefined;
+  return at.length > 1 ? TWO_SCHEDULED_COLUMNS : (cells[at[0] ?? -1] ?? "");
+}
+
+/**
+ * The words for how much of the cash-interest increase the debt terms already fix, or null when
+ * there is nothing to say (no column, or an increase that is not a nonzero share). `format` draws a
+ * share as the page draws the increase beside it.
+ */
+export function scheduledWords(
+  scheduled: string | undefined,
+  interest: string,
+  format: (share: string) => string,
+) {
+  const increase = sharePosition(interest);
+  if (scheduled === undefined || increase === null || increase === 0) return null;
+  const cell = scheduled.trim();
+  if (MISSING.test(cell) || /^n\/a$/i.test(cell)) return "of which already scheduled: not stated";
+  const part = sharePosition(cell);
+  return part !== null && part <= increase
+    ? `of which already scheduled ${format(cell)}`
+    : "of which already scheduled: not readable";
+}
 
 /**
  * A register table by its id (`tableId` first, then heading prefix or exact `title`): the one
@@ -131,6 +169,7 @@ function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
     scope: at("What the assumption leaves out"),
     category: at("Category"),
     confidence: at("Confidence"),
+    scheduled: scheduledCell(headers, cells),
   };
 }
 
@@ -622,16 +661,22 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
       label: "Assumptions",
       basis: undefined,
       line: registerLine,
-      cells: cases.map(({ decline, interest }) => (
-        <>
-          <span className="block">
-            EBITDA decline {displayNumber(decline.split(" ")[0], "fraction", "table")}
-          </span>
-          <span className="block">
-            Cash-interest increase {displayNumber(interest.split(" ")[0], "fraction", "table")}
-          </span>
-        </>
-      )),
+      cells: cases.map(({ decline, interest, scheduled }) => {
+        const clause = scheduledWords(scheduled, interest, (text) =>
+          displayNumber(text.split(" ")[0], "fraction", "table"),
+        );
+        return (
+          <>
+            <span className="block">
+              EBITDA decline {displayNumber(decline.split(" ")[0], "fraction", "table")}
+            </span>
+            <span className="block">
+              Cash-interest increase {displayNumber(interest.split(" ")[0], "fraction", "table")}
+            </span>
+            {clause && <span className="block">{clause}</span>}
+          </>
+        );
+      }),
     },
     {
       label: "Basis · confidence",
