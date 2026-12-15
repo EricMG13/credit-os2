@@ -4,7 +4,7 @@ import * as programs from "./programs";
 import { DOT_VERTEX } from "./programs";
 
 // Every shader string the module exports, so a program added later is scanned too.
-const everyShader = Object.values(programs).filter((value) => typeof value === "string");
+const everyShader: string[] = Object.values(programs);
 
 describe("no undefined arithmetic", () => {
   it("has no pow with a base that can be below zero: squares are products, the one pow is guarded", () => {
