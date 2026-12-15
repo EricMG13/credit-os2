@@ -111,3 +111,18 @@ describe("KW2.4 the figure depends on the size", () => {
     expect(symbolDots(1440, 900)).not.toEqual(symbolDots(1024, 640));
   });
 });
+
+describe("KW2.4 a window with no area", () => {
+  it.each([
+    [0, 0],
+    [0, 900],
+    [1440, 0],
+    [-1440, 900],
+    [1440, -900],
+    [-5, -5],
+  ] as const)("%i x %i returns only finite numbers and returns", (width, height) => {
+    const dots = symbolDots(width, height);
+    expect(dots.every((value) => Number.isFinite(value))).toBe(true);
+    expect(dots.length % 4).toBe(0);
+  });
+});
