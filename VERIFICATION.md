@@ -9,7 +9,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Scope:** `tools/fast_tests.sh` runs 10 pytest processes, the number CI used, through the existing `PYTEST_SHARD_*` hook and fails if any shard fails; `tests/test_fast_tests_script.py` covers that.
 - **Ledger:** written by the session, without sub-agents.
   - task=shard-fast-tests agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n/a
-- **Not verified:** no independent review.
+- **Not verified:** the full 10-shard run was skipped on the owner's instruction; no independent review; CI not waited on.
 
 ## 2026-12-15 — nothing heavy runs on the owner's Mac (owner ruling)
 
