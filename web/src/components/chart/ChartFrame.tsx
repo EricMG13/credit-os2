@@ -1,7 +1,8 @@
-import { useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Segmented } from "@/components/kit/Segmented";
 import { PublishedSource } from "@/pages/connected/report/PublishedTrace";
 import { ChartPrintContext } from "./ChartPrintContext";
+import { RevealFigure } from "./RevealFigure";
 
 type ChartView = "chart" | "table";
 
@@ -29,6 +30,10 @@ export function ChartFrame({
   children,
 }: ChartFrameProps) {
   const [view, setView] = useState<ChartView>("chart");
+  const [drawnIn, setDrawnIn] = useState(false);
+  const onDrawnIn = useCallback(() => {
+    setDrawnIn(true);
+  }, []);
   const print = useContext(ChartPrintContext);
   const hasSubtitle = subtitle !== undefined && subtitle !== "";
   const titleId = useId();
@@ -99,7 +104,13 @@ export function ChartFrame({
           </div>
         )}
       </div>
-      {children(print ? "chart" : view)}
+      {print || view === "chart" ? (
+        <RevealFigure played={drawnIn} onPlayed={onDrawnIn}>
+          {children("chart")}
+        </RevealFigure>
+      ) : (
+        children("table")
+      )}
       {print && note !== undefined && (
         // Print has no pane to read the note in: its unit and qualification stay under the chart.
         <figcaption className="text-small text-text-secondary">{note}</figcaption>

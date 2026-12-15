@@ -222,6 +222,11 @@ def _ocr_page(source: Path, number: int, dpi: int) -> str:
     return done.stdout.decode("utf-8")
 
 
+# What one page's OCR can raise: a failed or timed-out pdftoppm or tesseract, a missing file, the
+# strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox (ValueError).
+OCR_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
+
+
 def _dpi(page: PageObject) -> int:
     """300, or lower so that the longest rendered side is at most `OCR_MAX_PIXELS`."""
     longest = max(abs(float(page.mediabox.width)), abs(float(page.mediabox.height)))
@@ -299,12 +304,7 @@ class _Ocr:
             if self.version is None:
                 self.version = _tesseract_version()
             text = _ocr_page(self._file(), number, _dpi(page))
-        except (
-            subprocess.CalledProcessError,
-            subprocess.TimeoutExpired,
-            OSError,
-            ValueError,  # the strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox
-        ) as error:
+        except OCR_ERRORS as error:
             LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
             return None, f"OCR failed: {type(error).__name__}"
         if not _substantive(text):

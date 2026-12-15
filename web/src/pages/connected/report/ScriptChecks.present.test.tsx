@@ -60,8 +60,8 @@ it("draws a present outcome with its own word, counted apart from agreed and aft
   expect(words.slice(0, 2)).toEqual(["agreed", "present"]);
   expect(within(strip).getByText("present").parentElement?.textContent).toContain("2");
   const heading = screen.getByRole("heading", { level: 4, name: /^present · 2$/ });
-  expect(heading.closest("details")?.textContent).toContain("T1.2");
-  expect(heading.closest("details")?.textContent).not.toContain("agreed");
+  expect(heading.closest("section")?.textContent).toContain("T1.2");
+  expect(heading.closest("section")?.textContent).not.toContain("agreed");
   // Reading order: present sits after noted and before agreed.
   const order = screen
     .getAllByRole("heading", { level: 4 })
@@ -74,7 +74,7 @@ it("closes a present group of more than 20 checks, like agreed", () => {
   const many = Array.from({ length: 21 }, (_, i) => check("present", `T9.${String(i)}`));
   show(recordOf(many));
   const heading = screen.getByRole("heading", { level: 4, name: /^present · 21$/ });
-  expect(heading.closest("details")?.open).toBe(false);
+  expect(within(heading).getByRole("button")).toHaveAttribute("aria-expanded", "false");
 });
 
 it.each([

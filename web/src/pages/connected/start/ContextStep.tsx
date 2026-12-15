@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ChevronDown } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
+import { ExpandingPanel } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { moduleName, drawnModules } from "../api";
 import { focusChoices as focusChoicesFor, runModules } from "./focus";
@@ -44,7 +45,7 @@ import {
 import type { IntakeView } from "./intake";
 import { LoanChecklist } from "./LoanChecklist";
 import { shownSector, sponsorNames } from "./sector";
-import { problemAttrs, FieldMessage, SelectField } from "./fields";
+import { problemAttrs, FieldMessage, SelectField, useDisclosureReveal } from "./fields";
 
 /** The row editors of the research section, and of the ratings, quotes and facilities section. */
 const RESEARCH_ROWS = ["research_questions"] as const;
@@ -58,32 +59,49 @@ const CHECK =
 const BODY =
   "grid items-start gap-4 px-4 pt-1 pb-4 lg:grid-cols-2 max-[480px]:[&_input:not([type=checkbox])]:min-h-11 max-[480px]:[&_select]:min-h-11";
 
-type SectionProps = { title: string; summary: string; open: boolean };
+type SectionProps = {
+  title: string;
+  summary: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
 
-/**
- * One disclosure of the step: its title and a line saying what is set, the fields under it. The
- * sections share a `name`, so the browser keeps one open at a time, by pointer or keyboard, and
- * `focusField` opening the section of a problem closes the one that was open.
- */
-function Section({ title, summary, open, children }: SectionProps & { children: ReactNode }) {
+function Section({
+  title,
+  summary,
+  open,
+  onOpenChange,
+  children,
+}: SectionProps & { children: ReactNode }) {
+  const panelId = useId();
+  const bodyRef = useDisclosureReveal(onOpenChange);
   return (
-    <details
-      name="context-section"
-      open={open || undefined}
-      className="motion-none group/section min-w-0"
-    >
-      <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 rounded-ds-md px-4 py-2 outline-focus-ring focus-visible:outline-2 focus-visible:-outline-offset-2 max-[480px]:min-h-11 sm:grid-cols-[15rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
-        <h3 className="text-body font-medium text-text-primary">{title}</h3>
+    <div className="min-w-0">
+      <h3 className="sr-only">{title}</h3>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => {
+          onOpenChange(!open);
+        }}
+        className="group/section grid min-h-8 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 rounded-ds-md px-4 py-2 text-left outline-focus-ring focus-visible:outline-2 focus-visible:-outline-offset-2 max-[480px]:min-h-11 sm:grid-cols-[15rem_minmax(0,1fr)_auto]"
+      >
+        <span className="text-body font-medium text-text-primary">{title}</span>{" "}
         <span className="col-start-1 text-small text-text-secondary sm:col-start-2 sm:row-start-1">
           {summary}
         </span>
         <ChevronDown
           aria-hidden="true"
-          className="col-start-2 row-span-2 row-start-1 size-4 self-center text-text-tertiary transition-transform duration-150 group-open/section:rotate-180 motion-reduce:transition-none sm:col-start-3 sm:row-span-1"
+          className="col-start-2 row-span-2 row-start-1 size-4 self-center text-text-tertiary group-aria-expanded/section:rotate-180 sm:col-start-3 sm:row-span-1"
         />
-      </summary>
-      <div className={BODY}>{children}</div>
-    </details>
+      </button>
+      <ExpandingPanel id={panelId} open={open} onOpenChange={onOpenChange}>
+        <div ref={bodyRef} className={BODY}>
+          {children}
+        </div>
+      </ExpandingPanel>
+    </div>
   );
 }
 
@@ -92,16 +110,23 @@ type SectionOf = (key: SectionKey, summary: string) => SectionProps;
 /**
  * The step opens with the section holding the field with a problem, else Dates and periods for an
  * Earnings Update (its periods are required), else Model and modules for a Custom selection (its
- * modules are chosen there), else none. It is opened once, when the step is
- * drawn: from then on the analyst's own opening and closing is never overridden.
+ * modules are chosen there), else none. After mount, the analyst and field validation control
+ * which one section is open.
  */
 function useSections(view: IntakeView): SectionOf {
-  const [first] = useState(
+  const [openSectionKey, setOpenSectionKey] = useState<SectionKey | null>(
     () =>
       sectionOfField(view.problem?.field) ??
-      (view.earnings ? "dates" : view.run.pathway === CUSTOM ? "model" : undefined),
+      (view.earnings ? "dates" : view.run.pathway === CUSTOM ? "model" : null),
   );
-  return (key, summary) => ({ title: SECTION_TITLES[key], summary, open: key === first });
+  return (key, summary) => ({
+    title: SECTION_TITLES[key],
+    summary,
+    open: key === openSectionKey,
+    onOpenChange: (open) => {
+      setOpenSectionKey((current) => (open ? key : current === key ? null : current));
+    },
+  });
 }
 
 export function ContextFields({ view }: { view: IntakeView }) {

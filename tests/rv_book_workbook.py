@@ -339,3 +339,135 @@ def v3_book(path: Path, loans: Sequence[Sequence[Any]] | None = None, **loans_op
     found = loans if loans is not None else [loan_row(i) for i in range(3)]
     sheets = {"Loans": loans_sheet(found, **loans_options), "Index & Sector RV": index_sheet()}
     return write_sheets(path, sheets)
+
+
+# The v4 ("Loans" with the desk's RV columns) fixture `rv_v4_min` of the spec's section 6, from
+# invented literals. Cell comments and the B15 fill are written by S3's own key (`write_sheets`
+# cannot write them), so rows 15 and the comments of the spec are absent here.
+V4_LOANS_HEADERS = [
+    *("Desk Sector", "Company", "Borrower Name", "Core Business Description", "Industry"),
+    *("Sector", "Sub-Group", "Domiciled", "Sponsor", "Private / Public", "Bloomberg ID", "FIGI"),
+    *("Loan Type", "Loan Name", "Ranking", "Moody's Rating", "S&P Rating", "Currency"),
+    *("Size ($Mn)", "Margin", "Base Rate Index", "Maturity", "Bid", "Ask", "Issue Px"),
+    *("Δ 1D", "Δ 1W", "Δ 1M", "Δ 3M", "Δ 6M", "Δ 1YR", "Δ YTD", "Mid YTM", "Mid 3Y DM"),
+    *("Mid Px", "Bid-Ask (pts)", "Yrs to Mat", "Issue Date", "Market", "Px vs Issue"),
+    *("Peer 3Y DM", "Peer Basis", "DM vs Peer (bp)", "RV Signal"),
+]
+V4_INDEX_HEADERS = [
+    *("Index", "Bucket / Filter", "Index ID", "Members", "Market Value ($Bn)", "Avg Price"),
+    *("Spread", "Δ 1D", "Δ 1W", "Δ 1M", "Δ 3M", "Δ 6M", "Δ 1YR", "Δ YTD", "YTW", "YTM", "3Y DM"),
+]
+_V4_CHANGES: dict[int, dict[str, Any]] = {  # by loan number; sheet row = number + 5
+    2: {"Moody's Rating": "B1", "S&P Rating": "B+", "Loan Type": "B1", "Sponsor": "Syn Capital"}
+    | {"Private / Public": "SYN2 US", "Core Business Description": "Coatings - EMEA"}
+    | {"Peer 3Y DM": 210, "DM vs Peer (bp)": 130, "RV Signal": "CHEAP"},
+    **{key: {"FIGI": "-", "Bloomberg ID": "-"} for key in (3, 4)},
+    5: {"Currency": "EUR", "Base Rate Index": "EUR003M", "Moody's Rating": "-", "S&P Rating": "-"},
+    6: {"Moody's Rating": None, "S&P Rating": "B", "Loan Name": "-", "Loan Type": "B"}
+    | {"Currency": "-", **dict.fromkeys(("Peer 3Y DM", "Peer Basis", "DM vs Peer (bp)"), "-")}
+    | {"RV Signal": "-"},
+}
+
+
+def v4_loan_cells(n: int) -> dict[str, Any]:
+    """Loan `n` of `rv_v4_min`: the base cells (in header order) with the spec's changes."""
+    base = [
+        *("Chemicals", "", "", "-", "Basic Materials", "Chemicals", "Chemicals-Specialty", "US"),
+        *("-", "Private", "", "", "-", "", "1L Gtd Sr. Secd", "B2", "-", "USD", 432, 310),
+        *("TSFR3M", date(2031, 11, 15), 98.25, 99.25, 98.25, 0, 0, 0, 0, "-", "-", "-"),
+        *(8.11, 340, 98.75, 1, 4.9, date(2026, 5, 5), "Secondary", 0.5),
+        *(460, "Sector+Rtg (11)", -120, "RICH"),
+    ]
+    cells = dict(zip(V4_LOANS_HEADERS, base, strict=True))
+    cells |= {"Company": f"Syn {n}", "Borrower Name": f"Syn {n} Holdco LLC"}
+    cells |= {"Bloomberg ID": f"BL9900{n}", "FIGI": f"BBG0SYNTH00{n}"}
+    return {**cells, "Loan Name": f"SYN{n} TL B 1L USD", **_V4_CHANGES.get(n, {})}
+
+
+def _v4_row(first: Sequence[Any], helpers: Sequence[Any]) -> list[Any]:
+    """Column A blank, `first` from B, the helpers from AT (or right after a wider table)."""
+    row = [None, *first]
+    return [*row, *([None] * (45 - len(row))), *helpers]
+
+
+def loans_v4_sheet(
+    *,
+    drop: Sequence[str] = (),
+    add: Mapping[str, Any] | None = None,
+    edits: Mapping[int, Mapping[str, Any]] | None = None,
+    count: int = 6,
+    rename: Mapping[str, str] | None = None,
+) -> list[list[Any]]:
+    """`Loans` of `rv_v4_min`: header on row 5 from B, helpers AT5..AW5, loan n on row n + 5.
+    `drop` removes headers; `add` puts headers (with that value on every row) after `S&P Rating`;
+    `edits[0]` sets cells by header on every loan, then `edits[n]` on loan n only; `rename` writes
+    a header as another text (the cells stay as the canonical header's)."""
+    headers = [h for h in V4_LOANS_HEADERS if h not in drop]
+    at = headers.index("S&P Rating") + 1 if "S&P Rating" in headers else len(headers)
+    headers[at:at] = list(add or {})
+    band = [None] * 42
+    band[1], band[41] = "ISSUER", "RELATIVE VALUE (vs peers)"
+    rows: list[list[Any]] = [
+        [None, "Date"],
+        [None, date(2026, 12, 14), "Colour key", "RICH vs peers"],
+        [None, "LEVERAGED LOANS"],
+        band,
+        _v4_row(
+            [(rename or {}).get(h, h) for h in headers],
+            ["Helper 1", None, "Peer Count", "Peer Median"],
+        ),
+    ]
+    for n in range(1, count + 1):
+        cells = {
+            **v4_loan_cells(n),
+            **(add or {}),
+            **(edits or {}).get(0, {}),
+            **(edits or {}).get(n, {}),
+        }
+        rows.append(_v4_row([cells.get(h) for h in headers], [7, None, 11, 460]))
+    return rows
+
+
+def _ix(name: str, bucket: Any, ident: Any, *figures: Any) -> list[Any]:
+    """An index row: members, market value, price, spread, seven zero deltas, YTW, YTM, 3Y DM."""
+    return [None, name, bucket, ident, *figures[:4], *([0] * 7), *figures[4:]]
+
+
+def index_v4_sheet() -> list[list[Any]]:
+    """`Index & Sector RV` of `rv_v4_min` to row 22 (B15's fill is S3's and is not written)."""
+    world = (1500, 1700, 95.5, 480, 9.1, 8.9, 500)
+    screener = ["Company", "Loan Name", "Sector", "Moody's", "Ranking", "Market", "Bid"]
+    screener += ["Mid YTM", "3Y DM", "Peer 3Y DM", "DM vs Peer", "RV Signal"]
+    return [
+        [None, "Date"],
+        [None, date(2026, 12, 14)],
+        [],
+        [],
+        [None, "Index Statistics"],
+        [None, *V4_INDEX_HEADERS],
+        _ix("Global Leveraged Loan Index", "Global Loans", "GLOAN", *world),
+        _ix(
+            "USD Leveraged Loan Index", "All USD Loans", "LOAN", 1100, 1300, 95.25, 470, 9.2, 9, 490
+        ),
+        [None, "Quality"],
+        _ix("BBG US Leveraged Loan Index: Ba", "Ba", "I38940US", 300, 350, 99, 230, 6.5, 6.4, 240),
+        [None, "Industry", *["-"] * 16],
+        [None, "Other Utility", None, "I39247US", *[0] * 14],
+        _ix("No Id Index", "Custom", None, None, 3.1, 98, 300, 8.1, 8, 310),
+        [None, "Source: Bloomberg US Leveraged Loan Index"],
+        [],
+        [None, "Loan Screener"],
+        [None, *screener],
+        [None, "Syn 2", "SYN2 TL B 1L USD", "Chemicals", "B1", "1L", "Secondary", 98.25]
+        + [8.11, 340, 210, 130, "CHEAP"],
+        [],
+        [None, "Group Relative Value"],
+        [None, "Group", "# Cheap", "# Rich", "Avg DM vs Peer", "vs Bench"],
+        [None, "Chemicals", 3, 1, 42, -12],
+    ]
+
+
+def v4_book(path: Path, **loans_options: Any) -> Path:
+    """The `rv_v4_min` fixture of spec section 6 (comments and the B15 fill are S3's, not here)."""
+    sheets = {"Loans": loans_v4_sheet(**loans_options), "Index & Sector RV": index_v4_sheet()}
+    return write_sheets(path, sheets)

@@ -1002,6 +1002,7 @@ describe("StartRun News Pack wiring", () => {
       fireEvent.click(approve);
       expect(approve).toBeChecked();
 
+      fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
       fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
       const storyBox = await screen.findByRole("checkbox", {
         name: "Northbridge plans term loan repricing",
@@ -1019,6 +1020,7 @@ describe("StartRun News Pack wiring", () => {
       expect(await screen.findByRole("checkbox", { name: /^Approve:/ })).not.toBeChecked();
       expect(summaryCalls).toBe(2);
       expect(deselectedIds).toEqual(["np-1"]);
+      fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
       fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
 
       fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));

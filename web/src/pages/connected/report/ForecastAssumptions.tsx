@@ -1,4 +1,5 @@
-import { ChevronRight, Plus } from "@untitledui/icons";
+import { Plus } from "@untitledui/icons";
+import { Expanding } from "@/components/kit/Expanding";
 import { readerText, unitLabel } from "../publishedReport";
 import { cites } from "./forecastData";
 import { changeSign, exactDifference } from "../signal";
@@ -337,18 +338,15 @@ export function AssumptionsByCase({
           <p>{readerNote(downsideNote)}</p>
         )}
       </div>
-      <details className="motion-none group min-w-0">
-        <summary className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-ds-sm text-small font-medium text-text-link outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11">
-          <ChevronRight
-            aria-hidden="true"
-            className="size-4 shrink-0 transition-transform group-open:rotate-90"
-          />
-          Recorded drivers, rationale and limitations
-        </summary>
+      <Expanding
+        className="min-w-0"
+        summary="Recorded drivers, rationale and limitations"
+        triggerClassName="min-h-8 gap-1.5 rounded-ds-sm focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11"
+      >
         <div className="mt-3">
           <RecordedForecastAssumptions document={document} source={source} />
         </div>
-      </details>
+      </Expanding>
     </Tile>
   );
 }
