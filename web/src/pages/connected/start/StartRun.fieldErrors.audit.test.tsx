@@ -212,16 +212,25 @@ describe("E-ST-04: the account read", () => {
 
   it("draws no analyst-name sentence until /auth/me answers, then the one that applies", async () => {
     let release: (answer: Response) => void = () => {};
+    let reads = 0;
     holdMe(
       () =>
         new Promise<Response>((resolve) => {
-          release = resolve;
+          reads += 1;
+          // Answers only the first read, which is the state the CI failure left: the reads made
+          // at mount (Admin access, the account control) come before the start page's own read,
+          // and only the start page's read draws the name slot.
+          if (reads === 1) release = resolve;
         }),
     );
     render(<ConnectedApp path="/start" mode="live" signIn />);
     await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
     expect(screen.queryByText(ADMIN)).toBeNull();
     expect(screen.queryByText(slotText(LOCAL))).toBeNull();
+    // Three reads: ConnectedApp's Admin access, the account control, and the name slot's own.
+    await waitFor(() => {
+      expect(reads).toBe(3);
+    });
     release(
       Response.json({
         account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
