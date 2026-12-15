@@ -257,10 +257,7 @@ def _admin_reply(
 
 
 def _empty_body(handler: http_base.Handler) -> bool:
-    """Whether the request carries no body: no ``Transfer-Encoding``, and an absent or zero
-    ``Content-Length``."""
-    if handler.headers.get("Transfer-Encoding") is not None:
-        return False
+    """Whether the request carries no body (an absent or zero ``Content-Length``)."""
     try:
         return not handler.headers.get_all("Content-Length") or handler.content_length() == 0
     except http_base.Reply:

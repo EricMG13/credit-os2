@@ -85,7 +85,7 @@ def test_a_full_minute_answers_busy_without_opening_the_store(
         assert (answer.status, answer.json) == (429, BUSY)
 
 
-def test_a_chunked_reset_is_refused_and_resets_nothing(site: Site) -> None:
+def test_a_chunked_reset_is_refused_before_the_route_and_resets_nothing(site: Site) -> None:
     boss = rt.make_user(site, "admin")
     target, _ = rt.make_invited(site)
     before = rt.snapshot(site)
@@ -101,5 +101,5 @@ def test_a_chunked_reset_is_refused_and_resets_nothing(site: Site) -> None:
         status, body = reply.status, reply.read()
     finally:
         connection.close()
-    assert (status, b"invalid account request" in body) == (400, True)
+    assert (status, b"a body needs Content-Length" in body) == (411, True)
     assert rt.snapshot(site) == before
