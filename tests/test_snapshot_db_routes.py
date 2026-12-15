@@ -514,6 +514,24 @@ def test_db_scoped_returns_none_for_hidden_or_blocked_filter(published: Publicat
         assert sources.db_scoped(db, flt_unreadable, CURRENT) is None
 
 
+def test_db_scoped_catalogues_the_comparison_prior_outside_the_issuer_rows(
+    published: Publication,
+) -> None:
+    """The legacy scope keeps the comparison prior in the catalogue wherever its row is filed."""
+    published.publish_db()
+    with closing(library_store.open_db(published.library)) as db:
+        db.execute("UPDATE runs SET issuer_key = 'filed-elsewhere' WHERE folder = ?", (PRIOR,))
+        db.commit()
+    with closing(library_store.open_db(published.library, read_only=True)) as db:
+        flt = admission.AdmissionFilter(frozenset(), frozenset(), "open")
+        scoped = sources.db_scoped(db, flt, CURRENT)
+    assert scoped is not None
+    assert PRIOR in {run["folder"] for run in scoped["workspace"]["runs"].values()}
+    ids = [entry["id"] for entry in scoped["catalogue"]["real"]]
+    assert PRIOR in ids
+    assert len(ids) == len(set(ids))
+
+
 def test_market_request_uses_lightweight_db_issuer_scope(
     published: Publication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

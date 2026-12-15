@@ -552,6 +552,7 @@ def db_scoped(
         records[prior["run_key"]] = earlier["run"]
         full_keys.add(prior["run_key"])
         payloads.append(earlier)
+        catalogue.append(json.loads(prior["catalogue_json"]))
     if issuer:
         related = db.execute(
             """SELECT folder, run_key, catalogue_json, run_summary_json FROM runs
@@ -561,9 +562,10 @@ def db_scoped(
         for other in related:
             if flt.is_hidden(other["folder"]):
                 continue
+            if other["run_key"] in full_keys:
+                continue
             catalogue.append(json.loads(other["catalogue_json"]))
-            if other["run_key"] not in full_keys:
-                records[other["run_key"]] = _db_history(db, dict(other))
+            records[other["run_key"]] = _db_history(db, dict(other))
     snapshot = _db_snapshot(library_store.read_meta(db), flt, catalogue, records, payloads)
     return _scoped_snapshot(snapshot, records, full_keys, issuer)
 
