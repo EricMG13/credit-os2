@@ -158,14 +158,14 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # S5 (QA root cause, D861): Repin both after the shared transport and module text changes.
 # S10 brackets and wording: repinned after the voice bullet (both) and, for CP-1, the Coverage name
 # rule and the `name: unit` lists; without them the texts are the S4 values (75537, 66349).
-# Lead rule wording (LR-3a): repinned after READER_METADATA_RULES; without it the texts are the
-# 924111d12-base values 75821 / 66726.
+# 2026-12-15 (lead rule wording): CP-0 75821 to 76637 (+816), CP-1 66726 to 67542 (+816) from the
+# origin/main base (924111d12), after the Lead rule in READER_METADATA_RULES.
 LITE_INSTRUCTIONS_AT_BASE = {
     # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
-    "CP-0": (76583, "2b11b209a9512f1cd4813ff82e46194fedb77b625e94a251bc4f006200b31a79"),
+    "CP-0": (76637, "399bff4a18f1474d27f6557cb4c7ecb8b5ccbf677aa6f0b31ac3c94f52213a29"),
     "CP-1": (
-        67488,
-        "b0eba80f9a7e2bf160d92c459d415a4898a28e1dd0bc5098e2392b675a08df79",
+        67542,
+        "000775e1f0287a4f77981abdf674c4e5458240df1fdcff28e7eabb97916551d2",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 
