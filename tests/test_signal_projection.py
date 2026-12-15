@@ -151,7 +151,7 @@ class _LoadLog:
             return self.futures[-1]
 
         self.submit = Mock(side_effect=record)
-        reader._executor.submit = self.submit  # type: ignore[method-assign]
+        setattr(reader._executor, "submit", self.submit)
 
     def load(self, _: Path) -> None:
         with self.lock:
