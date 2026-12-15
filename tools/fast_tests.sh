@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The fast tests a PR must pass before merge, run locally or in a cloud worker (no longer in CI).
+# The fast tests a PR must pass before merge, run in a cloud worker, never on the owner's Mac (no longer in CI).
 # Needs `npm --prefix web ci` (the Signal reader check). Prints the commit it passed on.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

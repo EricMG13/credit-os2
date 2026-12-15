@@ -55,9 +55,10 @@ manager", read this file by path). Where a step names a tool the client lacks, s
   and the PR review set (D626, in the ruling): `/code-review` and combined passes 1 and 2, the pre-merge review's two non-Claude seats, once per candidate with [the fixed prompt](../dev/combined-review-prompt.md). A seat with no [route](../../../docs/superpowers/specs/2026-11-27-dev-coordinator.md#model-routes) left is a named gap in the PR body, never a second run of another seat's vendor.
 - Docs, config or decision records only: one batched review by the vendor that did not write the change.
 - Every PR: the scoped pre-merge checklist in its description, green CI, the ledger lines.
-- Code PRs: `tools/fast_tests.sh` passed on the head SHA, locally or in a cloud worker, with the command,
+- Every check below that executes code runs in a cloud sub-session or Codespace, never on the owner's Mac ([ruling](../../../docs/rulings/2026-12-15-nothing-heavy-runs-locally.md)).
+- Code PRs: `tools/fast_tests.sh` passed on the head SHA, in a cloud worker, with the command,
   SHA and exit 0 in the PR body ([ruling](../../../docs/rulings/2026-12-15-fast-tests-outside-ci.md)). CI no longer runs the fast tests.
-- CI deselects the pytest `browser` marker; run those tests locally, in the clean environment
+- CI deselects the pytest `browser` marker; run those tests in a cloud worker, in the clean environment
   (`npm --prefix web run build` first in a fresh tree). CI runs `proof:connected` when the diff touches the rendered paths.
 - A check this client cannot run is a named gap, never marked done. The owner disposes of it.
 
