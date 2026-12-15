@@ -2411,6 +2411,31 @@ const browserCases = [
   ["msedge", "Microsoft Edge", "EDGE_PATH"],
 ].filter(([channel]) => selectedBrowsers.includes(channel));
 for (const [channel, brand, envName] of browserCases) {
+  // The first browser start on a fresh runner can take over a minute; pay it here, on its own
+  // limit, so the report test below times only the workflow.
+  test(`${brand} first start`, { timeout: 120000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const launchStarted = performance.now();
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const launchMs = Math.round(performance.now() - launchStarted);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    resources.defer(() => context.close());
+    const guard = await installOfflineGuard(context);
+    const pageStarted = performance.now();
+    const page = await context.newPage();
+    await page.goto("about:blank");
+    const pageMs = Math.round(performance.now() - pageStarted);
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${channel}-first-start.json`),
+      JSON.stringify({ browser: brand, version: browser.version(), launchMs, pageMs }, null, 2) +
+        "\n",
+    );
+    console.log(`${brand} first start: launch ${launchMs} ms, first page ${pageMs} ms`);
+  });
   test(
     `${brand} uploads, submits and opens a finished connected report`,
     { timeout: 120000 },
