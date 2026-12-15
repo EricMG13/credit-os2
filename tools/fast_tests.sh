@@ -22,22 +22,51 @@ if [[ -n "${PYTEST_SHARD_INDEX:-}" ]]; then
   end=$((first + 1))
   only=" (shard $first of $shards)"
 fi
-logs=$(mktemp -d)
-pids=()
-for ((i = first; i < end; i++)); do
+run_shard() {
   # CI=true: a missing web reader fails instead of skipping.
   # shellcheck disable=SC2086
-  CI=true PYTEST_SHARD_INDEX=$i PYTEST_SHARD_TOTAL=$shards uv run --no-sync pytest -q -p no:cacheprovider \
-    -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py >"$logs/$i.log" 2>&1 &
+  CI=true PYTEST_SHARD_INDEX=$1 PYTEST_SHARD_TOTAL=$shards uv run --no-sync pytest -q -p no:cacheprovider \
+    -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py
+}
+# One shard runs in the foreground, so its output streams; it exits with pytest's own status.
+if [[ -n "$only" ]]; then
+  status=0
+  run_shard "$first" || status=$?
+  if ((status)); then
+    echo "fast_tests: FAILED at $head (shards: $first)" >&2
+    exit "$status"
+  fi
+  echo "fast_tests: passed at $head$only"
+  exit 0
+fi
+logs=$(mktemp -d)
+pids=()
+# A script's `&` job ignores SIGINT, and every process a test spawns inherits that, so a test that
+# stops one with SIGINT times out. Job control (`set -m`) leaves SIGINT alone, but puts each shard in
+# its own process group, which Ctrl-C on the script does not reach: the traps below pass a stop on.
+stop_shards() {
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    # A shard that already finished has no process group left to signal.
+    kill -TERM -- "-$pid" 2>/dev/null || true
+  done
+}
+trap 'stop_shards; exit 129' HUP
+trap 'stop_shards; exit 130' INT
+trap 'stop_shards; exit 143' TERM
+set -m
+for ((i = first; i < end; i++)); do
+  # A shard outside the terminal's foreground group would be suspended if it read the terminal.
+  run_shard "$i" </dev/null >"$logs/$i.log" 2>&1 &
   pids[i]=$!
 done
+set +m
 failed=""
 for ((i = first; i < end; i++)); do
   if wait "${pids[i]}"; then
     echo "--- shard $i of $shards passed"
     tail -n 3 "$logs/$i.log"
   else
-    status=$?
     failed="$failed $i"
     echo "--- shard $i of $shards FAILED"
     cat "$logs/$i.log"
@@ -45,8 +74,6 @@ for ((i = first; i < end; i++)); do
 done
 if [[ -n "$failed" ]]; then
   echo "fast_tests: FAILED at $head (shards:$failed)" >&2
-  # A single shard exits with pytest's own status.
-  [[ -n "$only" ]] || status=1
-  exit "$status"
+  exit 1
 fi
 echo "fast_tests: passed at $head$only"
