@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — Codespace /tmp access-control list (fast test failures)
+
+- **Cause:** a Codespace's `/tmp` carries a default ACL; folders made there inherit it and the account store refuses them.
+- **Fix:** `.devcontainer/clear-tmp-acl.py` removes it at every container start; test in `tests/test_devcontainer_config.py`. The app's check is unchanged.
+- **Ledger:** written by the session, without sub-agents.
+  - task=codespace-tmp-acl agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** a Codespace rebuild running the start command; no independent review.
+
 ## 2026-12-15 — fast tests run in shards (owner: "all fast test should be sharded")
 
 - **Scope:** `tools/fast_tests.sh` runs 10 pytest processes, the number CI used, through the existing `PYTEST_SHARD_*` hook and fails if any shard fails; `tests/test_fast_tests_script.py` covers that.
@@ -728,20 +736,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
 
-## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
-
-- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
-  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
-  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
-  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
-  shared screens (later ruled visible when non-private; see the #478 entry); amended
-  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
-- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
-- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
-- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
-  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
-  check; full suite not run.
-
 ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
 
 - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
@@ -760,6 +754,37 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
   `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
   reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
+
+## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
+
+- **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
+- **Fix:** test-only. The bound is now 3.0 s, and a 0.75 s start stall proves it holds. No assertion changed.
+- **Ledger:** agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff ASYNC251 and E501 on the first gate run).
+- **Not verified:** CI timing on the runner, and the full suite. Two other wall-clock bounds in the file (lines ~893 and ~2594) have the same exposure.
+
+## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
+
+- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
+- **Reviews:**
+  - `mx-adversary` on #459: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
+  - `mx-adversary` re-review of round 1: 2 Medium (M1 epoch freeze, M2 purge compaction), fixed in round 2. The round-2 re-review closed M1 and L3 but M2 stayed open: the pending compaction lived only in memory and the UI could not purge again. Round 3: `mx-autonomous` root cause and plan, then a fresh `mx-feature`: every desk connection sets `secure_delete`, an owed compaction is stored in the side table `store_compaction`, and the desk worker retries it at most every 15 minutes.
+- **Ledger:**
+  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
+  - PM fix M1 self-healing epochs: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 purge always compacts: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - PM fix L3 unmigrated column: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 owed compaction (after `mx-autonomous`): agent=mx-feature fix-rounds=3 gates-first-pass=n.
+- **Not verified:**
+  - No browser check (no UI change).
+  - Full and slow suites not run.
+  - Multi-process publisher/desk runs not tested; the legacy-store compaction path is simulated, not run on a real old store.
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
