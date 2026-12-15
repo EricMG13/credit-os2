@@ -200,25 +200,28 @@ describe("E-ST-15: research cutoff and Earnings Update periods", () => {
 /**
  * A `/auth/me` that stays pending until `release` answers it. Every read made before the release
  * is answered, and a read made after it is answered at once; each read gets its own Response,
- * because a body can be read once.
+ * because a body can be read once. `reads()` counts every read made, before or after the release.
  */
 function heldAccountRead() {
   const pending: ((answer: Response) => void)[] = [];
   let body: unknown;
   let answered = false;
+  let made = 0;
   return {
-    read: () =>
-      answered
+    read: () => {
+      made += 1;
+      return answered
         ? Promise.resolve(Response.json(body))
         : new Promise<Response>((resolve) => {
             pending.push(resolve);
-          }),
+          });
+    },
     release: (answer: unknown) => {
       body = answer;
       answered = true;
       for (const resolve of pending.splice(0)) resolve(Response.json(body));
     },
-    reads: () => pending.length,
+    reads: () => made,
   };
 }
 
@@ -240,12 +243,12 @@ describe("E-ST-04: the account read", () => {
     holdMe(account.read);
     render(<ConnectedApp path="/start" mode="live" signIn />);
     await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
-    expect(screen.queryByText(ADMIN)).toBeNull();
-    expect(screen.queryByText(slotText(LOCAL))).toBeNull();
     // Three reads: ConnectedApp's Admin access, the account control, and the name slot's own.
     await waitFor(() => {
       expect(account.reads()).toBe(3);
     });
+    expect(screen.queryByText(ADMIN)).toBeNull();
+    expect(screen.queryByText(slotText(LOCAL))).toBeNull();
     account.release({
       account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
     });
