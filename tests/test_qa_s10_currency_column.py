@@ -53,7 +53,7 @@ REPORTING = table(
 )
 AMOUNT_USD = table(["L", "Amount", "Currency"], ["A", "486 million", "USD"])
 
-CASES = [  # the trial's 31 cases: sentence, tables, whether it is refused
+CASES = [  # the trial's cases: sentence, tables, whether it is refused
     ("EUR 500.0 million", DEBT, False),
     ("GBP 428.5 million", DEBT, False),
     ("GBP 412.0 million", DEBT, False),
@@ -65,7 +65,15 @@ CASES = [  # the trial's 31 cases: sentence, tables, whether it is refused
     ("USD 9,400 million", PEERS, False),
     ("EUR 500 million", REPORTING, False),
     ("GBP 430 million", REPORTING, False),
+    ("USD 500 million", REPORTING, False),
+    ("EUR 486 million", AMOUNT_USD, False),
     ("USD 486 million", AMOUNT_USD, False),
+    (
+        "EUR 486 million",
+        table(["L", "Amount", "Currency and Scale"], ["A", "486", "USD millions"]),
+        False,
+    ),
+    ("EUR 486 million", table(["L", "Amount", "Currency and Scale"], ["A", "486", "US$m"]), False),
     (
         "EUR 486 million",
         table(["L", "Amount", "Currency"], ["A", "486", "USD reporting basis only"]),
@@ -274,3 +282,14 @@ def test_issuer_names_ending_in_nz_still_name_us_dollars() -> None:
 @pytest.mark.parametrize("name", ["kEUR", "MEUR", "TEUR", "Mio. EUR", "Mio EUR"])
 def test_a_prefix_scale_form_names_the_currency_in_rule_two(name: str) -> None:
     assert not issues(*with_name("EUR", name))
+
+
+@pytest.mark.parametrize(
+    ("heading", "label", "cell"),
+    [("Amount (kEUR)", "Loan kUSD", "1,500"), ("Amount (MEUR)", "Loan MUSD", "1.5")],
+)
+def test_a_row_noting_another_prefix_scale_currency_is_not_given_the_headings(
+    heading: str, label: str, cell: str
+) -> None:
+    held = table(["Facility", heading], [label, cell])
+    assert issues("USD 1.5 million", held) == ()
