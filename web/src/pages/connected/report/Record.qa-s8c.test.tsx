@@ -38,7 +38,7 @@ function show(deliveredScope: string | undefined, models: Partial<ForecastModel>
     />,
     { wrapper: AdminCosts },
   );
-  fireEvent.click(screen.getByText("Show the run record", { selector: "summary" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Show the run record/u }));
 }
 
 afterEach(() => {

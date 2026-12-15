@@ -523,6 +523,175 @@ def test_the_launcher_text_states_every_refusal_of_the_rulings_from_the_constant
         assert words in CP1_CHECK_BLOCK, words
 
 
+# --- the latest interim period keeps its year-earlier figures (CF-1) -------------------------
+
+CORE = {"T4.4 Income statement": "Revenue", "T4.5 Cash flow statement": "Net Cash Change"}
+
+
+def core_issues(columns: list[str], gaps: str = "", heading: str = "T4.4 Income statement"):
+    """The year-earlier issues for one statement printed with `columns` and a `## Gaps` text."""
+    row = [CORE[heading], *["1"] * len(columns), UNIT, BASIS, "10-K"]
+    text = "## Findings\n\n" + table(
+        heading, ["Line item", *columns, "Unit", "Basis", "Source"], [row]
+    )
+    text += "\n\n## Gaps\n\n" + gaps + "\n" if gaps else "\n"
+    return [i for i in check.cp1_issues(text) if "year-earlier" in i]
+
+
+@pytest.mark.parametrize("heading", list(CORE))
+def test_a_latest_interim_without_its_year_earlier_column_is_sent_back(heading):
+    issue = only(tuple(core_issues(["FY2025", "Q3 2026", "9M 2026"], heading=heading)))
+    named(issue, heading, "`Q3 2025`", "`9M 2025`", "Not supplied:", "## Gaps")
+
+
+@pytest.mark.parametrize("heading", list(CORE))
+@pytest.mark.parametrize(
+    ("columns", "gaps"),
+    [
+        (["FY2025", "Q3 2025", "Q3 2026"], ""),
+        (["FY2025", "Q3 2026"], "| Q3 2025 | not printed |"),
+        (["FY2024", "9M 2024", "Q4 2024"], ""),
+        (["FY2022", "FY2023", "FY2024"], ""),
+        (["FY2025", "Q3 2025", "Q3 2026"], "No year-earlier gap."),
+    ],
+)
+def test_a_year_earlier_column_a_gap_line_or_a_latest_year_end_passes(heading, columns, gaps):
+    assert core_issues(columns, gaps, heading) == []
+
+
+@pytest.mark.parametrize("heading", list(CORE))
+@pytest.mark.parametrize(
+    ("columns", "gaps", "named_missing"),
+    [
+        (["FY2025", "Q3 2026"], "| 9M 2025 | not printed |", "`Q3 2025`"),
+        (["FY2025", "Q3 2026"], "```\nQ3 2025\n```", "`Q3 2025`"),
+        (["FY2025", "Q3 2026"], "| FQ3 2025 and Q3 20251 |", "`Q3 2025`"),
+        (["Q3 2024", "Q3 2026"], "", "`Q3 2025`"),
+        (["Q2 2025", "H1 2026", "9M 2025"], "", "`H1 2025`"),
+    ],
+)
+def test_a_label_that_is_not_the_missing_period_does_not_excuse_it(
+    heading, columns, gaps, named_missing
+):
+    named(only(tuple(core_issues(columns, gaps, heading))), named_missing)
+
+
+def test_an_older_interim_without_a_year_earlier_column_is_not_covered():
+    assert core_issues(["FY2025", "Q1 2025", "Q3 2025", "FY2026"]) == []
+    assert core_issues(["Q1 2026", "Q2 2025", "Q3 2024"], "Q1 2025") == []
+
+
+def test_a_year_earlier_column_of_not_supplied_cells_passes_this_rule():
+    text = "## Findings\n\n" + table(
+        "T4.4 Income statement",
+        ["Line item", "Q3 2026", "Q3 2025", "Unit", "Basis", "Source"],
+        [["Revenue", "5", "Not supplied: not printed", UNIT, BASIS, "10-K"]],
+    )
+    assert [i for i in check.cp1_issues(text) if "year-earlier" in i] == []
+
+
+def test_the_year_earlier_rule_is_judged_per_table_and_not_for_a_missing_table():
+    income = table(
+        "T4.4 Income statement",
+        ["Line item", "Q3 2025", "Q3 2026", "Unit", "Basis", "Source"],
+        [["Revenue", "1", "2", UNIT, BASIS, "10-K"]],
+    )
+    flow = table(
+        "T4.5 Cash flow statement",
+        ["Line item", "H1 2026", "Unit", "Basis", "Source"],
+        [["Net Cash Change", "1", UNIT, BASIS, "10-K"]],
+    )
+    issues = [
+        i
+        for i in check.cp1_issues("## Findings\n\n" + income + "\n\n" + flow + "\n")
+        if "year-earlier" in i
+    ]
+    named(only(tuple(issues)), "T4.5 Cash flow statement", "`H1 2025`")
+    assert core_issues([]) == []
+
+
+def test_the_instruction_sentence_says_what_the_year_earlier_check_tests():
+    for spec in check.STATEMENTS[:2]:
+        assert spec.heading in CP1_CHECK_BLOCK
+    sentence = next(s for s in CP1_CHECK_BLOCK.split(". ") if "year earlier" in s)
+    forms = [f"`{f}`" for f in check.INTERIM_FORMS]
+    expected = f"each {', '.join(forms[:-1])} or {forms[-1]} column ending the latest period"
+    for words in (expected, "`Not supplied: <reason>`", "`## Gaps`"):
+        assert words in sentence, words
+    assert "`Q4`" not in sentence and "Balance sheet" not in sentence
+
+
+@pytest.mark.parametrize("form", check.INTERIM_FORMS)
+def test_every_interim_form_the_sentence_names_is_tested_and_q4_is_not(form):
+    year_end = ["FY2025", f"{form} 2026"]
+    assert len(core_issues(year_end)) == 1
+    assert core_issues(["FY2025", "Q4 2026"]) == []
+
+
+def test_a_header_that_is_not_a_period_is_refused_once_not_also_as_year_earlier():
+    text = "## Findings\n\n" + table(
+        "T4.4 Income statement",
+        ["Line item", "Q3 2025 restated", "Unit", "Basis", "Source"],
+        [["Revenue", "1", UNIT, BASIS, "10-K"]],
+    )
+    issues = check.cp1_issues(text)
+    assert any("is not a period" in i for i in issues)
+    assert not any("year-earlier" in i for i in issues)
+
+
+def test_a_period_form_outside_the_rank_table_has_no_span(monkeypatch):
+    monkeypatch.setattr(check, "_PERIOD_HEADER", re.compile(r"H2 \d{4}", re.ASCII))
+    assert check._span("H2 2025") is None
+    assert check._span("FY2025") is None
+
+
+def test_the_balance_sheet_is_not_asked_for_a_year_earlier_column():
+    text = "## Findings\n\n" + table(
+        "T4.6 Balance sheet",
+        ["Line item", "FY2025", "Q3 2026", "Unit", "Basis", "Source"],
+        [["Total Debt", "1", "1", UNIT, BASIS, "10-K"]],
+    )
+    assert [i for i in check.cp1_issues(text) if "year-earlier" in i] == []
+
+
+@pytest.mark.parametrize("form", ["Q1", "Q2"])
+def test_a_missing_q1_or_q2_year_earlier_is_refused(form):
+    named(only(tuple(core_issues(["FY2025", f"{form} 2026"]))), f"`{form} 2025`")
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "\n\n## Findings\n\nThe Q3 2025 figures are not printed.\n",
+        "\n\n## Other\n\nQ3 2025 not printed.\n",
+    ],
+)
+def test_a_period_named_outside_gaps_does_not_excuse_it(tail):
+    row = ["Revenue", "1", "1", UNIT, BASIS, "10-K"]
+    head = table(
+        "T4.4 Income statement",
+        ["Line item", "FY2025", "Q3 2026", "Unit", "Basis", "Source"],
+        [row],
+    )
+    text = "## Findings\n\n" + head + "\n\n## Gaps\n\nNothing else.\n" + tail
+    issues = [i for i in check.cp1_issues(text) if "year-earlier" in i]
+    named(only(tuple(issues)), "`Q3 2025`")
+
+
+def test_both_core_statements_failing_together_give_two_issues():
+    def part(heading, label):
+        return table(
+            heading,
+            ["Line item", "Q3 2026", "Unit", "Basis", "Source"],
+            [[label, "1", UNIT, BASIS, "10-K"]],
+        )
+
+    text = "## Findings\n\n" + part("T4.4 Income statement", "Revenue") + "\n\n"
+    text += part("T4.5 Cash flow statement", "Net Cash Change") + "\n"
+    issues = [i for i in check.cp1_issues(text) if "year-earlier" in i]
+    assert len(issues) == 2
+
+
 def test_the_period_table_sentence_names_the_header_the_check_reads():
     sentence = PERIOD_REQUIRED_BLOCK
     assert "| " + " | ".join(check.PERIOD_HEADER) + " |" in sentence

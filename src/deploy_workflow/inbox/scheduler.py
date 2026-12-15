@@ -88,6 +88,7 @@ class Settings:
         "deploy_workflow.owners.cpos_launch",
     )
     submission_blocker: Callable[[Path, Answers, str], str] | None = None
+    publish_on_start: bool = True
 
 
 def _local_now() -> datetime:
@@ -180,7 +181,8 @@ class Scheduler:
             Notifier(self.layout, settings.teams, self._logger) if settings.teams else None
         )
         self._recover()
-        self._rebuild()
+        if settings.publish_on_start:
+            self._rebuild()
 
     def close(self) -> None:
         """Release the folder lock and the log file. Safe to call twice."""

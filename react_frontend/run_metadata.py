@@ -7,11 +7,14 @@ import json
 import logging
 import os
 import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from deploy_vii.registry import dependencies, plan
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.source import regular_chunks
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -373,32 +376,52 @@ def module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str |
         return None  # Historical/corrupt metadata must not become a recorded empty result.
 
 
+def _sqlite_admission(layout: Layout, record: runs.Record) -> str | None:
+    _Reads(layout.engine).inside("library/library.db")
+    if admission.admitted_filter(layout).is_hidden(record.id):
+        return "not-listed"
+    with closing(admission.open_library_ro(layout)) as db:
+        row = library_store.get_run_row(db, record.id)
+    if row is None:
+        return "not-listed"
+    entry = json_object(row["catalogue_json"].encode("utf-8"), "library catalogue entry")
+    expected = (record.pathway, record.issuer_name, record.as_of)
+    summary = (row["pathway"], row["issuer_name"], row["as_of"])
+    catalogue = (row["pathway"], entry.get("name"), entry.get("date"))
+    return "listed" if summary == catalogue == expected else None
+
+
+def _legacy_admission(layout: Layout, record: runs.Record) -> str | None:
+    if not os.path.lexists(layout.engine / "library" / "data.js"):
+        return None  # No publication yet: an explicit unknown, expected and not logged.
+    # A linked path or a publication over the size limit is unknown. The parse is the one
+    # the service keeps between requests.
+    _Reads(layout.engine).inside("library/data.js")
+    snapshot = admission.published(layout, limit=_PUBLICATION_BYTES)
+    if snapshot is None:
+        raise Refused("library publication is not a regular file")
+    visible = admission.admitted(snapshot, layout)
+    scoped = [run for run in visible["workspace"]["runs"].values() if run["folder"] == record.id]
+    listed = [run for run in visible["catalogue"]["real"] if run["id"] == record.id]
+    if len(scoped) > 1 or len(listed) > 1:
+        return None
+    if not scoped or not listed:
+        return "not-listed"
+    published = scoped[0].get("pathway"), listed[0].get("name"), listed[0].get("date")
+    return "listed" if published == (record.pathway, record.issuer_name, record.as_of) else None
+
+
 def library_admission(layout: Layout, record: runs.Record) -> str | None:
     """Current scoped publication membership; no claim about an admission timestamp."""
     if record.status in ("queued", "running"):
         return "not-listed"
-    if not os.path.lexists(layout.engine / "library" / "data.js"):
-        return None  # No publication yet: an explicit unknown, expected and not logged.
     try:
-        # A linked path or a publication over the size limit is unknown. The parse is the one
-        # the service keeps between requests.
-        _Reads(layout.engine).inside("library/data.js")
-        snapshot = admission.published(layout, limit=_PUBLICATION_BYTES)
-        if snapshot is None:
-            raise Refused("library publication is not a regular file")
-        visible = admission.admitted(snapshot, layout)
-        scoped = [
-            run for run in visible["workspace"]["runs"].values() if run["folder"] == record.id
-        ]
-        listed = [run for run in visible["catalogue"]["real"] if run["id"] == record.id]
-        if len(scoped) > 1 or len(listed) > 1:
-            return None
-        if not scoped or not listed:
-            return "not-listed"
-        published = scoped[0].get("pathway"), listed[0].get("name"), listed[0].get("date")
-        return "listed" if published == (record.pathway, record.issuer_name, record.as_of) else None
+        if admission.has_library_db(layout):
+            return _sqlite_admission(layout, record)
+        return _legacy_admission(layout, record)
     except (
         Refused,
+        sqlite3.Error,
         OSError,
         ValueError,
         KeyError,

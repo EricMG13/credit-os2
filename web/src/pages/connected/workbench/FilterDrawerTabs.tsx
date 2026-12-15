@@ -1,9 +1,9 @@
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Input } from "@/components/base/input/input";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
-import { Chip, RemovableChip } from "@/components/kit/Chip";
+import { Chip, RemovableChips } from "@/components/kit/Chip";
 import { compareDecimal, decimalMagnitude, readDecimal, tenTo } from "@/utils/decimalText";
 import { pathwayName, serviceText } from "../api";
 import type { HeatmapCell, MetaPayload, QuerySpec } from "./workbenchTypes";
@@ -131,6 +131,7 @@ export function rangeIssue(range: Range) {
 type Control = { field: string; leaf?: Leaf; onChange: (field: string, leaf?: Leaf) => void };
 
 function ChoiceField({ field, options, leaf, onChange }: Control & { options: Choice[] }) {
+  const control = useRef<HTMLDivElement>(null);
   const selected = leaf?.op === "in" ? leaf.values : [];
   const remaining = options.filter(({ value }) => !selected.includes(value));
   const update = (values: typeof selected) => {
@@ -141,7 +142,7 @@ function ChoiceField({ field, options, leaf, onChange }: Control & { options: Ch
       <p className="text-small text-text-small-strong">{labels[field]} · No options available</p>
     );
   return (
-    <div className="grid gap-2">
+    <div ref={control} className="relative grid gap-2">
       <SelectMenu
         label={labels[field] ?? field}
         value={null}
@@ -150,20 +151,21 @@ function ChoiceField({ field, options, leaf, onChange }: Control & { options: Ch
           if (!selected.includes(value)) update([...selected, value]);
         }}
       />
-      {selected.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {selected.map((value) => (
-            <RemovableChip
-              key={String(value)}
-              onRemove={() => {
-                update(selected.filter((one) => one !== value));
-              }}
-            >
-              {choiceLabel(field, String(value))}
-            </RemovableChip>
-          ))}
-        </div>
-      )}
+      <RemovableChips
+        className={
+          selected.length
+            ? "relative gap-1.5"
+            : "pointer-events-none absolute inset-x-0 top-full z-10 mt-2"
+        }
+        items={selected.map((value) => ({
+          key: String(value),
+          label: choiceLabel(field, String(value)),
+          onRemove: () => {
+            update(selected.filter((one) => one !== value));
+          },
+        }))}
+        focusFallback={() => control.current?.querySelector("button") ?? null}
+      />
     </div>
   );
 }

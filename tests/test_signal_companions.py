@@ -13,18 +13,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import urlsplit
 
+import pytest
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio
-from react_frontend import Server, make_server, market
+from react_frontend import Server, admission, make_server, market, signal_companions
 from react_frontend.coverage_engine.authz import AuthzDenied, Principal
 from react_frontend.signal_companions import CompanionDeps, build_signal_companions
 
@@ -344,3 +347,113 @@ def test_pinned_rv_tranche_portfolio_and_instrument_watchlist(tmp_path: Path) ->
             reply = build_signal_companions(pr, deps, params=p)
             assert reply["scopeIssuerKeys"] == ["acme"]
             assert [r["issuerKey"] for r in reply["runChanges"]] == ["acme"]
+
+
+def test_signal_companions_uses_sqlite_and_cached_owner_lookup_and_fails_closed_when_blocked(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    layout = Layout(tmp_path / "app")
+    _seed(layout, cp8=True, owner_a=10, owner_b=20)
+    data_path = layout.engine / "library" / "data.js"
+    snap = json.loads(data_path.read_text(encoding="utf-8").split("=", 1)[1].rstrip(";\n"))
+    ws = snap["workspace"]
+    writes: list[library_store.RunWrite] = []
+    for entry in snap["catalogue"]["real"]:
+        folder = entry["id"]
+        rec = ws["runs"][folder]
+        outs = {k: v for k, v in ws["outputs"].items() if v.get("run") == folder}
+        hashes = {v["sha256"] for v in outs.values()}
+        hoffs = {k: v for k, v in ws["handoffs"].items() if k in hashes}
+        row: library_store.RunRow = {
+            "folder": folder,
+            "run_key": folder,
+            "run_id": folder,
+            "issuer_key": rec["issuerKey"],
+            "issuer_name": entry["name"],
+            "as_of": entry["date"],
+            "pathway": rec["pathway"],
+            "publication_verified": int(bool(rec["publicationVerified"])),
+            "latest": 1,
+            "delivery_sha256": "1" * 64,
+            "workflow_sha256": "2" * 64,
+            "completion_sha256": "3" * 64,
+            "run_fingerprint_sha256": "4" * 64,
+            "catalogue_json": json.dumps(entry),
+            "run_summary_json": json.dumps(
+                {k: v for k, v in rec.items() if k not in {"modules", "evidence"}}
+            ),
+            "not_assessable_json": "[]",
+            "delivered_with_gaps_json": "[]",
+            "updated_at": "0",
+        }
+        writes.append(
+            library_store.RunWrite(
+                row,
+                {"run": rec, "outputs": outs, "handoffs": hoffs, "inputs": {}, "chips": {}},
+            )
+        )
+    with closing(library_store.open_db(layout.engine / "library", create=True)) as db:
+        library_store.rebuild_atomic(db, runs=writes, meta_updates={})
+
+    deps = CompanionDeps(layout)
+    expected = build_signal_companions(LOCAL, deps)
+    data_path.unlink()
+
+    def forbid_data_js(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("data.js path should not be opened when library.db exists")
+
+    monkeypatch.setattr(admission, "published", forbid_data_js)
+    warm = build_signal_companions(LOCAL, deps)
+    assert warm == expected
+
+    def forbid_reparse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("warm request should use stat-validated admission cache")
+
+    monkeypatch.setattr(runs, "_load", forbid_reparse)
+    monkeypatch.setattr(admission, "_decode_record", forbid_reparse)
+    assert build_signal_companions(LOCAL, deps) == expected
+
+    # Blocked scheduler state must fail closed with empty runs and publicationLoaded=False.
+    layout.state.rename(layout.engine / "moved-state")
+    layout.state.write_text("not a dir", encoding="utf-8")
+    blocked_pub = signal_companions._publication(layout)
+    assert blocked_pub["publicationLoaded"] is False
+    assert blocked_pub["workspace"]["runs"] == {}
+    blocked = build_signal_companions(LOCAL, deps)
+    assert blocked["runChanges"] == []
+    assert blocked["covenantFlaggedIssuers"] == []
+
+
+def test_symlinked_library_db_raises_library_store_error_not_400(tmp_path: Path) -> None:
+    web, accts = tmp_path / "web", tmp_path / "accounts"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text(PAGE, encoding="utf-8")
+    user_a, tok_a = _account(accts, "user-a")
+    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root_name:
+        root = Path(root_name).resolve()
+        layout = Layout(root)
+        lib = layout.engine / "library"
+        lib.mkdir(parents=True)
+        (tmp_path / "outside.db").write_bytes(b"outside")
+        library_store.db_path(lib).symlink_to(tmp_path / "outside.db")
+
+        class _Headers:
+            def get_all(self, _name: str) -> None:
+                return None
+
+        class _DummyHandler:
+            command = "GET"
+            headers = _Headers()
+
+        with pytest.raises(library_store.LibraryStoreError):
+            signal_companions.reply(
+                _DummyHandler(),  # type: ignore[arg-type]
+                urlsplit("/connected/signal/run-changes"),
+                Principal(user_a, "account"),
+                CompanionDeps(layout),
+            )
+        with _serving(root, web, accts) as srv:
+            status, _, body = _http(srv, ("GET", "/connected/signal/run-changes"), token=tok_a)
+            assert status == 500
+            assert str(root) not in json.dumps(body)
+            assert "library.db" not in json.dumps(body)

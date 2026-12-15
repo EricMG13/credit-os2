@@ -21,6 +21,7 @@ from deploy_vii.registry import plan
 from deploy_vii.report_view import ReportView
 from deploy_workflow import method_scripts
 from deploy_workflow.context import Cp3Mode
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os_chips import module_names
 from deploy_workflow.handoff_delivery import (
     HEADINGS,
@@ -2056,27 +2057,62 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
-# 2026-12-14 (QA root cause S6a, D659/D-S6-3, #660): measured on the merge with main and S10.
-# CP-2G's forecast check text adds 334 characters to each pathway that sends CP-2G:
-# credit_snapshot: 1,690,459 to 1,690,793; covenant_refinancing: 1,181,870 to 1,182,204;
-# distressed_restructuring: 1,218,230 to 1,218,564. Deep and custom retain their ceilings.
-# 2026-12-14 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
-# three: credit_snapshot 1,690,788; covenant_refinancing 1,182,199;
-# distressed_restructuring 1,218,559.
+# 2026-12-15 (lead rule wording), measured against the origin/main base (924111d12): the Lead rule
+# in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do not
+# count).
+# credit_screening: 366,643 to 370,723 (+4,080).
+# lite_credit_assessment: 732,545 to 740,705 (+8,160).
+# credit_snapshot: 1,690,459 to 1,705,147 (+14,688).
+# covenant_refinancing: 1,181,870 to 1,192,478 (+10,608).
+# distressed_restructuring: 1,218,230 to 1,229,654 (+11,424).
+# earnings_update: 694,918 to 702,262 (+7,344).
+# portfolio_decision: 977,692 to 985,852 (+8,160).
+# relative_value: 1,122,277 to 1,132,885 (+10,608).
+# short_snapshot: 169,167 to 171,615 (+2,448).
+# 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and
+# CP-8 wording and the CP-4C example (E5), with the money style said once.
+# credit_screening: 370,723 to 370,608 (-115).
+# lite_credit_assessment: 740,705 to 740,473 (-232).
+# credit_snapshot: 1,705,147 to 1,704,731 (-416).
+# covenant_refinancing: 1,192,478 to 1,192,177 (-301).
+# distressed_restructuring: 1,229,654 to 1,229,332 (-322).
+# earnings_update: 702,262 to 702,055 (-207).
+# portfolio_decision: 985,852 to 985,620 (-232).
+# relative_value: 1,132,885 to 1,132,584 (-301).
+# short_snapshot: 171,615 to 171,546 (-69).
+# 2026-12-15 (CF-1, year-earlier sentence in the CP-1 check text): remeasured on the merge with the
+# number style commit (3af81c090); every pathway grows by +303, each ceiling the measured total.
+# credit_screening: 370,608 to 370,911 (+303).
+# lite_credit_assessment: 740,473 to 740,776 (+303).
+# credit_snapshot: 1,704,731 to 1,705,034 (+303).
+# covenant_refinancing: 1,192,177 to 1,192,480 (+303).
+# distressed_restructuring: 1,229,332 to 1,229,635 (+303).
+# earnings_update: 702,055 to 702,358 (+303).
+# portfolio_decision: 985,620 to 985,923 (+303).
+# relative_value: 1,132,584 to 1,132,887 (+303).
+# short_snapshot: 171,546 to 171,849 (+303).
+# 2026-12-15 (QA root cause S6a, D659/D-S6-3, #660): merged with main's CF-1 totals above. CP-2G's
+# forecast check text adds 334 characters to each pathway that sends CP-2G, so each ceiling is main's
+# value plus 334 (arithmetic, not remeasured here):
+# credit_snapshot: 1,705,034 to 1,705,368; covenant_refinancing: 1,192,480 to 1,192,814;
+# distressed_restructuring: 1,229,635 to 1,229,969. Deep and custom retain their ceilings.
+# 2026-12-15 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
+# three (measured on this merge): credit_snapshot 1,705,363; covenant_refinancing
+# 1,192,809; distressed_restructuring 1,229,964.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 366_643,
+    "credit_screening": 370_911,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 732_545,
-    "credit_snapshot": 1_690_788,
-    "covenant_refinancing": 1_182_199,
-    "distressed_restructuring": 1_218_559,
-    "earnings_update": 694_918,
-    "portfolio_decision": 977_692,
-    "relative_value": 1_122_277,
-    "short_snapshot": 169_167,
+    "lite_credit_assessment": 740_776,
+    "credit_snapshot": 1_705_363,
+    "covenant_refinancing": 1_192_809,
+    "distressed_restructuring": 1_229_964,
+    "earnings_update": 702_358,
+    "portfolio_decision": 985_923,
+    "relative_value": 1_132_887,
+    "short_snapshot": 171_849,
 }
 
 
@@ -2521,7 +2557,12 @@ def _with_quarter_and_ltm(raw: str) -> str:
         text,
         flags=re.MULTILINE,
     )
-    return text.replace(dated, "\n".join([dated, *periods]))
+    text = text.replace(dated, "\n".join([dated, *periods]))
+    # CF-1: the latest interim column keeps its year-earlier figures or names the period as a gap.
+    gaps = "| Severity | Gap |\n| --- | --- |\n| Minor | Q1 2024 is not stated |\n\n"
+    return re.sub(
+        r"## Gaps\n.*?(?=^## )", f"## Gaps\n\n{gaps}", text, flags=re.MULTILINE | re.DOTALL
+    )
 
 
 def test_a_cp1_answer_following_the_period_sentence_passes_the_check(tmp_path):  # G-28, G-29
@@ -2854,8 +2895,12 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # S4 (QA root cause): carry contract paragraph (D-S4-10).
 # 2026-12-14 (S10 brackets and wording): a voice bullet and a Coverage name rule, and CP-4's blocker
 # names and Unit lose their backticks; without those changes the text hashes to S4's 2c4240b0...
+# 2026-12-15 (lead rule wording): READER_METADATA_RULES carries the Lead rule; without this change
+# the text hashes to S10's 0c37de13...
+# 2026-12-15 (number style wording): the voice and CP-8 wording and the CP-4C example (E5); at the
+# lead branch tip (31c4562ef) the text hashes to 7070438a...
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "0c37de131cb01c6c2ad4284a66a3b7a5e1508100e2c86bb64bf14b6256297b72"
+    "063f7ac075d8397ed1c97bc62be1e4c70c7d0ab70f9ccdc797320ae2a96329d5"
 )
 
 
@@ -4289,6 +4334,9 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 # S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
 # S5 (QA root cause): repin the sent reader headings and screening boundaries.
+# 2026-12-15 (number style wording): CP-4C (skill example E5) and CP-8 (cp8.md money style)
+# repinned; runs before this are marked as answered under an earlier method for those two
+# modules. Prior: CP-4C d4112193…, CP-8 e7e94745….
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
@@ -4307,13 +4355,13 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     # S5 (D874): the market comparison and T3E.7 cite CP-2H when supplied.
     "CP-3D": "af2febf6d3438d61e2bd6193c1255d068fd634137b3349704bf63f4c7d8ac7f5",
     "CP-4": "f70de651dc63ebd425f686d3289b5312a6f2876a8272b7e6b80b1148fcb77008",
-    "CP-4C": "d41121931804a4de30b5459c5f6c38792cc5b0657198aa5040ca5e0268e08415",
+    "CP-4C": "d2d08d316bd8e1dbd0eb855a3acdac1e371810868a8ba7c2ab4de5816aeeb4e0",
     # CP-5 recomputed after the Automated QA validation match was narrowed (review, 2026-11-25)
     # Twelve pins recomputed on 2026-11-28 (OD-01): CP-1A, CP-DR, CP-2A, CP-2E, CP-3, CP-5, CP-6,
     # and the five zero-cut modules CP-2H, CP-3C, CP-3D, CP-4, CP-4C.
     "CP-5": "0e4258a5a487be067a61fac2dde5d507b43a92ca84cd49060ef84c3b46cb59ee",
     "CP-6": "56d08f7482ccb84b2a35fadf8923a3dc889e0c0f69bd8ec4f98893283ff8857b",
-    "CP-8": "e7e94745b4298aea6e660613f531e2a610aede4af2107f32b0e215368bddc34c",
+    "CP-8": "2da50d4d2861361c4d07382ddff57ba6c42ab5e1b3c32357ede90101cd260a32",
     "CP-DR": "b3066b507d05d773cdcee86d3e423b4640b0c3a99ec7abc5a5b222109476bf26",
     "CP-NEWS": "d2e1d45df50b5a9fc0632c0c89e715585ba52e8e823bdd91838e8d5274cde95a",
     "CP-L10": "db3c4a085cd58e0ebe9b4f4293a1d6b10c9aec621d4727f67c55046a5c9b4a18",
@@ -5210,10 +5258,11 @@ def test_refresh_library_loads_the_checkout_update_library(tmp_path, capsys):
     """The real file-location loader, no stand-in: an empty workspace gets its publication."""
     (tmp_path / "runs" / "x").mkdir(parents=True)
     cpos_launch._refresh_library(tmp_path / "runs" / "x")
-    assert (tmp_path / "library" / "data.js").is_file()
+    assert (tmp_path / "library" / "library.db").is_file()
     assert not (tmp_path / "library" / "index.html").exists()
     printed = capsys.readouterr().out
     assert "Library:" in printed and "(0 run(s))" in printed
+    assert str(tmp_path / "library" / "library.db") in printed and "data.js" not in printed
 
 
 def test_refresh_library_reports_a_real_refusal_and_keeps_going(tmp_path, capsys):
@@ -6162,19 +6211,22 @@ def test_the_library_lists_the_published_forecast_as_a_model(tmp_path, provider,
     CP-2G instructions and the Forecast data carries the published figures."""
     code, _, seen = forecast_run(tmp_path, provider, capsys, named_forecast_block())
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     (model,) = (m for m in data["workspace"]["models"] if m["cashflow"] is not None)
     grid = model["cashflow"]
     assert [c["label"] for c in grid["columns"]][-6:] == ["FY2026E", "FY2027E", "FY2028E"] * 2
     assert [c["group"] for c in grid["columns"]][-6::3] == ["Base case", "Downside case"]
 
 
+def published_models(workspace: Path) -> dict:
+    with closing(library_store.open_db(workspace / "library", immutable=True)) as db:
+        return {"workspace": {"models": json.loads(library_store.read_meta(db)["models_json"])}}
+
+
 def test_the_library_shows_every_computed_case_in_order(tmp_path, provider, capsys):
     code, _, seen = forecast_run(tmp_path, provider, capsys, cased_block())
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     (model,) = (m for m in data["workspace"]["models"] if m["cashflow"] is not None)
     grid = model["cashflow"]
     assert [c["group"] for c in grid["columns"]][-6::3] == ["Base case", "Downside case"]
@@ -6195,8 +6247,7 @@ def test_the_library_shows_every_computed_case_in_order(tmp_path, provider, caps
 def test_a_run_without_cp2g_lists_no_model(tmp_path, provider, capsys):
     code, _, seen = forecast_run(tmp_path, provider, capsys, None, modules=("CP-2A",))
     assert code == 0 and "Library not updated" not in seen.err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    data = published_models(tmp_path)
     assert data["workspace"]["models"] == []
 
 
@@ -6226,8 +6277,10 @@ def _deep_run_in_the_library(tmp_path, provider, capsys) -> dict:
     provider.answer = lambda context: forecast_answer(context, routes, named_forecast_block())
     assert main(argv) == 0
     assert "Library not updated" not in capsys.readouterr().err
-    text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
-    return json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    with closing(library_store.open_db(tmp_path / "library", immutable=True)) as db:
+        payload = library_store.get_run_payload(db, RUN_ID)
+    assert payload is not None
+    return {"run": payload["run"], "models": published_models(tmp_path)["workspace"]["models"]}
 
 
 def test_a_deep_run_is_delivered_and_listed_by_the_library_with_every_module(
@@ -6238,13 +6291,13 @@ def test_a_deep_run_is_delivered_and_listed_by_the_library_with_every_module(
     data = _deep_run_in_the_library(tmp_path, provider, capsys)
     deep = PATHWAY_MODULES["deep_credit_assessment"]
     assert_called(provider, deep)
-    run = data["workspace"]["runs"][RUN_ID]
+    run = data["run"]
     assert run["pathway"] == "deep_credit_assessment"
     assert run["assessmentScope"] == "standard"
     assert run["publishedAt"].endswith("+00:00")
     held = {code for code, entry in run["modules"].items() if entry.get("outputs")}
     assert held == set(deep)  # all twenty handoffs reach the Modules pages
-    (model,) = data["workspace"]["models"]  # the forecast is published: CP-1 and CP-2G ran
+    (model,) = data["models"]  # the forecast is published: CP-1 and CP-2G ran
     assert model["cashflow"] is not None
     receipt = next((tmp_path / "runs" / RUN_ID / "deliveries").glob("*/delivery.json"))
     delivered = json.loads(receipt.read_text())
@@ -7622,9 +7675,8 @@ def test_instruction_states_the_reader_voice_rulings(tmp_path):
         ),
         "the `[Insufficient Information]` tag belongs in tables only",
         (
-            "Reader passages may use institutional scale-equivalent shorthand (`$29.5bn`, "
-            "`USD 29.5bn`, or `€29.5bn` when tables hold `USD 29,544 million` or "
-            "`EUR 29,544 million`) and coarser 1-decimal display rounding"
+            "A reader amount may be rounded (`$29.5bn` or `€29.5bn` where a table holds "
+            "`29,544` in `USD millions` or `EUR millions`), and so may ratios"
         ),
         "while full exact figures stay in tables and `## Calculations`",
         "basis points, percentage points, pp, times, notch(es), day(s), week(s)",
@@ -10143,7 +10195,9 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md): "A figure in another currency is
 # `Not supplied: reported in <unit>`" gains "unless converted at a rate the sources state, as
 # step 3 allows"; nothing else in the block changed (was 0e1cae26d664...).
-CP1_CHECK_DIGEST = "cb7ecce133723825187343cc2e31dc30865e0635709b092394606f5147a18549"
+# Re-pinned 2026-12-15 (CF-1): the block gains the one year-earlier sentence for the latest
+# interim period of the income and cash flow statements (was cb7ecce13372...); nothing else changed.
+CP1_CHECK_DIGEST = "77c6d2d58420f730ee42eab09b6118ed3d22506814259e6f1e3e082859b2d350"
 MONEY_UNIT_DEFINITION = (
     "The money unit is the unit of Financial foundation's statements: `US$m` when they are in "
     "USD, else their currency code and `m` (`GBPm`, `EURm`, `CHFm`), in millions."
@@ -11275,7 +11329,7 @@ def test_cp2_is_asked_for_the_credit_scorecard_in_every_pathway_that_runs_it(tmp
         "Scale's thresholds are USD amounts, and Scale is scored in the currency CP-1's "
         "statements report in: for another currency, convert each threshold into it with "
         "calculate at the FX rate the source materials state for the reporting (for example "
-        "$1bn at 0.92 EUR per USD is EUR 920m), never a rate looked up or derived, and compare "
+        "$1bn at 0.92 EUR per USD is €920mm), never a rate looked up or derived, and compare "
         "the latest LTM reported EBITDA in the CP-1 handoff (the latest fiscal year where it "
         "gives no LTM); Basis gives the EBITDA, the converted threshold and the rate. With no "
         "stated rate, Scale is `Not scored` and listed in `## Gaps`."
@@ -11939,7 +11993,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "Style exemplar (format only, not issuer evidence):",
             "6.375%",
             "MW, GW, tonnes",
-            "$250mm",
+            "€250mm",
             "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):

@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
+from account_fixtures import make_account
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import http_base
@@ -71,9 +72,17 @@ def _mint(accounts_dir: Path) -> tuple[dict[str, tuple[int, str]], store.Account
     now, out = datetime.now(UTC), {}
     with closing(store.open_db(accounts_dir)) as db:
         for oid, role in (("a", "analyst"), ("b", "analyst"), ("adm", "admin"), ("dis", "reader")):
-            kw = {"tenant_id": "t", "object_id": oid, "name": oid, "email": f"{oid}@x.org"}
-            acct = store.register_reader(db, **kw, given_name=oid, family_name="U", now=now)
-            store.set_profile_type(db, acct.id, role)
+            acct = make_account(
+                db,
+                oid,
+                f"{oid}@x.org",
+                role,
+                now=now,
+                tenant_id="t",
+                object_id=oid,
+                given_name=oid,
+                family_name="U",
+            )
             tok = sessions.mint_session(db, acct.id, now=now)
             if oid == "dis":
                 store.disable_account(db, acct.id)
