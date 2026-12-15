@@ -50,17 +50,23 @@ def test_the_question_goes_to_the_terminal_and_the_error_stream_stays_empty(tmp_
     )
     db.close()
     master, slave = pty.openpty()
-    child = subprocess.Popen(
-        [sys.executable, "-m", "deploy_workflow.accounts", "--accounts-dir", str(folder),
-         "accounts", "invite-admin", "--email", EMAIL],
-        stdin=slave, stdout=slave, stderr=subprocess.PIPE, start_new_session=True,
-    )  # fmt: skip
+    try:
+        child = subprocess.Popen(
+            [sys.executable, "-m", "deploy_workflow.accounts", "--accounts-dir", str(folder),
+             "accounts", "invite-admin", "--email", EMAIL],
+            stdin=slave, stdout=slave, stderr=subprocess.PIPE, start_new_session=True,
+        )  # fmt: skip
+    except BaseException:
+        os.close(slave)
+        os.close(master)
+        raise
     try:
         os.close(slave)
         os.write(master, b"yes\n")  # the line discipline holds it until the command reads
         screen = _read_until_closed(master).decode(errors="replace")
-        error_stream = child.stderr.read().decode() if child.stderr else ""
-        code = child.wait(timeout=60)
+        _, err = child.communicate(timeout=60)  # stdin is the terminal: nothing is sent
+        error_stream = err.decode()
+        code = child.returncode
     finally:
         if child.poll() is None:
             child.kill()

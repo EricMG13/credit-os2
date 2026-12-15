@@ -235,10 +235,12 @@ def _printable(text: str) -> str:
     return text.encode(encoding, "replace").decode(encoding, "replace")
 
 
-def _confirmed() -> bool:
-    """Ask once, on standard output. Only exactly `yes` (the line end removed) is a yes; a line
+def _confirmed(lines: Sequence[str]) -> bool:
+    """Print `lines`, then ask once, on standard output. Only exactly `yes` (the line end removed) is a yes; a line
     with no line end is input that ended. The answer is never echoed."""
     try:
+        for text in lines:
+            print(text)
         sys.stdout.write(_QUESTION)
         sys.stdout.flush()
         line = sys.stdin.readline()
@@ -259,13 +261,13 @@ def _recover(
 ) -> tuple[store.Account, invites.Invite] | None:
     """Make an existing account an enabled Admin with a fresh invite, after a yes. One transaction;
     a failure inside changes nothing. None when the answer was not a yes."""
-    if name_given:
-        print(f"--name is ignored: the account keeps its name {_printable(account.display_name)}")
-    print(
-        f"This makes {_printable(account.display_name)} an Admin, enables the account, ends its"
-        " sessions and removes its passcode."
+    shown = _printable(account.display_name)
+    lines = [f"--name is ignored: the account keeps its name {shown}"] if name_given else []
+    lines.append(
+        f"This makes {shown} an Admin, enables the account, ends its sessions and removes its"
+        " passcode."
     )
-    if not _confirmed():
+    if not _confirmed(lines):
         return None
     made = invites._make_invite(datetime.now(UTC))  # hashed before the write lock
     with store.write_transaction(db):
