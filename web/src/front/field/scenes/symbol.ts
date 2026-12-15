@@ -30,6 +30,8 @@ function symbolBox(width: number, height: number) {
 const noise = (index: number, stream: number) => hash(index * 4 + stream);
 
 export function symbolDots(width: number, height: number): Float32Array {
+  // A window with no area has no grid to draw on: no dots, rather than NaN positions or a loop that never ends.
+  if (!(width > 0) || !(height > 0)) return new Float32Array(0);
   const cell = height / ROWS;
   const found = new Map<number, [number, number, number, number]>();
   // Put a dot in the cell holding (x, y); the brighter dot wins a cell.
