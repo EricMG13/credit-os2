@@ -6,15 +6,22 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
+import stat
 import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
+from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, get_args
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.platform_io import flags as flag_bits
 from deploy_workflow.platform_io import regular_open
+from deploy_workflow.run_start import submissions
 
 _LOG = logging.getLogger(__name__)
 _CHUNK_SIZE = 512 * 1024
@@ -27,6 +34,290 @@ EXPORT_KEYS = ("catalogue", "workspace", "activity", "chips")
 # not show every change (a rewrite in place under a restored time, a write through a mapping).
 _kept: tuple[str, dict[str, Any]] | None = None
 _kept_chip_index: tuple[Mapping[str, Any], Mapping[str, Mapping[str, Any]]] | None = None
+
+type _StatToken = tuple[int, int, int, int, int]
+type _CachedRecord = tuple[_StatToken | None, runs.Status | None, str | None, int | None]
+
+_ADMISSION_LOCK = threading.Lock()
+_ADMISSION_CACHE_SIZE = 64
+_admission_cache: OrderedDict[str, dict[str, _CachedRecord]] = OrderedDict()
+
+
+class _LinkedStateError(OSError):
+    """A linked scheduler record makes the entire admission scan untrustworthy."""
+
+
+@dataclass(frozen=True)
+class AdmissionFilter:
+    unfinished: frozenset[str]
+    unreadable_stems: frozenset[str]
+    digest: str
+    state_blocked: bool = False
+
+    def is_hidden(self, folder: object) -> bool:
+        return self.state_blocked or (
+            isinstance(folder, str)
+            and (folder in self.unfinished or runs.name_key(folder) in self.unreadable_stems)
+        )
+
+
+def clear_admission_cache() -> None:
+    """Discard the cached stat tokens and parsed scheduler records."""
+    with _ADMISSION_LOCK:
+        _admission_cache.clear()
+
+
+def _stat_token(info: os.stat_result) -> _StatToken:
+    return info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _is_link(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _state_token(layout: Layout) -> _StatToken:
+    # Check top down so the state path is never intentionally resolved through a link.
+    for path in (layout.root, layout.engine, layout.state):
+        info = path.lstat()
+        if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"{path.name} is not a plain directory")
+    return _stat_token(info)
+
+
+def _record_stats(state: Path) -> dict[str, os.stat_result]:
+    records: dict[str, os.stat_result] = {}
+    with os.scandir(state) as entries:
+        for entry in entries:
+            name = entry.name
+            if (
+                not os.path.normcase(name).endswith(".json")
+                or name == runs._REGISTRY
+                or name.startswith(".")
+            ):
+                continue
+            if os.name == "nt":
+                # Windows DirEntry.stat can omit the file index needed to detect replacement.
+                info = (state / name).lstat()
+            else:
+                info = entry.stat(follow_symlinks=False)
+            if _is_link(info):
+                raise _LinkedStateError(f"{name} is a linked scheduler record")
+            records[name] = info
+    return records
+
+
+def _decode_record(raw: bytes) -> runs.Record:
+    # Follow runs._load's record schema using bytes from the guarded file descriptor.
+    data = json.loads(raw.decode("utf-8"))
+    for field in ("files", "modules", "retained_modules"):
+        data[field] = runs._names(data.get(field, []))
+    data["preset_modules"] = runs._optional_names(data.get("preset_modules"))
+    data["approved_summary_limits"] = runs.approved_summary_limits(
+        data.get("approved_summary_limits")
+    )
+    record = runs.Record(**data)
+    runs._typed(record)
+    if record.account_id is not None and (
+        type(record.account_id) is not int or record.account_id < 1
+    ):
+        raise ValueError("account_id must be a positive integer")
+    if record.status not in get_args(runs.Status):
+        raise ValueError("unknown scheduler status")
+    return record
+
+
+def _same_record(path_info: os.stat_result, opened_info: os.stat_result) -> bool:
+    path_token = _stat_token(path_info)
+    opened_token = _stat_token(opened_info)
+    if os.name != "nt":
+        return path_token == opened_token
+    # On Windows lstat can report creation time where fstat reports change time.
+    return path_token[:4] == opened_token[:4] and getattr(
+        path_info, "st_birthtime_ns", None
+    ) == getattr(opened_info, "st_birthtime_ns", None)
+
+
+def _check_record_link(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if _is_link(info):
+        raise _LinkedStateError(f"{path.name} is a linked scheduler record")
+
+
+def _refresh_record(
+    path: Path, info: os.stat_result, previous: _CachedRecord | None
+) -> _CachedRecord:
+    token = _stat_token(info)
+    if previous is not None and previous[0] == token:
+        return previous
+    if not stat.S_ISREG(token[0]):
+        return token, None, None, None
+    try:
+        reader = _open_regular_reader(path)
+        if reader is None:
+            raise OSError("scheduler record could not be opened")
+        with reader:
+            opened = os.fstat(reader.fileno())
+            if not _same_record(info, opened):
+                raise OSError("scheduler record changed before reading")
+            raw = reader.read()
+            if _stat_token(os.fstat(reader.fileno())) != _stat_token(opened):
+                raise OSError("scheduler record changed during reading")
+        record = _decode_record(raw)
+    except OSError as error:
+        _check_record_link(path)
+        _LOG.debug("scheduler record %s withheld: %s", path.name, error)
+        # A transient read error must be retried even if the file metadata stays the same.
+        return None, None, None, None
+    except (ValueError, TypeError, AttributeError, RecursionError) as error:
+        _LOG.debug("scheduler record %s unreadable (%s)", path.name, type(error).__name__)
+        return token, None, None, None
+    return token, record.status, record.id, record.account_id
+
+
+def _admission_result(records: Mapping[str, _CachedRecord]) -> AdmissionFilter:
+    unfinished = frozenset(
+        record_id
+        for _, status, record_id, _ in records.values()
+        if record_id is not None and status != "finished"
+    )
+    unreadable = frozenset(
+        runs.name_key(Path(name).stem)
+        for name, (_, status, _, _) in records.items()
+        if status is None
+    )
+    encoded = json.dumps((sorted(unfinished), sorted(unreadable), False), separators=(",", ":"))
+    return AdmissionFilter(unfinished, unreadable, hashlib.sha256(encoded.encode()).hexdigest())
+
+
+_EMPTY_ADMISSION = _admission_result({})
+_BLOCKED_ADMISSION = AdmissionFilter(frozenset(), frozenset(), "state-blocked", state_blocked=True)
+
+
+def _stable_records(
+    layout: Layout, before: _StatToken, previous: Mapping[str, _CachedRecord]
+) -> dict[str, _CachedRecord]:
+    state = layout.state
+    for _ in range(3):
+        try:
+            records = _record_stats(state)
+        except FileNotFoundError:
+            current = None
+        else:
+            current = {
+                name: _refresh_record(state / name, info, previous.get(name))
+                for name, info in records.items()
+            }
+        after = _state_token(layout)
+        if after[:2] != before[:2]:
+            raise OSError("scheduler state directory was replaced during scan")
+        if current is not None and after == before:
+            return current
+        before = after
+    raise OSError("scheduler state directory did not stabilize after three scans")
+
+
+def _scan_records(layout: Layout) -> dict[str, _CachedRecord] | None:
+    """Return a validated record snapshot, or None when scheduler state is blocked."""
+    state = layout.state
+    with _ADMISSION_LOCK:
+        try:
+            try:
+                before = _state_token(layout)
+            except FileNotFoundError:
+                _admission_cache.pop(str(state.resolve()), None)
+                return {}
+            key = str(state.resolve())
+            current = _stable_records(layout, before, _admission_cache.get(key, {}))
+        except OSError as error:
+            _LOG.debug("scheduler state blocked: %s", error)
+            return None
+        _admission_cache[key] = current
+        _admission_cache.move_to_end(key)
+        if len(_admission_cache) > _ADMISSION_CACHE_SIZE:
+            _admission_cache.popitem(last=False)
+        return current
+
+
+def admitted_filter(layout: Layout) -> AdmissionFilter:
+    """Scan scheduler metadata and reopen only new or changed run records."""
+    records = _scan_records(layout)
+    if records is None:
+        return _BLOCKED_ADMISSION
+    return _admission_result(records) if records else _EMPTY_ADMISSION
+
+
+def run_owner_lookup(layout: Layout) -> Callable[[str], int | None]:
+    """Build an owner lookup for this request from stat-validated scheduler records."""
+    owners: dict[str, int | None] = {}
+    for name, (_, _, record_id, account_id) in (_scan_records(layout) or {}).items():
+        key = runs.name_key(Path(name).stem)
+        # The filename must be unique after normalization and agree with the record ID.
+        owner = account_id if record_id is not None and runs.name_key(record_id) == key else None
+        owners[key] = None if key in owners else owner
+
+    def lookup(run_folder: str) -> int | None:
+        return (
+            owners.get(runs.name_key(run_folder)) if submissions._valid_run_id(run_folder) else None
+        )
+
+    return lookup
+
+
+def has_library_db(layout: Layout) -> bool:
+    """Select SQLite even for a linked database, which the store will refuse."""
+    return os.path.lexists(library_store.db_path(layout.engine / "library"))
+
+
+def open_library_ro(layout: Layout) -> sqlite3.Connection:
+    """Open the local library publication for reading. The caller closes it."""
+    return library_store.open_db(layout.engine / "library", read_only=True)
+
+
+def publication_digest(layout: Layout) -> str | None:
+    """Read the committed publication digest, or hash the legacy export if absent."""
+    if has_library_db(layout):
+        with closing(open_library_ro(layout)) as db:
+            return library_store.get_publication_state(db).digest
+    reader = _open_regular_reader(layout.engine / "library" / "data.js")
+    if reader is None:
+        return None
+    with reader:
+        return _stream_digest(reader, None)
+
+
+def admitted_run_folders(layout: Layout) -> list[str] | None:
+    """Read the admitted SQLite folder IDs, or report that SQLite is absent."""
+    if not has_library_db(layout):
+        return None
+    flt = admitted_filter(layout)
+    if flt.state_blocked:
+        return []
+    with closing(open_library_ro(layout)) as db:
+        return library_store.list_run_folders(
+            db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+        )
+
+
+def list_admitted_run_rows(layout: Layout) -> tuple[list[dict[str, Any]], dict[str, str]] | None:
+    """Read admitted SQLite summaries and metadata from one committed revision."""
+    if not has_library_db(layout):
+        return None
+    flt = admitted_filter(layout)
+    with closing(open_library_ro(layout)) as db:
+        db.execute("BEGIN")
+        rows = (
+            []
+            if flt.state_blocked
+            else library_store.list_runs(
+                db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+            )
+        )
+        return rows, library_store.read_meta(db)
 
 
 def _invalid_json(constant: str) -> None:
@@ -153,30 +444,21 @@ def published(layout: Layout, *, limit: int | None = None) -> dict[str, Any] | N
             return snapshot
 
 
-def admitted(snapshot: dict[str, Any], layout: Layout) -> dict[str, Any]:
+def admitted(
+    snapshot: dict[str, Any], layout: Layout, *, state: AdmissionFilter | None = None
+) -> dict[str, Any]:
     """Retain historical publications; hide managed runs until scheduler acceptance.
 
     Delivery writes the library before the scheduler decides the run's final status.
     A publication alone therefore cannot establish completion for a managed run.
     Historical library folders without a scheduler record retain native admission.
     """
-    readable, unreadable = runs.load_readable(layout)
-    # Fail closed for the run of an unreadable record file: its stem is the run ID, and a run whose
-    # acceptance cannot be read is not shown. Every other publication stays visible.
-    unfinished = {record.id for record in readable if record.status != "finished"}
-    unreadable_stems = {runs.name_key(Path(name).stem) for name in unreadable}
-
-    def hidden(name: Any) -> bool:
-        # A library folder is the run ID; a file system may fold its case, so an unreadable file's
-        # stem hides a folder of any case. Readable records' IDs are compared as stored.
-        return name in unfinished or (
-            isinstance(name, str) and runs.name_key(name) in unreadable_stems
-        )
-
+    state = admitted_filter(layout) if state is None else state
+    if not state.state_blocked and not state.unfinished and not state.unreadable_stems:
+        return snapshot
+    hidden = state.is_hidden
     workspace = snapshot["workspace"]
     published = {key: run for key, run in workspace["runs"].items() if not hidden(run["folder"])}
-    if not unfinished and not unreadable_stems:
-        return snapshot
     output_ids = {
         output
         for run in published.values()

@@ -274,7 +274,7 @@ def assert_history(
     published, problem = update_library.pack_of(workspace, listed["cur"], library.deliveries["cur"])
     assert problem is None
     assert published == pack
-    update_library.publish(workspace)
+    update_library.publish(workspace, write_legacy_data_js=True)
     raw = (workspace / "library/data.js").read_text(encoding="utf-8")
     data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
     direction = data["workspace"]["runs"]["cur"]["changes"]["verdicts"]["credit_direction"]

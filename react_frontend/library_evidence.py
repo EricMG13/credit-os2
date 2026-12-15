@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import closing
+from datetime import date
 from typing import Any, TypeGuard
 from urllib.parse import SplitResult, parse_qsl, quote
 
 from deploy_workflow import credit_os_chips as native
 from deploy_workflow import http_base
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.evidence import file_type
+from deploy_workflow.inbox.layout import Layout
 
+from . import admission
 from .coverage_engine.authz import Principal
 from .library import catalogue_by_folder, check_principal
 
@@ -78,7 +83,12 @@ def _doc_row(
 
 def _sort_key(r: Mapping[str, Any]) -> tuple[int, str, str, str]:
     s = str(r["runAsOf"] or "")
-    dt = -int(c) if len(s) == 10 and s.isascii() and (c := s.replace("-", "")).isdecimal() else 0
+    try:
+        parsed = date.fromisoformat(s)
+    except ValueError:
+        dt = 0
+    else:
+        dt = -int(s.replace("-", "")) if parsed.isoformat() == s else 0
     return (dt, r["issuerName"].casefold(), r["documentName"].casefold(), r["runFolder"])
 
 
@@ -117,18 +127,12 @@ def _matches_evidence(row: Mapping[str, Any], params: Mapping[str, Any]) -> bool
     return not q or any(q in str(row[f]).casefold() for f in fields)
 
 
-def evidence_reply(
-    visible: Mapping[str, Any] | None, url: SplitResult, principal: Principal
-) -> http_base.Reply:
-    """Serve the cross-issuer Evidence Hub listing (strict Evidence-only surface)."""
-    check_principal(principal)
-    try:
-        params = _parse_evidence_params(url)
-    except ValueError as err:
-        return http_base.Reply(400, {"error": "invalid_request", "message": str(err)}, _NO_STORE)
+def _legacy_evidence(
+    visible: Mapping[str, Any] | None, params: Mapping[str, Any]
+) -> dict[str, Any]:
     docs = [] if visible is None else _collect_documents(visible)
     pairs = sorted(
-        {(d["issuerKey"], d["issuerName"]) for d in docs}, key=lambda p: (p[1].casefold(), p[0])
+        {(d["issuerKey"], d["issuerName"]) for d in docs}, key=lambda p: (p[1].casefold(), *p)
     )
     facets = {
         "documentTypes": sorted({d["documentType"] for d in docs}),
@@ -137,5 +141,53 @@ def evidence_reply(
     }
     filtered = [doc for doc in docs if _matches_evidence(doc, params)]
     off, lim = params["offset"], params["limit"]
-    body = {"documents": filtered[off : off + lim], "totalCount": len(filtered), "facets": facets}
-    return http_base.Reply(200, body, _NO_STORE)
+    return {"documents": filtered[off : off + lim], "totalCount": len(filtered), "facets": facets}
+
+
+def _evidence_response(
+    url: SplitResult, principal: Principal, query: Callable[[dict[str, Any]], dict[str, Any]]
+) -> http_base.Reply:
+    check_principal(principal)
+    try:
+        params = _parse_evidence_params(url)
+    except ValueError as err:
+        return http_base.Reply(400, {"error": "invalid_request", "message": str(err)}, _NO_STORE)
+    return http_base.Reply(200, query(params), _NO_STORE)
+
+
+def evidence_reply(
+    visible: Mapping[str, Any] | None, url: SplitResult, principal: Principal
+) -> http_base.Reply:
+    """Serve the cross-issuer Evidence Hub listing from an admitted snapshot."""
+    return _evidence_response(url, principal, lambda params: _legacy_evidence(visible, params))
+
+
+def _layout_evidence(layout: Layout, params: dict[str, Any]) -> dict[str, Any]:
+    if not admission.has_library_db(layout):
+        snapshot = admission.published(layout)
+        visible = None if snapshot is None else admission.admitted(snapshot, layout)
+        return _legacy_evidence(visible, params)
+    flt = admission.admitted_filter(layout)
+    if flt.state_blocked:
+        return _legacy_evidence(None, params)
+    with closing(admission.open_library_ro(layout)) as db:
+        return library_store.query_evidence(
+            db,
+            q=params.get("q", ""),
+            issuer=params.get("issuer", ""),
+            issuer_key=params.get("issuerKey", ""),
+            document_type=params.get("documentType", ""),
+            source=params.get("source", ""),
+            run_folder=params.get("runFolder", ""),
+            limit=params["limit"],
+            offset=params["offset"],
+            exclude_folders=flt.unfinished,
+            exclude_unreadable_stems=flt.unreadable_stems,
+        )
+
+
+def evidence_reply_for_layout(
+    layout: Layout, url: SplitResult, principal: Principal
+) -> http_base.Reply:
+    """Query admitted Evidence Hub documents in the local publication."""
+    return _evidence_response(url, principal, lambda params: _layout_evidence(layout, params))

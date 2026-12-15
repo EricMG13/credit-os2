@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { moduleName } from "../api";
 import { field, label } from "../layout";
+import { useDisclosureReveal } from "./fields";
 import { emptyRow, ROW_SPECS, text, type Row, type RowField, type RowKind } from "./rows";
 
 type Choices = readonly (readonly [string, string])[];
@@ -196,19 +197,23 @@ function RowItem({
   onField: (key: string, value: string) => void;
 }) {
   // Open once, when the row appears; the analyst's own toggling is never overridden.
-  const [open] = useState(startOpen);
+  const [open, setOpen] = useState(startOpen);
+  const bodyRef = useDisclosureReveal(setOpen);
   const groups = [...new Set(fields.map((item) => item.group ?? ""))];
   return (
-    <details open={open || undefined} className="motion-none group/row min-w-0">
-      <summary className="flex min-h-8 cursor-pointer list-none flex-wrap items-center gap-x-2 pr-24 text-small max-[480px]:min-h-11 [&::-webkit-details-marker]:hidden">
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 shrink-0 text-text-tertiary transition-transform group-open/row:rotate-180"
-        />
-        <span className="font-medium">{title}</span>
-        <span className="text-text-secondary">{summary}</span>
-      </summary>
-      <div className="mt-3 grid gap-4">
+    <Expanding
+      open={open}
+      onOpenChange={setOpen}
+      className="min-w-0"
+      triggerClassName="min-h-8 w-full flex-wrap gap-x-2 pr-24 text-text-primary max-[480px]:min-h-11"
+      summary={
+        <>
+          <span className="font-medium">{title}</span>{" "}
+          <span className="font-normal text-text-secondary">{summary}</span>
+        </>
+      }
+    >
+      <div ref={bodyRef} className="mt-3 grid gap-4">
         {groups.map((group) => (
           <div key={group} className="grid gap-2">
             {group && <h5 className="text-small font-medium text-text-secondary">{group}</h5>}
@@ -239,7 +244,7 @@ function RowItem({
           </div>
         ))}
       </div>
-    </details>
+    </Expanding>
   );
 }
 
