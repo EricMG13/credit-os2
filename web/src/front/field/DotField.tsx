@@ -107,8 +107,10 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     return drawing !== null;
   };
   const current = () => drawing;
+  // A sweep shows the whole symbol whatever the scroll: it ends on the Workspace's ground.
+  const heroNow = () => (sweeping ? 1 : hero);
   const paintOnce = () => {
-    drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER, hero });
+    drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER, hero: heroNow() });
   };
   const cancel = () => {
     if (frame) cancelAnimationFrame(frame);
@@ -153,7 +155,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     ];
     const sweep = sweepFrom < 0 ? 0 : Math.min(Math.max((now - sweepFrom) / SWEEP_MS, 0), 1);
     // The speed check above may have changed or dropped the drawing.
-    current()?.draw({ seconds: (now - began) / 1000, sweep, pointer, hero });
+    current()?.draw({ seconds: (now - began) / 1000, sweep, pointer, hero: heroNow() });
     if (sweep >= 1) finish();
     else schedule();
   };

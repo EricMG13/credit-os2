@@ -1,7 +1,7 @@
 // What is drawn, for one window size: the page makes a new drawing when the size changes or a context returns.
 import { hash } from "./hash";
 import { DOT_FRAGMENT, DOT_VERTEX, SYMBOL_FRAGMENT, SYMBOL_VERTEX } from "./programs";
-import { sceneDots, sceneLight, type Light, type SceneName } from "./scenes";
+import { sceneLight, shownDots, type Light, type SceneName } from "./scenes";
 import { DOT_COUNT, symbolBox } from "./scenes/symbol";
 
 interface Frame {
@@ -30,6 +30,55 @@ const MORPH_SECONDS = 1.1;
 // How quickly the lit part of a figure follows a step, per second.
 const LIGHT_RATE = 4;
 const unit = (value: number) => Math.min(Math.max(value, 0), 1);
+// A dot that stands still (a phase below zero) shines at about this share of its light, the shimmer's mean.
+const STILL_LIGHT = 0.86;
+
+const smooth = (from: number, to: number, value: number) => {
+  const k = unit((value - from) / (to - from));
+  return k * k * (3 - 2 * k);
+};
+/** A dot's light under a figure's settings, as the dot program works it out without the running wave. */
+const shown = (strength: number, phase: number, [head]: Light) =>
+  phase < 0
+    ? strength * STILL_LIGHT
+    : strength * (0.2 + 0.8 * (1 - smooth(head, head + 0.02, phase)));
+
+interface Morph {
+  /** The dots where the morph set off, and where they are going. */
+  from: Float32Array;
+  to: Float32Array;
+  /** Each dot's hash, how far the morph has gone, and the second and window height it is judged at. */
+  hashes: Float32Array;
+  progress: number;
+  seconds: number;
+  height: number;
+  /** The light on the figure left, and on the figure going to. */
+  lights: readonly [Light, Light];
+}
+/**
+ * The dots of a morph under way as they are drawn now (the dot program's easing and drift, worked in the
+ * same order), as a still figure: a new morph sets off from here and not from a figure not yet reached. Each
+ * dot's light is the blend of the two lights, fixed, with a phase below zero.
+ */
+function caught({ from, to, hashes, progress, seconds, height, lights }: Morph) {
+  const out = new Float32Array(DOT_COUNT * 4);
+  const drift = (height / 150) * 13;
+  for (let i = 0; i < DOT_COUNT; i += 1) {
+    const [at, r] = [i * 4, hashes[i] ?? 0];
+    const e = smooth(0, 1, progress * 1.6 - 0.6 * r);
+    const [ax, ay, bx, by] = [from[at] ?? 0, from[at + 1] ?? 0, to[at] ?? 0, to[at + 1] ?? 0];
+    const sway = Math.sin(e * Math.PI) * drift * (0.35 + r);
+    out[at] = ax + (bx - ax) * e + sway * Math.sin(ay * 0.011 + r * 5 + seconds * 0.4);
+    out[at + 1] = ay + (by - ay) * e + sway * Math.cos(ax * 0.009 + r * 4 - seconds * 0.3);
+    const [before, after] = [
+      shown(from[at + 2] ?? 0, from[at + 3] ?? 0, lights[0]),
+      shown(to[at + 2] ?? 0, to[at + 3] ?? 0, lights[1]),
+    ];
+    out[at + 2] = (before + (after - before) * e) / STILL_LIGHT;
+    out[at + 3] = -1;
+  }
+  return out;
+}
 
 function link(gl: WebGL2RenderingContext, sources: readonly [string, string]) {
   const program = gl.createProgram();
@@ -93,9 +142,10 @@ export function createDrawing(
     gl.vertexAttribPointer(place, size, gl.FLOAT, false, 0, 0);
   };
   const figures = new Map<SceneName, WebGLBuffer>([["symbol", first]]);
+  const hashValues = Float32Array.from({ length: DOT_COUNT }, (_, i) => hash(i));
   gl.bindVertexArray(vertices);
-  upload(first, sceneDots("symbol", width, height));
-  upload(hashes, Float32Array.from({ length: DOT_COUNT }, (_, i) => hash(i)));
+  upload(first, shownDots("symbol", width, height));
+  upload(hashes, hashValues);
   // Both ends of a morph start on the symbol.
   aim(first, 0, 4);
   aim(hashes, 1, 1);
@@ -109,6 +159,11 @@ export function createDrawing(
   // follows the step.
   let to: SceneName = "symbol";
   let toBuffer = first;
+  // The dots of the figure the morph set off from and of the one it goes to (the same until a morph), and
+  // the buffer that holds the dots caught part way through one, made when first needed.
+  let toData = shownDots("symbol", width, height);
+  let fromData = toData;
+  let parked: WebGLBuffer | null = null;
   let progress = 1;
   let startedAt: number | null = null;
   const calm = sceneLight({ scene: "symbol", step: 0 });
@@ -123,10 +178,33 @@ export function createDrawing(
     if (known) return known;
     const made = gl.createBuffer() as WebGLBuffer | null;
     if (made) {
-      upload(made, sceneDots(scene, width, height));
+      upload(made, shownDots(scene, width, height));
       figures.set(scene, made);
     }
     return made;
+  };
+
+  // Where a change of figure sets off from: the figure the dots reached; or, part way through a morph, the
+  // dots as they are drawn now, held in a buffer of their own.
+  const origin = (instant: boolean, buffer: WebGLBuffer, data: Float32Array) => {
+    if (instant) return { buffer, data };
+    if (progress < 1) {
+      parked ??= gl.createBuffer() as WebGLBuffer | null;
+      if (parked) {
+        const here = caught({
+          from: fromData,
+          to: toData,
+          hashes: hashValues,
+          progress,
+          seconds: lastSeconds,
+          height,
+          lights: [lightFrom, lightNow()],
+        });
+        upload(parked, here);
+        return { buffer: parked, data: here };
+      }
+    }
+    return { buffer: toBuffer, data: toData };
   };
 
   const at = (program: WebGLProgram) => {
@@ -187,11 +265,15 @@ export function createDrawing(
       if (!buffer) return;
       const next = sceneLight({ scene, step });
       if (scene !== to) {
+        const data = shownDots(scene, width, height);
+        const start = origin(instant, buffer, data);
         lightFrom = instant ? next : lightNow();
         gl.bindVertexArray(vertices);
-        aim(instant ? buffer : toBuffer, 0, 4);
+        aim(start.buffer, 0, 4);
         aim(buffer, 2, 4);
         gl.bindVertexArray(null);
+        fromData = start.data;
+        toData = data;
         to = scene;
         toBuffer = buffer;
         progress = instant ? 1 : 0;
@@ -206,6 +288,7 @@ export function createDrawing(
       gl.deleteProgram(dots);
       gl.deleteProgram(symbol);
       gl.deleteBuffer(hashes);
+      if (parked) gl.deleteBuffer(parked);
       figures.forEach((b) => {
         gl.deleteBuffer(b);
       });

@@ -47,6 +47,9 @@ function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
   const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
+  // Below 1024 the field and the explainer are gone: a field that comes back starts on the symbol, and the
+  // explainer then sends the picture for where the page is.
+  if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
   // The field sweeps first where there is one. Below 1024, or when the window narrows during the sweep (the
   // field is then gone and could not report), the page leaves at once.
   useEffect(() => {

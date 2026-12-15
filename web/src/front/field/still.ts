@@ -1,7 +1,7 @@
 // The still picture, for a window where WebGL2 is not there, a shader fails, the context is lost or has
 // been given up: the figure's dots at their settled light on a flat canvas, the symbol's until a chapter's
 // step asks for another.
-import { DEFAULT_PICTURE, sceneDots, sceneLight, type Picture } from "./scenes";
+import { DEFAULT_PICTURE, sceneLight, shownDots, type Picture } from "./scenes";
 
 const LEVELS = 8;
 
@@ -23,7 +23,7 @@ export function drawStill(
   paint.clearRect(0, 0, width, height);
   // The dot colour is the page's own variable; the strength is the alpha.
   paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--dot").trim();
-  const dots = sceneDots(picture.scene, width, height);
+  const dots = shownDots(picture.scene, width, height);
   // Beyond the step's light the dots are dim, as on the moving field.
   const [head] = sceneLight(picture);
   const cell = height / 150;

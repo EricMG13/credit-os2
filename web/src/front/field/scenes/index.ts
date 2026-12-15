@@ -25,6 +25,26 @@ export function sceneDots(scene: SceneName, width: number, height: number): Floa
   return scene === "symbol" ? symbolDots(width, height) : FIGURES[scene](dims(width, height));
 }
 
+// The dots of the figures in use, kept for the size they were made for (at most the four figures, about
+// 270 KB each): the picture on the moving field, the dots caught part way through a morph and the still
+// picture all read them, and a new size drops them.
+const kept = new Map<SceneName, Float32Array>();
+let keptFor = "";
+
+/** `sceneDots`, made once per figure and size. The caller reads it and never changes it. */
+export function shownDots(scene: SceneName, width: number, height: number): Float32Array {
+  const size = `${String(width)}x${String(height)}`;
+  if (size !== keptFor) {
+    kept.clear();
+    keptFor = size;
+  }
+  const known = kept.get(scene);
+  if (known) return known;
+  const made = sceneDots(scene, width, height);
+  kept.set(scene, made);
+  return made;
+}
+
 /** How the dots are lit: how far along the figure the light has come, the waves across it, their speed and strength. */
 export type Light = readonly [head: number, waves: number, speed: number, crest: number];
 
