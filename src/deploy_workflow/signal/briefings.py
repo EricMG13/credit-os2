@@ -78,8 +78,7 @@ class ScopePrincipal:
 
 def account_key(account: Account) -> str:
     """A tenant-scoped identity in a namespace longer than any validated display name."""
-    identity = json.dumps((account.tenant_id, account.object_id), separators=(",", ":"))
-    return "account:" + sha256(identity.encode("utf-8")).hexdigest()
+    return "account:" + sha256(account.identity_key.encode("utf-8")).hexdigest()
 
 
 def recorded_attribution(db: _Db, key: str) -> str | None:

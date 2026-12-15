@@ -17,9 +17,9 @@ from unittest.mock import patch
 
 import coverage_perf_fixtures as pf
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow import coverage_vocabulary as vocab
-from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from react_frontend.coverage_engine import csv_export, http_routes, service_projections
 
@@ -464,7 +464,9 @@ def _mk_wl_env(p: pf.Path, specs: list[tuple[int, str, list[str]]]) -> tuple[Any
     p.mkdir(mode=0o700)
     wl_s, now = WatchlistStore(p), datetime(2026, 12, 5, 12, tzinfo=UTC)
     em = lambda i: f"u{i}@t.org"
-    mk_a = lambda i: Account(i, "t", f"o{i}", f"U{i}", em(i), None, None, "analyst", now, False)
+    mk_a = lambda i: value_account(
+        i, f"U{i}", em(i), "analyst", tenant_id="t", object_id=f"o{i}", created_at=now
+    )
     accts = {i: mk_a(i) for i in {s[0] for s in specs}}
     item = lambda nm, its: {"name": nm, "kind": "issuers", "shared": False, "items": its}
     wls = {nm: wl_s.create(accts[i], item(nm, its), now=now) for i, nm, its in specs}

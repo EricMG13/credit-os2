@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.store import Account, StoreError
@@ -17,7 +18,16 @@ from react_frontend.coverage_engine.authz import (
 )
 
 AT = datetime(2026, 12, 5, tzinfo=UTC)
-OWNER = Account(1, "desk", "one", "Alice", "alice@example.com", "Alice", None, "analyst", AT, False)
+OWNER = value_account(
+    1,
+    "Alice",
+    "alice@example.com",
+    "analyst",
+    tenant_id="desk",
+    object_id="one",
+    given_name="Alice",
+    created_at=AT,
+)
 PAYLOAD = {"name": "Core", "kind": "issuers", "items": ["tdg"]}
 
 

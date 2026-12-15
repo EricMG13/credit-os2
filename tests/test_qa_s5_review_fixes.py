@@ -7,7 +7,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_cpos_launch import all_instructions, answer, context_file, issuer_folder
+from test_cpos_launch import (
+    READER_BOTTOM_LINE,
+    all_instructions,
+    answer,
+    context_file,
+    issuer_folder,
+)
 from test_method_scripts import cp4
 
 from deploy_vii.registry import dependencies
@@ -94,6 +100,24 @@ def test_prepare_checks_replacement_counts_before_trimming(tmp_path, monkeypatch
     assert not out.exists() or not any(out.iterdir())
 
 
+def _with_coverage(text: str) -> str:
+    """CP-2's answer with the proof's `### Coverage data`, its levels set as the check wants."""
+    proof = Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2.md"
+    coverage = proof.read_text().split("### Coverage data", 1)[1].split("\n## ", 1)[0]
+    for field, level in (
+        ("Regulatory exposure", 2),
+        ("Leverage", 4),
+        ("Maturity profile", 4),
+        ("Interest cover", 4),
+    ):
+        coverage = coverage.replace(f"{field} | 2025-04-30 | {level}", f"{field} | 2025-04-30 | 3")
+    coverage = coverage.replace(
+        "Financial policy | 2025-04-30 | 3",
+        "Financial policy | 2025-04-30 | Not supplied: no written score",
+    )
+    return text.replace("## Calculations", f"### Coverage data{coverage}\n## Calculations")
+
+
 def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
     prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=("CP-2",))
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
@@ -124,22 +148,7 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
                 "so no conclusion carries weight.\n"
                 "  Financial foundation is Blocked, so its figures are not used.\n",
             )
-            proof = Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2.md"
-            coverage = proof.read_text().split("### Coverage data", 1)[1].split("\n## ", 1)[0]
-            for field, level in (
-                ("Regulatory exposure", 2),
-                ("Leverage", 4),
-                ("Maturity profile", 4),
-                ("Interest cover", 4),
-            ):
-                coverage = coverage.replace(
-                    f"{field} | 2025-04-30 | {level}", f"{field} | 2025-04-30 | 3"
-                )
-            coverage = coverage.replace(
-                "Financial policy | 2025-04-30 | 3",
-                "Financial policy | 2025-04-30 | Not supplied: no written score",
-            )
-            text = text.replace("## Calculations", f"### Coverage data{coverage}\n## Calculations")
+            text = _with_coverage(text)
         task = HandoffTask(
             prepared.plan.run,
             module,
@@ -152,11 +161,11 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
         )
         response = text.encode()
         accepted[module], _ = cpos._handoff(task, old_run, lambda _, raw=response: raw, check, 1)
-    prefix = submissions._collect_accepted_prefix(old_run, prepared, False)
-    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+    reused = submissions._collect_reusable_accepted(old_run, prepared, False)
+    assert [entry.module_id for entry in reused] == ["CP-0", "CP-1", "CP-1A", "CP-2"]
     assert (
         b"Upstream notice: Canonical data foundation (CP-1) is Blocked."
-        in (prefix[-1].folder / "1.request.json").read_bytes()
+        in (reused[-1].folder / "1.request.json").read_bytes()
     )
 
     # Change the pinned CP-2 instructions while keeping the accepted producer bytes identical.
@@ -171,8 +180,107 @@ def test_resume_reuses_accepted_consumer_of_blocked_producer(tmp_path):
             }
         }
     )
-    prefix = submissions._collect_accepted_prefix(old_run, replace(prepared, plan=plan), False)
-    assert [entry.module_id for entry in prefix] == ["CP-0", "CP-1", "CP-1A"]
+    reused = submissions._collect_reusable_accepted(old_run, replace(prepared, plan=plan), False)
+    assert [entry.module_id for entry in reused] == ["CP-0", "CP-1", "CP-1A"]
+
+
+SHARED_LIMITATION = (
+    "- Lead: The evidence is one synthetic filing\n  Only one filing was supplied.\n"
+)
+
+
+def _earlier_run(tmp_path, carrying: tuple[str, ...], modules=("CP-2",)):
+    """An earlier ``deep_credit_assessment`` run in which each module of ``carrying`` repeats
+    ``SHARED_LIMITATION`` in its `### Limitations`; returns (prepared, folder). Each module is
+    retained under the check-free rule of the proof (``lambda *_: ()``): the re-check under test
+    is the one ``_collect_reusable_accepted`` makes."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    prepared, _ = all_instructions(tmp_path, "deep_credit_assessment", modules=modules)
+    sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
+    instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
+    producers = dependencies(prepared.ordered)
+    old_run = tmp_path / "old-run"
+    accepted: dict[str, bytes] = {}
+    for module in prepared.ordered:
+        supplied = {name: raw for name, raw in accepted.items() if name in producers[module]}
+        task_sources = submissions._module_task_sources(prepared, module, sources, supplied, None)
+        context = {
+            "run": {"pathway": "deep_credit_assessment"},
+            "module_id": module,
+            "sources": {n: hashlib.sha256(raw).hexdigest() for n, raw in task_sources.items()},
+            "handoffs": {
+                n: {"sha256": hashlib.sha256(raw).hexdigest()} for n, raw in supplied.items()
+            },
+        }
+        text = answer(context, list(prepared.plan.layout.routes))
+        if module == "CP-2":
+            text = _with_coverage(text)
+        if module in carrying:
+            if "### Limitations\n" in text:
+                head, _, rest = text.partition("### Limitations\n")
+                tail = rest.partition("\n###")[2]
+                text = f"{head}### Limitations\n\n{SHARED_LIMITATION}\n###{tail}"
+            else:  # a data module writes no limitation of its own
+                text = text.replace(
+                    READER_BOTTOM_LINE,
+                    f"{READER_BOTTOM_LINE}\n\n### Limitations\n\n{SHARED_LIMITATION}",
+                    1,
+                )
+        task = HandoffTask(
+            prepared.plan.run,
+            module,
+            instructions[module],
+            task_sources,
+            supplied,
+            1,
+            (),
+            accepted=dict(accepted),
+        )
+        raw = text.encode()
+        accepted[module], _ = cpos._handoff(task, old_run, lambda _, r=raw: r, lambda *_: (), 1)
+        assert (SHARED_LIMITATION.encode() in accepted[module]) == (module in carrying), module
+    return prepared, old_run
+
+
+def _reused(tmp_path, carrying, modules=("CP-2",)) -> list[str]:
+    prepared, old_run = _earlier_run(tmp_path, carrying, modules)
+    return [e.module_id for e in submissions._collect_reusable_accepted(old_run, prepared, False)]
+
+
+def test_a_reuse_recheck_reads_the_upstream_chain(tmp_path, monkeypatch):
+    """R3 holds where the run start service re-checks an earlier run for reuse. CP-1A reads
+    nothing but CP-0, so a limitation it repeats from CP-1 does not stop its reuse, nor the reuse
+    of CP-2 after it. CP-2 reads CP-1, so one it repeats from CP-1 stops reuse at CP-1A.
+
+    A module reached only through another is read too: in a plan of CP-1B, CP-1D and CP-4, CP-4
+    reads CP-1B only through CP-1D. The keys the re-check passes are captured and written out as
+    literals (no earlier run here can carry a limitation through CP-4, whose own answer needs
+    tables this fixture does not write, so a repeated limitation cannot show it)."""
+    assert _reused(tmp_path / "a", ("CP-1", "CP-1A")) == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+    assert _reused(tmp_path / "b", ("CP-1", "CP-2")) == ["CP-0", "CP-1", "CP-1A"]
+    assert _reused(tmp_path / "b_solo", ("CP-2",)) == ["CP-0", "CP-1", "CP-1A", "CP-2"]
+
+    handed: dict[str, tuple[str, ...]] = {}
+    checked = cpos._checked_handoff
+
+    def recording(task, raw, check):
+        handed[task.module_id] = tuple(task.accepted)
+        return checked(task, raw, check)
+
+    chain_plan = ("CP-1B", "CP-1D", "CP-4")
+    prepared, old_run = _earlier_run(tmp_path / "c", (), modules=chain_plan)
+    producers = dependencies(prepared.ordered)
+    assert "CP-1B" not in producers["CP-4"]  # reached through CP-1D only
+    with monkeypatch.context() as m:
+        m.setattr(cpos, "_checked_handoff", recording)
+        submissions._collect_reusable_accepted(old_run, prepared, False)
+    assert handed == {
+        "CP-0": (),
+        "CP-1": ("CP-0",),
+        "CP-1B": ("CP-0", "CP-1"),
+        "CP-1D": ("CP-0", "CP-1", "CP-1B"),
+        "CP-4": ("CP-0", "CP-1", "CP-1B", "CP-1D"),
+    }
 
 
 @pytest.mark.parametrize("status", ("", "Not tested: no maintenance level stated", "Pass"))
