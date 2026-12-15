@@ -18,5 +18,6 @@
   },
   "updateContentCommand": "bash .devcontainer/post-create.sh",
   "postCreateCommand": "bash .devcontainer/post-create.sh --post-create",
+  "postStartCommand": "sudo \"$(command -v python3)\" .devcontainer/clear-tmp-acl.py",
   "remoteUser": "vscode"
 }
