@@ -35,6 +35,9 @@ def run_script(tmp_path, extra_env):
         subprocess.run([*git, *args], cwd=repo, check=True)
     seen = tmp_path / "seen"
     env = {**os.environ, "PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}"}
+    # The caller's shard settings must not choose the script's mode here.
+    for name in ("PYTEST_SHARD_INDEX", "PYTEST_SHARD_TOTAL", "FAST_TESTS_SHARDS"):
+        env.pop(name, None)
     env |= {"SEEN": str(seen), **extra_env}
 
     result = subprocess.run(
