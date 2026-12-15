@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from account_fixtures import make_account
 from auth_provider import CLIENT_ID, TENANT_ID, LoopbackHttpClient, LoopbackIdentityProvider
 from signal_app import short_folder, start_serving
 
@@ -112,18 +113,17 @@ class Harness:
         object_id = str(uuid4())
         db = account_store.open_db(self.accounts_dir)
         try:
-            account = account_store.register_reader(
+            account = make_account(
                 db,
+                f"{given} {family}",
+                f"{object_id}@example.org",
+                profile_type,
+                now=datetime.now(UTC),
                 tenant_id=_TENANT,
                 object_id=object_id,
-                name=f"{given} {family}",
-                email=f"{object_id}@example.org",
                 given_name=given,
                 family_name=family,
-                now=datetime.now(UTC),
             )
-            if profile_type != "reader":
-                account_store.set_profile_type(db, account.id, profile_type)
             found = account_store.account_by_id(db, account.id)
         finally:
             db.close()

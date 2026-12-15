@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
+import shutil
+import subprocess
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,7 +18,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import DependencyError, PyPdfError
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+)
 
 from deploy_vii import pdf_text, preparation
 from deploy_vii.pdf_text import (
@@ -30,6 +40,7 @@ from deploy_vii.pdf_text import (
     ocr_numeric_warnings,
 )
 from deploy_vii.preparation import OCR_MARK
+from deploy_workflow import financial_workflow
 from deploy_workflow.model import handoff
 from deploy_workflow.owners.cpos_launch import LaunchRefused, prepare, read_documents
 from tests.test_pdf_form_text import FORM_ONLY, make_form
@@ -1108,3 +1119,414 @@ def test_lines_to_markdown_early_in_loop_abort_and_exact_table_boundaries(
         assert lines_to_markdown(sample, max_chars=len(rendered)) == rendered
         with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
             lines_to_markdown(sample, max_chars=len(rendered) - 1)
+
+
+# --- 8. OCR of a page that is mostly an image beside a little text --------------------------------
+
+FOOTER = "Annual Report 2025 | Group structure | 146"
+
+
+def _image_page_pdf(
+    pixels: bytes, width: int, height: int, *, text: str | None = FOOTER, lines: int = 1
+) -> bytes:
+    """One letter page: a grey image drawn across most of it, plus `text` as real text repeated
+    on `lines` lines (a footer when 1)."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    image = DecodedStreamObject()
+    image.set_data(pixels)
+    image.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Image"),
+            NameObject("/Width"): NumberObject(width),
+            NameObject("/Height"): NumberObject(height),
+            NameObject("/ColorSpace"): NameObject("/DeviceGray"),
+            NameObject("/BitsPerComponent"): NumberObject(8),
+        }
+    )
+    font = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+    )
+    drawn = 540 * height // width
+    stream = f"q 540 0 0 {drawn} 36 {760 - drawn} cm /Im0 Do Q ".encode("ascii")
+    if text is not None:
+        stream += b" ".join(_text_stream(text, y=30 + 12 * i) for i in range(lines))
+    content = DecodedStreamObject()
+    content.set_data(stream)
+    page[NameObject("/Contents")] = writer._add_object(content)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            NameObject("/XObject"): DictionaryObject(
+                {NameObject("/Im0"): writer._add_object(image.flate_encode())}
+            ),
+        }
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _blank_image_pdf(width: int, height: int, **kwargs: Any) -> bytes:
+    return _image_page_pdf(b"\xff" * (width * height), width, height, **kwargs)
+
+
+def _digest(raw: bytes) -> str:
+    return hashlib.sha256(preparation.pdf_content(raw).model_dump_json().encode()).hexdigest()
+
+
+# Pages that are not mostly an image must give the same bytes as before the image rule. The
+# expected digests were recorded from `pdf_content` on origin/main f473cea, before the change.
+UNCHANGED = {
+    "text page with a large image": (
+        lambda: _blank_image_pdf(600, 500, text="Revenue rose 4,275.5 in 2025", lines=12),
+        "86ba8ba8585a2870d6c4f7dc3bb6bef47942ae1e43cb49f48335adfdcdf967ab",
+    ),
+    "footer page with a small image (a logo)": (
+        lambda: _blank_image_pdf(499, 500),
+        "151382588589d423cee07e7eaa961dc1d3471254f62e2d893924be0c533ce236",
+    ),
+    "footer page with no image": (
+        lambda: _make_pdf([_text_stream(FOOTER)]),
+        "151382588589d423cee07e7eaa961dc1d3471254f62e2d893924be0c533ce236",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNCHANGED))
+def test_page_that_is_not_mostly_an_image_is_byte_identical(
+    case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: object) -> str:
+        raise AssertionError("OCR must not run on this page")
+
+    monkeypatch.setattr(preparation.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+    monkeypatch.setattr(preparation, "_ocr_page", refuse)
+    make, expected = UNCHANGED[case]
+    assert _digest(make()) == expected
+
+
+def _mock_ocr(monkeypatch: pytest.MonkeyPatch, result: str | Exception) -> list[int]:
+    calls: list[int] = []
+
+    def ocr_page(source: Path, number: int, dpi: int) -> str:
+        calls.append(number)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(preparation.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+    monkeypatch.setattr(preparation, "_tesseract_version", lambda: "5.5.0")
+    monkeypatch.setattr(preparation, "_ocr_page", ocr_page)
+    return calls
+
+
+def _layout(raw: bytes) -> str:
+    """The page's own text as pypdf's layout mode reads it, independent of `pdf_content`."""
+    page = PdfReader(io.BytesIO(raw)).pages[0]
+    return page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+
+
+CHART_OCR = "Holdco Limited\n  100%\nOpco GmbH 75%   Finco S.A. 100%\n"
+
+
+def test_image_page_with_a_footer_gets_ocr_text_after_its_own_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    result = preparation.pdf_content(raw)
+
+    own = _layout(raw)
+    assert FOOTER in own
+    assert calls == [1]
+    assert result.spans[0].text == (
+        own
+        + "\n\n[OCR text: read from the image on this page; verify against the original]\n"
+        + CHART_OCR
+    )
+    assert result.coverage[0].status == "retained"
+    assert result.coverage[0].limitation == (
+        "OCR text added after the page's own text: the page is mostly an image with little "
+        "text, and a chart or diagram there may be read incompletely (tesseract 5.5.0); "
+        "verify against the original"
+    )
+    assert result.ocr_version == "5.5.0"
+    assert result.limitations[0].endswith(
+        "OCR (tesseract 5.5.0) added text to 1 page(s) that are mostly an image: page:1."
+    )
+    # A unit on this page composes only when its arithmetic check passed (CP1H-R23.23).
+    pack = SimpleNamespace(sources=[SimpleNamespace(source_id="ar", coverage=result.coverage)])
+    assert financial_workflow._ocr_pages(pack, {"ar"}) == {("ar", "page:1")}
+
+
+IMAGE_PAGE_GAP = (
+    "The page is mostly an image with little text: a chart or diagram there may be missing "
+    "from the text; check the original"
+)
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        ("  \n\x0c", "OCR found no text"),
+        (
+            subprocess.CalledProcessError(1, ["tesseract"]),
+            "OCR failed: CalledProcessError",
+        ),
+    ],
+)
+def test_image_page_keeps_its_own_text_and_a_limitation_when_ocr_adds_nothing(
+    result: str | Exception, reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    calls = _mock_ocr(monkeypatch, result)
+    extraction = preparation.pdf_content(raw)
+
+    assert calls == [1]
+    assert extraction.spans[0].text == _layout(raw)
+    assert extraction.coverage[0].status == "retained"
+    assert extraction.coverage[0].limitation == f"{IMAGE_PAGE_GAP}; {reason}"
+    assert extraction.ocr_version is None
+    assert extraction.limitations[0].endswith("No OCR performed.")
+
+
+def test_image_page_limitation_when_ocr_is_unavailable_or_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
+    missing = preparation.pdf_content(raw)
+    assert missing.spans[0].text == _layout(raw)
+    assert missing.coverage[0].limitation == (
+        f"{IMAGE_PAGE_GAP}; OCR unavailable: pdftoppm or tesseract not found"
+    )
+
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    monkeypatch.setattr(preparation, "OCR_PAGE_CAP", 0)
+    capped = preparation.pdf_content(raw)
+    assert calls == []
+    assert capped.coverage[0].limitation == f"{IMAGE_PAGE_GAP}; OCR page cap reached"
+
+
+@pytest.mark.parametrize(("lines", "ocr"), [(19, True), (20, False)])
+def test_image_page_text_limit_is_fewer_than_200_visible_characters(
+    lines: int, ocr: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _blank_image_pdf(500, 500, text="ABCDEFGHIJ", lines=lines)  # 10 characters a line
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(raw)
+    assert calls == ([1] if ocr else [])
+
+
+def test_image_inside_a_form_xobject_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    reader = PdfReader(io.BytesIO(raw))
+    writer = PdfWriter(clone_from=reader)
+    page = writer.pages[0]
+    resources = page["/Resources"]
+    image = resources["/XObject"]["/Im0"]
+    form = DecodedStreamObject()
+    form.set_data(b"q 540 0 0 378 36 382 cm /Im0 Do Q")
+    form.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/BBox"): ArrayObject([NumberObject(v) for v in (0, 0, 612, 792)]),
+            NameObject("/Resources"): DictionaryObject(
+                {NameObject("/XObject"): DictionaryObject({NameObject("/Im0"): image})}
+            ),
+        }
+    )
+    resources[NameObject("/XObject")] = DictionaryObject(
+        {NameObject("/Fm0"): writer._add_object(form)}
+    )
+    content = page.get_contents()
+    assert content is not None
+    page.replace_contents(
+        DecodedStreamObject.initialize_from_dictionary(
+            {"__streamdata__": content.get_data().replace(b"/Im0 Do", b"/Fm0 Do")}
+        )
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(out.getvalue())
+    assert calls == [1]
+
+
+def test_image_page_flags_a_percentage_above_100_and_keeps_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chart's 100% has been read as 400%: the figure stays, the limitation warns."""
+    raw = _blank_image_pdf(1000, 700)
+    misread = "Holdco Limited\nOpco GmbH 400%   Finco S.A. 100.0 %\n"
+    _mock_ocr(monkeypatch, misread)
+    result = preparation.pdf_content(raw)
+    assert result.spans[0].text.endswith(misread)
+    assert (result.coverage[0].limitation or "").endswith(
+        "verify against the original; numeric OCR warning (percent-over-100)"
+    )
+
+    _mock_ocr(monkeypatch, CHART_OCR)  # 100% and 75% only
+    assert "numeric OCR warning" not in (preparation.pdf_content(raw).coverage[0].limitation or "")
+
+
+def _form(draws: bytes, resources: DictionaryObject) -> DecodedStreamObject:
+    form = DecodedStreamObject()
+    form.set_data(draws)
+    form.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Form"),
+            NameObject("/BBox"): ArrayObject([NumberObject(v) for v in (0, 0, 612, 792)]),
+            NameObject("/Resources"): resources,
+        }
+    )
+    return form
+
+
+def test_image_search_visits_each_form_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """12 forms, each drawing all 12 through one shared resources dictionary: the search must
+    not walk every path (about 12 ** 5 visits)."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    resources = DictionaryObject()
+    shared = writer._add_object(resources)
+    names = [f"/Fm{i}" for i in range(12)]
+    draws = " ".join(f"{name} Do" for name in names).encode("ascii")
+    forms = DictionaryObject(
+        {NameObject(name): writer._add_object(_form(draws, shared)) for name in names}
+    )
+    resources[NameObject("/XObject")] = forms
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    resources[NameObject("/Font")] = DictionaryObject({NameObject("/F1"): font})
+    page[NameObject("/Resources")] = shared
+    content = DecodedStreamObject()
+    content.set_data(draws + b" " + _text_stream(FOOTER))
+    page[NameObject("/Contents")] = writer._add_object(content)
+    out = io.BytesIO()
+    writer.write(out)
+
+    visits = 0
+    search = preparation._largest_image
+
+    def counting(*args: Any) -> int:
+        nonlocal visits
+        visits += 1
+        return search(*args)
+
+    monkeypatch.setattr(preparation, "_largest_image", counting)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(out.getvalue())
+    assert calls == []
+    assert visits <= 13
+
+
+def test_large_image_the_page_does_not_draw_does_not_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Producers share one resources dictionary across pages: a divider page lists the chart
+    image of another page but draws only its footer."""
+    raw = _blank_image_pdf(1000, 700)
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    page = writer.pages[0]
+    page.replace_contents(
+        DecodedStreamObject.initialize_from_dictionary(
+            {"__streamdata__": _text_stream(FOOTER, y=30)}
+        )
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    result = preparation.pdf_content(out.getvalue())
+    assert calls == []
+    assert result.coverage[0].limitation is None
+
+
+def test_malformed_image_size_does_not_hide_a_valid_large_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _blank_image_pdf(1000, 700)
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    page = writer.pages[0]
+    bad = DecodedStreamObject()
+    bad.set_data(b"\xff")
+    bad.update(
+        {
+            NameObject("/Type"): NameObject("/XObject"),
+            NameObject("/Subtype"): NameObject("/Image"),
+            NameObject("/Width"): NameObject("/Wide"),
+            NameObject("/Height"): NumberObject(1),
+        }
+    )
+    xobjects = page["/Resources"]["/XObject"]
+    xobjects[NameObject("/Bad")] = writer._add_object(bad)
+    content = page.get_contents()
+    assert content is not None
+    page.replace_contents(
+        DecodedStreamObject.initialize_from_dictionary(
+            {"__streamdata__": b"q 1 0 0 1 0 0 cm /Bad Do Q " + content.get_data()}
+        )
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    calls = _mock_ocr(monkeypatch, CHART_OCR)
+    preparation.pdf_content(out.getvalue())
+    assert calls == [1]
+
+
+def _raster(tmp_path: Path, lines: list[str]) -> tuple[bytes, int, int]:
+    """Words and numbers drawn as pixels: a text PDF rendered to an 8-bit grey PGM."""
+    stream = b" ".join(
+        f"BT /F1 28 Tf 72 {700 - 60 * i} Td ({line}) Tj ET".encode("latin-1")
+        for i, line in enumerate(lines)
+    )
+    (tmp_path / "chart.pdf").write_bytes(_make_pdf([stream]))
+    subprocess.run(
+        ["pdftoppm", "-r", "100", "-gray", "-singlefile"]
+        + [str(tmp_path / "chart.pdf"), str(tmp_path / "chart")],
+        check=True,
+        timeout=60,
+    )
+    data = (tmp_path / "chart.pgm").read_bytes()
+    magic, width, height, depth, pixels = data.split(maxsplit=4)
+    assert (magic, depth) == (b"P5", b"255")
+    return pixels, int(width), int(height)
+
+
+@pytest.mark.skipif(
+    not (shutil.which("pdftoppm") and shutil.which("tesseract")),
+    reason="pdftoppm and tesseract are needed to OCR a real image",
+)
+def test_real_ocr_reads_an_image_page_that_has_a_footer(tmp_path: Path) -> None:
+    pixels, width, height = _raster(
+        tmp_path, ["Holdco Limited", "100% Opco GmbH", "75% Finco Ltd 2025"]
+    )
+    raw = _image_page_pdf(pixels, width, height)
+    result = preparation.pdf_content(raw)
+
+    text = result.spans[0].text
+    own, marker, ocr = text.partition(
+        "\n\n[OCR text: read from the image on this page; verify against the original]\n"
+    )
+    assert own == _layout(raw)
+    assert marker
+    for word in ("Holdco", "Opco", "Finco", "100%", "75%", "2025"):
+        assert word in ocr
+    assert result.coverage[0].status == "retained"
+    assert (result.coverage[0].limitation or "").startswith(preparation.OCR_ADDED_MARK)
+    assert result.ocr_version

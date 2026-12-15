@@ -112,7 +112,7 @@ def test_a_unit_cell_overrides_the_header_without_fallback() -> None:
 def test_a_note_only_figure_keeps_its_message() -> None:
     table = "| ID | Value |\n| --- | --- |\n| R0 | USD 5 million (EUR 486 million estimate) |"
     (issue,) = issues(REVENUE, table)
-    assert "appears only in a note" in issue
+    assert "only in a note beside a different table value" in issue
 
 
 def lead_doc(lead: str, paragraph: str) -> str:

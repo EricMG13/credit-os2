@@ -178,8 +178,10 @@ uv run pytest tests/test_library_index.py tests/test_update_library.py tests/tes
 npm --prefix web test
 ```
 
-- Fast tests are not in CI (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
-  merges, `tools/fast_tests.sh` passes on its head commit, in a cloud worker, never on the owner's Mac ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)): the tests
+- `checks.yml` does not run the fast tests (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
+  merges, the fast tests pass on its head SHA in the cloud, never on the owner's Mac ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)): the `fast-tests.yml` workflow
+  (`gh workflow run fast-tests.yml -f sha=<head sha>`, on demand) is the default, or a cloud worker running
+  `tools/fast_tests.sh`. The PR body records the run link (or command), the SHA and the pass. They are the tests
   marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
   `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
   Signal's included. It runs them in 10 parallel shards, as CI did

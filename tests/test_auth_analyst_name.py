@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from account_fixtures import make_account
 from auth_provider import TENANT_ID
 from test_auth_routes import (
     ADMIN_PASSCODE,
@@ -48,20 +49,18 @@ def create_account(
 ) -> tuple[store.Account, str]:
     db = store.open_db(accounts_dir)
     try:
-        account = store.register_reader(
+        account = make_account(
             db,
+            name,
+            f"{uuid4().hex}@example.org",
+            profile_type,
+            now=datetime.now(UTC),
             tenant_id=TENANT_ID,
             object_id=str(uuid4()),
-            name=name,
-            email=f"{uuid4().hex}@example.org",
             given_name=given_name,
             family_name=family_name,
-            now=datetime.now(UTC),
         )
-        if profile_type != "reader":
-            store.set_profile_type(db, account.id, profile_type)
-            account = store.account_by_id(db, account.id)
-            assert account is not None
+        assert account is not None
         token = sessions.mint_session(db, account.id, now=datetime.now(UTC))
         return account, token
     finally:

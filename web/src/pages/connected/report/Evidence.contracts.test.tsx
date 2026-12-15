@@ -120,12 +120,12 @@ it("shows existing original model and calculation offers after the run record", 
   expect(headings.indexOf("Handoffs")).toBeLessThan(
     headings.indexOf("Model and calculation files"),
   );
-  expect(
-    screen.getByText("Show the run record", { selector: "summary" }).closest("details"),
-  ).not.toHaveAttribute("open");
-  expect(
-    screen.getByText("Show the run record", { selector: "summary" }).closest("details"),
-  ).toHaveClass("motion-none");
+  // D646: The run record starts closed in a mounted shared disclosure.
+  const trigger = screen.getByRole("button", { name: /^Show the run record/u });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  expect(panel).toHaveAttribute("hidden", "until-found");
+  expect(panel).toHaveAttribute("data-motion");
   expect(screen.getByText(annualInput)).toBeVisible();
 });
 

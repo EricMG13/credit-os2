@@ -198,7 +198,7 @@ def test_the_library_run_states_why_its_model_was_withheld(
     engine = tmp_path / "engine"
     (engine / "runs").mkdir(parents=True)
     _, completion = _delivered(tmp_path, unit, engine / "runs" / "20250401-090000-01")
-    assert update_library.update_library(engine).excluded == []
+    assert update_library.update_library(engine, write_legacy_data_js=True).excluded == []
     data = (engine / "library" / "data.js").read_text(encoding="utf-8")
     payload = data.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";")
     (run,) = json.loads(payload)["workspace"]["runs"].values()

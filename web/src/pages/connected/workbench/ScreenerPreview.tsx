@@ -7,6 +7,7 @@ import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { TemperatureDot } from "../coverage/TemperatureDot";
 import { scrollRegion } from "../report/overview/useFrameWidth";
+import { DivGrid, GridCell, GridGroup, GridRow, GridSpacer } from "./grid/DivGrid";
 import { medianMark, toggleKey } from "./MonitorLens";
 import { BTN, FOCUS, pill, ScreenerControls } from "./ScreenerControls";
 import * as P from "./screenerPacks";
@@ -16,6 +17,7 @@ import * as A from "./workbenchApi";
 import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 
 type Pending = { from: ScreenerMode; ids: string[]; issuers: string[] };
+const ROW_HEIGHT = 46;
 const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
 const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:opacity-50`;
 const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
@@ -143,7 +145,7 @@ export function ScreenerLens(
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
   const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
-    useVirtualRows({ count: sorted.length, rowHeight: 46 });
+    useVirtualRows({ count: sorted.length, rowHeight: ROW_HEIGHT });
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
     setPackId(pack);
     setCustomIds(custom);
@@ -228,16 +230,6 @@ export function ScreenerLens(
   const flip = (k: keyof typeof flags) => () => {
     setFlags((f) => ({ ...f, [k]: !f[k] }));
   };
-  const sp = (h: number) =>
-    h > 0 && (
-      <tr
-        aria-hidden="true"
-        style={{ height: h }}
-        className="border-0 bg-transparent hover:bg-transparent"
-      >
-        <td colSpan={cols.length + 1} style={{ height: h, padding: 0, border: 0 }} />
-      </tr>
-    );
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn) => {
     const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
@@ -251,7 +243,7 @@ export function ScreenerLens(
       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
     };
     return (
-      <td key={c.id} className={cls}>
+      <GridCell key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
           <>
             <span className="inline-flex items-center gap-1">
@@ -294,7 +286,7 @@ export function ScreenerLens(
             )}
           </span>
         )}
-      </td>
+      </GridCell>
     );
   };
   const rowKeys = sorted.map((r) => r.key);
@@ -317,7 +309,16 @@ export function ScreenerLens(
       />
       <div role="group" aria-label="Column packs" className="flex flex-wrap gap-1.5">
         {P.SCREENER_PACKS.map((k) =>
-          btn(k.label, sync.bind(null, null, k.columnIds, k.id), !customIds && packId === k.id),
+          btn(
+            k.label,
+            sync.bind(
+              null,
+              null,
+              P.packColumns(k.id, p.mode).map((c) => c.id),
+              k.id,
+            ),
+            !customIds && packId === k.id,
+          ),
         )}
       </div>
       {toast && (
@@ -348,19 +349,21 @@ export function ScreenerLens(
       ) : (
         <div
           ref={containerRef}
-          className="cs-cov-table-wrap mt-1 overflow-y-auto"
+          className="cs-cov-table-wrap mt-1 overflow-y-auto [overflow-anchor:none]"
           {...scrollRegion(true, "Screener table")}
         >
-          <table
-            className="cs-cov-table tabular-nums"
+          <DivGrid
+            className="cs-cov-div-grid"
+            columns={`max-content repeat(${String(cols.length)}, minmax(max-content, auto))`}
             aria-label="Screener table"
             aria-rowcount={sorted.length + 1}
+            aria-colcount={cols.length + 1}
           >
-            <thead>
-              <tr aria-rowindex={1}>
-                <th scope="col" className="w-10">
+            <GridGroup className="cs-cov-div-grid-head">
+              <GridRow aria-rowindex={1}>
+                <GridCell role="columnheader">
                   {chk("Select all visible rows", allChecked, rowKeys)}
-                </th>
+                </GridCell>
                 {cols.map((c) => {
                   const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
@@ -373,7 +376,7 @@ export function ScreenerLens(
                     scrollToIndex(0);
                   };
                   return (
-                    <th key={c.id} scope="col" aria-sort={dir} className={al(c)}>
+                    <GridCell key={c.id} role="columnheader" aria-sort={dir} className={al(c)}>
                       <button
                         type="button"
                         onClick={flip}
@@ -384,19 +387,19 @@ export function ScreenerLens(
                         {c.label}
                         {on && <span aria-hidden="true">{sDir === "asc" ? "▲" : "▼"}</span>}
                       </button>
-                    </th>
+                    </GridCell>
                   );
                 })}
-              </tr>
-            </thead>
-            <tbody>
-              {sp(paddingTop)}
+              </GridRow>
+            </GridGroup>
+            <GridGroup className="cs-cov-div-grid-body">
+              <GridSpacer height={paddingTop} />
               {sorted.slice(visibleStart, visibleEnd).map((r, i) => {
                 const sel = (r.issuerKey ?? r.key) === p.selectedIssuer;
                 return (
-                  <tr
+                  <GridRow
                     key={r.key}
-                    style={{ height: 46 }}
+                    style={{ height: ROW_HEIGHT }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
                     className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}
@@ -408,20 +411,20 @@ export function ScreenerLens(
                       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
                     }}
                   >
-                    <td>
+                    <GridCell>
                       {chk(
                         `Select ${serviceText(r.name?.trim() || r.key)}`,
                         selectedIds.has(r.key),
                         r.key,
                       )}
-                    </td>
+                    </GridCell>
                     {cols.map((c) => cell(r, c))}
-                  </tr>
+                  </GridRow>
                 );
               })}
-              {sp(paddingBottom)}
-            </tbody>
-          </table>
+              <GridSpacer height={paddingBottom} />
+            </GridGroup>
+          </DivGrid>
         </div>
       )}
     </section>

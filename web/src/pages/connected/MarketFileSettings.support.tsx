@@ -30,6 +30,7 @@ export function status(over: Record<string, unknown> = {}, state: "idle" | "runn
     reader: "running",
     tabs: [],
     header_changes: [],
+    notices: [],
     mapping: [],
     bics: { Communications: ["Telecommunications", "Media"] },
     aliases: [],

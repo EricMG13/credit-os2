@@ -10,6 +10,7 @@ import importlib.util
 import json
 import re
 import shutil
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from deploy_workflow.changes import (
     workspace_of,
 )
 from deploy_workflow.changes_check import cp8_issues, page_verdicts
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.owners.cpos import HandoffPlan
 from deploy_workflow.owners.cpos_launch import LaunchRefused, main, prepare
@@ -2028,9 +2030,10 @@ LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.M
 
 
 def published_current_run(workspace: Path) -> dict:
-    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    return data["workspace"]["runs"]["cur"]
+    with closing(library_store.open_db(workspace / "library", immutable=True)) as db:
+        payload = library_store.get_run_payload(db, "cur")
+    assert payload is not None
+    return payload["run"]
 
 
 def assert_missing_earlier_direction(published: dict) -> None:

@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import warnings
+from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +26,7 @@ from typing import Self
 import pytest
 
 from deploy_vii.registry import dependencies
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.budget import Budget, BudgetExhausted, RunStopped
 from deploy_workflow.model.handoff import HandoffExecutor, LedgerStop
@@ -40,6 +42,7 @@ from deploy_workflow.owners.cpos import (
 from deploy_workflow.run_events import EVENTS, append_event, progress, read_events, stop_reason
 from proof import DUMMY_KEY, launcher
 from proof.launcher import FILING, canned_handoff
+from react_frontend import admission, sources
 
 PROJECT = Path(__file__).resolve().parents[1]
 RULING = PROJECT / "docs/rulings/2026-11-11-run-start-submit.md"
@@ -2796,9 +2799,12 @@ def _launched(root: Path, width: str | None, monkeypatch) -> dict[str, str]:
             lines = _CALL.sub("call-id", _TIME.sub("time", text.decode())).splitlines()
             lines = [line for line in lines if '"launch_started"' not in line]  # states the width
             text = "\n".join(sorted(lines)).encode()
-        elif name == "library/data.js":
-            assert _CALLS.search(text.decode())
-            text = _library_data(text.decode()).encode()
+        elif name == "library/library.db":
+            with closing(library_store.open_db(path.parent, immutable=True)) as db:
+                publication = sources.db_publication(db, admission._EMPTY_ADMISSION)
+            logical = json.dumps(publication, ensure_ascii=False)
+            assert _CALLS.search(logical)
+            text = _library_data(logical).encode()
         elif "/live/modules/" in name and name.endswith(".response.json"):
             text = _CALL.sub("call-id", text.decode()).encode()
         elif "/owner-run-audit/reservations/" in name:
@@ -2895,7 +2901,7 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
     two = _launched(tmp_path / "two", "2", monkeypatch)
     widest = _launched(tmp_path / "widest", str(MAX_MODULE_WIDTH), monkeypatch)
     assert any(name.startswith("runs/example-run/deliveries/") for name in serial)
-    assert "library/data.js" in serial and len(serial) > 200
+    assert "library/library.db" in serial and len(serial) > 200
     assert serial == default
     assert serial == two
     assert serial == widest

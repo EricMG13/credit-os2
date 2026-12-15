@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import { TraceDrawer } from "./IssuerInspector";
+import { resolveColumns, screenerCell } from "./screenerPacks";
+import type { QueryRow } from "./workbenchTypes";
 
 const acme = { key: "acme:co", name: "Acme" };
 const peer = { key: "peer", name: "Peer" };
@@ -136,6 +138,78 @@ it("falls back from a blank Loan Type to the projected asset class", async () =>
   mount(acme.key);
   const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
   expect(await within(grid).findByText("bond")).toBeVisible();
+});
+
+it("AK-C3: names a tranche by Loan Name, then Loan Type", async () => {
+  const leg = (key: string, rv: object) => ({
+    key,
+    assetClass: "bond",
+    rv,
+    maturity: { text: "-" },
+  });
+  const tranches = [
+    leg("l1", { "Loan Name": "SYN1 TL B 1L USD", "Loan Type": null }),
+    leg("l6", { "Loan Name": null, "Loan Type": "B" }),
+  ];
+  const f = vi.fn<typeof fetch>((u) => {
+    const address = typeof u === "string" ? u : "url" in u ? u.url : u.href;
+    const issuer = new URL(address, location.origin).pathname === url;
+    return Promise.resolve(issuer ? ok({ ...iss, tranches }) : reply(address));
+  });
+  vi.stubGlobal("fetch", f);
+  render(<CoverageWorkbench initialIssuerKey={acme.key} />);
+  const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
+  expect(await within(grid).findByText("SYN1 TL B 1L USD")).toBeVisible();
+  expect(within(grid).queryByText("bond")).toBeNull();
+  expect(within(grid).getByText("B")).toBeVisible();
+});
+
+it("draws 3Y DM and YTM as the Screener rounds them, without the unit", async () => {
+  const [dmCol, ytmCol] = resolveColumns(
+    ["rv.mid_3y_dm", "rv.mid_ytm"],
+    "market_rv",
+    "instruments",
+  );
+  if (!dmCol || !ytmCol) throw new Error("Screener columns are unavailable");
+  const screener = (rv: object, c: typeof dmCol) =>
+    screenerCell({ key: "l", rv } as QueryRow, c, null).text;
+  const draw = async (rv: object) => {
+    cleanup();
+    const tranches = [{ key: "l", assetClass: "bond", rv, maturity: { text: "-" } }];
+    const f = vi.fn<typeof fetch>((u) => {
+      const address = typeof u === "string" ? u : "url" in u ? u.url : u.href;
+      const issuer = new URL(address, location.origin).pathname === url;
+      return Promise.resolve(issuer ? ok({ ...iss, tranches }) : reply(address));
+    });
+    vi.stubGlobal("fetch", f);
+    render(<CoverageWorkbench initialIssuerKey={acme.key} />);
+    const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
+    const g = within(grid);
+    await g.findAllByRole("gridcell");
+    const heads = g.getAllByRole("columnheader").map((x) => x.textContent);
+    const cells = Array.from(g.getAllByRole("row")[1]?.children ?? []) as HTMLElement[];
+    const at = (header: string) => cells[heads.indexOf(header)] as HTMLElement;
+    return { dm: at("3Y DM (bps)"), ytm: at("YTM (%)") };
+  };
+  const titled = (c: HTMLElement) =>
+    [c, ...c.querySelectorAll("[title]")].flatMap((x) => x.getAttribute("title") ?? []);
+  const a = { mid_ytm: "8.109999999999999", mid_3y_dm: "340" };
+  expect(screener(a, ytmCol)).toBe("8.1%");
+  expect(screener(a, dmCol)).toBe("340bps");
+  const legA = await draw(a);
+  expect(legA.ytm).toHaveTextContent(/^8\.1$/);
+  expect(titled(legA.ytm)).toEqual(["8.109999999999999"]);
+  expect(legA.dm).toHaveTextContent(/^340$/);
+  const legB = await draw({ mid_ytm: null, mid_3y_dm: null });
+  for (const c of [legB.ytm, legB.dm]) {
+    expect(c).toHaveTextContent(/^–$/);
+    expect(titled(c)).toEqual([]);
+  }
+  const neg = { mid_ytm: null, mid_3y_dm: "-120.4" };
+  expect(screener(neg, dmCol)).toBe("(120bps)");
+  const legC = await draw(neg);
+  expect(legC.dm).toHaveTextContent(/^\(120\)$/);
+  expect(titled(legC.dm)).toEqual(["-120.4"]);
 });
 
 it.each([

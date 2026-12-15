@@ -61,9 +61,9 @@ def test_the_command_refuses_by_name_and_keeps_the_previous_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make_run(tmp_path, "run1")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     before = (tmp_path / "library/data.js").read_bytes()
     monkeypatch.setattr(update_library, "chips", lambda workspace, store: {"x": float("nan")})
     with pytest.raises(SystemExit, match="Not written: .*not a finite number"):
-        update_library.main(["--workspace", str(tmp_path)])
+        update_library.main(["--workspace", str(tmp_path), "--legacy-data-js", "--rebuild"])
     assert (tmp_path / "library/data.js").read_bytes() == before

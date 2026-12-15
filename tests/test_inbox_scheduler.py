@@ -22,6 +22,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +45,7 @@ from inbox_fixtures import (
     submit_run,
 )
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import activity
 from deploy_workflow.inbox import scheduler as scheduler_module
 from deploy_workflow.inbox import startup as startup_module
@@ -145,7 +147,8 @@ def test_a_submission_is_run_by_the_real_launcher_and_listed(root, tmp_path, mon
     assert record.status == "finished", record.reason
     assert record.report == ""  # the delivery has no report page, so nothing is filed
     assert not list((root / "_engine/runs" / record.id / "deliveries").glob("*/report.html"))
-    assert f'"{record.id}"' in (root / "_engine/library/data.js").read_text(encoding="utf-8")
+    with closing(library_store.open_db(root / "_engine/library", immutable=True)) as db:
+        assert library_store.get_run_row(db, record.id) is not None
 
 
 def test_the_fourth_run_waits_for_a_slot(root, fake_env):

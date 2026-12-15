@@ -1,6 +1,7 @@
 import { ArrowRight } from "@untitledui/icons";
 import { createElement, useMemo } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
 import {
   FindingsTraceOpener,
@@ -681,6 +682,7 @@ export function Modules({
   const fixed = Boolean(page?.fixed ?? emptySlots);
   return (
     <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
+      <ReadingProgress />
       <StageNav
         key={current.id}
         modules={view.modules}
