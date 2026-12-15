@@ -20,7 +20,6 @@ from typing import Any
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
@@ -31,7 +30,8 @@ from deploy_workflow.owners.cpos_periods import period_of
 _LOG = logging.getLogger(__name__)
 
 SNAPSHOT, MODEL, INPUTS, MATRIX, SOURCES = "Snapshot", "Model", "Inputs", "Matrix", "Sources"
-LABEL, FORMULA, RULE = fx.LABEL, fx.FORMULA, fx.RULE
+LABEL, FORMULA, RULE = "label", "formula", "rule"
+TAIL_COLUMNS = ("Unit", "Currency")
 GAP_LINE_ROW, GAP_LINE_COLUMN = "Gap", "Text"
 SCORECARD, STRENGTHS, FINANCIALS = "Scorecard", "Strengths and weaknesses", "Financials"
 OPERATING_KPIS, SEGMENTS = "Operating KPIs", "Segment data"
@@ -426,7 +426,7 @@ _SOURCE_NOTE_ENDS = (" status", " limitations")
 
 def _is_source_figure(cell: snap.SnapshotCell) -> bool:
     return not (
-        cell.column in fx.TAIL_COLUMNS
+        cell.column in TAIL_COLUMNS
         or _clean_label(cell.column) in _SOURCE_NOTES
         or cell.column.endswith(_SOURCE_NOTE_ENDS)
     )
@@ -438,7 +438,7 @@ def _merged_source_rows(cells: Sequence[snap.SnapshotCell]) -> list[snap.Snapsho
     none): otherwise it is set apart on a row that carries its own."""
     tails: dict[tuple[str, str | None, int | None], list[snap.SnapshotCell]] = {}
     for cell in cells:
-        if cell.column in fx.TAIL_COLUMNS:
+        if cell.column in TAIL_COLUMNS:
             tails.setdefault((cell.row, cell.section, cell.line), []).append(cell)
 
     def written(cell: snap.SnapshotCell) -> frozenset[tuple[str, str]]:
@@ -464,7 +464,7 @@ def _merged_source_rows(cells: Sequence[snap.SnapshotCell]) -> list[snap.Snapsho
                 name = f"{cell.row} ({cell.text})" + (f" ({number - 1})" if number > 2 else "")
         elif not free(name, cell):
             name = f"{cell.row} ({cell.text})"
-        elif cell.column in fx.TAIL_COLUMNS and held.setdefault(name, own) != own:
+        elif cell.column in TAIL_COLUMNS and held.setdefault(name, own) != own:
             continue  # another line's unit or currency does not label this row's figures
         added = name[len(cell.row) :] if name != cell.row else ""
         unique.setdefault(
