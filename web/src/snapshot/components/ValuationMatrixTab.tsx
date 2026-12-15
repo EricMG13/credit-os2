@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { lookupMatrix } from "../engines/recommendationEngine";
 import type { RecommendationPortfolio, SnapshotPayload } from "../types";
-import { BUTTON, orDash, Panel, SELECTED, Table } from "./Panel";
+import { BUTTON, orDash, Panel, portfolioNotes, SELECTED, Table } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const LEVELS = [1, 2, 3, 4, 5] as const;
@@ -23,7 +23,7 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
         preview !== null && (
           <button
             type="button"
-            className={`${BUTTON} text-action hover:bg-action-subtle`}
+            className={`${BUTTON} snap-no-print text-action hover:bg-action-subtle`}
             onClick={() => {
               setPreview(null);
             }}
@@ -40,7 +40,11 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
               Credit score
             </th>
             {LEVELS.map((level) => (
-              <th key={level} scope="col" className="font-medium">
+              <th
+                key={level}
+                scope="col"
+                className={`font-medium ${level === valuation ? "bg-surface-subtle" : ""}`}
+              >
                 Valuation {level}
               </th>
             ))}
@@ -58,7 +62,7 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
               {LEVELS.map((level) => {
                 const label = nameOf(lookupMatrix(score, level));
                 return (
-                  <td key={level} className={level === valuation ? "bg-surface-subtle" : ""}>
+                  <td key={level}>
                     <button
                       type="button"
                       aria-label={`${rowName(score)}, valuation ${String(level)}: ${label}`}
@@ -108,16 +112,7 @@ function Rules({ rules }: { rules: SnapshotPayload["recommendations"]["matrixRul
 }
 
 function Limits({ portfolio }: { portfolio: RecommendationPortfolio }) {
-  const notes = [
-    portfolio.heldToMw ? "Held to 3 · MW" : "",
-    portfolio.breachedLimits.length > 0
-      ? `Limits breached: ${portfolio.breachedLimits.join(", ")}`
-      : "",
-    portfolio.notReadLimits.length > 0
-      ? `Limits not read: ${portfolio.notReadLimits.join(", ")}`
-      : "",
-    portfolio.message,
-  ].filter(Boolean);
+  const notes = portfolioNotes(portfolio);
   return (
     <section aria-label={portfolio.name} className="space-y-2 border-t border-border-hairline py-3">
       <div className="flex items-center justify-between gap-2">

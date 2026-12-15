@@ -1,5 +1,6 @@
 // The flat panel every Snapshot block is drawn in, and the two rules they all share.
 import type { ReactNode } from "react";
+import type { RecommendationPortfolio } from "../types";
 
 export const orDash = (value: string | null): string =>
   value === null || value === "" ? "–" : value;
@@ -11,6 +12,20 @@ export const FIELD =
 
 export const BUTTON =
   "inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-ds-xs px-3 text-sm font-medium";
+
+// The hold, breach, not-read and message lines a portfolio carries, shared by the strip and tab 3.
+export function portfolioNotes(portfolio: RecommendationPortfolio): string[] {
+  return [
+    portfolio.heldToMw ? "Held to 3 · MW" : "",
+    portfolio.breachedLimits.length > 0
+      ? `Limits breached: ${portfolio.breachedLimits.join(", ")}`
+      : "",
+    portfolio.notReadLimits.length > 0
+      ? `Limits not read: ${portfolio.notReadLimits.join(", ")}`
+      : "",
+    portfolio.message,
+  ].filter(Boolean);
+}
 
 export function Panel({
   title,

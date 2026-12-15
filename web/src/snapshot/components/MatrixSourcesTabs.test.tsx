@@ -82,7 +82,7 @@ describe("Valuation and matrix tab", () => {
   it("lists the 17 factors and opens a factor's trace", () => {
     draw("#valuation");
     const rubric = region("Risk rubric factors");
-    expect(within(rubric).getAllByRole("row")).toHaveLength(18);
+    expect(within(rubric).getAllByRole("row")).toHaveLength(23);
     fireEvent.click(within(rubric).getByRole("button", { name: "Trace Scale factor (gap)" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Not scored in this run");
   });
@@ -132,6 +132,102 @@ describe("Sources tab", () => {
     expect(callout).toHaveTextContent("Risk scorecard");
     click("Clear highlight");
     expect(screen.queryByRole("region", { name: "Selected trace" })).toBeNull();
+  });
+});
+
+describe("Sources tab fixes", () => {
+  it("searches the register by block and row, and shows the location", () => {
+    draw("#sources");
+    const register = region("Provenance register");
+    const search = screen.getByRole("searchbox", { name: "Search the register" });
+    fireEvent.change(search, { target: { value: "capital structure" } });
+    expect(register).toHaveTextContent("Beta");
+    expect(register).toHaveTextContent("Capital structure · Net debt · FY25");
+    expect(register).not.toHaveTextContent("Alpha text");
+    fireEvent.change(search, { target: { value: "company" } });
+    expect(register).toHaveTextContent("Alpha text");
+    expect(register).not.toHaveTextContent("Beta");
+    fireEvent.change(search, { target: { value: "ccc333" } });
+    expect(register).toHaveTextContent("Gamma");
+  });
+
+  it("offers a basis filter", () => {
+    draw("#sources");
+    click("basis");
+    const register = region("Provenance register");
+    expect(register).toHaveTextContent("Delta");
+    expect(register).not.toHaveTextContent("Alpha text");
+  });
+
+  it("pages past 100 rows and pins the highlighted trace on page 1", () => {
+    draw("#valuation", (p) => {
+      const filler = Array.from({ length: 120 }, (_, i) => ({
+        kind: "copied",
+        module: `Filler ${String(i)}`,
+        section: "S",
+        written: `w${String(i)}`,
+      }));
+      p.sources.register = [...p.sources.register, ...filler];
+    });
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /Trace Scale factor/ })[0] as HTMLElement,
+    );
+    click(/View in Sources/);
+    const register = region("Provenance register");
+    const marked = () =>
+      within(register)
+        .getAllByRole("row")
+        .filter((row) => row.className.includes("bg-surface-selected"));
+    expect(within(register).getAllByRole("row").length).toBe(101);
+    expect(marked()).toHaveLength(1);
+    click(/^Show all \d+ rows$/);
+    expect(within(register).getAllByRole("row").length).toBeGreaterThan(120);
+    expect(marked()).toHaveLength(1);
+  });
+
+  it("marks print-hidden controls", () => {
+    draw("#sources");
+    expect(
+      screen.getByRole("searchbox", { name: "Search the register" }).parentElement,
+    ).toHaveClass("snap-no-print");
+  });
+});
+
+describe("Valuation tab details", () => {
+  it("draws assessments and not-read limits, and marks the active valuation column", () => {
+    draw("#valuation", (p) => {
+      const [first] = p.recommendations.portfolios;
+      if (first === undefined) throw new Error("no portfolio");
+      p.recommendations.portfolios = [{ ...first, notReadLimits: ["CCC cap"] }];
+    });
+    const rubric = region("Risk rubric factors");
+    for (const text of ["Business risk", "Aggressive", "Liquidity view"]) {
+      expect(rubric).toHaveTextContent(text);
+    }
+    expect(region("Portfolio reference limits")).toHaveTextContent("Limits not read: CCC cap");
+    const matrix = region("Recommendation matrix");
+    const valuation = Number(makePayload().kpis.valuation.value);
+    expect(within(matrix).getByText(`Valuation ${String(valuation)}`)).toHaveClass(
+      "bg-surface-subtle",
+    );
+    const cell = within(matrix)
+      .getByRole("button", { name: new RegExp(`^Fair, valuation ${String(valuation)}:`) })
+      .closest("td");
+    expect(cell).not.toHaveClass("bg-surface-subtle");
+  });
+
+  it("lists conflicting figures in the review of conflicting figures", () => {
+    draw("#sources", (p) => {
+      p.recommendations.d666Review = {
+        label: "proposed · to review",
+        ran: true,
+        contradictions: [{ factor: "Leverage", level: 2, figures: ["6.4x", "4.1x"] }],
+      };
+    });
+    const run = region("Run and limitations");
+    expect(run).toHaveTextContent("Leverage");
+    expect(run).toHaveTextContent("6.4x");
+    expect(run).toHaveTextContent("4.1x");
   });
 });
 

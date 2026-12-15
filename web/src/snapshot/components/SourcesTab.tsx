@@ -3,23 +3,40 @@ import { useState } from "react";
 import type { SnapshotPayload } from "../types";
 import { BUTTON, FIELD, orDash, Panel, SELECTED, Table } from "./Panel";
 
-const KINDS = ["All", "copied", "computed", "entered at run start", "analyst", "gap"] as const;
+const KINDS = [
+  "All",
+  "copied",
+  "computed",
+  "entered at run start",
+  "analyst",
+  "gap",
+  "basis",
+] as const;
 const PAGE = 100;
 const HASH = "block max-w-96 break-all font-mono text-xs";
 
 type Sources = SnapshotPayload["sources"];
 
-// The register's own columns, then the trace map's, one row shape for both.
+// The register's own columns, then the trace map's, one row shape for both. Search covers every
+// field the register carries; the location column shows block, row and column (a trace shows its basis).
 function registerRows(sources: Sources) {
   const entries = Object.entries(sources.traceById).map(([id, e]) => ({
     id,
     kind: e.kind,
-    cells: [e.moduleName, e.section, e.line === null ? null : String(e.line), e.written, e.basis],
+    search: [e.moduleName, e.section, e.line, e.written, e.basis, e.kind],
+    cells: [e.basis, e.moduleName, e.section, e.line === null ? null : String(e.line), e.written],
   }));
   const rows = sources.register.map((row) => ({
     id: null,
     kind: row.kind ?? "",
-    cells: [row.module, row.section, row.line, row.written, row.basis].map((v) => v ?? null),
+    search: Object.values(row),
+    cells: [
+      [row.block, row.row, row.column].filter(Boolean).join(" · ") || null,
+      row.module ?? null,
+      row.section ?? null,
+      row.line ?? null,
+      row.written ?? null,
+    ],
   }));
   return [...rows, ...entries];
 }
@@ -43,10 +60,14 @@ export function SourcesTab({
   const [kind, setKind] = useState<(typeof KINDS)[number]>("All");
   const [all, setAll] = useState(false);
   const needle = query.trim().toLowerCase();
-  const matches = registerRows(sources).filter(
-    (row) =>
-      (kind === "All" || row.kind === kind) && row.cells.join(" ").toLowerCase().includes(needle),
-  );
+  const matches = registerRows(sources)
+    .filter(
+      (row) =>
+        (kind === "All" || row.kind === kind) &&
+        row.search.join(" ").toLowerCase().includes(needle),
+    )
+    // The jumped-to trace is pinned first so page 1 always shows it.
+    .sort((a, b) => Number(b.id === highlightTraceId) - Number(a.id === highlightTraceId));
   const shown = all ? matches : matches.slice(0, PAGE);
   const picked = highlightTraceId === null ? undefined : sources.traceById[highlightTraceId];
   return (
@@ -60,6 +81,11 @@ export function SourcesTab({
           Review of conflicting figures: {d666.label} ({d666.ran ? "ran" : "did not run"},{" "}
           {d666.contradictions.length} found)
         </p>
+        {d666.contradictions.map((c) => (
+          <p key={`${c.factor}-${String(c.level)}`} className="text-sm text-text-primary">
+            {c.factor} (level {c.level}): {c.figures.join(" vs ")}
+          </p>
+        ))}
         <ul className="pt-2">
           {sources.limitations.map((line) => (
             <li
@@ -98,7 +124,7 @@ export function SourcesTab({
           action={
             <button
               type="button"
-              className={`${BUTTON} text-action hover:bg-action-subtle`}
+              className={`${BUTTON} snap-no-print text-action hover:bg-action-subtle`}
               onClick={onClearHighlight}
             >
               Clear highlight
@@ -112,7 +138,7 @@ export function SourcesTab({
         </Panel>
       )}
       <Panel title="Provenance register">
-        <div className="flex flex-wrap items-center gap-2 pb-2 print:hidden">
+        <div className="flex flex-wrap items-center gap-2 pb-2 snap-no-print">
           <input
             type="search"
             aria-label="Search the register"
@@ -137,14 +163,14 @@ export function SourcesTab({
           ))}
         </div>
         <Table
-          heads={["Module", "Section", "Line", "Written", "Basis"]}
+          heads={["Location / Basis", "Module", "Section", "Line", "Written"]}
           rows={shown.map((row) => row.cells.map(orDash))}
           marked={(index) => highlightTraceId !== null && shown[index]?.id === highlightTraceId}
         />
         {!all && matches.length > PAGE && (
           <button
             type="button"
-            className={`${BUTTON} mt-2 text-action hover:bg-action-subtle`}
+            className={`${BUTTON} snap-no-print mt-2 text-action hover:bg-action-subtle`}
             onClick={() => {
               setAll(true);
             }}

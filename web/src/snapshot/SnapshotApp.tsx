@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type Dispatch,
@@ -110,6 +111,20 @@ function modelSummary({ model }: SnapshotPayload): string[] {
   ];
 }
 
+// The page goes inert under the drawer, so note who opened it and give focus back on close.
+function useFocusReturn(open: boolean) {
+  const opener = useRef<HTMLElement | null>(null);
+  const note = useCallback(() => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }, []);
+  useEffect(() => {
+    if (open) return;
+    if (opener.current?.isConnected === true) opener.current.focus();
+    opener.current = null;
+  }, [open]);
+  return note;
+}
+
 export function SnapshotApp({
   payload,
   initialAnalyst,
@@ -127,20 +142,18 @@ export function SnapshotApp({
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(analyst));
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
   const tab = useTab();
-  const onTrace = useCallback((traceId: string) => {
-    // The page goes inert under the drawer, so note who opened it before focus is lost.
-    setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    setOpenTrace(traceId);
-  }, []);
+  const noteOpener = useFocusReturn(openTrace !== null);
+  const onTrace = useCallback(
+    (traceId: string) => {
+      noteOpener();
+      setOpenTrace(traceId);
+    },
+    [noteOpener],
+  );
   const closeTrace = useCallback(() => {
     setOpenTrace(null);
   }, []);
-  useEffect(() => {
-    if (openTrace !== null) return;
-    if (opener?.isConnected === true) opener.focus();
-  }, [openTrace, opener]);
   const slot = { mode, analyst, setAnalyst, onTrace };
   const edited = editedModelCount ?? Object.keys(analyst.manualOverrides).length;
   const counts: Record<SnapshotTabId, string> = {
