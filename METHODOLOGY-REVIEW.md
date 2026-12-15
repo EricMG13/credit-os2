@@ -1311,7 +1311,7 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/REF_CP-4A_STEPS.md` | caos-databricks | no | dfff264, 1aeaa27f | `00763966ffa0` |
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/CP-4B_RUNBOOK.md` | caos-databricks | no | dfff264, 592ee83a | `3569763fb850` |
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/REF_CP-4B_STEPS.md` | caos-databricks | no | dfff264, 592ee83a | `8a0cf2ed1669` |
-| CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md` | caos-databricks | yes | dfff264, 592ee83a | `7c18e46a9eb9` |
+| CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md` | caos-databricks | yes | dfff264, 592ee83a | `94d286cfa64e` |
 | CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/references/REF_CP-4C_STEPS.md` | cp-os | no | not recorded | `1483f4fe9e37` |
 | CP-5 | `docs/reuse/selected-methods/skills/cp-5-evidence-trace-validator/SKILL.md` | cp-os | no | not recorded | `7f21c8712cb4` |
 | CP-5 | `docs/reuse/selected-methods/skills/cp-5-evidence-trace-validator/references/CP-5_RUNBOOK.md` | caos-databricks | no | dfff264, c746ad67 | `b313093b43fc` |

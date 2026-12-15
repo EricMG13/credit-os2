@@ -254,10 +254,10 @@
       "archive_path": "docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md",
       "exact_copy_found_at": null,
       "edited_copy_of": "/Users/USER/Documents/caos-databricks/vendor/deploy-v/skills/cp-4c-restructuring-fulcrum/SKILL.md",
-      "sha256": "7c18e46a9eb9b2de9e3e1e708f6b1eadcc70411035d9b850cd81c27c2b645856",
+      "sha256": "94d286cfa64ede24e0fa53211d1f29fa6647360127f52ca3f27b296438bb4cc5",
       "use": "selected historical restructuring method with named edits (see `edit`); current project instructions govern scope and transport",
       "source_sha256": "dc1666f10022fc121dd2db19440e8e00cc5e91f5791cef5fbdd83c4c6a856da2",
-      "edit": "qa_status map sentence removed from common rule 10 (host overrides qa_status; canon D1 map not supplied here); LITE-profile sentence removed from Dependencies and the whole `## LITE profile compatibility` section removed (no LITE route, no UPGRADE, no CP-L10 screen substitute here); named edit E4: the two words left pointing at the removed profile distinction cut, `In FULL_CREDIT_32, requires` -> `Requires` (Dependencies, line 8) and `requires CP-2A in both profiles;` -> `requires CP-2A;` (line 12); source text is caos-databricks vendor/deploy-v (last changed 592ee83a, repo HEAD dfff264); the E4 cut is a CP-OS edit (caos has the words E4 removes); sha256 is this edited file, source_sha256 the byte-for-byte copy"
+      "edit": "qa_status map sentence removed from common rule 10 (host overrides qa_status; canon D1 map not supplied here); LITE-profile sentence removed from Dependencies and the whole `## LITE profile compatibility` section removed (no LITE route, no UPGRADE, no CP-L10 screen substitute here); named edit E4: the two words left pointing at the removed profile distinction cut, `In FULL_CREDIT_32, requires` -> `Requires` (Dependencies, line 8) and `requires CP-2A in both profiles;` -> `requires CP-2A;` (line 12); source text is caos-databricks vendor/deploy-v (last changed 592ee83a, repo HEAD dfff264); the E4 cut is a CP-OS edit (caos has the words E4 removes); named edit E5 (2026-12-15): the Right example writes its three amounts in the money style, `at the low case (EUR 200m)` -> `at the low case, €200mm,` and likewise at base and at high (CP-OS edit); sha256 is this edited file, source_sha256 the byte-for-byte copy"
     },
     {
       "consumed_path": "/Users/USER/Documents/cp-os/skills/cp-4c-restructuring-fulcrum/references/REF_CP-4C_STEPS.md",
