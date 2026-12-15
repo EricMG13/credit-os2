@@ -1,19 +1,23 @@
-"""S10.2: E-DL-03 (scope limits follow the reader rule). The Model sheet's History and Forecast
-scope-limit rows draw module codes as module names; Sources keeps the text exactly as written."""
+"""S10.2: E-DL-03 (scope limits follow the reader rule), migrated off the workbook. The model
+reader (`credit_snapshot_model_blocks._blocks`, which fed the workbook's Model sheet) draws the
+History and Forecast scope-limit rows with module codes as module names and keeps the text
+exactly as written. GAP, reported in the slice report: `build_payload`'s model projection
+(`credit_snapshot_axis.project_snapshot_model`) keeps only period columns, so scope-limit text
+reaches no payload field; the check is therefore at the reader and the payload is checked for
+leaked module codes and the run id."""
 
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 from dataclasses import replace
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_model_blocks as blocks
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow.owners import cpos_periods
 
 WRITTEN_HISTORY = [
@@ -67,58 +71,52 @@ def book(tmp_path_factory):
             **{f"model:{name}": cs.sha256(raw) for name, raw in files.items()},
         },
     )
-    return load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
+    return shot, payload_mod.build_payload(shot)
 
 
-def _limit_rows(book, label):
-    sheet = book["Sources"]
-    header = [c.value for c in sheet[1]]
-    rows = [
-        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
-    ]
-    return [
-        r for r in rows if r["Sheet"] == "Model" and r["Column"] == label and r["Kind"] != "label"
-    ]
+def _limit_cells(book, label):
+    shot, _ = book
+    block = blocks._blocks(shot)[blocks.MODEL, blocks.ASSUMPTIONS]
+    return [c for c in block.cells if c.column == label]
 
 
 @pytest.mark.parametrize(
     ("label", "written"), [("History scope", WRITTEN_HISTORY), ("Forecast scope", WRITTEN_FORECAST)]
 )
 def test_scope_limit_cells_draw_module_names_and_sources_keeps_the_text(book, label, written):
-    rows = _limit_rows(book, label)
-    assert len(rows) == len(written)
-    for row, text in zip(rows, written, strict=True):
-        shown = book["Model"][row["Cell"]].value
-        assert "CP-" not in shown
-        assert "Financial foundation" in shown
-        assert row["Cell"] and text in {
-            r["Handoff text"]
-            for r in _source_rows(book)
-            if r["Row"] == row["Row"] and r["Column"] == "As written"
-        }
+    cells = _limit_cells(book, label)
+    assert len(cells) == len(written)
+    for cell, text in zip(cells, written, strict=True):
+        assert "CP-" not in cell.text
+        assert "Financial foundation" in cell.text
+        assert cell.written == text  # the exact text stays where Sources reads it
 
 
-def _source_rows(book):
-    sheet = book["Sources"]
-    header = [c.value for c in sheet[1]]
-    return [
-        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
-    ]
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
 
 
-def test_no_model_cell_holds_a_module_code_or_the_run_id(book):
+def test_no_drawn_payload_text_holds_a_module_code_or_the_run_id(book):
+    _, payload = book
     run_id = cs.CASES["full"].run_id
-    for sheet in ("Snapshot", "Model", "Inputs", "Matrix"):
-        for row in book[sheet].iter_rows():
-            for c in row:
-                if isinstance(c.value, str) and not c.value.startswith("="):
-                    assert "CP-" not in c.value and run_id not in c.value, (sheet, c.coordinate)
+    for name, tree in payload.items():
+        if name == "sources":
+            continue  # provenance keeps the text as written
+        for text in _strings(tree):
+            assert "CP-" not in text and run_id not in text, (name, text)
 
 
 def test_the_history_sentence_keeps_its_meaning_with_the_module_name(book):
     assert WRITTEN_HISTORY[0] == cpos_periods.NOT_DATED  # the sentence the model writes today
-    first = _limit_rows(book, "History scope")[0]
-    assert book["Model"][first["Cell"]].value == (
+    assert _limit_cells(book, "History scope")[0].text == (
         "Historical columns are built from the periods Financial foundation labels; Financial "
         "foundation dates no period table for them, so the last twelve months are not checked "
         "for a short or changed fiscal year."

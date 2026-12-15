@@ -137,7 +137,7 @@ def _bundle_script(path: Path) -> str:
 
 
 def _text(value: object) -> str:
-    return value if isinstance(value, str) and value.strip() else ""
+    return value.strip() if isinstance(value, str) and value.strip() else ""
 
 
 def _title(payload: Mapping[str, Any]) -> str:
@@ -147,8 +147,7 @@ def _title(payload: Mapping[str, Any]) -> str:
     if meta is None:
         meta = {}
     if not isinstance(meta, Mapping):
-        # A bad value inside the payload, not a wrong argument type.
-        raise ValueError("the payload's meta must be a mapping")  # noqa: TRY004
+        raise TypeError("the payload's meta must be a mapping")
     issuer, as_of = _text(meta.get("issuer")), _text(meta.get("asOf"))
     parts = [issuer, "Credit Snapshot", as_of] if issuer else ["Credit Snapshot"]
     return html.escape(" · ".join(part for part in parts if part), quote=True)
@@ -158,7 +157,8 @@ def render_html(
     payload: Mapping[str, Any], *, assets_dir: Path | None = None, public_dir: Path | None = None
 ) -> str:
     """The whole page. Raises `FileNotFoundError` for a missing asset, `ValueError` for an
-    asset or payload that cannot be inlined and `TypeError` for a payload that is not a mapping."""
+    asset or payload that cannot be inlined and `TypeError` for a payload, or its meta, that is
+    not a mapping."""
     if assets_dir is None:
         assets_dir = default_project_root() / "web" / "dist" / "snapshot-assets"
     if public_dir is None:

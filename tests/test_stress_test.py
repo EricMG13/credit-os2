@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import tools.stress_test as st
-from deploy_workflow import credit_snapshot, credit_snapshot_workbook
+from deploy_workflow import credit_snapshot, credit_snapshot_html, credit_snapshot_payload
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import sessions as account_sessions
 from deploy_workflow.accounts import store as account_store
@@ -86,8 +86,11 @@ def test_fixture_builder_produces_valid_data_js_auth_signal_and_deliverable() ->
         stores = [rp.Store(reference_portfolio.standing_root(layout))]
         run_dir = layout.runs / info.real_run_id
         snap_run = credit_snapshot.load_run(run_dir, stores)
-        xlsx = credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(snap_run))
-        assert xlsx.startswith(b"PK\x03\x04")
+        payload = credit_snapshot_payload.build_payload(credit_snapshot.gather(snap_run))
+        page = credit_snapshot_html.html_bytes(
+            payload, assets_dir=info.web_dir / "snapshot-assets", public_dir=info.web_dir
+        )
+        assert page.startswith(b"<!doctype html>")
 
 
 def test_end_to_end_smoke_run_all_scenarios(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 """Bounded Monday-load stress harness for the single-process ``react_frontend`` server.
 
 Drives the real ``react_frontend.make_server`` + ``SignalHost`` + ``accounts.db`` auth gate +
-``update_library.publish`` + ``credit_snapshot`` workbook delivery over loopback TCP sockets
+``update_library.publish`` + ``credit_snapshot`` standalone HTML delivery over loopback TCP sockets
 using single-threaded ``asyncio`` clients (bounded to ``<= 100`` workers for macOS thread safety).
 The only offline boundary is Signal's feed fetcher (returning synthetic Atom XML in memory).
 """
@@ -13,12 +13,12 @@ import asyncio
 import gzip
 import hashlib
 import importlib
-import io
 import itertools
 import json
 import logging
 import math
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -27,7 +27,6 @@ import sys
 import tempfile
 import threading
 import time
-import zipfile
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -264,8 +263,19 @@ def _write_minimal_web(web_dir: Path) -> None:
     (web_dir / "index.html").write_text(html, encoding="utf-8")
     (web_dir / "connected.html").write_text(html, encoding="utf-8")
     (web_dir / "connected-assets" / "app-12345678.js").write_text("void 0;\n", encoding="utf-8")
-    (web_dir / "fonts" / "Geist-Regular.woff2").write_bytes(b"wOF2stress")
+    for font in (
+        "Geist-Regular",
+        "Geist-Medium",
+        "Geist-SemiBold",
+        "GeistMono-Regular",
+        "GeistMono-Medium",
+        "SchibstedGrotesk-SemiBold",
+    ):  # the six faces the standalone snapshot page inlines
+        (web_dir / "fonts" / f"{font}.woff2").write_bytes(b"wOF2stress")
     (web_dir / "symbol.svg").write_text("<svg/>", encoding="utf-8")
+    (web_dir / "snapshot-assets").mkdir(parents=True, exist_ok=True)
+    (web_dir / "snapshot-assets" / "snapshot.js").write_text("void 0;\n", encoding="utf-8")
+    (web_dir / "snapshot-assets" / "snapshot.css").write_text("body{}\n", encoding="utf-8")
 
 
 def _seed_accounts(accounts_dir: Path) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
@@ -1126,18 +1136,43 @@ def _validate_json_dict(reply: HttpResponse, *, expected_status: int = 200) -> s
     return None
 
 
-def _validate_xlsx(reply: HttpResponse) -> str | None:
-    if reply.status != 200:
-        return f"xlsx expected 200, got {reply.status}"
-    if not reply.body.startswith(b"PK\x03\x04"):
-        return "xlsx missing PK zip magic"
+_SNAPSHOT_DATA = re.compile(
+    r'<script id="credit-snapshot-data" type="application/json">(.*?)</script>', re.DOTALL
+)
+_SNAPSHOT_ANALYST = '<script id="credit-snapshot-analyst" type="application/json">'
+
+
+def _snapshot_payload_error(text: str) -> str | None:
+    data = _SNAPSHOT_DATA.search(text)
+    if data is None:
+        return "snapshot html has no credit-snapshot-data script"
     try:
-        with zipfile.ZipFile(io.BytesIO(reply.body), "r") as zf:
-            if "xl/workbook.xml" not in zf.namelist():
-                return "xlsx missing xl/workbook.xml"
-    except zipfile.BadZipFile as err:
-        return f"invalid xlsx zip: {err}"
+        payload = json.loads(data.group(1))
+    except json.JSONDecodeError as err:
+        return f"snapshot data is not JSON: {err}"
+    if not isinstance(payload, dict) or payload.get("schema") != "credit-snapshot-html/1":
+        return "snapshot data schema is not credit-snapshot-html/1"
     return None
+
+
+def _validate_snapshot_html(reply: HttpResponse) -> str | None:
+    kind = reply.headers.get("content-type", "")
+    try:
+        text = reply.body.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return f"snapshot html is not UTF-8: {error}"
+    checks = (
+        (reply.status != 200, f"snapshot html expected 200, got {reply.status}"),
+        ("text/html" not in kind, f"snapshot html content-type {kind!r}"),
+        (
+            not text.lower().startswith("<!doctype html>"),
+            "snapshot html does not start with <!doctype html>",
+        ),
+        (_SNAPSHOT_ANALYST not in text, "snapshot html has no credit-snapshot-analyst script"),
+        ('url("/fonts/' in text or "url('/fonts/" in text, "snapshot html still links /fonts/"),
+    )
+    failed = next((message for bad, message in checks if bad), None)
+    return failed or _snapshot_payload_error(text)
 
 
 class _Sampler:
@@ -1213,7 +1248,7 @@ async def _run_mixed_reads(port: int, cfg: StressConfig, info: FixtureInfo) -> S
         ("coverage", 20),
         ("snapshot", 20),
         ("report", 15),
-        ("xlsx", 10),
+        ("snapshot_html", 10),
         ("context", 10),
     )
     queue: asyncio.Queue[tuple[int, str]] = asyncio.Queue()
@@ -1253,8 +1288,11 @@ def _mixed_target(
         return f"/connected/snapshot?run={folder}", _validate_json_dict
     if kind == "report":
         return f"/connected/report/{folder}", _validate_json_dict
-    if kind == "xlsx":
-        return f"/connected/deliverables/{real_run_id}/credit-snapshot.xlsx", _validate_xlsx
+    if kind == "snapshot_html":
+        return (
+            f"/connected/deliverables/{real_run_id}/credit-snapshot.html",
+            _validate_snapshot_html,
+        )
     return "/connected/context", _validate_json_dict
 
 

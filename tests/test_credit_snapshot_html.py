@@ -413,9 +413,16 @@ def test_title_ignores_blank_or_non_text_values(
     assert f"<title>{title}</title>" in render(tmp_path, payload)
 
 
+def test_title_trims_surrounding_whitespace(tmp_path: Path) -> None:
+    meta = {"issuer": "  Northbridge \n", "asOf": "\t2026-09-30 "}
+    assert "<title>Northbridge · Credit Snapshot · 2026-09-30</title>" in render(
+        tmp_path, {"meta": meta}
+    )
+
+
 @pytest.mark.parametrize("meta", ["bad", [], 0])
 def test_meta_that_is_not_an_object_fails_closed(tmp_path: Path, meta: object) -> None:
-    with pytest.raises(ValueError, match="meta"):
+    with pytest.raises(TypeError, match="meta"):
         render(tmp_path, {"meta": meta})
 
 
