@@ -82,3 +82,11 @@ process: once at launch and once in the run, which keeps it in memory for every 
 Every other page gives the same text as before. Both cases share the 20-page cap, so in a
 document with many pages that are mostly an image, a later page with no text layer can now
 reach the cap where it was read before.
+
+OCR figures are not composed unchecked (CP1H-R23.23). On the prepared-pack path the arithmetic
+gate holds them back. In CP-OS the module checker (`cpos_launch._ocr_citation_issues`) sends a
+module's answer back when it cites a page carrying either OCR note and the line lacks
+`; read by OCR` as an item of its own: the module checks those figures against the original's
+arithmetic or another page, then marks the citation, for example
+`Basis: annual-report.pdf, page 12; read by OCR.` The issuer library reads that item as a mark,
+not a gap. A page where OCR added nothing is not flagged.
