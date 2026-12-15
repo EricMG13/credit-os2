@@ -145,9 +145,7 @@ it("renders the report without blocking when artifact preloading stays pending",
     { name: /Model and calculation files/u },
     { timeout: 10_000 },
   );
-  expect(
-    within(tile).getByText("Loading the model and calculation files…"),
-  ).toBeInTheDocument();
+  expect(within(tile).getByText("Loading the model and calculation files…")).toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
 });
 

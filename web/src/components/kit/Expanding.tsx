@@ -156,12 +156,7 @@ export function ExpandingPanel({
     prevOpenRef.current = open;
     if (open) {
       panel.removeAttribute("hidden");
-    } else if (
-      initialMount ||
-      !animated ||
-      instant ||
-      typeof panel.getAnimations !== "function"
-    ) {
+    } else if (initialMount || !animated || instant || typeof panel.getAnimations !== "function") {
       panel.setAttribute("hidden", "until-found");
     }
   }, [animated, instant, open]);
