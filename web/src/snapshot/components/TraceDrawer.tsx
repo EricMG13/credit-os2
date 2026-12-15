@@ -57,11 +57,7 @@ export function TraceDrawer({
 }) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const opener = document.activeElement;
     close.current?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) opener.focus();
-    };
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

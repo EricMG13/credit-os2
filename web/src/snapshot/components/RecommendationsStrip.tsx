@@ -8,7 +8,7 @@ import type {
   SnapshotPayload,
   ViewMode,
 } from "../types";
-import { BUTTON, FIELD, orDash, Panel } from "./Panel";
+import { BUTTON, FIELD, orDash, Panel, portfolioNotes } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const VIEWS = ["Strong OW", "Modest OW", "MW", "Modest UW", "Strong UW", "Pass"] as const;
@@ -18,22 +18,14 @@ const SIGN_OFF = [
   { key: "reviewDate", label: "Review date", type: "date" },
 ] as const;
 
-function statusOf(confirmed: boolean, contradicted: boolean): string {
+function statusOf(confirmed: boolean, contradicted: boolean, proposed: boolean): string {
   if (confirmed) return "Confirmed";
+  if (!proposed) return "–";
   return contradicted ? "Proposed · to review" : "Proposed";
 }
 
 function Notes({ portfolio }: { portfolio: RecommendationPortfolio }) {
-  const notes = [
-    portfolio.heldToMw ? "Held to 3 · MW" : "",
-    portfolio.breachedLimits.length > 0
-      ? `Limits breached: ${portfolio.breachedLimits.join(", ")}`
-      : "",
-    portfolio.notReadLimits.length > 0
-      ? `Limits not read: ${portfolio.notReadLimits.join(", ")}`
-      : "",
-    portfolio.message,
-  ].filter(Boolean);
+  const notes = portfolioNotes(portfolio);
   return notes.map((note) => (
     <p key={note} className="text-xs text-pastel-amber-ink">
       {note}
@@ -56,6 +48,7 @@ function Portfolio({
 }) {
   const { name, proposedCode, proposedName } = portfolio;
   const view = override.view ?? (override.confirmed ? proposedName : null);
+  const flagged = proposedName !== null || override.view !== null;
   return (
     <div className="min-w-56 flex-1 space-y-1 px-3">
       <div className="flex items-center justify-between gap-2">
@@ -66,8 +59,11 @@ function Portfolio({
       <p className="text-lg font-medium text-text-primary">
         {proposedCode === null ? "–" : `${String(proposedCode)} · ${orDash(proposedName)}`}
       </p>
-      <p data-testid={`status-${portfolio.key}`} className="text-xs font-medium text-action">
-        {statusOf(override.confirmed, contradicted)}
+      <p
+        data-testid={`status-${portfolio.key}`}
+        className={`text-xs font-medium ${flagged && contradicted && !override.confirmed ? "text-pastel-amber-ink" : "text-action"}`}
+      >
+        {statusOf(override.confirmed, contradicted, flagged)}
       </p>
       <p className="text-xs text-text-secondary">
         Weight {orDash(portfolio.weight)} {portfolio.weightNote}

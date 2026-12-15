@@ -30,7 +30,7 @@ export function TraceButton({ traceId, label }: { traceId: string; label: string
   return (
     <button
       type="button"
-      className={`inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs hover:bg-surface-subtle print:hidden ${tone}`}
+      className={`inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs hover:bg-surface-subtle snap-no-print ${tone}`}
       aria-label={`Trace ${label} (${state})`}
       data-trace-state={state}
       onClick={() => {

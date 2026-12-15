@@ -30,8 +30,15 @@ export function KpiStrip({ kpis }: { kpis: SnapshotPayload["kpis"] }) {
             </div>
             <p data-testid={`kpi-${key}`} className="text-2xl font-semibold text-text-primary">
               {orDash(shown)}
+              {key !== "valuation" &&
+                card.value !== null &&
+                card.unit !== null &&
+                card.unit !== "" &&
+                !/[a-zA-Z$£€¥%]/.test(shown ?? "") && (
+                  <span className="pl-1 text-sm font-normal text-text-secondary">{card.unit}</span>
+                )}
             </p>
-            {card.subline.map((line) => (
+            {(key === "valuation" ? [] : card.subline).map((line) => (
               <p key={line} className="text-xs text-text-secondary">
                 {line}
               </p>

@@ -43,4 +43,23 @@
     background-color: var(--color-white);
     print-color-adjust: exact;
   }
+
+  .snap-no-print {
+    display: none !important;
+  }
+
+  header {
+    position: static;
+  }
+
+  main {
+    max-width: none;
+    padding: 0;
+  }
+
+  section,
+  tr {
+    overflow: visible;
+    break-inside: avoid;
+  }
 }
