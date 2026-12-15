@@ -373,8 +373,6 @@ def _jobs() -> dict:
 @pytest.mark.parametrize(
     ("job", "output"),
     [
-        ("fast-tests-shard", "python"),
-        ("fast-tests-narrow", "python"),
         ("web-checks", "web"),
         ("web-tests", "web"),
         ("web", "web"),
@@ -392,12 +390,3 @@ def test_each_gated_job_detects_for_itself(job, output):
     assert detect["env"] == {"BASE": "${{ github.event.pull_request.base.sha }}"}
     assert detect["run"] == 'bash tools/ci_scope.sh "$BASE" >> "$GITHUB_OUTPUT"'
     assert any(f"steps.scope.outputs.{output}" in s.get("if", "") for s in definition["steps"])
-
-
-def test_the_aggregator_requires_success_of_both_jobs():
-    job = _jobs()["fast-tests"]
-    assert job["name"] == "fast tests and page logic"
-    assert job["needs"] == ["fast-tests-shard", "fast-tests-narrow"]
-    assert job["if"] == "${{ always() }}"
-    (step,) = job["steps"]
-    assert step["run"].rstrip().endswith('[[ "$SHARDS" == "success" && "$NARROW" == "success" ]]')

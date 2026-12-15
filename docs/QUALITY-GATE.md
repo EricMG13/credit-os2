@@ -168,7 +168,7 @@ Exit 1 while findings remain, 2 when the gate itself could not run (unknown base
 tool missing). A `# noqa` or `# type: ignore[...]` with a reason is the escape hatch, and
 the reviewer sees it in the diff.
 
-## Fast tests while working, the full suite weekly
+## Targeted tests while working, fast tests before merge
 
 While working, run the targeted tests for what changed, each run within a few minutes
 (`timeout 300`), for example:
@@ -178,15 +178,13 @@ uv run pytest tests/test_library_index.py tests/test_update_library.py tests/tes
 npm --prefix web test
 ```
 
+- Fast tests are not in CI (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
+  merges, `tools/fast_tests.sh` passes on its head commit, locally or in a cloud worker: the tests
+  marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
+  `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
+  Signal's included. It needs `npm --prefix web ci` first.
 - `checks.yml`, on every pull request and by hand: the changed-code gate and the import
-  direction above; and the fast tests (`-m "not live and not browser and not slow"` over `tests proof/test_launcher.py`)
-  with the known failures in `tests/known-failures.txt` deselected. They run as six parallel shards
-  (`PYTEST_SHARD_INDEX`/`PYTEST_SHARD_TOTAL`, hook in `tests/conftest.py`), and the job "fast tests
-  and page logic" passes only when every shard passed; locally, with no such variable, nothing is sharded. The fast tests include the connected server's (`tests/test_react_*.py`) and the
-  synthetic end-to-end run (`proof/test_launcher.py`). The Signal backend's tests
-  (`tests/test_signal_*.py`) run there with the web dependencies installed (`npm --prefix web ci`),
-  because each snapshot they build is read by the real React reader; under `CI=true` a missing
-  reader fails the test instead of skipping it. The connected
+  direction above. The connected
   application's gates from `web/package.json` run in `web-checks` (lint, format, types, unused code,
   duplication, the build, the script tests, the browser proof) and in four parallel `web-tests`
   shards (the component tests). The `web` job, "connected application (lint, types, tests, build)",
@@ -195,13 +193,13 @@ npm --prefix web test
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
   `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
-- On a pull request, `tools/ci_scope.py` skips the Python shards when every changed file is on its allow-list (documentation Markdown, or web sources no Python test reads), and the web suite when every one is documentation; the tests it lists still run, and anything else or a rename runs everything, as does the merge group or a manual run.
+- On a pull request, `tools/ci_scope.py` skips the web suite when every changed file is documentation; anything else or a rename runs it, as does the merge group or a manual run.
 - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
   check, which builds first). While working, run only the affected test files. A local pass never
-  replaces the CI job.
+  replaces a CI job.
 - `weekly-tests.yml`, every Sunday at 01:00 UTC and by hand: the whole suite, slow files
-  included, with the same markers and deselections and the web dependencies installed (as in the
+  included, with the same markers and deselections and the web dependencies installed (as for the
   fast tests, for the Signal reader check). A failure there that is not in
   `tests/known-failures.txt` is new.
 - `npm --prefix web run proof:connected` exercises the synthetic desktop workflow.
