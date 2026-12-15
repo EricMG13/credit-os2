@@ -385,6 +385,7 @@ def test_a_heading_naming_another_currency_stops_the_column_being_read() -> None
     assert refused("GBP 486 million", "### Bonds (USD millions)\n\n" + BONDS)
     assert refused("GBP 486 million", "### Bonds\n\n" + BONDS)
     assert refused("GBP 486 million", "### Bonds (US$ millions)\n\n" + BONDS)
+    assert issues("EUR 486 million", "### Bonds (MEUR)\n\n" + BONDS) == ()
 
 
 def test_the_nearest_line_above_a_second_table_is_its_caption() -> None:
@@ -465,7 +466,68 @@ def test_prefix_scale_headings_name_their_currency_and_scale(
 def test_a_yen_sign_heading_gives_yen(sign: str) -> None:
     held = table(["Facility", f"Amount ({sign}bn)"], ["A", "2"])
     assert refused("USD 2 billion", held)
-    assert "JPY" in issues("USD 2 billion", held)[0]
+    assert "¥" in issues("USD 2 billion", held)[0]
+    assert issues("JPY 2 billion", held) == ()
+    assert issues("CNY 2 billion", held) == ()
+
+
+@pytest.mark.parametrize("sign", ["¥", "￥"])
+def test_prefixed_yen_and_yuan_headings_disambiguate(sign: str) -> None:
+    yuan = table(["Facility", f"Amount (CN{sign}bn)"], ["A", "2"])
+    assert issues("CNY 2 billion", yuan) == ()
+    assert refused("JPY 2 billion", yuan)
+    assert "CNY" in issues("JPY 2 billion", yuan)[0]
+    yen = table(["Facility", f"Amount (JP{sign}bn)"], ["A", "2"])
+    assert issues("JPY 2 billion", yen) == ()
+    assert refused("CNY 2 billion", yen)
+    assert "JPY" in issues("CNY 2 billion", yen)[0]
+
+
+@pytest.mark.parametrize(("label", "placeholder"), [("_Total_", "—"), ("**Total**†", "N/A")])
+def test_a_formatted_total_row_with_placeholder_ccy_is_skipped(
+    label: str, placeholder: str
+) -> None:
+    drawn = table(
+        ["Facility", "Currency", "Drawn (m)"],
+        ["TLB", "EUR", "300"],
+        ["RCF", "EUR", "200"],
+        [label, placeholder, "500"],
+    )
+    assert refused("USD 300 million", drawn)
+
+
+def test_a_total_row_with_a_conflicting_currency_stops_the_column_being_read() -> None:
+    reporting = table(
+        ["Facility", "Currency", "Drawn (m)"],
+        ["TLB", "USD", "500"],
+        ["RCF", "USD", "200"],
+        ["**Total**", "EUR", "700"],
+    )
+    assert issues("EUR 500 million", reporting) == ()
+
+
+def test_a_row_mentioning_prefix_scale_other_currency_gives_no_currency() -> None:
+    row = table(
+        ["Bond", "Currency", "Amount (m)"],
+        ["2029 notes, 500 MEUR eq.", "USD", "486"],
+    )
+    assert issues("EUR 486 million", row) == ()
+
+
+def test_a_source_note_below_a_heading_does_not_erase_its_currency() -> None:
+    held = "### Bonds (EUR millions)\n*Source: FY25 Annual Report, Note 14.*\n\n" + BONDS
+    assert issues("EUR 486 million", held) == ()
+    reset = "### Other (EUR millions)\n\n### Bonds (USD millions)\n*Source: Note 14.*\n\n" + BONDS
+    assert refused("GBP 486 million", reset)
+
+
+def test_issuer_names_ending_in_nz_still_name_us_dollars() -> None:
+    eur_486 = table(["ID", "EUR millions"], ["A", "486"]) + "\n\n" + table(["L", "P"], ["N", "486"])
+    assert issues("USD 486 million", eur_486 + "\n\nKraft Heinz dollar bonds.") == ()
+    assert issues("USD 486 million", eur_486 + "\n\nAllianz dollar notes.") == ()
+    assert refused("USD 486 million", CANADIAN + "\n\nPaid in NZ dollar bonds.")
+    assert refused("USD 486 million", CANADIAN + "\n\nPaid in Canadian-dollar notes.")
+    assert refused("USD 486 million", CANADIAN + "\n\nPaid in Hong\nKong dollars.")
 
 
 @pytest.mark.parametrize("name", ["kEUR", "MEUR", "TEUR", "Mio. EUR", "Mio EUR"])
