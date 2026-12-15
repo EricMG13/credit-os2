@@ -34,6 +34,9 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+      - name: require single-shard support in tools/fast_tests.sh
+        run: |
+          grep -qF '${PYTEST_SHARD_INDEX:-}' tools/fast_tests.sh || { echo "this head's tools/fast_tests.sh has no single-shard mode; merge main into the branch first" >&2; exit 1; }
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           version: "0.12.5"
