@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from functools import partial
+from itertools import groupby
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypedDict, Unpack
@@ -73,7 +74,7 @@ from deploy_workflow.intel.leak_guard import (
     contains_protected_prose,
 )
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
-from deploy_workflow.model.budget import Budget, BudgetError, OverrunStop, exact_multiply, exact_sum
+from deploy_workflow.model.budget import Budget, OverrunStop, exact_sum
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot import prompt_bytes_within, prompt_tokens_estimate
 from deploy_workflow.model.handoff_transport import compact_index, read_handoff
@@ -108,7 +109,7 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import lost_values
+from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -1285,6 +1286,57 @@ def _classify_cpnews_token(
     return True, saw_declared, core
 
 
+def _signal_gap_tables(body: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
+    """Yield table end lines and new rows. An empty row means the gap is already present."""
+    for is_table, group in groupby(
+        _visible(body), key=lambda line: not line.skipped and line.text.lstrip().startswith("|")
+    ):
+        if not is_table:
+            continue
+        rows = list(group)
+        header = _cells(rows[0].text)
+        if len(rows) < 2 or header.count("Gap") != 1 or header.count("Severity") != 1:
+            continue
+        gap = header.index("Gap")
+        if any(_cells(line.text)[gap : gap + 1] == [_SIGNAL_ARCHIVE_GAP] for line in rows[2:]):
+            yield rows[-1].number, ""
+            continue
+        cells = {"Gap": _SIGNAL_ARCHIVE_GAP, "Severity": "Scope limit"}
+        yield rows[-1].number, f"| {' | '.join(cells.get(column, '–') for column in header)} |"
+
+
+def _signal_gap_row(markdown: str) -> str:
+    sections, _ = _sections(markdown, ("Gaps",), lead_in=True)
+    tables = [table for section in sections for table in _signal_gap_tables(section.body)]
+    if not sections or any(not row for _, row in tables):
+        return markdown
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", markdown)
+    start = sections[0].line
+    ending = re.search(r"(?:\r\n|\r|\n)\Z", lines[start - 1])
+    newline = ending[0] if ending else "\n"
+    for section in sections:
+        visible = _visible(section.body)
+        for index, line in enumerate(visible):
+            if not line.skipped and line.text.strip() in {"None.", _SIGNAL_ARCHIVE_GAP}:
+                edges = re.findall(r"\A(?:(?!<!--).)*?-->|<!--(?:(?!-->).)*\Z", line.raw)
+                after_row = index > 0 and visible[index - 1].text.lstrip().startswith("|")
+                lines[line.number - 1] = "".join(edges) + newline if edges or after_row else ""
+    if tables:
+        insert_at, row = tables[0]
+    else:
+        blank = start < len(lines) and lines[start].isspace()
+        insert_at = start + int(blank)
+        before = "" if blank else newline
+        after = newline if next(filter(None, lines[insert_at:]), "").strip() else ""
+        row = f"{before}| Gap | Severity |{newline}| --- | --- |{newline}"
+        row += f"| {_SIGNAL_ARCHIVE_GAP} | Scope limit |{after}"
+    # A comment continuing past the insertion point must not hide the new row.
+    previous, *comment = re.split(r"(<!--(?:(?!-->).)*\n?\Z)", lines[insert_at - 1])
+    previous = previous if previous.endswith(("\n", "\r")) else previous + newline
+    lines[insert_at - 1 : insert_at] = [previous, row + newline, *comment]
+    return "".join(lines)
+
+
 class ModuleTools:
     def __init__(  # noqa: PLR0913 -- keyword-only options: markers, and the run's one lookup
         self,
@@ -2003,15 +2055,7 @@ class ModuleTools:
     def _include_signal_archive_gap(self, markdown: str) -> str:
         if self.task.module_id != "CP-DR" or not self._signal_archive_unavailable:
             return markdown
-        heading = re.search(r"(?:\A|(?<=[\r\n]))## Gaps(\r\n|\n|\r)", markdown)
-        if heading is None:
-            return markdown
-        newline = heading[1]
-        gap = f"{newline}{_SIGNAL_ARCHIVE_GAP}{newline}{newline}"
-        start = heading.end()
-        if markdown.startswith(gap, start):
-            return markdown
-        return markdown[:start] + gap + markdown[start:]
+        return _signal_gap_row(markdown)
 
     def write_handoff(self, markdown: str) -> str:
         from deploy_workflow.handoff_contract import _checked_handoff
@@ -2797,6 +2841,11 @@ def _for_module_strings(
     return items
 
 
+class LedgerStop(RuntimeError):
+    """The module's own call left a stop on the ledger: an overrun, or a charge that cannot be
+    known. The launch reports this stop, not a later refusal that followed it."""
+
+
 class HandoffExecutor:
     """One bounded module per call; no routing, delivery, or automatic provider retry.
 
@@ -3185,35 +3234,13 @@ class HandoffExecutor:
 
     @contextmanager
     def shared_budget(self) -> Iterator[None]:
-        """Keep the locked ledger current for the scheduler's admissions and its workers."""
+        """Hold the run's ledger lock and keep the budget reloaded once for every module exchange
+        in flight at once; they share one lock and one budget."""
         self._enter()
         try:
             yield
         finally:
             self._leave()
-
-    def can_overlap(self, modules: Sequence[str], case_kind: str, max_attempts: int) -> bool:
-        """Whether settled spend leaves room for every turn of every listed module.
-        Call under shared_budget, with unfinished modules and the proposed start included."""
-        config = self.adapter.config_id
-        if price_of(config).reservation_context_tokens is None:
-            return False
-        # Every supported request on this route holds the whole context, including its framing.
-        # Count full module bounds even for workers that have already settled some turns.
-        turns = self.max_turns * max_attempts
-        searching = sum(
-            web_search_offered(self.web_search, module, case_kind) for module in modules
-        )
-        try:
-            with localcontext() as context:
-                context.traps[Inexact] = True
-                hold = handoff_reservation_usd(config, 0, self.max_output_tokens)
-                searches = web_search_usd(searching * turns * WEB_SEARCH_CALLS_PER_TURN)
-            tokens = exact_multiply(hold, Decimal(turns * len(modules)))
-            return exact_sum((self.budget.spent, tokens, searches)) <= self.budget.cap_usd
-        except (BudgetError, DecimalException):
-            # No exact combined bound. Each serial reservation still decides on its own merits.
-            return False
 
     def _enter(self) -> None:
         """Acquire the writer lock and reload on first entry. Overlapping users share both."""
@@ -3252,6 +3279,8 @@ class HandoffExecutor:
         )
         try:
             self.admitted_signal_set = initial or AdmittedSignalSet()
+            if self.admitted_signal_set.items:
+                task.on_admitted_signal(self.admitted_signal_set)
             return self._run_module(task)
         except Exception as error:
             # Told now, before the session is drained below (the drain may take seconds): CP-OS
@@ -3351,13 +3380,18 @@ class HandoffExecutor:
             depth_tracker=depth_tracker,
             admitted_signal=self.admitted_signal_set,
             signal_authority_verifier=self.signal_authority_verifier,
-            on_admitted_signal=lambda admitted: setattr(self, "admitted_signal_set", admitted),
+            on_admitted_signal=partial(self._admitted_signal, task),
             allow_signal_search=None,
             extra_protected_prose=_for_module_strings(self._extra_protected_prose, task.module_id),
             extra_protected_files=_for_module_strings(self._extra_protected_files, task.module_id),
             issuer_aliases=self._issuer_aliases,
             run_budget=self._run_budget if looking else None,
         )
+
+    def _admitted_signal(self, task: HandoffTask, admitted: AdmittedSignalSet) -> None:
+        """This module's set grew: kept, and told to the launch before the content is used."""
+        self.admitted_signal_set = admitted
+        task.on_admitted_signal(admitted)
 
     def _verify_signal_authority(
         self, task: HandoffTask, admitted: AdmittedSignalSet | None = None
@@ -3752,8 +3786,9 @@ class HandoffExecutor:
     def _last_look(self, task: HandoffTask, call_id: str) -> None:
         """Recheck the shared ledger, then the module, after reserving and just before dispatch.
         The ledger's check takes its lock, which another module may hold across a marker write
-        and its fsyncs; the module's (``HandoffTask.proceed``) takes none, so it comes last and a
-        halt CP-OS takes while the ledger check waits still refuses the call.
+        and its fsyncs; the module's (``HandoffTask.proceed``) takes the admitted-Signal leaf
+        lock and runs the verifier before the halt is read, so it comes last and a halt CP-OS
+        takes while the ledger check waits still refuses the call.
         A refused call releases its hold. A call already authorized settles when it returns.
         A release that fails is noted on the refusal and never replaces it: the hold stays open,
         left as a crash leaves one when the module ends (``_run``)."""
@@ -3825,7 +3860,7 @@ class HandoffExecutor:
                 if notify_failed is not None:
                     failed.add_note(f"overrun notification failed: {type(notify_failed).__name__}")
             return noted, overrun, failed
-        self._known_failed(task, overrun, f"{reply.kind}; overrun=True")
+        self._known_failed(task, overrun, f"{reply.kind}; overrun=True", certain=True)
         return noted, overrun, None
 
     def _not_sent(self, task: HandoffTask, turn: int) -> tuple[str, ...]:
@@ -3860,12 +3895,16 @@ class HandoffExecutor:
         return self._not_sent(task, turn)
 
     @staticmethod
-    def _known_failed(task: HandoffTask, known: bool, what: str) -> None:
+    def _known_failed(task: HandoffTask, known: bool, what: str, *, certain: bool = False) -> None:
         """An exchange is known to end the module's run (``_turn`` raises at its end). CP-OS is
         told at once, before the reply is priced, settled and logged, so that no other module
-        starts or begins a call meanwhile; the failure CP-OS raises is the one ``_turn`` raises."""
+        starts or begins a call meanwhile; the failure CP-OS raises is the one ``_turn`` raises.
+        ``certain``: the call's stop of the ledger is certain (an overrun, or a charge that
+        cannot be known), so the report is a ``LedgerStop``, which halts every module in flight
+        at its next call before the ledger itself shows the stop; any other is a plain failure."""
         if known:
-            task.failed(RuntimeError(f"cpos_live_stopped: {what}"))
+            message = f"cpos_live_stopped: {what}"
+            task.failed(LedgerStop(message) if certain else RuntimeError(message))
 
     def _turn(
         self, task: HandoffTask, folder: Path, digest: str, index: int, request: TurnRequest
@@ -3919,7 +3958,9 @@ class HandoffExecutor:
                 time.time(),
                 message=self._fault_text(exc),
             )
-        self._known_failed(task, reply.kind != "ok", reply.kind)
+        self._known_failed(
+            task, reply.kind != "ok", reply.kind, certain=reply.kind == "sent_unknown"
+        )
         reply = self._fresh(reply)
         received, failure = _caught(partial(self._receive, reply))
         fault: str | None = None  # one line, for the stop message
@@ -3936,7 +3977,12 @@ class HandoffExecutor:
         actual = _charge(reply, priced, turn, search_hold)
         fault_class = reply.error_class if reply.kind != "ok" else "BadTurn"  # as loop.py
         # an ``ok`` reply that cannot be used ends the run too
-        self._known_failed(task, turn is None or actual is None, f"{reply.kind}; charge={actual}")
+        self._known_failed(
+            task,
+            turn is None or actual is None,
+            f"{reply.kind}; charge={actual}",
+            certain=actual is None and reply.kind != "not_sent",
+        )
         noted, overrun, authority_failure = self._settle_and_verify(
             task, (folder, index, call_id), reply, actual
         )
@@ -4054,8 +4100,9 @@ class HandoffExecutor:
         if turn is not None and self._query_check is not None:
             self._record_flagged_queries(task, folder, index, turn)
         if reply.kind != "ok" or turn is None or actual is None or overrun:
+            stopped_ledger = overrun or (actual is None and reply.kind != "not_sent")
             raise _noted(
-                RuntimeError(
+                (LedgerStop if stopped_ledger else RuntimeError)(
                     f"cpos_live_stopped: {reply.kind}; charge={actual}; overrun={overrun}"
                     + ("" if fault is None else f"; unusable reply: {fault}")
                 ),

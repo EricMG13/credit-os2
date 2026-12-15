@@ -1,3 +1,4 @@
+import { Expanding } from "@/components/kit/Expanding";
 import { DownsideRecoveryRow } from "./DownsideRecoveryRow";
 import { MaturityCovenantsCards } from "./MaturityCovenantsCards";
 import { isEligibleRun } from "./workbenchApi";
@@ -40,12 +41,14 @@ export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Pr
         </>
       )}
       {miss.length > 0 && (
-        <details open className="justify-self-start text-small text-text-small-strong">
-          <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">
-            What's missing · {miss.length}
-          </summary>
+        <Expanding
+          defaultOpen
+          className="justify-self-start text-small text-text-small-strong"
+          summary={`What's missing · ${String(miss.length)}`}
+          triggerClassName="cs-cov-flag inline-flex min-h-8 items-center rounded-[var(--cs-radius-chip)] px-1.5 text-caption text-text-small-strong"
+        >
           <p className="px-3 py-1">{miss.join(" · ")}</p>
-        </details>
+        </Expanding>
       )}
     </div>
   );

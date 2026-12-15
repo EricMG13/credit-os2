@@ -306,11 +306,11 @@ def gbp_no_rate(provider, tmp_path_factory, capsys) -> Built:
 # show a dollar sign.
 SHOWN = {
     "GBP": {
-        "overview": ("Liquidity £275m –8.3% YoY FY24 · Undrawn £400m",),
-        "net debt": "Earnings against debt and leverage, £m, FY2023 → FY2024",
-        "revenue": "Earnings against debt and leverage, £m, FY2023 → FY2024 Measure FY2023 FY2024 "
-        "Change, FY2023 → FY2024 Revenue 2,100 2,250 +150, up, better",
-        "cash": "Cash £275m FY24",
+        "overview": ("Liquidity £275m FY24 –8.3% YoY Undrawn facilities £400m FY24 –11.1% YoY",),
+        "net debt": "Earnings against debt and leverage, £m, FY23 → FY24",
+        "revenue": "Earnings against debt and leverage, £m, FY23 → FY24 Measure FY23 FY24 "
+        "Change, FY23 → FY24 Revenue 2,100 2,250 +7.1%",
+        "cash": "Cash £275m FY24 –8.3% YoY",
         "symbol": "£",
         "records": "Unit: £m Metric FY2023 FY2024 Sources "
         "Total liquidity at period end 1100 1250 "
@@ -323,11 +323,13 @@ SHOWN = {
         "forecast unit": "£m",
     },
     "CHF": {
-        "overview": ("Liquidity CHF 275m –8.3% YoY FY24 · Undrawn CHF 400m",),
-        "net debt": "Earnings against debt and leverage, CHFm, FY2023 → FY2024",
-        "revenue": "Earnings against debt and leverage, CHFm, FY2023 → FY2024 Measure FY2023 "
-        "FY2024 Change, FY2023 → FY2024 Revenue 2,100 2,250 +150, up, better",
-        "cash": "Cash CHF 275m FY24",
+        "overview": (
+            "Liquidity CHF 275m FY24 –8.3% YoY Undrawn facilities CHF 400m FY24 –11.1% YoY",
+        ),
+        "net debt": "Earnings against debt and leverage, CHFm, FY23 → FY24",
+        "revenue": "Earnings against debt and leverage, CHFm, FY23 → FY24 Measure FY23 "
+        "FY24 Change, FY23 → FY24 Revenue 2,100 2,250 +7.1%",
+        "cash": "Cash CHF 275m FY24 –8.3% YoY",
         "symbol": "CHF ",
         "records": "Unit: CHFm Metric FY2023 FY2024 Sources "
         "Total liquidity at period end 1100 1250 "
@@ -342,9 +344,9 @@ SHOWN = {
 }
 # The Financial foundation's debt figures in every currency. The one-line "Net 1,125 · cash 275 ·
 # gross debt 1,400" figure is gone with the redesign: gross debt is its chart row (1,500 down to
-# 1,400, -100), cash is the Cash gauge and net debt 1,125 (= 1,400 - 275) is on the CP-1 records
-# page (SHOWN "records").
-NET_DEBT = "Gross debt −100 down, better 1,400 1,500"
+# 1,400, -100 = -6.7%), cash is the Cash gauge and net debt 1,125 (= 1,400 - 275) is on the CP-1
+# records page (SHOWN "records").
+NET_DEBT = "Gross debt 1,500 1,400 –6.7%"
 # The forecast the model's inputs state, worked by hand (LTM FY2025 base plus FY2026E–FY2028E:
 # revenue 1,000 growing 5%, 4%, 3%; margin 30%, 31%, 32%; interest 700 x 6% on the term loan plus
 # 700 x 6% on the remainder = 84 a year; taxes and working capital 10% and capex 4% of revenue;
@@ -541,6 +543,10 @@ ALLOWED = (
     (r"(?<=\| )USD(?= \| 100 \|)", "the Dollar notes' `Currency` cell (table text)"),
     (r'(?<=")USD(?=", "100", )', "its `Currency` cell (library data)"),
     (r"(?<=Senior )USD(?= 100 )", "the Dollar notes' `Currency` cell (page text)"),
+    (
+        r"(?<=Dollar notes 125 )USD(?= 7\.00% 2032-06-30 Senior)",
+        "the Dollar notes' Debt stack row: 125 in its own currency, like `700 GBP`, `900 EUR`",
+    ),
     (
         r"(?<=Currency — )USD(?= Reporting Currency Amount — 100)",
         "its `Currency` cell (the Evidence trace's field list)",

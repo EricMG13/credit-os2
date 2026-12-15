@@ -134,7 +134,7 @@ def test_the_pin_opens_its_own_paragraph_in_cp1_only():
     assert CAPITAL_STRUCTURE_PIN == "Capital structure contract O9 v1"
     text = coverage_instructions("CP-1")
     assert "\n\nCapital structure contract O9 v1." in text
-    for family in ("enterprise value (", "equity value (", "share of EV ("):
+    for family in ("enterprise value: ", "equity value: ", "share of EV (<Facility>): "):
         assert family in text
     assert CAPITAL_STRUCTURE_PIN not in coverage_instructions("CP-1B")
     assert CAPITAL_STRUCTURE_PIN not in coverage_instructions("CP-2G")

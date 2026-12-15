@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import (
@@ -33,7 +34,7 @@ SHARE_MSG = "Switch scope and recommendation reference to shared/public before s
 
 def _acct(aid: int, role: str, name: str) -> Account:
     email = f"{name.lower()}@example.com"
-    return Account(aid, "t1", f"oid-{aid}", name, email, name, None, role, AT, False)
+    return value_account(aid, name, email, role, tenant_id="t1", given_name=name, created_at=AT)
 
 
 def _store(tmp_path: Path) -> WatchlistStore:

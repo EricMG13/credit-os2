@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import sessions, store
 from react_frontend import Server, make_server
@@ -93,15 +94,13 @@ def _pieces(token: str) -> set[str]:
 
 
 def _reader(db: sqlite3.Connection, number: int, name: str) -> store.Account:
-    return store.register_reader(
+    return make_account(
         db,
+        name,
+        f"reader{number}@example.org",
+        now=datetime.now(UTC),
         tenant_id="t-1",
         object_id=f"o-{number}",
-        name=name,
-        email=f"reader{number}@example.org",
-        given_name=None,
-        family_name=None,
-        now=datetime.now(UTC),
     )
 
 

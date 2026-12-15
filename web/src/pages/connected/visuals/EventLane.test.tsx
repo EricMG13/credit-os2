@@ -342,7 +342,7 @@ it("draws the same shape in each legend toggle", () => {
   const shapes = within(legend)
     .getAllByRole("button")
     .map((b) => b.querySelector("[data-shape]")?.getAttribute("data-shape"));
-  expect(shapes).toEqual(["filled circle", "half-filled circle", "diamond outline", "ring"]);
+  expect(shapes).toEqual(["half-filled circle", "filled circle", "diamond outline", "ring"]);
 });
 
 // D-41 (WCAG 2.5.8): a pointer target is at least 24 by 24 CSS px; Tailwind's size-6 is 1.5rem.

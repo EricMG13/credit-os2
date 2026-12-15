@@ -93,9 +93,13 @@ function reading(row: PeerRow) {
   return `${end(`${row.metric}: ${parts.join(", ")}`)} ${end(count)}`;
 }
 
-/** The hatched slot with the module's words on its solid chip, as tall as the words need. */
+/** The gap keeps the handoff reason and the lead figure's source registration. */
 function Slot({ x, y, width, text }: { x: number; y: number; width: number; text: string }) {
-  return <GapSlot x={x} y={y} width={width} height={20} reason={text} text={text} />;
+  return (
+    <g className="[&_[data-gap]>rect]:fill-surface-subtle [&_[data-gap]>rect]:stroke-border-hairline [&_[data-gap]>rect]:[stroke-dasharray:none]">
+      <GapSlot x={x} y={y} width={width} height={20} reason={text} text={text} />
+    </g>
+  );
 }
 
 /** The words a not-numeric issuer is drawn with: the module's own, never a page statement. */
@@ -474,7 +478,7 @@ function PeerTile({
     { kind: "dot", text: "Issuer" },
     ...(hasGapSwatch ? [{ kind: "hatch" as const, text: "Not stated" }] : []),
   ];
-  return (
+  const tile = (
     <CardFigureTile
       props={props}
       span={span}
@@ -509,6 +513,11 @@ function PeerTile({
         ))}
       </div>
     </CardFigureTile>
+  );
+  return (
+    <div className="contents [&_[data-legend='hatch']_rect]:fill-surface-subtle [&_[data-legend='hatch']_rect]:stroke-border-hairline [&_[data-legend='hatch']_rect]:[stroke-dasharray:none]">
+      {tile}
+    </div>
   );
 }
 
@@ -644,7 +653,7 @@ function peersSlot(lead: LeadProps) {
 }
 
 const peerSlots: readonly ModuleSlot[] = [
-  { id: "peer-range", size: "chart", title: "Peer range", label: "Peer range", read: rangeSlot },
+  { id: "peer-range", size: "table", title: "Peer range", label: "Peer range", read: rangeSlot },
   { id: "peers", size: "table", title: "Peers", label: "Peers", read: peersSlot },
 ];
 

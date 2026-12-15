@@ -78,6 +78,28 @@ MARKET_YIELD_RULE = (
     "When the source supplies no dated observation or only an assigned test date, write "
     "a gap for Yield and keep the source-reported figure in the analytical register.\n\n"
 )
+UNCONFIRMED_QUOTE_MODULES = frozenset({"CP-2H", "CP-3D", "CP-6"})
+UNCONFIRMED_QUOTE_RULE = (
+    "Unconfirmed quote contract R08 v1. A market quote is confirmed for an issuer instrument "
+    "only when the terms it states (a unique identifier, or enough of issuing entity, type or "
+    "seniority, currency, size, margin or coupon, and maturity) identify exactly one of the "
+    "issuer's own instruments in the supplied filings or debt documents, and those documents "
+    "explain any substantive difference. A shorthand name or trivial clerical slip does not "
+    "reject it. A name alone, bare terms such as maturity, or terms that fit more than one "
+    "instrument do not confirm it. Judge each quote on its own. Where Security selection is "
+    "supplied and confirms or rejects the quote, its finding decides. Treat an "
+    "unconfirmed quote as not supplied for the issuer: it supports no figure, rating, "
+    "comparison, label or conclusion about the issuer in any sentence, table, chart or "
+    "calculation, and calling it indicative does not change that. Write `Not supplied: "
+    "<reason>` in each required cell it leaves empty, and do not block the module for those "
+    "gaps alone. Keep it out of the method's registers, Chart data and Coverage data. List "
+    "unconfirmed quotes once, in an appendix table after the last register, under a heading "
+    "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
+    "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
+    "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
+    "and ratings an agency or a filing states, however they reach you (a rating printed only "
+    "with an unconfirmed quote in another source does not count).\n\n"
+)
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
 REFINANCING_PATH_HEADING = "Refinancing paths"
@@ -298,10 +320,10 @@ CASH_BRIDGE_RULE = (
 CAPITAL_STRUCTURE_RULE = (
     f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
     "one Period whose End date is the latest in your Period table, not in the other periods: "
-    "enterprise value (the stated money unit in millions), enterprise value basis (text), "
-    "enterprise value date (date), equity value (the stated money unit in millions), equity "
-    "value basis (text) and, for each "
-    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
+    "enterprise value: the stated money unit in millions; enterprise value basis: text; "
+    "enterprise value date: date; equity value: the stated money unit in millions; equity "
+    "value basis: text; and, for each "
+    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>): %. State "
     "enterprise value and equity value only as a source states them, and write `Not supplied: "
     "<reason>` here when none does; the debt stack still gets no enterprise value row unless a "
     "source states it. The enterprise value date is the pricing or measurement date of "
@@ -347,9 +369,9 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
-            "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
+            "For each named blocker write one blocker (Name) row, Unit yes/no, "
             "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
-            "write one `blocker (Not assessed)` row with the reason as a gap. Other fields"
+            "write one blocker (Not assessed) row with the reason as a gap. Other fields"
         )
     if module == "CP-4C":
         count = (
@@ -368,10 +390,11 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
-    units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
+    units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
-        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
+        "before the colon, plus a suffix in parentheses only where these instructions ask for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
@@ -679,18 +702,33 @@ PRO_FORMA_REGISTER = {
 }
 
 
+def _cover_format_repair(
+    lead: str, top: Decimal | None, bottom: Decimal | None, ebitda: str, interest: str
+) -> str:
+    form = f"{lead} must be a plain number with exactly two decimal places."
+    if top is None or bottom is None:
+        return f"{form} Verify EBITDA and interest before calculating cover."
+    if bottom == 0:
+        return f"{lead}: write `Not supplied: interest is zero`."
+    with localcontext() as context:
+        exact = top / bottom
+        if exact.adjusted() + 4 > context.prec:
+            return f"{form} Divide the stated EBITDA by the stated interest."
+        expected = exact.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{form} Write {expected}, calculated from EBITDA {ebitda} and interest {interest}."
+
+
 def _cover_issue(row: str, interest: str, ebitda: str, cover: str) -> str | None:
     """One stated row's cover against its figures: a gap beside a missing figure, a plain number to
     two decimals, EBITDA over interest (half-up or half-even), and a gap only where interest is
     zero or a figure is itself a gap."""
     top, bottom = cp1_check._stated(ebitda), cp1_check._stated(interest)
-    lead = f"{row}: Pro forma interest cover {cover}"
+    lead = f'{row}: Pro forma interest cover "{cover}"'
     if _stated_gap(interest) or _stated_gap(ebitda):
         gap = "sits beside a figure no source states; write it as `Not supplied: <reason>`."
         return None if _stated_gap(cover) else f"{lead} {gap}"
     if not _stated_gap(cover) and not COVER_FORM.fullmatch(cover):
-        form = "must be a plain number with exactly two decimal places (`4.55`)"
-        return f"{lead} {form}, or `Not supplied: <reason>`."
+        return _cover_format_repair(lead, top, bottom, ebitda, interest)
     if top is None or bottom is None:
         return None
     if _stated_gap(cover):
@@ -2113,13 +2151,21 @@ def _coverage_row_issue(row: list[str], fields: dict[str, str], money: str | Non
         return "write both the Period and Basis"
     expected_unit = money or MONEY if expected == MONEY else expected
     units = ("fraction", "%") if expected_unit == "fraction or %" else (expected_unit,)
+    unit_issue = None
     if unit not in units:
-        return f"write Unit as `{expected_unit}`"
-    if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED):
-        return NO_MONEY
+        choices = " or ".join(f"`{choice}`" for choice in units)
+        source = ", matching the source when it states one" if len(units) > 1 else ""
+        unit_issue = f"write Unit as {choices}{source}"
     if field == LEGAL_HEADROOM:
         value = _without_plus(value)
-    return _coverage_value_issue(field, value, expected)
+    value_issue = (
+        NO_MONEY
+        if expected_unit == MONEY and not value.startswith(NOT_SUPPLIED)
+        else _coverage_value_issue(field, value, expected)
+    )
+    if unit_issue and value_issue:
+        return f"{unit_issue}. {value_issue[0].upper()}{value_issue[1:]}"
+    return unit_issue or value_issue
 
 
 def _coverage_periods(findings: str, header_search: str | None) -> dict[str, str] | str:
@@ -2701,23 +2747,25 @@ def _legal_share(cell: str) -> bool:
 
 
 def _legal_basket_issue(row: list[str]) -> str | None:
-    basket, kind, floor, share, ratio = row
-    if not basket or basket.startswith(NOT_SUPPLIED):
-        return "name the basket"
-    if (
-        not kind
-        or not ratio
-        or any(
-            cell.casefold().startswith("not supplied") and not _stated_gap(cell)
-            for cell in (kind, ratio)
-        )
-    ):
-        return "give Type and Ratio test or explicit gaps"
+    _, kind, floor, share, ratio = row
+    issues = []
+    if not kind or kind.casefold().startswith("not supplied") and not _stated_gap(kind):
+        issues.append("give Type as stated or `Not supplied: <reason>`")
     if not (_legal_floor(floor) or _stated_gap(floor)):
-        return "give Floor as a nonnegative amount, ISO currency code and scale, or a reasoned gap"
+        issues.append(
+            f'give Floor "{floor}" as a nonnegative amount, ISO currency and scale '
+            "(e.g. 250 USD million), or `Not supplied: <reason>`"
+        )
     if not (_legal_share(share) or _stated_gap(share)):
-        return "give Share of EBITDA as a nonnegative percentage or a reasoned gap"
-    return None
+        issues.append(
+            f'give Share of EBITDA "{share}" as a nonnegative percentage (e.g. 10%) '
+            "or `Not supplied: <reason>`"
+        )
+    if not ratio or ratio.casefold().startswith("not supplied") and not _stated_gap(ratio):
+        issues.append("give Ratio test as stated or `Not supplied: <reason>`")
+    if not issues:
+        return None
+    return ". ".join([issues[0], *(issue[0].upper() + issue[1:] for issue in issues[1:])])
 
 
 def _legal_basket_names(findings: str) -> set[str]:
@@ -2735,21 +2783,28 @@ def _legal_basket_names(findings: str) -> set[str]:
 def _legal_basket_issues(text: str, findings: str, rows: list[list[str]]) -> list[str]:
     stated = [_plain(row[0]) for row in rows]
     names = [" ".join(name.casefold().split()) for name in stated]
+    gaps_only = blocked(text) or NO_ASSESSED_BASKET.casefold() in names
     issues = [
-        f"row {at}: {issue}"
+        f"row {at} ({stated[at - 1] or 'unnamed basket'}): {issue}"
         for at, row in enumerate(rows, 1)
-        if (issue := _legal_basket_issue(row)) is not None
+        if not gaps_only and (issue := _legal_basket_issue(row)) is not None
     ]
     if len(names) != len(set(names)):
         issues.append("give each basket a distinct name")
-    no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
-    if blocked(text) or NO_ASSESSED_BASKET.casefold() in names:
+    if gaps_only:
+        no_basket = len(rows) == 1 and rows[0][0] == NO_ASSESSED_BASKET
         if not no_basket or not all(_stated_gap(cell) for cell in rows[0][1:]):
             issues.append(f"use `{NO_ASSESSED_BASKET}` as the sole row and give explicit gaps")
-    else:
-        unknown = set(stated) - _legal_basket_names(findings)
-        if unknown:
-            issues.append(f"use basket names from T4C.5: {', '.join(sorted(unknown))}")
+        return issues
+    labels = _legal_basket_names(findings)
+    for at, (name, row) in enumerate(zip(stated, rows, strict=True), 1):
+        if name in labels and row[0] and not row[0].startswith(NOT_SUPPLIED):
+            continue
+        if not name or name == "Not supplied" or name.startswith(NOT_SUPPLIED):
+            issues.append(f"row {at} (unnamed basket): name the basket")
+            issues.append(f"row {at} (unnamed basket): use basket names from T4C.5")
+        else:
+            issues.append(f'row {at} ("{name}"): use basket names from T4C.5')
     return issues
 
 

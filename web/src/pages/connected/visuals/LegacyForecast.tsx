@@ -5,6 +5,7 @@ import { ForecastTable } from "./ForecastTable";
 import { PathChart } from "@/components/chart/PathChart";
 import { ChartTable } from "@/components/chart/ChartTable";
 import { TrendChart } from "@/components/chart/TrendChart";
+import { Expanding } from "@/components/kit/Expanding";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { readerText, unitLabel } from "../publishedReport";
 import {
@@ -341,10 +342,11 @@ export function ForecastScope({
       {base.map(qualification)}
       {children?.(base.map(({ text }) => text))}
       <section className="min-w-0 wrap-anywhere" aria-label="Model scope and basis">
-        <details className="motion-none border-t border-border-hairline pt-3">
-          <summary className="cursor-pointer text-small font-medium text-text-primary">
-            Model scope and basis
-          </summary>
+        <Expanding
+          className="border-t border-border-hairline pt-3"
+          summary="Model scope and basis"
+          triggerClassName="text-text-primary"
+        >
           <div className="mt-3 grid gap-3">
             {limits.map(qualification)}
             {!limits.length && !base.length && (
@@ -354,7 +356,7 @@ export function ForecastScope({
               Full model notes and limitations
             </Button>
           </div>
-        </details>
+        </Expanding>
       </section>
     </>
   );

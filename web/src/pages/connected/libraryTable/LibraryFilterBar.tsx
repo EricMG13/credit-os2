@@ -73,7 +73,7 @@ export function LibraryFilterBar<K extends string>({
 }): ReactElement {
   return (
     <div className="cs-filter-bar">
-      <label className="relative min-w-[16rem] max-w-full flex-1">
+      <label className="relative block min-w-[16rem] max-w-full flex-1">
         <span className="sr-only">{search.label}</span>
         <SearchLg
           aria-hidden
@@ -106,7 +106,7 @@ export function LibraryFilterBar<K extends string>({
         ) : null,
       )}
       {onClear && (
-        <button type="button" onClick={onClear} className="cs-util-btn">
+        <button type="button" onClick={onClear} className="cs-util-btn h-9">
           Clear filters
         </button>
       )}

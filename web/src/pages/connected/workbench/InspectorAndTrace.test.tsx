@@ -171,3 +171,86 @@ it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {
   await choose("Scope", "Sector · Industrials");
   await expect.poll(() => screen.queryByText("Coverage snapshot refreshed")).toBeNull();
 });
+
+it("updates workbench TraceDrawer in place on mid-exit switch, resets offset, and does not steal focus", async () => {
+  const monitor = {
+    rated: 2,
+    cappedCount: 0,
+    outlooks: {},
+    runStates: {},
+    recommendations: {},
+    rvLoaded: true,
+    hasCovenants: false,
+    hasDownside: false,
+    medianRank: null,
+    medianDm: "350",
+    medianDmTraceId: "T-dm",
+    medianChange: null,
+  };
+  const f = vi.fn<typeof fetch>((u) => {
+    const addr = typeof u === "string" ? u : "url" in u ? u.url : u.href;
+    const { pathname: p } = new URL(addr, location.origin);
+    if (p.endsWith("/query")) {
+      return Promise.resolve(
+        ok({ rows: [acme, peer], totalCount: 2, excludedCounts: ex, cohortTraceId: "T1", monitor }),
+      );
+    }
+    return Promise.resolve(reply(addr));
+  });
+  vi.stubGlobal("fetch", f);
+  render(<CoverageWorkbench />);
+
+  const cohortBtn = await screen.findByRole("button", { name: "Cohort trace" });
+  const dmBtn = await screen.findByRole("button", { name: "Trace for median Mid 3Y DM" });
+  const cohortFocus = vi.spyOn(cohortBtn, "focus");
+
+  press(cohortBtn);
+  const dialog = await screen.findByRole("dialog", { name: "Trace" });
+  const td = within(dialog);
+  expect(await td.findByText("1–50 of 54")).toBeVisible();
+  press(btn("Next", td));
+  expect(await td.findByText("51–54 of 54")).toBeVisible();
+
+  const modal = dialog.parentElement;
+  const overlay = modal?.parentElement;
+  if (!modal || !overlay) throw new Error("Expected modal and overlay");
+  let finish!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  for (const el of [modal, overlay]) {
+    Object.defineProperty(el, "getAnimations", {
+      value: () => [{ playState: "running", finished: promise }],
+    });
+  }
+  cohortFocus.mockClear();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(dialog).toBeInTheDocument();
+
+  press(dmBtn);
+  expect(screen.getByRole("dialog", { name: "Trace" })).toBe(dialog);
+  expect(await td.findByText("1–50 of 54")).toBeVisible();
+  expect(f.mock.calls.some(([u]) => u === `${t}/T-dm?snapshotRevision=rev&offset=0&limit=50`)).toBe(
+    true,
+  );
+  // Wait a frame: old trace rAF must not steal focus back to Cohort trace.
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        resolve();
+      });
+    });
+  });
+  expect(cohortFocus).not.toHaveBeenCalled();
+  await waitFor(() => {
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await act(async () => {
+    finish();
+    await promise;
+  });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  await waitFor(() => expect(dmBtn).toHaveFocus());
+});

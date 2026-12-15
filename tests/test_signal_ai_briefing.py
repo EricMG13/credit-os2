@@ -16,6 +16,7 @@ from urllib.parse import quote_plus
 
 import pytest
 import signal_ai_fakes as fakes
+from account_fixtures import account as value_account
 from test_cpdr_websearch import BRAVE_KEY
 from test_weblookup import Answer, FakeNet, FakeTime
 from test_weblookup import ok as net_ok
@@ -54,7 +55,9 @@ _ORACLE_T = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
 
 
 def _acct(aid: int, role: str, name: str) -> Account:
-    return Account(aid, "t1", f"oid-{aid}", name, f"{name}@x.com", name, None, role, NOW, False)
+    return value_account(
+        aid, name, f"{name}@x.com", role, tenant_id="t1", given_name=name, created_at=NOW
+    )
 
 
 def _principal(acct: Account) -> briefings.ScopePrincipal:

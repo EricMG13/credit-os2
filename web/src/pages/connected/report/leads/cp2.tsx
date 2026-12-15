@@ -193,11 +193,9 @@ const nameOf = (text: string) => {
 const byRank = (a: Item, b: Item) => a.rank - b.rank;
 const rankOf = (text: string) =>
   /^\d+$/.test(text.trim()) ? Number(text) : Number.POSITIVE_INFINITY;
+const presentText = (text?: string) => text?.trim().replace(/^[–—-]$/, "") ?? "";
 /** A ledger cell as written; one whose every word names a source reads "In Evidence" (the row's trace). */
-const written = (text: string) => {
-  const cell = readerCell(text);
-  return cell === "" || cell === "—" || cell === "-" ? "" : cell;
-};
+const written = (text: string) => presentText(readerCell(text));
 /** A ledger label as written; one naming a source is in Evidence, a missing one not stated. */
 const labelOf = (text: string) => {
   const cell = readerCell(text);
@@ -374,11 +372,12 @@ function withFilterEffects(typed: Ledger, filter: Ledger | null): Ledger {
   if (!filter) return typed;
   const side = (key: "strengths" | "weaknesses") =>
     typed[key].map((item) => {
-      if (item.effect || !item.name) return item;
+      if (presentText(item.effect) || !item.name) return item;
       const same = (other: Item) => other.name === item.name;
       const [match, ...more] = filter[key].filter(same);
-      if (!match?.effect || more.length || typed[key].filter(same).length > 1) return item;
-      return { ...item, effect: match.effect, effectLine: match.line };
+      const effect = presentText(match?.effect);
+      if (!match || !effect || more.length || typed[key].filter(same).length > 1) return item;
+      return { ...item, effect, effectLine: match.line };
     });
   return { ...typed, strengths: side("strengths"), weaknesses: side("weaknesses") };
 }
@@ -757,11 +756,13 @@ function RankedColumn({
   title,
   places,
   weakness = false,
+  showEffects,
   href,
 }: {
   title: string;
   places: readonly Place[];
   weakness?: boolean;
+  showEffects: boolean;
   href: ReturnType<typeof leadHref>;
 }) {
   return (
@@ -774,15 +775,17 @@ function RankedColumn({
             <li
               data-trace-item
               key={item?.line ?? `empty-${String(at)}`}
-              className={cx(
-                "grid min-w-0 content-start gap-2 rounded-ds-sm border border-l border-border-subtle p-3",
-                weakness ? "border-l-[var(--color-worse-mark)]" : "border-l-action",
-              )}
+              className="grid min-w-0 content-start gap-2 rounded-ds-sm border border-border-hairline p-3"
             >
               <div className="flex min-w-0 items-start justify-between gap-2">
                 <div className="flex min-w-0 gap-2 text-small">
                   {rank !== undefined && (
-                    <span className="shrink-0 font-mono font-medium text-text-secondary">
+                    <span
+                      className={cx(
+                        "h-fit shrink-0 rounded-ds-xs px-1.5 font-mono font-medium text-text-primary",
+                        weakness ? "bg-pastel-red-fill" : "bg-pastel-blue-fill",
+                      )}
+                    >
                       #{rank}
                     </span>
                   )}
@@ -807,26 +810,33 @@ function RankedColumn({
               </div>
               {item ? (
                 <>
-                  <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-small">
-                    <dt className="font-medium text-text-secondary">Why</dt>
-                    <dd className="wrap-anywhere">
+                  <dl className="grid min-w-0 gap-y-1 text-small">
+                    <dt className="font-medium text-text-small-strong">Why</dt>
+                    <dd className="wrap-anywhere text-text-primary">
                       <GapOr
                         text={item.why || item.mechanism}
                         subject={`${item.label}, why`}
                         href={href(item.line)}
                       />
                     </dd>
-                    <dt className="font-medium text-text-secondary">Credit effect</dt>
-                    <dd className="wrap-anywhere">
-                      <GapOr
-                        text={item.effect}
-                        subject={`${item.label}, credit effect`}
-                        href={href(item.line)}
-                      />
-                      {item.effectLine !== undefined && (
-                        <Trace href={href(item.effectLine)} name={`${item.label}: credit effect`} />
-                      )}
-                    </dd>
+                    {showEffects && (
+                      <>
+                        <dt className="mt-1 font-medium text-text-small-strong">Credit effect</dt>
+                        <dd className="flex flex-wrap items-center gap-2 wrap-anywhere text-text-primary">
+                          <GapOr
+                            text={presentText(item.effect)}
+                            subject={`${item.label}, credit effect`}
+                            href={href(item.line)}
+                          />
+                          {item.effectLine !== undefined && (
+                            <Trace
+                              href={href(item.effectLine)}
+                              name={`${item.label}: credit effect`}
+                            />
+                          )}
+                        </dd>
+                      </>
+                    )}
                   </dl>
                   {item.figure && (
                     <a
@@ -874,7 +884,9 @@ function rankedSlot(lead: LeadProps) {
   const placesOf = ledger?.oneSequence ? sequencePlaces : sidePlaces;
   const strengths = placesOf(ledger?.strengths ?? []);
   const weaknesses = placesOf(ledger?.weaknesses ?? []);
-  const selected = [...strengths, ...weaknesses].flatMap(({ item }) => item?.line ?? []);
+  const places = [...strengths, ...weaknesses];
+  const showEffects = places.some(({ item }) => Boolean(presentText(item?.effect)));
+  const selected = places.flatMap(({ item }) => item?.line ?? []);
   const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
   const fallback = selected.length
     ? []
@@ -892,8 +904,19 @@ function rankedSlot(lead: LeadProps) {
     content: (
       <div className="grid gap-4">
         <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
-          <RankedColumn title="Strengths" places={strengths} href={leadHref(lead)} />
-          <RankedColumn title="Weaknesses" places={weaknesses} href={leadHref(lead)} weakness />
+          <RankedColumn
+            title="Strengths"
+            places={strengths}
+            showEffects={showEffects}
+            href={leadHref(lead)}
+          />
+          <RankedColumn
+            title="Weaknesses"
+            places={weaknesses}
+            showEffects={showEffects}
+            href={leadHref(lead)}
+            weakness
+          />
         </div>
         {fallback.map((block) => (
           <CreditPassage key={block.line} lead={lead} block={block} heading="Unranked findings" />
@@ -1047,21 +1070,18 @@ function Transmission({
   const href = leadHref(lead);
   const graph =
     map.state === "ready" && map.edges.length > 1 && !map.gaps.length
-      ? edgeMap(
-          {
-            line: map.line,
-            headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
-            rows: map.edges.map(({ from, relationship, type, to }) => [
-              from,
-              relationship,
-              type,
-              to,
-              "",
-            ]),
-            evidenceInDrawer: true,
-          },
-          { scrollWhenWide: true },
-        )
+      ? edgeMap({
+          line: map.line,
+          headers: ["From", "Relationship", "Edge type", "To", "Evidence"],
+          rows: map.edges.map(({ from, relationship, type, to }) => [
+            from,
+            relationship,
+            type,
+            to,
+            "",
+          ]),
+          evidenceInDrawer: true,
+        })
       : null;
   if (graph && map.state === "ready") {
     return (
@@ -1091,7 +1111,7 @@ function Transmission({
 const creditSlots: readonly ModuleSlot[] = [
   {
     id: "ranked-findings",
-    size: "list",
+    size: "table",
     title: RANKED,
     label: "Ranked findings",
     read: rankedSlot,

@@ -1,4 +1,5 @@
 import { MissingValue } from "@/components/gap/MissingValue";
+import { Expanding } from "@/components/kit/Expanding";
 import type { OutputEntry, Row } from "../../publishedReport";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
@@ -106,10 +107,11 @@ function WrittenAnswers({
           key={line}
           className="flex min-w-0 items-start gap-2 border-t border-border-hairline pt-2"
         >
-          <details className="min-w-0 flex-1">
-            <summary className="min-h-8 cursor-pointer rounded-ds-xs py-1 font-medium wrap-anywhere text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
-              {text}
-            </summary>
+          <Expanding
+            className="min-w-0 flex-1"
+            summary={<span className="min-w-0 wrap-anywhere">{text}</span>}
+            triggerClassName="min-h-8 w-full py-1 text-text-primary focus-visible:outline-focus"
+          >
             <div className="flex min-w-0 items-start justify-between gap-2 py-2">
               <div className="reading-copy grid min-w-0 gap-2 text-body wrap-anywhere text-text-secondary">
                 {answer?.state && <p className="text-small font-medium">{answer.state}</p>}
@@ -136,7 +138,7 @@ function WrittenAnswers({
                 <Trace href={href(answer.line)} name={`Answer to ${text}`} />
               )}
             </div>
-          </details>
+          </Expanding>
           <Trace href={href(line)} name={text} />
         </li>
       ))}
@@ -174,10 +176,10 @@ const slots: readonly ModuleSlot[] = [
   },
   {
     id: "research-catalysts",
-    size: "list",
+    size: "table",
     title: CATALYSTS,
     label: "Catalysts",
-    read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS),
+    read: (lead) => datedSlot(lead, CATALYSTS, CATALYSTS, true),
   },
 ];
 

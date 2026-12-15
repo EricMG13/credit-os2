@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from account_fixtures import get_or_make_account
 from signal_ai_fakes import FakeModel, write_ruling
 from signal_ai_fakes import environ as key_environ
 from signal_app import PAGE, Live, short_folder, start_serving
@@ -116,17 +117,16 @@ def mint_account(accounts_dir: Path, name: str, profile_type: str) -> str:
     now = datetime.now(UTC)
     db = account_store.open_db(accounts_dir)
     try:
-        account = account_store.register_reader(
+        account = get_or_make_account(
             db,
+            name,
+            "signal-test@example.org",
+            profile_type,
+            now=now,
             tenant_id="00000000-0000-4000-8000-000000000001",
             object_id="00000000-0000-4000-8000-000000000002",
-            name=name,
-            email="signal-test@example.org",
-            given_name=None,
-            family_name=None,
-            now=now,
         )
-        if profile_type != "reader":
+        if account.profile_type != profile_type:
             account_store.set_profile_type(db, account.id, profile_type)
         return account_sessions.mint_session(db, account.id, now=now)
     finally:
@@ -1085,7 +1085,7 @@ def test_a_store_that_cannot_be_opened_stops_start_up_with_one_message(
     with pytest.raises(OSError) as refused:
         react_frontend.serve(root, web=web, port=0, environ={})
     message = str(refused.value)
-    assert message.startswith(f"cannot open the store under {root}: ")
+    assert message.startswith(f"cannot open the store under {root.resolve()}: ")
     assert "exists" in message  # the cause, as the system words it
     assert reached == [] and passes.events == []  # no scheduler loop, no recovery, no pass
     capsys.readouterr()
@@ -1146,7 +1146,7 @@ def test_a_store_made_by_another_build_stops_start_up(
     with pytest.raises(OSError) as refused:
         react_frontend.serve(root, web=web, port=0, environ={})
     assert str(refused.value) == (
-        f"cannot open the store under {root}: the store was made by a newer build"
+        f"cannot open the store under {root.resolve()}: the store was made by a newer build"
     )
     assert passes.events == []
 

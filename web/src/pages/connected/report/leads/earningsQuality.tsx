@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BarCell } from "@/components/kit/BarCell";
 import { Segmented } from "@/components/kit/Segmented";
+import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
 import { displayNumber } from "@/utils/displayNumber";
 import { PublishedTable } from "../../ReportContent";
 import { PublishedSource } from "../PublishedTrace";
@@ -365,6 +366,10 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
     ),
   );
   const amount = (value: string) => displayNumber(value, model.unit, "table");
+  const deltaOf = (value: string) =>
+    /^[–—-]?$/.test(value.trim()) ? "–" : financialCell(polishQualityLabel(value) || value);
+  const showEbitda = selected.rows.some(({ ebitda }) => amount(ebitda) !== "–");
+  const showDelta = selected.rows.some(({ delta }) => deltaOf(delta) !== "–");
   const sameDebt = Boolean(selected.isBase) || /^same debt\b/i.test(selected.label);
   const debt = sameDebt ? model.debt : "";
   // Each basis in a metric-shaped table shares the row's source, so the tile uses one
@@ -410,20 +415,24 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
         />
       )}
       <table className="w-full border-collapse text-small">
-        <thead className="text-text-secondary">
+        <thead className="text-text-small-strong">
           <tr>
             <th scope="col" className="py-2 text-left">
               EBITDA basis
             </th>
-            <th scope="col" className="px-2 py-2 text-right">
-              EBITDA
-            </th>
+            {showEbitda && (
+              <th scope="col" className="px-2 py-2 text-right">
+                EBITDA
+              </th>
+            )}
             <th scope="col" className="w-2/5 px-2 py-2 text-left">
               Leverage
             </th>
-            <th scope="col" className="py-2 text-right">
-              vs reported
-            </th>
+            {showDelta && (
+              <th scope="col" className="py-2 text-right">
+                vs reported
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -442,7 +451,9 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
                 <th scope="row" className="py-2 text-left font-medium">
                   {label}
                 </th>
-                <td className="px-2 py-2 text-right tabular-nums">{amount(ebitda)}</td>
+                {showEbitda && (
+                  <td className="px-2 py-2 text-right tabular-nums">{amount(ebitda)}</td>
+                )}
                 <td className="px-2 py-2">
                   <BarCell
                     text={
@@ -454,9 +465,7 @@ function LeverageLadder({ lead, model }: { lead: LeadProps; model: Ladder }) {
                     valueWidth="w-12"
                   />
                 </td>
-                <td className="py-2 text-right tabular-nums">
-                  {delta ? financialCell(polishQualityLabel(delta) || delta) : "–"}
-                </td>
+                {showDelta && <td className="py-2 text-right tabular-nums">{deltaOf(delta)}</td>}
               </tr>
             );
           })}
@@ -482,6 +491,14 @@ function supportLabelOf(verdict: string) {
     )?.[1];
   return statedGroup ?? (polishQualityLabel(verdict) || "–");
 }
+
+const SUPPORT_ROLES = new Map<string, PastelRole>([
+  ["supported", "green"],
+  ["partly supported", "amber"],
+  ["challenged", "red"],
+  ["not supported", "red"],
+  ["rejected", "red"],
+]);
 
 function addBackSlot(lead: LeadProps) {
   const register = tableUnder(lead.entry, "T1D.1 Add-Back Register");
@@ -534,9 +551,12 @@ function addBackSlot(lead: LeadProps) {
         numeric={new Set([1])}
         drawCell={(column, cell) =>
           column === 2 && cell !== "–" ? (
-            <span className="inline-flex items-center rounded-ds-sm bg-surface-subtle px-2 py-0.5 text-caption font-medium text-text-secondary">
+            <StatusChip
+              role={SUPPORT_ROLES.get(cell.toLowerCase()) ?? null}
+              className="h-auto min-h-6 py-0.5 whitespace-normal"
+            >
               {cell}
-            </span>
+            </StatusChip>
           ) : undefined
         }
         rowSource={(line, label) => {
@@ -566,7 +586,7 @@ function addBackSlot(lead: LeadProps) {
 const qualitySlots: readonly ModuleSlot[] = [
   {
     id: "leverage-ladder",
-    size: "chart",
+    size: "table",
     title: "Leverage ladder",
     label: "Leverage ladder",
     read: (lead) => {

@@ -18,13 +18,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from account_fixtures import account as value_account
 from openpyxl import load_workbook
 from rv_book_workbook import build_rv_book, loan_row, v3_book
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow import rv_book
 from deploy_workflow.accounts import screens, screens_v2
-from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS, Scorecard
 from deploy_workflow.credit_os.source import sections_of
@@ -245,7 +245,9 @@ def test_run_owner_lookup(tmp_path: Path) -> None:
 def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, int]) -> None:
     layout = Layout(tmp_path)
     library = hashlib.sha256(_publish(layout)).hexdigest()
-    account = Account(7, "tenant", "oid", "A", "a@example.test", None, None, "analyst", NOW, False)
+    account = value_account(
+        7, "A", "a@example.test", "analyst", tenant_id="tenant", object_id="oid", created_at=NOW
+    )
     principal = Principal(account, "account")
     accounts = tmp_path / "accounts"
     accounts.mkdir(mode=0o700)

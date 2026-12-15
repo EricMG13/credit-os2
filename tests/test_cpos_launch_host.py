@@ -654,6 +654,7 @@ def test_ak24_the_existing_replay_into_a_delivered_folder_test_passes_unedited()
         check=False,
     )
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-    assert "2 passed" in result.stdout  # the base parametrizes it over two providers
+    # parametrized over the three widths of the `provider` fixture
+    assert "3 passed" in result.stdout
     assert "skipped" not in result.stdout
     assert "failed" not in result.stdout

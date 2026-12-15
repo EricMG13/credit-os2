@@ -40,7 +40,7 @@ export function ReasonNotes({ notes, href }: { notes: readonly Note[]; href: Not
   const to = href(cited[0]?.line);
   const count = `${String(cited.length)} notes on this figure cite a source`;
   return (
-    <ul className="mt-auto flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-secondary">
+    <ul className="mt-auto flex flex-col gap-1.5 border-t border-border-hairline pt-3 text-caption font-normal text-text-small-strong">
       {shown.map((note, at) => (
         <li key={at} className="wrap-anywhere">
           <NoteText note={note} href={href} />
