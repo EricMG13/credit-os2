@@ -1,0 +1,500 @@
+// The Model as a spreadsheet: Excel column letters and row numbers, sticky headings, collapsible
+// groups, arrow and Tab navigation, inline overrides and multi-cell paste.
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from "react";
+import { ChevronDown, ChevronRight } from "@untitledui/icons";
+import { columnLetter, parseTsvPaste, type EvaluatedModel } from "../engines/modelEngine";
+import type { ModelPeriod, ModelRow, ModelSection, SnapshotPayload } from "../types";
+import { CommitInput, type CellRef } from "./FormulaBar";
+
+type Model = SnapshotPayload["model"];
+
+const GROUP_STYLE: Record<ModelPeriod["group"], { title: string; tone: string }> = {
+  quarterly: { title: "Quarterly", tone: "bg-surface-subtle text-text-secondary" },
+  ytd: { title: "YTD", tone: "bg-surface-subtle text-text-secondary" },
+  historic: { title: "Historic", tone: "bg-surface-subtle text-text-secondary" },
+  ltm: { title: "LTM", tone: "bg-surface-subtle text-text-secondary" },
+  pf: { title: "PF", tone: "bg-surface-subtle text-text-secondary" },
+  base: { title: "Base case", tone: "bg-surface-selected text-action" },
+  downside: { title: "Downside case", tone: "bg-pastel-amber-fill text-pastel-amber-ink" },
+};
+
+const AS_REPORTED = "As reported";
+
+// A scrolling grid is a named region the keyboard can focus to scroll it.
+const SCROLL_FOCUS = { tabIndex: 0 };
+
+type Line =
+  | { kind: "section"; section: ModelSection; no: number }
+  | { kind: "row"; row: ModelRow; no: number; depth: number; parent: boolean; printed: boolean };
+
+// Row numbers follow the engine's coordinates: headings on row 1, then each section's title row and
+// its rows, whether or not a group is folded away.
+function layout(
+  model: Model,
+  folded: ReadonlySet<string>,
+  asReportedOpen: boolean,
+): { lines: Line[]; rows: ModelRow[] } {
+  const byId = new Map(model.sections.flatMap((s) => s.rows).map((row) => [row.id, row]));
+  const parents = new Set(model.sections.flatMap((s) => s.rows).map((row) => row.groupParentId));
+  const depthOf = (row: ModelRow): number => {
+    let depth = 0;
+    let up = row.groupParentId === null ? undefined : byId.get(row.groupParentId);
+    while (up !== undefined && depth < 20) {
+      depth += 1;
+      up = up.groupParentId === null ? undefined : byId.get(up.groupParentId);
+    }
+    return depth;
+  };
+  const hidden = (row: ModelRow): boolean => {
+    for (let id = row.groupParentId, hops = 0; id !== null && hops < 20; hops += 1) {
+      if (folded.has(id)) return true;
+      id = byId.get(id)?.groupParentId ?? null;
+    }
+    return false;
+  };
+  const lines: Line[] = [];
+  const rows: ModelRow[] = [];
+  let no = 1;
+  for (const section of model.sections) {
+    no += 1;
+    lines.push({ kind: "section", section, no });
+    for (const row of section.rows) {
+      no += 1;
+      if ((section.title === AS_REPORTED && !asReportedOpen) || hidden(row)) continue;
+      lines.push({
+        kind: "row",
+        row,
+        no,
+        depth: depthOf(row),
+        parent: parents.has(row.id),
+        printed: section.title !== AS_REPORTED,
+      });
+      rows.push(row);
+    }
+  }
+  return { lines, rows };
+}
+
+const keyOf = (rowId: string, periodId: string): string => `${rowId}:${periodId}`;
+
+function bands(periods: readonly ModelPeriod[]): { group: ModelPeriod["group"]; span: number }[] {
+  const out: { group: ModelPeriod["group"]; span: number }[] = [];
+  for (const period of periods) {
+    const last = out.at(-1);
+    if (last?.group === period.group) last.span += 1;
+    else out.push({ group: period.group, span: 1 });
+  }
+  return out;
+}
+
+export function ModelSheet({
+  model,
+  evaluated,
+  periods,
+  editable,
+  selected,
+  onSelect,
+  highlighted,
+  onCommit,
+  onClear,
+  onPaste,
+}: {
+  model: Model;
+  evaluated: EvaluatedModel;
+  periods: readonly ModelPeriod[];
+  editable: boolean;
+  selected: CellRef | null;
+  onSelect: (cell: CellRef | null) => void;
+  highlighted: ReadonlySet<string>;
+  onCommit: (cell: CellRef, text: string) => void;
+  onClear: (cell: CellRef) => void;
+  onPaste: (values: Record<string, number>) => void;
+}) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [asReportedOpen, setAsReportedOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const table = useRef<HTMLTableElement>(null);
+  const { lines, rows } = useMemo(
+    () => layout(model, folded, asReportedOpen),
+    [model, folded, asReportedOpen],
+  );
+  const selectedKey = selected === null ? null : keyOf(selected.rowId, selected.periodId);
+  const visible =
+    selected !== null &&
+    rows.some((row) => row.id === selected.rowId) &&
+    periods.some((period) => period.id === selected.periodId);
+  // The one cell in the tab order: the selection, else the first cell drawn.
+  const first =
+    rows[0] === undefined || periods[0] === undefined ? null : keyOf(rows[0].id, periods[0].id);
+  const tabKey = visible ? selectedKey : first;
+  const wasEditing = useRef(false);
+
+  // A selection that a toggle or a fold has hidden is dropped.
+  useEffect(() => {
+    if (selected !== null && !visible) onSelect(null);
+  }, [selected, visible, onSelect]);
+
+  // Keyboard moves follow the selection: focus the cell it lands on, when focus is in the grid or
+  // an inline edit has just closed and left it on the page body.
+  useEffect(() => {
+    const grid = table.current;
+    const closed = wasEditing.current && editing === null;
+    wasEditing.current = editing !== null;
+    if (selectedKey === null || editing !== null || grid === null) return;
+    const active = grid.ownerDocument.activeElement;
+    if (!grid.contains(active) && !(closed && active === grid.ownerDocument.body)) return;
+    for (const cell of grid.querySelectorAll<HTMLElement>("[data-cell]")) {
+      if (cell.dataset.cell === selectedKey) cell.focus();
+    }
+  }, [selectedKey, editing]);
+
+  const move = (rowStep: number, colStep: number) => {
+    if (selected === null) return false;
+    const r = rows.findIndex((row) => row.id === selected.rowId);
+    const c = periods.findIndex((period) => period.id === selected.periodId);
+    const row = rows[r + rowStep];
+    const period = periods[c + colStep];
+    if (r < 0 || c < 0 || row === undefined || period === undefined) return false;
+    onSelect({ rowId: row.id, periodId: period.id });
+    return true;
+  };
+
+  // Tab runs along the row, then on to the next row's first column.
+  const tab = (back: boolean) => {
+    if (move(0, back ? -1 : 1)) return true;
+    const next = rows[rows.findIndex((row) => row.id === selected?.rowId) + (back ? -1 : 1)];
+    const period = back ? periods.at(-1) : periods[0];
+    if (next === undefined || period === undefined) return false;
+    onSelect({ rowId: next.id, periodId: period.id });
+    return true;
+  };
+
+  const onKey = (event: KeyboardEvent, cell: CellRef, row: ModelRow) => {
+    if (editing !== null) return;
+    const moved: Record<string, () => boolean> = {
+      ArrowUp: () => move(-1, 0),
+      ArrowDown: () => move(1, 0),
+      ArrowLeft: () => move(0, -1),
+      ArrowRight: () => move(0, 1),
+      Tab: () => tab(event.shiftKey),
+    };
+    const go = moved[event.key];
+    if (go !== undefined) {
+      if (go()) event.preventDefault();
+      return;
+    }
+    if (!editable || !row.editable) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      setEditing(keyOf(cell.rowId, cell.periodId));
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      if (evaluated.cells[keyOf(cell.rowId, cell.periodId)]?.isOverridden === true) {
+        event.preventDefault();
+        onClear(cell);
+      }
+    }
+  };
+
+  const paste = (event: ClipboardEvent) => {
+    if (!editable || selected === null || editing !== null) return;
+    const grid = parseTsvPaste(event.clipboardData.getData("text/plain"));
+    const r0 = rows.findIndex((row) => row.id === selected.rowId);
+    const c0 = periods.findIndex((period) => period.id === selected.periodId);
+    if (r0 < 0 || c0 < 0) return;
+    event.preventDefault();
+    const values: Record<string, number> = {};
+    let skipped = 0;
+    grid.forEach((line, dr) => {
+      line.forEach((figure, dc) => {
+        const row = rows[r0 + dr];
+        const period = periods[c0 + dc];
+        if (row === undefined || period === undefined) return;
+        if (figure === null || !row.editable) skipped += 1;
+        else values[keyOf(row.id, period.id)] = figure;
+      });
+    });
+    const count = Object.keys(values).length;
+    if (count > 0) onPaste(values);
+    setStatus(
+      skipped > 0
+        ? `Pasted ${String(count)} values; skipped ${String(skipped)} read-only cells`
+        : `Pasted ${String(count)} values`,
+    );
+  };
+
+  const toggleFold = (id: string) => {
+    setFolded((now) => {
+      const next = new Set(now);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
+
+  const span = periods.length + 2;
+  const stick = "sticky z-10 bg-surface-card";
+
+  return (
+    <div className="space-y-1">
+      <div
+        {...SCROLL_FOCUS}
+        role="region"
+        aria-label="Model grid"
+        className="max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card"
+      >
+        <table
+          ref={table}
+          role="grid"
+          aria-label="Model"
+          className="min-w-full border-separate border-spacing-0 text-sm"
+          onPaste={paste}
+        >
+          <thead>
+            <tr>
+              <th scope="col" className={`${stick} left-0 top-0 z-30 h-8 w-10 min-w-10`} />
+              <th scope="col" className={`${stick} left-10 top-0 z-30 h-8 min-w-56`} />
+              {bands(periods).map((band, index) => (
+                <th
+                  key={`${band.group}${String(index)}`}
+                  scope="colgroup"
+                  colSpan={band.span}
+                  className={`sticky top-0 z-20 h-8 border-l border-border-hairline px-3 text-xs font-medium ${GROUP_STYLE[band.group].tone}`}
+                >
+                  {GROUP_STYLE[band.group].title}
+                </th>
+              ))}
+            </tr>
+            <tr>
+              <th scope="col" className={`${stick} left-0 top-8 z-30 h-8 w-10 min-w-10`} />
+              <th
+                scope="col"
+                className={`${stick} left-10 top-8 z-30 h-8 min-w-56 border-b border-border-container px-3 text-left text-xs font-medium text-text-secondary`}
+              >
+                Line item
+              </th>
+              {periods.map((period) => (
+                <th
+                  key={period.id}
+                  scope="col"
+                  className="sticky top-8 z-20 h-8 min-w-24 border-b border-l border-border-container bg-surface-card px-3 text-right"
+                >
+                  <span className="mr-2 font-mono text-xs text-text-secondary">
+                    {columnLetter(model.periods.indexOf(period) + 1)}
+                  </span>
+                  <span className="text-xs font-medium text-text-primary">
+                    {period.compactLabel}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((line) =>
+              line.kind === "section" ? (
+                <tr
+                  key={line.section.id}
+                  className={line.section.title === AS_REPORTED ? "print:hidden" : undefined}
+                >
+                  <td
+                    className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
+                  >
+                    {line.no}
+                  </td>
+                  <th
+                    scope="rowgroup"
+                    colSpan={span - 1}
+                    className="h-8 border-b border-border-hairline bg-surface-subtle px-3 text-left text-sm font-semibold text-text-primary"
+                  >
+                    {line.section.title === AS_REPORTED ? (
+                      <button
+                        type="button"
+                        aria-expanded={asReportedOpen}
+                        className="inline-flex min-h-8 items-center gap-1 print:hidden"
+                        onClick={() => {
+                          setAsReportedOpen((open) => !open);
+                        }}
+                      >
+                        {asReportedOpen ? (
+                          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        {line.section.title}
+                      </button>
+                    ) : (
+                      line.section.title
+                    )}
+                  </th>
+                </tr>
+              ) : (
+                <tr key={line.row.id} className={line.printed ? undefined : "print:hidden"}>
+                  <td
+                    className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
+                  >
+                    {line.no}
+                  </td>
+                  <th
+                    scope="row"
+                    className={`${stick} left-10 h-8 min-w-56 whitespace-nowrap border-b border-border-hairline px-3 text-left text-sm ${isSubtotal(line.row) ? "border-t border-t-border-container font-medium text-text-primary" : "font-normal text-text-primary"}`}
+                    style={{
+                      paddingLeft: `${String(0.75 + line.depth + (line.row.style === "indent" ? 1 : 0))}rem`,
+                    }}
+                  >
+                    {line.parent ? (
+                      <button
+                        type="button"
+                        aria-expanded={!folded.has(line.row.id)}
+                        aria-label={`${folded.has(line.row.id) ? "Expand" : "Collapse"} ${line.row.label}`}
+                        className="inline-flex min-h-8 items-center gap-1 text-left"
+                        onClick={() => {
+                          toggleFold(line.row.id);
+                        }}
+                      >
+                        {folded.has(line.row.id) ? (
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        {line.row.display}
+                      </button>
+                    ) : (
+                      line.row.display
+                    )}
+                  </th>
+                  {periods.map((period) => {
+                    const cell: CellRef = { rowId: line.row.id, periodId: period.id };
+                    const key = keyOf(cell.rowId, cell.periodId);
+                    return (
+                      <SheetCell
+                        key={period.id}
+                        cellKey={key}
+                        row={line.row}
+                        evaluated={evaluated}
+                        selected={key === selectedKey}
+                        tabbable={key === tabKey}
+                        lit={highlighted.has(key)}
+                        editing={editing === key}
+                        editable={editable}
+                        onSelect={() => {
+                          onSelect(cell);
+                        }}
+                        onKey={(event) => {
+                          onKey(event, cell, line.row);
+                        }}
+                        onEdit={() => {
+                          setEditing(key);
+                        }}
+                        onCommit={(text) => {
+                          setEditing(null);
+                          onCommit(cell, text);
+                        }}
+                        onCancel={() => {
+                          setEditing(null);
+                        }}
+                      />
+                    );
+                  })}
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+      {status !== "" && (
+        <p role="status" className="text-xs text-text-secondary">
+          {status}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Row styles written by the template: plain, indent, subtotal, ratio and memo.
+const isSubtotal = (row: ModelRow): boolean => row.style === "subtotal";
+const isRatio = (row: ModelRow): boolean =>
+  row.style === "ratio" || row.style === "memo" || row.formatKind !== "money";
+
+function SheetCell({
+  cellKey,
+  row,
+  evaluated,
+  selected,
+  tabbable,
+  lit,
+  editing,
+  editable,
+  onSelect,
+  onKey,
+  onEdit,
+  onCommit,
+  onCancel,
+}: {
+  cellKey: string;
+  row: ModelRow;
+  evaluated: EvaluatedModel;
+  selected: boolean;
+  tabbable: boolean;
+  lit: boolean;
+  editing: boolean;
+  editable: boolean;
+  onSelect: () => void;
+  onKey: (event: KeyboardEvent) => void;
+  onEdit: () => void;
+  onCommit: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const cell = evaluated.cells[cellKey];
+  const text = cell === undefined || cell.display.trim() === "" ? "–" : cell.display;
+  const overridden = cell?.isOverridden === true;
+  const tone = [
+    "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums",
+    overridden
+      ? "text-pastel-amber-ink"
+      : isRatio(row)
+        ? "not-italic text-text-secondary"
+        : "text-text-primary",
+    isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
+    "border-b",
+    lit ? "bg-surface-selected ring-1 ring-inset ring-action" : "",
+    selected ? "ring-2 ring-inset ring-action" : "",
+    editable && row.editable ? "cursor-cell" : "",
+  ].join(" ");
+  return (
+    <td
+      role="gridcell"
+      tabIndex={tabbable ? 0 : -1}
+      aria-selected={selected}
+      data-cell={cellKey}
+      data-highlighted={lit ? "true" : undefined}
+      data-overridden={overridden ? "true" : undefined}
+      className={tone}
+      onClick={onSelect}
+      onKeyDown={onKey}
+      onDoubleClick={() => {
+        if (editable && row.editable) onEdit();
+      }}
+    >
+      {editing ? (
+        <CommitInput
+          focus
+          initial={text === "–" ? "" : text}
+          label={`Edit ${row.label}`}
+          className="min-h-8 w-full bg-surface-card text-right font-mono text-sm tabular-nums text-text-primary"
+          onCommit={onCommit}
+          onCancel={onCancel}
+        />
+      ) : overridden ? (
+        <span className="border-b border-dotted border-warning-mark">{text}</span>
+      ) : (
+        text
+      )}
+    </td>
+  );
+}
