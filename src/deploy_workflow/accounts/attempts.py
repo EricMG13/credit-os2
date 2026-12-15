@@ -170,6 +170,18 @@ def known_device(db: sqlite3.Connection, account_id: int, token: str) -> bool:
     return found is not None
 
 
+def known_device_of(db: sqlite3.Connection, email_key: str, token: str) -> bool:
+    """Whether `token` is a device of the account with this sign-in email key: one read."""
+    if _TOKEN_SHAPE.fullmatch(token) is None:
+        return False
+    found = db.execute(
+        "SELECT 1 FROM devices AS d JOIN accounts AS a ON a.id=d.account_id"
+        " WHERE d.token_hash=? AND a.email_key=?",
+        (_key(token), email_key),
+    ).fetchone()
+    return found is not None
+
+
 def forget_in(db: sqlite3.Connection, account_id: int) -> None:
     """Drop the account's devices and their `p:dev` rows, inside the caller's transaction."""
     _need_transaction(db, "forgetting browsers")
