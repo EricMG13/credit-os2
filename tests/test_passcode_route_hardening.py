@@ -150,10 +150,8 @@ def test_admin_create_and_reset_return_single_transaction_summary(
     assert reset_reply.status == 200
     assert reset_reply.json["account"]["state"] == "invited"
     assert reset_reply.json["account"]["disabled"] is False
-    assert (
-        reset_reply.json["account"]["invite_expires_at"]
-        == reset_reply.json["invite"]["expires_at"]
-    )
+    reset = reset_reply.json
+    assert reset["account"]["invite_expires_at"] == reset["invite"]["expires_at"]
 
 
 def test_admin_create_and_reset_roll_back_if_summary_read_fails(
