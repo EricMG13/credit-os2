@@ -19,6 +19,7 @@ import pytest
 
 from deploy_workflow.credit_os import library_store as store
 from react_frontend import library as react_library
+from react_frontend import sources as react_sources
 from react_frontend.library_evidence import _matches_evidence
 
 KEYS = store.RunCacheKeys("d" * 64, "a" * 64, "b" * 64, "c" * 64)
@@ -633,3 +634,78 @@ def test_unpack_rejects_non_bytes_and_oversized_payload(
         store._unpack(zlib.compress(oversized_raw))
     with pytest.raises(store.LibraryStoreError, match="Invalid compressed"):
         store._unpack(exact_blob[:-2])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hard-link publication")
+def test_library_db_is_never_visible_before_its_schema_is_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    original = store._create_schema
+    seen: list[bool] = []
+
+    def create_while_checking(conn: sqlite3.Connection) -> None:
+        seen.append((library / "library.db").exists())
+        original(conn)
+
+    monkeypatch.setattr(store, "_create_schema", create_while_checking)
+    with closing(store.open_db(library, create=True)) as writer:
+        assert store.get_publication_state(writer).revision == 0
+    assert seen == [False]
+    with closing(store.open_db(library, read_only=True)) as reader:
+        assert store.get_publication_state(reader).revision == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hard-link publication")
+def test_failed_first_publish_leaves_no_empty_library_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+
+    def fail(_: sqlite3.Connection) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(store, "_create_schema", fail)
+    with pytest.raises(store.LibraryStoreError):
+        store.open_db(library, create=True)
+    assert list(library.iterdir()) == []
+
+
+def _overlay_run(db: sqlite3.Connection, run: dict, summary: dict) -> dict:
+    write = _run("f1")
+    write.payload["run"] = {"folder": "f1", **run}
+    write.row["run_summary_json"] = json.dumps(summary)
+    store.rebuild_atomic(db, runs=[write], meta_updates={})
+    payload = react_sources._db_payload(db, store.get_run_row(db, "f1"))
+    assert payload is not None
+    return payload["run"]
+
+
+def test_run_overlay_follows_an_incrementally_patched_summary(db: sqlite3.Connection) -> None:
+    run = _overlay_run(
+        db,
+        {
+            "issuerKey": "Group A",
+            "issuerName": "Old",
+            "issuerHeading": "Old heading",
+            "issuerTerms": ["old"],
+            "revisions": [{"folder": "f0"}],
+        },
+        {"issuerKey": "f1", "issuerName": "New"},
+    )
+    assert run == {"folder": "f1", "issuerKey": None, "issuerName": "New"}
+
+
+def test_run_overlay_keeps_grouping_and_current_cross_run_fields(db: sqlite3.Connection) -> None:
+    run = _overlay_run(
+        db,
+        {"issuerKey": "Group A", "issuerName": "Old"},
+        {"issuerKey": "Group B", "issuerName": "New", "issuerTerms": ["t"], "revisions": []},
+    )
+    assert run == {
+        "folder": "f1",
+        "issuerKey": "Group B",
+        "issuerName": "New",
+        "issuerTerms": ["t"],
+        "revisions": [],
+    }

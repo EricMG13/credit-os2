@@ -749,11 +749,8 @@ def _db_coverage_snapshot(db: sqlite3.Connection, flt: admission.AdmissionFilter
     catalogue, runs, outputs, handoffs = [], {}, {}, {}
     for row in _db_run_rows(db, flt, meta):
         part = _db_run_payload(db, row["folder"])
-        current = json.loads(row["run_summary_json"])
         run = part["run"]
-        for field in ("issuerKey", "issuerTerms"):
-            if field in current:
-                run[field] = current[field]
+        library_store.overlay_run_summary(run, json.loads(row["run_summary_json"]), row["folder"])
         catalogue.append(json.loads(row["catalogue_json"]))
         runs[row["run_key"]] = run
         outputs.update(part["outputs"])

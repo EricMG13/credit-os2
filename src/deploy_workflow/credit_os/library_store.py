@@ -335,16 +335,31 @@ def _prepare_shared_db(path: Path) -> None:
         _check_path(path.parent, directory=True)
     else:
         path.parent.chmod(0o755)
+    _publish_staged(path)
+
+
+def _publish_staged(path: Path) -> None:
+    """Expose library.db only once its schema is committed, so a reader never sees it empty."""
     if path.exists(follow_symlinks=False):
         _check_path(path)
         return
-    # Set the mode before exposing the database to concurrent WAL initializers.
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f"{path.name}-") as staged:
-        os.fchmod(staged.fileno(), 0o644)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-stage-")
+    os.close(fd)
+    staged = Path(name)
+    try:
+        db = sqlite3.connect(staged.as_uri() + "?mode=rw", uri=True, isolation_level=None)
         try:
-            os.link(staged.name, path)
+            _configure_db(db, create=True, read_only=True)
+        finally:
+            db.close()
+        # Set the mode before exposing the database to concurrent WAL initializers.
+        staged.chmod(0o644)
+        try:
+            os.link(staged, path)
         except FileExistsError:
             _check_path(path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _read_only_query(path: Path, *, immutable: bool) -> str:
@@ -384,7 +399,7 @@ def open_db(
         if create:
             if os.name == "nt":
                 library_dir.mkdir(parents=True, exist_ok=True)
-                query = "mode=rwc"
+                _publish_staged(path)
             else:
                 _prepare_shared_db(path)
         if read_only:
@@ -407,6 +422,31 @@ def open_db(
 
 def read_meta(db: sqlite3.Connection) -> dict[str, str]:
     return dict(db.execute("SELECT key, value FROM meta"))
+
+
+def overlay_run_summary(run: dict[str, Any], summary: Mapping[str, Any], folder: str) -> None:
+    """Bring a stored run payload up to date with its incrementally patched summary.
+
+    Matches the legacy library: issuer identity fields are overlaid, a group key that
+    became the folder (the issuer is now ungrouped) is cleared, and cross-run keys the
+    summary no longer carries (a deleted sibling) are removed.
+    """
+    if "issuerName" in summary:
+        run["issuerName"] = summary["issuerName"]
+    for field in ("issuerHeading", "issuerTerms", "revisions"):
+        if field in summary:
+            run[field] = summary[field]
+        else:
+            run.pop(field, None)
+    if "issuerKey" in summary:
+        if summary["issuerKey"] != folder:
+            run["issuerKey"] = summary["issuerKey"]
+        elif run.get("issuerKey") != folder:
+            # The publisher uses the folder as a SQL grouping key for an unrecorded issuer.
+            if "issuerKey" in run:
+                run["issuerKey"] = None
+            else:
+                run.pop("issuerKey", None)
 
 
 def get_publication_state(db: sqlite3.Connection) -> PublicationState:

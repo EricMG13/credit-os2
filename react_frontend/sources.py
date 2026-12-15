@@ -412,15 +412,9 @@ def order_catalogue(entries: list[dict[str, Any]]) -> None:
 def _db_payload(db: sqlite3.Connection, row: dict[str, Any]) -> dict[str, Any] | None:
     payload = library_store.get_run_payload(db, row["folder"])
     if payload is not None:
-        summary = json.loads(row["run_summary_json"])
-        run = payload["run"]
-        # The index uses the folder as a key for ungrouped issuers. Keep the payload's
-        # original representation for that case.
-        if "issuerKey" in summary and summary["issuerKey"] != row["folder"]:
-            run["issuerKey"] = summary["issuerKey"]
-        for field in ("issuerHeading", "issuerTerms", "revisions"):
-            if field in summary:
-                run[field] = summary[field]
+        library_store.overlay_run_summary(
+            payload["run"], json.loads(row["run_summary_json"]), row["folder"]
+        )
     return payload
 
 
