@@ -73,8 +73,8 @@ record, so the note goes in the page text, in square brackets:
   against the original]`, then the OCR text. A page left unread by the page cap, an OCR
   failure or missing tools carries the reason, for example
   `[No extractable text; OCR page cap reached]`, when another page of the file has text. A page
-  OCR reads nothing from stays empty. A file with no readable text stays all empty, so it is
-  still refused at launch;
+  where OCR finds no line holding both a letter and a digit stays empty, with no note. A file
+  with no readable text stays all empty, so it is still refused at launch;
 - a page that is mostly an image: its own text, then `[OCR text added after the page's own
   text: …]` and the OCR text, or, when OCR adds nothing, `[The page is mostly an image with
   little text: …; <reason>]`.

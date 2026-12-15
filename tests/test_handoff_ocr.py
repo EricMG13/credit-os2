@@ -168,3 +168,30 @@ def test_a_scanned_page_says_the_ocr_tools_are_missing(monkeypatch: pytest.Monke
     raw = _make_pdf([_text_stream(FOOTER), b""])
     monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
     assert handoff._read_pages("report.pdf", raw)[1] == f"[{preparation.OCR_UNAVAILABLE}]"
+
+
+def test_a_page_ocr_errors_on_says_so_beside_readable_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = _make_pdf([_text_stream(FOOTER), b""])
+    _mock_ocr(monkeypatch, subprocess.CalledProcessError(1, "tesseract"))
+    pages = handoff._read_pages("report.pdf", raw)
+    assert pages[1] == "[No extractable text; OCR failed: CalledProcessError]"
+
+
+def test_run_start_and_launch_refuse_a_long_scan_alike_without_ocr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the OCR tools missing, a 25-page scan has no readable page: the run-start page and
+    the launch give the same refusal, whichever reads it first."""
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    (folder / "scan.pdf").write_bytes(_make_pdf([b""] * 25))
+    message = "--sources: scan.pdf has no extractable text (scanned image?)"
+    for order in ((True, False), (False, True)):
+        handoff._PAGE_TEXT.clear()
+        for cover_only in order:
+            with pytest.raises(cpos_launch.LaunchRefused) as refused:
+                cpos_launch._issuer_files(folder, tmp_path / ".no", tmp_path, cover_only=cover_only)
+            assert str(refused.value) == message
