@@ -175,19 +175,15 @@ def test_a_locked_store_delays_the_reply_by_a_second_not_thirty(
     assert warnings == ["session renewal failed (SQLITE_BUSY)"]
 
 
-FAILURES = {
-    "operational": sqlite3.OperationalError("database is locked"),
-    "database": sqlite3.DatabaseError("file is not a database"),
-    "store": store.StoreError("the store is broken"),
-    "permission": PermissionError("not readable"),
-}
+FAILURES = [
+    sqlite3.OperationalError("database is locked"),
+    sqlite3.DatabaseError("file is not a database"),
+    store.StoreError("the store is broken"),
+    PermissionError("not readable"),
+]
 
 
-@pytest.mark.parametrize(
-    "case",
-    [(error, route) for error in FAILURES.values() for route in ("raises", "returns")],
-    ids=[f"{name}-{route}" for name in FAILURES for route in ("raises", "returns")],
-)
+@pytest.mark.parametrize("case", [(e, r) for e in FAILURES for r in ("raises", "returns")])
 def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     server: Server,
     accounts: Path,
