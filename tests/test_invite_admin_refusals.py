@@ -85,7 +85,7 @@ def test_a_bad_email_or_name_leaves_the_folder_missing(tmp_path, monkeypatch, em
 
 @pytest.mark.parametrize("extra", [["--code", "{}"], ["--passcode", "{}"], ["{}"]])
 def test_an_extra_argument_is_refused_and_never_repeated(tmp_path, monkeypatch, extra):
-    folder, secret = tmp_path / "store", secrets.token_urlsafe(9)
+    folder, secret = tmp_path / "store", "x" + secrets.token_urlsafe(9)
     argv = ["--accounts-dir", str(folder), "accounts", "invite-admin", "--name", NAME]
     ran = run_cli(monkeypatch, [*argv, "--email", EMAIL, *(x.format(secret) for x in extra)])
     assert (ran.code, ran.out) == (2, "") and secret not in ran.err and not folder.exists()
