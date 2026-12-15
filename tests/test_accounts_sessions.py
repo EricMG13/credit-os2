@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import store
 from deploy_workflow.accounts.sessions import end_session, mint_session, session_account
@@ -21,16 +22,7 @@ URLSAFE = re.compile(r"[A-Za-z0-9_-]+")
 @pytest.fixture
 def db(tmp_path: Path) -> sqlite3.Connection:
     conn = store.open_db(tmp_path / "store")
-    store.register_reader(
-        conn,
-        tenant_id="t-1",
-        object_id="o-1",
-        name="A. Kovac",
-        email="a.kovac@example.org",
-        given_name=None,
-        family_name=None,
-        now=T0,
-    )
+    make_account(conn, "A. Kovac", "a.kovac@example.org", now=T0, tenant_id="t-1", object_id="o-1")
     return conn
 
 

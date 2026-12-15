@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from account_fixtures import account as value_account
 from signal_app import PAGE, Live, short_folder, start_serving
 from test_intel_email_parsers import BBG_LISTING_ROWS, bloomberg_listing_envelope
 
@@ -41,6 +42,21 @@ from deploy_workflow.signal.feeds import Entry
 from react_frontend import make_server, signal_host
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+def _acct(name: str, email: str, profile_type: str, *, disabled: bool = False) -> Account:
+    return value_account(
+        1,
+        name,
+        email,
+        profile_type,
+        tenant_id="t",
+        object_id="o",
+        created_at=NOW,
+        disabled=disabled,
+    )
+
+
 URL = "https://www.spglobal.com/ratings/doc?docId=42"
 BBG_ARTICLE_URL = "https://www.bloomberg.com/news/articles/northbridge"
 VENDOR_PROSE_ONE = "The syndicate now expects EUR 500m of senior notes at 325 bps."
@@ -362,9 +378,9 @@ def test_http_api_signal_host_guards_and_cli_oversize_audit(tmp_path: Path) -> N
     url = urllib.parse.urlsplit(f"/signal/api/sources/{sid}/import-email")
     for acct, exp_st in (
         (None, 401),
-        (Account(1, "t", "o", "D", "d@e.org", None, None, "admin", NOW, True), 401),
-        (Account(1, "t", "o", "R", "r@e.org", None, None, "reader", NOW, False), 403),
-        (Account(1, "t", "o", "A", "a@e.org", None, None, "analyst", NOW, False), 403),
+        (_acct("D", "d@e.org", "admin", disabled=True), 401),
+        (_acct("R", "r@e.org", "reader"), 403),
+        (_acct("A", "a@e.org", "analyst"), 403),
     ):
         with pytest.raises(http_base.Reply) as exc:
             host.answer(_FakeHandler(acct), url)
@@ -431,7 +447,7 @@ class _EmailRequest(http_base.Handler):
         self.command, self.headers = "POST", Message()
         self.headers["Content-Length"] = str(length)
         self.rfile = io.BytesIO(raw)
-        self.account = Account(1, "t", "o", "Admin", "a@e.org", None, None, "admin", NOW, False)
+        self.account = _acct("Admin", "a@e.org", "admin")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")

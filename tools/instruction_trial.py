@@ -203,15 +203,17 @@ class Case:
         return (self.prepared.manifest.parent / spec.path).read_text(encoding="utf-8")
 
     def task(self, module: str, text: str) -> cpos.HandoffTask:
-        """The module's task as CP-OS builds it (`_Modules._dispatch`), with the bundle's
-        handoffs standing for the producers' accepted ones."""
+        """The module's task as CP-OS builds it (`_Modules._dispatch`). `accepted` is the module's
+        upstream chain (R3), in plan order, as CP-OS hands it; unlike CP-OS a chain member missing
+        from the bundle is skipped (only the direct producers are required)."""
         ordered = self.prepared.ordered
-        producers = dependencies(ordered)[module]
+        producers_of = dependencies(ordered)
+        producers = producers_of[module]
         if missing := sorted(producers - set(self.handoffs)):
             raise SystemExit(f"{module}: the bundle has no handoff for {', '.join(missing)}")
         supplied = {m: self.handoffs[m] for m in ordered if m in producers}
-        earlier = ordered[: ordered.index(module)]
-        accepted = {m: self.handoffs[m] for m in earlier if m in self.handoffs}
+        chain = cpos.transitive_producers(producers_of, module)
+        accepted = {m: self.handoffs[m] for m in ordered if m in chain and m in self.handoffs}
         return cpos.HandoffTask(
             self.prepared.plan.run,
             module,
