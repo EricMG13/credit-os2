@@ -19,7 +19,7 @@ export function RiskRubricStrip({ factors }: { factors: SnapshotPayload["scoreca
   const chosen = factors.find((item) => item.factor === selected);
   return (
     <Panel title="Risk rubric">
-      <div className="grid grid-cols-6 gap-1 sm:grid-cols-9 min-[1400px]:grid-cols-[repeat(17,minmax(0,1fr))]">
+      <div className="grid grid-cols-6 gap-1 min-[640px]:grid-cols-9 min-[1400px]:grid-cols-[repeat(17,minmax(0,1fr))]">
         {factors.map((item) => (
           <button
             key={item.factor}
