@@ -95,6 +95,15 @@ async function arm(page, selector, scene) {
       const pageNow = () => armedAt + steps * stepMs;
       performance.now = pageNow;
       const held = new Map();
+      // An animation started while a frame is late would otherwise run on in real time until the
+      // next sample. Hold each one the moment it is created.
+      const nativeAnimate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = nativeAnimate.apply(this, args);
+        held.set(animation, steps);
+        animation.pause();
+        return animation;
+      };
       const advance = () => {
         steps += 1;
         for (const animation of document.getAnimations()) {
@@ -111,6 +120,7 @@ async function arm(page, selector, scene) {
         }
       };
       const release = () => {
+        Element.prototype.animate = nativeAnimate;
         for (const animation of held.keys()) if (animation.playState === "paused") animation.play();
       };
       const before = selected();
@@ -281,14 +291,17 @@ async function checkPaletteShift(dialog, box) {
     if (coverage?.getAttribute("href") !== "/coverage" || library?.getAttribute("href") !== "/")
       throw new Error("S13 palette shift needs Coverage directly above Library");
     const baseline = read();
-    const armedAt = performance.now();
     const frames = [];
+    let ticks = 0;
     window.__s13PaletteShift = new Promise((resolve) => {
-      const tick = (time) => {
+      const tick = () => {
         // Arm before fill so the first frame with Coverage filtered out cannot be missed.
         if (frames.length || (input.value === "library" && !node.contains(coverage)))
           frames.push(read());
-        if (frames.length === 30 || time - armedAt >= 2500) resolve(frames);
+        // The give-up bound counts frames (150 is 2500 ms at 60 Hz), not wall time, so a slow
+        // runner that still draws every frame cannot fail the proof.
+        ticks += 1;
+        if (frames.length === 30 || ticks >= 150) resolve(frames);
         else requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
