@@ -515,39 +515,68 @@ def list_accounts(db: sqlite3.Connection) -> list[Account]:
     return [_account(row) for row in db.execute("SELECT * FROM accounts ORDER BY id")]
 
 
-def account_directory(db: sqlite3.Connection) -> list[dict[str, object]]:
-    """Return the browser-safe account projection and latest sign-in time without writes."""
-    rows = db.execute(
-        "SELECT a.id, a.display_name, a.profile_type, a.disabled, "
-        "MAX(s.created_at) AS signed_in_at "
-        "FROM accounts AS a LEFT JOIN sessions AS s ON s.account_id=a.id "
-        "GROUP BY a.id ORDER BY a.id"
-    ).fetchall()
-    return [_account_summary(row) for row in rows]
+_SUMMARY_SELECT = (
+    "SELECT a.id, a.display_name, a.profile_type, a.disabled, a.email, a.passcode_set_at,"
+    " i.expires_at AS invite_expires_at, MAX(s.created_at) AS signed_in_at"
+    " FROM accounts AS a LEFT JOIN sessions AS s ON s.account_id=a.id"
+    " LEFT JOIN invites AS i ON i.account_id=a.id"
+)
 
 
-def _account_summary(row: sqlite3.Row) -> dict[str, object]:
-    return {
+def account_directory(
+    db: sqlite3.Connection, *, states_at: datetime | None = None
+) -> list[dict[str, object]]:
+    """Return the browser-safe account projection and latest sign-in time without writes.
+
+    Given `states_at`, each row also has the Admin fields `email`, `state` and `invite_expires_at`.
+    """
+    _need_zone(states_at)
+    rows = db.execute(f"{_SUMMARY_SELECT} GROUP BY a.id ORDER BY a.id").fetchall()
+    return [_account_summary(row, states_at) for row in rows]
+
+
+def _need_zone(states_at: datetime | None) -> None:
+    """Refuse a `states_at` without a time zone, before any query or transaction."""
+    if states_at is not None:
+        utc_text(states_at)
+
+
+def _state(row: sqlite3.Row, at: datetime) -> str:
+    """One account's state at `at`: an invite counts until, and not at, its expiry."""
+    if bool(row["disabled"]):
+        return "disabled"
+    if row["passcode_set_at"] is not None:
+        return "active"
+    expires = row["invite_expires_at"]
+    if expires is not None and at < datetime.fromisoformat(expires):
+        return "invited"
+    return "needs_invite"
+
+
+def _account_summary(row: sqlite3.Row, states_at: datetime | None) -> dict[str, object]:
+    summary: dict[str, object] = {
         "id": int(row["id"]),
         "display_name": str(row["display_name"]),
         "profile_type": str(row["profile_type"]),
         "disabled": bool(row["disabled"]),
         "signed_in_at": row["signed_in_at"],
     }
+    if states_at is None:
+        return summary
+    state = _state(row, states_at)
+    summary["email"] = str(row["email"])
+    summary["state"] = state
+    summary["invite_expires_at"] = row["invite_expires_at"] if state == "invited" else None
+    return summary
 
 
-def account_summary(db: sqlite3.Connection, account_id: int) -> dict[str, object] | None:
+def account_summary(
+    db: sqlite3.Connection, account_id: int, *, states_at: datetime | None = None
+) -> dict[str, object] | None:
     """Return one safe browser projection without changing session state."""
-    row = db.execute(
-        "SELECT a.id, a.display_name, a.profile_type, a.disabled, "
-        "MAX(s.created_at) AS signed_in_at "
-        "FROM accounts AS a LEFT JOIN sessions AS s ON s.account_id=a.id "
-        "WHERE a.id=? GROUP BY a.id",
-        (account_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    return _account_summary(row)
+    _need_zone(states_at)
+    row = db.execute(f"{_SUMMARY_SELECT} WHERE a.id=? GROUP BY a.id", (account_id,)).fetchone()
+    return None if row is None else _account_summary(row, states_at)
 
 
 def _name_taken(db: sqlite3.Connection, name: str) -> bool:
@@ -641,6 +670,11 @@ def _disable_account_locked(db: sqlite3.Connection, account_id: int) -> None:
     if cursor.rowcount == 0:
         raise Missing(f"no account {account_id}")
     _revoke_sessions(db, account_id)
+    # Imported here because `attempts` imports this module.
+    from deploy_workflow.accounts import attempts
+
+    db.execute("DELETE FROM invites WHERE account_id=?", (account_id,))
+    attempts.forget_in(db, account_id)
 
 
 def disable_account(db: sqlite3.Connection, account_id: int) -> None:
@@ -666,13 +700,14 @@ def enable_account(db: sqlite3.Connection, account_id: int) -> None:
 
 
 def enable_account_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int
+    db: sqlite3.Connection, actor_id: int, account_id: int, *, states_at: datetime | None = None
 ) -> dict[str, object]:
     """Restore access while keeping the existing profile and requiring a fresh sign-in."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         _enable_account_locked(db, account_id)
-        summary = account_summary(db, account_id)
+        summary = account_summary(db, account_id, states_at=states_at)
         if summary is None:
             raise Missing(f"no account {account_id}")
         return summary
@@ -707,14 +742,15 @@ def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_a
 
 
 def disable_account_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int
+    db: sqlite3.Connection, actor_id: int, account_id: int, *, states_at: datetime | None = None
 ) -> dict[str, object]:
     """Disable an account after rechecking actor authority under the same write lock."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         _require_admin_remains(db, account_id, removes_admin=True)
         _disable_account_locked(db, account_id)
-        summary = account_summary(db, account_id)
+        summary = account_summary(db, account_id, states_at=states_at)
         if summary is None:
             raise Missing(f"no account {account_id}")
         return summary
@@ -734,9 +770,15 @@ def set_profile_type(db: sqlite3.Connection, account_id: int, profile_type: str)
 
 
 def set_profile_type_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int, profile_type: str
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    profile_type: str,
+    *,
+    states_at: datetime | None = None,
 ) -> dict[str, object]:
     """Change a profile after rechecking actor authority under the same write lock."""
+    _need_zone(states_at)
     if profile_type not in PROFILE_TYPES:
         raise StoreError(
             f"invalid profile type {profile_type!r}; expected one of {', '.join(PROFILE_TYPES)}"
@@ -745,7 +787,7 @@ def set_profile_type_as_admin(
         _require_enabled_admin(db, actor_id)
         _require_admin_remains(db, account_id, removes_admin=profile_type != "admin")
         db.execute("UPDATE accounts SET profile_type=? WHERE id=?", (profile_type, account_id))
-        summary = account_summary(db, account_id)
+        summary = account_summary(db, account_id, states_at=states_at)
         if summary is None:
             raise Missing(f"no account {account_id}")
         return summary
