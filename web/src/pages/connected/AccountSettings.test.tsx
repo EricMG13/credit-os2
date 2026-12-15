@@ -27,6 +27,7 @@ const market = {
   reader: "not started",
   tabs: [],
   header_changes: [],
+  notices: [],
   mapping: [],
   bics: { Communications: ["Telecommunications", "Media"] },
   aliases: [],

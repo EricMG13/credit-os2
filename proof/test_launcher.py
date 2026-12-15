@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.runs import Record, cap_of, load_all
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -241,6 +242,18 @@ def submit_ratings_proof(scheduler: Scheduler) -> Record:
     return submit_filing_only_proof(scheduler, "CP-2H")
 
 
+def published_run(layout: Layout, run_id: str) -> dict[str, Any]:
+    with closing(library_store.open_db(layout.engine / "library", immutable=True)) as db:
+        payload = library_store.get_run_payload(db, run_id)
+        row = library_store.get_run_row(db, run_id)
+        assert payload is not None and row is not None
+        return {
+            **payload,
+            "catalogue": json.loads(row["catalogue_json"]),
+            "models": json.loads(library_store.read_meta(db)["models_json"]),
+        }
+
+
 def test_real_scheduler_publishes_dated_market_risk(offline_scheduler: Scheduler) -> None:
     record = submit_filing_only_proof(offline_scheduler, "CP-3D")
     workflow = offline_scheduler.layout.runs / record.id / "workflow.json"
@@ -248,10 +261,7 @@ def test_real_scheduler_publishes_dated_market_risk(offline_scheduler: Scheduler
     [request_path] = workflow.parent.glob("requests/CP-3D/*/1.request.json")
     instructions = json.loads(request_path.read_text())["instructions"]
     assert "\n\nMarket yield chart contract R07 v1." in instructions
-    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
-    workspace = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))[
-        "workspace"
-    ]
+    workspace = published_run(offline_scheduler.layout, record.id)
     published = published_table(workspace, "CP-3D", "Chart data: yield against maturity")
     [secured, unsecured, loan] = [row["cells"] for row in published["rows"]]
     assert secured[:3] == ["Synthetic secured notes", "2030-06-30", "7.0100"]
@@ -270,9 +280,8 @@ def test_real_scheduler_publishes_scoped_ratings_coverage(offline_scheduler: Sch
     assert record.modules == ("CP-2H",)
     workflow = offline_scheduler.layout.runs / record.id / "workflow.json"
     assert json.loads(workflow.read_text())["run"]["requested_modules"] == list(RATINGS_MODULES)
-    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
-    export = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
-    coverage = published_table(export["workspace"], "CP-2H", "Coverage data")
+    workspace = published_run(offline_scheduler.layout, record.id)
+    coverage = published_table(workspace, "CP-2H", "Coverage data")
     rows = {row["cells"][0]: row["cells"][1:4] for row in coverage["rows"]}
     assert len(rows) == 8
     assert rows["rating (Example Ratings / Issuer)"] == ["2025-04-30", "B2", "text"]
@@ -324,9 +333,8 @@ def test_real_scheduler_publishes_recovery_coverage(offline_scheduler: Scheduler
         request["sources"][RECOVERY_NOTICE.name]
         == hashlib.sha256(RECOVERY_NOTICE.read_bytes()).hexdigest()
     )
-    text = (offline_scheduler.layout.engine / "library/data.js").read_text()
-    export = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
-    coverage = published_table(export["workspace"], "CP-4C", "Coverage data")
+    workspace = published_run(offline_scheduler.layout, record.id)
+    coverage = published_table(workspace, "CP-4C", "Coverage data")
     assert [row["cells"][:4] for row in coverage["rows"]] == [
         ["recovery (Base / Senior secured term loan)", "2025-04-30", "100.00", "%"],
         ["recovery (Base / Senior unsecured notes)", "2025-04-30", "37.50", "%"],
@@ -444,16 +452,15 @@ def assert_scoped_report(layout: Layout, run_id: str) -> None:
     assert "Analysis scope: Core analysis and Structural priority." in response
     assert "### T4D.2 Legal entity perimeter" in response
     assert "### T4F." not in response and "### T4C." not in response
-    exported = (layout.engine / "library/data.js").read_text()
-    export = json.loads(exported.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
-    [report] = export["catalogue"]["real"]
+    workspace = published_run(layout, run_id)
+    report = workspace["catalogue"]
     assert (report["id"], report["name"], report["date"]) == (
         run_id,
         "Northbridge Synthetic Group",
         "2025-03-31",
     )
-    assert_published_coverage(export["workspace"])
-    [reader] = export["workspace"]["runs"].values()
+    assert_published_coverage(workspace)
+    reader = workspace["run"]
     assert reader["folder"] == run_id
     assert {row["module"] for row in reader["evidence"]["handoffs"]} == {"CP-0", "CP-1", "CP-4"}
     [legal] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-4"]
@@ -642,29 +649,26 @@ def assert_exported_report(layout: Layout, run_id: str, legal: str) -> None:
     assert request["run"]["as_of"] == "2025-04-30"
     drop = layout.drops / run_id
     assert request["sources"][FILING.name] == verify_upload(drop, drop / "context.json")
-    exported = (layout.engine / "library/data.js").read_text()
-    export = json.loads(exported.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
-    [report] = export["catalogue"]["real"]
+    workspace = published_run(layout, run_id)
+    report = workspace["catalogue"]
     assert report["id"] == run_id
     assert report["name"] == "Example Synthetic Group"
     assert report["date"] == "2025-04-30"
-    assert_published_coverage(export["workspace"])
-    assert_forward_coverage(export["workspace"])
-    assert_credit_and_downside(export["workspace"])
-    assert_liquidity_and_refinancing(export["workspace"])
-    assert_legal_coverage(export["workspace"], legal)
-    assert_security_coverage(export["workspace"])
-    assert_macro_sensitivity(export["workspace"])
-    [reader] = export["workspace"]["runs"].values()
+    assert_published_coverage(workspace)
+    assert_forward_coverage(workspace)
+    assert_credit_and_downside(workspace)
+    assert_liquidity_and_refinancing(workspace)
+    assert_legal_coverage(workspace, legal)
+    assert_security_coverage(workspace)
+    assert_macro_sensitivity(workspace)
+    reader = workspace["run"]
     assert reader["folder"] == run_id
     [evidence] = [row for row in reader["evidence"]["handoffs"] if row["module"] == "CP-2"]
     delivered = (layout.engine / "library" / evidence["href"]).read_text()
     assert "The synthetic issuer shows one observed item." in delivered
-    [financials] = [
-        value for value in export["workspace"]["outputs"].values() if value["module"] == "CP-1"
-    ]
+    [financials] = [value for value in workspace["outputs"].values() if value["module"] == "CP-1"]
     assert "Debt maturities" in [chart["title"] for chart in financials["charts"]]
-    [model] = [model for model in export["workspace"]["models"] if model["cashflow"]]
+    [model] = [model for model in workspace["models"] if model["cashflow"]]
     [revenue] = [row for row in model["cashflow"]["rows"] if row["label"] == "Revenue"]
     assert "1050" in [cell["exact"] for cell in revenue["cells"]]
     statement = model["cashflow"]["written"]

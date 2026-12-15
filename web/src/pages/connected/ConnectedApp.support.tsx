@@ -1,7 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { webcrypto } from "node:crypto";
-import { ConnectedApp } from "./ConnectedApp";
 // The start page is a lazy chunk. Load it with the file, as the single file did through its static
 // StartRun import, so the first test does not wait on a cold import inside findBy*'s 1,000 ms.
 import "./StartRun";
@@ -122,29 +121,6 @@ export function approve() {
 export async function confirmSynthetic(submit: HTMLElement) {
   fireEvent.click(submit);
   fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
-}
-
-export async function reviewSheet(
-  summary: Parameters<typeof testingFetch>[0],
-  mode: "live" | "synthetic" = "synthetic",
-) {
-  testingFetch(
-    summary,
-    undefined,
-    mode === "live"
-      ? {
-          "/connected/context": {
-            ...context,
-            run: { ...context.run, case_kind: "public" },
-            submission_caps_usd: submissionCaps,
-          },
-        }
-      : {},
-  );
-  render(<ConnectedApp path="/start" mode={mode} />);
-  await review();
-  await screen.findByRole("button", { name: /^Submit/ });
-  return screen.getByRole("region", { name: "What will run" });
 }
 
 afterEach(() => {

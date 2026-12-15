@@ -54,6 +54,8 @@ _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
 BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
 BASIS_CALCULATION = re.compile(r"calculation \S+")
+# Beside a page citation: the page's text was read by OCR (the CP-OS checker asks for it).
+BASIS_OCR = "read by OCR"
 # CP-8's two extra items, read only in a CP-8 handoff: the comparison pack (exactly the words) and
 # an earlier run's handoff (a plain name, no digits or file names, and a registered module code).
 # Neither names a page or a handoff of this run, so there is nothing to open.
@@ -195,13 +197,19 @@ def key_index(keys: tuple[str, ...], alternates: frozenset[str] = frozenset()) -
     return KeyIndex(pattern, exact, {k: tuple(v) for k, v in prefixes.items()}, alternates)
 
 
-def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
-    """One locator per page or range the citation lists; a plural marker may list several."""
-    items = [(match["a"], match["b"])]
+def cited_spans(match: re.Match[str]) -> list[tuple[str, str]]:
+    """The (first, last) page texts of a ``MARKER`` + ``NUMBERS`` match, ``last`` empty for one
+    page: a singular marker reads its first page or range only, a plural one the list."""
+    items = [(match["a"], match["b"] or "")]
     if match["marker"].lower() in ("pages", "pp."):
         items += ITEM.findall(match["more"])
+    return items
+
+
+def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
+    """One locator per page or range the citation lists; a plural marker may list several."""
     result = []
-    for first_text, last_text in items:
+    for first_text, last_text in cited_spans(match):
         if max(len(first_text), len(last_text or "")) > MAX_PAGE_DIGITS:
             label = f"p.{first_text[:12]}… · not a page number"
             result.append(locator("gap", label=label, note="the cited number is not a page"))
@@ -299,6 +307,8 @@ def basis_locators(
     for item in (i.strip() for i in line.removeprefix(BASIS).removesuffix(".").split("; ")):
         if BASIS_CALCULATION.fullmatch(item):
             continue  # the library reads calculations from ## Calculations
+        if item == BASIS_OCR:
+            continue  # marks the page citations of its line; the page itself is cited beside it
         if writer == "CP-8" and _cp8_item(item):
             continue  # the comparison pack or an earlier run's handoff: nothing to quote
         if module := BASIS_MODULE.fullmatch(item):

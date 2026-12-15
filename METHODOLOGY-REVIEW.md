@@ -1311,7 +1311,7 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/REF_CP-4A_STEPS.md` | caos-databricks | no | dfff264, 1aeaa27f | `00763966ffa0` |
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/CP-4B_RUNBOOK.md` | caos-databricks | no | dfff264, 592ee83a | `3569763fb850` |
 | CP-4 | `docs/reuse/selected-methods/skills/cp-4-legal-covenant-interpreter/references/REF_CP-4B_STEPS.md` | caos-databricks | no | dfff264, 592ee83a | `8a0cf2ed1669` |
-| CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md` | caos-databricks | yes | dfff264, 592ee83a | `7c18e46a9eb9` |
+| CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/SKILL.md` | caos-databricks | yes | dfff264, 592ee83a | `94d286cfa64e` |
 | CP-4C | `docs/reuse/selected-methods/skills/cp-4c-restructuring-fulcrum/references/REF_CP-4C_STEPS.md` | cp-os | no | not recorded | `1483f4fe9e37` |
 | CP-5 | `docs/reuse/selected-methods/skills/cp-5-evidence-trace-validator/SKILL.md` | cp-os | no | not recorded | `7f21c8712cb4` |
 | CP-5 | `docs/reuse/selected-methods/skills/cp-5-evidence-trace-validator/references/CP-5_RUNBOOK.md` | caos-databricks | no | dfff264, c746ad67 | `b313093b43fc` |
@@ -1320,7 +1320,7 @@ on 2026-11-15 were fixed that day (owner: "fix"); a difference accepted later go
 | CP-6 | `docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/SKILL.md` | cp-os | yes | a31f3f5, 99069f83 | `31a9286b6fc2` |
 | CP-6 | `docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6_STEPS.md` | cp-os | no | not recorded | `6141d27e800d` |
 | CP-6 | `docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6A_STEPS.md` | cp-os | no | not recorded | `9e36ee1bc5ed` |
-| CP-8 | `src/deploy_vii/methods/cp8.md` | this repo | yes | this repo | `27e43892bd71` |
+| CP-8 | `src/deploy_vii/methods/cp8.md` | this repo | yes | this repo | `be8060844f50` |
 | CP-DR | `docs/reuse/selected-methods/skills/cp-dr-deep-research/SKILL.md` | cp-os | yes | b57a344, 5a78f93, c746ad67 | `23ceacf44aa2` |
 | CP-DR | `docs/reuse/selected-methods/skills/cp-dr-deep-research/references/REF_CP-DR_STEPS.md` | cp-os | yes | b57a344, c746ad67 | `cab435618c7f` |
 | CP-DR | `docs/reuse/selected-methods/skills/cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md` | cp-os | no | b57a344 | `5028a6476cdf` |

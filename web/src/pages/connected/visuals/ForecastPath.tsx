@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useForecastWidth } from "./useForecastWidth";
+import { RevealFigure } from "@/components/chart/RevealFigure";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { displayNumber } from "@/utils/displayNumber";
@@ -1507,6 +1508,10 @@ export function LeveragePath({
   noteTrace?: (notes: PathNote[]) => ReactNode;
 }) {
   const [view, setView] = useState("chart");
+  const [drawnIn, setDrawnIn] = useState(false);
+  const onDrawnIn = useCallback(() => {
+    setDrawnIn(true);
+  }, []);
   const { selected, drawn } = measure
     ? drawnCases(measure, group)
     : { selected: undefined, drawn: [] };
@@ -1558,13 +1563,15 @@ export function LeveragePath({
       ) : (
         <>
           {view === "chart" ? (
-            <Chart
-              measure={measure}
-              selected={selected}
-              drawn={drawn}
-              slots={slots}
-              schedule={schedule}
-            />
+            <RevealFigure played={drawnIn} onPlayed={onDrawnIn}>
+              <Chart
+                measure={measure}
+                selected={selected}
+                drawn={drawn}
+                slots={slots}
+                schedule={schedule}
+              />
+            </RevealFigure>
           ) : (
             <figure className="m-0 min-w-0">
               <PathTable drawn={drawn} slots={slots} measure={measure} schedule={schedule} />

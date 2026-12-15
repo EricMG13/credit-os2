@@ -79,6 +79,8 @@ import {
   type ExportId,
   type ReportExportsMeta,
 } from "./export/reportExportMeta";
+import { preloadArtifactList } from "./report/artifactList";
+import { opensAuditRecords } from "./report/evidenceAddress";
 
 const loadRunHistory = () =>
   import("./report/History").then((file) => ({ default: file.RunHistory }));
@@ -396,12 +398,22 @@ function Overview({
   run,
   view,
   exports,
+  entered,
+  onEntered,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
   exports: ReportExportsMeta;
+  /** The run whose tile entrance has played; held by the report, which outlives this tab. */
+  entered: string | null;
+  onEntered: (folder: string) => void;
 }) {
+  // Latched at mount: flipping it later would swap every tile's element and remount it.
+  const [animate] = useState(() => entered !== run.folder);
+  useEffect(() => {
+    onEntered(run.folder);
+  }, [onEntered, run.folder]);
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
   const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
@@ -418,7 +430,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento>
+          <Bento animate={animate}>
             <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
             <OverviewCreditGauges {...props} />
             <JudgementRow {...props} view={judgementView} />
@@ -531,6 +543,8 @@ const ReportPage = memo(function ReportPage({
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(true);
+  // The Overview unmounts with its tab; the run whose tile entrance has played is kept here.
+  const [overviewEntered, setOverviewEntered] = useState<string | null>(null);
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
     <div className="cs-page-sections grid min-w-0" data-report-tab={tab}>
@@ -559,7 +573,14 @@ const ReportPage = memo(function ReportPage({
             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
           {tab === "overview" && (
-            <Overview snapshot={snapshot} run={run} view={view} exports={exports} />
+            <Overview
+              snapshot={snapshot}
+              run={run}
+              view={view}
+              exports={exports}
+              entered={overviewEntered}
+              onEntered={setOverviewEntered}
+            />
           )}
           {tab === "deliverables" && (
             <Deliverables
@@ -995,6 +1016,23 @@ async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded>
   }
 }
 
+/**
+ * The report, and with an Evidence address that opens Audit records, the run's file list too, so
+ * that block draws the list in its first render. A failed list is logged and left to the block,
+ * which asks again and shows that the files could not be listed.
+ */
+async function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
+  const route = reportRoute(window.location.hash);
+  const files =
+    route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))
+      ? preloadArtifactList(id).catch((error: unknown) => {
+          console.error("Could not preload the run's model and calculation files", error);
+        })
+      : undefined;
+  const [loaded] = await Promise.all([loadReport(signal, id), files]);
+  return loaded;
+}
+
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
   try {
     return { snapshot: await getSnapshot(signal, id) };
@@ -1242,7 +1280,7 @@ function useReportExportsMeta(value: Snapshot | null | undefined, id: string, mo
 }
 
 function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: () => void }) {
-  const load = useCallback((signal: AbortSignal) => loadReport(signal, id), [id]);
+  const load = useCallback((signal: AbortSignal) => loadReportPage(signal, id), [id]);
   const resource = useResource(load);
   const loaded: Loaded | undefined =
     resource.value ?? (resource.error ? { failure: "failed" } : undefined);

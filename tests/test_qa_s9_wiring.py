@@ -83,11 +83,18 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     assert sum(row.figure for row in estimate.rows) == estimate.total
 
 
+EXACT = "not in the audited handoff word for word"  # refused, and told to copy the passage exactly
+
+
 @pytest.mark.parametrize(
     "limitation, quote, refused",
     [
-        *((f"- {LIMIT}", q, True) for q in (f"- {LIMIT}", "group figures only.", f"{LIMIT} More.")),
-        *((f"B{m}it", q, True) for m in ("--", *"—;…()/,:.!?[") for q in ("B", f"B {m} it")),
+        *((f"- {LIMIT}", q, True) for q in (f"- {LIMIT}", "group figures only.")),
+        *(
+            (f"Loans{m}bonds", q, True if q == "Loans" or m in "--—…" else EXACT)
+            for m in ("--", *"—;…()/,:.!?[")
+            for q in ("Loans", f"Loans {m} bonds")
+        ),
         *(("No material limitations.", "No material limitations yet.", False), ("1/3", "3", False)),
         *(("Net debt to fiscal 2025.", "Net debt to fiscal 2025Q3.", False), ("0.5x", "5x", False)),
         *(("`A | B` is out.", r"`A \| B` is out.", True), ("pre-**IFRS 16**", "pre-IFRS 16", True)),
@@ -98,9 +105,119 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     ],
 )
 def test_audit_matches_only_declared_limitations(limitation, quote, refused):
-    audited = f"### Key findings\n\n{quote}\n\n### Limitations\n\n{limitation}\nBasis: document"
+    stated = "Cash was flat." if refused else quote  # a fault needs its passage outside them
+    audited = f"### Key findings\n\n{stated}\n\n### Limitations\n\n{limitation}\nBasis: document"
     issues = audit_issues(audited, _audit(_row("Critical", quote)))
-    assert (issues and "limitation" in issues[0]) if refused else not issues
+    told = EXACT if refused == EXACT else "limitation"
+    assert (issues and told in issues[0]) if refused else not issues
+
+
+MORE = f"{LIMIT} More."
+ROW = "| Leases | Lease balances were not disclosed. |"
+QUOTED = r"Leases \| Lease balances were not disclosed."
+
+
+@pytest.mark.parametrize(
+    ("stated", "limitation", "quote", "refused"),
+    [
+        ("Margins rest on group figures only.", LIMIT, "group figures only.", False),
+        (MORE, LIMIT, MORE, False),
+        (LIMIT, LIMIT, LIMIT, True),  # the whole limitation, repeated elsewhere
+        ("Flat.", "It covers 2025 – 2027.", "It covers 2025–2027.", EXACT),
+        ("It covers 2025.", "It covers 2025 – 2027.", "It covers 2025", False),
+        ("Flat.", "It omits ‘Term Loan B’because of age.", "It omits ‘Term Loan B’", True),
+        ("Flat.", "Emissions are in tCO₂.", "Emissions are in tCO2", EXACT),
+        ("Emissions are in tCO.", "Emissions are in tCO₂.", "Emissions are in tCO", False),
+        ("Flat.", "No covenant data. Headroom is ample.", "No covenant data.", True),
+        ("Flat.", "- No covenant data.\n- No lease data.", "No covenant data. ... No lease", True),
+        ("| Net debt | 5.1x |", LIMIT, r"\| Net debt \| 5.1x \|", False),
+        ("| Net debt | 5.1x |", LIMIT, "Net debt 5.1x", False),
+        ("Debt rose. Cash fell. Tax was flat.", LIMIT, "Debt rose ... Tax was flat.", False),
+        ("Debt rose, we think.", LIMIT, f"Debt rose ... {LIMIT[:30]}", True),
+        # whole words and figures: a near name or figure elsewhere does not free a limitation
+        ("Unrestricted cash rose.", "Restricted cash is not split.", "Restricted cash", True),
+        ("Term Loan B2 is due.", "Term Loan B has no date.", "Term Loan B", True),
+        ("Lease debt(1) rose.", "Lease debt is not split.", "Lease debt", True),
+        ("The cash-flow is fine.", "The cash is not split.", "The cash", True),
+        (f"| A | B |\n| --- | --- |\n{ROW}", f"| C | D |\n| --- | --- |\n{ROW}", QUOTED, True),
+        ("| Cash | 12 | 5 |", LIMIT, "Cash 125", EXACT),
+        ("| Cash | 12 | 5 |", f"| A | B |\n| --- | --- |\n{ROW}", "Cash 125", EXACT),
+        ("| FCF | — | 50 |", LIMIT, "FCF -50", EXACT),
+        ("EBITDA was $125m.", LIMIT, "EBITDA was $12", EXACT),
+        ("It is rated BBB-.", LIMIT, "It is rated BBB", EXACT),
+        ("It fell by 5%.", LIMIT, "It fell by 5", EXACT),
+        ("FCF was ($50m).", LIMIT, "$50m", EXACT),
+        ("Debt is $100¹ here.", LIMIT, "Debt is $1001", EXACT),
+        ("A non-cash item.", LIMIT, "—", "must quote the text it faults"),
+        ("It covers 2025 – 2027.", LIMIT, "2027", False),
+        ("Net debt 2025–2027 fell.", LIMIT, "Net debt 2025-2027 fell", False),
+        ("FCF was -50m.", LIMIT, "FCF was −50m", False),
+        ("Margins held – no split is given.", LIMIT, "Margins held", False),
+        ("Cash (excluding leases) rose.", LIMIT, "excluding leases", False),
+        ("Moody’s cut it.", LIMIT, "Moody's cut it", False),
+        ("Flat.", "None.", "Flat. ### Limitations None.", False),
+        ("Leverage was 5x.", LIMIT, ".5x", EXACT),
+        ("Leverage fell to .5x.", LIMIT, ".5x", False),
+        ("Cover is .5x now.", "- .5x", ".5x", True),
+    ],
+)
+def test_where_the_passage_stands_decides(stated, limitation, quote, refused):
+    audited = f"### Key findings\n\n{stated}\n\n### Limitations\n\n{limitation}\n"
+    issues = audit_issues(audited, _audit(_row("Critical", quote)))
+    told = "quotes a limitation" if refused is True else refused
+    assert (issues and told in issues[0]) if refused else not issues
+
+
+COPIED = """### Key findings
+
+Net debt was $125m (5.1x reported; 4.8x pre-IFRS 16) at Q3 2025 - up from 4.2x, for 2025 – 2027.
+**Term Loan B2** (€1,250m) isn't "core"; FCF was ($50m) [see note 3], Moody's: B3/stable, tCO₂ -12%.
+
+| Item | 2024 | 2025 |
+| --- | ---: | --- |
+| FCF | – | -50 |
+| Cover (x) | 3.0 | *2.1* |
+
+### Limitations
+
+- No covenant data for 2025 – 2027.
+"""
+
+
+def test_whole_words_copied_as_the_refusal_asks_are_accepted():
+    checked = 0
+    for line in COPIED.split("### Limitations")[0].splitlines():
+        words = line.split()
+        for start in range(len(words)):
+            for end in range(start + 1, len(words) + 1):
+                quote = " ".join(words[start:end]).replace("|", r"\|")
+                if any(map(str.isalnum, quote)):
+                    checked += 1
+                    assert audit_issues(COPIED, _audit(_row("Critical", quote))) == (), quote
+    assert checked > 400
+
+
+def test_a_refusal_names_the_row_and_the_passage_and_every_fault_of_the_row():
+    rows = ("| 1 | High | A. | Cash dropped |", "| 2 | Major | B. | Cash was ... fell fast |")
+    severity, exact = audit_issues(AUDITED, _audit(*rows))
+    assert severity == "Finding 1: severity `High` is not Critical, Major or Minor."
+    assert exact.startswith(f"Findings 1, 2: the Quoted text is {EXACT}.")
+    assert "whole words and figures" in exact
+    assert exact.endswith("Not found: 1 (`cash dropped`); 2 (`fell fast`).")
+
+
+def test_one_message_names_every_quote_that_is_not_word_for_word():
+    rows = [
+        f"| {n} | {grade} | A finding. | {quote} |"
+        for n, grade, quote in (
+            (1, "Critical", "Cash dropped"),
+            (2, "Major", "Cash was flat"),
+            (3, "Major", "Cash was ... broadly flat"),
+            (4, "Minor", "Cash dropped"),
+        )
+    ]
+    (issue,) = audit_issues(AUDITED, _audit(*rows))
+    assert issue.startswith("Findings 1, 3: the Quoted text is not in the audited handoff word for")
 
 
 @pytest.mark.parametrize(

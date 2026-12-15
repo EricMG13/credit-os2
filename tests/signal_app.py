@@ -19,6 +19,8 @@ from tempfile import TemporaryDirectory
 from typing import Any, Self
 from uuid import uuid4
 
+from account_fixtures import make_account
+
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts_store
 from deploy_workflow.accounts.store import Account
@@ -119,20 +121,16 @@ class Live:
         object_id = str(uuid4())
         db = accounts_store.open_db(self.accounts_dir)
         try:
-            account = accounts_store.register_reader(
+            account = make_account(
                 db,
+                display_name,
+                f"{object_id}@example.org",
+                profile_type,
+                now=now,
                 tenant_id="00000000-0000-4000-8000-000000000001",
                 object_id=object_id,
-                name=display_name,
-                email=f"{object_id}@example.org",
-                given_name=None,
-                family_name=None,
-                now=now,
             )
-            if profile_type != "reader":
-                accounts_store.set_profile_type(db, account.id, profile_type)
-                account = accounts_store.account_by_id(db, account.id)
-                assert account is not None
+            assert account is not None
             token = sessions.mint_session(db, account.id, now=now)
             return account, token
         finally:

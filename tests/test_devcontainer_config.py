@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess  # nosec B404
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -664,3 +665,28 @@ def test_devcontainer_has_no_credential_or_secret_patterns(config: dict[str, Any
     )
     for path in (CONFIG, POST_CREATE, BOOTSTRAP):
         assert path.is_file()
+
+
+def test_every_start_clears_the_default_acl_on_tmp(config):
+    assert config["postStartCommand"] == (
+        'sudo "$(command -v python3)" .devcontainer/clear-tmp-acl.py'
+    )
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="POSIX ACL attributes are Linux")
+def test_the_start_script_removes_a_folders_default_acl(tmp_path):
+    attribute = "system.posix_acl_default"
+    # u::rwx, g::r-x, o::rw-: the list a Codespace's /tmp was found to carry.
+    listed = "0200000001000700ffffffff04000500ffffffff20000600ffffffff"
+    os.setxattr(tmp_path, attribute, bytes.fromhex(listed))
+    earlier = tmp_path / "pytest-of-someone"  # there before the start, list inherited
+    earlier.mkdir()
+    script = str(DEVCONTAINER / "clear-tmp-acl.py")
+    for _ in range(2):  # the second start finds nothing to remove
+        subprocess.run([sys.executable, script, str(tmp_path)], check=True)  # nosec B603
+    child = tmp_path / "child"
+    child.mkdir()
+    assert attribute not in os.listxattr(tmp_path)
+    assert attribute not in os.listxattr(child)
+    (earlier / "new").mkdir()
+    assert attribute not in os.listxattr(earlier / "new")

@@ -3032,7 +3032,7 @@ def test_update_library_cli_shim_publishes_workspace_data_js(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert (workspace / "library/data.js").is_file()
+    assert (workspace / "library/library.db").is_file()
 
 
 def test_table_id_extraction_heading_then_tag_and_tag_then_heading():

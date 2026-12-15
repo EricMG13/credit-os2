@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from library_fixtures import make_run, method, put
+from test_update_library import data_of
 
 from deploy_workflow import update_library
 
@@ -24,8 +25,7 @@ def test_unreadable_workflow_still_publishes_delivered_handoffs(
 
     assert [run["id"] for run in library.runs] == ["run-a"]
     published = tmp_path / "library"
-    script = (published / "data.js").read_text(encoding="utf-8")
-    data = json.loads(script.removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    data = data_of(tmp_path)
     assert (
         "run-a: workflow.json could not be read (ValueError: non-finite number NaN is not accepted)"
         in data["activity"]["issues"]

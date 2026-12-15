@@ -1,5 +1,13 @@
-import type { ReactNode } from "react";
+import { MotionConfigContext, MotionGlobalConfig, motion } from "motion/react";
+import { createContext, useContext, type ReactNode } from "react";
+import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
+import { mountInitial } from "@/motion/mountInitial";
+import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
+
+const BentoAnimateContext = createContext(false);
+const TILE_ENTER = { opacity: 0, y: 8 };
+const TILE_REST = { opacity: 1, y: 0 };
 
 const SPANS = {
   3: "lg:col-span-3",
@@ -18,8 +26,12 @@ const TONES = {
 } as const;
 
 /** The 12-column bento the Overview is laid on; a tile's span is its rank. */
-export function Bento({ children }: { children: ReactNode }) {
-  return <div className="cs-bento grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">{children}</div>;
+export function Bento({ animate = false, children }: { animate?: boolean; children: ReactNode }) {
+  return (
+    <BentoAnimateContext value={animate}>
+      <div className="cs-bento grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">{children}</div>
+    </BentoAnimateContext>
+  );
 }
 
 /** The small tile head: the 14 px (ramp `small`) heading and, at its right, a quiet caption and the trace. */
@@ -88,22 +100,21 @@ export function Tile({
   children: ReactNode;
 }) {
   const Heading = as;
-  return (
-    <section
-      id={id}
-      tabIndex={id === undefined ? undefined : -1}
-      aria-label={label || undefined}
-      data-tone={tone}
-      data-trace-item={(traceItem ?? Boolean(trace)) || undefined}
-      className={cx(
-        "cs-report-tile flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",
-        id !== undefined &&
-          "outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2",
-        SPANS[span],
-        TONES[tone],
-        className,
-      )}
-    >
+  const animateBento = useContext(BentoAnimateContext);
+  const print = Boolean(useContext(ChartPrintContext));
+  const { reducedMotion } = useContext(MotionConfigContext);
+  const tileClassName = cx(
+    "cs-report-tile flex min-w-0 flex-col gap-4 rounded-ds-lg border p-5 sm:p-6",
+    id !== undefined && "outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2",
+    SPANS[span],
+    TONES[tone],
+    className,
+  );
+  const tileTabIndex = id === undefined ? undefined : -1;
+  const tileAriaLabel = label || undefined;
+  const tileTraceItem = (traceItem ?? Boolean(trace)) || undefined;
+  const content = (
+    <>
       {head === "small" && (kicker ?? title ?? trace) != null && (
         <SmallHead as={as} title={title} kicker={kicker} trace={trace} />
       )}
@@ -128,7 +139,40 @@ export function Tile({
         </div>
       )}
       {children}
-    </section>
+    </>
+  );
+
+  if (!animateBento || print) {
+    return (
+      <section
+        id={id}
+        tabIndex={tileTabIndex}
+        aria-label={tileAriaLabel}
+        data-tone={tone}
+        data-trace-item={tileTraceItem}
+        className={tileClassName}
+      >
+        {content}
+      </section>
+    );
+  }
+
+  const skip = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
+  return (
+    <motion.section
+      id={id}
+      tabIndex={tileTabIndex}
+      aria-label={tileAriaLabel}
+      data-tone={tone}
+      data-trace-item={tileTraceItem}
+      data-motion
+      className={tileClassName}
+      initial={mountInitial(skip ? false : TILE_ENTER)}
+      animate={TILE_REST}
+      transition={ENVELOPE}
+    >
+      {content}
+    </motion.section>
   );
 }
 

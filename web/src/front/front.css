@@ -1,0 +1,282 @@
+/* The signed-out front page. Plain CSS, one file; the two fonts are served at /fonts/. */
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/Geist-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/Geist-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: dark;
+  scrollbar-color: var(--scrollbar-thumb) var(--navy);
+}
+
+html {
+  background: var(--navy);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font:
+    400 17px/1.55 Geist,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--navy);
+}
+
+::selection {
+  background: var(--dot);
+  color: var(--navy);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.ground {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.stillmark {
+  position: absolute;
+  left: 20vw;
+  top: 27vh;
+  height: min(42vh, 34vw);
+  fill: var(--dot);
+}
+
+.dotfield {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.panel {
+  position: relative;
+  width: 40%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.form {
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  gap: 16px;
+}
+
+.form h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  margin: -6px 0 8px;
+  color: var(--soft);
+  font-size: 15px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  color: var(--ink);
+  font:
+    400 15px Geist,
+    system-ui,
+    sans-serif;
+  caret-color: var(--dot);
+}
+
+input::placeholder {
+  color: var(--soft);
+}
+
+.alert {
+  margin: 0;
+  color: var(--alert);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+.primary {
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--on-blue);
+  font-weight: 600;
+  font-size: 15px;
+  transition: background 0.15s;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+}
+
+.primary:disabled {
+  opacity: 0.7;
+}
+
+.hint {
+  margin: 0;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+/* The new passcode and its Show control share one bordered row, so the control cannot cover the
+   text. The focus outline goes round the row when the input has the focus. */
+.row {
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+}
+
+.row input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+.row input:focus-visible {
+  outline: none;
+}
+
+.row:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.show {
+  flex: none;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--dot);
+  white-space: nowrap;
+}
+
+.show[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.link,
+.show {
+  border-radius: 4px;
+}
+
+.link {
+  justify-self: start;
+  padding: 6px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--dot);
+  font-size: 14px;
+}
+
+.link:disabled,
+.show:disabled {
+  opacity: 0.6;
+}
+
+@media (max-width: 1023px) {
+  .ground {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stillmark {
+    position: static;
+    height: 56px;
+    width: 56px;
+    margin: 40px 24px 0;
+  }
+
+  .panel {
+    width: 100%;
+    flex: 1;
+    align-content: center;
+    padding: 32px 24px 48px;
+  }
+
+  .form {
+    max-width: 420px;
+  }
+}
+
+.noscript {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--navy);
+  color: var(--ink);
+  font-size: 20px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

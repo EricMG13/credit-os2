@@ -33,6 +33,7 @@ from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     has_usable_page_text,
     is_pypdf_encryption_error,
+    lines_to_markdown,
     ocr_numeric_warnings,
     raise_pypdf_error,
 )
@@ -95,12 +96,34 @@ OCR_PAGE_CAP = 20  # pages OCR'd per document; one subprocess pair each
 # checks fail closed; upgrade: tile the page if real documents need it.
 OCR_MAX_PIXELS = 3300  # longest rendered side: 11 in at 300 dpi
 OCR_MARK = "OCR text: the page has no text layer"
+# A page that is mostly an image (a group structure chart, a scanned table) may still hold a
+# little real text, such as a footer. It is OCR'd when both limits hold:
+# - fewer than OCR_TEXT_LIMIT visible characters of its own text: a footer, header or page number
+#   holds well under 100 (a chart page's footer measured 35), a page of running text thousands;
+# - an image of at least OCR_IMAGE_PIXELS pixels (500 x 500): logos, icons and signatures are
+#   smaller; a chart or scan drawn as one image across most of a page is larger.
+OCR_TEXT_LIMIT = 200
+OCR_IMAGE_PIXELS = 250_000
+OCR_ADDED_MARK = "OCR text added after the page's own text"
+OCR_ADDED = (
+    f"{OCR_ADDED_MARK}: the page is mostly an image with little text, and a chart or diagram "
+    "there may be read incompletely"
+)
+OCR_ADDED_HEADER = "[OCR text: read from the image on this page; verify against the original]"
+IMAGE_PAGE = (
+    "The page is mostly an image with little text: a chart or diagram there may be missing "
+    "from the text; check the original"
+)
+OCR_FOUND_NOTHING = "OCR found no text"
 EMPTY_PAGE = "No extractable text; inspect original, OCR may be required"
 PLAIN_ONLY = "Text read in reading order; layout extraction returned none"
 APPENDED = "Layout extraction omitted text; reading-order text appended"
 PLAIN_HEADER = "[Reading-order text: layout extraction omitted text on this page]"
-OCR_UNAVAILABLE = "No extractable text; OCR unavailable: pdftoppm or tesseract not found"
-OCR_CAP_REACHED = "No extractable text; OCR page cap reached"
+NO_TEXT = "No extractable text"
+OCR_MISSING = "OCR unavailable: pdftoppm or tesseract not found"
+OCR_CAPPED = "OCR page cap reached"
+OCR_UNAVAILABLE = f"{NO_TEXT}; {OCR_MISSING}"
+OCR_CAP_REACHED = f"{NO_TEXT}; {OCR_CAPPED}"
 
 
 class SourceRequest(Contract):
@@ -199,10 +222,18 @@ def _ocr_page(source: Path, number: int, dpi: int) -> str:
     return done.stdout.decode("utf-8")
 
 
+# What one page's OCR can raise: a failed or timed-out pdftoppm or tesseract, a missing file, the
+# strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox (ValueError).
+OCR_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
+
+
 def _dpi(page: PageObject) -> int:
     """300, or lower so that the longest rendered side is at most `OCR_MAX_PIXELS`."""
     longest = max(abs(float(page.mediabox.width)), abs(float(page.mediabox.height)))
     return int(min(300, OCR_MAX_PIXELS * 72 / longest)) if longest > 0 else 300
+
+
+_PERCENT = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?) ?%")
 
 
 def _substantive(text: str) -> bool:
@@ -213,14 +244,16 @@ def _substantive(text: str) -> bool:
 
 
 class _Ocr:
-    """The OCR backup for one PDF (CP1H-R23.23). A page that cannot be read stays empty, with
-    the reason as its limitation; each failure is logged. `read_pages` holds the locators whose
-    OCR text was kept."""
+    """The OCR backup for one PDF (CP1H-R23.23). A page that cannot be read keeps what it had,
+    with the reason as its limitation; each failure is logged. `read_pages` holds the locators of
+    pages with no text layer whose OCR text was kept, `added_pages` those of pages that are mostly
+    an image whose OCR text was added after their own."""
 
     def __init__(self, raw: bytes) -> None:
         self.raw = raw
         self.version: str | None = None
         self.read_pages: list[str] = []
+        self.added_pages: list[str] = []
         self._attempts = 0
         self._available: bool | None = None
         self._directory: tempfile.TemporaryDirectory[str] | None = None
@@ -236,33 +269,50 @@ class _Ocr:
         return Path(self._directory.name) / "in.pdf"
 
     def page(self, locator: str, number: int, page: PageObject) -> tuple[str | None, str]:
-        """The OCR text to keep (None when none) and the page's limitation when none is kept."""
+        """A page with no text: the OCR text to keep (None when none) and its limitation."""
+        text, detail = self._read(locator, number, page)
+        if text is None:
+            return None, EMPTY_PAGE if detail == OCR_FOUND_NOTHING else f"{NO_TEXT}; {detail}"
+        self.read_pages.append(locator)
+        return text, f"{OCR_MARK} {detail}"
+
+    def image_page(self, locator: str, number: int, page: PageObject) -> tuple[str | None, str]:
+        """A page that is mostly an image: the OCR text to add (None when none) and the page's
+        limitation, which it carries either way."""
+        text, detail = self._read(locator, number, page, image=True)
+        if text is None:
+            return None, f"{IMAGE_PAGE}; {detail}"
+        self.added_pages.append(locator)
+        return text, f"{OCR_ADDED} {detail}"
+
+    def _read(
+        self, locator: str, number: int, page: PageObject, *, image: bool = False
+    ) -> tuple[str | None, str]:
+        """The OCR text and `(tesseract X); verify ...`, or None and why no text was kept. On an
+        image page a percentage above 100 is also flagged: a chart's 100% has been read as 400%.
+        """
         if self._available is None:
             self._available = bool(shutil.which("pdftoppm") and shutil.which("tesseract"))
             if not self._available:
                 LOGGER.warning("OCR unavailable: pdftoppm or tesseract not found on PATH")
         if not self._available:
-            return None, OCR_UNAVAILABLE
+            return None, OCR_MISSING
         if self._attempts >= OCR_PAGE_CAP:
-            return None, OCR_CAP_REACHED
+            return None, OCR_CAPPED
         self._attempts += 1
         try:
             if self.version is None:
                 self.version = _tesseract_version()
             text = _ocr_page(self._file(), number, _dpi(page))
-        except (
-            subprocess.CalledProcessError,
-            subprocess.TimeoutExpired,
-            OSError,
-            ValueError,  # the strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox
-        ) as error:
+        except OCR_ERRORS as error:
             LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
-            return None, f"No extractable text; OCR failed: {type(error).__name__}"
+            return None, f"OCR failed: {type(error).__name__}"
         if not _substantive(text):
-            return None, EMPTY_PAGE
-        self.read_pages.append(locator)
-        note = f"{OCR_MARK} (tesseract {self.version}); verify against the original"
+            return None, OCR_FOUND_NOTHING
+        note = f"(tesseract {self.version}); verify against the original"
         warnings = ocr_numeric_warnings(text)
+        if image and any(float(found) > 100 for found in _PERCENT.findall(text)):
+            warnings = (*warnings, "percent-over-100")
         if warnings:
             LOGGER.warning(
                 "OCR numeric verification warning for %s: %s", locator, ", ".join(warnings)
@@ -311,6 +361,75 @@ def _has_form_xobject(page: PageObject) -> bool:
         return True
 
 
+_DRAWN = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do\b")
+
+
+def _pixels(image: Mapping[str, Any]) -> int:
+    """/Width x /Height of an image XObject; 0 when either is not a number."""
+    width, height = _deref(image.get("/Width")), _deref(image.get("/Height"))
+    if isinstance(width, (int, float)) and isinstance(height, (int, float)):
+        return int(width) * int(height)
+    return 0
+
+
+def _largest_image(resources: Any, content: bytes, seen: set[int]) -> int:
+    """Pixels of the largest image XObject that `content` draws (`/Name Do`), looking into the
+    Form XObjects it draws; each form is searched once (`seen`). Read from the image
+    dictionaries: no image is decoded."""
+    xobjects = _deref(resources.get("/XObject")) if isinstance(resources, Mapping) else None
+    if not isinstance(xobjects, Mapping):
+        return 0
+    largest = 0
+    for name in {match.decode("latin-1") for match in _DRAWN.findall(content)}:
+        entry = _deref(xobjects.get(f"/{name}"))
+        if not isinstance(entry, Mapping) or id(entry) in seen:
+            continue
+        seen.add(id(entry))
+        subtype = _deref(entry.get("/Subtype"))
+        if subtype == "/Image":
+            largest = max(largest, _pixels(entry))
+        elif subtype == "/Form" and hasattr(entry, "get_data"):
+            # A form without its own resources uses those of the content that draws it.
+            inner = _deref(entry.get("/Resources")) or resources
+            largest = max(largest, _largest_image(inner, entry.get_data(), seen))
+    return largest
+
+
+_TABLE_RULE = re.compile(r"\|(?:\s*---\s*\|)+")
+
+
+def _visible(text: str) -> int:
+    """Visible characters of a page's own text, leaving out the pipes and separator rows that
+    `pdf_text.lines_to_markdown` adds to a table."""
+    return sum(
+        not char.isspace() and char != "|"
+        for line in text.splitlines()
+        if not _TABLE_RULE.fullmatch(line.strip())
+        for char in line
+    )
+
+
+def _mostly_image(text: str, page: PageObject) -> bool:
+    """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and draws
+    an image of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is
+    not one: it keeps its text as before, and the failure is logged."""
+    if _visible(text) >= OCR_TEXT_LIMIT:
+        return False
+    try:
+        content = page.get_contents()
+        if content is None:
+            return False
+        get_inherited = getattr(page, "get_inherited", None)
+        resources = _deref(
+            get_inherited("/Resources") if callable(get_inherited) else page.get("/Resources")
+        )
+        return _largest_image(resources, content.get_data(), set()) >= OCR_IMAGE_PIXELS
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError, PyPdfError) as error:
+        name = type(error).__name__
+        LOGGER.warning("Image inspection failed; page not OCR'd: %s: %s", name, error)
+        return False
+
+
 def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
     """Layout text, plus reading-order text where layout mode dropped text (Form XObjects)."""
     layout = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
@@ -340,6 +459,49 @@ def pdf_content(raw: bytes) -> Extraction:
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
+
+
+def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
+    """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
+    handoffs, which have no coverage records: a page with no text gets its OCR text under a
+    bracketed note, and a page that is mostly an image beside a little text gets its OCR text,
+    or a note that none was added, after its own text. A page with no text that was not read
+    (page cap, OCR failure or missing tools) carries that reason in brackets, but only where
+    another page of the file has text: a file with none stays all empty and is still refused.
+    A file with no empty or near-empty page is returned as it is, without being read again."""
+    if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
+        return pages
+    try:
+        objects = PdfReader(io.BytesIO(raw)).pages
+        if len(objects) != len(pages):
+            raise ValueError(f"{len(objects)} pages, {len(pages)} read")
+    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+        LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
+        return pages
+    ocr = _Ocr(raw)
+    with closing(ocr):
+        read = [
+            _ocr_text(ocr, index, text, page)
+            for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1)
+        ]
+    if not any(text.strip() for text, _ in read):
+        return [text for text, _ in read]
+    return [f"[{unread}]" if unread else text for text, unread in read]
+
+
+def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> tuple[str, str | None]:
+    """The page's handoff text and, for a page with no text that was not read, the reason."""
+    locator = f"page:{index}"
+    if not text.strip():
+        kept, note = ocr.page(locator, index, page)
+        if kept is None:
+            return text, None if note == EMPTY_PAGE else note
+        return f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}", None
+    if not _mostly_image(text, page):
+        return text, None
+    added, note = ocr.image_page(locator, index, page)
+    tail = "" if added is None else f"\n{lines_to_markdown(added, max_chars=None)}"
+    return f"{text}\n\n[{note}]{tail}", None
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
@@ -382,6 +544,11 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
                 )
             )
             continue
+        if text.strip() and _mostly_image(text, page):
+            added, limitation = ocr.image_page(locator, index, page)
+            if added is not None:
+                text = f"{text}\n\n{OCR_ADDED_HEADER}\n{added}"
+            note = limitation if note is None else f"{limitation}; {note}"
         if text.strip():
             spans.append(Span(locator=locator, text=text))
             coverage.append(Coverage(locator=locator, status="retained", limitation=note))
@@ -393,12 +560,18 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
         else:
             spans.append(Span(locator=locator, text=kept))
             coverage.append(Coverage(locator=locator, status="retained", limitation=limitation))
-    notice = "No OCR performed."
+    notices = []
     if ocr.read_pages:
-        notice = (
+        notices.append(
             f"OCR (tesseract {ocr.version}) read {len(ocr.read_pages)} page(s) with no text "
             f"layer: {', '.join(ocr.read_pages)}."
         )
+    if ocr.added_pages:
+        notices.append(
+            f"OCR (tesseract {ocr.version}) added text to {len(ocr.added_pages)} page(s) that "
+            f"are mostly an image: {', '.join(ocr.added_pages)}."
+        )
+    notice = " ".join(notices) or "No OCR performed."
     return Extraction(
         spans=tuple(spans),
         coverage=tuple(coverage),
@@ -406,7 +579,7 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             "PDF text/layout extracted only; visual tables, charts, image regions and reading "
             "order require fidelity review. " + notice,
         ),
-        ocr_version=ocr.version if ocr.read_pages else None,
+        ocr_version=ocr.version if ocr.read_pages or ocr.added_pages else None,
     )
 
 

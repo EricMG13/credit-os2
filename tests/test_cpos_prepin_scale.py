@@ -4,6 +4,8 @@ delivery reads its amounts as millions. A block accepted before is rechecked as 
 
 import dataclasses
 import hashlib
+import json
+from decimal import Decimal
 
 import pytest
 from test_cpos_launch import (
@@ -80,6 +82,54 @@ def test_a_new_block_without_scale_over_another_unit_is_sent_back_on_resume(tmp_
 def test_a_new_block_without_scale_over_millions_is_accepted(tmp_path, units):
     task, raw, check = _resumed(tmp_path, _cp1(*units), named_forecast_block())
     assert _accept(tmp_path, task, raw, check) == raw
+
+
+def test_a_v1_forecast_on_pre_contract_instructions_is_accepted_and_published(tmp_path):
+    cp1 = _cp1("USD millions")
+    block = named_forecast_block(schema_version="cpos-forecast-inputs/1")
+    task, raw, check = _resumed(tmp_path, cp1, block)
+    accepted = _accept(tmp_path, task, raw, check)
+    files = cpos_forecast.model_files(cp1.encode(), accepted)
+    first = cpos_forecast.parse(accepted.decode(), cp1)
+    assert first.schema_version == "cpos-forecast-inputs/1" and first.downside_shock is not None
+    assert files["forecast.md"] == raw
+    exact = json.loads(files["forecast_exact.json"])
+    written = json.loads(block.split("```json\n", 1)[1].split("\n```", 1)[0])
+    assert (
+        exact["downside_shock"]
+        == written["downside_shock"]
+        == {
+            "ebitda_decline": "0.20",
+            "rate_increase": "0.10",
+        }
+    )
+    assert b"rate_increase_base" not in accepted + files["forecast_exact.json"]
+
+    # Revenue grows from 1000 to 1050, 1092, 1124.76 at margins of 30%, 31%, 32%.
+    # FCF is EBITDA less interest (6% of opening debt) and 14% of revenue for tax/WC/capex.
+    # Downside scales EBITDA by 0.8 and interest by 1.1.
+    # Debt starts at 600 and falls by 50 a year. Cash starts at 100 and adds FCF less 70.
+    expected = {
+        "REFERENCE": {
+            2026: (Decimal(36), Decimal(132), Decimal(550), Decimal(162)),
+            2027: (Decimal(33), Decimal("152.64"), Decimal(500), Decimal("244.64")),
+            2028: (Decimal(30), Decimal("172.4568"), Decimal(450), Decimal("347.0968")),
+        },
+        "DOWNSIDE": {
+            2026: (Decimal("39.6"), Decimal("65.4"), Decimal(550), Decimal("95.4")),
+            2027: (Decimal("36.3"), Decimal("81.636"), Decimal(500), Decimal("107.036")),
+            2028: (Decimal(33), Decimal("97.47216"), Decimal(450), Decimal("134.50816")),
+        },
+    }
+    fields = ("interest", "fcf", "closing_debt", "closing_cash")
+    assert set(exact["outputs"]) == expected.keys()
+    for case, want in expected.items():
+        years = exact["outputs"][case]["years"]
+        assert [row["year"] for row in years] == list(want)
+        for row in years:
+            year = row["year"]
+            for field, amount in zip(fields, want[year], strict=True):
+                assert Decimal(row[field]["amount"]) == amount, (case, year, field)
 
 
 def test_the_repair_the_issue_asks_for_is_accepted_and_divided(tmp_path):
@@ -190,7 +240,7 @@ def test_a_resume_into_a_new_folder_keeps_an_accepted_block(tmp_path):
         )
         # Each module as the earlier checker accepted it.
         accepted[module_id], _ = cpos._handoff(task, old, lambda _, r=raw: r, lambda *_: (), 1)
-    found = submissions._collect_accepted_prefix(old, prepared, False)
+    found = submissions._collect_reusable_accepted(old, prepared, False)
     assert [item.module_id for item in found] == list(prepared.ordered)
 
 
