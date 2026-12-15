@@ -12,6 +12,13 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { chromium } from "playwright";
 
+// The words come from the frozen copy key, never from the page being proved.
+const copy = JSON.parse(
+  await readFile(path.resolve(import.meta.dirname, "../src/front/keys/panel-copy.json"), "utf8"),
+);
+const FOCUS = "3px rgb(143, 189, 255)";
+const HOVER = "rgb(47, 107, 240)";
+
 const web = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(web, "..");
 const VIEWPORTS = [
@@ -140,6 +147,187 @@ async function proveShell(page, viewport, problems) {
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
 
+const labelled = (page, label) => page.getByLabel(label, { exact: true });
+const slug = (text) => text.replaceAll(/\W+/gu, "-");
+
+// Click a submit button and wait for the reply to that very post, then for the button to be idle.
+async function submitAndWait(page, button, endpoint, idleName) {
+  await Promise.all([
+    page.waitForResponse(
+      (reply) => reply.request().method() === "POST" && new URL(reply.url()).pathname === endpoint,
+    ),
+    button.click(),
+  ]);
+  const idle = page.getByRole("button", { name: idleName, exact: true });
+  await idle.waitFor();
+  await page.waitForFunction(() => !document.querySelector("button[type=submit]")?.disabled);
+}
+
+async function expectAlert(page, name, state, words) {
+  const shot = path.join(out, `${name}-${slug(state)}.png`);
+  await page.locator('[role="alert"]').filter({ hasText: words }).waitFor();
+  await page.screenshot({ path: shot });
+  record(name, state, [words], await page.locator('[role="alert"]').allTextContents(), shot);
+}
+
+const outlineOf = (page) =>
+  page.evaluate(() => {
+    const now = document.activeElement;
+    const style = getComputedStyle(now.closest(".row") ?? now);
+    return `${style.outlineWidth} ${style.outlineColor}`;
+  });
+
+// Click empty ground (this moves the browser's starting point, nothing in the page), then Tab
+// through the controls; one more Tab must leave the form.
+async function tabOrder(page, name, mode, expected) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.mouse.click(2, 2);
+  const seen = [];
+  const outlines = [];
+  const radii = [];
+  const corners = () =>
+    page.evaluate(() => {
+      const now = document.activeElement;
+      return now ? getComputedStyle(now).borderRadius : "";
+    });
+  const resting = await page.evaluate(() =>
+    [...document.querySelectorAll("form input, form button")].map(
+      (control) => getComputedStyle(control).borderRadius,
+    ),
+  );
+  for (let step = 0; step < expected.length; step += 1) {
+    await page.keyboard.press("Tab");
+    seen.push(
+      await page.evaluate(() => {
+        const now = document.activeElement;
+        return now?.labels?.[0]?.textContent ?? now?.textContent ?? "";
+      }),
+    );
+    outlines.push(await outlineOf(page));
+    radii.push(await corners());
+  }
+  const shot = path.join(out, `${name}-${mode}-tab-end.png`);
+  await page.screenshot({ path: shot });
+  await page.keyboard.press("Tab");
+  // Edge leaves the page's controls for its own chrome and reports the body as the active element.
+  const leaves = await page.evaluate(() => document.activeElement === document.body);
+  record(name, `${mode}: tab order`, expected, seen, shot);
+  record(
+    name,
+    `${mode}: focus outline on every stop`,
+    expected.map(() => FOCUS),
+    outlines,
+    shot,
+  );
+  record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
+  record(name, `${mode}: one more Tab rests the focus on document.body`, true, leaves, shot);
+}
+
+// The whole form can be reached by scrolling, at any window height.
+async function reachable(page, name, state, lastControl) {
+  const seen = await page.evaluate((selector) => {
+    window.scrollTo(0, 0);
+    const top = document.querySelector("h1").getBoundingClientRect().top;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
+    const form = document.querySelector("form").getBoundingClientRect();
+    const mark = document.querySelector("svg.stillmark").getBoundingClientRect();
+    window.scrollTo(0, 0);
+    return {
+      topReachable: top >= 0,
+      bottomReachable: bottom <= innerHeight,
+      // From 1024 wide the symbol is left of the form; being above it does not count.
+      markClear: innerWidth < 1024 || mark.right <= form.left,
+    };
+  }, lastControl);
+  record(name, `${state}: the heading is reachable`, true, seen.topReachable, "");
+  record(
+    name,
+    `${state}: the last control is reachable by scrolling`,
+    true,
+    seen.bottomReachable,
+    "",
+  );
+  record(name, `${state}: the symbol does not overlap the form`, true, seen.markClear, "");
+}
+
+// The symbol stays where it is when a message makes the page taller: a window so short that the
+// form is taller than it, in a page of its own.
+async function symbolSteady(page, name) {
+  const side = await page.context().newPage();
+  await side.setViewportSize({ width: page.viewportSize().width, height: 360 });
+  await side.goto(page.url());
+  await side.waitForSelector("svg.stillmark");
+  const markTop = () =>
+    side.evaluate(
+      () => document.querySelector("svg.stillmark").getBoundingClientRect().top + scrollY,
+    );
+  const resting = await markTop();
+  await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await side.locator('[role="alert"]').waitFor();
+  record(name, "sign-in: a message does not move the symbol", resting, await markTop(), "");
+  await side.close();
+}
+
+async function proveSignIn(page, name) {
+  const words = copy.signIn;
+  const button = page.getByRole("button", { name: words.button, exact: true });
+  await page.screenshot({ path: path.join(out, `${name}-sign-in.png`) });
+  await button.hover();
+  record(
+    name,
+    "sign-in: hover blue",
+    HOVER,
+    await button.evaluate((element) => getComputedStyle(element).backgroundColor),
+    "",
+  );
+  await symbolSteady(page, name);
+  await button.click();
+  await expectAlert(page, name, "sign-in: email empty", copy.messages.emailEmpty);
+  await reachable(page, name, "sign-in with a message", "button.primary");
+  await labelled(page, words.fields[0]).fill("proof@example.org");
+  await button.click();
+  await expectAlert(page, name, "sign-in: passcode empty", copy.messages.passcodeEmpty);
+  await tabOrder(page, name, "sign-in", [words.fields[0], words.fields[1], words.button]);
+  // A request that gets no reply keeps every field.
+  await page.route("**/auth/sign-in", (route) => route.abort());
+  await labelled(page, words.fields[1]).fill("proof-passcode-not-real");
+  await button.click();
+  await expectAlert(page, name, "sign-in: no reply", copy.messages.unreachable);
+  record(
+    name,
+    "sign-in: no reply keeps the fields",
+    ["proof@example.org", "proof-passcode-not-real"],
+    [
+      await labelled(page, words.fields[0]).inputValue(),
+      await labelled(page, words.fields[1]).inputValue(),
+    ],
+    "",
+  );
+  await page.unroute("**/auth/sign-in");
+  // No service behind the page: the post gets a 404, which the page words as unreachable.
+  await page.evaluate(() => document.getElementById("front-passcode")?.blur());
+  await submitAndWait(page, button, "/auth/sign-in", words.button);
+  await expectAlert(page, name, "sign-in: refused as unreachable", copy.messages.unreachable);
+  record(
+    name,
+    "sign-in: refusal empties the passcode and focuses it",
+    ["", "front-passcode"],
+    [
+      await labelled(page, words.fields[1]).inputValue(),
+      await page.evaluate(() => document.activeElement?.id),
+    ],
+    "",
+  );
+  record(
+    name,
+    "sign-in: refusal leaves the focus outline on the passcode",
+    FOCUS,
+    await outlineOf(page),
+    "",
+  );
+}
+
 await mkdir(out, { recursive: true });
 const { server, port } = await serve(await servedFiles());
 const browser = await chromium.launch({ channel });
@@ -151,6 +339,8 @@ try {
     const page = await context.newPage();
     const problems = [];
     page.on("console", (message) => {
+      // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
+      if (message.location().url.includes("/auth/")) return;
       if (message.type() === "error" || /content security policy|refused/iu.test(message.text()))
         problems.push(message.text());
     });
@@ -159,6 +349,17 @@ try {
     await page.waitForSelector("svg.stillmark");
     await page.evaluate(() => document.fonts.ready);
     await proveShell(page, viewport, problems);
+    await proveSignIn(page, viewport.name);
+    record(
+      viewport.name,
+      "no sideways scroll after the states",
+      false,
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      ),
+      "",
+    );
+    record(viewport.name, "script errors after the states", [], problems.splice(0), "");
     await context.close();
   }
   failed = records.some((one) => !one.ok);
