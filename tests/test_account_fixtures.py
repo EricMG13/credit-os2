@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import account_fixtures
 from account_fixtures import PASSCODE, get_or_make_account, make_account
 
 from deploy_workflow.accounts import credentials, store
@@ -96,5 +97,31 @@ def test_names_and_the_identity_are_written_exactly_as_passed(tmp_path: Path) ->
                 db, "Cy Three", "cy@example.org", now=NOW, tenant_id="t-1", object_id="o-1"
             )
         assert len(store.list_accounts(db)) == 2  # the refused one left nothing behind
+    finally:
+        db.close()
+
+
+def test_a_test_that_breaks_hashing_cannot_poison_the_shared_passcode_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Mistake caught: the shared hash is made on first use, so hashing patched at that moment
+    # decides what every later account holds.
+    held = account_fixtures.PASSCODE_HASH  # made at import, before any test could patch hashing
+    assert credentials.check_passcode(PASSCODE, held.digest, held.salt)
+
+    def refuse(passcode: str, salt: bytes) -> bytes:
+        raise RuntimeError("hashing failed")
+
+    db = _open(tmp_path)
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(credentials, "hash_passcode", refuse)
+            with pytest.raises(RuntimeError, match="hashing failed"):
+                make_account(db, "Ann One", "ann@example.org", now=NOW)
+        made = make_account(db, "Ann One", "ann@example.org", now=NOW)
+        assert made.passcode_set_at is not None
+        pending = credentials.begin_sign_in(db, "ann@example.org", now=NOW)
+        assert pending is not None and credentials.judge_sign_in(pending, PASSCODE)
+        assert credentials.finish_sign_in(db, pending, now=NOW) is not None
     finally:
         db.close()

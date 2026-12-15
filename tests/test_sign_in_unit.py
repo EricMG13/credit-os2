@@ -110,12 +110,10 @@ def test_an_account_whose_passcode_is_twelve_marks_does_not_open_to_text_outside
     db = open_store(tmp_path / "s")
     ann = make_active(db, "Ann Example", EMAIL)
     credentials.set_passcode(db, ann.id, "!" * 12, now=NOW)
-    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
-    assert pending is not None
-    assert not credentials.judge_sign_in(pending, "abc")
-    assert not credentials.judge_sign_in(pending, "x" * 1025)
-    assert not credentials.judge_sign_in(pending, "!" * 11)
-    assert credentials.judge_sign_in(pending, "!" * 12)
+    for typed, opens in (("abc", False), ("x" * 1025, False), ("!" * 11, False), ("!" * 12, True)):
+        pending = credentials.begin_sign_in(db, EMAIL, now=NOW)  # a pending is judged once
+        assert pending is not None
+        assert credentials.judge_sign_in(pending, typed) is opens
 
 
 def test_the_stand_in_for_out_of_rule_text_is_itself_out_of_the_rule() -> None:
@@ -169,10 +167,10 @@ def test_a_passcode_of_exactly_the_longest_length_opens_and_one_more_does_not(
     ann = make_active(db, "Ann Example", EMAIL)
     longest = "a" * credentials.MAX_LENGTH
     credentials.set_passcode(db, ann.id, longest, now=NOW)
-    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
-    assert pending is not None
-    assert credentials.judge_sign_in(pending, longest)
-    assert not credentials.judge_sign_in(pending, longest + "a")
+    for typed, opens in ((longest, True), (longest + "a", False)):
+        pending = credentials.begin_sign_in(db, EMAIL, now=NOW)  # a pending is judged once
+        assert pending is not None
+        assert credentials.judge_sign_in(pending, typed) is opens
 
 
 def test_an_unknown_email_is_counted_as_a_new_browser_even_for_another_accounts_device(
@@ -224,8 +222,152 @@ def test_an_invite_that_was_not_matched_cannot_be_finished(tmp_path: Path) -> No
     pending = invites.begin(db, "ben@example.org", now=NOW)
     assert pending is not None
     before = snapshot_rows(db)
-    for _ in range(2):  # never judged, then judged wrong
-        with pytest.raises(store.StoreError, match="match"):
-            invites.finish(db, pending, prepared()[1], now=NOW)
-        assert not invites.judge(pending, "0000-0000-0000")
+    with pytest.raises(store.StoreError, match="match"):  # never judged
+        invites.finish(db, pending, prepared()[1], now=NOW)
+    assert not invites.judge(pending, "0000-0000-0000")
+    with pytest.raises(store.StoreError, match="match"):  # judged wrong
+        invites.finish(db, pending, prepared()[1], now=NOW)
     assert snapshot_rows(db) == before
+
+
+def _judged_sign_in(db: sqlite3.Connection) -> credentials.PendingSignIn:
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None and credentials.judge_sign_in(pending, prepared()[0])
+    return pending
+
+
+def _judged_invite(db: sqlite3.Connection) -> invites.PendingInvite:
+    _, invite = invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None and invites.judge(pending, invite.code)
+    return pending
+
+
+def test_a_sign_in_finishes_once_and_a_second_finish_mints_no_second_session(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: `matched` stays True after a finish, so the same pending signs in again.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    pending = _judged_sign_in(db)
+    assert credentials.finish_sign_in(db, pending, now=NOW) is not None
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
+    assert rows_of(db, "sessions", ann.id) == 1
+
+
+def test_a_sign_in_refused_for_a_disabled_account_cannot_be_finished_after_it_is_enabled(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: a refusal (None) leaves `matched` True, so enabling the account revives it.
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    pending = _judged_sign_in(db)
+    store.disable_account(db, ann.id)
+    assert credentials.finish_sign_in(db, pending, now=NOW) is None
+    store.enable_account(db, ann.id)
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
+    assert rows_of(db, "sessions", ann.id) == 0
+
+
+def test_an_invite_finishes_once_and_a_second_finish_mints_no_second_session(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: `matched` stays True after `finish`, so the same pending redeems again.
+    db = open_store(tmp_path / "s")
+    pending = _judged_invite(db)
+    assert invites.finish(db, pending, prepared()[1], now=NOW) is not None
+    with pytest.raises(store.StoreError, match="match"):
+        invites.finish(db, pending, prepared()[1], now=NOW)
+    assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 1
+
+
+def test_an_invite_refused_for_a_disabled_account_cannot_be_finished_after_it_is_enabled(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: a refusal (None) leaves `matched` True, so enabling the account revives it.
+    db = open_store(tmp_path / "s")
+    pending = _judged_invite(db)
+    assert pending.account_id is not None
+    store.disable_account(db, pending.account_id)
+    assert invites.finish(db, pending, prepared()[1], now=NOW) is None
+    store.enable_account(db, pending.account_id)
+    with pytest.raises(store.StoreError, match="match"):
+        invites.finish(db, pending, prepared()[1], now=NOW)
+    assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("first_right", [True, False])
+def test_a_second_judge_of_a_sign_in_raises_after_a_match_and_after_a_miss(
+    tmp_path: Path, first_right: bool
+) -> None:
+    # Mistake caught: a wrong guess after a right one (or the reverse) overwrites the verdict.
+    db = open_store(tmp_path / "s")
+    make_active(db, "Ann Example", EMAIL)
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None
+    typed = prepared()[0] if first_right else "wrong-passcode"
+    assert credentials.judge_sign_in(pending, typed) is first_right
+    with pytest.raises(store.StoreError, match="judged"):
+        credentials.judge_sign_in(pending, prepared()[0])
+    assert pending.matched is first_right  # the first verdict stands
+
+
+@pytest.mark.parametrize("first_right", [True, False])
+def test_a_second_judge_of_an_invite_raises_after_a_match_and_after_a_miss(
+    tmp_path: Path, first_right: bool
+) -> None:
+    # Mistake caught: a wrong guess after a right one (or the reverse) overwrites the verdict.
+    db = open_store(tmp_path / "s")
+    _, invite = invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None
+    assert invites.judge(pending, invite.code if first_right else "0000-0000-0000") is first_right
+    with pytest.raises(store.StoreError, match="judged"):
+        invites.judge(pending, invite.code)
+    assert pending.matched is first_right
+
+
+def test_a_sign_in_judge_whose_hashing_raises_leaves_the_pending_unable_to_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Mistake caught: `matched` is left at its old value when the hash fails, so a retry passes.
+    db = open_store(tmp_path / "s")
+    make_active(db, "Ann Example", EMAIL)
+    pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    assert pending is not None
+
+    def refuse(passcode: str, salt: bytes) -> bytes:
+        raise RuntimeError("hashing failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(credentials, "hash_passcode", refuse)
+        with pytest.raises(RuntimeError, match="hashing failed"):
+            credentials.judge_sign_in(pending, prepared()[0])
+    with pytest.raises(store.StoreError, match="match"):
+        credentials.finish_sign_in(db, pending, now=NOW)
+    with pytest.raises(store.StoreError, match="judged"):
+        credentials.judge_sign_in(pending, prepared()[0])
+
+
+def test_an_invite_judge_whose_hashing_raises_leaves_the_pending_unable_to_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Mistake caught: `matched` is left at its old value when the hash fails, so a retry passes.
+    db = open_store(tmp_path / "s")
+    _, invite = invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None
+
+    def refuse(code: str, salt: bytes) -> bytes:
+        raise RuntimeError("hashing failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(credentials, "hash_passcode", refuse)
+        with pytest.raises(RuntimeError, match="hashing failed"):
+            invites.judge(pending, invite.code)
+    with pytest.raises(store.StoreError, match="match"):
+        invites.finish(db, pending, prepared()[1], now=NOW)
+    with pytest.raises(store.StoreError, match="judged"):
+        invites.judge(pending, invite.code)
