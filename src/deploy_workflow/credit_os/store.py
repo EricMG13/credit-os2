@@ -5,6 +5,7 @@ The server imports this on each page load, so it and its sibling modules (source
 handoff_fields, cashflow, evidence) import only the standard library.
 """
 
+import base64
 import csv
 import hashlib
 import json
@@ -1224,14 +1225,17 @@ def model_sources(
                 issues.append(f"{folder}: source {role} is not a readable file")
             except OSError:
                 row["changed"] = True
-            held = outputs.get(str(path).removeprefix("runs/"))
-            match = held if held and held["sha256"] == declared else None
-            if match and row["sha256"] is not None:
-                row["run"], row["output"] = match["run"], match["id"]
         else:
             issues.append(f"{folder}: source {role} has an invalid path or hash")
-        rows.append(row)
+        rows.append(model_source_link(row, outputs))
     return rows
+
+
+def model_source_link(row: dict[str, Any], outputs: dict[str, Any]) -> dict[str, Any]:
+    held = outputs.get(str(row["path"]).removeprefix("runs/"))
+    if row["sha256"] is not None and held and held["sha256"] == row["sha256"]:
+        return {**row, "run": held["run"], "output": held["id"]}
+    return {**row, "run": None, "output": None}
 
 
 MANIFEST_ERRORS = (
@@ -1339,6 +1343,7 @@ class ModelReads(NamedTuple):
     root: Path
     keys: dict[str, str]
     sources_of: SourcesOf
+    file_bytes: Callable[[Path, dict[str, Any], str], bytes | None] | None = None
 
 
 def read_model(
@@ -1353,7 +1358,8 @@ def read_model(
     `manifest` is the model_manifests entry; `reads.sources_of(folder, delivery)` gives the
     model's (source rows, their issues); `budget` is the grid cells left (see read_cashflow).
     """
-    root, keys, sources_of = reads
+    root, keys, sources_of, file_bytes = reads
+    read = listed_bytes if file_bytes is None else file_bytes
     folder = artifact["folder"]
     if isinstance(manifest, str):
         issues.append(f"{folder}: could not be read ({manifest})")
@@ -1370,14 +1376,14 @@ def read_model(
         register = handoff_text = register_fault = None
         files = delivery["files"]
         if "forecast.md" in files:
-            handoff = listed_bytes(root / folder, delivery, "forecast.md")
+            handoff = read(root / folder, delivery, "forecast.md")
             if handoff is None:
                 issues.append(f"{folder}: forecast.md does not match its delivery record")
             else:
                 handoff_text = handoff.decode("utf-8-sig")
                 register, register_fault = forecast_register_read(folder, handoff_text, issues)
         inputs = {
-            name: listed_bytes(root / folder, delivery, name) if name in files else None
+            name: read(root / folder, delivery, name) if name in files else None
             for name in CASHFLOW_FILES
         }
         previous = delivery.get("previous_directory")
@@ -1440,6 +1446,9 @@ def run_shows(
         return False
 
 
+type PublicationParts = dict[str, dict[str, Any]]
+
+
 class WorkspaceReads(NamedTuple):
     """What the store has read before the models: outputs, issuer keys, runs, model manifests."""
 
@@ -1449,10 +1458,118 @@ class WorkspaceReads(NamedTuple):
     manifests: Manifests
 
 
+def _model_source_stamps(root: Path, delivery: dict[str, Any]) -> list[list[int] | None]:
+    declared = delivery.get("sources")
+    stamps: list[list[int] | None] = []
+    for source in declared.values() if isinstance(declared, dict) else ():
+        path = source_location(root, source.get("path")) if isinstance(source, dict) else None
+        if path is None:
+            stamps.append(None)
+            continue
+        try:
+            info = path.lstat()
+        except OSError:
+            stamps.append([])  # A confined missing source differs from a rejected path.
+        else:
+            stamps.append(
+                [info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+            )
+    return stamps
+
+
+def _model_cache(kept: PublicationParts | None, folder: str) -> dict[str, Any]:
+    part = kept.get(run_folder_of(folder) or "") if kept is not None else None
+    return part.setdefault("model_cache", {}).setdefault(folder, {}) if part is not None else {}
+
+
+def _cached_sources(
+    root: Path,
+    folder: str,
+    delivery: dict[str, Any],
+    outputs: dict[str, Any],
+    cache: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    stamps = _model_source_stamps(root, delivery)
+    if cache.get("stamps") == stamps:
+        return [model_source_link(row, outputs) for row in cache["sources"]], cache["source_issues"]
+    issues: list[str] = []
+    sources = model_sources(root, delivery, outputs, folder, issues)
+    cache.clear()
+    cache.update(stamps=stamps, sources=sources, source_issues=issues)
+    return sources, issues
+
+
+_GRID_BUDGET = (
+    "the cash flow model is not shown; the workspace's cash flow models exceed "
+    f"{CASHFLOW_CELL_BUDGET:,} cells"
+)
+
+
+def _read_cached_model(
+    reads: ModelReads,
+    artifact: dict[str, Any],
+    manifest: tuple[dict[str, Any], dict[str, Any]],
+    budget: int,
+    cache: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    if "entry" not in cache:
+        return _remember_model(reads, artifact, manifest, budget, cache)
+    folder = artifact["folder"]
+    sources, _ = reads.sources_of(folder, manifest[0])
+    entry = cache.get("entry")
+    if entry is not None and ("inputs" not in entry or budget <= entry["budget"]):
+        issues = entry["issues"]
+        model = {
+            **entry["model"],
+            "sources": sources,
+            "issuerKey": report_issuer_key(reads.keys, manifest[1]["run"].get("issuer_id")),
+        }
+        if model["cashflow"] is not None and grid_cells(model["cashflow"]) > budget:
+            return {**model, "cashflow": None}, [*issues, f"{folder}: {_GRID_BUDGET}"]
+        return model, issues
+    return _remember_model(reads, artifact, manifest, budget, cache)
+
+
+def _remember_model(
+    reads: ModelReads,
+    artifact: dict[str, Any],
+    manifest: tuple[dict[str, Any], dict[str, Any]],
+    budget: int,
+    cache: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    encoded = cache.get("entry", {}).get("inputs")
+    loaded: dict[str, bytes | None] = {}
+
+    def file_bytes(path: Path, delivery: dict[str, Any], name: str) -> bytes | None:
+        if encoded is None:
+            loaded[name] = listed_bytes(path, delivery, name)
+        else:
+            data = encoded[name]
+            loaded[name] = None if data is None else base64.b64decode(data)
+        return loaded[name]
+
+    issues: list[str] = []
+    model = read_model(reads._replace(file_bytes=file_bytes), artifact, manifest, issues, budget)
+    if model is not None and not any(
+        ": the cash flow model could not be laid out" in i for i in issues
+    ):
+        # Store only the verified bytes needed to retry a model deferred by the shared budget.
+        entry = {"model": model, "issues": issues, "budget": budget}
+        if f"{artifact['folder']}: {_GRID_BUDGET}" in issues:
+            entry["inputs"] = {
+                name: None if raw is None else base64.b64encode(raw).decode("ascii")
+                for name, raw in loaded.items()
+            }
+        cache["entry"] = entry
+    return model, issues
+
+
 def catalogue_models(
     root: Path,
     catalogue: dict[str, Any],
     prior: WorkspaceReads,
+    *,
+    kept: PublicationParts | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Published models the server verified, each once, with why and from what they were built.
 
@@ -1470,7 +1587,12 @@ def catalogue_models(
         if folder not in held:
             found: list[str] = []
             try:
-                held[folder] = (model_sources(root, delivery, outputs, folder, found), found)
+                if kept is None:
+                    held[folder] = (model_sources(root, delivery, outputs, folder, found), found)
+                else:
+                    held[folder] = _cached_sources(
+                        root, folder, delivery, outputs, _model_cache(kept, folder)
+                    )
             except MANIFEST_ERRORS as error:
                 held[folder] = error
         result = held[folder]
@@ -1497,9 +1619,20 @@ def catalogue_models(
     }
     for position in sorted(range(len(listed)), key=lambda i: (i in unshown, listed[i]["folder"])):
         artifact = listed[position]
-        model = read_model(
-            reads, artifact, manifests[artifact["folder"]], issues, CASHFLOW_CELL_BUDGET - cells
-        )
+        folder = artifact["folder"]
+        manifest = manifests[folder]
+        budget = CASHFLOW_CELL_BUDGET - cells
+        if kept is not None and isinstance(manifest, tuple):
+            try:
+                model, found = _read_cached_model(
+                    reads, artifact, manifest, budget, _model_cache(kept, folder)
+                )
+                issues.extend(found)
+            except MANIFEST_ERRORS as error:
+                issues.append(f"{folder}: could not be read ({describe(error)})")
+                continue
+        else:
+            model = read_model(reads, artifact, manifest, issues, budget)
         if model is None:
             continue
         grid = model["cashflow"]
@@ -1815,6 +1948,132 @@ def designate_published_outputs(
         run["publicationVerified"] = bool(digests) and resolved == digests.keys()
 
 
+def _file_link(folder: str, relative: str, digest: str) -> str:
+    return f"/files/{quote(f'runs/{folder}/{relative}')}?sha256={digest}"
+
+
+def _workspace_parts(
+    root: Path,
+    shown: dict[str, tuple[str, ...]],
+    catalog: dict[str, Any],
+    kept: PublicationParts,
+) -> tuple[dict[str, Any], list[str]]:
+    store: dict[str, Any] = {name: {} for name in ("runs", "outputs", "inputs", "pins", "handoffs")}
+    parsed = Handoffs(strict=False)
+    issues: list[str] = []
+    for key, row in shown.items():
+        folder = row[0]
+        prior = kept.get(folder, {})
+        if prior.get("selection") == [key, *row]:
+            part = prior["payload"]
+            run = part["run"]
+            store["runs"][key] = {
+                **run,
+                "revisions": [dict(revision) for revision in run["revisions"]],
+                "modules": {code: dict(module) for code, module in run["modules"].items()},
+                "evidence": dict(run["evidence"]),
+            }
+            for field in ("outputs", "inputs", "handoffs"):
+                store[field].update(part.get(field, {}))
+            store["pins"].update(prior["pins"])
+            issues.extend(prior["collect_issues"])
+            continue
+        # A run that cannot be read is hidden and reported in Settings.
+        try:
+            runs, outputs, inputs, pins, found = collect_runs(
+                root, {key: row}, catalog, _file_link, parsed
+            )
+        except Exception as error:  # noqa: BLE001 - preserve the existing per-run fail-open
+            issues.append(f"{folder}: could not be read ({describe(error)})")
+            kept.pop(folder, None)
+            continue
+        part = {
+            name: value
+            for name, value in zip(
+                ("runs", "outputs", "inputs", "pins"), (runs, outputs, inputs, pins), strict=True
+            )
+        }
+        part["handoffs"] = {o["sha256"]: parsed.parsed[o["sha256"]][0] for o in outputs.values()}
+        for name, value in part.items():
+            store[name].update(value)
+        issues.extend(found)
+        kept[folder] = {
+            **{
+                k: v
+                for k, v in prior.items()
+                if k.startswith("catalogue") or k == "model_manifests"
+            },
+            "selection": [key, *row],
+            "pins": pins,
+            "collect_issues": found,
+        }
+    return store, issues
+
+
+def _refresh_run_links(runs: dict[str, Any]) -> None:
+    by_id = {run["runId"]: key for key, run in runs.items() if run["runId"]}
+    for run in runs.values():
+        for revision in run["revisions"]:
+            revision["run"] = by_id.get(revision["id"])
+
+
+def _workspace_evidence(
+    store: dict[str, Any], held: EvidenceReads, kept: PublicationParts, issues: list[str]
+) -> None:
+    for key, run in store["runs"].items():
+        part = kept[run["folder"]]
+        if "evidence_issues" not in part:
+            found: list[str] = []
+            run["evidence"] = run_evidence(key, run, held, found)
+            part["evidence_issues"] = found
+        run["evidence"]["downloads"] = run_downloads(run, key, held.models)
+        issues.extend(part["evidence_issues"])
+
+
+def _workspace_pin_issues(
+    store: dict[str, Any], catalogue: dict[str, Any], catalog: dict[str, Any], manifests: Manifests
+) -> list[str]:
+    found: list[str] = []
+    for folder, manifest in manifests.items():
+        reason = manifest if isinstance(manifest, str) else delivery_identity(folder, manifest[1])
+        if isinstance(reason, str):
+            found.append(f"{folder}: could not be read ({reason})")
+    builds = curated_builds(catalogue, manifests)
+    for module, config in catalog.items():
+        compare = config.get("compare")
+        if (
+            module in store["pins"]
+            and compare
+            and not (
+                compare["recheck"] in store["outputs"]
+                and {compare["prior"], compare["current"], compare["repaired"]} <= builds
+            )
+        ):
+            del store["pins"][module]
+            found.append(
+                f"{module}: curated pin dropped: a compared deliverable or recheck is missing"
+            )
+    return found
+
+
+def _workspace_manifests(root: Path, folders: list[str], kept: PublicationParts) -> Manifests:
+    """Keep receipt and view reads for artifact folders covered by a reused run fingerprint."""
+    known: Manifests = {}
+    missing = []
+    for folder in folders:
+        value = kept.get(run_folder_of(folder) or "", {}).get("model_manifests", {}).get(folder)
+        if value is None:
+            missing.append(folder)
+        else:
+            known[folder] = (value[0], value[1]) if isinstance(value, list) else value
+    read = model_manifests(root, missing)
+    for folder, value in read.items():
+        part = kept.get(run_folder_of(folder) or "")
+        if part is not None and isinstance(value, tuple):
+            part.setdefault("model_manifests", {})[folder] = list(value)
+    return {folder: (known[folder] if folder in known else read[folder]) for folder in folders}
+
+
 def attach_module_notes(runs: dict[str, Any], manifests: Manifests) -> None:
     """Put a delivered module's `auditMarker` and `compactionLine` (library_index.module_notes) on
     its `runs[key].modules[id]`, read from the view.json of the delivery that produced the output
@@ -1836,86 +2095,42 @@ def workspace_store(
     catalogue: dict[str, Any],
     *,
     published: dict[str, dict[str, str]] | None = None,
+    kept: PublicationParts | None = None,
+    visuals: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Everything the app reads. A curated pin that stopped matching is dropped, not fatal."""
+    """Assemble the workspace. The publisher supplies parts from fingerprint-matched runs."""
     root = Path(root)
     catalog = json.loads((HERE / "catalog.json").read_text(encoding="utf-8"))
     issues = list(catalogue.get("issues") or [])
-    manifests = model_manifests(root, available_folders(catalogue))
+    publisher_parts = kept
+    kept = {} if kept is None else kept
+    manifests = _workspace_manifests(root, available_folders(catalogue), kept)
     shown, recorded = shown_runs(root, catalogue, issues, manifests)
-
-    def link(folder: str, relative: str, digest: str) -> str:
-        return f"/files/{quote(f'runs/{folder}/{relative}')}?sha256={digest}"
-
-    runs: dict[str, Any] = {}
-    outputs: dict[str, Any] = {}
-    inputs: dict[str, Any] = {}
-    pins: dict[str, Any] = {}
-    handoffs = Handoffs(strict=False)
-    found: list[str] = []
-    for key, row in shown.items():
-        # Documented fail-open: one run that cannot be read is hidden and reported in Settings.
-        try:
-            part = collect_runs(root, {key: row}, catalog, link, handoffs)
-        except Exception as error:  # noqa: BLE001
-            found.append(f"{row[0]}: could not be read ({describe(error)})")
-            continue
-        runs |= part[0]
-        outputs |= part[1]
-        inputs |= part[2]
-        pins |= part[3]
-        found += part[4]
+    store, found = _workspace_parts(root, shown, catalog, kept)
+    runs, outputs = store["runs"], store["outputs"]
     if published is not None:
         designate_published_outputs(runs, outputs, published)
-    # A recorded earlier run is linked only when the library holds a run with that id.
-    by_id = {run["runId"]: key for key, run in runs.items() if run["runId"]}
-    for run in runs.values():
-        for revision in run["revisions"]:
-            revision["run"] = by_id.get(revision["id"])
+    _refresh_run_links(runs)
     fields, keys = issuer_groups({key: recorded[key] for key in runs}, found)
     for key, identity in fields.items():
         runs[key].update(identity)
     models, unread = catalogue_models(
-        root, catalogue, WorkspaceReads(outputs, keys, runs, manifests)
+        root, catalogue, WorkspaceReads(outputs, keys, runs, manifests), kept=publisher_parts
     )
     found += unread
     attach_module_notes(runs, manifests)
-    held = EvidenceReads(root, outputs, {h: p[0] for h, p in handoffs.parsed.items()}, models)
-    for key, run in runs.items():
-        run["evidence"] = run_evidence(key, run, held, found)
-    # A deliverable that cannot be read is named here (read_model names a model's own folder).
-    for folder, manifest in manifests.items():
-        reason = manifest if isinstance(manifest, str) else delivery_identity(folder, manifest[1])
-        if (
-            isinstance(reason, str)
-            and (message := f"{folder}: could not be read ({reason})") not in found
-        ):
-            found.append(message)
-    # A compared deliverable is a curated build, not a folder that merely has its name.
-    builds = curated_builds(catalogue, manifests)
-    for module, config in catalog.items():
-        compare = config.get("compare")
-        if (
-            module in pins
-            and compare
-            and not (
-                compare["recheck"] in outputs
-                and {compare["prior"], compare["current"], compare["repaired"]} <= builds
-            )
-        ):
-            del pins[module]
-            found.append(
-                f"{module}: curated pin dropped: a compared deliverable or recheck is missing"
-            )
+    _workspace_evidence(store, EvidenceReads(root, outputs, store["handoffs"], models), kept, found)
+    found += [
+        m for m in _workspace_pin_issues(store, catalogue, catalog, manifests) if m not in found
+    ]
     return {
         "runs": runs,
         "outputs": outputs,
-        # Only what an output shown refers to: a run that failed part-way leaves nothing behind.
-        "handoffs": {o["sha256"]: handoffs.parsed[o["sha256"]][0] for o in outputs.values()},
-        "inputs": inputs,
-        "pins": pins,
+        "handoffs": store["handoffs"],
+        "inputs": store["inputs"],
+        "pins": store["pins"],
         "models": models,
-        "visuals": visual_catalogue(),
+        "visuals": visual_catalogue() if visuals is None else visuals,
         "issues": issues + found,
     }
 

@@ -9,7 +9,8 @@ from fractions import Fraction
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from test_cpos_launch import PATHS, forecast_block
+from test_cpos_launch import PATHS
+from test_cpos_launch import legacy_forecast_block as forecast_block
 from test_cpos_periods import BASE, CP1, NAMED, OPERANDS, cell
 
 from deploy_workflow.owners import cpos_forecast, cpos_launch, cpos_periods

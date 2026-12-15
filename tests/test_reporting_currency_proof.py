@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import threading
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,8 +28,9 @@ import pytest
 import test_cpos_launch as launched
 from browser_helper import chrome
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs as inbox_runs
-from react_frontend import make_server
+from react_frontend import admission, make_server, sources
 
 provider = launched.provider  # the fake provider fixture, reused as it is
 RUN = launched.RUN_ID
@@ -102,6 +104,7 @@ FACILITY = {
     "reference_rate": None,
     "annual_amortisation": None,
     "maturity": "2030-06-30",
+    "treatment": "refinanced",
 }
 
 
@@ -147,8 +150,15 @@ def forecast_block(code: str) -> str:
     }
     base["debt"] = {"amount": "1400", "reason": None, "row": "debt", "period": "FY2025"}
     facility = {k: v.format(code=code) if isinstance(v, str) else v for k, v in FACILITY.items()}
+    # The dated term loan has no scheduled amortisation within the forecast.
+    drivers = launched.case_drivers({**launched.PATHS, "debt_repayment": ("0",) * 3})
     return launched.forecast_block(
-        currency=code, scale=1, base=base, years=launched.AFTER_FY2025, facilities=[facility]
+        currency=code,
+        scale=1,
+        base=base,
+        years=launched.AFTER_FY2025,
+        base_drivers=drivers,
+        facilities=[facility],
     )
 
 
@@ -167,8 +177,8 @@ class Built:
         return (self.delivery / name).read_text(encoding="utf-8")
 
     def data(self) -> dict:
-        text = (self.workspace / "library/data.js").read_text(encoding="utf-8")
-        return json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+        with closing(library_store.open_db(self.workspace / "library", immutable=True)) as db:
+            return sources.db_publication(db, admission._EMPTY_ADMISSION)
 
 
 def plain(dom: str) -> str:
@@ -300,7 +310,7 @@ def gbp_no_rate(provider, tmp_path_factory, capsys) -> Built:
 # What the pages must show, each worked by hand from the synthetic text above. Under
 # `docs/rulings/2026-11-26-money-unit-symbols.md`, reader pages draw GBP as `£` (`£2,250m`, `£m`)
 # and CHF (no single-character symbol) with its ISO code (`CHF 2,250m`, `CHFm`), while stored
-# values (`forecast_exact.json`, `data.js`, static library) keep `GBP millions`/`GBPm`; none may
+# values (`forecast_exact.json` and the SQLite publication) keep `GBP millions`/`GBPm`; none may
 # show a dollar sign.
 SHOWN = {
     "GBP": {
@@ -496,14 +506,16 @@ def test_p3_delivery_and_the_library_carry_and_draw_the_not_calculable_total_the
     # 2026-11-30-redo-redesign.md section 1.2, D-18), so these labelled rows now match `partial`
     # though none is the contractual-principal total: Debt repayment and the change in closing
     # debt is `£0m` (FY2028E 1400 less FY2026E 1400), the LTM net debt is 1,400 less 100 cash =
-    # 1,300, and the cash bridge's Debt repayment is `£0m`. Only these exact rows are exempt;
-    # every other text on every page is still scanned.
+    # 1,300, the cash bridge's Debt repayment is `£0m`, and the recorded-driver row `Debt repayment
+    # (£m) £0m £0m £0m` is the stated debt repayment driver, 0 in every year, not a principal
+    # total. Only these exact rows are exempt; every other text on every page is still scanned.
     compact_rows = (
         (
             "Computed · FY2028E 1400 less FY2026E 1400. £0m Net debt (all modelled cash deducted) "
             "£1,300m £1,236m £1,154m £1,056m"
         ),
         "Debt repayment £0m Closing cash £344m",
+        "Debt repayment (£m) £0m £0m £0m",
     )
 
     def without_compact_rows(text):
@@ -575,7 +587,7 @@ def us_dollar_hits(built: Built) -> list[str]:
     )
     data = built.data()
     del data["workspace"]["visuals"]
-    texts["library data.js"] = json.dumps(data, ensure_ascii=False)
+    texts["library publication"] = json.dumps(data, ensure_ascii=False)
     texts.update({f"connected page {name}": text for name, text in built.pages.items()})
     return [
         f"{name}: ...{text[max(0, m.start() - 60) : m.end() + 40]}..."

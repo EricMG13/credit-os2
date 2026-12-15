@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from contextlib import closing
 from pathlib import Path
 from threading import Event
 
@@ -18,6 +19,7 @@ from test_update_library import (
 )
 
 from deploy_workflow import update_library
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.source import strict_loads
 
 
@@ -33,11 +35,11 @@ def test_concurrent_publications_retain_the_run_seen_by_the_newer_scan(
     older_built = Event()
     release_older = Event()
     newer_started = Event()
-    build_into = update_library.build_into
+    stage_downloads = update_library._stage_downloads
 
-    def pause_older(folder: Path, workspace: Path, library: update_library.Library) -> None:
-        build_into(folder, workspace, library)
-        if [run["id"] for run in library.runs] == ["earlier"]:
+    def pause_older(folder: Path, workspace: Path, publication: update_library.Publication) -> None:
+        stage_downloads(folder, workspace, publication)
+        if [run["id"] for run in publication.discovered.library.runs] == ["earlier"]:
             older_built.set()
             assert release_older.wait(10), "older publisher was never released"
 
@@ -45,7 +47,7 @@ def test_concurrent_publications_retain_the_run_seen_by_the_newer_scan(
         newer_started.set()
         return update_library.update_library(tmp_path)
 
-    monkeypatch.setattr(update_library, "build_into", pause_older)
+    monkeypatch.setattr(update_library, "_stage_downloads", pause_older)
     with ThreadPoolExecutor(max_workers=2) as pool:
         older = pool.submit(update_library.update_library, tmp_path)
         try:
@@ -57,15 +59,15 @@ def test_concurrent_publications_retain_the_run_seen_by_the_newer_scan(
                 newer.result(timeout=1)
             except TimeoutError:
                 pass  # A serialized publisher must wait for the first publication.
+            else:
+                pytest.fail("The second publisher finished before the first released its lock")
         finally:
             release_older.set()
         assert {run["id"] for run in older.result(timeout=5).runs} == {"earlier"}
         assert {run["id"] for run in newer.result(timeout=5).runs} == {"earlier", "later"}
 
-    assert {row["id"] for row in data_of(tmp_path)["catalogue"]["real"]} == {
-        "earlier",
-        "later",
-    }
+    with closing(library_store.open_db(tmp_path / "library", immutable=True)) as db:
+        assert set(library_store.list_run_folders(db)) == {"earlier", "later"}
     assert sorted(path.name for path in tmp_path.iterdir()) == ["library", "runs"]
 
 
@@ -78,7 +80,7 @@ def test_a_pinned_pack_without_a_measures_list_is_a_local_changes_problem(
     pack = {key: value for key, value in SEAM_PACK.items() if key != "measures"} | measures
     with_changes(later, pack=json.dumps(pack).encode())
 
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
 
     got = changes_of(tmp_path, "later")
     assert got["pack"] is None
@@ -114,7 +116,7 @@ def test_an_overflowed_json_number_names_the_bad_record_and_keeps_other_data(
         [outcome("agreed", recomputed=1e8)],
     )
 
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
 
     data = data_of(tmp_path)["workspace"]
     assert data["runs"]["bad"]["evidence"]["scriptChecks"] == []

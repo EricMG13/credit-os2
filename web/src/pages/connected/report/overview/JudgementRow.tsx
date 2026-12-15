@@ -1,5 +1,6 @@
-import { ArrowRight, ChevronDown } from "@untitledui/icons";
+import { ArrowRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -106,16 +107,13 @@ function HeldColumns({
 function Words({ run, entry, passage }: Drawn) {
   if ("table" in passage)
     return (
-      <details className="motion-none group min-w-0">
-        <summary className="inline-flex min-h-8 items-center gap-1 cursor-pointer list-none [&::-webkit-details-marker]:hidden text-small font-medium text-text-primary">
-          Read the module's text
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 shrink-0 text-current motion-safe:transition-transform group-open:rotate-180"
-          />
-        </summary>
+      <Expanding
+        className="min-w-0"
+        summary="Read the module's text"
+        triggerClassName="min-h-8 text-text-primary"
+      >
         <PassageGrid run={run} entry={entry} passage={passage} />
-      </details>
+      </Expanding>
     );
   return (
     <OverviewPassage

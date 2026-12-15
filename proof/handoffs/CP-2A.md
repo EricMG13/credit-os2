@@ -82,11 +82,11 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 
 #### T2DS.1 Scenarios
 
-| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | Anchor | What the assumption leaves out | Category | Confidence |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| s00 | Control (unstressed) | Control | 0 | 0 | LTM to 2025-03-31 as reported | Not applicable | Documentary Fact | High |
-| s01 | Cost shock | Sensitivity | 0.1 (10%) | 0 | Financing costs held | Working capital held | Analyst Interpretation | Medium |
-| s02 | Cost and rate shock | Downside | 0.2 (20%) | 0.05 (5%) | Repricing scenario | Working capital held | Analyst Interpretation | Low |
+| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | Anchor | What the assumption leaves out | Category | Confidence | Scheduled Part g |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| s00 | Control (unstressed) | Control | 0 | 0 | LTM to 2025-03-31 as reported | Not applicable | Documentary Fact | High | 0 |
+| s01 | Cost shock | Sensitivity | 0.1 (10%) | 0 | Financing costs held | Working capital held | Analyst Interpretation | Medium | 0 |
+| s02 | Cost and rate shock | Downside | 0.2 (20%) | 0.05 (5%) | Repricing scenario | Working capital held | Analyst Interpretation | Low | 0 |
 
 <!-- table-id: T2DS.4 -->
 

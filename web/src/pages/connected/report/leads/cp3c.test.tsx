@@ -68,6 +68,7 @@ function slots(figure: HTMLElement) {
 
 it("draws debt maturing and committed resources as two marks per year, as written, on one scale", () => {
   render(refinancingPage(made()));
+  expect(document.getElementById("module-slot-need")?.parentElement).toHaveClass("col-span-12");
   const tile = screen.getByRole("region", { name: "Refinancing need" }); // G-6
   expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(/^Refinancing need$/);
   const figure = within(tile).getByRole("img");
@@ -219,7 +220,11 @@ it("says the store withheld the need table, traces it and opens the table as wri
     "href",
     expect.stringContaining("#evidence/"),
   );
-  expect(within(tile).getByText("The table as written")).toBeInTheDocument();
+  const toggle = within(tile).getByRole("button", { name: "The table as written" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(within(tile).queryByRole("region", { name: "Refinancing need table" })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
   const table = within(tile).getByRole("region", { name: "Refinancing need table" });
   expect(within(table).getByRole("cell", { name: "1,250" })).toBeInTheDocument();
 });

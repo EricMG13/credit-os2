@@ -141,6 +141,7 @@ describe("pressing the option already chosen", { timeout: 30000 }, () => {
     await toPurposeStep();
     await toContext();
     await review();
+    fireEvent.click(screen.getByRole("button", { name: "How to lift it" }));
     fireEvent.click(screen.getByRole("button", { name: /^Leave out Legal & covenants/ }));
     await screen.findByRole("heading", { name: "More context" });
     fireEvent.click(screen.getByRole("button", { name: "Go back to Purpose" }));

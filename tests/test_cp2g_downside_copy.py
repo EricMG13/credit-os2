@@ -71,7 +71,7 @@ def test_the_forecast_block_states_the_downside_copy_contract() -> None:
     rule = block.partition(f"\n\n{MARKER}.")[2]
     for word in ("T2DS.1", "`Designation`", "`Downside`", "no `Designation` column", "null"):
         assert word in rule
-    assert "copied unchanged from one CP-2A scenario row" in block  # the older wording stays
+    assert "`ebitda_decline` is copied from CP-2A's Downside row." in block
 
 
 def test_a_shock_equal_to_the_downside_row_passes() -> None:
