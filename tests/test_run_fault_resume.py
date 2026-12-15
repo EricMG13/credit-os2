@@ -86,6 +86,10 @@ def main(argv: list[str]) -> int:
                 tools = _search_tools(out / "live")
                 for _ in range(searches):
                     assert tools.web_search("TransDigm issuer filing").startswith("<<<SEARCH ")
+            if delay := plan.get("fail_delay", 0):
+                import time
+
+                time.sleep(delay)
             raise RuntimeError(f"simulated outage on {{module_id}}")
         manifest = cpos.HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
         routes = list(manifest.layout.routes)
@@ -308,6 +312,8 @@ def test_check_options_rejects_invalid_resume_fields(
 def test_end_to_end_resume_skips_accepted_modules_and_admits_library(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
     monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
     launcher = _write_test_launcher(root)
     calls_log = root / "calls.log"
@@ -360,6 +366,8 @@ def test_end_to_end_resume_skips_accepted_modules_and_admits_library(
 def test_chained_resume_preserves_cap_ceiling_and_finishes(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
     monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
     launcher = _write_test_launcher(root)
     calls_log = root / "chain_calls.log"
@@ -416,6 +424,8 @@ def test_chained_resume_preserves_cap_ceiling_and_finishes(
 def test_budget_math_gpt_tight_cap_legacy_and_claude_and_custom(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
     launcher = _write_test_launcher(root)
     calls_log = root / "budget_calls.log"
     scheduler = Scheduler(settings(root, launcher=(sys.executable, launcher)))
@@ -644,8 +654,15 @@ def test_prior_pinning_preserved_and_missing_prior_fails_closed(
 
 
 def _make_stopped_run(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_on: str = "CP-1"
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on: str = "CP-1",
+    width: int = 1,
 ) -> tuple[Scheduler, Record]:
+    # One module at a time unless asked: with no limit the neighbours of the failed module are
+    # often accepted too, and Resume reuses them.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, str(width))
     launcher = _write_test_launcher(root)
     calls_log = root / "sec_calls.log"
     monkeypatch.setenv(

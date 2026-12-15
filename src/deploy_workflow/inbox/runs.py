@@ -90,7 +90,7 @@ class Record:
     newest_document_date: str = ""  # Optional approved override for sealed-upload recovery.
     config: str = ""  # Copilot config shown when approved. Older records predate the cutover.
     resumed_from: str = ""  # earlier stopped run ID whose accepted modules were staged here
-    retained_modules: tuple[str, ...] = ()  # verified contiguous accepted modules carried over
+    retained_modules: tuple[str, ...] = ()  # verified accepted modules carried over
     signal_authority_required: bool = False  # the originating approval used per-attempt seals
 
 

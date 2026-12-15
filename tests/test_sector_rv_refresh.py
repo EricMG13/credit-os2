@@ -1005,6 +1005,7 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # 1,689,869 UTF-8 bytes with D997, D954 and the S4 carry paragraph (measured 2026-12-14).
     # S10 brackets and wording: 1,690,459 characters, 1,696,273 bytes (was 1,689,869).
     # QA root cause S6a (#660): 1,690,793 characters, 1,696,607 bytes.
+    # QA root cause S6d (#676): 1,690,788 characters, 1,696,602 bytes.
     # QA root cause S6b (#662): 1,692,503 characters, 1,698,317 bytes.
     # With #676's shorter sentence as well (#662 on #661): 1,692,498 characters, 1,698,312 bytes.
     assert total <= 1_698_312
