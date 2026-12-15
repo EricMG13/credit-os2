@@ -164,7 +164,15 @@ export function SourcesTab({
         </div>
         <Table
           heads={["Location / Basis", "Module", "Section", "Line", "Written"]}
-          rows={shown.map((row) => row.cells.map(orDash))}
+          rows={shown.map((row) =>
+            row.cells.map((cell, index) =>
+              index === 1 ? (
+                <span className="whitespace-nowrap">{orDash(cell)}</span>
+              ) : (
+                orDash(cell)
+              ),
+            ),
+          )}
           marked={(index) => highlightTraceId !== null && shown[index]?.id === highlightTraceId}
         />
         {!all && matches.length > PAGE && (

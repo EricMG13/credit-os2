@@ -158,7 +158,7 @@ export function Segments<T extends string | number>({
           key={option.id}
           type="button"
           aria-pressed={option.id === value}
-          className={`${BUTTON} flex-1 ${option.id === value ? "bg-surface-selected text-action" : "text-text-secondary hover:bg-surface-subtle"}`}
+          className={`${BUTTON} flex-1 whitespace-nowrap ${option.id === value ? "bg-surface-selected text-action" : "text-text-secondary hover:bg-surface-subtle"}`}
           onClick={() => {
             onPick(option.id);
           }}
@@ -174,10 +174,12 @@ export function AssumptionsScrubberRail({
   model,
   assumptions,
   mode,
+  unitLabel,
   onAssumptions,
   onHighlightKeys,
 }: {
   model: Model;
+  unitLabel?: string;
   assumptions: ModelAssumptionsState;
   mode: ViewMode;
   onAssumptions: (next: ModelAssumptionsState) => void;
@@ -243,7 +245,7 @@ export function AssumptionsScrubberRail({
                 label={driver.label}
                 value={read(id)}
                 changed={scope === "all" ? moved(current.deltas[id]) : undefined}
-                unit={driver.unit ?? model.unit ?? ""}
+                unit={driver.unit ?? unitLabel ?? model.unit ?? ""}
                 step={driver.step}
                 min={driver.min}
                 max={driver.max}
@@ -279,7 +281,7 @@ export function AssumptionsScrubberRail({
           {caseId === "base" && spec.downside_years.length > 0 && (
             <button
               type="button"
-              className={`${BUTTON} flex-1 border border-border-container text-text-primary hover:bg-surface-subtle`}
+              className={`${BUTTON} flex-1 whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
               onClick={() => {
                 const keep = spec.downside_years.length;
                 onAssumptions({
@@ -298,7 +300,7 @@ export function AssumptionsScrubberRail({
           )}
           <button
             type="button"
-            className={`${BUTTON} flex-1 border border-border-container text-text-primary hover:bg-surface-subtle`}
+            className={`${BUTTON} flex-1 whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
             onClick={() => {
               update(DEFAULT_CASE_ASSUMPTIONS);
             }}

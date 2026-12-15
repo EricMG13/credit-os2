@@ -241,6 +241,7 @@ export function SnapshotApp({
           model={payload.model}
           evaluated={evaluated}
           mode={mode}
+          unitLabel={payload.meta.unitLabel ?? undefined}
           analyst={analyst}
           setAnalyst={setAnalyst}
         />

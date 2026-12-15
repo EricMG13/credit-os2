@@ -157,7 +157,7 @@ export function ScrubberField({
             onChange(0);
           }}
         />
-        <span className="min-w-12 text-xs text-text-secondary">{unit}</span>
+        <span className="min-w-12 whitespace-nowrap text-xs text-text-secondary">{unit}</span>
         {moved && !disabled ? (
           <button
             type="button"
