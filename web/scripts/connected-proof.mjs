@@ -18,6 +18,7 @@ import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS6 } from "./motion-proof-s6.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
@@ -3245,6 +3246,34 @@ for (const [channel, brand, envName] of browserCases) {
       await writeFile(
         path.join(artifacts, `${channel}-s13.json`),
         JSON.stringify({ run, s13 }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S6 Coverage bar and chips proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s6.json`),
+        JSON.stringify({ ...provenance, browser: brand, version: browser.version(), s6 }, null, 2) +
+          "\n",
       );
     } finally {
       await resources.disposeAsync();

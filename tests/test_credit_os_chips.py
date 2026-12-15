@@ -207,7 +207,7 @@ def test_a_missing_source_file_is_reported_on_the_chip(tmp_path):
 
 def test_update_library_writes_chips_into_data_js(tmp_path):
     run, store = built(tmp_path)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
     data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
     key = line_of(run, store, "| Cash interest")

@@ -71,6 +71,14 @@ def check_passcode(passcode: str, stored_hash: bytes, salt: bytes) -> bool:
     return hmac.compare_digest(hash_passcode(passcode, salt), stored_hash)
 
 
+class PasscodeTooShort(StoreError):
+    """The passcode has fewer than `MIN_LENGTH` characters."""
+
+
+class PasscodeTooLong(StoreError):
+    """The passcode has more than `MAX_LENGTH` characters."""
+
+
 @dataclass(frozen=True)
 class PasscodeHash:
     """A passcode's salt and scrypt hash, made by `prepare_passcode` and never shown."""
@@ -91,12 +99,13 @@ class SignedIn:
 def prepare_passcode(passcode: str) -> PasscodeHash:
     """Check the passcode rule, then make a fresh salt and the hash. Touches no store.
 
-    StoreError for a passcode outside the rule. Call it before taking any write lock.
+    PasscodeTooShort, PasscodeTooLong, or a plain StoreError for text that is not valid. Call it
+    before taking any write lock.
     """
     if len(passcode) < MIN_LENGTH:
-        raise StoreError(f"a passcode needs at least {MIN_LENGTH} characters")
+        raise PasscodeTooShort(f"a passcode needs at least {MIN_LENGTH} characters")
     if len(passcode) > MAX_LENGTH:
-        raise StoreError(f"a passcode may have at most {MAX_LENGTH} characters")
+        raise PasscodeTooLong(f"a passcode may have at most {MAX_LENGTH} characters")
     if not is_text(passcode):
         raise StoreError("a passcode must be valid text")
     salt = secrets.token_bytes(SALT_BYTES)
@@ -121,7 +130,7 @@ def write_passcode_in(
 
 
 def set_passcode(db: sqlite3.Connection, account_id: int, passcode: str, *, now: datetime) -> None:
-    """Give an account a fresh salt and the hash of `passcode`.
+    """Give an account a fresh salt and the hash of `passcode`, and end any invite it still has.
 
     StoreError for a passcode outside the rule, Missing for an unknown account. The hash is made
     before the write lock is taken.
@@ -130,6 +139,7 @@ def set_passcode(db: sqlite3.Connection, account_id: int, passcode: str, *, now:
     prepared = prepare_passcode(passcode)
     with write_transaction(db):
         write_passcode_in(db, account_id, prepared, now=now)
+        db.execute("DELETE FROM invites WHERE account_id=?", (account_id,))
 
 
 def start_session_in(
@@ -161,15 +171,21 @@ def start_session_in(
 _NOT_A_PASSCODE = "!" * (MIN_LENGTH - 1)  # one short of the rule, so no real passcode is this text
 
 
-@dataclass(frozen=True)
+@dataclass
 class PendingSignIn:
     """What `begin_sign_in` read: the account (None when there is nothing to check), the stored
-    hash and salt (the dummy ones then) and the receipt for taking this attempt's count back."""
+    hash and salt (the dummy ones then) and the receipt for taking this attempt's count back.
+    `matched` is None until `judge_sign_in` judges it (once), then True or False; `finish_sign_in`
+    needs True and sets it False again once its transaction has completed.
+
+    `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
+    """
 
     account_id: int | None
     passcode_hash: bytes = field(repr=False)
     passcode_salt: bytes = field(repr=False)
     receipt: attempts.Receipt = field(repr=False)
+    matched: bool | None = field(default=None, init=False, repr=False)
 
 
 def knows_browser(db: sqlite3.Connection, email_key: str, device: str) -> bool:
@@ -208,12 +224,19 @@ def begin_sign_in(
 def judge_sign_in(pending: PendingSignIn, typed: str) -> bool:
     """Step 2: exactly one scrypt, whatever was typed; no transaction. True only for a match.
 
-    Text outside the passcode rule (too short or long, a lone surrogate) is a wrong passcode.
+    Text outside the passcode rule (too short or long, a lone surrogate) is a wrong passcode. A
+    `pending` is judged once: StoreError for a second judge. It is set to not matched before
+    anything that can raise, so a judge that raises leaves it unable to finish.
     """
+    if pending.matched is not None:
+        raise StoreError("this sign-in was already judged")
+    pending.matched = False
     in_rule = MIN_LENGTH <= len(typed) <= MAX_LENGTH and is_text(typed)
     digest = hash_passcode(typed if in_rule else _NOT_A_PASSCODE, pending.passcode_salt)
     same = hmac.compare_digest(digest, pending.passcode_hash)
-    return same and in_rule and pending.account_id is not None
+    verdict = same and in_rule and pending.account_id is not None
+    pending.matched = verdict
+    return verdict
 
 
 def finish_sign_in(
@@ -230,25 +253,33 @@ def finish_sign_in(
     longer holds the hash and salt that were judged. An exception rolls everything back.
 
     `now` is read just before this call. Call it once, only after `judge_sign_in` said True; retry
-    it only after it raised, since a refusal (None) is final for that `pending`.
+    it only after it raised. Once the transaction has completed, with a result or with None, the
+    `pending` can never finish again. StoreError when `judge_sign_in` did not say True for this
+    `pending`, or when it has already finished.
     """
     utc_text(now)  # a clock without a zone is refused before anything is read or written
-    if pending.account_id is None:
-        return None
+    if pending.matched is not True or pending.account_id is None:
+        raise StoreError("a sign-in needs a passcode that matched")
     with write_transaction(db):
-        row = db.execute(
-            "SELECT disabled, passcode_hash, passcode_salt FROM accounts WHERE id=?",
-            (pending.account_id,),
-        ).fetchone()
-        if (
-            row is None
-            or bool(row["disabled"])
-            or row["passcode_hash"] is None
-            or not hmac.compare_digest(row["passcode_hash"], pending.passcode_hash)
-            or not hmac.compare_digest(row["passcode_salt"], pending.passcode_salt)
-        ):
-            return None
-        attempts.take_back_in(db, pending.receipt)
-        return start_session_in(
-            db, pending.account_id, now=now, old_session=old_session, device=device
-        )
+        signed = None
+        if _still_signable(db, pending, pending.account_id):
+            attempts.take_back_in(db, pending.receipt)
+            signed = start_session_in(
+                db, pending.account_id, now=now, old_session=old_session, device=device
+            )
+    pending.matched = False  # reached only when the transaction completed, even with None
+    return signed
+
+
+def _still_signable(db: sqlite3.Connection, pending: PendingSignIn, account_id: int) -> bool:
+    """Inside the write lock: the account is enabled and holds the judged hash and salt."""
+    row = db.execute(
+        "SELECT disabled, passcode_hash, passcode_salt FROM accounts WHERE id=?", (account_id,)
+    ).fetchone()
+    return not (
+        row is None
+        or bool(row["disabled"])
+        or row["passcode_hash"] is None
+        or not hmac.compare_digest(row["passcode_hash"], pending.passcode_hash)
+        or not hmac.compare_digest(row["passcode_salt"], pending.passcode_salt)
+    )

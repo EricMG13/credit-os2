@@ -1,4 +1,13 @@
-import { createElement as h, useCallback, useMemo, useState, type ComponentProps } from "react";
+import {
+  createElement as h,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import { RemovableChips } from "@/components/kit/Chip";
+import { Expanding } from "@/components/kit/Expanding";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -49,7 +58,11 @@ function deltaCell(r: Column, b: Column | undefined, f: grid.ScreenerColumn, pk:
   };
   const value = delta == null ? "–" : displayNumber(delta, unit, "grid");
   const equation = `${operand(r, rPk)} − ${operand(b, bPk)} = ${exact(delta, unit)}`;
-  const details = h("details", null, h("summary", null, "Delta Trace"), h("p", null, equation));
+  const details = (
+    <Expanding summary="Delta Trace">
+      <p>{equation}</p>
+    </Expanding>
+  );
   const note = delta != null && h("div", null, computed, details);
   return h(
     "div",
@@ -64,6 +77,7 @@ export function SideBySideCompareView(props: Props) {
   const [chosen, choose] = useState<string[]>();
   const [benchmarkId, pin] = useState<string | null>(null);
   const [closed, close] = useState<string[]>([]);
+  const addEntity = useRef<HTMLSelectElement>(null);
   const {
     context: { scope, recommendationReference: ref },
     selectedKeys: checked,
@@ -129,14 +143,14 @@ export function SideBySideCompareView(props: Props) {
     const action = pillButton(isBenchmark ? "Benchmark" : "Pin benchmark", attrs);
     return h("th", { key, scope: "col" }, name, " ", action);
   });
-  const chips = ids.map((key) => {
-    const name = label(key);
-    const onClick = () => {
+  const chips = ids.map((key) => ({
+    key,
+    label: label(key),
+    onRemove: () => {
       if (benchmarkId === key) pin(null);
       choose(ids.filter((id) => id !== key));
-    };
-    return pillButton(`${name} ×`, { key, "aria-label": `Remove ${name}`, onClick });
-  });
+    },
+  }));
   const onMode = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setMode(e.target.value === "instruments" ? "instruments" : "issuers");
     choose(undefined);
@@ -157,10 +171,20 @@ export function SideBySideCompareView(props: Props) {
     <section className="cs-cov-card grid min-w-0 gap-3 tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
         {h("select", entity, option("issuers", "Issuers"), option("instruments", "Instruments"))}
-        {h("select", { ...add, disabled: ids.length >= 6 }, option("", "Add entity"), choices)}
+        {h(
+          "select",
+          { ...add, ref: addEntity, disabled: ids.length >= 6 },
+          option("", "Add entity"),
+          choices,
+        )}
         <span className="text-small text-text-small-strong">{ids.length} of 6 selected</span>
       </div>
-      <div className="flex flex-wrap gap-1">{chips}</div>
+      <RemovableChips
+        className="relative gap-1"
+        items={chips}
+        entityClassName={pill(false)}
+        focusFallback={() => addEntity.current}
+      />
       {ids.length < 2 && <p>Pick 2 to 6 entities to compare.</p>}
       {ids.length >= 2 && !data && !error && <p role="status">Loading comparison…</p>}
       {error && pillButton("Retry comparison", { onClick: retry })}

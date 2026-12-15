@@ -210,7 +210,9 @@ describe("desk RV columns", () => {
   });
   it("gives only the desk four a title in the Instruments chooser", () => {
     lens("instruments");
-    const chooser = screen.getByText(/^Columns \(/).closest("details");
+    const chooserButton = screen.getByRole("button", { name: /^Columns \(/ });
+    fireEvent.click(chooserButton);
+    const chooser = chooserButton.closest<HTMLElement>(".cs-cov-chooser");
     if (!chooser) throw new Error("missing chooser");
     const entries = within(chooser)
       .getAllByRole("checkbox")
@@ -442,16 +444,23 @@ describe("useVirtualRows & Screener live lens", () => {
     clk("Screener");
     const tbl = await screen.findByRole("table", { name: "Screener table" });
     expect(tbl).toHaveAttribute("aria-rowcount", "2");
-    const ch = screen.getByText(/^Columns \(/).closest("details");
+    const chooserButton = () => screen.getByRole("button", { name: /^Columns \(/ });
+    fireEvent.click(chooserButton());
+    const ch = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!ch) throw new Error("missing chooser");
     expect(within(ch).queryByLabelText("FIGI")).toBeNull();
+    fireEvent.click(chooserButton());
     clk("Instruments");
     const tr = await screen.findByRole("row", { name: /Beta Tranche/ });
     expect(tr).toHaveAttribute("aria-current", "true");
     expect(tr.className).toContain("bg-surface-selected");
     expect(within(tr).getAllByText("computed")).toHaveLength(2);
     expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
-    fireEvent.click(await within(ch).findByLabelText("FIGI"));
+    fireEvent.click(chooserButton());
+    const instrumentChooser = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
+    if (!instrumentChooser) throw new Error("missing instrument chooser");
+    fireEvent.click(await within(instrumentChooser).findByLabelText("FIGI"));
+    fireEvent.click(chooserButton());
     clk("FIGI");
     expect(hdr(/FIGI/)).toHaveAttribute("aria-sort", "ascending");
     hold = true;

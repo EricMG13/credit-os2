@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import stat
@@ -35,6 +36,7 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
@@ -1043,6 +1045,7 @@ class Sources:
     watchlists: WatchlistStore | None = None
     portfolios: Callable[[], object] | None = None
     signal_projection_path: Path | None = None
+    admitted_folders: Callable[[], list[str] | None] | None = None
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -1084,6 +1087,7 @@ def _news_unreadable(sources: Sources, error: BaseException) -> None:
 
 SIGNAL_UNREADABLE = "signal store unreadable"  # a stated fingerprint value: not None, not a count
 MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
+LIBRARY_UNREADABLE = "library publication unreadable"
 
 
 def _market_read_at(sources: Sources) -> str | None:
@@ -1112,14 +1116,54 @@ def _catalog_version(sources: Sources) -> int | str | None:
         return MARKET_UNREADABLE
 
 
+def _scope_folders(sources: Sources) -> list[str] | None:
+    scope = sources.scope()
+    return [run["id"] for run in scope["catalogue"]["real"]] if scope else None
+
+
+def _publication_inputs(sources: Sources) -> tuple[str | None, list[str] | None]:
+    library_dir = sources.publication.parent
+    if not os.path.lexists(library_store.db_path(library_dir)):
+        published = _scope_folders(sources)
+        raw = http_base.read_regular(sources.publication)
+        return (None if raw is None else hashlib.sha256(raw).hexdigest()), published
+    try:
+        with closing(library_store.open_db(library_dir, read_only=True)) as db:
+            db.execute("BEGIN")
+            pub_digest = library_store.get_publication_state(db).digest
+            extra = dict(
+                db.execute(
+                    "SELECT key, value FROM meta"
+                    " WHERE key IN ('models_json', 'publisher_code_digest')"
+                )
+            )
+        digest = hashlib.sha256(
+            json.dumps(
+                [pub_digest, extra.get("models_json", ""), extra.get("publisher_code_digest", "")]
+            ).encode()
+        ).hexdigest()
+        folders = sources.admitted_folders
+        return digest, folders() if folders is not None else _scope_folders(sources)
+    except (library_store.LibraryStoreError, sqlite3.Error, OSError) as error:
+        # Let the rest of the probe run and change its fingerprint again on recovery.
+        _LOGGER.debug("The library publication could not be read for the fingerprint: %r", error)
+        return LIBRARY_UNREADABLE, None
+
+
+def _library_links(sources: Sources) -> list[Any]:
+    try:
+        return [dataclasses.astuple(one) for one in sources.library()]
+    except (library_store.LibraryStoreError, sqlite3.Error, OSError) as error:
+        # Documented fail-open: outage is reflected via LIBRARY_UNREADABLE and recovery changes it.
+        _LOGGER.debug("The library issuers could not be read for the fingerprint: %r", error)
+        return []
+
+
 def probe(sources: Sources) -> str:
     """Changes when a publication is admitted, the market is read or its catalogue (aliases,
     mapping, bindings) is edited, Signal stores a story or its links change (an issuer or Library
     identity edited), and each hour (stories age out of the seven-day window)."""
-    scope = sources.scope()
-    published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
-    raw = http_base.read_regular(sources.publication)
-    digest = None if raw is None else hashlib.sha256(raw).hexdigest()
+    digest, published = _publication_inputs(sources)
     stories: int | str | None = None
     links: list[Any] = []
     if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
@@ -1132,7 +1176,7 @@ def probe(sources: Sources) -> str:
             # recovery changes it. The pass's own read logs the failure once per streak.
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
             stories, links = SIGNAL_UNREADABLE, []
-    library = [dataclasses.astuple(one) for one in sources.library()]
+    library = _library_links(sources)
     projection: str | tuple[int, int, int] = "missing"
     if (path := sources.signal_projection_path) is not None:
         try:
