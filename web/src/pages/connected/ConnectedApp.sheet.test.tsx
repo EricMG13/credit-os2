@@ -633,7 +633,8 @@ describe("connected run start: the review sheet shows every input Submit sends",
     expect(purpose).not.toHaveTextContent("Cash flow model");
   });
 
-  // Fills every group so the check covers every block: slower than the default 5 s under load.
+  // Fills every group so the check covers every block, opening each closed section first (S5a):
+  // about 6.5 s on a fast machine and over 20 s on a loaded CI runner, so it has 40 s.
   it("V27 shows no raw data: no braces, keys, module codes, ids or the form's version", async () => {
     const { sheet, fetchMock } = await sheetAfter({
       advanced: true,
@@ -679,7 +680,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
       expect(shownText).not.toMatch(/20261116-083145-01|declared-none|sub-1|server-approved/);
       expect(shownText).not.toMatch(/context\/1|true|false|null|undefined|NaN/);
     }
-  }, 20_000);
+  }, 40_000);
 });
 
 describe("connected run start: an example issuer is a hint, not a value (J2-002)", () => {
