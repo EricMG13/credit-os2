@@ -251,10 +251,11 @@ describe("KW3.2: steps are list items holding a button", () => {
 
   it("has no aria-live, role=status, role=alert or role=log anywhere in the explainer, before or after", () => {
     open();
-    const none = () =>
+    const none = () => {
       expect(
         document.querySelectorAll("[aria-live], [role='status'], [role='alert'], [role='log']"),
       ).toHaveLength(0);
+    };
     none();
     fireEvent.click(button(flowNames[3] ?? ""));
     fireEvent.click(button(stepNames[3] ?? ""));
