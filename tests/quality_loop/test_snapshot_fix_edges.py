@@ -12,15 +12,30 @@ from pathlib import Path
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from test_credit_snapshot import RV_HEADER, rv_file, rv_row, where
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow import portfolio_workbook as pw
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
 from tools import synthetic_portfolio_workbooks as synth
+
+
+def _strings(tree: object) -> list[str]:
+    """Every string leaf of a payload (or part of one), keys left out."""
+    if isinstance(tree, str):
+        return [tree]
+    if isinstance(tree, dict):
+        return [text for item in tree.values() for text in _strings(item)]
+    if isinstance(tree, list):
+        return [text for item in tree for text in _strings(item)]
+    return []
+
+
+def _payload(snapshot: snap.Snapshot) -> dict:
+    return payload_mod.build_payload(snapshot)
 
 
 def _receipt(folder: Path, name: str) -> None:
@@ -40,17 +55,15 @@ def test_failed_refresh_names_the_file_on_sources_only(tmp_path: Path, beside: b
     built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=sources))
     _receipt(built.folder, "formula_rv.xlsx")
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    payload = _payload(snapshot)
     said = {
-        sheet.title
-        for sheet in book.worksheets
-        for row in sheet.values
-        for value in row
-        if value and "formula_rv.xlsx" in str(value)
+        name
+        for name, tree in payload.items()
+        if any("formula_rv.xlsx" in text for text in _strings(tree))
     }
-    assert said == {"Sources"}
-    inputs = [str(v) for row in book["Inputs"].values for v in row if v]
-    assert sum("Bloomberg refresh failed" in text for text in inputs) == 1
+    assert said == {"sources"}
+    drawn = [text for name, tree in payload.items() if name != "sources" for text in _strings(tree)]
+    assert sum("Bloomberg refresh failed" in text for text in drawn) == 1
 
 
 def test_an_unreadable_receipt_is_stated_without_the_run_folder(tmp_path: Path) -> None:
@@ -58,14 +71,13 @@ def test_an_unreadable_receipt_is_stated_without_the_run_folder(tmp_path: Path) 
     built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
     (built.folder / srv.RECEIPT_FILENAME).mkdir()  # reading a directory raises an OSError
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    texts = [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+    texts = _strings(_payload(snapshot))
     assert any("receipt unreadable" in text for text in texts)
     assert not [text for text in texts if str(tmp_path) in text]
 
 
 def _workbook_after_adapter_failure(tmp_path: Path, stderr: str) -> list[str]:
-    """Every text of the workbook of a run whose Sector RV refresh command, run as the launcher
+    """Every text of the payload of a run whose Sector RV refresh command, run as the launcher
     runs it, exited 1 saying `stderr`."""
     script = tmp_path / "adapter.py"
     script.write_text(f"import sys\nsys.stderr.write({stderr!r})\nsys.exit(1)\n", "utf-8")
@@ -80,8 +92,7 @@ def _workbook_after_adapter_failure(tmp_path: Path, stderr: str) -> list[str]:
     check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
     (built.folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+    return _strings(_payload(snapshot))
 
 
 @pytest.mark.parametrize(
@@ -114,8 +125,8 @@ def test_no_failed_refresh_draws_no_withheld_block(tmp_path: Path) -> None:
     built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     assert where(snapshot, "Market data withheld") == []
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    assert "Market data withheld" not in [v for row in book["Inputs"].values for v in row]
+    payload = _payload(snapshot)
+    assert not [t for t in _strings(payload) if "stale workbook is withheld" in t]
 
 
 def _xlsx(head: list[str]) -> bytes:
@@ -172,17 +183,8 @@ def test_custom_set_eligibility_follows_what_was_declared(
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     (view,) = [v for v in snapshot.references if v.key == "custom"]
     assert view.eligible == eligible
-    # The Matrix `Type n` cells the eligibility formula counts an instrument's type in.
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    header = [c.value for c in book["Sources"][1]]
-    rows = [
-        dict(zip(header, (c.value for c in row), strict=True))
-        for row in book["Sources"].iter_rows(min_row=2)
-    ]
-    mine = [r for r in rows if (r["Block"], r["Row"]) == ("Eligible types", "Desk")]
-    types = [book[r["Sheet"]][r["Cell"]].value for r in mine if r["Column"].startswith("Type ")]
-    assert types == list(eligible)
-    # The only other cell of that block row is the row's own name.
-    assert [book[r["Sheet"]][r["Cell"]].value for r in mine if r["Column"][:5] != "Type "] == [
-        "Desk"
-    ]
+    # The types the report draws for the set (the workbook's Matrix `Type n` cells) and its name.
+    payload = _payload(snapshot)
+    (drawn,) = [p for p in payload["recommendations"]["portfolios"] if p["key"] == "custom"]
+    assert drawn["eligible"] == list(eligible)
+    assert drawn["name"] == "Desk"

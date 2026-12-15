@@ -8,15 +8,13 @@ are synthetic.
 
 from __future__ import annotations
 
-import io
 from datetime import UTC, datetime
 from pathlib import Path
 
 import credit_snapshot_case as cs
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow import reference_portfolios as rp
 
 HOLDINGS = (
@@ -38,17 +36,7 @@ def test_custom_portfolio_declared_asset_type(tmp_path: Path) -> None:
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     (view,) = [v for v in snapshot.references if v.key == "custom"]
     assert view.eligible == ("loan",)
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    header = [c.value for c in book["Sources"][1]]
-    rows = [
-        dict(zip(header, (c.value for c in row), strict=True))
-        for row in book["Sources"].iter_rows(min_row=2)
-    ]
-    # The Matrix cells each eligibility formula counts an instrument's type in.
-    types = [
-        book[r["Sheet"]][r["Cell"]].value
-        for r in rows
-        if (r["Block"], r["Row"]) == ("Eligible types", "Desk loans")
-        and r["Column"].startswith("Type ")
-    ]
-    assert types == ["loan"]
+    payload = payload_mod.build_payload(snapshot)
+    # The eligible types the report draws for the set (the workbook's Matrix `Type n` cells).
+    (drawn,) = [p for p in payload["recommendations"]["portfolios"] if p["key"] == "custom"]
+    assert drawn["eligible"] == ["loan"]

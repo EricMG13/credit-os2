@@ -1,26 +1,25 @@
-"""F-DLV1-002 / T-DLV1-002-S04 (D-DLV1-001): the Model sheet draws no module code or source
-reference.
+"""F-DLV1-002 / T-DLV1-002-S04 (D-DLV1-001): the Model draws no module code or source
+reference (migrated to the payload).
 
 SYNTHETIC: the run is the invented "Northbridge" case of `tests/credit_snapshot_case.py`. Its CP-1
 handoff is edited here: the first T4.9 Limitations cell and the Basis cell of an appended T4.10
 register (the columns of `tests/test_credit_snapshot_workbook.py`'s T4.10 table) hold one sentence.
 The same sentence is the rationale of one reference driver in a hand-written bound model JSON, the
 shape of that file's `test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values`.
-The expected texts are literals; the scan is of the saved workbook re-opened with openpyxl.
+The expected texts are literals; the scan is of the payload's `model` tree.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import replace
-from io import BytesIO
 from pathlib import Path
 
 import credit_snapshot_case as cs
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_model_blocks as blocks
+from deploy_workflow import credit_snapshot_payload as payload_mod
 
 SENTENCE = "Per CP-1D; see NBG_annual_2025.pdf, page 82."
 LIMITATION = "| 4.64 | Calculated | 1 | Rounded to two decimals. |"
@@ -76,20 +75,39 @@ def _snapshot(tmp_path: Path) -> snap.Snapshot:
     )
 
 
-def test_model_sheet_draws_no_source_reference(tmp_path: Path) -> None:
-    book = load_workbook(BytesIO(writer.workbook_bytes(_snapshot(tmp_path))))
-    rows = iter(book["Sources"].values)
-    header = next(rows)
-    sources = [dict(zip(header, row, strict=True)) for row in rows]
-    kept = {(r["Block"], r["Row"]) for r in sources if r["Handoff text"] == SENTENCE}
-    # The three edited cells reached the workbook, and their exact sentence is on Sources.
-    assert len(kept) >= 3, kept
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
 
+
+def test_model_draws_no_source_reference(tmp_path: Path) -> None:
+    snapshot = _snapshot(tmp_path)
+    # The three edited cells reached the model reader (which fed the workbook's Model sheet, the
+    # payload's projection drops these note columns), drawn without the reference, with the exact
+    # sentence kept as written.
+    cells = [
+        c
+        for block in blocks._blocks(snapshot).values()
+        if block.sheet == "Model"
+        for c in block.cells
+        if c.written == SENTENCE
+    ]
+    assert len(cells) >= 3, cells
+    assert [c.text for c in cells if "CP-1D" in c.text or "NBG_annual_2025.pdf" in c.text] == []
+
+    payload = payload_mod.build_payload(snapshot)
     leaked = [
-        (cell.coordinate, cell.value)
-        for row in book["Model"].iter_rows()
-        for cell in row
-        if isinstance(cell.value, str)
-        and ("CP-1D" in cell.value or "NBG_annual_2025.pdf" in cell.value)
+        text
+        for name, tree in payload.items()
+        if name != "sources"
+        for text in _strings(tree)
+        if "CP-1D" in text or "NBG_annual_2025.pdf" in text
     ]
     assert leaked == []

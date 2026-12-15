@@ -1,4 +1,8 @@
-"""Serve the Credit Snapshot workbook of one admitted, finished run as a download."""
+"""Serve the Credit Snapshot of one admitted, finished run as one standalone HTML page.
+
+`credit-snapshot.html` opens inline; `?download=1` is the same bytes as an attachment. Any other
+query is refused before the run is read or built.
+"""
 
 from __future__ import annotations
 
@@ -21,7 +25,8 @@ from pydantic import BaseModel
 
 from deploy_workflow import (
     credit_snapshot,
-    credit_snapshot_workbook,
+    credit_snapshot_html,
+    credit_snapshot_payload,
     http_base,
     library_index,
     recommendation_review,
@@ -33,12 +38,12 @@ from deploy_workflow.run_start.submissions import Refused as NoRunStore
 
 from . import artifacts
 
-SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.xlsx")
+SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.html")
 REVIEW = re.compile(r"/connected/deliverables/([^/]+)/recommendation-review\.json")
-XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+HTML = "text/html; charset=utf-8"
 _LOG = logging.getLogger(__name__)
 
-MAX_CACHED_WORKBOOKS = 16
+MAX_CACHED_REPORTS = 16
 MAX_CONCURRENT_BUILDS = 2
 
 
@@ -63,7 +68,7 @@ _CACHE_GENERATION = 0
 
 
 def clear_cache() -> None:
-    """Clear the cached Credit Snapshot workbooks (primarily for tests)."""
+    """Clear the cached Credit Snapshot pages (primarily for tests)."""
     global _CACHE_GENERATION
     with _CACHE_LOCK:
         _CACHE_GENERATION += 1
@@ -203,18 +208,36 @@ def _record_flight_error(flight: _InFlight, exc: BaseException) -> None:
     flight.error_summary = f"{name}: {detail}" if detail else name
 
 
-def _build_and_store(digest: str, flight: _InFlight, run: credit_snapshot.SnapshotRun) -> bytes:
+def _build_html(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> bytes:
+    payload = credit_snapshot_payload.build_payload(credit_snapshot.gather(run))
+    return credit_snapshot_html.html_bytes(payload, assets_dir=assets_dir)
+
+
+def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str:
+    """The run's fingerprint, with the resolved bundle folder when one is given."""
+    digest = _run_fingerprint(run)
+    if assets_dir is None:
+        return digest
+    return f"{digest}:{assets_dir.resolve()}"
+
+
+def _build_and_store(
+    digest: str,
+    flight: _InFlight,
+    run: credit_snapshot.SnapshotRun,
+    assets_dir: Path | None = None,
+) -> bytes:
     completed = False
     try:
         with _BUILD_SEMAPHORE:
-            data = credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+            data = _build_html(run, assets_dir)
         if not isinstance(data, bytes):
-            raise TypeError("workbook_bytes must return bytes")
+            raise TypeError("html_bytes must return bytes")
         with _CACHE_LOCK:
             if flight.generation == _CACHE_GENERATION:
                 _CACHE[digest] = data
                 _CACHE.move_to_end(digest)
-                while len(_CACHE) > MAX_CACHED_WORKBOOKS:
+                while len(_CACHE) > MAX_CACHED_REPORTS:
                     _CACHE.popitem(last=False)
             flight.data = data
             completed = True
@@ -233,13 +256,13 @@ def _build_and_store(digest: str, flight: _InFlight, run: credit_snapshot.Snapsh
             flight.done.set()
 
 
-def _cached_workbook(run: credit_snapshot.SnapshotRun) -> bytes:
+def _cached_report(run: credit_snapshot.SnapshotRun, *, assets_dir: Path | None = None) -> bytes:
     try:
-        digest = _run_fingerprint(run)
+        digest = _cache_key(run, assets_dir)
     except TypeError as error:
         _LOG.warning("credit snapshot fingerprint skipped (%s); building uncached", error)
         with _BUILD_SEMAPHORE:
-            return credit_snapshot_workbook.workbook_bytes(credit_snapshot.gather(run))
+            return _build_html(run, assets_dir)
 
     slot = _lookup_or_join(digest)
     if isinstance(slot, bytes):
@@ -247,7 +270,7 @@ def _cached_workbook(run: credit_snapshot.SnapshotRun) -> bytes:
     flight, leader = slot
     if not leader:
         return _wait_for_flight(flight)
-    return _build_and_store(digest, flight, run)
+    return _build_and_store(digest, flight, run, assets_dir)
 
 
 def _stores(layout: Layout, folder: str) -> list[portfolios.Store]:
@@ -264,6 +287,8 @@ def _plain_folder(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
+_CSP = f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
+_DISPOSITIONS = {"": "inline", "download=1": "attachment"}
 _NAME_ID = re.compile(r"[a-z0-9-]+")
 _NAME_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -272,8 +297,16 @@ def snapshot_filename(issuer_id: str, as_of: str) -> str:
     """The download's name from the run's issuer ID and as-of date; the plain name when either is
     absent or outside `[a-z0-9-]` / `YYYY-MM-DD`."""
     if _NAME_ID.fullmatch(issuer_id) and _NAME_DATE.fullmatch(as_of):
-        return f"credit-snapshot-{issuer_id}-{as_of}.xlsx"
-    return "credit-snapshot.xlsx"
+        return f"credit-snapshot-{issuer_id}-{as_of}.html"
+    return "credit-snapshot.html"
+
+
+@dataclass(frozen=True)
+class Serving:
+    """How one request asks for the page: its raw query, and the built bundle's folder."""
+
+    query: str = ""
+    assets_dir: Path | None = None
 
 
 def reply(
@@ -281,8 +314,13 @@ def reply(
     layout: Layout,
     folder_pattern: re.Pattern[str],
     snapshot: dict[str, Any] | None,
+    serving: Serving | None = None,
 ) -> http_base.Reply:
     folder, _ = artifacts.admitted(match[1], folder_pattern, snapshot)
+    serving = serving or Serving()
+    disposition = _DISPOSITIONS.get(serving.query)
+    if disposition is None:
+        raise http_base.refuse(400, "invalid deliverable query")
     path = layout.engine / "runs" / folder
     if not _plain_folder(path):
         _LOG.warning(
@@ -291,14 +329,14 @@ def reply(
         raise http_base.refuse(404, "credit snapshot unavailable")
     try:
         run = credit_snapshot.load_run(path, _stores(layout, folder))
-        data = _cached_workbook(run)
+        data = _cached_report(run, assets_dir=serving.assets_dir)
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
     try:
         issuer_id = library_index.workflow_run(path)[2].get("issuer_id")
     except (library_index.Refused, OSError) as reason:
-        # The file name never costs the download: the workbook is verified and built, so a
+        # The file name never costs the page: the report is verified and built, so a
         # workflow.json that fails only now gives the plain name.
         _LOG.warning(
             "credit snapshot for run %r: the file name falls back to plain: %s", folder, reason
@@ -308,10 +346,12 @@ def reply(
         200,
         data,
         {
-            "Content-Type": XLSX,
+            "Content-Type": HTML,
             "Content-Disposition": (
-                f'attachment; filename="{snapshot_filename(str(issuer_id or ""), run.as_of)}"'
+                f'{disposition}; filename="{snapshot_filename(str(issuer_id or ""), run.as_of)}"'
             ),
+            "Content-Security-Policy": _CSP,
+            "X-Frame-Options": "DENY",
             "Cache-Control": "no-store",
         },
     )

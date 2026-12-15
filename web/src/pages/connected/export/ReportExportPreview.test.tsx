@@ -226,14 +226,21 @@ it("synthetic Example Credit as of 2025-02-04 opens the applicable purpose tile 
   expect(screen.getByRole("button", { name: /Earnings Update.*Open print dialog/ })).toHaveFocus();
 });
 
-it("synthetic Example Credit as of 2025-02-04 shows a workbook tile with no report contents", async () => {
+it("synthetic Example Credit as of 2025-02-04 shows an interactive report tile with no report contents", async () => {
   open("#deliverables");
   expect(await screen.findByRole("heading", { name: "Deliverables" })).toBeInTheDocument();
-  const download = screen.getByRole("link", { name: /Credit Snapshot.*Excel workbook/i });
+  const download = screen.getByRole("link", {
+    name: /Credit Snapshot.*Open interactive report.*HTML/i,
+  });
   expect(download).toHaveAttribute(
     "href",
-    `/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`,
+    `/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.html`,
   );
+  expect(download).toHaveAttribute("target", "_blank");
+  expect(download).toHaveAttribute("rel", "noopener noreferrer");
+  expect(download).toHaveTextContent("Open interactive report");
+  expect(download).toHaveTextContent("HTML");
+  expect(download).not.toHaveTextContent(/XLSX|Excel/i);
   expect(screen.queryByRole("button", { name: "Export PDF" })).toBeNull();
   expect(screen.queryByRole("switch", { name: "Highlight source icons" })).toBeNull();
   expect(screen.queryByText(finding)).toBeNull();

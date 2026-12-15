@@ -24,15 +24,15 @@ __all__ = ["hosted", "root", "web"]  # fixtures hosted in test_react_frontend
 def test_snapshot_filename_uses_issuer_id_and_as_of() -> None:
     assert (
         snapshot_filename("northbridge", "2026-03-31")
-        == "credit-snapshot-northbridge-2026-03-31.xlsx"
+        == "credit-snapshot-northbridge-2026-03-31.html"
     )
 
 
 def test_snapshot_filename_falls_back_when_a_part_is_absent_or_unsafe() -> None:
-    assert snapshot_filename("", "2026-03-31") == "credit-snapshot.xlsx"
-    assert snapshot_filename("northbridge", "") == "credit-snapshot.xlsx"
-    assert snapshot_filename('a"b/../c', "2026-03-31") == "credit-snapshot.xlsx"
-    assert snapshot_filename("northbridge", "31 Mar 2026") == "credit-snapshot.xlsx"
+    assert snapshot_filename("", "2026-03-31") == "credit-snapshot.html"
+    assert snapshot_filename("northbridge", "") == "credit-snapshot.html"
+    assert snapshot_filename('a"b/../c', "2026-03-31") == "credit-snapshot.html"
+    assert snapshot_filename("northbridge", "31 Mar 2026") == "credit-snapshot.html"
 
 
 def _valid_manifest(tmp_path: Path) -> Path:
@@ -70,9 +70,13 @@ def test_a_late_workflow_failure_never_costs_the_download(hosted, root, monkeypa
             raise failure
 
     monkeypatch.setattr(deliverables, "library_index", LateReadFails())
-    status, _, headers = request(hosted, SNAPSHOT_PATH.format(folder))
+    path = SNAPSHOT_PATH.format(folder)
+    status, _, headers = request(hosted, path)
     assert status == 200
-    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'
+    assert headers["Content-Disposition"] == 'inline; filename="credit-snapshot.html"'
+    status, _, headers = request(hosted, f"{path}?download=1")
+    assert status == 200
+    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.html"'
 
 
 def test_cli_reports_an_existing_output_folder_without_a_traceback(tmp_path: Path) -> None:

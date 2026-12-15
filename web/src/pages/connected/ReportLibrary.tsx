@@ -1,4 +1,4 @@
-import { Download01 } from "@untitledui/icons";
+import { LinkExternal01 } from "@untitledui/icons";
 import { motion } from "motion/react";
 import {
   lazy,
@@ -687,17 +687,19 @@ function Deliverables({
             <a
               data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
-              href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
+              href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.html`}
+              target="_blank"
+              rel="noopener noreferrer"
             >
               <DeliverableTileBody
                 title="Credit Snapshot"
-                caption="Excel model workbook filled from this run"
+                caption="Interactive credit report and cash-flow model filled from this run"
                 action={
                   <>
-                    <Download01 aria-hidden="true" className="size-4 shrink-0" />
-                    Download Excel workbook
+                    <LinkExternal01 aria-hidden="true" className="size-4 shrink-0" />
+                    Open interactive report
                     <span className="font-mono text-caption font-normal text-text-small-strong">
-                      XLSX
+                      HTML
                     </span>
                   </>
                 }

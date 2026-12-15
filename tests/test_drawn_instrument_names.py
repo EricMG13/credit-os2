@@ -10,18 +10,17 @@ which no other pair and no written text shares (" · 2", " · 3"), in the order 
 
 from __future__ import annotations
 
-import io
 import re
 from dataclasses import replace
 from datetime import date
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_vii.context import load_context
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_model_blocks as blocks
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow.markdown_delivery import _numeric_observations, _yield_observations
 
 CODE = re.compile(r"BL[0-9]{4,}|I[0-9]{4,}US")
@@ -193,46 +192,72 @@ def built(tmp_path_factory):
         for sheet in run.market
     )
     snapshot = snap.gather(replace(run, context=load_context(context), market=market))
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    return snapshot, book
+    return snapshot, payload_mod.build_payload(snapshot)
 
 
-def strings(sheet):
-    return [c.value for row in sheet.iter_rows() for c in row if isinstance(c.value, str)]
+def strings(tree):
+    """Every string leaf and dict key of a payload tree."""
+    if isinstance(tree, str):
+        yield tree
+    elif isinstance(tree, dict):
+        for key, item in tree.items():
+            yield key
+            yield from strings(item)
+    elif isinstance(tree, list):
+        for item in tree:
+            yield from strings(item)
+
+
+def reader_strings(payload):
+    """Every drawn string of the payload: all of it outside `sources`, which keeps the written
+    text (the Bloomberg ID identifier is drawn nowhere outside `sources` in the payload)."""
+    return {name: set(strings(tree)) for name, tree in payload.items() if name != "sources"}
+
+
+def model_labels(payload):
+    """The drawn row names: each row's label and its display (the label with any synthesized
+    suffix such as "(unrealised)")."""
+    return {
+        text
+        for section in payload["model"]["sections"]
+        for row in section["rows"]
+        for text in (row["label"], row["display"])
+    }
 
 
 @pytest.mark.slow
-def test_no_reader_sheet_draws_a_closing_code(built):
-    _, book = built
-    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
+def test_no_reader_tree_draws_a_closing_code(built):
+    _, payload = built
+    drawn = reader_strings(payload)
+    for name, texts in drawn.items():
         coded = {
             text
-            for text in strings(book[name])
+            for text in texts
             if CODE.search(text)
             and text not in (IDENTIFIER, "BL466719 Corp")
             # a row label made from the code-only name
             and not text.startswith("BL466719 Corp")
+            and not text.startswith("Balance sheet|BL466719 Corp")
         }
         assert coded == set(), name
-    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
-        drawn = set(strings(book[name]))
-        assert set(DRAWN) <= drawn, (name, set(DRAWN) - drawn)
-    assert "Senior Notes 2032" in strings(book["Snapshot"])
+    for name in ("capitalStructure", "model"):
+        assert set(DRAWN) <= drawn[name], (name, set(DRAWN) - drawn[name])
+    assert "Senior Notes 2032" in drawn["transaction"]
 
 
 @pytest.mark.slow
 def test_sources_identifiers_and_the_gathered_cells_keep_the_written_text(built):
-    snapshot, book = built
-    sources = set(strings(book["Sources"]))
+    snapshot, payload = built
+    sources = {r["written"] for r in payload["sources"]["register"]}
+    traced = {t["written"] for t in payload["sources"]["traceById"].values()}
     assert {*WRITTEN, DEAL_TERM} <= sources
-    assert not any("Term Loan B · 2" in text for text in sources)
+    assert not any(text and "Term Loan B · 2" in text for text in sources | traced)
     gathered = {c.text for c in snapshot.cells()}
     assert {*WRITTEN, DEAL_TERM} <= gathered
-    rows = list(book["Sources"].iter_rows(min_row=2, values_only=True))
-    identifiers = [r for r in rows if r[5] == "Bloomberg ID" and r[9] == IDENTIFIER]
-    assert identifiers
-    for sheet, address, *_ in identifiers:
-        assert book[sheet][address].value == IDENTIFIER
+    identifiers = [r for r in payload["sources"]["register"] if r["column"] == "Bloomberg ID"]
+    assert {r["written"] for r in identifiers if r["written"]} == {IDENTIFIER}
+    # the exact written name stays reachable from the drawn instrument's trace
+    assert "Term Loan B / BL1111111" in traced
 
 
 def literal(table: str):
@@ -436,20 +461,35 @@ def test_workbook_keeps_authored_parenthetical_names_and_draws_synthesized_suffi
             "CP-3": ("Alpha Tranche / BL2222222", "Alpha Tranche / BL1111111"),
         },
     )
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    snap_texts = strings(book["Snapshot"])
-    model_texts = strings(book["Model"])
+    payload = payload_mod.build_payload(snapshot)
+    snap_texts = {item["name"] for item in payload["capitalStructure"]["instruments"]}
+    model_texts = model_labels(payload)
     assert "Term Loan B" in snap_texts
-    assert "Term Loan B (2)" in snap_texts
+    # No "(2)": the payload's instruments are told apart by id, so the second Term Loan B keeps
+    # the bare name (the workbook's row labels needed the "(2)" to stay unique).
+    names = [item["name"] for item in payload["capitalStructure"]["instruments"]]
+    ids = [item["id"] for item in payload["capitalStructure"]["instruments"]]
+    assert names.count("Term Loan B") == 2
+    assert len(set(ids)) == len(ids)
     assert "Term Loan B / BL1111111 (EUR)" in snap_texts
     assert "Term Loan B (EUR)" in snap_texts
     assert "Term Loan B / BL1111111 (EUR)" in model_texts
     assert "Term Loan B (EUR)" in model_texts
     assert "Term Loan B (f3)" in model_texts
     assert "Term Loan B (f4)" in model_texts
-    assert "Alpha Tranche · 2" in model_texts
-    assert "Term Loan B reference rate (percent)" in model_texts
-    assert "Term Loan B / BL1111111 (EUR) interest rate (percent)" in model_texts
+    # GAP: the old assertion drew `Alpha Tranche · 2` from a hand-injected Model block whose
+    # column is no period, which the payload's model projection does not carry; the numbering
+    # itself is asserted at `Names.label` above.
+    assert "Alpha Tranche" in model_texts
+    # the workbook's "(percent)" suffix is the row's `formatKind`, not part of the payload name
+    percent_rows = {
+        row["label"]
+        for section in payload["model"]["sections"]
+        for row in section["rows"]
+        if row["formatKind"] == "percent"
+    }
+    assert "Term Loan B reference rate" in percent_rows
+    assert "Term Loan B / BL1111111 (EUR) interest rate" in percent_rows
 
 
 def test_model_source_financials_split_units_preserves_d216_code_stripping(tmp_path):
@@ -470,14 +510,16 @@ def test_model_source_financials_split_units_preserves_d216_code_stripping(tmp_p
     made = cs.build_case(tmp_path / "run", case)
     snapshot = snap.gather(snap.load_run(made.folder, made.stores.both()))
 
-    merged = writer._model_source_financials(snapshot)
+    merged = blocks._model_source_financials(snapshot)
     split_rows = [cell for cell in merged if cell.row == "Tranche balance / BL1111111 (250)"]
     assert {cell.column for cell in split_rows} >= {"FY2025", "Unit"}
     assert any(cell.column == "Unit" and cell.text == "EUR thousands" for cell in split_rows)
     assert {cell.row_suffix for cell in split_rows} == {" (250)"}
 
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    model_texts = strings(book["Model"])
+    payload = payload_mod.build_payload(snapshot)
+    model_texts = {
+        text for text in strings(payload["model"]) if "|" not in text
+    }  # drawn labels, not row ids
     assert "Tranche balance" in model_texts
     assert "Tranche balance (250)" in model_texts
     assert not any("BL1111111" in text for text in model_texts)
@@ -504,24 +546,15 @@ def test_unrealised_memo_and_segment_metric_strip_closing_bloomberg_codes(tmp_pa
     cp1d_path.write_text(cp1d_text, encoding="utf-8")
     edited = replace(base, name="d216-memo-seg", handoffs={"CP-1": cp1_path, "CP-1D": cp1d_path})
     built = cs.build_case(tmp_path / "run", edited)
-    book = load_workbook(
-        io.BytesIO(
-            writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
-        )
+    payload = payload_mod.build_payload(
+        snap.gather(snap.load_run(built.folder, built.stores.both()))
     )
-    model_texts = strings(book["Model"])
+    model_texts = model_labels(payload)
     assert "Synergies X (unrealised)" in model_texts
     assert "Retail Gross margin" in model_texts
-    for sheet_name in ("Snapshot", "Model", "Inputs", "Matrix"):
-        drawn = strings(book[sheet_name])
-        assert not any("BL9999999" in text or "BL1111111" in text for text in drawn), sheet_name
-    src_hdr = [c.value for c in book["Sources"][1]]
-    written_rows = {
-        dict(zip(src_hdr, row, strict=True))["Row"]
-        for row in book["Sources"].iter_rows(min_row=2, values_only=True)
-        if dict(zip(src_hdr, row, strict=True))["Sheet"] == "Model"
-        and dict(zip(src_hdr, row, strict=True))["Column"] == "Row label"
-    }
+    for name, texts in reader_strings(payload).items():
+        assert not any("BL9999999" in text or "BL1111111" in text for text in texts), name
+    written_rows = {r["row"] for r in payload["sources"]["register"] if r["sheet"] == "Model"}
     assert "Synergies X / BL9999999" in written_rows
     assert (
         "Retail / BL1111111 Gross margin" in written_rows
