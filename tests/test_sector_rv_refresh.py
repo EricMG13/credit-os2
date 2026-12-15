@@ -1013,7 +1013,9 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # 1,705,368 characters, 1,711,292 bytes.
     # QA root cause S6d (#676): -5 characters and -5 bytes (characters measured): 1,705,363
     # characters, 1,711,287 bytes.
-    assert total <= 1_711_287
+    # QA root cause S6b (#662, on #661 and #676): +1,710 characters and +1,710 bytes: 1,707,073
+    # characters, 1,712,997 bytes.
+    assert total <= 1_712_997
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

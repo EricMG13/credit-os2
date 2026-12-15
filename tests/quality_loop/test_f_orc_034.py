@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from test_cpos_launch import answer, context_file, forecast_block, issuer_folder
+from test_cpos_launch import answer, context_file, issuer_folder, legacy_forecast_block
 
 from deploy_workflow import library_index, update_library
 from deploy_workflow.owners import cpos_launch
@@ -119,7 +119,7 @@ def _thousands_cp1(context: dict, routes: list, unit: dict) -> str:
     years = [
         {"year": y, "start": f"{y - 1}-10-01", "end": f"{y}-09-30"} for y in (2025, 2026, 2027)
     ]
-    block = forecast_block(
+    block = legacy_forecast_block(
         base=base, base_drivers=drivers, downside_shock=None, years=years, **unit
     )
     return "\n".join(lines).replace("## Calculations", f"{block}\n## Calculations", 1)

@@ -192,8 +192,14 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_forecast_rows import share as _share
 from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
-from deploy_workflow.owners.cpos_launch_forecast_check import treatment_issues
+from deploy_workflow.owners.cpos_launch_forecast_check import (
+    decline_issues,
+    rows_issues,
+    rows_marked,
+    treatment_issues,
+)
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -236,6 +242,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP2_PROSE_SCOPE_BLOCK,
     CP2A_DESIGNATION_CONTRACT,
     CP2A_SCENARIOS_PIN,
+    CP2A_SCHEDULED_PART_CONTRACT,
     CP2G_DOWNSIDE_COPY_CONTRACT,
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
@@ -3038,10 +3045,6 @@ def _forecast_issues(
     )
 
 
-# A Share as cp2g writes one: 0, 1, 0.d to 0.dddd or 1.0 to 1.0000, and nothing numeric after it
-# (so 20%, 0.31606, 1.5000, +0.30 and **0.20** are not read).
-_SHARE_CELL = re.compile(r"^(?:0\.\d{1,4}|1\.0{1,4}|0|1)(?![\d.%])")
-_PERCENT = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)%")
 _SCENARIO_MARKER = "<!-- table-id: T2DS.1 -->"
 _MAX_LISTED_SCENARIOS = 8
 
@@ -3077,15 +3080,6 @@ def _t2ds_columns(header: list[str]) -> tuple[int, int] | None:
 
 
 _SCENARIO_COLUMNS = ("ebitda decline", "interest increase")
-
-
-def _share(cell: str) -> str | None:
-    found = _SHARE_CELL.match(cell)
-    if found is None:
-        return None
-    percent = Decimal(found.group(0)) * 100
-    rest = _PERCENT.sub(lambda m: "" if Decimal(m[1]) == percent else "0", cell[found.end() :])
-    return None if re.search(r"\d", rest) else found.group(0)
 
 
 def _t2ds_pairs(rows: list[list[str]], columns: tuple[int, int]) -> list[tuple[str, str]] | str:
@@ -3279,13 +3273,15 @@ def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         return ()
     if not _has_register(text, "T2DS.1") or _not_supplied(text):
         return ()
-    problem = _designation_problem(text)
+    asks_g = f"\n\n{CP2A_SCHEDULED_PART_CONTRACT}.".encode() in head
+    problem = _designation_problem(text, asks_g=asks_g)
     return (f"{_DESIGNATION_PREFIX}{problem}",) if problem else ()
 
 
-def _designation_problem(text: str) -> str:
+def _designation_problem(text: str, *, asks_g: bool = False) -> str:
     """What is wrong with the designations of the written T2DS.1, or an empty string. A table
-    that cannot be read is no problem: documented fail-open, logged at WARNING with its reason."""
+    that cannot be read is no problem: documented fail-open, logged at WARNING with its reason.
+    With `asks_g` the Downside row's `Scheduled Part g` is checked once the designations hold."""
     shocks = _written_shocks(text, skip_gaps=True)
     table = method_scripts.register_table(text, "T2DS.1")
     if isinstance(shocks, str) or isinstance(table, str):
@@ -3311,9 +3307,44 @@ def _designation_problem(text: str) -> str:
     at = names.index("designation")
     cells = [row[at].strip() if at < len(row) else "" for row in rows]
     broken = _designation_rules(cells, shocks)
-    if not broken:
+    if broken:
+        return f"{'; '.join(broken)}. Use `Control`, `Downside` or `Sensitivity`."
+    if not asks_g:
         return ""
-    return f"{'; '.join(broken)}. Use `Control`, `Downside` or `Sensitivity`."
+    at_row = [c.casefold() for c in cells].index("downside")
+    return _scheduled_part_problem(header, rows[at_row], shocks[at_row]["interest_increase"])
+
+
+_SCHEDULED_PART = "scheduled part g"
+
+
+def _scheduled_part_problem(header: list[str], row: list[str], interest_increase: str) -> str:
+    """What is wrong with the Downside row's `Scheduled Part g` (a fraction from 0 to the row's
+    cash-interest increase k), or an empty string. A k that does not read as a Share (a fall in
+    interest cannot be stated) leaves g unexamined."""
+    found = [i for i, cell in enumerate(header) if cell.strip().casefold() == _SCHEDULED_PART]
+    if len(found) != 1:
+        return (
+            "the table has no single `Scheduled Part g` column. Add it as the last column: how "
+            "much of the `Downside` row's cash-interest increase the present debt terms already "
+            "fix, as a fraction of the same base interest (0 when none)."
+        )
+    k = _share_value(interest_increase)
+    if k is None:
+        return ""
+    g = _share_value(row[found[0]]) if found[0] < len(row) else None
+    if g is None:
+        return (
+            "the `Downside` row's `Scheduled Part g` is not a fraction from 0 to the row's "
+            f"cash-interest increase ({interest_increase}). Write it as a decimal fraction with at "
+            "most four decimal places, 0 when none, not a percentage."
+        )
+    if g > k:
+        return (
+            f"the `Downside` row's `Scheduled Part g` ({row[found[0]]}) is above its cash-interest "
+            f"increase ({interest_increase}). Write a fraction from 0 to {interest_increase}."
+        )
+    return ""
 
 
 def _designated_downside(cp2a: str) -> tuple[str, str] | None:
@@ -3361,6 +3392,16 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
         log.warning("CP-2A scenarios not checked against downside_shock: CP-2A is not sent")
         return ()
     cp2a = task.handoffs["CP-2A"].decode("utf-8")
+    if rows_marked(task):  # `rate_increase` is checked against its base, not copied
+        downside = _designated_downside(cp2a)
+        return decline_issues(stated, downside, _cp2a_scenarios(cp2a) if downside is None else ())
+    return _copied_shock_issues(task, stated, cp2a)
+
+
+def _copied_shock_issues(
+    task: HandoffTask, stated: cpos_forecast.Shock, cp2a: str
+) -> tuple[str, ...]:
+    """`_shock_issues` where `downside_shock` is copied whole from a CP-2A scenario."""
     pair = (Decimal(stated.ebitda_decline), Decimal(stated.rate_increase))
     downside = _designated_downside(cp2a)
     if downside is not None:  # only now are the instructions asked for their marker
@@ -3403,7 +3444,7 @@ def _computed_downside(task: HandoffTask, text: str) -> dict[int, Decimal]:
     """Python's downside net leverage by fiscal year, from the block it computes the forecast
     from (`cpos_forecast.model_files`), as delivery will publish it. The shock case when the
     block states a shock, else the downside-drivers case; empty when it states neither."""
-    files = cpos_forecast.model_files(task.handoffs["CP-1"], text.encode("utf-8"))
+    files = cpos_forecast.model_files(task.handoffs["CP-1"], text.encode("utf-8"), check_rows=False)
     outputs = json.loads(files["forecast_exact.json"])["outputs"]
     case = next((name for name in ("DOWNSIDE", "DOWNSIDE_DRIVERS") if name in outputs), None)
     if case is None:
@@ -3443,8 +3484,11 @@ def _stated_downside(text: str) -> dict[int, str]:
 def _downside_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
-    """Check downside net leverage only once required facility treatments are stated."""
-    return treatment_issues(task, inputs) or _downside_net_issues(task, text, inputs)
+    """The facility treatment issue alone (D659); once every treatment is stated, the rows
+    contract's issues (D-A4) where the instructions carry its marker, else the downside net
+    leverage's."""
+    check = rows_issues if rows_marked(task) else _downside_net_issues
+    return treatment_issues(task, inputs) or check(task, text, inputs)
 
 
 def _downside_net_issues(
@@ -3494,8 +3538,8 @@ def _downside_net_issues(
         "`downside_drivers.interest_rate` before the shock (each year's flat interest divided by "
         "that year's opening debt and by 1 + `rate_increase`), or set `downside_shock` to null "
         "and state the whole downside case in `downside_drivers` (its `ebitda_margin` and "
-        "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 from "
-        "Python's computation. If you cannot, set `downside_shock` and `downside_drivers` to "
+        "`interest_rate`); then restate the downside rows of T2H.4, T2H.5 and T2H.6 so that "
+        "they follow the block. If you cannot, set `downside_shock` and `downside_drivers` to "
         "null and remove the downside rows."
     )
     return (issue,)
