@@ -4,7 +4,7 @@ import sqlite3
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import closing
 from pathlib import Path
-from threading import Event, Lock
+from threading import Barrier, Event, Lock
 from time import monotonic, sleep
 from typing import Any
 from unittest.mock import Mock
@@ -195,7 +195,7 @@ def test_reader_cancels_every_queued_read_while_both_workers_are_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reader, release, hold = sp.SignalProjectionReader(), Event(), Event()
-    started = (Event(), Event())
+    started, drained = (Event(), Event()), Barrier(2)
 
     def block(running: Event) -> None:
         running.set()
@@ -215,13 +215,21 @@ def test_reader_cancels_every_queued_read_while_both_workers_are_held(
         assert not not_done
         for blocker in done:
             blocker.result()
-        # Drain the queue: the sentinel runs after every cancelled entry was dequeued.
-        ThreadPoolExecutor.submit(reader._executor, lambda: None).result(timeout=30)
-        assert log.starts == 0
+        # Drain both workers: each reaches the barrier only after skipping the cancelled entries.
+        sentinels = [
+            ThreadPoolExecutor.submit(reader._executor, drained.wait, 30) for _ in range(2)
+        ]
+        done, not_done = wait(sentinels, timeout=30)
+        assert not not_done
+        for sentinel in done:
+            sentinel.result()
+        with log.lock:
+            assert log.starts == 0
         log.assert_each_future_loaded_or_was_cancelled()
     finally:
         hold.set()
         release.set()
+        drained.abort()
         reader.close()
 
 
