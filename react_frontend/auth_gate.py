@@ -211,6 +211,9 @@ def check(
         opened = is_open(handler.command, path)
     if opened:
         return None
+    policy = {} if is_open is None else {"Referrer-Policy": "no-referrer"}  # the switch's refusals
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
-        raise http_base.Reply(303, b"", {"Location": "/sign-in", "Cache-Control": "no-store"})
-    raise http_base.refuse(401, "sign in first")
+        raise http_base.Reply(
+            303, b"", {"Location": "/sign-in", "Cache-Control": "no-store", **policy}
+        )
+    raise http_base.Reply(401, {"error": "sign in first"}, policy)

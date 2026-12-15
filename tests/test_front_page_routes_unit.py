@@ -61,6 +61,8 @@ def test_every_reply_of_the_routes_says_no_referrer(tmp_path: Path) -> None:
             ),
             (client.send("/auth/sign-out", "POST"), 204, b""),
             (loopback.send("/sign-in", "GET"), 302, b""),
+            (client.send("/auth/accounts", "GET"), 401, b'{"error": "sign in first"}'),
+            (client.send("/library", "GET"), 303, b""),
         ]
         for (status, body, headers), wanted, text in rows:
             assert status == wanted
