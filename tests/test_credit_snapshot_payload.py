@@ -1073,7 +1073,7 @@ LABELS = (
     ("Term Loan B / BL4793859 (EUR)", (" (EUR)",), "Term Loan B (EUR)"),
     ("Revolver / BL4793859 (f3)", (), "Revolver (f3)"),
     ("Term Loan B / BL1111111 (EUR)", (), "Term Loan B / BL1111111 (EUR)"),
-    ("Report (G1)", (" (G1)",), snap.SOURCE_REFERENCE),
+    ("Report (G1)", (" (G1)",), "Report"),
 )
 
 

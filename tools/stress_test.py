@@ -1157,7 +1157,10 @@ def _snapshot_payload_error(text: str) -> str | None:
 
 def _validate_snapshot_html(reply: HttpResponse) -> str | None:
     kind = reply.headers.get("content-type", "")
-    text = reply.body.decode("utf-8", "replace")
+    try:
+        text = reply.body.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return f"snapshot html is not UTF-8: {error}"
     checks = (
         (reply.status != 200, f"snapshot html expected 200, got {reply.status}"),
         ("text/html" not in kind, f"snapshot html content-type {kind!r}"),
@@ -1166,7 +1169,7 @@ def _validate_snapshot_html(reply: HttpResponse) -> str | None:
             "snapshot html does not start with <!doctype html>",
         ),
         (_SNAPSHOT_ANALYST not in text, "snapshot html has no credit-snapshot-analyst script"),
-        ('url("/fonts/' in text, "snapshot html still links /fonts/"),
+        ('url("/fonts/' in text or "url('/fonts/" in text, "snapshot html still links /fonts/"),
     )
     failed = next((message for bad, message in checks if bad), None)
     return failed or _snapshot_payload_error(text)

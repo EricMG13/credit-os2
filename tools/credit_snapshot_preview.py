@@ -14,7 +14,10 @@ folder is refused or unreadable, or a built asset is missing.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 from deploy_workflow import (
@@ -26,10 +29,20 @@ from deploy_workflow import (
 from deploy_workflow import reference_portfolios as rp
 
 
+def _link(path: Path) -> bool:
+    # `is_junction` is new in Python 3.12.
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
 def _stores(run_dir: Path, standing_root: Path | None) -> list[rp.Store]:
-    root = standing_root or run_dir.parent.parent / "reference_portfolios"
+    if _link(run_dir) or not run_dir.is_dir():
+        raise ValueError(f"{run_dir} is not a run folder (a link or a missing folder)")
+    resolved = run_dir.resolve()
+    root = standing_root or resolved.parent.parent / "reference_portfolios"
     stores = [rp.Store(root)]
-    own = root / "runs" / run_dir.name
+    own = root / "runs" / resolved.name
+    if _link(own):
+        raise ValueError(f"{own} is a link and is not followed")
     if own.is_dir():
         stores.append(rp.Store(own))
     return stores
@@ -48,6 +61,32 @@ def render(
     return credit_snapshot_html.render_html(payload, assets_dir=assets_dir, public_dir=public_dir)
 
 
+def _write(out: Path, text: str) -> None:
+    """Write `text` to `out` through a sibling temporary file; a link at `out` or as its folder is
+    refused, so no other file is overwritten."""
+    for path in (out, out.parent):
+        if _link(path):
+            raise ValueError(f"{path} is a link and is not written through")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", newline="\n", dir=out.parent, delete=False
+    ) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(text)
+        except BaseException:
+            handle.close()
+            with contextlib.suppress(OSError):
+                temp.unlink()
+            raise
+    try:
+        os.replace(temp, out)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("run_dir", type=Path)
@@ -63,9 +102,8 @@ def main(argv: list[str] | None = None) -> int:
             assets_dir=args.assets_dir,
             public_dir=args.public_dir,
         )
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8", newline="\n")
-    except (library_index.Refused, OSError) as error:
+        _write(args.out, text)
+    except (library_index.Refused, ValueError, TypeError, OSError) as error:
         print(f"credit_snapshot_preview: {error}", file=sys.stderr)
         return 2
     return 0

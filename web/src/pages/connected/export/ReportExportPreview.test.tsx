@@ -270,7 +270,8 @@ it.each([
   async (_case, snapshot) => {
     open("#deliverables", snapshot);
     expect(await screen.findByRole("heading", { name: "Deliverables" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Excel workbook/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Credit Snapshot/i })).toBeNull();
+    expect(document.querySelector('[data-deliverable-id="credit-snapshot"]')).toBeNull();
   },
 );
 

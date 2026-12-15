@@ -409,11 +409,14 @@ def _format_kind(title: str, row: str, unit: str | None) -> str:
     return "multiple" if drawn == tpl.MULTIPLE_FORMAT or unit in ("times", "x") else "money"
 
 
-def _unique(label: str, taken: set[str]) -> str:
+def _unique(label: str, taken: set[str], suffix: str = "") -> str:
+    """`label` made unique among `taken`; a copy number goes before the row's own `suffix`."""
     drawn, place = label, 1
+    base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
+    tail = label[len(base) :]
     while drawn in taken:
         place += 1
-        drawn = f"{label} ({place})"
+        drawn = f"{base} ({place}){tail}"
     taken.add(drawn)
     return drawn
 
@@ -435,13 +438,23 @@ def _model_section(
     styles = axis_mod._row_styles(title, names)
     parents = _group_parents(title, names)
     taken: set[str] = set()
-    cleaned = {
-        name: ctx.clean_label(
+    parts = {
+        name: ctx.cleaner.label_parts(
             name, _row_extras(every[name], ctx.model.row_suffixes.get((title, name)))
         )
         for name in names
     }
-    labels = {name: _unique(cleaned[name], taken) for name in names}
+    cleaned = {
+        n: (base or "Unnamed row, name on Sources") + tail for n, (base, tail) in parts.items()
+    }
+    # a name the cleaning left as written keeps its place; a later alike one is numbered
+    taken.update(name for name in names if cleaned[name] == name)
+    labels = {
+        name: cleaned[name]
+        if cleaned[name] == name
+        else _unique(cleaned[name], taken, parts[name][1])
+        for name in names
+    }
     rows = []
     for name, cells in found:
         if not cells:
@@ -451,7 +464,7 @@ def _model_section(
         kind = _format_kind(title, name, unit)
         style, display = styles[name]
         if display.startswith(name):  # a synthesized suffix ("(unrealised)") follows the name
-            display = cleaned[name] + display[len(name) :]
+            display = label + display[len(name) :]
         total = labels.get(parents.get(name, ""))
         rows.append(
             {
@@ -1101,6 +1114,12 @@ def _build_transaction(ctx: _Context) -> dict[str, Any] | None:
 # --- Capital structure -------------------------------------------------------------------------
 
 
+def _written_instrument(cells: Mapping[str, snap.SnapshotCell], row: str) -> str:
+    """The instrument name as the handoff wrote it (the gathered cell text may be a stand-in)."""
+    cell = cells.get("Instrument")
+    return (cell.written or cell.text) if cell is not None and _text(cell) else row
+
+
 def _instrument(
     ctx: _Context, at: int, row: str, cells: Mapping[str, snap.SnapshotCell]
 ) -> dict[str, Any]:
@@ -1113,7 +1132,7 @@ def _instrument(
     anchor = cells.get("Principal") or next(iter(cells.values()))
     return {
         "id": f"inst-{at}",
-        "name": text("Instrument") or ctx.clean_label(row, _row_extras(cells.values())),
+        "name": ctx.clean_label(_written_instrument(cells, row), _row_extras(cells.values())),
         "currency": text("Currency"),
         "couponMargin": text("Coupon or Margin"),
         "spreadBps": figure("Spread (bps)"),
@@ -1544,8 +1563,28 @@ class _Cleaner:
     def label(self, value: str, extras: Sequence[str] = ()) -> str:
         """A row label: the name drawn without its closing code, the suffixes the builders added
         (and the run's `extras`) kept as they are."""
+        base, suffix = self.label_parts(value, extras)
+        out = (base or "Unnamed row, name on Sources") + suffix
+        if snap.contains_reference(out):  # a suffix that reads as a reference with the name
+            return self._phrase(out) or "Unnamed row, name on Sources"
+        return out
+
+    def label_parts(self, value: str, extras: Sequence[str] = ()) -> tuple[str, str]:
+        """(the drawn name, the drawn suffixes); the name is empty when none of its own remains."""
         base, parts = _peel_suffixes(value, extras, self.written)
-        return self.text(self.text(base) + "".join(self._suffix(part) for part in parts))
+        if base == self.issuer:
+            return self.text(self.text(base) + "".join(self._suffix(p) for p in parts)), ""
+        return self._phrase(base), "".join(self._suffix(part) for part in parts)
+
+    def _phrase(self, value: str) -> str:
+        """One label phrase without its references (`snap.label_text`, never the sentence
+        splitter) and without a closing code; empty when nothing of its own remains or it leaks."""
+        own = snap.label_text(value, self.module_names)
+        drawn = self.names.label(own, written=value) if own else ""
+        if drawn and (_LEAKS.search(drawn) or self._runs(drawn) or snap.contains_reference(drawn)):
+            _LOG.warning("credit snapshot payload: a text showing provenance was replaced")
+            return ""
+        return drawn
 
     def _suffix(self, part: str) -> str:
         body = part.lstrip()
@@ -1553,9 +1592,9 @@ class _Cleaner:
             return part
         lead = part[: len(part) - len(body)]
         if snap._balanced_brackets(body)[-1:] == [(0, len(body))] and body.startswith("("):
-            inner = self.label(body[1:-1])
-            return f"{lead}({inner})" if inner else ""
-        return lead + self.text(body)
+            name, tail = self.label_parts(body[1:-1])
+            return f"{lead}({name}{tail})" if name else ""
+        return lead + self._phrase(body)
 
     def issuer_slug(self, cleaned_issuer: str) -> str:
         slug = _slug(cleaned_issuer)

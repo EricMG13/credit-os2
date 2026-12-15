@@ -115,3 +115,60 @@ def test_a_missing_asset_exits_2_and_writes_nothing(built, tmp_path):
     assert done.returncode == 2
     assert "Traceback" not in done.stderr
     assert not out.exists()
+
+
+def _clean_refusal(done: subprocess.CompletedProcess[str]) -> None:
+    assert done.returncode == 2
+    assert done.stderr.strip().splitlines()[-1].startswith("credit_snapshot_preview: ")
+    assert "Traceback" not in done.stderr
+
+
+def test_a_linked_output_is_refused_and_its_target_left_alone(built, assets, tmp_path):
+    target = tmp_path / "precious.txt"
+    target.write_text("keep", encoding="utf-8")
+    out = tmp_path / "out.html"
+    out.symlink_to(target)
+    _clean_refusal(draw(built, assets, out))
+    assert target.read_text(encoding="utf-8") == "keep"
+
+
+def test_a_linked_run_folder_is_refused(built, assets, tmp_path):
+    linked = tmp_path / "linked-run"
+    linked.symlink_to(built.folder, target_is_directory=True)
+    out = tmp_path / "out.html"
+    _clean_refusal(run_tool(linked, out, "--assets-dir", assets, "--public-dir", PUBLIC))
+    assert not out.exists()
+
+
+def test_a_linked_bundle_script_exits_2_without_a_traceback_or_a_page(built, assets, tmp_path):
+    real = tmp_path / "real.js"
+    real.write_text("window.ran=1;\n", encoding="utf-8")
+    (assets / "snapshot.js").unlink()
+    (assets / "snapshot.js").symlink_to(real)
+    out = tmp_path / "out.html"
+    _clean_refusal(draw(built, assets, out))
+    assert not out.exists()
+
+
+def test_a_script_close_tag_in_the_bundle_exits_2_without_a_traceback_or_a_page(
+    built, assets, tmp_path
+):
+    (assets / "snapshot.js").write_text("a='</script>';\n", encoding="utf-8")
+    out = tmp_path / "out.html"
+    _clean_refusal(draw(built, assets, out))
+    assert not out.exists()
+
+
+def test_a_dot_run_folder_finds_its_stores_from_the_resolved_path(built, assets, tmp_path):
+    out = tmp_path / "out.html"
+    done = subprocess.run(
+        [sys.executable, str(TOOL), ".", str(out), "--assets-dir", str(assets)]
+        + ["--public-dir", str(PUBLIC)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+        cwd=built.folder,
+    )
+    assert "Traceback" not in done.stderr
+    assert done.returncode in (0, 2), done.stderr

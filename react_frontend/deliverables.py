@@ -10,7 +10,9 @@ import dataclasses
 import hashlib
 import logging
 import math
+import os
 import re
+import stat
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -210,15 +212,47 @@ def _record_flight_error(flight: _InFlight, exc: BaseException) -> None:
 
 def _build_html(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> bytes:
     payload = credit_snapshot_payload.build_payload(credit_snapshot.gather(run))
-    return credit_snapshot_html.html_bytes(payload, assets_dir=assets_dir)
+    data = credit_snapshot_html.html_bytes(payload, assets_dir=assets_dir)
+    if not isinstance(data, bytes):
+        raise TypeError("html_bytes must return bytes")
+    return data
+
+
+def _feed_asset(hasher: Any, path: Path) -> None:
+    """Fold what `path` is now into `hasher`: absent, a link, another kind, or a regular file's
+    identity, size, mtime and content digest (a same-size edit in one mtime tick still shows)."""
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        hasher.update(b"MISS")
+        return
+    if stat.S_ISLNK(st.st_mode) or getattr(path, "is_junction", lambda: False)():
+        hasher.update(b"LINK" + str(st.st_ino).encode())
+    elif not stat.S_ISREG(st.st_mode):
+        hasher.update(b"OTHR")
+    else:
+        hasher.update(f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}".encode())
+        try:
+            hasher.update(hashlib.sha256(path.read_bytes()).digest())
+        except OSError:
+            hasher.update(b"MISS")
 
 
 def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str:
-    """The run's fingerprint, with the resolved bundle folder when one is given."""
-    digest = _run_fingerprint(run)
-    if assets_dir is None:
-        return digest
-    return f"{digest}:{assets_dir.resolve()}"
+    """The run's fingerprint, the resolved bundle folder (the default one when none is given) and
+    the state of every asset the page inlines, so an edited or replaced asset never serves stale."""
+    root = credit_snapshot_html.default_project_root() / "web"
+    effective = assets_dir if assets_dir is not None else root / "dist" / "snapshot-assets"
+    hasher = hashlib.sha256()
+    for asset in (
+        effective,
+        effective / "snapshot.js",
+        effective / "snapshot.css",
+        root / "public" / "symbol.svg",
+        *(root / "public" / "fonts" / name for _, name, _, _ in credit_snapshot_html.FONT_FILES),
+    ):
+        _feed_asset(hasher, asset)
+    return f"{_run_fingerprint(run)}:{effective.resolve()}:{hasher.hexdigest()}"
 
 
 def _build_and_store(
@@ -231,8 +265,6 @@ def _build_and_store(
     try:
         with _BUILD_SEMAPHORE:
             data = _build_html(run, assets_dir)
-        if not isinstance(data, bytes):
-            raise TypeError("html_bytes must return bytes")
         with _CACHE_LOCK:
             if flight.generation == _CACHE_GENERATION:
                 _CACHE[digest] = data
@@ -290,7 +322,7 @@ def _plain_folder(path: Path) -> bool:
 _CSP = f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
 _DISPOSITIONS = {"": "inline", "download=1": "attachment"}
 _NAME_ID = re.compile(r"[a-z0-9-]+")
-_NAME_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_NAME_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def snapshot_filename(issuer_id: str, as_of: str) -> str:

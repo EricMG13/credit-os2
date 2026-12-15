@@ -147,7 +147,6 @@ def _title(payload: Mapping[str, Any]) -> str:
     if meta is None:
         meta = {}
     if not isinstance(meta, Mapping):
-        # A bad value inside the payload, not a wrong argument type.
         raise TypeError("the payload's meta must be a mapping")
     issuer, as_of = _text(meta.get("issuer")), _text(meta.get("asOf"))
     parts = [issuer, "Credit Snapshot", as_of] if issuer else ["Credit Snapshot"]

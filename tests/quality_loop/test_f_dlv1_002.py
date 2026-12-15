@@ -3,9 +3,9 @@ reference (migrated to the payload).
 
 SYNTHETIC: the run is the invented "Northbridge" case of `tests/credit_snapshot_case.py`. Its CP-1
 handoff is edited here: the first T4.9 Limitations cell and the Basis cell of an appended T4.10
-register (the columns of `tests/test_credit_snapshot_workbook.py`'s T4.10 table) hold one sentence.
+register (a T4.10 table of Operating KPIs) hold one sentence.
 The same sentence is the rationale of one reference driver in a hand-written bound model JSON, the
-shape of that file's `test_synthetic_pinned_model_json_is_copied_as_history_and_forecast_values`.
+shape of a pinned model JSON.
 The expected texts are literals; the scan is of the payload's `model` tree.
 """
 

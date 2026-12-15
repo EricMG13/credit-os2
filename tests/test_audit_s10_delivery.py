@@ -104,3 +104,7 @@ def test_cli_reports_an_existing_output_folder_without_a_traceback(tmp_path: Pat
     assert done.stderr.strip() == f"delivery_files: the output folder already exists: {out}"
     assert "Traceback" not in done.stderr
     assert [p.name for p in out.iterdir()] == ["keep.txt"]
+
+
+def test_snapshot_filename_falls_back_for_non_ascii_digits() -> None:
+    assert snapshot_filename("northbridge", "٢٠٢٦-٠٣-٣١") == "credit-snapshot.html"

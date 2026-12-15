@@ -1776,3 +1776,56 @@ def test_live_server_refuses_a_refresh_of_a_key_with_no_file(hosted: Any) -> Non
     status, body = _post(hosted, "/api/reference-portfolios/clo/refresh")
     assert status == 400
     assert "has no holdings file to fetch" in json.dumps(body)
+
+
+def _asset_run(tmp_path: Path) -> credit_snapshot.SnapshotRun:
+    built = cs.build_case(tmp_path / "engine", cs.CASES["full"])
+    return credit_snapshot.load_run(built.folder, built.stores.both())
+
+
+def _bundle(folder: Path, script: str) -> Path:
+    folder.mkdir(parents=True)
+    (folder / "snapshot.js").write_text(script, encoding="utf-8")
+    (folder / "snapshot.css").write_text("body{}\n", encoding="utf-8")
+    return folder
+
+
+def test_cached_report_follows_an_edit_unlink_or_link_of_a_bundle_asset(tmp_path: Path) -> None:
+    run = _asset_run(tmp_path)
+    assets = _bundle(tmp_path / "web1" / "snapshot-assets", "/* v1 */\n")
+    deliverables.clear_cache()
+    assert b"/* v1 */" in deliverables._cached_report(run, assets_dir=assets)
+    (assets / "snapshot.js").write_text("/* v2 */\n", encoding="utf-8")  # same size, same name
+    assert b"/* v2 */" in deliverables._cached_report(run, assets_dir=assets)
+    (assets / "snapshot.js").unlink()
+    with pytest.raises(FileNotFoundError):
+        deliverables._cached_report(run, assets_dir=assets)
+    real = tmp_path / "real.js"
+    real.write_text("/* v2 */\n", encoding="utf-8")
+    (assets / "snapshot.js").symlink_to(real)
+    with pytest.raises(ValueError, match="link"):
+        deliverables._cached_report(run, assets_dir=assets)
+
+
+def test_cache_key_is_one_for_the_default_bundle_and_one_per_bundle_folder(tmp_path: Path) -> None:
+    run = _asset_run(tmp_path)
+    default = credit_snapshot_html.default_project_root() / "web" / "dist" / "snapshot-assets"
+    assert deliverables._cache_key(run, None) == deliverables._cache_key(run, default)
+    first = _bundle(tmp_path / "a" / "snapshot-assets", "/* a */\n")
+    second = _bundle(tmp_path / "b" / "snapshot-assets", "/* a */\n")
+    deliverables.clear_cache()
+    assert deliverables._cache_key(run, first) != deliverables._cache_key(run, second)
+    assert deliverables._cached_report(run, assets_dir=first) != b""
+    assert deliverables._cached_report(run, assets_dir=second) != b""
+    assert len(deliverables._CACHE) == 2
+
+
+def test_uncached_fallback_rejects_a_non_bytes_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = dataclasses.replace(_asset_run(tmp_path), execution={"CP-1": object()})
+    monkeypatch.setattr(credit_snapshot, "gather", lambda _run: "g")
+    monkeypatch.setattr(credit_snapshot_payload, "build_payload", lambda _g: {})
+    monkeypatch.setattr(credit_snapshot_html, "html_bytes", lambda _p, *, assets_dir=None: None)
+    with pytest.raises(TypeError, match="bytes"):
+        deliverables._cached_report(run, assets_dir=tmp_path)

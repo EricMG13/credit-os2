@@ -140,11 +140,6 @@ def test_a_cited_row_name_stays_distinct_and_reference_free(tmp_path: Path) -> N
     } <= written  # Sources keeps the written names
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="payload drawn-name gap: a cited row name draws as 'Source reference: see Sources'; the "
-    "workbook kept the words (Backlog (2), Churn, Order intake (2)); reported to the controller",
-)
 def test_a_cited_row_name_keeps_its_own_words(tmp_path: Path) -> None:
     rows = _model_rows(_payload(tmp_path, CITED_LABELS))
     by_value = {
@@ -281,11 +276,6 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
     # drawn by the payload, so they have no counterpart.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="payload drawn-name gap: a cited instrument name draws as 'Source reference: see "
-    "Sources'; the workbook drew 'Term Loan B (2)'; reported to the controller",
-)
 def test_a_cited_and_a_coded_instrument_draw_distinct_names(tmp_path: Path) -> None:
     text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
     for old, new in (
@@ -300,8 +290,14 @@ def test_a_cited_and_a_coded_instrument_draw_distinct_names(tmp_path: Path) -> N
     payload = payload_mod.build_payload(
         snap.gather(snap.load_run(built.folder, built.stores.both()))
     )
-    names = [i["name"] for i in payload["capitalStructure"]["instruments"]]
-    assert "Term Loan B (2)" in names
+    instruments = payload["capitalStructure"]["instruments"]
+    names = [i["name"] for i in instruments]
+    assert "Term Loan B" in names
+    assert "Source reference: see Sources" not in names
+    assert len({i["id"] for i in instruments}) == len(instruments)
+    balance = next(s for s in payload["model"]["sections"] if s["title"] == "Balance sheet")
+    labels = {r["label"] for r in balance["rows"]}
+    assert {"Term Loan B", "Term Loan B (2)"} <= labels
 
 
 def _suffix_case(tmp_path: Path) -> dict[str, Any]:
@@ -373,11 +369,6 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
     } <= written
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="payload drawn-name gap: a cited row suffix draws as 'Source reference: see Sources'; "
-    "the workbook kept the words; reported to the controller",
-)
 def test_model_row_suffix_with_citation_keeps_its_own_words(tmp_path: Path) -> None:
     rows = _model_rows(_suffix_case(tmp_path))
     drawn = {r["label"] for r in rows.values() if r["id"].startswith("As reported|Tranche X")}
