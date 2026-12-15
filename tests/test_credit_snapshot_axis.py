@@ -14,6 +14,7 @@ import json
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import NamedTuple
 
 import credit_snapshot_case as cs
 import pytest
@@ -397,50 +398,176 @@ def test_an_anchor_in_another_unit_than_the_forecast_is_not_given(snapshots):
     ) == (None, None, None, None)
 
 
-def gathered_with_total_debt_unit(tmp_path, monkeypatch, unit_cell):
-    """The `interim` case built from a CP-1 whose T4.6 `Total Debt` Unit cell is replaced, and
-    model files with no forecast `closing_debt` and no LTM history column (so the anchor is CP-1's
-    FY2025 figure), both before gathering: the readers parse them there."""
+class CaseEdit(NamedTuple):
+    """What `gathered_with_row_unit` changes besides the row's Unit cell."""
+
+    renamed: bytes | None = None
+    drop_forecast_keys: tuple[str, ...] = ()
+    drop_ltm: bool = True
+    clear_forecast_unit: bool = False
+
+
+class AnchorRow(NamedTuple):
+    row_prefix: bytes
+    where: tuple[str, str]
+    anchor_attr: str
+    forecast_attr: str
+    expected_forecast: str
+
+
+def gathered_with_row_unit(tmp_path, monkeypatch, row_prefix, unit_cell, edit=None):
+    """The `interim` case built from a CP-1 whose statement row starting `row_prefix` has its Unit
+    cell replaced (and, with `edit.renamed`, its name changed there and in the forecast inputs), and
+    model files without `edit.drop_forecast_keys`, without the forecast's own unit when
+    `edit.clear_forecast_unit`, and, with `edit.drop_ltm`, without the LTM history column (so the
+    anchor is CP-1's FY2025 figure), all before gathering: the readers parse them there."""
+    edit = edit or CaseEdit()
     case = cs.MODEL_CASES["interim"]
     lines = case.handoffs["CP-1"].read_bytes().split(b"\n")
-    (index,) = [i for i, line in enumerate(lines) if line.startswith(b"| Total Debt | 1,400.0 |")]
+    (index,) = [i for i, line in enumerate(lines) if line.startswith(row_prefix)]
     assert lines[index].count(b"| GBP millions |") == 1
     lines[index] = lines[index].replace(b"| GBP millions |", unit_cell)
+    content = b"\n".join(lines)
+    if edit.renamed is not None:
+        old = row_prefix.split(b"|")[1].strip()
+        operand = b'"row": "' + old + b'"'
+        assert content.count(operand) == 1
+        content = content.replace(operand, b'"row": "' + edit.renamed + b'"')
+        content = content.replace(row_prefix, row_prefix.replace(old, edit.renamed))
     edited = tmp_path / "CP-1-edited.md"
-    edited.write_bytes(b"\n".join(lines))
+    edited.write_bytes(content)
     written = cs.model_file_bytes
 
-    def without_closing_debt(*args):
+    def edited_model_files(*args):
         files = written(*args)
         forecast = json.loads(files["forecast_exact.json"])
         for outputs in forecast["outputs"].values():
             for year in outputs["years"]:
-                year.pop("closing_debt", None)
+                for key in edit.drop_forecast_keys:
+                    year.pop(key, None)
+        if edit.clear_forecast_unit:
+            forecast.pop("units", None)
+            forecast.pop("scale", None)
         raw = json.dumps(forecast).encode()
         calculation = json.loads(files["calculation.json"])
         calculation["forecast_exact_sha256"] = hashlib.sha256(raw).hexdigest()
-        history = calculation["history"]
-        history["columns"] = [c for c in history["columns"] if c["label"] != "LTM FY2025"]
+        if edit.drop_ltm:
+            history = calculation["history"]
+            history["columns"] = [c for c in history["columns"] if c["label"] != "LTM FY2025"]
         return {
             **files,
             "forecast_exact.json": raw,
             "calculation.json": json.dumps(calculation).encode(),
         }
 
-    monkeypatch.setattr(cs, "model_file_bytes", without_closing_debt)
+    monkeypatch.setattr(cs, "model_file_bytes", edited_model_files)
     return gathered(tmp_path, replace(case, handoffs={"CP-1": edited}))
 
 
 @pytest.mark.parametrize("unit_cell", [b"| Unit not stated |", b"| |"])
-def test_an_anchor_row_with_no_stated_unit_is_not_given_against_a_forecast(
-    tmp_path, monkeypatch, unit_cell
+@pytest.mark.parametrize(
+    "row",
+    [
+        AnchorRow(
+            b"| Total Debt | 1,400.0 |",
+            ("Balance sheet", "Total debt"),
+            "anchor_closing_debt",
+            "closing_debt",
+            "1450.0",
+        ),
+        AnchorRow(
+            b"| Cash & Equivalents | 120.0 |",
+            ("Balance sheet", "Cash"),
+            "anchor_closing_cash",
+            "closing_cash",
+            "190.0",
+        ),
+    ],
+    ids=["total_debt", "cash"],
+)
+def test_an_anchor_row_with_no_stated_unit_is_not_given_even_when_forecast_states_unit(
+    tmp_path, monkeypatch, row, unit_cell
 ):
-    snapshot = gathered_with_total_debt_unit(tmp_path, monkeypatch, unit_cell)
-    engine = axis_mod.project_snapshot_model(snapshot).forecast_engine
+    snapshot = gathered_with_row_unit(tmp_path, monkeypatch, row.row_prefix, unit_cell)
+    projected = axis_mod.project_snapshot_model(snapshot)
+    engine = projected.forecast_engine
+    assert getattr(engine.base_years[0], row.forecast_attr) == row.expected_forecast
+    assert engine.anchor_period_id == "FY2025"
+    assert getattr(engine, row.anchor_attr) is None
+    assert row.where not in projected.row_units
+    assert engine.anchor_revenue == "1260.0"  # the other rows state their unit
+
+
+@pytest.mark.parametrize("clear_forecast_unit", [False, True])
+def test_an_anchor_row_with_no_stated_unit_and_no_forecast_figure_is_not_given(
+    tmp_path, monkeypatch, clear_forecast_unit
+):
+    snapshot = gathered_with_row_unit(
+        tmp_path,
+        monkeypatch,
+        b"| Total Debt | 1,400.0 |",
+        b"| Unit not stated |",
+        CaseEdit(drop_forecast_keys=("closing_debt",), clear_forecast_unit=clear_forecast_unit),
+    )
+    projected = axis_mod.project_snapshot_model(snapshot)
+    engine = projected.forecast_engine
     assert engine.base_years[0].closing_debt is None
     assert engine.anchor_period_id == "FY2025"
     assert engine.anchor_closing_debt is None
-    assert engine.anchor_revenue is not None  # the other rows state their unit
+    assert ("Balance sheet", "Total debt") not in projected.row_units
+
+
+def test_a_named_revenue_row_with_no_stated_unit_is_not_given(tmp_path, monkeypatch):
+    snapshot = gathered_with_row_unit(
+        tmp_path,
+        monkeypatch,
+        b"| Revenue | 280.0 |",
+        b"| Unit not stated |",
+        CaseEdit(renamed=b"Net sales"),
+    )
+    projected = axis_mod.project_snapshot_model(snapshot)
+    engine = projected.forecast_engine
+    assert engine.base_years[0].revenue == "1320.0"
+    assert engine.anchor_period_id == "FY2025"
+    assert engine.anchor_revenue is None
+    assert ("Income statement", "Revenue") not in projected.row_units
+    assert engine.anchor_closing_debt == "1450.0"
+
+
+def test_an_anchor_row_in_another_unit_than_the_forecast_keeps_its_own_unit(tmp_path, monkeypatch):
+    snapshot = gathered_with_row_unit(
+        tmp_path, monkeypatch, b"| Total Debt | 1,400.0 |", b"| EUR millions |"
+    )
+    projected = axis_mod.project_snapshot_model(snapshot)
+    engine = projected.forecast_engine
+    assert engine.base_years[0].closing_debt == "1450.0"
+    assert engine.anchor_period_id == "FY2025"
+    assert engine.anchor_closing_debt is None
+    assert projected.row_units["Balance sheet", "Total debt"] == "EUR millions"
+    assert engine.anchor_revenue == "1260.0"
+
+
+@pytest.mark.parametrize("stated", ["EUR millions", "Unit not stated"])
+def test_an_anchor_cell_is_checked_against_its_own_unit(snapshots, stated):
+    sheet, period, where = anchor_sheet(snapshots["interim"])
+    origin = (axis_mod.FINANCIALS, "Closing debt (carrying value)")
+    cells = sheet.legacy.cells[origin]
+    assert [c.column for c in cells].count("Unit") == 1
+    edited = [replace(c, text=stated) if c.column == "Unit" else c for c in cells]
+    legacy = replace(sheet.legacy, cells={**sheet.legacy.cells, origin: edited})
+    sheet = replace(sheet, legacy=legacy)
+    assert sheet.units[where].text == "GBP millions"
+    assert axis_mod._anchor_value(sheet, where, period, "GBP millions") is None
+
+
+@pytest.mark.parametrize(("has_unit", "given"), [(True, "1450.0"), (False, None)])
+def test_a_computed_anchor_cell_takes_its_rows_unit(snapshots, has_unit, given):
+    sheet, period, where = anchor_sheet(snapshots["interim"])
+    cell = sheet.grid[(*where, period)]
+    computed = replace(cell, kind=snap.COMPUTED, module=None, section=None, line=None)
+    units = {k: v for k, v in sheet.units.items() if has_unit or k != where}
+    sheet = replace(sheet, grid={**sheet.grid, (*where, period): computed}, units=units)
+    assert axis_mod._anchor_value(sheet, where, period, "GBP millions") == given
 
 
 @pytest.mark.parametrize(

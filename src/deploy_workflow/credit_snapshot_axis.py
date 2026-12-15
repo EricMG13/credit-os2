@@ -166,7 +166,7 @@ def _app_twin(
     """Match a projected `Model output` cell to its legacy alias row when units agree."""
     for alias in _APP_ALIASES.get(cell.row, ()):
         found = index.by_name.get((alias, cell.column))
-        if found is None or found[1].text != cell.text:
+        if found is None or found[1].module != "Model output" or found[1].text != cell.text:
             continue
         if expected_unit is not None:
             alias_unit = _row_unit(index, found[0])
@@ -189,7 +189,11 @@ def _twin(
         if matches:
             return next((entry for entry in matches if entry[1].row == base), matches[0])
     found = index.by_name.get((cell.row, cell.column))
-    if found is not None and found[1].text == cell.text:
+    if (
+        found is not None
+        and found[1].text == cell.text
+        and (cell.module is None or found[1].module == cell.module)
+    ):
         return found
     if cell.module == "Model output":
         return _app_twin(index, cell, expected_unit)
@@ -271,10 +275,15 @@ def _unit_key(unit: str) -> str:
     return f"{parts[0]} {parts[1]}" if parts is not None else " ".join(unit.casefold().split())
 
 
+def _is_unit_text(text: str) -> bool:
+    """Whether raw unit text states a unit rather than a missing-unit placeholder."""
+    folded = text.strip().casefold()
+    return bool(folded) and not folded.startswith(("unit not", "not "))
+
+
 def _is_unit(cell: snap.SnapshotCell) -> bool:
     """A reader's unit cell that states a unit: never a gap and never a reason it is missing."""
-    text = cell.text.strip().casefold()
-    return cell.kind != snap.GAP and bool(text) and not text.startswith(("unit not", "not "))
+    return cell.kind != snap.GAP and _is_unit_text(cell.text)
 
 
 def _suffix(
@@ -907,11 +916,27 @@ def _with_formats(
     return tuple(done)
 
 
+def _is_model_output_only_origin(index: _Legacy, origin: _Origin) -> bool:
+    """Whether a legacy row's non-Unit cells all come from `Model output`."""
+    non_unit = [c for c in index.cells.get(origin, ()) if c.column != "Unit"]
+    return bool(non_unit) and all(c.module == "Model output" for c in non_unit)
+
+
+def _has_statement_cells(cells: Sequence[snap.SnapshotCell]) -> bool:
+    """Whether a projected row holds any copied or computed cell from a non-Model-output source."""
+    return any(
+        c.module not in (None, "Model output") and c.kind in (snap.COPIED, snap.COMPUTED)
+        for c in cells
+    )
+
+
 def _row_context(
     index: _Legacy,
     origins: Sequence[_Origin],
     where: _Origin,
     keys: frozenset[object] = frozenset(),
+    *,
+    skip_model_output_unit: bool = False,
 ) -> tuple[snap.SnapshotCell | None, list[snap.SnapshotCell]]:
     """A row's unit (the first the readers gave) and the other text they wrote about it, one per
     column; a second, different text for a column is logged and not listed."""
@@ -920,13 +945,15 @@ def _row_context(
     for origin in origins:
         if origin[0] == "Period dates" or origin == (FINANCIALS, "Period dates"):
             continue
+        skip_unit = skip_model_output_unit and _is_model_output_only_origin(index, origin)
         for cell in index.cells.get(origin, []):
             if not _is_context(cell.column) or cell.column in DRAWN_COLUMNS:
                 continue
             if keys and cell.row_key is not None and cell.row_key not in keys:
                 continue  # another add-back of the same caption: its text is its own row's
             if cell.column == "Unit":
-                unit = unit or (cell if _is_unit(cell) else None)
+                if not skip_unit and _is_unit(cell):
+                    unit = unit or cell
             elif cell.column not in context:
                 context[cell.column] = cell
             elif context[cell.column].text != cell.text:
@@ -1152,7 +1179,13 @@ def _model_sheet(
                 if c.module is not None and c.kind in (snap.COPIED, snap.COMPUTED)
             )
             keys = frozenset(t[1].row_key for t in twins if t is not None and t[1].row_key)
-            unit, rest = _row_context(index, origins, (block.name, name), keys)
+            unit, rest = _row_context(
+                index,
+                origins,
+                (block.name, name),
+                keys,
+                skip_model_output_unit=_has_statement_cells(cells),
+            )
             unit = _net_debt_as_reported_unit(block.name, name, cells, net_debt_units, unit)
             if unit is not None:
                 units[block.name, name] = unit
@@ -1623,11 +1656,39 @@ def _anchor_period(
     return found[-1].id if found else None
 
 
+def _cell_unit(sheet: _ModelSheet, cell: snap.SnapshotCell) -> str | None:
+    """The unit stated for `cell` itself (its own line when that line writes a Unit cell, else its
+    legacy origin), or None when unknown."""
+    twin = _twin(sheet.legacy, cell)
+    if twin is None:
+        return None
+    origin, source = twin
+    if (
+        source.section == "Net debt data"
+        and source.line is not None
+        and source.line in sheet.net_debt_units
+    ):
+        per_line = sheet.net_debt_units[source.line]
+        return per_line if _is_unit_text(per_line) else None
+    if source.line is not None:
+        line_units = [
+            c
+            for c in sheet.legacy.cells.get(origin, ())
+            if c.column == "Unit"
+            and (c.module, c.section, c.line) == (source.module, source.section, source.line)
+        ]
+        if line_units:
+            return next((c.text for c in line_units if _is_unit(c)), None)
+    found = _row_unit(sheet.legacy, origin)
+    return found.text if found is not None else None
+
+
 def _anchor_value(
     sheet: _ModelSheet, where: _Origin, period: str, forecast_unit: str | None
 ) -> str | None:
-    """The anchor column's figure; None when the forecast states a unit the row is not known to be
-    in (a figure in thousands must not feed a forecast in millions)."""
+    """The anchor column's figure; None when the forecast states a unit the row and cell are not
+    known to be in (a figure in thousands or with no stated unit must not feed a forecast in
+    millions)."""
     cell = sheet.grid.get((*where, period))
     if cell is None or cell.kind == snap.GAP:
         return None
@@ -1635,9 +1696,11 @@ def _anchor_value(
         unit = sheet.units.get(where)  # the row's own, never the sheet's shared unit
         suffix = sheet.suffixes.get(where)
         wanted = _unit_key(forecast_unit)
+        cell_unit = _cell_unit(sheet, cell) if cell.module is not None else None
         if (
             unit is None
             or _unit_key(unit.text) != wanted
+            or (cell.module is not None and (cell_unit is None or _unit_key(cell_unit) != wanted))
             or (suffix and (suffix == MIXED_CURRENCY or _unit_key(suffix) != wanted))
         ):
             _LOG.warning("credit snapshot model: anchor %s is not in the forecast's unit", where)
