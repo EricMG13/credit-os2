@@ -244,21 +244,19 @@ describe("Documents step: the labelled fields", () => {
 describe("Documents step: optional portfolios", () => {
   it("places required fields before the disclosure and keeps both portfolios accessible inside", () => {
     renderStep(makeView());
-    const summary = screen.getByText("Optional portfolios").closest("summary");
-    const disclosure = summary?.parentElement;
-    if (!summary || !disclosure) throw new Error("Missing portfolio disclosure");
-    expect(disclosure).not.toHaveAttribute("open");
+    const summary = screen.getByRole("button", { name: /^Optional portfolios\b/u });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
     for (const name of ["Issuer name", "Issuer ID", "As-of date", "Your name"]) {
       expect(screen.getByLabelText(name).compareDocumentPosition(summary)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
     }
     fireEvent.click(summary);
-    expect(disclosure).toHaveAttribute("open");
+    expect(summary).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("region", { name: "Standing portfolios" })).toBeVisible();
     expect(screen.getByLabelText("Portfolio name")).toBeVisible();
     fireEvent.click(summary);
-    expect(disclosure).not.toHaveAttribute("open");
+    expect(summary).toHaveAttribute("aria-expanded", "false");
   });
 
   it("keeps the selected comparison and portfolio problems visible when collapsed", () => {
@@ -273,8 +271,7 @@ describe("Documents step: optional portfolios", () => {
       },
       standing: { ...view.standing, problem: "Could not load the holdings." },
     });
-    const summary = screen.getByText("Optional portfolios").closest("summary");
-    if (!summary) throw new Error("Missing portfolio summary");
+    const summary = screen.getByRole("button", { name: /^Optional portfolios\b/u });
     expect(summary).toHaveTextContent("Peer fund · 1 file selected");
     expect(summary).toHaveTextContent("Check the standing portfolio details.");
     expect(summary).toHaveTextContent("Check the comparison portfolio details.");

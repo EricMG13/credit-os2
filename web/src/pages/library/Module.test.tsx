@@ -1138,10 +1138,11 @@ describe("Module, the debt stack, maturities and headroom tables", () => {
 
   it("sets text columns to the left and figures to the right, as delivered", () => {
     renderModule("capital-structure");
-    const wrapper = tableOf("Maturities by year").parentElement as HTMLElement;
-    expect(wrapper.parentElement).toHaveClass("[&_tr>:nth-child(2)]:text-left");
-    expect(wrapper.parentElement).not.toHaveClass("[&_tr>:nth-child(3)]:text-left");
-    expect(wrapper.parentElement).not.toHaveClass("[&_tr>:nth-child(1)]:text-left");
+    const wrapper = tableOf("Maturities by year").closest("[class*='tbody_tr:hover_button']");
+    expect(wrapper).toBeTruthy();
+    expect(wrapper).toHaveClass("[&_tr>:nth-child(2)]:text-left");
+    expect(wrapper).not.toHaveClass("[&_tr>:nth-child(3)]:text-left");
+    expect(wrapper).not.toHaveClass("[&_tr>:nth-child(1)]:text-left");
     for (const cell of within(tableOf("Maturities by year")).getAllByRole("cell")) {
       expect(cell).toHaveClass("tabular-nums");
     }
@@ -1180,7 +1181,10 @@ describe("Module, the debt stack, maturities and headroom tables", () => {
       block["note"] = null;
     });
     renderModule("capital-structure", "2026-09-30", library);
-    const wrapper = tableOf("Debt stack").parentElement?.parentElement as HTMLElement;
+    const wrapper = tableOf("Debt stack").closest(
+      "[class*='tbody_tr:hover_button']",
+    ) as HTMLElement;
+    expect(wrapper).toBeTruthy();
     expect(wrapper.className).toContain("[&_tbody_tr:nth-child(4)>*]:font-semibold");
     expect(wrapper.className).toContain("[&_tbody_tr:nth-child(4)_[aria-hidden=true]]:font-normal");
     expect(wrapper.className).not.toContain("nth-child(3)>*");
@@ -1214,8 +1218,10 @@ describe("Module, the liquidity walk and the peer tables", () => {
       ["30 Sep 2026", "Total", "412"],
     ]);
     expect(notes(WALK)).toEqual(["USD m"]);
-    const wrapper = within(card(WALK)).getByRole("table").parentElement
-      ?.parentElement as HTMLElement;
+    const wrapper = within(card(WALK))
+      .getByRole("table")
+      .closest("[class*='tbody_tr:hover_button']") as HTMLElement;
+    expect(wrapper).toBeTruthy();
     expect(wrapper.className).toContain("[&_tbody_tr:nth-child(1)>*]:font-semibold");
     expect(wrapper.className).toContain("[&_tbody_tr:nth-child(6)>*]:font-semibold");
     expect(wrapper.className).not.toContain("nth-child(2)>*");

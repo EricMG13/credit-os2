@@ -1,3 +1,4 @@
+import { ScrollableTable } from "@/components/chart/ChartTable";
 import type { RecordBlock } from "../slice";
 import { InlineCell } from "./InlineCell";
 import { Section } from "./Section";
@@ -37,9 +38,9 @@ export function StatementBlock({
           )
         }
       >
-        <div
+        <ScrollableTable
           data-statement-surface
-          className="overflow-x-auto rounded-xl border border-border-hairline bg-surface-card"
+          className="rounded-xl border border-border-hairline bg-surface-card"
         >
           <table className="min-w-full border-collapse text-body">
             <caption className="sr-only">{block.title}</caption>
@@ -89,7 +90,7 @@ export function StatementBlock({
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTable>
         {block.basis === null ? null : (
           <p className="text-small text-text-tertiary">{block.basis}</p>
         )}

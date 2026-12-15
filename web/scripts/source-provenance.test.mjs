@@ -43,6 +43,14 @@ test("source fingerprint works in an extracted package and ignores Python caches
   assert.equal(first.source_file_count, 1);
 });
 
+test("source fingerprint counts the front page and its Vite config", async () => {
+  const app = path.join(temporary, "front-app");
+  await mkdir(path.join(app, "web"), { recursive: true });
+  await writeFile(path.join(app, "web", "front.html"), "<!doctype html>\n");
+  await writeFile(path.join(app, "web", "vite.front.config.ts"), "export default {};\n");
+  assert.equal((await sourceProvenance(app)).source_file_count, 2);
+});
+
 test("served bundle must match the independently fingerprinted build artifact", async () => {
   const assets = path.join(temporary, "assets");
   await mkdir(assets, { recursive: true });

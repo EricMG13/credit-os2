@@ -1,0 +1,245 @@
+"""Tesseract's second reading of every PDF page (owner decision D1119): a record, never content.
+
+After a pack is prepared, each PDF page is OCR'd with the fallback's own settings (`_ocr_page`)
+and its figures are compared with the parser's text for the same page. The record says, for each
+file and page, which figures both readings have, which only the parser has, which only OCR has,
+and which pages were not read and why. It is written beside `pack.json` as `second-reading.json`:
+the pack, its hash and the parser's text are never changed, and no module prompt reads it. A
+figure only OCR saw is a prompt to look at the original, not proof of a parser error: OCR misreads
+digits (1,003.0 as 4,003.0). A missing tool, a failure or a limit never stops preparation; it is
+logged and recorded as not checked.
+"""
+
+import io
+import json
+import logging
+import re
+import shutil
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+from deploy_vii import preparation
+from deploy_vii.contracts import Source
+
+LOGGER = logging.getLogger(__name__)
+SECOND_READING_FILE = "second-reading.json"
+SCHEMA = "second-reading/1"
+# A figure: digit groups joined by "." or ",", or a decimal with no leading digit (".5", but
+# "p.12" is "12"), with an optional sign: "-12", a minus sign or en dash, or "(12)". A currency
+# symbol may stand between the sign and the digits ("-$12", "(US$ 12)"), and a percent sign, or
+# after a currency symbol a money unit, before the closing bracket ("(12%)", "($12m)"). A comma
+# before exactly three digits is a thousands comma and is removed ("1,003.0" counts as "1003.0");
+# any other comma separates two figures ("2024,2025" is "2024" and "2025", as "2024, 2025" is).
+_FIGURE = re.compile(
+    r"((?<!\w)\(\s?[^\S\n]*)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
+    r"((?<![\w\-\u2212\u2013])[\-\u2212\u2013])?"  # a minus, not a hyphen: "-12", not "COVID-19"
+    r"(?P<currency>(?:[A-Z]{1,2}\$|[$\u20ac\u00a3\u00a5])[^\S\n]*)?"
+    r"((?<!\d)\d+(?:[.,]\d+)*|(?<![\w.])\.\d+)"
+    r"((?:[^\S\n]*%|(?(currency)(?:bn|mm|mn|m|k)(?![A-Za-z])))?\s?[^\S\n]*\))?"
+)
+_SEPARATOR = re.compile(r",(?!\d{3}(?!\d))")
+_ADDED = f"\n\n{preparation.OCR_ADDED_HEADER}\n"
+_APPENDED = f"\n\n{preparation.PLAIN_HEADER}\n"
+
+
+@dataclass(frozen=True)
+class Limits:
+    """The second reading's own limits, separate from the fallback's `OCR_PAGE_CAP`. A trial
+    read 189 pages in 224 seconds four at a time. A page not started within `seconds` of the
+    start is not read; a page already started finishes within `_ocr_page`'s own timeouts (60 s
+    for pdftoppm, 120 s for tesseract), so the reading ends at most 180 s after `seconds`. Every
+    page a limit left unread is recorded with that limit, and logged."""
+
+    pages: int = 500  # pages read per document
+    seconds: float = 900.0  # for the whole pack
+    workers: int = 4  # pages read at once, one pdftoppm and tesseract pair each
+
+
+def figures(text: str) -> Counter[str]:
+    """Every figure in `text`, counted per occurrence, thousands commas removed."""
+    found: Counter[str] = Counter()
+    for opening, minus, _currency, number, closing in _FIGURE.findall(text):
+        sign = "-" if minus or (opening and closing) else ""
+        for index, part in enumerate(_SEPARATOR.split(number)):
+            found[(sign if index == 0 else "") + part.replace(",", "")] += 1
+    return found
+
+
+def compare(parser: str, ocr: str) -> dict[str, Any]:
+    """The figures both readings have, only the parser has and only OCR has, with counts. Where
+    reading-order text was appended after the layout text, each figure counts as often as the
+    part holding it more often, not twice."""
+    layout, _, plain = parser.partition(_APPENDED)
+    ours, theirs = figures(layout) | figures(plain), figures(ocr)
+    return {
+        "both": dict(sorted((ours & theirs).items())),
+        "parser_only": dict(sorted((ours - theirs).items())),
+        "ocr_only": dict(sorted((theirs - ours).items())),
+        "parser_empty": not parser.strip(),
+    }
+
+
+def parser_text(source: Source, locator: str) -> str:
+    """The parser's own text of a page: an image page's added OCR block is left out, and a page
+    with no text layer, whose text is the fallback's OCR, has none."""
+    for item in source.coverage:
+        if item.locator == locator and (item.limitation or "").startswith(preparation.OCR_MARK):
+            return ""
+    for span in source.spans:
+        if span.locator == locator:
+            return span.text.split(_ADDED, 1)[0]
+    return ""
+
+
+class _TimeUp(Exception):
+    """The pack's time limit was reached before a page started; not an I/O timeout."""
+
+
+def _read_page(
+    path: Path, number: int, dpi: int, deadline: float, clock: Callable[[], float]
+) -> str:
+    """OCR text of one page, or raises; `_TimeUp` when the pack's time is spent. The page
+    image is removed as soon as it is read."""
+    if clock() >= deadline:
+        raise _TimeUp
+    try:
+        return preparation._ocr_page(path, number, dpi)
+    finally:
+        (path.parent / f"page-{number}.png").unlink(missing_ok=True)
+
+
+def _dpis(raw: bytes) -> list[int | str]:
+    """Each page's OCR resolution, or the name of the error that stopped it."""
+    found: list[int | str] = []
+    for page in PdfReader(io.BytesIO(raw)).pages:
+        try:
+            found.append(preparation._dpi(page))
+        except (ValueError, TypeError, AttributeError, KeyError, PyPdfError) as error:
+            found.append("ValueError" if isinstance(error, ValueError) else type(error).__name__)
+    return found
+
+
+def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str]:
+    """A page's OCR text, or None and why it was not read."""
+    if future is None:
+        return None, f"OCR failed: {dpi}"
+    try:
+        return future.result(), ""
+    except _TimeUp:
+        return None, "time limit reached"
+    except preparation.OCR_ERRORS as error:
+        return None, f"OCR failed: {type(error).__name__}"
+
+
+def read_source(
+    source: Source,
+    raw: bytes,
+    limits: Limits,
+    deadline: float,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """The second reading of one PDF source; pages not started by `deadline` are not read."""
+    entry: dict[str, Any] = {
+        "source_id": source.source_id,
+        "name": source.name,
+        "pages": [],
+        "not_read": [],
+    }
+    try:
+        dpis = _dpis(raw)
+    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+        LOGGER.warning("Second reading skipped %s: %s", source.source_id, type(error).__name__)
+        entry["not_checked"] = f"PDF not readable: {type(error).__name__}"
+        return entry
+    locators = [f"page:{n}" for n in range(1, len(dpis) + 1)]
+    unread = entry["not_read"]
+    if not (shutil.which("pdftoppm") and shutil.which("tesseract")):
+        LOGGER.warning("Second reading skipped %s: OCR unavailable", source.source_id)
+        unread.extend({"locator": loc, "reason": preparation.OCR_MISSING} for loc in locators)
+        return entry
+    unread.extend(
+        {"locator": loc, "reason": "page limit reached"} for loc in locators[limits.pages :]
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "in.pdf"
+        path.write_bytes(raw)
+        with ThreadPoolExecutor(max_workers=limits.workers) as pool:
+            futures = {
+                n: pool.submit(_read_page, path, n, dpi, deadline, clock)
+                for n, dpi in enumerate(dpis[: limits.pages], 1)
+                if isinstance(dpi, int)
+            }
+            for n, dpi in enumerate(dpis[: limits.pages], 1):
+                locator = f"page:{n}"
+                ocr, reason = _result(futures.get(n), dpi)
+                if ocr is None:
+                    if reason.startswith("OCR failed"):
+                        LOGGER.warning(
+                            "Second reading of %s %s: %s", source.source_id, locator, reason
+                        )
+                    unread.append({"locator": locator, "reason": reason})
+                    continue
+                entry["pages"].append(
+                    {"locator": locator, **compare(parser_text(source, locator), ocr)}
+                )
+    unread.sort(key=lambda item: int(item["locator"].removeprefix("page:")))
+    limited = Counter(item["reason"] for item in unread if "limit" in item["reason"])
+    if limited:
+        LOGGER.warning(
+            "Second reading of %s left pages unread: %s",
+            source.source_id,
+            ", ".join(f"{count} by {reason}" for reason, count in sorted(limited.items())),
+        )
+    return entry
+
+
+def record(
+    pack: preparation.PreparedPack,
+    originals: Callable[[str], bytes],
+    limits: Limits,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """The second reading of every PDF source of `pack`; `originals` gives a source's bytes by
+    their sha256."""
+    version = None
+    if shutil.which("tesseract"):
+        try:
+            version = preparation._tesseract_version()
+        except preparation.OCR_ERRORS as error:
+            LOGGER.warning("tesseract --version failed: %s", type(error).__name__)
+    deadline = clock() + limits.seconds
+    sources = [
+        read_source(source, originals(source.sha256), limits, deadline, clock)
+        for source in pack.sources
+        if source.media_type == "application/pdf" and source.sha256 is not None
+    ]
+    return {
+        "schema": SCHEMA,
+        "pack_sha256": pack.content_hash(),
+        "tesseract": version,
+        "limits": asdict(limits),
+        "sources": sources,
+    }
+
+
+def write(destination: Path, limits: Limits | None = None) -> None:
+    """Write `second-reading.json` beside the `pack.json` of the pack `prepare` wrote to
+    `destination`, reading its originals there. A failure is logged and leaves no record: it
+    never fails preparation."""
+    try:
+        pack = preparation.load_pack(destination)
+        originals = destination / "originals"
+        found = record(pack, lambda sha: (originals / sha).read_bytes(), limits or Limits())
+        payload = json.dumps(found, indent=2, sort_keys=True) + "\n"
+        (destination / SECOND_READING_FILE).write_text(payload, encoding="utf-8")
+    except (OSError, ValueError, RuntimeError) as error:
+        LOGGER.warning("Second reading not recorded: %s: %s", type(error).__name__, error)
