@@ -300,7 +300,7 @@ accepted handoffs and the published pages. If the four runs' recorded spend woul
 stop before the next Submit and ask the owner. Signal AI spends under its own monthly cap
 ([ruling](../rulings/2026-11-25-signal-ai-pass.md)); present that cap at its own gate 2.
 
-**Office sign-in before gate 4.** invite and passcode sign-in and HTTPS (Platform P15, P16) are proven in this
+**Office sign-in before gate 4.** Invite and passcode sign-in and HTTPS (Platform P15, P16) are proven in this
 gate with an IT-provided test HTTPS address that forwards to the pilot root, and a first sign-in
 from a colleague's PC. The production office address is not switched until gate 4.
 
