@@ -25,6 +25,7 @@ import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import { proofBrowsers } from "./proof-browsers.mjs";
 import {
   assertManifestMatches,
   builtBundleHashes,
@@ -37,6 +38,7 @@ import {
 const desktopOnly = !process.argv.includes("--include-mobile");
 const project = path.resolve(import.meta.dirname, "../..");
 const runAsScript = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const selectedBrowsers = runAsScript ? proofBrowsers() : [];
 const builtSource = await sourceProvenance(project);
 const sourceCommit = await readFile(path.join(project, "SOURCE-COMMIT.txt"), "utf8").then(
   (text) => text.trim(),
@@ -108,7 +110,8 @@ const s1Proofs = [];
 
 if (runAsScript)
   after(async () => {
-    if (browserProofs.length === 2 && s1Proofs.length === 2) {
+    const expected = selectedBrowsers.length;
+    if (browserProofs.length === expected && s1Proofs.length === expected) {
       await writeFile(
         path.join(artifacts, "proof.json"),
         JSON.stringify(
@@ -2459,12 +2462,10 @@ function launchBrowser(channel, envName, proxy) {
   });
 }
 
-const browserCases = runAsScript
-  ? [
-      ["chrome", "Google Chrome", "CHROME_PATH"],
-      ["msedge", "Microsoft Edge", "EDGE_PATH"],
-    ]
-  : [];
+const browserCases = [
+  ["chrome", "Google Chrome", "CHROME_PATH"],
+  ["msedge", "Microsoft Edge", "EDGE_PATH"],
+].filter(([channel]) => selectedBrowsers.includes(channel));
 for (const [channel, brand, envName] of browserCases) {
   test(
     `${brand} uploads, submits and opens a finished connected report`,
