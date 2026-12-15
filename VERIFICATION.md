@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-15 — Codespace /tmp access-control list (fast test failures)
+
+- **Cause:** a Codespace's `/tmp` carries a default ACL; folders made there inherit it and the account store refuses them.
+- **Fix:** `.devcontainer/clear-tmp-acl.py` removes it at every container start; test in `tests/test_devcontainer_config.py`. The app's check is unchanged.
+- **Ledger:** written by the session, without sub-agents.
+  - task=codespace-tmp-acl agent=session route=claude/claude-sonnet-5-5/unknown/unknown fix-rounds=0 gates-first-pass=n/a
+- **Not verified:** a Codespace rebuild running the start command; no independent review.
+
 ## 2026-12-15 — fast tests run in shards (owner: "all fast test should be sharded")
 
 - **Scope:** `tools/fast_tests.sh` runs 10 pytest processes, the number CI used, through the existing `PYTEST_SHARD_*` hook and fails if any shard fails; `tests/test_fast_tests_script.py` covers that.
@@ -69,6 +77,31 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger** (the first gate run is not shown to have passed, so `n`):
   - task=SWR-T7 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
 - **Not verified:** the Resume panel in a browser; the skip for an unsealed older answer; a Signal store under real load.
+
+## 2026-12-14 — The desk's updated RV sheet (PR #740, one PR on the owner's instruction)
+
+- **Scope:** the `Loans` + `Index & Sector RV` reader and its consumers (S1), the desk's RV columns on Coverage instruments (S2), and the run text of an RV workbook (S3), to [spec](docs/superpowers/specs/2026-12-14-rv-sheet-update.md) AK-V, AK-C and AK-T. Ledger runs `rv-sheet-v4-r3` to `-r7`, base `46b8fb5d0`.
+- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check (`docs/work-pc/checklists/COVERAGE.md`).
+- **Gates:** on `450801eb0`, merged with `main` `20f9173ad`: 2,432 Python tests in 75 named files passed, 1 skipped (Linux only); `quality_gate.py` with and without `--checks security`, and `lint-imports`, exit 0. On `0f288f339`, before that merge and with the same web code from this PR: web lint and typecheck exit 0; 13,784 web tests passed and 2 failed on an overloaded machine (one a 20-second timeout), then passed twice alone.
+- **Browser (seeded service, `0f288f339`):** AK-C2 holds; the issuer drawer shows 3Y DM and YTM rounded with the stored value as title, the fidelity check for that rounding. Impeccable critique: no P0 or P1. The connected proof passed 27 of 28 stages on the earlier `b2db0494a`; Edge's S1 selection marker stage missed its animation frame and is left to CI.
+- **Mutation (mutmut):** `rv_run_text.py` 164 mutants, 148 killed, 1 timeout, 15 survived: 3 gaps now tested, 12 judged equivalent. Ten functions of `rv_book.py`, 372 mutants, 350 killed, 22 survived: 10 gaps now tested, the rest judged equivalent or older. The rewritten `_parse_loans` 57 of 57 killed. The consumers (`issuer_field`, `_metric_fields`, `_recommendation_instrument`, `_present`): 97 of 227 survived a narrow test set, 84 on lines this PR left as they were. Of the 13 on rewritten lines, 4 are killed by wider tests, 1 is now tested (R10) and 8 are kept older behaviour with no test of its own: the name fallback to Loan Type, borrower or key (6) and text columns in comparisons (2). After the review fixes, 14 hand mutants of the new lines were all killed.
+- **Task reviews:** Gemini `gemini-4-neon-xhigh` approved S1 (task and sensitive), S2 and S3 (after one Medium, fixed). Codex, task review A, was out of usage: a named gap.
+- **PR reviews** (no High or Medium in the code): `/code-review`, `mx-architect` pre-merge and `mx-adversary` security on `876c4fdcf`; Gemini combined pass 2 in two parts on `0f288f339`, after the Lows were fixed. Codex combined pass 1 was out of usage: a named gap.
+- **Ledger** (headless Claude in the Codespace; routes as requested):
+  - task=RV-S0.1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y
+  - task=RV-S1.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+  - task=RV-S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=RV-S1.2 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
+  - task=RV-S1.3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
+  - task=RV-S2.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+  - task=RV-S2.1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n (both fix rounds by mx-feature, medium)
+  - task=RV-S2.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y (names test)
+  - task=RV-S3.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
+  - task=RV-S3.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
+  - task=RV-PR.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n (Lows from the PR reviews: reader and Coverage)
+  - task=RV-PR.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y (Lows from the PR reviews: run text)
+  - task=RV-PR.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y (two outdated Coverage expectations; the R10 test)
+- **Not verified:** the desk's own workbook; a live model run over an RV workbook; the slow and live suites. CI results are on the PR.
 
 ## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
 
@@ -727,165 +760,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Historical provenance:** source PR head `807c88378082a6abca4295e7684ba10e3119542a` is based on `44375070494960fd5faef04670fcda55a9aa76e9`. The S1.1 ledger event `decision:s1-1-done` records the whole three-branch S1.1 slice (18/18 probes, all gates green); that umbrella history is not attributed as #512-specific candidate evidence. The reviewed staged payload includes the approved Unicode repair and D-PR-28/29 behavior and oracle additions.
 - **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
 - **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
-
-## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
-
-- **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
-  `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
-  non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
-  2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
-  shared screens (later ruled visible when non-private; see the #478 entry); amended
-  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
-- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
-- **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
-- **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
-  `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
-  check; full suite not run.
-
-## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
-
-- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
-  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
-  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
-  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
-  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
-  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
-  the owner's word naming PR, candidate and base.
-- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
-  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
-  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
-- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
-  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
-- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
-- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
-  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
-  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
-
-## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
-
-- **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
-  `X-Coverage-Schema: 2`, which the owner approved on 2026-12-06 ("yes, add a v2 PUT route"). PUT only; no v2
-  GET or POST. The owner also chose, on 2026-12-06, that the v2 409 carries `currentRevision` (an int).
-  The Lows:
-  - a failed share check answers 503, a disabled or invalid owner 403, and a private selector 400;
-  - the hidden desk-default clear takes only `{"deskDefault": false}`;
-  - `update` judges the view once;
-  - a non-owner deleting a hidden screen gets 404;
-  - the alert pass remembers a failed owner lookup.
-- **Answer keys:** `tests/test_screens_review478_answer_key.py`, `tests/test_screens_v2_put_answer_key.py`,
-  `..._round1_...` and `..._round2_...`. Each key was committed before its fix. The coordinator amended its own
-  keys three times:
-  - `3e5bbd56`: the header case renames the screen, because an unchanged PUT is a store no-op. This is pinned
-    elsewhere; the pre-merge review judged it sound.
-  - `9cd1dd7a`: the handler double now uses a real `HTTPMessage`.
-  - `388fbf16`: the stale-409 test expects `currentRevision`.
-
-  `tests/test_screens_v2_store_answer_key.py` is untouched.
-- **Reviews:**
-  - `/advisor` on the plan.
-  - `mx-precise`: pass, Lows only.
-  - `mx-adversary`: 2 Medium, fixed in round 1. The rounds 1–2 re-review found no High or Medium.
-  - `mx-architect` pre-merge: 2 Medium, fixed in rounds 1 and 2.
-  - `/security-review`: no findings.
-  - `/code-review`: nits only.
-- **Checks:** targeted screens, watchlists and repo-rule tests: 501 passed. `tools/quality_gate.py`: 0 findings.
-- **Ledger:**
-  - #478 Lows 1–5: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort=medium cost=subscription.
-  - v2 PUT route: agent=mx-feature fix-rounds=2 gates-first-pass=y (round 1 Medium: v2 skipped the v1 level rule,
-    and errors lacked the spec envelope; round 2: `currentRevision`, from the owner's ruling on that Medium).
-    model=sonnet effort=medium cost=subscription.
-- **Not verified:**
-  - No browser check: there is no UI change, and no shipped client calls PUT. Full and slow suites not run.
-  - Absent skills, skipped: `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer`.
-  - Accepted Lows:
-    - An Admin can tell a hidden desk default exists from a 409.
-    - In a race, an Admin can read the revision of a screen that has just become hidden.
-    - Refusals made before the store (malformed id, unparseable body, bad selector) keep the v1 body.
-    - A missing revision answers 409, not 400.
-    - The header is ignored on GET and POST.
-    - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
-
-## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
-
-- **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
-- **Fix:** test-only. The bound is now 3.0 s, and a 0.75 s start stall proves it holds. No assertion changed.
-- **Ledger:** agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff ASYNC251 and E501 on the first gate run).
-- **Not verified:** CI timing on the runner, and the full suite. Two other wall-clock bounds in the file (lines ~893 and ~2594) have the same exposure.
-
-## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
-
-- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
-- **Reviews:**
-  - `mx-adversary` on #459: Lows only.
-  - `/security-review`: no findings.
-  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
-  - `mx-adversary` re-review of round 1: 2 Medium (M1 epoch freeze, M2 purge compaction), fixed in round 2. The round-2 re-review closed M1 and L3 but M2 stayed open: the pending compaction lived only in memory and the UI could not purge again. Round 3: `mx-autonomous` root cause and plan, then a fresh `mx-feature`: every desk connection sets `secure_delete`, an owed compaction is stored in the side table `store_compaction`, and the desk worker retries it at most every 15 minutes.
-- **Ledger:**
-  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
-  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
-  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
-  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
-  - PM fix M1 self-healing epochs: agent=mx-feature fix-rounds=2 gates-first-pass=n.
-  - PM fix M2 purge always compacts: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-  - PM fix L3 unmigrated column: agent=mx-feature fix-rounds=2 gates-first-pass=n.
-  - PM fix M2 owed compaction (after `mx-autonomous`): agent=mx-feature fix-rounds=3 gates-first-pass=n.
-- **Not verified:**
-  - No browser check (no UI change).
-  - Full and slow suites not run.
-  - Multi-process publisher/desk runs not tested; the legacy-store compaction path is simulated, not run on a real old store.
-
-## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
-
-- **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
-- **Reviews:**
-  - `mx-adversary` on #460: Lows only.
-  - `/security-review`: no findings.
-  - `/code-review`: 5 important findings, all fixed test-first by `mx-feature`.
-  - `mx-adversary` re-review of the fixes: Lows only. It found 0 mismatches between `non_private_selectors` and the authorizer over 1.19M selector pairs, and two-connection probes found no TOCTOU.
-  - `/code-review` of the fixes: 3 important, fixed in round 2 by `mx-feature`: a missing owner is denied before the non-private shortcut; sharing keeps the owner's full principal check (`may_share`); the hidden desk-default clear is no existence oracle, never follows a failed lookup (`view_state` "unknown"), and asks for schema 2 on a v2-only screen. `mx-adversary` round-2 re-review: all three closed, no High or Medium.
-- **Answer key:** #460's own commit `389a5540a` amends `tests/test_screens_v2_store_answer_key.py:177` (revision 2 → 3 after a desk-default-only change). It cites the owner's word, and the owner's merge instruction of 2026-12-06 covers it. The PR manager's fixes change no answer key.
-- **Ledger:**
-  - #460 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
-  - PM fixes 1–5 and nits: agent=mx-feature fix-rounds=0 gates-first-pass=n (format and line length on the first gate run).
-  - PM fix missing owner denied: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
-  - PM fix `may_share`: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
-  - PM fix hidden desk-default path: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
-- **Not verified:**
-  - No browser check: there is no UI change, and the screens HTTP is exercised by tests.
-  - Full and slow suites not run.
-  - Re-review Lows queued for follow-up:
-    - a failed owner lookup is not memoised;
-    - a transient lookup error or invalid role gives the share-policy 400;
-    - the hidden desk-default clear accepts extra body keys and judges the view twice;
-    - a hidden desk default on a v2-only screen cannot be cleared over HTTP until a v2 PUT route exists (409);
-    - `delete` by a non-owner answers 403 for a hidden screen and 404 for an absent one.
-
-## 2026-12-06 — PR manager: renderer handoffs H1–H5 (#466–#471) land as integration PR #475
-
-- **Scope:** #470, #471, #466, #467, #468 and #469 were merged in stack order into main `4c553c0a8`. The owner chose integration on 2026-12-06. The only conflict was this file, resolved as the union of entries.
-- **Reviews and fixes:**
-  - `mx-architect` pre-merge review, done manually because there is no `adversarial-reviewer` skill: 0 High, 3 Medium. All three were fixed test-first by `mx-feature`:
-    - M1: an unclosed `<!--` is now a reported parse fault, where it used to be a silent drop.
-    - M2: a malformed table beside a paragraph is held in Evidence and no longer reads "No records".
-    - M3: an unsigned basis-point change keeps its text and gets no sign.
-  - The `mx-precise` re-review found 1 Medium, fixed: `50bps` with no space no longer gets a `+` that main did not give it.
-  - `/code-review` found 3 important, fixed in round 2 by `mx-feature`: "must be stated" text cells use the strict `STATED_GAP` again; `STATED_GAP` is case-sensitive again; an unclosed `<!--` is a flagged `tableError` tail block and earlier sections still parse. `mx-precise` round-2 re-review: all three closed, no High or Medium, 3 Lows queued.
-  - #468's web shard 4 failure (`ReportLibrary.place.test.tsx`) was traced to a timing failure that existed before the stack, from 2026-12-04; it passed on this head.
-- **Ledger:**
-  - #466–#471 (originals): agent=mx-feature, as recorded in their own entries above.
-  - PM fix M1: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix M2: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix M3: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix unspaced bps sign: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-  - PM fix strict text-cell gap: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-  - PM fix exact `STATED_GAP`: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-  - PM fix unclosed comment tail block: agent=mx-feature fix-rounds=2 gates-first-pass=y.
-- **Not verified:**
-  - The confidence-review, tournament, sweep, Impeccable and `adversarial-reviewer` skills are absent in the cloud.
-  - Full and slow suites not run.
-  - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` leaves an empty register with no issue; duplicate line key for a fault block sharing a line; tail `raw` starts at the last `<!--`.
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 

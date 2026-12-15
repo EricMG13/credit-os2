@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
 import { setUpConnectedPage, type Recorded } from "./connectedTesting";
@@ -130,6 +130,7 @@ function disclosed(answers: Answers) {
       synthetic
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
   const text = screen.getByRole("region", { name: "What will run" }).textContent;
   const missing = leaves(answers)
     .filter(([place, value]) => !NOT_AN_INPUT(place, value))

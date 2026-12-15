@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pytest
+from account_fixtures import make_account
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
@@ -266,15 +267,15 @@ def test_explicit_offline_runtime_handoff_uses_env_store_and_does_not_call_facto
         assert send(server, "/")[0] == 303
         db = store.open_db(store_dir)
         try:
-            account = store.register_reader(
+            account = make_account(
                 db,
+                "A. Kovac",
+                "a.kovac@example.org",
+                now=datetime.now(UTC),
                 tenant_id=TENANT,
                 object_id="00000000-0000-4000-8000-000000000102",
-                name="A. Kovac",
-                email="a.kovac@example.org",
                 given_name="A.",
                 family_name="Kovac",
-                now=datetime.now(UTC),
             )
             session = sessions.mint_session(db, account.id, now=datetime.now(UTC))
         finally:
