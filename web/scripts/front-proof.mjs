@@ -869,13 +869,27 @@ async function proveSweep(browser, base) {
   const resting = await page.screenshot();
   await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await page.waitForSelector(".panel.leaving");
+  // The opaque canvas stays under the panel while the panel's 250 ms fade runs, then covers it.
+  const layers = () =>
+    page.evaluate(() => {
+      const order = (selector) => {
+        const value = Number.parseInt(getComputedStyle(document.querySelector(selector)).zIndex, 10);
+        return Number.isNaN(value) ? 0 : value;
+      };
+      return { canvas: order("canvas.dotfield"), panel: order(".panel") };
+    });
+  await page.clock.runFor(100);
+  const during = await layers();
+  record(name, "sweep: at 100 ms the canvas is under the fading panel", true, during.canvas < during.panel, "");
   const at = async (ms, label) => {
     await page.clock.runFor(ms);
     await page.waitForTimeout(300);
     const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
     return [picture, page.url()];
   };
-  const [early, earlyAddress] = await at(300, "300ms");
+  const [early, earlyAddress] = await at(200, "300ms");
+  const after = await layers();
+  record(name, "sweep: at 300 ms the canvas is over the panel", true, after.canvas > after.panel, "");
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
