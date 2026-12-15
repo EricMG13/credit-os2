@@ -33,6 +33,7 @@ from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     has_usable_page_text,
     is_pypdf_encryption_error,
+    lines_to_markdown,
     ocr_numeric_warnings,
     raise_pypdf_error,
 )
@@ -394,11 +395,25 @@ def _largest_image(resources: Any, content: bytes, seen: set[int]) -> int:
     return largest
 
 
+_TABLE_RULE = re.compile(r"\|(?:\s*---\s*\|)+")
+
+
+def _visible(text: str) -> int:
+    """Visible characters of a page's own text, leaving out the pipes and separator rows that
+    `pdf_text.lines_to_markdown` adds to a table."""
+    return sum(
+        not char.isspace() and char != "|"
+        for line in text.splitlines()
+        if not _TABLE_RULE.fullmatch(line.strip())
+        for char in line
+    )
+
+
 def _mostly_image(text: str, page: PageObject) -> bool:
     """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and draws
     an image of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is
     not one: it keeps its text as before, and the failure is logged."""
-    if sum(not char.isspace() for char in text) >= OCR_TEXT_LIMIT:
+    if _visible(text) >= OCR_TEXT_LIMIT:
         return False
     try:
         content = page.get_contents()
@@ -444,6 +459,49 @@ def pdf_content(raw: bytes) -> Extraction:
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
+
+
+def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
+    """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
+    handoffs, which have no coverage records: a page with no text gets its OCR text under a
+    bracketed note, and a page that is mostly an image beside a little text gets its OCR text,
+    or a note that none was added, after its own text. A page with no text that was not read
+    (page cap, OCR failure or missing tools) carries that reason in brackets, but only where
+    another page of the file has text: a file with none stays all empty and is still refused.
+    A file with no empty or near-empty page is returned as it is, without being read again."""
+    if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
+        return pages
+    try:
+        objects = PdfReader(io.BytesIO(raw)).pages
+        if len(objects) != len(pages):
+            raise ValueError(f"{len(objects)} pages, {len(pages)} read")
+    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+        LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
+        return pages
+    ocr = _Ocr(raw)
+    with closing(ocr):
+        read = [
+            _ocr_text(ocr, index, text, page)
+            for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1)
+        ]
+    if not any(text.strip() for text, _ in read):
+        return [text for text, _ in read]
+    return [f"[{unread}]" if unread else text for text, unread in read]
+
+
+def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> tuple[str, str | None]:
+    """The page's handoff text and, for a page with no text that was not read, the reason."""
+    locator = f"page:{index}"
+    if not text.strip():
+        kept, note = ocr.page(locator, index, page)
+        if kept is None:
+            return text, None if note == EMPTY_PAGE else note
+        return f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}", None
+    if not _mostly_image(text, page):
+        return text, None
+    added, note = ocr.image_page(locator, index, page)
+    tail = "" if added is None else f"\n{lines_to_markdown(added, max_chars=None)}"
+    return f"{text}\n\n[{note}]{tail}", None
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:

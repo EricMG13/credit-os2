@@ -112,7 +112,7 @@ def test_hosted_briefing_resolves_the_linked_market_instrument(short_workspace: 
     )
     book = rv_book.RvBookRead(NOW, (tab,))
     with (
-        closing(Scheduler(Settings(root))) as scheduler,
+        closing(Scheduler(Settings(root, publish_on_start=False))) as scheduler,
         closing(market.Desk(root, lambda: NOW)) as desk,
     ):
         (layout.engine / "library" / "data.js").write_bytes(published)

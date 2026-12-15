@@ -113,7 +113,9 @@ def test_the_page_and_the_assets_answer_only_for_their_own_paths(tmp_path: Path)
 
 def test_sign_out_creates_no_store_and_answers_204_with_no_body(tmp_path: Path) -> None:
     with pytest.raises(store.StoreError):
-        PasscodeRoutes(tmp_path / "none", None).post(stub(SESSION), urlsplit("/auth/sign-out"), None)
+        PasscodeRoutes(tmp_path / "none", None).post(
+            stub(SESSION), urlsplit("/auth/sign-out"), None
+        )
     assert not (tmp_path / "none").exists()
     store.open_db(tmp_path / "accounts").close()
     reply = PasscodeRoutes(tmp_path / "accounts", None).post(

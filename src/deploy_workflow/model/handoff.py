@@ -55,6 +55,7 @@ from deploy_vii.preparation import (
     NS,
     REL,
     WorkbookBudget,
+    ocr_pdf_pages,
     pdf_page_text,
     xlsx_content,
     xml_part,
@@ -853,7 +854,7 @@ def _pages(name: str, raw: bytes) -> list[str]:
 
 def _read_pages(name: str, raw: bytes) -> list[str]:
     if raw.startswith(b"%PDF"):
-        return extract_pdf_pages(raw)
+        return ocr_pdf_pages(raw, extract_pdf_pages(raw))
     if _is_workbook(raw):
         return _workbook_pages(raw)
     # a CSV is read as the portfolio export check reads it (UTF-8, else Windows-1252)

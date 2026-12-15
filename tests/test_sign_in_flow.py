@@ -263,7 +263,8 @@ def test_no_log_message_or_repr_shows_a_secret(
         pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
         assert pending is not None and credentials.judge_sign_in(pending, prepared()[0])
         signed = credentials.finish_sign_in(db, pending, now=NOW, old_session=held)
-        assert credentials.judge_sign_in(pending, WRONG) is False
+        wrong = credentials.begin_sign_in(db, EMAIL, now=NOW)  # a pending is judged once
+        assert wrong is not None and credentials.judge_sign_in(wrong, WRONG) is False
     assert signed is not None and signed.device is not None
     stored = db.execute("SELECT passcode_hash, passcode_salt FROM accounts").fetchone()
     hidden = [prepared()[0], WRONG, signed.session, signed.device, held]

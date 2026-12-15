@@ -1,5 +1,5 @@
 """`credentials`: the hashing places come back when a hash raises, a hash is never made inside the
-write lock, and `set_passcode` touches the passcode columns and nothing else."""
+write lock, and `set_passcode` touches the passcode columns and the invite they replace."""
 
 from __future__ import annotations
 
@@ -107,16 +107,21 @@ def test_set_passcode_hashes_outside_the_write_lock(
         db.close()
 
 
-def test_set_passcode_changes_only_the_passcode_columns(tmp_path: Path) -> None:
+def test_set_passcode_changes_the_passcode_columns_and_ends_only_that_accounts_invite(
+    tmp_path: Path,
+) -> None:
     db = store.open_db(tmp_path / "store")
     try:
         account = _reader(db, 1)
+        other = _reader(db, 2)
         token = secrets.token_urlsafe(32)
         sessions.mint_session(db, account.id, now=NOW)
         with db:
             db.execute("INSERT INTO invites VALUES (?, x'01', x'02', 'a', 'b')", (account.id,))
             db.execute("INSERT INTO devices VALUES (?, ?, 'a')", (token, account.id))
+            db.execute("INSERT INTO invites VALUES (?, x'03', x'04', 'a', 'b')", (other.id,))
         before = _others(db)
+        before[1] = [row for row in before[1] if row[0] == other.id]  # the old code ends here
         credentials.set_passcode(db, account.id, secrets.token_urlsafe(9), now=NOW)
         assert _others(db) == before
         later = NOW + timedelta(days=1)

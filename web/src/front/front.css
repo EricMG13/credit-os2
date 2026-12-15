@@ -64,7 +64,25 @@ body {
   fill: var(--dot);
 }
 
+.dotfield {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* The opaque canvas rises over the panel only when the panel's 250 ms fade (.panel) has ended. */
+.dotfield.sweeping {
+  z-index: 2;
+  transition: z-index 0s 250ms;
+}
+
 .panel {
+  position: relative;
+  z-index: 1;
+  transition: opacity 250ms;
   width: 40%;
   display: grid;
   place-items: center;
@@ -207,6 +225,16 @@ button:disabled {
 
 .show[aria-pressed="true"] {
   color: var(--ink);
+}
+
+.panel.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.link,
+.show {
+  border-radius: 4px;
 }
 
 .link {

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -18,6 +18,8 @@ from deploy_workflow.owners import cp2g
 
 PERCENT_PATTERN = r"^[0-9]{1,2}(\.[0-9]{1,4})?$"
 Percent = Annotated[str, Field(pattern=PERCENT_PATTERN)]
+Span = tuple[date, date]
+Triple = tuple[Decimal, Decimal, Decimal]
 _CEILINGS = (("fixed_rate_pct", 30), ("spread_pct", 20), ("floor_pct", 10))
 
 
@@ -33,6 +35,9 @@ class Facility(Contract):
     )
     annual_amortisation: cp2g.Amount | None
     maturity: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None
+    # D659: what happens at `maturity`; None states nothing and the schedule ignores the date.
+    treatment: Literal["repaid", "refinanced", "expires"] | None = None
+    undrawn: cp2g.Amount | None = None  # the facility's undrawn commitment, when CP-1 states one
 
     @model_validator(mode="after")
     def _one_rate_form(self) -> "Facility":
@@ -51,6 +56,7 @@ class Facility(Contract):
                 date.fromisoformat(self.maturity)
             except ValueError:
                 raise ValueError(f"maturity {self.maturity} is not a calendar date") from None
+        self._one_treatment()
         if self.name != self.name.strip():
             raise ValueError("facility name must not start or end with whitespace")
         if self.reference_rate is not None:
@@ -63,6 +69,22 @@ class Facility(Contract):
                         "0 to 0.30; reference_rate is a decimal fraction (0.04 is 4%)"
                     )
         return self
+
+    def _one_treatment(self) -> None:
+        if self.treatment is None:
+            return
+        if self.maturity is None:
+            raise ValueError(
+                f"facility {self.name} states treatment {self.treatment} but no maturity. "
+                "Leave it out of `facilities` so its debt stays in base debt."
+            )
+        if self.treatment != "expires":
+            return
+        if Decimal(self.balance) != 0:
+            raise ValueError(
+                f"facility {self.name} expires with a drawn balance {self.balance}: "
+                "a drawn facility states repaid or refinanced"
+            )
 
 
 @dataclass(frozen=True)
@@ -77,6 +99,8 @@ class FacilityYear:
 @dataclass(frozen=True)
 class Schedule:
     rows: tuple[tuple[FacilityYear, FacilityYear, FacilityYear], ...]
+    # The undrawn commitments of repaid and expired facilities that are gone in each year (C3).
+    removed_undrawn: Triple = (Decimal(0), Decimal(0), Decimal(0))
 
     def totals(
         self,
@@ -103,19 +127,67 @@ def _rate(facility: Facility, year: int) -> Decimal:
     return reference + Decimal(facility.spread_pct) / 100
 
 
-def _years(facility: Facility) -> tuple[FacilityYear, FacilityYear, FacilityYear]:
+def year_index(due: date, spans: Sequence[Span]) -> int | None:
+    """The first forecast year whose end is on or after `due`; None when it is after the horizon."""
+    return next((t for t, (_, end) in enumerate(spans) if due <= end), None)
+
+
+def _pre_forecast_operands(facility: Facility) -> str:
+    affected = []
+    if facility.treatment == "repaid" and Decimal(facility.balance) > 0:
+        affected.append("`base.debt`")
+    if facility.undrawn is not None and Decimal(facility.undrawn) > 0:
+        affected.append("`base.undrawn`")
+    return " or ".join(affected) or "`base.debt`"
+
+
+def _maturity_year(facility: Facility, spans: Sequence[Span] | None) -> int | None:
+    """Place a repayment or expiry inside the forecast, if it falls within the horizon."""
+    if facility.treatment not in ("repaid", "expires") or facility.maturity is None:
+        return None
+    if not spans:
+        raise ValueError(
+            f"facility {facility.name} states a treatment: the schedule needs the years"
+        )
+    due = date.fromisoformat(facility.maturity)
+    if due < spans[0][0]:
+        affected = _pre_forecast_operands(facility)
+        raise ValueError(
+            f"CP-2G: facility {facility.name} states `{facility.treatment}` at maturity "
+            f"{facility.maturity}, before the first forecast year. Leave it out of `facilities`; "
+            f"if {affected} still counts it, state that operand as missing, with that reason."
+        )
+    return year_index(due, spans)
+
+
+def _years(
+    facility: Facility, repayment_year: int | None
+) -> tuple[FacilityYear, FacilityYear, FacilityYear]:
     amortisation = Decimal(facility.annual_amortisation or 0)
     opening = Decimal(facility.balance)
     years: list[FacilityYear] = []
     for t in range(3):
         rate = _rate(facility, t)
-        repaid = min(amortisation, opening)
+        repaid = opening if t == repayment_year else min(amortisation, opening)
         years.append(FacilityYear(opening, rate, opening * rate, repaid, opening - repaid))
         opening -= repaid
     return years[0], years[1], years[2]
 
 
-def schedule(facilities: Sequence[Facility]) -> Schedule:
-    """One three-year triple per facility, in input order."""
+def schedule(facilities: Sequence[Facility], spans: Sequence[Span] | None = None) -> Schedule:
+    """Schedule interest and repayment in input order, and undrawn removed at each year-end.
+
+    `spans` places the maturity of repaid and expiring facilities, including undrawn removal.
+    """
+    rows = []
+    removed = [Decimal(0)] * 3
     with localcontext(cp2g._EXACT):
-        return Schedule(tuple(_years(f) for f in facilities))
+        for facility in facilities:
+            maturity_year = _maturity_year(facility, spans)
+            repayment_year = maturity_year if facility.treatment == "repaid" else None
+            rows.append(_years(facility, repayment_year))
+            if maturity_year is not None and facility.undrawn is not None:
+                undrawn = Decimal(facility.undrawn)
+                for year in range(maturity_year, 3):
+                    removed[year] += undrawn
+    return Schedule(tuple(rows), (removed[0], removed[1], removed[2]))

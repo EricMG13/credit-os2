@@ -51,7 +51,11 @@ class EmailUnusable(store.StoreError):
 
 @dataclass(frozen=True)
 class Invite:
-    """A new invite: the printed code, shown once, and when it stops working."""
+    """A new invite: the printed code, shown once, and when it stops working.
+
+    `expires_at` is a `datetime`; the account list's `invite_expires_at` is the stored text of the
+    same moment.
+    """
 
     code: str = field(repr=False)
     expires_at: datetime
@@ -68,15 +72,21 @@ class _NewInvite:
     expires: datetime
 
 
-@dataclass(frozen=True)
+@dataclass
 class PendingInvite:
     """What `begin` read: the account (None when there is nothing to check), the invite's hash and
-    salt (the dummy ones then) and the receipt for taking this attempt's count back."""
+    salt (the dummy ones then) and the receipt for taking this attempt's count back. `matched` is
+    None until `judge` judges it (once), then True or False; `finish` needs True and sets it False
+    again once its transaction has completed.
+
+    `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
+    """
 
     account_id: int | None
     code_hash: bytes = field(repr=False)
     code_salt: bytes = field(repr=False)
     receipt: attempts.Receipt = field(repr=False)
+    matched: bool | None = field(default=None, init=False, repr=False)
 
 
 def normalise_code(text: str) -> str | None:
@@ -267,11 +277,20 @@ def begin(db: sqlite3.Connection, email_key: str, *, now: datetime) -> PendingIn
 
 
 def judge(pending: PendingInvite, typed_code: str) -> bool:
-    """Step 2: exactly one scrypt, whatever was typed; no transaction. True only for a match."""
+    """Step 2: exactly one scrypt, whatever was typed; no transaction. True only for a match.
+
+    A `pending` is judged once: StoreError for a second judge. It is set to not matched before
+    anything that can raise, so a judge that raises leaves it unable to finish.
+    """
+    if pending.matched is not None:
+        raise store.StoreError("this invite was already judged")
+    pending.matched = False
     code = normalise_code(typed_code)
     digest = credentials.hash_passcode(_NOT_A_CODE if code is None else code, pending.code_salt)
     same = hmac.compare_digest(digest, pending.code_hash)
-    return same and code is not None and pending.account_id is not None
+    verdict = same and code is not None and pending.account_id is not None
+    pending.matched = verdict
+    return verdict
 
 
 def finish(  # noqa: PLR0913 - the interface is fixed by the brief
@@ -286,33 +305,45 @@ def finish(  # noqa: PLR0913 - the interface is fixed by the brief
     """Step 3, only after `judge` said True: redeem in one transaction.
 
     None, with nothing written, when the account is gone or disabled or the invite is no longer
-    the one judged or has expired. An exception rolls everything back. `now` is read just before
-    this call, never reused from `begin`.
+    the one judged or has expired. An exception rolls everything back and leaves `pending` as it
+    was, so a retry works; once the transaction has completed, with a result or with None, the
+    `pending` can never finish again. `now` is read just before this call, never reused from
+    `begin`. StoreError when `judge` did not say True for this `pending`, or it already finished.
     """
     store.utc_text(now)
-    if pending.account_id is None:
-        return None
+    if pending.matched is not True or pending.account_id is None:
+        raise store.StoreError("redeeming needs an invite code that matched")
     with store.write_transaction(db):
-        account = store.account_by_id(db, pending.account_id)
-        if account is None or account.disabled:
-            return None
-        row = db.execute(
-            "SELECT code_hash, expires_at FROM invites WHERE account_id=?", (account.id,)
-        ).fetchone()
-        if (
-            row is None
-            or not hmac.compare_digest(row["code_hash"], pending.code_hash)
-            or now >= datetime.fromisoformat(row["expires_at"])
-        ):
-            return None
-        deleted = db.execute(
-            "DELETE FROM invites WHERE account_id=? AND code_hash=?",
-            (account.id, pending.code_hash),
-        )
-        if deleted.rowcount != 1:
-            return None
-        credentials.write_passcode_in(db, account.id, passcode_hash, now=now)
-        attempts.take_back_in(db, pending.receipt)
-        return credentials.start_session_in(
-            db, account.id, now=now, old_session=old_session, device=device
-        )
+        signed = None
+        account = _take_invite(db, pending, pending.account_id, now)
+        if account is not None:
+            credentials.write_passcode_in(db, account.id, passcode_hash, now=now)
+            attempts.take_back_in(db, pending.receipt)
+            signed = credentials.start_session_in(
+                db, account.id, now=now, old_session=old_session, device=device
+            )
+    pending.matched = False  # reached only when the transaction completed, even with None
+    return signed
+
+
+def _take_invite(
+    db: sqlite3.Connection, pending: PendingInvite, account_id: int, now: datetime
+) -> store.Account | None:
+    """Inside the write lock: delete the judged invite and return its enabled account, or None
+    when the account is gone or disabled, or the invite is no longer the one judged or expired."""
+    account = store.account_by_id(db, account_id)
+    if account is None or account.disabled:
+        return None
+    row = db.execute(
+        "SELECT code_hash, expires_at FROM invites WHERE account_id=?", (account.id,)
+    ).fetchone()
+    if (
+        row is None
+        or not hmac.compare_digest(row["code_hash"], pending.code_hash)
+        or now >= datetime.fromisoformat(row["expires_at"])
+    ):
+        return None
+    deleted = db.execute(
+        "DELETE FROM invites WHERE account_id=? AND code_hash=?", (account.id, pending.code_hash)
+    )
+    return account if deleted.rowcount == 1 else None

@@ -18,6 +18,7 @@ import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
+import { checkMotionS6 } from "./motion-proof-s6.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
@@ -1071,7 +1072,7 @@ async function checkScenarioTable(scenarios, page) {
   assert.deepEqual(await squash(/^Assumptions$/u), [
     "EBITDA decline 0.0% Cash-interest increase 0.0%",
     "EBITDA decline 10.0% Cash-interest increase 0.0%",
-    "EBITDA decline 20.0% Cash-interest increase 5.0%",
+    "EBITDA decline 20.0% Cash-interest increase 5.0% of which already scheduled 0.0%",
   ]);
   assert.deepEqual(await squash(/^Cover All-in cover$/u), ["3.10x", "2.00x", "1.40x"]);
   const leverage = cells(/^Net leverage$/u);
@@ -1625,9 +1626,9 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
     drawer.getByText("1050.00 USD millions", { exact: true }).waitFor(),
   );
   await openExactTrace(page, revenueSource);
-  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/1" }).waitFor();
+  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/2" }).waitFor();
   await page.reload();
-  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/1" }).waitFor();
+  await report.locator("pre").filter({ hasText: "cpos-forecast-inputs/2" }).waitFor();
   await report
     .getByRole("navigation", { name: "Report sections" })
     .getByRole("link", { name: "Forecast", exact: true })
@@ -1649,6 +1650,7 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await ebitdaRow.getByRole("cell", { name: "$252m", exact: true }).waitFor();
   assert.equal(await firstYear(), "$252m");
   assert.equal(await ebitdaRow.getByRole("cell", { name: "$315m", exact: true }).count(), 0);
+  await checkShockBase(report, page);
   await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
@@ -1670,6 +1672,28 @@ async function checkForecastEvidence(report, artifacts, channel, page) {
   await cases.getByRole("radio", { name: "Base case", exact: true }).click();
   // A new case drops the analyst's model-basis pick; choose the calculated model again.
   await calculated();
+}
+
+// CP-2G's rate-increase base (CP-2G.md: 36.00, USD millions) is drawn once, for the first
+// forecast year, and again in the recorded downside shock with the value as written.
+async function checkShockBase(report, page) {
+  const label = "First-year cash interest before the shock";
+  const planning = report
+    .getByRole("region", { name: "Assumptions by case table", exact: true })
+    .getByRole("table", { name: "Forecast assumptions by year", exact: true });
+  const row = planning
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${label}`, "u") }) });
+  const texts = (await row.getByRole("cell").allInnerTexts()).map((text) =>
+    text.replace(/\s+/gu, " ").trim(),
+  );
+  assert.deepEqual(texts.slice(0, 3), ["$36m", "\u2013", "\u2013"]);
+  await report
+    .getByRole("button", { name: "Recorded drivers, rationale and limitations", exact: true })
+    .click();
+  const recorded = report.getByRole("region", { name: "Recorded downside shock", exact: true });
+  await recorded.getByText(label, { exact: true }).waitFor();
+  await recorded.getByText("$36.00m", { exact: true }).waitFor();
 }
 
 const periodHeads = (heads) =>
@@ -2164,6 +2188,12 @@ async function checkFinishedReport(page, open, scriptRequests, channel, run) {
   await checkCompanyBand(report, channel);
   if (!desktopOnly) await checkOverviewMobile(report, page, channel);
   await checkOverviewTrace(report, page);
+  await report
+    .getByRole("region", { name: "Downside scenarios", exact: true })
+    .getByText(
+      "Cost and rate shock: EBITDA decline 20%, cash interest increase 5%, of which already scheduled 0%.",
+    )
+    .waitFor();
   // S3-T2 (G-31) moved the run-chart tables to Evidence > Audit; "#forecast/run-charts" focuses
   // nothing now, so the proof opens the Audit tab through the report navigation.
   await report
@@ -3245,6 +3275,34 @@ for (const [channel, brand, envName] of browserCases) {
       await writeFile(
         path.join(artifacts, `${channel}-s13.json`),
         JSON.stringify({ run, s13 }, null, 2) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} S6 Coverage bar and chips proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s6.json`),
+        JSON.stringify({ ...provenance, browser: brand, version: browser.version(), s6 }, null, 2) +
+          "\n",
       );
     } finally {
       await resources.disposeAsync();
