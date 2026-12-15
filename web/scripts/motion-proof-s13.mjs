@@ -44,6 +44,9 @@ async function waitForRailCollapse(page) {
 
 // Start before Playwright sends the input. Begin the probe on the first frame that sees the
 // committed selection or result. Frame zero is allowed to show the intended instant change.
+// Frames are timed in page time, not wall time, so a slow runner cannot fail a correct page:
+// performance.now (Motion's clock) is stopped and moves 1/60 s per sampled frame. CSS and WAAPI
+// animations ignore that clock, so they are held and moved by the same step.
 async function arm(page, selector, scene) {
   await page.evaluate(
     ({ selector, scene }) => {
@@ -86,9 +89,32 @@ async function arm(page, selector, scene) {
           };
         }),
       });
-      const before = selected();
-      const baseline = sampleFrame(performance.now(), before);
+      const stepMs = 1000 / 60;
       const armedAt = performance.now();
+      let steps = 0;
+      const pageNow = () => armedAt + steps * stepMs;
+      performance.now = pageNow;
+      const held = new Map();
+      const advance = () => {
+        steps += 1;
+        for (const animation of document.getAnimations()) {
+          if (!held.has(animation)) {
+            if (!animation.pending && animation.playState !== "running") continue;
+            held.set(animation, steps);
+          }
+          const elapsed = (steps - held.get(animation)) * stepMs;
+          if (elapsed >= animation.effect.getComputedTiming().endTime) animation.finish();
+          else {
+            animation.pause();
+            animation.currentTime = elapsed;
+          }
+        }
+      };
+      const release = () => {
+        for (const animation of held.keys()) if (animation.playState === "paused") animation.play();
+      };
+      const before = selected();
+      const baseline = sampleFrame(armedAt, before);
       const frames = [];
       let probe;
       let probeResolved = false;
@@ -98,15 +124,17 @@ async function arm(page, selector, scene) {
         const fail = (error) => {
           if (done) return;
           done = true;
+          release();
           reject(error);
         };
-        const tick = (time) => {
+        const tick = () => {
           setTimeout(() => {
             if (done) return;
             try {
+              advance();
               const state = selected();
               if (frames.length || state !== before) {
-                frames.push(sampleFrame(time, state));
+                frames.push(sampleFrame(pageNow(), state));
                 probe ??= window.__motionProbe
                   .sample(root, undefined, { markedOnly: true })
                   .then((sample) => {
@@ -116,8 +144,9 @@ async function arm(page, selector, scene) {
               }
               if (frames.length >= 32 && window.__s13InputDone && probeResolved) {
                 done = true;
+                release();
                 resolve({ baseline, frames, sample: probeSample });
-              } else if (frames.length < 120 && time - armedAt < 2500) {
+              } else if (frames.length < 120 && pageNow() - armedAt < 2500) {
                 requestAnimationFrame(tick);
               } else {
                 fail(new Error(`S13 ${scene} did not settle within 120 frames / 2500 ms`));
@@ -156,6 +185,8 @@ async function measured(page, selector, scene, reduced, action, { multiStep = fa
     });
   }
   const result = await page.evaluate(() => window.__s13Frames);
+  // Drop the stopped clock so the own property stops shadowing Performance.prototype.now.
+  await page.evaluate(() => delete performance.now);
   assert.ok(result.sample.settled && !result.sample.overflow, `${scene} probe must settle`);
   assert.deepEqual(
     result.sample.atRest,
@@ -638,15 +669,30 @@ async function evidencePrint(page, capture) {
   await search.fill("");
   await parkPointerClear(page);
   await waitForRailCollapse(page);
-  await search.evaluate((input) => {
+  // Hold the sweep half way, so print media is set during it on any runner.
+  await search.evaluate((input, halfMs) => {
     input.addEventListener(
       "input",
       () => {
-        window.__s13PrintStart = performance.now();
+        const hold = () =>
+          requestAnimationFrame(() =>
+            setTimeout(() => {
+              const sweeps = document
+                .getAnimations()
+                .filter((animation) => animation.effect.target?.closest("#main mark"));
+              if (!sweeps.length) return hold();
+              for (const sweep of sweeps) {
+                sweep.pause();
+                sweep.currentTime = halfMs;
+              }
+              window.__s13Sweeps = sweeps;
+            }, 0),
+          );
+        hold();
       },
       { once: true },
     );
-  });
+  }, envelopeMs / 2);
   await search.fill(query);
   const visibleSweep = await page.waitForFunction(
     () =>
@@ -661,15 +707,15 @@ async function evidencePrint(page, capture) {
   );
   try {
     await page.emulateMedia({ media: "print" });
-    const { elapsed, drawn } = await page.evaluate(() => ({
-      elapsed: performance.now() - window.__s13PrintStart,
+    const { held, drawn } = await page.evaluate(() => ({
+      held: window.__s13Sweeps?.every((sweep) => sweep.playState === "paused"),
       drawn: [...document.querySelectorAll("#main mark")].map((mark) => {
         const element = mark.matches("[data-motion]") ? mark : mark.querySelector("[data-motion]");
         const { opacity, transform, clipPath } = getComputedStyle(element);
         return [opacity, transform, clipPath, element.getClientRects().length > 0];
       }),
     }));
-    assert.ok(elapsed <= envelopeMs, "print media must be set during the search sweep");
+    assert.ok(held, "print media must be set during the search sweep");
     assert.ok(
       drawn.length > 0 &&
         drawn.every(
@@ -682,6 +728,7 @@ async function evidencePrint(page, capture) {
     await page.screenshot({ path: capture("evidence-print-mid-sweep"), scale: "css" });
   } finally {
     await page.emulateMedia({ media: "screen" });
+    await page.evaluate(() => window.__s13Sweeps?.forEach((sweep) => sweep.play()));
     await visibleSweep.dispose();
   }
 }
