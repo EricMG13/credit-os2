@@ -2049,8 +2049,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 974,341 to 977,692 (+3,351).
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
-# 2026-12-15 (lead rule wording), measured against the origin/main base (924111d12): the Lead rule
-# in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do not count).
+# 2026-12-15 (lead rule wording), measured against the origin/main base (924111d12): the Lead
+# rule in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do
+# not count).
 # credit_screening: 366,643 to 370,723 (+4,080).
 # lite_credit_assessment: 732,545 to 740,705 (+8,160).
 # credit_snapshot: 1,690,459 to 1,705,147 (+14,688).
