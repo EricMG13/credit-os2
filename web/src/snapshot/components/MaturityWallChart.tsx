@@ -12,6 +12,7 @@ import {
 import type { SnapshotPayload } from "../types";
 import {
   AXIS,
+  categoryColor,
   CHART_HEIGHT,
   ChartPanel,
   ScrollRegion,
@@ -60,7 +61,7 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
                     key={tier}
                     dataKey={tier}
                     stackId="m"
-                    fill={`var(--color-category-${String((i % 6) + 1)})`}
+                    fill={categoryColor(i, 6)}
                     isAnimationActive={false}
                   />
                 ))}

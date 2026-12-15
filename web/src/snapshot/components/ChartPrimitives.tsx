@@ -17,6 +17,24 @@ export const CHART_HEIGHT = "h-[240px]";
 export const AXIS = { fontSize: 12, fill: "var(--color-text-secondary)" } as const;
 export const GRID = "var(--color-border-hairline)";
 
+// Written out in full so Tailwind keeps every --color-category-N in the built stylesheet; a
+// template-built name is invisible to its scanner and the tokens are dropped.
+const CATEGORIES = [
+  "var(--color-category-1)",
+  "var(--color-category-2)",
+  "var(--color-category-3)",
+  "var(--color-category-4)",
+  "var(--color-category-5)",
+  "var(--color-category-6)",
+  "var(--color-category-7)",
+  "var(--color-category-8)",
+] as const;
+
+export const categoryColor = (index: number, count: number = CATEGORIES.length): string => {
+  const span = Math.max(1, Math.min(count, CATEGORIES.length));
+  return CATEGORIES[((index % span) + span) % span] ?? CATEGORIES[0];
+};
+
 function FigureTableToggle({
   table,
   onChange,

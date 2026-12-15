@@ -1,6 +1,15 @@
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createElement, type ComponentType, type ReactElement } from "react";
+import {
+  Children,
+  createElement,
+  isValidElement,
+  type ComponentType,
+  type ReactElement,
+} from "react";
 import type * as Recharts from "recharts";
 import { SnapshotApp } from "../SnapshotApp";
 import type { SnapshotPayload } from "../types";
@@ -8,13 +17,32 @@ import { makePayload } from "./payload.fixture";
 
 // Capture the data each chart is handed, and draw it at a fixed size (jsdom has no layout).
 type RechartsModule = typeof Recharts;
-const seen = vi.hoisted(() => ({ bar: [] as unknown[][], line: [] as unknown[][] }));
+const seen = vi.hoisted(() => ({
+  bar: [] as unknown[][],
+  line: [] as unknown[][],
+  barFills: [] as string[],
+  pieFills: [] as string[],
+}));
 vi.mock("recharts", async (orig) => {
   const real = await orig<RechartsModule>();
   const spy =
     (key: "bar" | "line", Chart: ComponentType<{ data: unknown[] }>) =>
-    (props: { data: unknown[] }) => {
+    (props: { data: unknown[]; children?: ReactElement }) => {
       seen[key].push(props.data);
+      for (const child of Children.toArray(props.children)) {
+        const fill = isValidElement<{ fill?: unknown }>(child) ? child.props.fill : undefined;
+        if (key === "bar" && typeof fill === "string") seen.barFills.push(fill);
+      }
+      return createElement(Chart, props);
+    };
+  const pieSpy =
+    (Chart: ComponentType<{ children?: ReactElement }>) => (props: { children?: ReactElement }) => {
+      for (const child of Children.toArray(props.children)) {
+        const data = isValidElement<{ data?: { fill?: unknown }[] }>(child)
+          ? child.props.data
+          : undefined;
+        for (const d of data ?? []) if (typeof d.fill === "string") seen.pieFills.push(d.fill);
+      }
       return createElement(Chart, props);
     };
   return {
@@ -22,6 +50,7 @@ vi.mock("recharts", async (orig) => {
     ResponsiveContainer: ({ children }: { children: ReactElement }) => children,
     BarChart: spy("bar", real.BarChart as never),
     LineChart: spy("line", real.LineChart as never),
+    PieChart: pieSpy(real.PieChart as never),
   };
 });
 
@@ -597,5 +626,150 @@ describe("colours", () => {
         /#[0-9a-fA-F]{3,8}\b|\b(rgb|rgba|hsl|hsla|oklch)\s*\(|\bfont-bold\b/u,
       );
     }
+  });
+});
+
+// Every var(--name) the Snapshot draws must resolve in the compiled stylesheet's Light :root.
+const SNAPSHOT_DIR = path.resolve(import.meta.dirname, "..");
+const WEB_ROOT = path.resolve(SNAPSHOT_DIR, "../..");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return sourceFiles(full);
+    const code = /\.(ts|tsx|css)$/u.test(e.name) && !/\.(test|fixture)\./u.test(e.name);
+    return code ? [full] : [];
+  });
+}
+
+// esbuild cannot load under jsdom, so the in-memory build runs in a child Node process.
+const BUILD_CSS = `
+import { build } from "vite";
+const out = await build({
+  root: process.argv[1],
+  configFile: process.argv[2],
+  logLevel: "silent",
+  build: { write: false },
+});
+const css = (Array.isArray(out) ? out : [out])
+  .flatMap((o) => o.output)
+  .filter((i) => i.type === "asset" && i.fileName.endsWith(".css"))
+  .map((i) => (typeof i.source === "string" ? i.source : Buffer.from(i.source).toString("utf8")));
+process.stdout.write(css.join("\\n"));
+`;
+
+function lightRoot(): Map<string, string> {
+  const css = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      BUILD_CSS,
+      WEB_ROOT,
+      path.join(WEB_ROOT, "vite.snapshot.config.ts"),
+    ],
+    { cwd: WEB_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const vars = new Map<string, string>();
+  for (const block of css.matchAll(/(?:^|[{};])\s*:root(?:\s*,\s*:host)?\s*\{([^}]*)\}/gu))
+    for (const decl of (block[1] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+)/gu))
+      vars.set(decl[1] ?? "", (decl[2] ?? "").trim());
+  return vars;
+}
+
+function resolves(vars: Map<string, string>, name: string): boolean {
+  let current = name;
+  for (let hop = 0; hop <= 8; hop++) {
+    const value = vars.get(current);
+    if (value === undefined || value === "") return false;
+    const next = /var\(\s*(--[\w-]+)/u.exec(value)?.[1];
+    if (next === undefined) return true;
+    current = next;
+  }
+  return false;
+}
+
+const tokensOf = (text: string) =>
+  [...text.matchAll(/var\(\s*(--[\w-]+)/gu)].map((m) => m[1] ?? "");
+
+describe("W2b fix round 2", () => {
+  it("F1: every colour token the Snapshot draws survives into the compiled Light :root", () => {
+    const used = new Set<string>();
+    for (const file of sourceFiles(SNAPSHOT_DIR)) {
+      const text = readFileSync(file, "utf8");
+      expect(text, file).not.toMatch(/var\(\s*--[^)]*\$\{/u);
+      for (const t of tokensOf(text)) used.add(t);
+    }
+    seen.barFills.length = 0;
+    seen.pieFills.length = 0;
+    const { container } = draw((p) => {
+      p.narrative.segmentMix = Array.from({ length: 9 }, (_, i) => ({
+        label: `Segment ${String(i + 1)}`,
+        value: String(10 + i),
+        traceId: "t.profile",
+      }));
+      p.capitalStructure.maturityWall = Array.from({ length: 6 }, (_, i) => ({
+        year: "2029",
+        seniority: `Tier ${String(i + 1)}`,
+        amount: "100",
+      }));
+    });
+    const swatches = [...container.querySelectorAll("span[style]")].map(
+      (el) => el.getAttribute("style") ?? "",
+    );
+    const rendered = [...swatches.flatMap(tokensOf), ...seen.pieFills, ...seen.barFills].flatMap(
+      (f) => tokensOf(f),
+    );
+    expect(swatches.flatMap(tokensOf)).toHaveLength(9);
+    expect(new Set(seen.pieFills).size).toBe(8);
+    expect(new Set(seen.barFills).size).toBe(6);
+    for (const t of rendered) used.add(t);
+    const vars = lightRoot();
+    expect([...used].filter((t) => !resolves(vars, t))).toEqual([]);
+  }, 120_000);
+
+  const priced = (name: string, traceId = "t.profile") => ({
+    name,
+    figures: { Maturity: "2029", "3Y DM": "350", Ratings: "B2" },
+    bid: "99.0",
+    ask: null,
+    mid: "99.5",
+    traceId,
+  });
+
+  it("Info 1: Mid and Bid cells are padded apart", () => {
+    draw((p) => {
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: true,
+        issuerRows: [priced("Issuer TLB")],
+      };
+    });
+    const table = screen.getByRole("region", { name: "Relative value table" });
+    expect(within(table).getByRole("columnheader", { name: "Mid" })).toHaveClass("text-right");
+    const cells = within(within(table).getByRole("row", { name: /Issuer TLB/ })).getAllByRole(
+      "cell",
+    );
+    expect(cells[4]).toHaveTextContent("99.5");
+    expect(cells[4]).toHaveClass("px-2");
+    expect(cells[5]).toHaveTextContent("99.0");
+    expect(cells[5]).toHaveClass("px-2");
+  });
+
+  it("Info 2: a section's rows never share a React key", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    draw((p) => {
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: true,
+        indexRow: priced("Index"),
+        issuerRows: [],
+        peerRows: [priced("Peer 1")],
+        totalSelectedPeers: 1,
+      };
+    });
+    const logged = err.mock.calls.map((c) => String(c[0]));
+    err.mockRestore();
+    expect(logged.filter((m) => /same key/u.test(m))).toEqual([]);
   });
 });

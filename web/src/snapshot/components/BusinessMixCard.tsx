@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pie, PieChart, ResponsiveContainer } from "recharts";
 import type { SnapshotPayload } from "../types";
 import { BUTTON, orDash, Panel } from "./Panel";
-import { parseNum } from "./ChartPrimitives";
+import { categoryColor, parseNum } from "./ChartPrimitives";
 import { TraceButton } from "./TraceButton";
 
 const LONG = 240;
@@ -47,7 +47,7 @@ export function BusinessMixCard({ narrative }: { narrative: SnapshotPayload["nar
                 <Pie
                   data={slices.map((s, i) => ({
                     ...s,
-                    fill: `var(--color-category-${String((i % 8) + 1)})`,
+                    fill: categoryColor(i),
                   }))}
                   dataKey="num"
                   nameKey="label"
@@ -83,7 +83,7 @@ export function BusinessMixCard({ narrative }: { narrative: SnapshotPayload["nar
                     <td className="py-0.5">
                       <span
                         className="mr-2 inline-block h-2 w-2"
-                        style={{ background: `var(--color-category-${String((i % 8) + 1)})` }}
+                        style={{ background: categoryColor(i) }}
                       />
                       {s.label}
                     </td>

@@ -27,6 +27,14 @@ import { TraceButton, TraceContext } from "./TraceButton";
 type Row = SnapshotPayload["relativeValue"]["peerRows"][number];
 const SHOWN = 10;
 const SLOTS = ["Ratings", "Maturity", "Margin", "3Y DM"] as const;
+const HEAD = [
+  { label: "Name", align: "pr-2 text-left" },
+  ...SLOTS.map((label) => ({ label, align: "px-2 text-left" })),
+  { label: "Mid", align: "px-2 text-right" },
+  { label: "Bid", align: "px-2 text-left" },
+  { label: "Ask", align: "px-2 text-left" },
+  { label: "", align: "pl-2 text-left" },
+] as const;
 
 // The RV extract writes `31-Mar-31`; the two-year pivot matches the builder's `%y` (68).
 const yearOf = (row: Row): number | null => {
@@ -88,45 +96,46 @@ export function RelativeValueSection({
       orDash(row[side] ?? analyst.inputs[key] ?? null)
     );
   };
-  const line = (row: Row, className: string, withQuotes: boolean, index = 0) => (
+  const line = (row: Row, keyPrefix: string, className: string, withQuotes: boolean, index = 0) => (
     <tr
-      key={`${className}:${row.traceId}:${String(index)}`}
+      key={`${keyPrefix}:${row.traceId}:${String(index)}`}
       className={`border-t border-border-hairline ${className}`}
     >
-      <th scope="row" className="py-1 text-left font-normal">
+      <th scope="row" className="py-1 pr-2 text-left font-normal">
         {row.name}
       </th>
       {SLOTS.map((slot) => (
-        <td key={slot}>{orDash(figure(row, slot))}</td>
+        <td key={slot} className="px-2">
+          {orDash(figure(row, slot))}
+        </td>
       ))}
-      <td className="text-right tabular-nums">
+      <td className="px-2 text-right tabular-nums">
         {orDash(row.mid)}
         {row.mid !== null && traceById[row.traceId]?.kind === "computed" && (
           <span className="ml-1 text-xs text-text-secondary">computed</span>
         )}
       </td>
-      <td>{withQuotes ? quote(row, "bid", index) : orDash(row.bid)}</td>
-      <td>{withQuotes ? quote(row, "ask", index) : orDash(row.ask)}</td>
-      <td>
+      <td className="px-2">{withQuotes ? quote(row, "bid", index) : orDash(row.bid)}</td>
+      <td className="px-2">{withQuotes ? quote(row, "ask", index) : orDash(row.ask)}</td>
+      <td className="pl-2">
         <TraceButton traceId={row.traceId} label={row.name} />
       </td>
     </tr>
   );
   const hasRows = rv.indexRow !== null || rv.issuerRows.length > 0 || peers.length > 0;
-  const head = ["Name", ...SLOTS, "Mid", "Bid", "Ask", ""];
   const table = (rows: ReactNode, label: string) => (
     <ScrollRegion label={label}>
       <table className="w-full text-sm text-text-primary">
         <caption className="sr-only">{label}</caption>
         <thead>
           <tr>
-            {head.map((h, i) => (
+            {HEAD.map((h, i) => (
               <th
                 key={i}
                 scope="col"
-                className="py-1 text-left text-xs font-medium text-text-secondary"
+                className={`py-1 ${h.align} text-xs font-medium text-text-secondary`}
               >
-                {h === "" ? <span className="sr-only">Trace</span> : h}
+                {h.label === "" ? <span className="sr-only">Trace</span> : h.label}
               </th>
             ))}
           </tr>
@@ -205,9 +214,9 @@ export function RelativeValueSection({
             {hasRows &&
               table(
                 <>
-                  {rv.indexRow !== null && line(rv.indexRow, "", false)}
-                  {rv.issuerRows.map((r, i) => line(r, "bg-surface-selected", true, i))}
-                  {peers.map((r, i) => line(r, "", true, rv.issuerRows.length + i))}
+                  {rv.indexRow !== null && line(rv.indexRow, "index", "", false)}
+                  {rv.issuerRows.map((r, i) => line(r, "issuer", "bg-surface-selected", true, i))}
+                  {peers.map((r, i) => line(r, "peer", "", true, rv.issuerRows.length + i))}
                 </>,
                 "Relative value table",
               )}
@@ -220,7 +229,7 @@ export function RelativeValueSection({
               <div className="mt-3 border-t border-border-hairline pt-2">
                 <h3 className="text-xs font-medium text-text-secondary">Valuation peers</h3>
                 {table(
-                  rv.valuationPeers.map((r, i) => line(r, "", false, i)),
+                  rv.valuationPeers.map((r, i) => line(r, "valuation", "", false, i)),
                   "Valuation peers",
                 )}
               </div>
