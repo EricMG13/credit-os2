@@ -1512,7 +1512,8 @@ def _find_scale_tokens(text: str) -> set[str]:
 
 
 _PREFIX_SCALE = re.compile(
-    r"(?<![A-Za-z])(?:(?P<k>k|T)|(?P<m>M|(?i:Mio)\.?[ \t]*))(?P<c>USD|EUR|GBP|CHF)(?![A-Za-z])"
+    r"(?<![A-Za-z])(?:(?P<k>k|T)|(?P<m>M|(?i:Mio)(?:\.[ \t]*|[ \t]+)))"
+    r"(?P<c>USD|EUR|GBP|CHF)(?![A-Za-z])"
 )
 
 
@@ -1708,7 +1709,7 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
         # any other currency mention in the row makes the inferred one unknown
-        named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", line))]
+        named = [_ccy(m["w"]) for m in _MENTION.finditer(_suffix_form(CODE.sub(" ", line)))]
         for idx, cell_text in enumerate(_raw_cells(line)):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
