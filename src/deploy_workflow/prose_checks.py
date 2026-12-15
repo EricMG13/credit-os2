@@ -1677,6 +1677,45 @@ def _attach_inferred(
     return out
 
 
+_CURRENCY_HEADING = re.compile(r"(?:currency|ccy)(?:\s*(?:and|&|/)\s*scale)?", re.IGNORECASE)
+_OWN_AMOUNT_HEADING = re.compile(
+    r"amount|principal(?: outstanding)?|drawn|undrawn|commitment|committed|notional|face value"
+    r"|(?:principal|drawn|undrawn|committed|outstanding|facility|notional) amount",
+    re.IGNORECASE,
+)
+_SCALE_BRACKET = re.compile(rf"\s*\(\s*{_SCALE_WORDS}\s*\)$")
+
+
+def _currency_column(headers: list[str]) -> tuple[int | None, set[int]]:
+    """The one `Currency` column of a table, and the columns whose amounts are in it: only the
+    headings of a figure that is its row's own amount (a carrying or market value, a revenue or a
+    rate may be in another currency or not be money)."""
+    plain = [re.sub(r"[*_`]", "", h).strip() for h in headers]
+    columns = [i for i, h in enumerate(plain) if _CURRENCY_HEADING.fullmatch(h)]
+    if len(columns) != 1:
+        return None, set()
+    own = {
+        i for i, h in enumerate(plain) if _OWN_AMOUNT_HEADING.fullmatch(_SCALE_BRACKET.sub("", h))
+    }
+    return columns[0], own
+
+
+def _with_column_ccy(figures: list[_Figure], cell_text: str, ccy: str) -> list[_Figure]:
+    """The amount a cell holds on its own, in the currency its row's currency cell states."""
+    if len(figures) != 1:
+        return figures
+    fig = figures[0]
+    if (
+        fig.ccy is not None
+        or fig.unit in _ROUNDABLE_UNITS
+        or fig.duration
+        or fig.inferred_unit
+        or not _is_pure_numeric_cell(cell_text, fig, 1)
+    ):
+        return figures
+    return [fig._replace(ccy=ccy)]
+
+
 def _table_block_figures(block: list[str]) -> list[_Figure]:
     rows = [_cells(line) for line in block]
     if len(rows) < 3 or not rows[1] or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
@@ -1687,11 +1726,18 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
     col_scales = [_declared_scale(h) for h in headers]
     col_units = [_declared_unit(h) for h in headers]
     col_ccys = [_declared_ccy(h) for h in headers]
+    ccy_col, own_cols = _currency_column(headers)
     figures = _figures(block[0])
     for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
         # any other currency mention in the row makes the inferred one unknown
         named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", line))]
+        cells = _cells(line)
+        row_ccy_cell = None
+        if ccy_col is not None and ccy_col < len(cells):
+            row_ccy_cell = _declared_ccy(cells[ccy_col], bare=True)
+        if any(other is None or not _ccy_agree(row_ccy_cell, other) for other in named):
+            row_ccy_cell = None
         for idx, cell_text in enumerate(_raw_cells(line)):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
@@ -1705,7 +1751,10 @@ def _table_block_figures(block: list[str]) -> list[_Figure]:
             scale, unit_inferred, ccy = inferred
             if any(other is None or not _ccy_agree(ccy, other) for other in named):
                 ccy = None
-            figures.extend(_attach_inferred(cell_text, scale, unit_inferred, ccy))
+            made = _attach_inferred(cell_text, scale, unit_inferred, ccy)
+            if row_ccy_cell and idx in own_cols:
+                made = _with_column_ccy(made, cell_text, row_ccy_cell)
+            figures.extend(made)
     return figures
 
 
@@ -2295,6 +2344,48 @@ _NOTE_ONLY = (
 )
 
 
+_SUFFIX = r"(?:mm|mn|mln|mio|bln|bn|tn|[kmbt])?"
+_USD_WORDS = ("dollars?", f"usd{_SUFFIX}", "sofr")
+_CAD_WORDS = ("dollars?", f"cad{_SUFFIX}", "canadian", "corra")
+_AUD_WORDS = ("dollars?", f"aud{_SUFFIX}", "australian", "bbsw", "bbsy")
+_OTHER_DOLLAR_WORDS = (f"(?:nzd|sgd|hkd|twd|ntd|mxn|clp|ars){_SUFFIX}", "pesos?")
+# What a handoff writes when it names a currency: signs, and whole words (no letter beside them).
+_CURRENCY_NAMES = {
+    code: re.compile(
+        "|".join(([signs] if signs else []) + [rf"(?<![A-Za-z])(?:{'|'.join(words)})(?![A-Za-z])"]),
+        re.IGNORECASE,
+    )
+    for code, signs, words in (
+        ("EUR", "€", (f"eur{_SUFFIX}", "euros?", "euribor", "estr")),
+        ("GBP", "£", (f"gbp{_SUFFIX}", "stg", "gbx", "sterling", "pounds?", "pence", "sonia")),
+        ("CHF", "", (f"chf{_SUFFIX}", "sfr", "swiss", "francs?", "saron")),
+        ("JPY", "[¥￥]", (f"jpy{_SUFFIX}", "yen", "japanese", "tonar?", "tibor")),
+        ("USD", r"\$", _USD_WORDS),
+        ("CAD", r"\$", _CAD_WORDS),
+        ("AUD", r"\$", _AUD_WORDS),
+        ("$", r"\$", _USD_WORDS + _CAD_WORDS + _AUD_WORDS + _OTHER_DOLLAR_WORDS),
+    )
+}
+
+
+def _bare_number_problem(
+    figure: _Figure, held: list[_Figure], outside: str, named: dict[str, bool]
+) -> str | None:
+    """A figure in a stated currency that only a bare held number holds, when the handoff never
+    names that currency but holds the amount in another: the bare number is the other
+    currency's. A currency without a list of names is never refused."""
+    code = figure.ccy or ""
+    pattern = _CURRENCY_NAMES.get(code)
+    if pattern is None:
+        return None
+    if code not in named:
+        named[code] = pattern.search(outside) is not None
+    if named[code]:
+        return None
+    apart = [h for h in held if h.ccy and not _ccy_agree(figure.ccy, h.ccy)]
+    return _currency_problem(figure, apart, True)
+
+
 def figure_issues(text: str) -> tuple[str, ...]:
     """Every figure of a reader passage not held, with its sign, unit and scale, in the handoff
     outside the reader passages (a note beside a table value holds only that value). Sentence
@@ -2305,7 +2396,9 @@ def figure_issues(text: str) -> tuple[str, ...]:
     visible_lines = _visible(list(enumerate(_physical_lines(text), 1)))
     outside = [v.text for v in visible_lines if v.number not in inside]
     held = _held_figures([_stated(line) for line in outside])
-    noted = _figures("\n".join(outside))  # with the notes, to name a figure held only in one
+    outside_text = "\n".join(outside)  # with the notes, to name a figure held only in one
+    noted = _figures(outside_text)
+    named: dict[str, bool] = {}
     lines = sorted(
         (line for body in passages.values() for line in _sentence_lines(body) if line.text.strip()),
         key=lambda line: line.number,
@@ -2315,7 +2408,9 @@ def figure_issues(text: str) -> tuple[str, ...]:
         for figure in dict.fromkeys(_figures(line.text, passage=True)):
             problem = _fidelity_problem(figure, held, allow_rounding=True)
             only_noted = all(h.number != figure.number for h in held)
-            if problem is not None and only_noted and _fidelity_problem(figure, noted) is None:
+            if problem is None:
+                problem = _bare_number_problem(figure, held, outside_text, named)
+            elif only_noted and _fidelity_problem(figure, noted) is None:
                 problem = _NOTE_ONLY.format(figure.shown)
             if problem is not None:
                 issues.append(f"Fidelity check, line {line.number}: {problem}")
