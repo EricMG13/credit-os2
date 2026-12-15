@@ -2,7 +2,8 @@
 // canvas of its own that shows the still picture where WebGL2, motion or the shaders are not available.
 import { useEffect, useRef } from "react";
 import { createDrawing, type Drawing } from "./drawing";
-import { canvasRatio } from "./ratio";
+import { canvasRatio, viewportSize } from "./ratio";
+import { DEFAULT_PICTURE, type Picture } from "./scenes";
 import { drawStill } from "./still";
 
 interface Props {
@@ -10,6 +11,8 @@ interface Props {
   sweeping: boolean;
   /** Called once when the sweep is over, and then the page leaves. */
   onSwept: () => void;
+  /** The figure to show, and the step of its chapter: the symbol until the explainer asks for another. */
+  picture?: Picture;
 }
 
 // With no pointer the dots and the symbol are not pulled anywhere.
@@ -27,6 +30,11 @@ const SLOW_FRAMES = 90;
 const SLOW_MS = 40;
 // A timer ends a sweep that gets no frames, this long after it should have ended.
 const BACKSTOP_MS = 250;
+// The symbol pass fades as the page scrolls: whole until 4% of the window's height, gone 30% later.
+const HERO_FROM = 0.04;
+const HERO_SPAN = 0.3;
+const heroAt = (scrolled: number, height: number) =>
+  Math.min(Math.max(1 - (scrolled - height * HERO_FROM) / (height * HERO_SPAN), 0), 1);
 
 function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept: () => void) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -55,11 +63,14 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   let backstop: ReturnType<typeof setTimeout> | undefined;
   let pointer = NO_POINTER;
   let target = NO_POINTER;
+  let picture = DEFAULT_PICTURE;
+  let hero = 1;
 
   const measure = () => {
-    const [width, height] = [window.innerWidth, window.innerHeight];
+    const { width, height } = viewportSize();
     const ratio = Math.min(canvasRatio(width, height, window.devicePixelRatio), ratioCap);
     size = { width, height, ratio };
+    hero = heroAt(window.scrollY, height);
   };
   const show = (movingShown: boolean) => {
     moving.hidden = !movingShown;
@@ -78,7 +89,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     previousFrame = -1;
     drawing?.dispose();
     drawing = null;
-    drawStill(flat, size.width, size.height, size.ratio);
+    drawStill(flat, size.width, size.height, size.ratio, picture);
     show(false);
     if (sweeping) finish();
   };
@@ -91,11 +102,13 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     moving.width = Math.floor(size.width * size.ratio);
     moving.height = Math.floor(size.height * size.ratio);
     drawing = createDrawing(context, size.width, size.height);
+    // A new drawing starts on the symbol: put it on the figure the page is at.
+    drawing?.setScene(picture.scene, picture.step, true);
     return drawing !== null;
   };
   const current = () => drawing;
   const paintOnce = () => {
-    drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER });
+    drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER, hero });
   };
   const cancel = () => {
     if (frame) cancelAnimationFrame(frame);
@@ -140,7 +153,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     ];
     const sweep = sweepFrom < 0 ? 0 : Math.min(Math.max((now - sweepFrom) / SWEEP_MS, 0), 1);
     // The speed check above may have changed or dropped the drawing.
-    current()?.draw({ seconds: (now - began) / 1000, sweep, pointer });
+    current()?.draw({ seconds: (now - began) / 1000, sweep, pointer, hero });
     if (sweep >= 1) finish();
     else schedule();
   };
@@ -181,6 +194,13 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
       target = [clientX, clientY];
       if (pointer[0] < 0) pointer = target;
     });
+  on(window, "scroll", () => {
+    const next = heroAt(window.scrollY, size.height);
+    if (next === hero) return;
+    hero = next;
+    // A still picture is drawn when something changes: the fade is one of them.
+    if (reduced && drawing) paintOnce();
+  });
   on(moving, "webglcontextlost", (event) => {
     event.preventDefault();
     showStill();
@@ -194,6 +214,16 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   });
 
   return {
+    // The explainer asks for another figure, or another step of the one shown.
+    show(next: Picture) {
+      if (next.scene === picture.scene && next.step === picture.step) return;
+      picture = next;
+      if (!flat.hidden) drawStill(flat, size.width, size.height, size.ratio, picture);
+      else if (drawing) {
+        drawing.setScene(picture.scene, picture.step, reduced);
+        if (reduced) paintOnce();
+      }
+    },
     // The page signed a person in: run the sweep, or leave at once where there is nothing to sweep.
     sweep() {
       sweeping = true;
@@ -212,7 +242,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   };
 }
 
-export function DotField({ sweeping, onSwept }: Props) {
+export function DotField({ sweeping, onSwept, picture = DEFAULT_PICTURE }: Props) {
   const moving = useRef<HTMLCanvasElement>(null);
   const flat = useRef<HTMLCanvasElement>(null);
   const heard = useRef(onSwept);
@@ -234,6 +264,9 @@ export function DotField({ sweeping, onSwept }: Props) {
   useEffect(() => {
     if (sweeping) field.current?.sweep();
   }, [sweeping]);
+  useEffect(() => {
+    field.current?.show(picture);
+  }, [picture]);
   const className = sweeping ? "dotfield sweeping" : "dotfield";
   return (
     <>
