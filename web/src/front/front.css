@@ -19,13 +19,8 @@
 }
 
 :root {
-  --navy: #040713;
-  --ink: #f3f7ff;
-  --soft: #b4c3e2;
-  --dot: #73adff;
-  --blue: #2563eb;
   color-scheme: dark;
-  scrollbar-color: #2b406f #040713;
+  scrollbar-color: var(--scrollbar-thumb) var(--navy);
 }
 
 html {
@@ -49,7 +44,7 @@ body {
 }
 
 :focus-visible {
-  outline: 3px solid #8fbdff;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 
@@ -112,8 +107,8 @@ input {
   height: 44px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid #5a6f9c;
-  background: #0a1330;
+  border: 1px solid var(--field-border);
+  background: var(--field);
   color: var(--ink);
   font:
     400 15px Geist,
@@ -128,7 +123,7 @@ input::placeholder {
 
 .alert {
   margin: 0;
-  color: #ffb4b4;
+  color: var(--alert);
   font-size: 14px;
   line-height: 1.4;
 }
@@ -151,14 +146,14 @@ button:disabled {
   padding: 0 20px;
   border-radius: 8px;
   background: var(--blue);
-  color: #fff;
+  color: var(--on-blue);
   font-weight: 600;
   font-size: 15px;
   transition: background 0.15s;
 }
 
 .primary:hover:not(:disabled) {
-  background: #2f6bf0;
+  background: var(--blue-hover);
 }
 
 .primary:disabled {
@@ -178,8 +173,8 @@ button:disabled {
   align-items: stretch;
   height: 44px;
   border-radius: 8px;
-  border: 1px solid #5a6f9c;
-  background: #0a1330;
+  border: 1px solid var(--field-border);
+  background: var(--field);
 }
 
 .row input {
@@ -195,7 +190,7 @@ button:disabled {
 }
 
 .row:has(input:focus-visible) {
-  outline: 3px solid #8fbdff;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 
