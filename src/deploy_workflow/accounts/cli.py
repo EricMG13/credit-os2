@@ -24,7 +24,11 @@ import warnings
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple, NoReturn
+from typing import NamedTuple, NoReturn, TextIO
+
+if sys.platform == "win32":
+    import ctypes
+    import msvcrt
 
 from deploy_workflow.accounts import credentials, invites, passcodes, store
 
@@ -55,9 +59,14 @@ _QUESTION = "Type yes to continue: "
 _NOT_CONFIRMED = "error: not confirmed; nothing was changed"
 _NO_ANSWER = "error: the answer could not be read; nothing was changed"
 _NOT_SHOWN = (
-    "error: the account was changed but the invite code could not be shown; run the command"
-    " again to get a new code"
+    "error: the account was changed, but the invite may not have been shown in full; run the"
+    " command again to get a new code"
 )
+_NOT_CLOSED = (
+    "warning: the invite was shown and the account saved, but the account store could not be"
+    " closed cleanly:"
+)
+_WINDOWS = sys.platform == "win32"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -214,13 +223,29 @@ def _serve(folder: Path, args: argparse.Namespace) -> int:
     return 2
 
 
+def _console(stream: TextIO) -> bool:
+    """Windows only: does the console API accept the stream's handle? `isatty()` is true there for
+    every character device, NUL included. A stand-in with no descriptor keeps its `isatty()`."""
+    if sys.platform != "win32":
+        return True
+    try:
+        descriptor = stream.fileno()
+    except (OSError, ValueError):
+        return True
+    try:
+        handle = msvcrt.get_osfhandle(descriptor)
+    except OSError:
+        return False
+    mode = ctypes.c_uint32()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode)))
+
+
+def _is_terminal(stream: TextIO | None) -> bool:
+    return stream is not None and stream.isatty() and (not _WINDOWS or _console(stream))
+
+
 def _both_terminals() -> bool:
-    return (
-        sys.stdin is not None
-        and sys.stdout is not None
-        and sys.stdin.isatty()
-        and sys.stdout.isatty()
-    )
+    return _is_terminal(sys.stdin) and _is_terminal(sys.stdout)
 
 
 def _holder(db: sqlite3.Connection, email_key: str) -> store.Account | None:
@@ -293,7 +318,7 @@ def _show(account: store.Account, invite: invites.Invite) -> int:
     """Show the invite after the commit. If that fails the change stands: say so, with no code."""
     try:
         _print_invite(account, invite)
-    except (OSError, UnicodeError):  # the message is fixed: the code is in no message
+    except (OSError, UnicodeError, KeyboardInterrupt):  # fixed message: the code is in none
         print(_NOT_SHOWN, file=sys.stderr)
         return 2
     return 0
@@ -348,6 +373,17 @@ def _checked(
     return _Checked(args.email, email_key, name, folder)
 
 
+def _close(db: sqlite3.Connection, *, shown: bool) -> None:
+    """Close the store. After a shown invite a failure is only noted (the change and the invite
+    stand; the error text never holds the code); on any other run it is the run's error."""
+    try:
+        db.close()
+    except sqlite3.Error as error:
+        if not shown:
+            raise
+        print(f"{_NOT_CLOSED} {error}", file=sys.stderr)
+
+
 def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[str, str]) -> int:
     """Spec section 8, in order: the arguments, only then the store."""
     checked = _checked(args, extra, env)
@@ -361,12 +397,14 @@ def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[s
     try:
         # only a run with a name may create the store; a relative folder is open_db's refusal
         db = store.open_db(folder, create=name is not None)
+        code = 2
         try:
-            return _invite_in(
+            code = _invite_in(
                 db, email, name, name_given=args.name is not None, email_key=email_key
             )
         finally:
-            db.close()
+            _close(db, shown=code == 0)
+        return code
     except store.StoreError as error:
         print(f"error: {error}", file=sys.stderr)
     except (sqlite3.Error, OSError) as error:
