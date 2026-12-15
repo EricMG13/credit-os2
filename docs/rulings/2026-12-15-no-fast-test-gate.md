@@ -1,7 +1,8 @@
 # No fast-test gate before merge (owner, 2026-12-15)
 
-**Status:** ruled by the owner 2026-12-15: "remove all fast test requirements".
-**By:** owner.
+by: owner
+date: 2026-12-15
+status: ruled by the owner
 
 The owner removed every fast-test requirement: "remove all fast test requirements".
 
