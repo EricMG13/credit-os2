@@ -1109,7 +1109,8 @@ _LISTED = (
 # word and may carry a glued scale (`EURm`). A mention outside `_LISTED` can only cast doubt.
 _MENTION = re.compile(
     r"(?P<w>(?<![A-Za-z])[A-Za-z]+[$¥￥]|[$€£¥￥]"
-    r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP|CHF)|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
+    r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP|CHF|JPY|CNY)"
+    r"|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
     r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
 )
 # What may stand right before a currency mention that is an amount's: the start, a space, an
@@ -1146,7 +1147,23 @@ def _is_duration(text: str, end: int) -> bool:
     return _DURATION_AFTER.match(text, end) is not None
 
 
-def _written_ccy(found: re.Match[str], base: str) -> str | None:
+_TRAILING_BOUNDARY = re.compile(r"[ \t]*(?:[(,;]|and\b(?![ \t]*/))", re.IGNORECASE)
+
+
+def _prev_figure_end(base: str, before: re.Match[str] | None) -> int:
+    """End of `before` and any trailing currency token separated by `(`, `,`, `;`, or `and`."""
+    if before is None:
+        return 0
+    end = before.end()
+    trailing = _TRAILING_CURRENCY.match(base, end)
+    if trailing is None or _TRAILING_BOUNDARY.match(base, trailing.end()) is None:
+        return end
+    return trailing.end()
+
+
+def _written_ccy(
+    found: re.Match[str], base: str, before: re.Match[str] | None = None
+) -> str | None:
     """The currency a figure is written with, to compare: a mention right before it (`EUR 486
     million`, `-EUR 486 million`, also before the brackets of `EUR (486) million`) when nothing
     casts doubt on it, else one inside it (`486 USD million`). A mention that is glued to a word,
@@ -1156,8 +1173,9 @@ def _written_ccy(found: re.Match[str], base: str) -> str | None:
     if found["minus"] and not (found["open"] and found["close"]):
         first = found.start("minus")
     gap = first - 1 if first and base[first - 1] in " \t" else first
+    floor = _prev_figure_end(base, before)
     run = gap
-    while run and base[run - 1] not in "|\n" and not base[run - 1].isdigit():
+    while run > floor and base[run - 1] not in "|\n" and not base[run - 1].isdigit():
         run -= 1
     mentions = list(_MENTION.finditer(base, run, gap))
     if mentions and mentions[-1].end() == gap:
@@ -1446,6 +1464,7 @@ def _figures_with_spans(
                 or (passage and _prose_ratio_annotation(found, before, between_end, base, spans))
             )
         )
+        prev_before = before
         before = found
         before_minus_curr = minus_curr
         if (amounts_only and not _is_real_figure(found, base, spans)) or (
@@ -1482,7 +1501,7 @@ def _figures_with_spans(
             duration=duration,
             ccy=None
             if unit in _ROUNDABLE_UNITS or _is_duration(masked, found.end())
-            else _written_ccy(found, base),
+            else _written_ccy(found, base, prev_before),
         )
         figures.append((fig, found.start("n"), found.end("n")))
     return figures
@@ -1521,7 +1540,7 @@ _SCALE_WORD_PAT = re.compile(
 )
 _CURRENCY_SCALE_PAT = re.compile(
     r"(?:(?P<sym>(?i:US\$)|[A-Z]{1,3}\$|[$€£¥￥])"
-    r"|(?<![A-Za-z])(?P<code>(?i:USD|EUR|GBP|CHF)|[A-Z]{3}))"
+    r"|(?<![A-Za-z])(?P<code>(?i:USD|EUR|GBP|CHF|JPY|CNY)|[A-Z]{3}))"
     r"\s*(?P<s>(?i:mm|bn|k|m))(?![A-Za-z-])"
 )
 
@@ -1735,11 +1754,11 @@ def _mention_casts_doubt(row_text: str, found: re.Match[str], ccy: str) -> bool:
     """True when a row currency mention negates or conflicts with `ccy`."""
     if _NEGATED_MENTION.search(row_text[: found.start()]):
         return True
-    token = found["w"]
-    other = _ccy(token)
+    word = found["w"]
+    other = _ccy(word)
     if other is not None:
         return not _ccy_agree(ccy, other)
-    return token.endswith(("$", "¥", "￥")) or token == "RMB" or token in _WORD_CODES
+    return word.endswith(("$", "¥", "￥")) or word == "RMB" or word in _WORD_CODES
 
 
 def _table_block_figures(block: list[str]) -> list[_Figure]:
@@ -1940,7 +1959,7 @@ def _example_currency(figure: _Figure, held: list[_Figure], *, allow_rounding: b
     return codes.pop() if len(codes) == 1 else None
 
 
-def _example_candidates(figure: _Figure, code: str) -> list[str]:
+def _example_candidates(figure: _Figure, code: str, *, allow_bn: bool = True) -> list[str]:
     """The money style (`$486mm`, `€1.53bn`, `CHF 486mm`) for an amount, the preferred reading
     first and the exact one last; none for a unit that is not a scale (`%`, `x`, `bp`)."""
     head = _SYMBOLS.get(code) or f"{code} "
@@ -1950,13 +1969,19 @@ def _example_candidates(figure: _Figure, code: str) -> list[str]:
     def write(amount: Decimal, places: int, tail: str) -> str:
         return f"{sign}{head}{_written_number(amount, places)}{tail}"
 
+    if figure.unit == "b" and not allow_bn:
+        size = len(figure.number) + 8
+        with localcontext(Context(prec=size, Emax=max(size, 999))):
+            millions = value.scaleb(3)
+        m_places = max(len(figure.number.partition(".")[2]) - 3, 0)
+        return [write(millions, m_places, "mm")]
     tails = {None: "", "k": "k", "b": "bn", "t": " trillion"}
     if figure.unit in tails:
         return [write(value, places, tails[figure.unit])]
     if figure.unit != "m":
         return []
     readings = [write(value, places, "mm")]
-    if value >= 1000:
+    if allow_bn and value >= 1000:
         size = len(figure.number) + 8
         with localcontext(Context(prec=size, Emax=max(size, 999))):
             billions = (value / 1000).quantize(Decimal("0.01"), ROUND_HALF_UP)
@@ -1964,17 +1989,19 @@ def _example_candidates(figure: _Figure, code: str) -> list[str]:
     return readings
 
 
-def _example_amount(figure: _Figure, held: list[_Figure], *, allow_rounding: bool = True) -> str:
+def _example_amount(
+    figure: _Figure, held: list[_Figure], *, allow_rounding: bool = True, allow_bn: bool = True
+) -> str:
     """The figure as the message's example writes it: no brackets, in the money style, with its
-    currency. A scaled amount in millions of 1,000 or more is offered in `bn` only when that
-    reading, put in the passage, is held (as the same call reads it: with rounding only if
+    currency. A scaled amount in millions of 1,000 or more is offered in `bn` only when `allow_bn`
+    and that reading, put in the passage, is held (as the same call reads it: with rounding only if
     `allow_rounding`); with no currency known the figure is shown as written, without its
     brackets, and a decimal duration keeps its word."""
     text = " ".join(re.sub(r"[()]", "", figure.shown).split())
     if figure.duration is not None:
         return f"{text} {figure.duration}s"
     code = _example_currency(figure, held, allow_rounding=allow_rounding)
-    readings = _example_candidates(figure, code) if code else []
+    readings = _example_candidates(figure, code, allow_bn=allow_bn) if code else []
     for reading in readings:
         found = _figures(reading, passage=True)
         if len(found) == 1 and any(
@@ -2049,7 +2076,12 @@ def _bracket_problem(
                 raw_places=own.raw_places,
                 unit=own.unit or own.inferred_scale or figure.unit,
             )
-    text = _example_amount(shown, stated, allow_rounding=allow_rounding and not exact_examples)
+    text = _example_amount(
+        shown,
+        stated,
+        allow_rounding=allow_rounding and not exact_examples,
+        allow_bn=not exact_examples,
+    )
     return (
         f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
         "minus. If it is positive, write it without the brackets, for example "
@@ -2583,7 +2615,7 @@ def _held_only_in(
         return None
     written = ", ".join(dict.fromkeys(h.shown for h in bracketed[:3]))
     reason = (_IN_BOTH if in_note else _IN_BRACKETS) if bracketed else _IN_A_NOTE
-    text = _example_amount(figure, [*held, *noted], allow_rounding=False)
+    text = _example_amount(figure, [*held, *noted], allow_rounding=False, allow_bn=not exact)
     fix = (_FIX_BRACKETS if bracketed else _FIX_NOTE).format(text=text.removeprefix("-"))
     if not bracketed and figure.negative:
         fix = _FIX_NOTE.format(text=text)
