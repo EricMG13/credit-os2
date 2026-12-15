@@ -9,6 +9,7 @@ import pytest
 
 from deploy_vii import pdf_text, preparation
 from deploy_workflow.model import handoff
+from deploy_workflow.owners import cpos_launch
 from tests.test_pdf_text import (
     CHART_OCR,
     FOOTER,
@@ -103,3 +104,21 @@ def test_markdown_table_marks_do_not_count_as_page_text(monkeypatch: pytest.Monk
     calls = _mock_ocr(monkeypatch, CHART_OCR)
     handoff._read_pages("report.pdf", raw)
     assert calls == [1]
+
+
+def test_the_run_start_reading_accepts_a_scan_the_launch_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run-start page reads only first pages (`cover_only`); a wholly scanned PDF, read in
+    full by OCR at launch, must not be refused there as having no text."""
+    handoff._PAGE_TEXT.clear()  # not read before in this process
+    raw = _make_pdf([b"", b"", b""])
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    (folder / "scan.pdf").write_bytes(raw)
+    covers = cpos_launch._issuer_files(folder, tmp_path / ".no", tmp_path, cover_only=True)[3]
+    _name, first_pages, readable = covers["scan.pdf"]
+    assert readable
+    assert "Net debt 4,003.0 2025" in first_pages[0]
+    assert first_pages[0].startswith(f"[{preparation.OCR_MARK}")

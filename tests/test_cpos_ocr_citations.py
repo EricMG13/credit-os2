@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from deploy_vii import preparation
 from deploy_workflow.model import handoff
-from deploy_workflow.owners import cpos_launch
-from tests.test_cpos_launch import good_task
+from deploy_workflow.owners import cpos, cpos_launch
+from tests.test_cpos_launch import answer, good_task
 from tests.test_pdf_text import (
     CHART_OCR,
     FOOTER,
@@ -39,7 +42,7 @@ def task(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """A PDF whose page 2 has no text layer, read by (mocked) OCR; page 1 and 3 have text."""
     raw = _make_pdf([_text_stream(FOOTER), b"", _text_stream("Revenue 1,003.0 in 2025")])
     _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
-    return SimpleNamespace(sources={NAME: raw, "notes.txt": b"Background"})
+    return SimpleNamespace(prior_issues=None, sources={NAME: raw, "notes.txt": b"Background"})
 
 
 @pytest.mark.parametrize(
@@ -101,7 +104,7 @@ def test_one_issue_per_page_however_often_it_is_cited(task: SimpleNamespace) -> 
 def test_without_ocr_nothing_is_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = _make_pdf([_text_stream(FOOTER), b""])
     monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
-    task = SimpleNamespace(sources={NAME: raw})
+    task = SimpleNamespace(prior_issues=None, sources={NAME: raw})
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 2.") == ()
 
 
@@ -109,7 +112,7 @@ def test_a_page_ocr_added_text_to_is_flagged(monkeypatch: pytest.MonkeyPatch) ->
     """A mostly-image page keeps its own text and gains OCR text after it: its figures may be
     OCR's, so a citation of it must say so."""
     _mock_ocr(monkeypatch, CHART_OCR)
-    task = SimpleNamespace(sources={NAME: _blank_image_pdf(1000, 700)})
+    task = SimpleNamespace(prior_issues=None, sources={NAME: _blank_image_pdf(1000, 700)})
     issue = ISSUE.replace("page 2", "page 1")
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == (issue,)
 
@@ -117,7 +120,7 @@ def test_a_page_ocr_added_text_to_is_flagged(monkeypatch: pytest.MonkeyPatch) ->
 def test_an_image_page_ocr_added_nothing_to_is_not_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
     """When OCR finds nothing on a mostly-image page, its text is the page's own: no OCR figures."""
     _mock_ocr(monkeypatch, "")
-    task = SimpleNamespace(sources={NAME: _blank_image_pdf(1000, 700)})
+    task = SimpleNamespace(prior_issues=None, sources={NAME: _blank_image_pdf(1000, 700)})
     page = handoff._pages(NAME, task.sources[NAME])[0]
     assert preparation.IMAGE_PAGE in page  # the page was judged mostly an image
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == ()
@@ -126,7 +129,7 @@ def test_an_image_page_ocr_added_nothing_to_is_not_flagged(monkeypatch: pytest.M
 def test_issues_are_ordered_by_file_then_page(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
     blank = _make_pdf([b"", _text_stream(FOOTER), b""])
-    task = SimpleNamespace(sources={"b.pdf": blank, "a.pdf": blank})
+    task = SimpleNamespace(prior_issues=None, sources={"b.pdf": blank, "a.pdf": blank})
     text = "Basis: b.pdf, pages 1, 3; a.pdf, page 3; a.pdf, page 1."
     issues = cpos_launch._ocr_citation_issues(task, text)
     assert [issue.split(" was")[0] for issue in issues] == [
@@ -163,3 +166,54 @@ def test_the_module_checker_returns_the_ocr_issues(
     check = cpos_launch.checker(prepared.layout)
     assert "OCR issue" in check(task, raw)
     assert seen == [raw.decode()]
+
+
+@pytest.mark.parametrize(
+    ("prior", "flagged"),
+    [
+        (None, True),  # judged for the first time
+        ((ISSUE,), True),  # sent back for it before: still owed
+        ((), False),  # accepted before: a recheck does not add the rule
+        (("Another issue.",), False),
+    ],
+)
+def test_a_recheck_repeats_the_rule_only_where_it_was_given(
+    task: SimpleNamespace, prior: tuple[str, ...] | None, flagged: bool
+) -> None:
+    """An answer judged before OCR could reach its page (a run started without the tools, or an
+    OCR timeout) never read OCR text: its recheck on Resume, directory reuse or a host relaunch
+    gives this rule only if the first judgement did (as `_unstated_scale`)."""
+    task.prior_issues = prior
+    got = cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 2.")
+    assert got == ((ISSUE,) if flagged else ())
+
+
+def test_an_answer_accepted_without_ocr_is_not_sent_back_on_resume(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Accepted where OCR did not run; rechecked from its retained review in a new process where
+    OCR now reads the page: the accepted answer stays accepted."""
+    prepared, task, context = good_task(tmp_path, "CP-2")
+    pdf = _blank_image_pdf(1000, 700)  # a chart image over a footer of real text
+    task = dataclasses.replace(task, sources={**task.sources, "annual.pdf": pdf})
+    text = answer(context, list(prepared.plan.layout.routes))
+    sha = hashlib.sha256(pdf).hexdigest()
+    text = text.replace("## Sources\n\n", f"## Sources\n\n- annual.pdf {sha}\n", 1)
+    assert "Basis: annual.txt, page 2" in text
+    raw = text.replace("Basis: annual.txt, page 2", "Basis: annual.pdf, page 1").encode()
+    check = cpos_launch.checker(prepared.layout)
+
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)  # no OCR at first
+    assert preparation.OCR_ADDED_MARK not in handoff._pages("annual.pdf", pdf)[0]
+    assert cpos._checked_handoff(task, raw, check) == ()
+    review = tmp_path / "1.review.json"
+    review.write_text(
+        json.dumps({"response_sha256": hashlib.sha256(raw).hexdigest(), "issues": []})
+    )
+
+    handoff._PAGE_TEXT.clear()  # a new process: the resume, now with OCR
+    _mock_ocr(monkeypatch, CHART_OCR)
+    assert preparation.OCR_ADDED_MARK in handoff._pages("annual.pdf", pdf)[0]
+    assert cpos._judge(task, raw, check, review) == ()
+    # Judged afresh, the same answer is sent back for the OCR page.
+    assert any("read by OCR" in issue for issue in cpos._checked_handoff(task, raw, check))

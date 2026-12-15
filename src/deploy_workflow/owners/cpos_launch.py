@@ -639,8 +639,13 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
 
 
 def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
+    """The pages read to accept a file. A PDF's first pages suffice for the run-start page, unless
+    they hold no text (a scan): then the pages the launch reads, through the OCR fallback, so the
+    page refuses no file the launch would accept."""
     if cover_only and not is_html and readable.startswith(b"%PDF"):
-        return pdf_cover_pages(readable, limit=FIRST_PAGES)
+        cover = pdf_cover_pages(readable, limit=FIRST_PAGES)
+        if any(page.strip() for page in cover):
+            return cover
     return _pages(key, readable)
 
 
@@ -2727,7 +2732,12 @@ def _marked_ocr(line: str) -> bool:
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """A line that cites a page read by OCR, in any page form the issuer library draws as that
     file's page (`credit_os_chips` patterns), must carry `read by OCR` as its own item: OCR
-    digits are not trusted unchecked (CP1H-R23.23). One issue per page."""
+    digits are not trusted unchecked (CP1H-R23.23). One issue per page. A recheck repeats it only
+    where the answer's first judgement gave it (`HandoffTask.prior_issues`), as `_unstated_scale`
+    does: an answer judged before OCR could read its page never saw OCR text."""
+    prior = task.prior_issues
+    if prior == ():
+        return ()  # accepted before: nothing to repeat, and no page is read again for it
     flagged: dict[tuple[str, int], None] = {}
     for name, pages in _ocr_pages(task).items():
         words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
@@ -2741,13 +2751,14 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
                         continue  # no page number: the library draws it as a gap
                     span = range(int(first), int(last or first) + 1)
                     flagged |= {(name, number): None for number in sorted(pages) if number in span}
-    return tuple(
+    issues = (
         f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
         "figure taken from it against the original's arithmetic or another page, then add "
         f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
         f"as in `{name}, page {number}; {BASIS_OCR}`."
         for name, number in sorted(flagged)
     )
+    return tuple(issue for issue in issues if prior is None or issue in prior)
 
 
 def checker(layout: MarkdownLayout) -> Check:
