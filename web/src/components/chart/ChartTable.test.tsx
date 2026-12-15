@@ -1,6 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
-import { ChartTable } from "./ChartTable";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ChartTable, ScrollableTable } from "./ChartTable";
 import type { TableCell, TableRowData } from "./ChartTable";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const HEAD = ["Interest cover", "FY22", "FY23"];
 
@@ -174,12 +180,54 @@ describe("ChartTable", () => {
     expect(wrapper).toHaveClass(
       "relative",
       "overflow-x-auto",
-      "[&_a]:scroll-mx-2",
-      "[&_button]:scroll-mx-2",
+      "[&_a]:scroll-mx-7",
+      "[&_button]:scroll-mx-7",
     );
     const endHeader = screen.getByRole("columnheader", { name: "Source" });
     expect(endHeader).toHaveClass("w-11", "px-2", "py-2");
     const endCell = screen.getByRole("button", { name: "Trace" }).parentElement;
     expect(endCell).toHaveClass("w-11", "px-2", "py-2");
+  });
+
+  it("hides scroll cue and right-edge fade at 1px overflow and shows both at 2px", async () => {
+    let scrollWidth = 605;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(604);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(() => scrollWidth);
+
+    render(
+      <ChartTable caption="C" head={HEAD} rows={[{ label: "Base case", cells: ["1", "2"] }]} />,
+    );
+    const scroller = screen.getByRole("table").parentElement;
+    if (!scroller?.parentElement) throw new Error("Expected ScrollableTable container");
+    const fade = scroller.parentElement.querySelector('[aria-hidden="true"].pointer-events-none');
+    if (!fade) throw new Error("Expected right-edge fade element");
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.queryByText("Scroll horizontally to see every column.")).toBeNull();
+    expect(fade).toHaveAttribute("hidden");
+    expect(fade).toHaveClass("inset-y-0", "right-0");
+
+    scrollWidth = 606;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(await screen.findByText("Scroll horizontally to see every column.")).toBeVisible();
+    expect(fade).not.toHaveAttribute("hidden");
+  });
+
+  it("insets the right-edge fade on statement surfaces inside the 1px border", () => {
+    render(
+      <ScrollableTable data-statement-surface className="rounded-xl border border-border-hairline">
+        <div>Content</div>
+      </ScrollableTable>,
+    );
+    const surface = document.querySelector("[data-statement-surface]");
+    if (!surface?.parentElement) throw new Error("Expected statement surface wrapper");
+    const fade = surface.parentElement.querySelector('[aria-hidden="true"].pointer-events-none');
+    if (!fade) throw new Error("Expected right-edge fade element");
+    expect(fade).toHaveClass("inset-y-px", "right-px", "rounded-r-xl");
+    expect(fade).not.toHaveClass("inset-y-0", "right-0");
   });
 });

@@ -128,3 +128,72 @@ it("honors explicit grid and cell roles", () => {
   expect(screen.getByRole("columnheader", { name: "Issuer" })).toBeInTheDocument();
   expect(screen.getByRole("gridcell", { name: "Alder" })).toBeInTheDocument();
 });
+
+it("uses minHeight on Screener body rows so wrapped rating.rank badges cannot overflow", () => {
+  render(
+    <ScreenerLens
+      rows={[
+        {
+          key: "alder",
+          name: "Alder",
+          ratings: [
+            { agency: "S&P", symbol: "BB-", watch: null, date: null },
+            { agency: "Moody's", symbol: "Ba3", watch: null, date: null },
+          ],
+        },
+      ]}
+      totalCount={1}
+      columns={["issuer.name", "rating.rank"]}
+      mode="issuers"
+      sort={[]}
+      onModeChange={vi.fn()}
+      onViewStateChange={vi.fn()}
+      onIssuer={vi.fn()}
+    />,
+  );
+  const bodyRow = screen.getByRole("row", { name: /Alder/ });
+  expect(bodyRow.style.minHeight).toBe("46px");
+  expect(bodyRow.style.height).toBe("");
+});
+
+it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcell", () => {
+  render(
+    <DivGrid className="cs-cov-div-grid" columns="auto" role="grid">
+      <GridGroup className="cs-cov-div-grid-body">
+        <GridRow>
+          <GridCell role="gridcell" className="bg-pastel-green-fill">
+            Alder
+          </GridCell>
+        </GridRow>
+      </GridGroup>
+    </DivGrid>,
+  );
+  const gridcell = screen.getByRole("gridcell", { name: "Alder" });
+  const rules = readCoverageRules();
+  const componentRules = rules.filter(({ scope }) => scope === "@layer components");
+  const printRules = rules.filter(({ scope }) => scope === "@layer components > @media print");
+
+  expect(
+    componentRules.some(
+      ({ selector, declarations }) =>
+        gridcell.matches(selector) &&
+        /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/.test(
+          declarations,
+        ),
+    ),
+  ).toBe(true);
+  expect(
+    componentRules.some(
+      ({ selector, declarations }) =>
+        gridcell.matches(selector) &&
+        /whitespace-nowrap/.test(declarations) &&
+        /tabular-nums/.test(declarations),
+    ),
+  ).toBe(true);
+  expect(
+    printRules.some(
+      ({ selector, declarations }) =>
+        gridcell.matches(selector) && /print-color-adjust:\s*exact/.test(declarations),
+    ),
+  ).toBe(true);
+});

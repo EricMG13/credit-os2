@@ -6,7 +6,15 @@ import {
   MotionGlobalConfig,
   useIsPresent,
 } from "motion/react";
-import { Component, useContext, useRef, type ReactNode, type Ref, type RefObject } from "react";
+import {
+  Component,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { mountInitial } from "@/motion/mountInitial";
 import { ENVELOPE, SPRING } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
@@ -177,6 +185,36 @@ class HoldExitPosition extends Component<SlotProps> {
   }
 }
 
+type RailHeightProps = {
+  active: boolean;
+  holding: boolean;
+  element: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+};
+
+/** Keep a rail's in-flow height while its last chip exits in `position: absolute`. */
+class HoldRailHeight extends Component<RailHeightProps> {
+  getSnapshotBeforeUpdate(previous: RailHeightProps) {
+    const node = this.props.element.current;
+    if (!node || !previous.active || this.props.active || !this.props.holding) return null;
+    return node.offsetHeight;
+  }
+
+  componentDidUpdate(_previous: RailHeightProps, _state: unknown, height: number | null) {
+    const node = this.props.element.current;
+    if (!node) return;
+    if (this.props.holding && height !== null && height > 0) {
+      node.style.minHeight = `${String(height)}px`;
+    } else if (!this.props.holding) {
+      node.style.removeProperty("min-height");
+    }
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
 export type RemovableChipItem = {
   key: string;
   label: string;
@@ -211,7 +249,7 @@ function RailChip({
         layout={instant ? false : "position"}
         initial={mountInitial(instant ? false : { opacity: 0 })}
         animate={{ opacity: 1 }}
-        exit={{ opacity: 0, transition: SPRING }}
+        exit={{ opacity: 0, transition: ENVELOPE }}
         transition={{ opacity: ENVELOPE, layout: SPRING }}
       >
         {onRemove ? (
@@ -246,13 +284,30 @@ export function RemovableChips({
   items: readonly RemovableChipItem[];
   focusFallback: () => HTMLElement | null;
   label?: string;
-  className?: string;
+  className?: string | ((hasVisibleChips: boolean) => string);
   entityClassName?: string;
   action?: ReactNode;
 }) {
   const rail = useRef<HTMLDivElement>(null);
   const { reducedMotion } = useContext(MotionConfigContext);
   const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
+  const [exiting, setExiting] = useState(false);
+  const [prevCount, setPrevCount] = useState(items.length);
+  if (items.length !== prevCount) {
+    setPrevCount(items.length);
+    if (!instant && prevCount > 0 && items.length === 0) {
+      setExiting(true);
+    } else if (items.length > 0 && exiting) {
+      setExiting(false);
+    }
+  }
+  if (instant && exiting) {
+    setExiting(false);
+  }
+  const holding = !instant && exiting && items.length === 0;
+  const hasVisibleChips = items.length > 0 || holding;
+  const resolvedClassName =
+    typeof className === "function" ? className(hasVisibleChips) : className;
   const remove = (button: HTMLButtonElement | null, onRemove: () => void) => {
     if (button && button.ownerDocument.activeElement === button) {
       const buttons = Array.from(
@@ -270,27 +325,34 @@ export function RemovableChips({
     onRemove();
   };
   return (
-    <div
-      ref={rail}
-      role={label && items.length ? "group" : undefined}
-      aria-label={items.length ? label : undefined}
-      className={cx("flex flex-wrap", className)}
-    >
-      <AnimatePresence initial={false}>
-        {items.map((item) => (
-          <RailChip key={item.key} item={item} entityClassName={entityClassName} remove={remove} />
-        ))}
-      </AnimatePresence>
-      {items.length > 0 && action && (
-        <motion.span
-          data-motion
-          layout={instant ? false : "position"}
+    <HoldRailHeight active={items.length > 0} holding={holding} element={rail}>
+      <div
+        ref={rail}
+        role={label && items.length ? "group" : undefined}
+        aria-label={items.length ? label : undefined}
+        className={cx("flex flex-wrap", resolvedClassName)}
+      >
+        <AnimatePresence
           initial={false}
-          transition={SPRING}
+          onExitComplete={() => {
+            setExiting(false);
+          }}
         >
-          {action}
-        </motion.span>
-      )}
-    </div>
+          {items.map((item) => (
+            <RailChip key={item.key} item={item} entityClassName={entityClassName} remove={remove} />
+          ))}
+        </AnimatePresence>
+        {items.length > 0 && action && (
+          <motion.span
+            data-motion
+            layout={instant ? false : "position"}
+            initial={false}
+            transition={SPRING}
+          >
+            {action}
+          </motion.span>
+        )}
+      </div>
+    </HoldRailHeight>
   );
 }

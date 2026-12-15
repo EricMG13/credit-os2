@@ -40,6 +40,7 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
   const [state, setState] = useState<ChooserState>("closed");
   const { reducedMotion } = useContext(MotionConfigContext);
   const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
+  if (instant && state === "closing") setState("closed");
   const closedState = instant ? "closed" : "closing";
   const open = state === "open";
   const hidden = !open && (instant || state === "closed");
@@ -66,7 +67,14 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
   }, [open, closedState]);
 
   return (
-    <div ref={host} className="cs-cov-chooser">
+    <div
+      ref={host}
+      className="cs-cov-chooser"
+      onBlur={(event) => {
+        const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+        if (open && !host.current?.contains(next)) setState(closedState);
+      }}
+    >
       <button
         ref={trigger}
         type="button"

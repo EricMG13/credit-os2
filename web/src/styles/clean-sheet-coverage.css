@@ -132,11 +132,11 @@
     @apply bg-[var(--cs-surface-muted)];
   }
 
-  .cs-cov-div-grid-body :is([role="row"], [role="cell"]) {
+  .cs-cov-div-grid-body :is([role="row"], [role="cell"], [role="gridcell"]) {
     scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-row-h));
   }
 
-  .cs-cov-div-grid-body [role="cell"] {
+  .cs-cov-div-grid-body :is([role="cell"], [role="gridcell"]) {
     @apply px-3 py-1.5 whitespace-nowrap;
     align-content: center;
     font-variant-numeric: tabular-nums lining-nums;
@@ -158,7 +158,7 @@
     .cs-cov-div-grid-head,
     .cs-cov-div-grid-body [role="row"][aria-current="true"],
     .cs-cov-div-grid-body
-      [role="cell"]:is(
+      :is([role="cell"], [role="gridcell"]):is(
         .bg-pastel-red-fill,
         .bg-pastel-amber-fill,
         .bg-pastel-green-fill,

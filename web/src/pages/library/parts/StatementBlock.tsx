@@ -40,7 +40,7 @@ export function StatementBlock({
       >
         <ScrollableTable
           data-statement-surface
-          className="rounded-xl border border-border-hairline bg-surface-card"
+          className="rounded-xl border border-border-hairline bg-surface-card [&_a]:scroll-mx-7 [&_button]:scroll-mx-7"
         >
           <table className="min-w-full border-collapse text-body">
             <caption className="sr-only">{block.title}</caption>

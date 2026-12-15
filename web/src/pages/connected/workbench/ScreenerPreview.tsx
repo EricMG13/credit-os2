@@ -399,7 +399,7 @@ export function ScreenerLens(
                 return (
                   <GridRow
                     key={r.key}
-                    style={{ height: ROW_HEIGHT }}
+                    style={{ minHeight: ROW_HEIGHT }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
                     className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}
