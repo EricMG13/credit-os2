@@ -266,8 +266,8 @@ def _empty_body(handler: http_base.Handler) -> bool:
 
 @dataclass(frozen=True)
 class PasscodeRoutes:
-    """The routes of the front page for one server: its page, its files, sign-in, invite, sign-out and
-    the Admin account routes. One ``MinuteLimit`` is shared by both posts."""
+    """The routes of the front page for one server: its page and files, sign-in, invite, sign-out
+    and the Admin account routes. One ``MinuteLimit`` is shared by both posts."""
 
     accounts: Path
     page: bytes | None
