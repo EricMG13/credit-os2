@@ -277,6 +277,12 @@ async function proveShell(page, viewport, problems) {
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
+  if (isWide(page)) {
+    const inert = await page.evaluate(
+      () => document.querySelector("#explainer header")?.inert === true,
+    );
+    record(name, "the explainer's bar is inert at the top", true, inert, shot);
+  }
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
 
@@ -288,6 +294,8 @@ const WEBGL_OFF = () => {
   };
 };
 const labelled = (page, label) => page.getByLabel(label, { exact: true });
+// The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
+const formButton = (page, name) => page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
@@ -298,7 +306,7 @@ async function submitAndWait(page, button, endpoint, idleName) {
     ),
     button.click(),
   ]);
-  const idle = page.getByRole("button", { name: idleName, exact: true });
+  const idle = formButton(page, idleName);
   await idle.waitFor();
   await page.waitForFunction(() => !document.querySelector("button[type=submit]")?.disabled);
 }
@@ -428,7 +436,7 @@ async function symbolSteady(page, name) {
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
   const before = await symbolOf(side);
-  await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(side, copy.signIn.button).click();
   await side.locator('[role="alert"]').waitFor();
   const after = await symbolOf(side);
   record(
@@ -443,7 +451,7 @@ async function symbolSteady(page, name) {
 
 async function proveSignIn(page, name) {
   const words = copy.signIn;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   await page.screenshot({ path: path.join(out, `${name}-sign-in.png`) });
   await button.hover();
   record(
@@ -632,7 +640,7 @@ async function proveAnswers(browser, base) {
     await ready(page);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
-  const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
+  const signInButton = formButton(page, copy.signIn.button);
 
   let state = "sign-in 401";
   await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
@@ -827,7 +835,7 @@ async function proveField(browser, base, viewport) {
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
     const symbol = await symbolOf(page);
-    await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+    await formButton(page, copy.signIn.button).click();
     await page.locator('[role="alert"]').filter({ hasText: copy.messages.emailEmpty }).waitFor();
     await pairs(
       `field: ${state}: a symbol and a working form`,
@@ -967,7 +975,7 @@ async function proveSweep(browser, base) {
     Number.parseInt(restingLayers.canvasZ, 10) < Number.parseInt(restingLayers.panelZ, 10),
     "",
   );
-  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(page, copy.signIn.button).click();
   await page.waitForSelector(".panel.leaving");
   const during = await layers();
   record(

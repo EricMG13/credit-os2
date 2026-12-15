@@ -60,8 +60,8 @@ const sectionOf = (key: Chapter) => document.getElementById(`explainer-${key}`);
 const topOf = (element: HTMLElement) => element.getBoundingClientRect().top + window.scrollY;
 
 /** What the scroll position says: the chapter and its step, and the picture that goes with them. */
-function readScroll(): { view: View; picture: Picture } {
-  const [y, height] = [window.scrollY, window.innerHeight];
+function readScroll(y = window.scrollY): { view: View; picture: Picture } {
+  const height = window.innerHeight;
   const place = (key: Chapter) => {
     const element = sectionOf(key);
     // A section with no height has not been laid out (or is not shown): it is never reached.
@@ -91,13 +91,28 @@ function ask(feed: Feed, picture: Picture) {
   feed.send(picture);
 }
 
+/** Show what a position says: the view the bar and steps mark, and the picture the field draws. */
+function apply(
+  next: { view: View; picture: Picture },
+  setView: (update: (old: View) => View) => void,
+  feed: Feed,
+) {
+  setView((old) =>
+    old.nav === next.view.nav && old.stage === next.view.stage && old.step === next.view.step
+      ? old
+      : next.view,
+  );
+  ask(feed, next.picture);
+}
+
 export function Explainer({ onSignIn, onPicture }: Props) {
   const [size, setSize] = useState(viewportSize);
   const [view, setView] = useState<View>({ nav: "", stage: 0, step: 0 });
   const [usable, setUsable] = useState(false);
   const feed = useRef<Feed>({ send: onPicture, last: "" });
-  // Where a scroll the page started is going: until it arrives, the steps it passes are not marked.
-  const arriving = useRef<number | null>(null);
+  // Where a scroll the page started is going, and how far it still had to go: until it arrives or turns away,
+  // the steps it passes are not marked.
+  const arriving = useRef<{ top: number; distance: number } | null>(null);
   const aiTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     feed.current.send = onPicture;
@@ -109,17 +124,17 @@ export function Explainer({ onSignIn, onPicture }: Props) {
     };
     const update = () => {
       setUsable(window.scrollY > window.innerHeight * BAR_AFTER);
-      if (arriving.current !== null) {
-        if (Math.abs(window.scrollY - arriving.current) > ARRIVED) return;
+      const going = arriving.current;
+      if (going !== null) {
+        const distance = Math.abs(window.scrollY - going.top);
+        // Still on its way: nearer the target, or no further from it than where the wait began.
+        if (distance > ARRIVED && distance <= going.distance + ARRIVED) {
+          going.distance = distance;
+          return;
+        }
         arriving.current = null;
       }
-      const next = readScroll();
-      setView((old) =>
-        old.nav === next.view.nav && old.stage === next.view.stage && old.step === next.view.step
-          ? old
-          : next.view,
-      );
-      ask(feed.current, next.picture);
+      apply(readScroll(), setView, feed.current);
     };
     listen("scroll", update);
     listen("resize", () => {
@@ -165,7 +180,13 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   // Wait for a scroll to `top`, if it will scroll at all: a page already there gets no scroll and no
   // scrollend, so nothing would end the wait.
   const hold = (top: number) => {
-    arriving.current = Math.abs(window.scrollY - top) > ARRIVED ? top : null;
+    const distance = Math.abs(window.scrollY - top);
+    arriving.current = distance > ARRIVED ? { top, distance } : null;
+  };
+  // A scroll the page starts shows its destination at once, then waits for it.
+  const arrive = (top: number) => {
+    apply(readScroll(top), setView, feed.current);
+    hold(top);
   };
   const go = (key: Chapter, fraction: number) => {
     const element = sectionOf(key);
@@ -193,7 +214,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           type="button"
           className="home"
           onClick={() => {
-            hold(0);
+            arrive(0);
             window.scrollTo({ top: 0, behavior: scrollBehavior() });
           }}
         >
@@ -219,7 +240,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           className="primary small"
           onClick={() => {
             // The page goes back to the form as the home button does.
-            hold(0);
+            arrive(0);
             onSignIn();
           }}
         >

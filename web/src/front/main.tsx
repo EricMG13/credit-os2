@@ -57,7 +57,7 @@ function Page() {
   }, [signedIn, wide]);
   return (
     <>
-      <main className="ground">
+      <main className="ground" inert={signedIn}>
         {wide ? <DotField picture={picture} sweeping={signedIn} onSwept={leave} /> : <Mark />}
         <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
           <SignInPanel
@@ -68,7 +68,7 @@ function Page() {
         </div>
         {wide && <Banner />}
       </main>
-      {wide && <Explainer onSignIn={toSignIn} onPicture={setPicture} />}
+      {wide && !signedIn && <Explainer onSignIn={toSignIn} onPicture={setPicture} />}
     </>
   );
 }
