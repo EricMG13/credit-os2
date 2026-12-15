@@ -42,6 +42,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
 from deploy_vii.registry import hybrid_order, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -68,7 +69,7 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+from deploy_workflow.credit_os_chips import BASIS_OCR, PAGE_LIST, basis_pages, module_names
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
@@ -152,6 +153,7 @@ from deploy_workflow.model.pricing import (
 )
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
+from deploy_workflow.module_display_names import MODULE_NAMES
 from deploy_workflow.owners import (
     cp2g,
     cpos_cp5_plan,
@@ -2674,6 +2676,47 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
+_OCR_NOTES = (f"[{OCR_MARK}", f"[{OCR_ADDED_MARK}")
+
+
+def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
+    """For each PDF source the module was sent, the pages whose handoff text was read by OCR:
+    those carrying the fallback's note (`preparation.ocr_pdf_pages`). An image page where OCR
+    added nothing is not one: its figures come from the text layer."""
+    found: dict[str, frozenset[int]] = {}
+    for name, raw in task.sources.items():
+        if raw.startswith(b"%PDF"):
+            pages = frozenset(
+                number
+                for number, text in enumerate(_pages(name, raw), 1)
+                if any(note in text for note in _OCR_NOTES)
+            )
+            if pages:
+                found[name] = pages
+    return found
+
+
+def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """A line that cites a page read by OCR (`<file>, page N` or a page list covering it) must
+    say `read by OCR`: OCR digits are not trusted unchecked (CP1H-R23.23). One issue per page."""
+    flagged: dict[tuple[str, int], None] = {}
+    for name, pages in _ocr_pages(task).items():
+        cited = re.compile(rf"{re.escape(name)}, (pages?) ({PAGE_LIST})")
+        for line in text.splitlines():
+            if BASIS_OCR in line:
+                continue
+            for match in cited.finditer(line):
+                for first, last in basis_pages(match[1], match[2]) or ():
+                    span = range(int(first), int(last or first) + 1)
+                    flagged |= {(name, number): None for number in sorted(pages) if number in span}
+    return tuple(
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, and add "
+        f"`{BASIS_OCR}` to the Basis line or Source cell that cites it."
+        for name, number in sorted(flagged)
+    )
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -2697,6 +2740,7 @@ def checker(layout: MarkdownLayout) -> Check:
                 exempt_blocked_repeats=has_carry_marker(task),
             ),
             *figure_issues(text),
+            *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
         ]

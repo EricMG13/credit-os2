@@ -51,9 +51,12 @@ CLAIM_HEADERS = ("finding", "bottom line")
 BASIS = "Basis: "
 _LOG = logging.getLogger(__name__)
 _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
-BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
+PAGE_LIST = rf"{_SPAN}(?:, {_SPAN})*"  # the pages of a citation: "3", "47–48, 52"
+BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{PAGE_LIST})")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
 BASIS_CALCULATION = re.compile(r"calculation \S+")
+# Beside a page citation: the page's text was read by OCR (the CP-OS checker asks for it).
+BASIS_OCR = "read by OCR"
 # CP-8's two extra items, read only in a CP-8 handoff: the comparison pack (exactly the words) and
 # an earlier run's handoff (a plain name, no digits or file names, and a registered module code).
 # Neither names a page or a handoff of this run, so there is nothing to open.
@@ -299,6 +302,8 @@ def basis_locators(
     for item in (i.strip() for i in line.removeprefix(BASIS).removesuffix(".").split("; ")):
         if BASIS_CALCULATION.fullmatch(item):
             continue  # the library reads calculations from ## Calculations
+        if item == BASIS_OCR:
+            continue  # marks the page citations of its line; the page itself is cited beside it
         if writer == "CP-8" and _cp8_item(item):
             continue  # the comparison pack or an earlier run's handoff: nothing to quote
         if module := BASIS_MODULE.fullmatch(item):

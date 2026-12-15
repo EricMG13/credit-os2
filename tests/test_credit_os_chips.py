@@ -805,6 +805,16 @@ def test_basis_line_file_not_in_inventory_is_a_gap(tmp_path):
     assert got["kind"] == "gap" and "not in inventory" in got["label"]
 
 
+def test_basis_item_read_by_ocr_is_recognised_not_a_gap(tmp_path):
+    """A module marks a citation of a page read by OCR with `read by OCR` (the CP-OS checker
+    asks for it): the page's chip stays, and the marker is no gap."""
+    run, inv = one_run(tmp_path, BASIS_PAGES, ANNUAL, ANNUAL)
+    plain = paragraph_chips(run, inv, f"Claim.\nBasis: {ANNUAL}, page 3.")
+    marked = paragraph_chips(run, inv, f"Claim.\nBasis: {ANNUAL}, page 3; read by OCR.")
+    assert marked == plain
+    assert all(chip["kind"] != "gap" for chip in marked)
+
+
 def test_basis_line_file_without_a_page_and_unknown_item(tmp_path):
     run, inv = one_run(tmp_path, BASIS_PAGES, ANNUAL, ANNUAL)
     assert paragraph_chips(run, inv, f"Claim.\nBasis: {ANNUAL}") == []
