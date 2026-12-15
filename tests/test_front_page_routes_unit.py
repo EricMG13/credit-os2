@@ -28,7 +28,7 @@ CLEARED = "credit_os_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
 def live(web: Path, accounts: Path) -> Iterator[Server]:
     with (
         TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
-        gate.serving(Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s,
+        g.serving(Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s,
     ):
         yield s
 
@@ -52,27 +52,27 @@ def url(path: str) -> urllib.parse.SplitResult:
 def test_a_front_assets_folder_that_is_a_link_is_not_served(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    web = gate.write_web(tmp_path / "web")
+    web = g.write_web(tmp_path / "web")
     (tmp_path / "elsewhere").mkdir()
     (tmp_path / "elsewhere" / "plain.js").write_bytes(b"x")
     (web / "front-assets").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     caplog.set_level(logging.INFO)
-    assert gate.front_assets(web) == {}
+    assert g.front_assets(web) == {}
     assert [r.getMessage() for r in caplog.records if "front-assets" in r.getMessage()] == [
         "front-assets is a link and is not served"
     ]
 
 
 def test_every_reply_of_the_routes_says_no_referrer(tmp_path: Path) -> None:
-    web = gate.write_web(tmp_path / "web", front=False)  # no front page: GET /sign-in is 404
+    web = g.write_web(tmp_path / "web", front=False)  # no front page: GET /sign-in is 404
     with live(web, tmp_path / "a") as server:
-        client = gate.Client(server, None, host_name="localhost")
+        client = g.Client(server, None, host_name="localhost")
         rows = [
             (client.send("/sign-in", "GET"), 404, b'{"error": "not found"}'),
             (client.send("/sign-in?x=1", "GET"), 400, QUERY),
             (client.send("/auth/sign-out?x=1", "POST"), 400, SIGN_OUT),
             (client.send("/auth/sign-out", "POST"), 204, b""),
-            (gate.Client(server, None).send("/sign-in", "GET"), 302, b""),  # Host 127.0.0.1
+            (g.Client(server, None).send("/sign-in", "GET"), 302, b""),  # Host 127.0.0.1
         ]
         for (status, body, headers), wanted, text in rows:
             assert (status, body) == (wanted, text)
@@ -80,11 +80,11 @@ def test_every_reply_of_the_routes_says_no_referrer(tmp_path: Path) -> None:
 
 
 def test_sign_out_ends_the_session_and_an_asset_comes_from_the_list(tmp_path: Path) -> None:
-    web, accounts = gate.front_folder(tmp_path / "web"), tmp_path / "accounts"
+    web, accounts = g.front_folder(tmp_path / "web"), tmp_path / "accounts"
     with live(web, accounts) as server:
-        client = gate.Client(server, gate.mint(accounts), host_name="localhost")
+        client = g.Client(server, g.mint(accounts), host_name="localhost")
         status, body, headers = client.send("/front-assets/plain.js", "GET")
-        assert (status, body) == (200, gate.SERVED["plain.js"])
+        assert (status, body) == (200, g.SERVED["plain.js"])
         assert headers["Cache-Control"] == "no-store"  # a name with no hash is never immutable
         (web / "front-assets" / "plain.js").unlink()  # gone after the start
         status, body, headers = client.send("/front-assets/plain.js", "GET")
@@ -102,15 +102,12 @@ def test_the_switch_refuses_a_local_user_or_an_entra_provider() -> None:
     passcode_routes.check_switch(None, None)
 
 
-def test_the_move_to_the_workspace_has_an_empty_body(tmp_path: Path) -> None:
-    reply = PasscodeRoutes(tmp_path, b"page").get(stub(), url("/sign-in"), cast(Any, object()))
-    assert reply is not None
-    assert (reply.status, reply.body) == (303, b"")
-
-
-def test_only_a_listed_name_under_the_prefix_is_an_asset(tmp_path: Path) -> None:
+def test_the_page_and_the_assets_answer_only_for_their_own_paths(tmp_path: Path) -> None:
     (tmp_path / "plain.js").write_bytes(b"x = 1;")
-    routes = PasscodeRoutes(tmp_path, None, {"plain.js": tmp_path / "plain.js"})
+    routes = PasscodeRoutes(tmp_path, b"page", {"plain.js": tmp_path / "plain.js"})
+    moved = routes.get(stub(), url("/sign-in"), cast(Any, object()))  # a session
+    assert moved is not None
+    assert (moved.status, moved.body) == (303, b"")
     outside = "/" + "a" * (len(passcode_routes.PREFIX) - 1) + "plain.js"  # the name at its offset
     assert routes.get(stub(), url("/front-assets/nope.js")) is None
     assert routes.get(stub(), url(outside)) is None
