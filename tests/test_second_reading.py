@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 import zlib
 from collections import Counter
 from datetime import date
@@ -219,10 +220,17 @@ def test_real_second_reading_of_a_text_page(tmp_path: Path) -> None:
             "(USD 1,003.0) (EUR 12.5) (CAD$12m) (12m) (12mo)",
             {"-1003.0": 1, "-12.5": 1, "-12": 2, "12": 1},
         ),
+        ("(DUE 2027) (SEE 12)", {"2027": 1, "12": 1}),
     ],
 )
 def test_figures_keep_every_digit_group_and_the_sign(text: str, expected: dict[str, int]) -> None:
     assert second_reading.figures(text) == Counter(expected)
+
+
+def test_figures_avoids_catastrophic_backtracking_on_currency_spaces() -> None:
+    start = time.monotonic()
+    assert second_reading.figures("USD" + " " * 4000 + "x") == Counter()
+    assert time.monotonic() - start < 0.5
 
 
 def test_appended_reading_order_text_is_not_counted_twice(

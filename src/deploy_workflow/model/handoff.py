@@ -842,11 +842,8 @@ def _cacheable_pages(raw: bytes, pages: Sequence[str]) -> bool:
         return True
     if not any(page.strip() for page in pages):
         return False
-    return not any(
-        marker in page
-        for page in pages
-        for marker in (OCR_MISSING, OCR_UNAVAILABLE, "OCR failed:")
-    )
+    markers = (OCR_MISSING, OCR_UNAVAILABLE, "OCR failed:")
+    return not any(marker in page for page in pages for marker in markers)
 
 
 def _pages(name: str, raw: bytes) -> list[str]:

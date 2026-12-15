@@ -31,6 +31,7 @@ from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import preparation
 from deploy_vii.contracts import Source
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR
 
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
@@ -45,7 +46,11 @@ SCHEMA = "second-reading/1"
 _FIGURE = re.compile(
     r"((?<!\w)\(\s?[^\S\n]*)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
     r"((?<![\w\-\u2212\u2013])[\-\u2212\u2013])?"  # a minus, not a hyphen: "-12", not "COVID-19"
-    r"((?:[A-Z]{1,3}\$|[$\u20ac\u00a3\u00a5]|(?<![A-Za-z])[A-Z]{3}[^\S\n]+)[^\S\n]*)?"
+    r"("
+    r"(?:[$\u20ac\u00a3\u00a5]|[A-Z]{1,3}\$)[^\S\n]*"
+    r"|(?<![A-Za-z])(?:USD|EUR|GBP|CHF|JPY|CNY|CAD|AUD|HKD|NZD|SGD"
+    r"|SEK|NOK|DKK|PLN|ZAR|BRL|MXN|INR|KRW|RMB)[^\S\n]+"
+    r")?"
     r"((?<!\d)\d+(?:[.,]\d+)*|(?<![\w.])\.\d+)"
     r"((?:[^\S\n]*(?:%|(?i:bn|mm|mn|m|k)(?![A-Za-z])))?\s?[^\S\n]*\))?"
 )
@@ -138,7 +143,7 @@ def _dpis(raw: bytes) -> list[int | str]:
     found: list[int | str] = []
     reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted:
-        raise ValueError(preparation.ENCRYPTED_PDF_ERROR)
+        raise ValueError(ENCRYPTED_PDF_ERROR)
     for page in reader.pages:
         try:
             found.append(preparation._dpi(page))
@@ -295,11 +300,9 @@ def write(destination: Path, limits: Limits | None = None) -> None:
         RuntimeError,
         PyPdfError,
         DependencyError,
-        NotImplementedError,
         zlib.error,
         EOFError,
         IndexError,
-        RecursionError,
         ValueError,
         TypeError,
         AttributeError,

@@ -275,14 +275,20 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
     ocr_pdf = _make_pdf([b""])
     text_pdf = _make_pdf([_text_stream(FOOTER)])
     task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
-    expected = (
+    issue = (
         "`a.pdf` page 1 was read by OCR, so its figures may be misread: check each figure taken "
         "from it against the original's arithmetic or another page, then add `; read by OCR` as "
         "its own item after the citation in the Basis line or Source cell, as in "
-        "`a.pdf, page 1; read by OCR`.",
+        "`a.pdf, page 1; read by OCR`."
     )
-    assert cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | page 1 |") == (
-        expected
+    expected = (issue,)
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | page 1 |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| `a.pdf` | Net debt | 4,003.0 | page 1 |")
+        == expected
     )
     assert (
         cpos_launch._ocr_citation_issues(
@@ -298,11 +304,33 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
         cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |")
         == ()
     )
-    table = "\n".join(
-        [
-            "| Metric | Value | source_id | Page |",
-            "| --- | --- | --- | --- |",
-            "| Net debt | 4,003.0 | a.pdf | page 1 |",
-        ]
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1, page 2 |"
+        )
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf: page 1 |")
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf (page 1) |")
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Note 1.a page 1 |")
+        == expected
+    )
+    table = (
+        "| Metric | Value | source_id | Page |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Net debt | 4,003.0 | a.pdf | page 1 |"
     )
     assert cpos_launch._ocr_citation_issues(task, table) == expected
+    backtick_table = (
+        "| Metric | Value | source_id | Page |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Net debt | 4,003.0 | `a.pdf` | page 1 |"
+    )
+    assert cpos_launch._ocr_citation_issues(task, backtick_table) == expected

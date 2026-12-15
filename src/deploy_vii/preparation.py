@@ -410,6 +410,21 @@ def _visible(text: str) -> int:
     )
 
 
+_OCR_PDF_READER_ERRORS = (
+    PyPdfError,
+    DependencyError,
+    NotImplementedError,
+    zlib.error,
+    EOFError,
+    IndexError,
+    RecursionError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+)
+
+
 def _mostly_image(text: str, page: PageObject) -> bool:
     """True when the page has fewer than `OCR_TEXT_LIMIT` visible characters of text and draws
     an image of at least `OCR_IMAGE_PIXELS` pixels. A page whose images cannot be inspected is
@@ -425,7 +440,7 @@ def _mostly_image(text: str, page: PageObject) -> bool:
             get_inherited("/Resources") if callable(get_inherited) else page.get("/Resources")
         )
         return _largest_image(resources, content.get_data(), set()) >= OCR_IMAGE_PIXELS
-    except (AttributeError, KeyError, TypeError, ValueError, RecursionError, PyPdfError) as error:
+    except _OCR_PDF_READER_ERRORS as error:
         name = type(error).__name__
         LOGGER.warning("Image inspection failed; page not OCR'd: %s: %s", name, error)
         return False
@@ -460,19 +475,6 @@ def pdf_content(raw: bytes) -> Extraction:
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
-
-
-_OCR_PDF_READER_ERRORS = (
-    PyPdfError,
-    DependencyError,
-    NotImplementedError,
-    zlib.error,
-    RecursionError,
-    ValueError,
-    TypeError,
-    AttributeError,
-    KeyError,
-)
 
 
 def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:

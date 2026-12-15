@@ -226,9 +226,8 @@ def test_failed_or_unavailable_ocr_is_not_cached_in_page_text(
     assert handoff._PAGE_TEXT == {}
 
     _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
-    assert handoff._pages("scan.pdf", scan) == [
-        NO_LAYER + pdf_text.lines_to_markdown("Net debt 4,003.0 2025\n")
-    ] * 2
+    expected = NO_LAYER + pdf_text.lines_to_markdown("Net debt 4,003.0 2025\n")
+    assert handoff._pages("scan.pdf", scan) == [expected] * 2
     assert len(handoff._PAGE_TEXT) == 1
 
 
@@ -247,6 +246,8 @@ def test_ocr_pdf_pages_enforces_max_pdf_text_chars(monkeypatch: pytest.MonkeyPat
         DependencyError("cryptography missing"),
         NotImplementedError("unsupported filter"),
         zlib.error("bad deflate"),
+        EOFError("truncated"),
+        IndexError("bad xref"),
         RecursionError("self reference"),
         ValueError("bad value"),
     ],
@@ -264,3 +265,30 @@ def test_ocr_pdf_pages_skips_malformed_pdf_with_warning(
     with caplog.at_level(logging.WARNING, logger=preparation.LOGGER.name):
         assert preparation.ocr_pdf_pages(b"%PDF-1.4\n", pages) == pages
     assert "OCR fallback skipped" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        DependencyError("brotli missing"),
+        NotImplementedError("unsupported filter /BrotliDecode"),
+        zlib.error("bad deflate"),
+        EOFError("truncated"),
+        IndexError("bad xobject"),
+    ],
+)
+def test_mostly_image_catches_pdf_reader_errors_and_skips_ocr_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    raw = _make_pdf([_text_stream(FOOTER)])
+    pages = [FOOTER]
+
+    def boom(*_args: object, **_kwargs: object) -> int:
+        raise error
+
+    monkeypatch.setattr(preparation, "_largest_image", boom)
+    with caplog.at_level(logging.WARNING, logger=preparation.LOGGER.name):
+        assert preparation.ocr_pdf_pages(raw, pages) == pages
+    assert "Image inspection failed; page not OCR'd" in caplog.text

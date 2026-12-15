@@ -2727,7 +2727,10 @@ def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
     return found
 
 
-_UNLISTED_FILE_SUFFIX = re.compile(r"[^\s.()\[\]]+\.[A-Za-z][A-Za-z0-9]{0,4}$")
+_UNLISTED_FILE_SUFFIX = re.compile(
+    r"[^\s.()\[\]]+\.(?:pdf|xlsx|xls|docx|pptx|csv|txt|html|htm|md|jsonl|json)$",
+    re.IGNORECASE,
+)
 _TABLE_SEP = re.compile(r":?-{3,}:?")
 
 
@@ -2753,10 +2756,13 @@ def _row_source(
 ) -> str | None:
     if headers is not None:
         for index, header in enumerate(headers):
-            if header.strip("`* ").lower() in SOURCE_ID_HEADERS and index < len(cells):
-                if found := sources.get(" ".join(cells[index].split())):
-                    return found
-    return sources.get(" ".join(cells[0].split())) if cells else None
+            if (
+                header.strip("`* ").lower() in SOURCE_ID_HEADERS
+                and index < len(cells)
+                and (found := sources.get(" ".join(cells[index].strip("`* ").split())))
+            ):
+                return found
+    return sources.get(" ".join(cells[0].strip("`* ").split())) if cells else None
 
 
 def _ocr_segments(
@@ -2786,7 +2792,7 @@ def _stray_key_before(prefix: str) -> bool:
     if not stripped:
         return False
     comma = stripped.endswith(",")
-    tail = (stripped[:-1] if comma else stripped).rstrip()
+    tail = (stripped[:-1] if stripped[-1] in ",:(" else stripped).rstrip()
     if not tail:
         return False
     token = tail.rsplit(None, 1)[-1].strip("\"'`")
@@ -2795,6 +2801,22 @@ def _stray_key_before(prefix: str) -> bool:
     if _UNLISTED_FILE_SUFFIX.search(token):
         return True
     return comma and token[0].isupper() and token.replace("_", "").isalnum()
+
+
+def _flag_ocr_pages(
+    target: str | None,
+    match: re.Match[str],
+    ocr_pages: Mapping[str, frozenset[int]],
+    flagged: dict[tuple[str, int], None],
+) -> None:
+    if target is None or target not in ocr_pages:
+        return
+    pages = ocr_pages[target]
+    for first, last in cited_spans(match):
+        if max(len(first), len(last)) > MAX_PAGE_DIGITS:
+            continue
+        span = range(int(first), int(last or first) + 1)
+        flagged |= {(target, number): None for number in sorted(pages) if number in span}
 
 
 def _scan_ocr_segment(
@@ -2814,19 +2836,16 @@ def _scan_ocr_segment(
         begin = match.start() + len(spelled) - len(spelled.lstrip()) if spelled else match.start()
         if SENTENCE_END.search(segment, previous, begin):
             last_key = None
-        if written is not None and written.source is not None:
-            last_key = written.source
         previous = match.end()
-        stray = written is None and _stray_key_before(segment[:begin])
-        target = written.source if written is not None else (None if stray else last_key or row_src)
-        if target is None or target not in ocr_pages:
-            continue
-        pages = ocr_pages[target]
-        for first, last in cited_spans(match):
-            if max(len(first), len(last)) > MAX_PAGE_DIGITS:
-                continue
-            span = range(int(first), int(last or first) + 1)
-            flagged |= {(target, number): None for number in sorted(pages) if number in span}
+        if written is not None:
+            last_key = written.source or ""
+            target = written.source
+        elif _stray_key_before(segment[:begin]):
+            last_key = ""
+            target = None
+        else:
+            target = (last_key or None) if last_key is not None else row_src
+        _flag_ocr_pages(target, match, ocr_pages, flagged)
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
