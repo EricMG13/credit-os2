@@ -89,8 +89,9 @@ def test_a_full_minute_answers_busy_without_opening_the_store(
 def test_a_chunked_reset_is_refused_before_the_route_and_resets_nothing(site: Site) -> None:
     boss = rt.make_user(site, "admin")
     target, _ = rt.make_invited(site)
-    before = rt.snapshot(site)
+    # session_for mints a session row, so take the snapshot after it (else before != after always).
     headers = rt._headers(site, rt.Browser(rt.session_for(site, boss)), None)
+    before = rt.snapshot(site)
     headers["Transfer-Encoding"] = "chunked"
     connection = HTTPConnection("127.0.0.1", site.server.server_address[1], timeout=30)
     try:
