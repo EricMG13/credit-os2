@@ -179,7 +179,9 @@ npm --prefix web test
 ```
 
 - Fast tests are not in CI (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
-  merges, `tools/fast_tests.sh` passes on its head commit, locally or in a cloud worker: the tests
+  merges, the fast tests pass on its head SHA in the cloud: the `fast-tests.yml` workflow
+  (`gh workflow run fast-tests.yml -f sha=<head sha>`, on demand) is the default, or a Codespace running
+  `tools/fast_tests.sh`; never the owner's Mac. The PR body records the run link (or Codespace command), the SHA and the pass. They are the tests
   marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
   `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
   Signal's included. It needs `npm --prefix web ci` first.

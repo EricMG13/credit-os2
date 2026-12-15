@@ -2,7 +2,8 @@
 
 **Status:** ruled by the owner 2026-12-15: "must pass local or cloud fast tests and remove fast test from CI".
 **By:** owner.
+**Amended 2026-12-15 (owner):** "always run CI test in the cloud"; chose "Run in GitHub Actions" (GitHub allows only two Codespaces at once).
 
 - `checks.yml` no longer runs the fast tests (the shard, narrow and "fast tests and page logic" jobs are removed). The web test shards and every other check stay.
-- Before a code PR merges, `tools/fast_tests.sh` passes on its head commit, run locally or in a cloud worker (GitHub Codespace). The PR body records the command, the commit and exit 0. A new commit needs a new run. Docs and config-only PRs are exempt.
+- Before a code PR merges, the fast tests pass on its head SHA in the cloud, never on the owner's Mac. Default: the on-demand `fast-tests.yml` workflow (`gh workflow run fast-tests.yml -f sha=<head sha>`, workflow_dispatch only, no secrets, runs everything in 10 shards). Alternative: a Codespace running `tools/fast_tests.sh`. The PR body records the run link (or Codespace command), the SHA and the pass. A new commit needs a new run. Docs and config-only PRs are exempt.
 - GitHub cannot verify this. The PR manager checks the record before merge.

@@ -111,8 +111,8 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   tools/quality_gate.py` (docs/QUALITY-GATE.md). Changed lines and the functions they
   fall in must pass ruff, the complexity limits, `ruff format` and strict mypy;
   the existing code outside that scope is not in the gate.
-- While working, run fast targeted tests only (each run within a few minutes; `timeout 300`). Before a code PR merges, `tools/fast_tests.sh`
-  passes on its head commit, locally or in a cloud worker; CI does not run it (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`).
+- While working, run fast targeted tests only (each run within a few minutes; `timeout 300`). Before a code PR merges, the fast tests
+  pass on its head SHA in the cloud (`gh workflow run fast-tests.yml -f sha=<head sha>`, or a Codespace running `tools/fast_tests.sh`; never the owner's Mac); checks.yml does not run them (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`).
   The full suite, slow tests included, runs weekly (Sunday 01:00 UTC) in GitHub Actions (docs/QUALITY-GATE.md); a failure there not in tests/known-failures.txt is new.
 - Keep one concise verification record. VERIFICATION.md stays under 1,000 lines (checked: tests/test_repo_rules.py); trim its oldest entries (git history keeps them). No review/brief/lease proliferation.
 - Never mutate predecessor repositories or historical live run directories.
