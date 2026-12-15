@@ -1491,7 +1491,7 @@ def test_cl5_gl3_domain_names_survive_while_filenames_and_32_char_hashes_are_str
         assert payload_mod._LEAKS.search(filename) is not None
         assert c.text(f"See {filename} for detail.") == snap.SOURCE_REFERENCE
         assert c.label(filename) == payload_mod._UNNAMED_ROW
-    for short_hash in ("a" * 32, "0" * 32, "deadbeef" * 4):
+    for short_hash in ("a" * 32, "0" * 64, "deadbeef" * 4):
         assert payload_mod._LEAKS.search(short_hash) is not None
         assert c.text(f"digest {short_hash}") == snap.SOURCE_REFERENCE
         assert c.label(short_hash) == payload_mod._UNNAMED_ROW
@@ -1527,3 +1527,18 @@ def test_gl5_asset_types_ignores_ragged_t418_rows(snapshots, monkeypatch):
     ctx = payload_mod._context(full, {}, cleaner())
     monkeypatch.setattr(snap, "_doc", lambda module, raw: _FakeDoc())
     assert payload_mod._asset_types(ctx) == {"bond"}
+
+
+def test_repeating_decimal_fractions_survive_while_hex_and_64_digit_hashes_are_stripped():
+    c = cleaner()
+    for fraction in (
+        "8.333333333333333333333333333333333333",
+        "0.08333333333333333333333333333333333333",
+        "8." + "3" * 64,
+    ):
+        assert payload_mod._LEAKS.search(fraction) is None
+        assert c.text(fraction) == fraction
+    for digest in ("a1b2c3d4" * 4, "0" * 64, "1234567890" * 6 + "1234"):
+        assert payload_mod._LEAKS.search(digest) is not None
+        assert c.text(f"digest {digest}") == snap.SOURCE_REFERENCE
+        assert c.label(digest) == payload_mod._UNNAMED_ROW

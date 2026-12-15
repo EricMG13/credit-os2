@@ -60,7 +60,8 @@ _CURRENCY_SYMBOLS = {
 # What may not be drawn outside `sources`: a module code, a file name, a hash, an address, a local
 # path, a run code or a gap mark. The run id is checked beside it.
 _PROVENANCE = (
-    r"CP-\w+|\b[0-9a-f]{32,}\b|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
+    r"CP-\w+|(?<!\.)\b(?:[0-9a-f]{64}|(?=[0-9a-f]*[a-f])[0-9a-f]{32,})\b"
+    r"|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
     r"|(?:/Users|/home|/private|/tmp|/var/folders)/[^\s'\"]+|[A-Za-z]:\\[^\s'\"]+"
     r"|\b\d{8}-\d{6}-\d{2}\b|∅"
 )
