@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 import signal_ai_fakes as fakes
+from account_fixtures import account as value_account
+from account_fixtures import make_account
 from signal_app import PAGE, short_folder
 from test_cpdr_websearch import BRAVE_KEY
 from test_weblookup import FakeNet, FakeTime
@@ -45,7 +47,16 @@ STAMP, CAP, CFG = NOW.isoformat(), Decimal(25), fakes.CONFIG
 
 
 def _acct(aid: int, role: str, name: str, *, disabled: bool = False) -> Account:
-    return Account(aid, "t1", f"oid-{aid}", name, f"{name}@x.com", name, None, role, NOW, disabled)
+    return value_account(
+        aid,
+        name,
+        f"{name}@x.com",
+        role,
+        tenant_id="t1",
+        given_name=name,
+        created_at=NOW,
+        disabled=disabled,
+    )
 
 
 def _principal(acct: Account) -> briefings.ScopePrincipal:
@@ -135,18 +146,17 @@ def _seed_issuer(db: sqlite3.Connection, name: str) -> None:
 def _seed_alice_account(accts: Path) -> Account:
     db_a = acct_store.open_db(accts)
     try:
-        alice = acct_store.register_reader(
+        return make_account(
             db_a,
+            "Alice",
+            "a@x.com",
+            "analyst",
+            now=NOW,
             tenant_id="t1",
             object_id="oid-a",
-            name="Alice",
-            email="a@x.com",
             given_name="Alice",
             family_name="One",
-            now=NOW,
         )
-        acct_store.set_profile_type(db_a, alice.id, "analyst")
-        return acct_store.account_by_id(db_a, alice.id) or alice
     finally:
         db_a.close()
 

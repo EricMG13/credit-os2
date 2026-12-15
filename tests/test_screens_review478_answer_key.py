@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens, screens_v2, watchlists
@@ -24,8 +25,26 @@ from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAcces
 
 NOW = datetime(2026, 12, 6, tzinfo=UTC)
 LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
-OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
-OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
+OWNER = value_account(
+    1,
+    "Ann",
+    "ann@example.com",
+    "analyst",
+    tenant_id="desk",
+    object_id="one",
+    given_name="Ann",
+    created_at=NOW,
+)
+OTHER = value_account(
+    2,
+    "Bo",
+    "bo@example.com",
+    "analyst",
+    tenant_id="desk",
+    object_id="two",
+    given_name="Bo",
+    created_at=NOW,
+)
 STANDING = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
 DESK = {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}
 
