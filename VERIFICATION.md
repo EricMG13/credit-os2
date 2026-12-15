@@ -7,9 +7,9 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-15 — CI-FP: front page browser proof in CI (#791, merged `88756ad1f`)
 
 - **Scope:** `web/scripts/front-proof.mjs` now runs in the `web-browser` job of CI in Chrome and Edge. The first CI run failed the sweep check (the fake clock ran exactly 1.1 s and frames land on 16 ms steps); `d73e8117b` runs the clock to 1.2 s.
-- **Reviews:** Gemini neon APPROVED on the second packet (the first was BLOCKED for missing evidence). Gates: the source gives no job counts; the result of the full run after `d73e8117b` is `unknown` here.
+- **Reviews:** Gemini neon APPROVED on the second packet (the first was BLOCKED for missing evidence). Gates: 12 of 12 checks passed on the final head `d73e8117b`, including the browser proof in Chrome and Edge.
 - **Ledger:** task=CI-FP agent=mx-scaffold route=claude/claude-sonnet-5-5/low/subscription fix-rounds=0 gates-first-pass=n
-- **Not verified:** Windows and real graphics hardware; the proof's pass on any head other than the one merged.
+- **Not verified:** Windows and real graphics hardware; no checks were re-run on the merge commit `88756ad1f`.
 
 ## 2026-12-15 — B3b sign-in, invite, sign-out and Admin routes (#785, merged `fbe853812`)
 
@@ -26,19 +26,19 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-15 — B3a staying signed in (#782, #783, #784 merged `8d67c0d56`) and test races (#789, merged `b2e34f17a`)
 
 - **Scope:** B3a cookies, front page and renewal (#782 to #784); #789 fixes the E-ST-04 holdMe test race (waits on the slot's own pending signal, no hard-coded read count).
-- **Reviews:** #789 Gemini REVISE (1 Medium, 1 Low) at `cf4c0ca8b`, fixed in `7768f93eb`, re-check APPROVED; root-cause round `7ccbd4abb` Gemini APPROVED, no findings; 12/12 checks on `77b7e4ef4` (Edge re-run). Reviews of #782 to #784 are `unknown` here (not in the decision log).
+- **Reviews:** #789 Gemini REVISE (1 Medium, 1 Low) at `cf4c0ca8b`, fixed in `7768f93eb`, re-check APPROVED; root-cause round `7ccbd4abb` Gemini APPROVED, no findings; 12/12 checks on `77b7e4ef4` (Edge re-run). The #782 to #784 bodies review the three as one candidate: Gemini slot B on `56bf14e4d` REVISE (F1 Medium, F2 and F3 Low; F1 and F3 fixed, F2 declined), then APPROVED on `45da0932b`; `mx-adversary` BLOCK (H1) fixed, then PASS; `mx-invariants` BLOCK (2 Medium) fixed; pre-merge `mx-architect` BLOCK on M1, fixed in the root-cause round and closed on re-check; `mx-precise` PASS; `/security-review` no High or Medium; slot A and combined pass 1 are a named gap (Codex out until 20 December, D1079).
 - **Ledger** (two fix rounds each, at the owner threshold of 2, not over it):
   - task=B3a agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
   - task=B3a-races agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-- **Not verified:** #782 to #784 review verdicts and per-PR check runs (not in the source); `mutmut` on the B3a files (did not run on the first build).
+- **Not verified:** the final check runs on the #782 to #784 merge heads (not in the PR bodies or the decision log); `mutmut` on the B3a files (did not run on the first build); the slot A review (Codex gap).
 
 ## 2026-12-15 — W2 front page dot field, parts 4 and 5 (#770 `e82944d69`, #771 `99bfdc581`)
 
 - **Scope:** the rest of task=W2 (parts 1 to 3 are recorded below); the W2 dot field is complete on main. W2-F3 (D1158): the `invalidControls` double-click test pinned to `Date.now` plus a 600 ms answer-key test (#770 `bc637db3e`, #771 `9f16c3893`); the coordinator read the diff, test-only.
-- **Reviews:** Gemini `gemini-4-neon-xhigh` final APPROVED all five parts with five Lows (W2F-01, 03, 04, 05 ride with W3); Neon second-pass Mediums fixed in W2-PM2; no Neon re-review of those fixes is recorded.
+- **Reviews, in order:** Gemini `gemini-4-neon-xhigh` APPROVED all five parts with five Lows: W2F-02 already fixed (the `still.ts` floors), W2F-01, 03, 04 and 05 ride with W3. A second Neon pass then raised three Mediums, fixed as W2-PM2 (`769 061a7b6df`, `770 c1c56cd1c`, `771 2f6b617f5`). A later Neon xhigh pass on the stack tip found two more Mediums (the `.dotfield` z-index transition, the proof timing a CSS transition on the fake clock), fixed in `348aaad4c` (#770) and `c82f015bc` (#771). Checks: #770 12 of 12 green on `e65c70744`; #771 12 of 12 green on `85e9cb7ea` (run 49555542825).
 - **Ledger:** no new W2 line (rest of task=W2).
   - task=W2-F3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/subscription fix-rounds=0 gates-first-pass=n/a
-- **Not verified:** the z-index proof's real-time timing (the fake clock does not drive CSS transitions); real graphics cards; the symbol and dot blend (comes with W3); check results on the merged heads (`unknown`).
+- **Not verified:** a review of the W2-PM2 fixes (none recorded); W2-F3 was read by the coordinator only, with no independent review; the z-index proof's real-time timing (the fake clock does not drive CSS transitions); real graphics cards; the symbol and dot blend (comes with W3); the symbol blend is not yet drawn.
 
 ## 2026-12-15 — B3c: host command `accounts invite-admin` (#786, merged `69a79e800`)
 
