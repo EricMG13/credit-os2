@@ -1,8 +1,29 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ComponentType, type ReactElement } from "react";
+import type * as Recharts from "recharts";
 import { SnapshotApp } from "../SnapshotApp";
 import type { SnapshotPayload } from "../types";
 import { makePayload } from "./payload.fixture";
+
+// Capture the data each chart is handed, and draw it at a fixed size (jsdom has no layout).
+type RechartsModule = typeof Recharts;
+const seen = vi.hoisted(() => ({ bar: [] as unknown[][], line: [] as unknown[][] }));
+vi.mock("recharts", async (orig) => {
+  const real = await orig<RechartsModule>();
+  const spy =
+    (key: "bar" | "line", Chart: ComponentType<{ data: unknown[] }>) =>
+    (props: { data: unknown[] }) => {
+      seen[key].push(props.data);
+      return createElement(Chart, props);
+    };
+  return {
+    ...real,
+    ResponsiveContainer: ({ children }: { children: ReactElement }) => children,
+    BarChart: spy("bar", real.BarChart as never),
+    LineChart: spy("line", real.LineChart as never),
+  };
+});
 
 function draw(change: (payload: SnapshotPayload) => void, mode: "edit" | "reader" = "edit") {
   const payload = makePayload();
@@ -282,13 +303,13 @@ describe("CapitalStructureTable", () => {
 });
 
 describe("RelativeValueSection", () => {
-  const row = (name: string, mid: string | null = null) => ({
+  const row = (name: string, mid: string | null = null, traceId = "t.profile") => ({
     name,
     figures: { Maturity: "2029", "3Y DM": "350", Ratings: "B2" },
     bid: null,
     ask: null,
     mid,
-    traceId: "t.profile",
+    traceId,
   });
   const rv = (p: SnapshotPayload) => {
     p.relativeValue = {
@@ -297,7 +318,7 @@ describe("RelativeValueSection", () => {
       indexRow: row("Index"),
       issuerRows: [row("Issuer TLB")],
       peerRows: Array.from({ length: 15 }, (_, i) =>
-        row(`Peer ${String(i + 1)}`, i === 0 ? "99.5" : null),
+        row(`Peer ${String(i + 1)}`, i === 0 ? "99.5" : null, i === 0 ? "t.kpi" : "t.profile"),
       ),
       totalSelectedPeers: 15,
       valuationPeers: [row("Public comp")],
@@ -332,6 +353,231 @@ describe("RelativeValueSection", () => {
   it("is absent with no market and no gap", () => {
     draw(() => undefined);
     expect(screen.queryByRole("region", { name: "Relative value" })).toBeNull();
+  });
+});
+
+describe("W2b fix round 1", () => {
+  it("H1: reads the real RV extract keys and plots them", () => {
+    draw((p) => {
+      const real = (name: string, maturity: string, dm: string) => ({
+        name,
+        figures: { Maturity: maturity, "Mid 3Y DM": dm, Rating: "B+" },
+        bid: null,
+        ask: null,
+        mid: null,
+        traceId: "t.profile",
+      });
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: true,
+        indexRow: null,
+        issuerRows: [real("Northbridge A", "31-Mar-31", "425")],
+        peerRows: [real("Peer A", "01-Sep-32", "375")],
+        totalSelectedPeers: 1,
+        valuationPeers: [],
+        marketGap: null,
+      };
+    });
+    const table = screen.getByRole("region", { name: "Relative value table" });
+    const row = within(table).getByRole("row", { name: /Northbridge A/ });
+    expect(row).toHaveTextContent("425");
+    expect(row).toHaveTextContent("B+");
+    toTable("Relative value");
+    const pts = screen.getByRole("table", { name: "3Y DM by maturity" });
+    expect(within(pts).getAllByRole("row")).toHaveLength(3);
+    expect(pts).toHaveTextContent("2031");
+    expect(pts).toHaveTextContent("2032");
+  });
+
+  it("H2: waterfall data has no fill key and exact [low, high] ranges", () => {
+    seen.bar.length = 0;
+    draw((p) => {
+      p.ebitdaBridge = {
+        ...p.ebitdaBridge,
+        reported: "-10",
+        realisedAddBacks: [
+          { label: "Restructuring", value: "20" },
+          { label: "Disposal", value: "-5" },
+        ],
+        adjEbitda: "5",
+        gapReason: null,
+      };
+    });
+    const data = seen.bar.at(-1) as Record<string, unknown>[];
+    expect(data.map((d) => d["range"])).toEqual([
+      [-10, 0],
+      [-10, 10],
+      [5, 10],
+      [0, 5],
+    ]);
+    for (const d of data) {
+      expect(d).not.toHaveProperty("fill");
+      expect(d).not.toHaveProperty("stroke");
+    }
+  });
+
+  const evCapital = (p: SnapshotPayload, adj: string | null, structuring: string | null) => {
+    p.capitalStructure = {
+      ...p.capitalStructure,
+      unit: "USD millions",
+      ltmAdjEbitda: adj,
+      ltmStructuringEbitda: structuring,
+      netDebt: "400",
+      instruments: [],
+    };
+  };
+
+  it("M1: falls back to Structuring EBITDA, labelled, and never silently", () => {
+    draw((p) => {
+      evCapital(p, null, "351.2");
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: /EV multiple/ }), {
+      target: { value: "8" },
+    });
+    expect(screen.getByText(/EV multiple \(x, on Structuring EBITDA\)/)).toBeInTheDocument();
+    const table = screen.getByRole("region", { name: "Capital structure table" });
+    expect(within(table).getByRole("row", { name: /Enterprise value/ })).toHaveTextContent(
+      "2,809.6",
+    );
+    expect(within(table).getByRole("row", { name: /Equity \(implied\)/ })).toHaveTextContent(
+      "2,409.6",
+    );
+  });
+
+  it("M1: disables the EV multiple input when no LTM EBITDA exists", () => {
+    draw((p) => {
+      evCapital(p, null, null);
+    });
+    expect(screen.getByRole("textbox", { name: /EV multiple/ })).toBeDisabled();
+    expect(screen.getByText("LTM EBITDA unavailable")).toBeInTheDocument();
+  });
+
+  it("M2: Downside branches from the LTM anchor and trace follows the plotted cell", () => {
+    seen.line.length = 0;
+    draw((p) => {
+      withLeverage(p, "adj_ebitda");
+      const row = p.model.sections[0]?.rows[0];
+      if (row === undefined) throw new Error("fixture");
+      row.cells = { ...row.cells, b1: { ...cell("4.2"), traceId: "t.kpi" } };
+    });
+    const data = seen.line.at(-1) as { periodId: string; downsideNetLeverage: number | null }[];
+    expect(data.find((d) => d.periodId === "ltm")?.downsideNetLeverage).toBe(4.6);
+    const panel = screen.getByRole("region", { name: /Net leverage/ });
+    expect(
+      within(panel).getByRole("button", { name: /Trace Net leverage.*\(source\)/ }),
+    ).toHaveAttribute("data-trace-state", "source");
+  });
+
+  it("M3: two tranches of one company keep separate quotes and keys", () => {
+    draw((p) => {
+      const tranche = (i: number) => ({
+        name: "Cobalt Freight plc",
+        figures: { Maturity: "2029", "3Y DM": "350", FIGI: `F${String(i)}` },
+        bid: null,
+        ask: null,
+        mid: null,
+        traceId: "t.profile",
+      });
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: true,
+        indexRow: null,
+        issuerRows: [],
+        peerRows: [tranche(1), tranche(2)],
+        totalSelectedPeers: 2,
+        valuationPeers: [],
+        marketGap: null,
+      };
+    });
+    const bids = screen.getAllByRole("textbox", { name: "Bid Cobalt Freight plc" });
+    fireEvent.change(bids[0] as HTMLElement, { target: { value: "98" } });
+    expect(bids[1]).toHaveValue("");
+  });
+
+  it("L2: no empty relative value table when only valuation peers exist", () => {
+    draw((p) => {
+      p.relativeValue = {
+        ...p.relativeValue,
+        hasLoans: false,
+        hasBonds: true,
+        indexRow: null,
+        issuerRows: [],
+        peerRows: [],
+        totalSelectedPeers: 0,
+        valuationPeers: [
+          {
+            name: "Public comp",
+            figures: {},
+            bid: null,
+            ask: null,
+            mid: null,
+            traceId: "t.profile",
+          },
+        ],
+        marketGap: null,
+      };
+    });
+    expect(screen.queryByRole("region", { name: "Relative value table" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Valuation peers" })).toBeInTheDocument();
+  });
+
+  it("L3: external analyst state shows in the field, no trailing separator, totals formatted", () => {
+    const { container } = render(
+      <SnapshotApp
+        payload={(() => {
+          const p = makePayload();
+          evCapital(p, "100", null);
+          p.capitalStructure.totalDebt = "1450";
+          p.capitalStructure.instruments = [
+            {
+              id: "x",
+              name: "Bond X",
+              currency: "USD",
+              couponMargin: null,
+              spreadBps: null,
+              maturity: null,
+              outstanding: "300",
+              structuringMultiple: null,
+              multiple: null,
+              figi: null,
+              facilityRatings: null,
+              bid: null,
+              ask: null,
+              proposedCode: null,
+              proposedName: "Hold",
+              status: "",
+              traceId: "t.profile",
+            },
+          ];
+          return p;
+        })()}
+        initialAnalyst={{ ...ANALYST, evMultiple: 7 }}
+        pristineDocHtml="<html></html>"
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: /EV multiple/ })).toHaveValue("7");
+    const table = screen.getByRole("region", { name: "Capital structure table" });
+    expect(within(table).getByRole("row", { name: /Bond X/ }).textContent).not.toMatch(/·\s*$/u);
+    expect(within(table).getByRole("row", { name: /Total debt/ })).toHaveTextContent("1,450");
+    expect(container).toBeTruthy();
+  });
+
+  it("L5: the donut drops non-positive slices and each legend row has a trace control", () => {
+    draw((p) => {
+      p.narrative = {
+        ...p.narrative,
+        segmentMix: [
+          { label: "Fixed", value: "60", traceId: "t.profile" },
+          { label: "Zero", value: "0", traceId: "t.profile" },
+          { label: "Negative", value: "-5", traceId: "t.profile" },
+        ],
+        geoMix: [],
+      };
+    });
+    const card = screen.getByRole("region", { name: "Business and revenue mix" });
+    expect(within(card).queryByText("Zero")).toBeNull();
+    expect(within(card).queryByText("Negative")).toBeNull();
+    expect(within(card).getByRole("button", { name: /Trace Fixed/ })).toBeInTheDocument();
   });
 });
 

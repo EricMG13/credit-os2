@@ -40,17 +40,23 @@ function Share({ amount, ev }: { amount: number | null; ev: number | null }) {
   );
 }
 
+// The shown text follows the analyst's state; while the field has focus it keeps what is typed
+// for as long as it still parses to the state.
 function NumberField({
   label,
-  text,
-  onText,
+  value,
+  onValue,
   edit,
+  note,
 }: {
   label: string;
-  text: string;
-  onText: (t: string) => void;
+  value: number | null;
+  onValue: (n: number | null) => void;
   edit: boolean;
+  note?: string;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft !== null && parseNum(draft) === value ? draft : (value?.toString() ?? "");
   return (
     <label className="flex items-center gap-2 text-sm text-text-secondary">
       {label}
@@ -58,15 +64,21 @@ function NumberField({
         <input
           aria-label={label}
           inputMode="decimal"
+          disabled={note !== undefined}
           className={`${FIELD} w-24`}
           value={text}
           onChange={(e) => {
-            onText(e.target.value);
+            setDraft(e.target.value);
+            onValue(parseNum(e.target.value));
+          }}
+          onBlur={() => {
+            setDraft(null);
           }}
         />
       ) : (
         <span className="text-text-primary">{text === "" ? "–" : text}</span>
       )}
+      {note !== undefined && <span>{note}</span>}
     </label>
   );
 }
@@ -83,11 +95,14 @@ export function CapitalStructureTable({
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
 }) {
   const edit = mode === "edit";
-  const [evText, setEvText] = useState(analyst.evMultiple?.toString() ?? "");
-  const [eqText, setEqText] = useState(analyst.equityValue?.toString() ?? "");
   const netDebt = parseNum(capital.netDebt);
+  // CS-R8: Adj. EBITDA when positive, else Structuring EBITDA, said so; else no multiple input.
+  const adj = parseNum(capital.ltmAdjEbitda);
+  const structuring = parseNum(capital.ltmStructuringEbitda);
+  const onStructuring = !(adj !== null && adj > 0) && structuring !== null && structuring > 0;
+  const ltmEbitda = onStructuring ? structuring : adj;
   const { ev, equity, multiple } = solveCapitalStructureValuation({
-    ltmEbitda: parseNum(capital.ltmAdjEbitda),
+    ltmEbitda,
     netDebt,
     evMultipleInput: analyst.evMultiple,
     equityValueInput: analyst.equityValue,
@@ -122,6 +137,7 @@ export function CapitalStructureTable({
     </tr>
   );
   const money = (v: number | null) => (v === null ? "–" : fmtNum(v, 1));
+  const amount = (v: string | null) => (parseNum(v) === null ? orDash(v) : money(parseNum(v)));
   return (
     <Panel
       title={`Capital structure${capital.unit === null ? "" : ` (${capital.unit})`}`}
@@ -129,23 +145,20 @@ export function CapitalStructureTable({
     >
       <div className="mb-2 flex flex-wrap items-center gap-4 border-b border-border-hairline pb-2">
         <NumberField
-          label="EV multiple (x)"
-          text={evText}
+          label={onStructuring ? "EV multiple (x, on Structuring EBITDA)" : "EV multiple (x)"}
+          value={analyst.evMultiple}
           edit={edit}
-          onText={(t) => {
-            setEvText(t);
-            setEqText("");
-            setAnalyst((s) => ({ ...s, evMultiple: parseNum(t), equityValue: null }));
+          note={ltmEbitda === null || ltmEbitda <= 0 ? "LTM EBITDA unavailable" : undefined}
+          onValue={(n) => {
+            setAnalyst((s) => ({ ...s, evMultiple: n, equityValue: null }));
           }}
         />
         <NumberField
           label="Equity value"
-          text={eqText}
+          value={analyst.equityValue}
           edit={edit}
-          onText={(t) => {
-            setEqText(t);
-            setEvText("");
-            setAnalyst((s) => ({ ...s, equityValue: parseNum(t), evMultiple: null }));
+          onValue={(n) => {
+            setAnalyst((s) => ({ ...s, equityValue: n, evMultiple: null }));
           }}
         />
         {edit && (
@@ -153,8 +166,6 @@ export function CapitalStructureTable({
             type="button"
             className={`${BUTTON} text-action`}
             onClick={() => {
-              setEvText("");
-              setEqText("");
               setAnalyst((s) => ({ ...s, evMultiple: null, equityValue: null }));
             }}
           >
@@ -203,11 +214,7 @@ export function CapitalStructureTable({
                   {entry(`bid:${inst.id}`, `Bid ${inst.name}`, inst.bid)} /{" "}
                   {entry(`ask:${inst.id}`, `Ask ${inst.name}`, inst.ask)}
                 </td>
-                <td>
-                  {inst.proposedName === null
-                    ? orDash(inst.status)
-                    : `${inst.proposedName} · ${inst.status}`}
-                </td>
+                <td>{[inst.proposedName, inst.status].filter(Boolean).join(" · ") || "–"}</td>
                 <td>
                   <TraceButton traceId={inst.traceId} label={inst.name} />
                 </td>
@@ -215,12 +222,12 @@ export function CapitalStructureTable({
             ))}
             {total(
               "Finance leases",
-              orDash(capital.financeLeases),
+              amount(capital.financeLeases),
               sharePct(capital.financeLeases),
             )}
-            {total("Total debt", orDash(capital.totalDebt), sharePct(capital.totalDebt))}
-            {total("Cash", orDash(capital.cash))}
-            {total("Net debt", orDash(capital.netDebt))}
+            {total("Total debt", amount(capital.totalDebt), sharePct(capital.totalDebt))}
+            {total("Cash", amount(capital.cash))}
+            {total("Net debt", amount(capital.netDebt))}
             {total("Equity (implied)", money(equity), <Share amount={equity} ev={ev} />)}
             {total("Enterprise value", money(ev), ev !== null && ev > 0 ? "100%" : "–")}
           </tbody>

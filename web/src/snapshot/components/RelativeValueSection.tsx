@@ -1,6 +1,6 @@
 // Relative value for loans and bonds: 3Y DM against maturity, then the issuer's lines beside the
 // index and the selected peers. Valuation peers are a separate table.
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import { useContext, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import {
   CartesianGrid,
   ResponsiveContainer,
@@ -22,21 +22,33 @@ import {
   parseNum,
 } from "./ChartPrimitives";
 import { FIELD, orDash } from "./Panel";
-import { TraceButton } from "./TraceButton";
+import { TraceButton, TraceContext } from "./TraceButton";
 
 type Row = SnapshotPayload["relativeValue"]["peerRows"][number];
 const SHOWN = 10;
 const SLOTS = ["Ratings", "Maturity", "Margin", "3Y DM"] as const;
 
+// The RV extract writes `31-Mar-31`; the two-year pivot matches the builder's `%y` (68).
 const yearOf = (row: Row): number | null => {
-  const match = /\b(\d{4})\b/u.exec(row.figures["Maturity"] ?? "");
-  return match?.[1] === undefined ? null : Number(match[1]);
+  const text = row.figures["Maturity"] ?? "";
+  const four = /\b(\d{4})\b/u.exec(text)?.[1];
+  if (four !== undefined) return Number(four);
+  const two = /(?:^|[-\s/])(\d{2})$/u.exec(text.trim())?.[1];
+  return two === undefined ? null : Number(two) + (Number(two) <= 68 ? 2000 : 1900);
+};
+
+// Real extracts name these columns `Mid 3Y DM` and `Rating`.
+const figure = (row: Row, slot: (typeof SLOTS)[number]): string | null => {
+  const f = row.figures;
+  if (slot === "3Y DM") return f[slot] ?? f["Mid 3Y DM"] ?? null;
+  if (slot === "Ratings") return f[slot] ?? f["Rating"] ?? f["Rating bucket"] ?? null;
+  return f[slot] ?? null;
 };
 
 function points(rows: readonly Row[]) {
   return rows.flatMap((row) => {
     const x = yearOf(row);
-    const y = parseNum(row.figures["3Y DM"] ?? null);
+    const y = parseNum(figure(row, "3Y DM"));
     return x === null || y === null ? [] : [{ x, y, name: row.name }];
   });
 }
@@ -52,6 +64,7 @@ export function RelativeValueSection({
   analyst: AnalystState;
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
 }) {
+  const { traceById } = useContext(TraceContext);
   if (!rv.hasLoans && !rv.hasBonds && rv.peerRows.length === 0 && rv.marketGap === null)
     return null;
   const peers = rv.peerRows.slice(0, SHOWN);
@@ -59,8 +72,8 @@ export function RelativeValueSection({
   const others = points(peers);
   const plotted = issuer.length + others.length >= 2;
   const edit = mode === "edit";
-  const quote = (row: Row, side: "bid" | "ask"): ReactNode => {
-    const key = `${side}:${row.name}`;
+  const quote = (row: Row, side: "bid" | "ask", index: number): ReactNode => {
+    const key = `${side}:${row.name}:${row.figures["FIGI"] ?? ""}:${String(index)}`;
     return edit && row[side] === null ? (
       <input
         aria-label={`${side === "bid" ? "Bid" : "Ask"} ${row.name}`}
@@ -75,25 +88,31 @@ export function RelativeValueSection({
       orDash(row[side] ?? analyst.inputs[key] ?? null)
     );
   };
-  const line = (row: Row, className: string, withQuotes: boolean) => (
-    <tr key={`${className}${row.name}`} className={`border-t border-border-hairline ${className}`}>
+  const line = (row: Row, className: string, withQuotes: boolean, index = 0) => (
+    <tr
+      key={`${className}:${row.traceId}:${String(index)}`}
+      className={`border-t border-border-hairline ${className}`}
+    >
       <th scope="row" className="py-1 text-left font-normal">
         {row.name}
       </th>
       {SLOTS.map((slot) => (
-        <td key={slot}>{orDash(row.figures[slot] ?? null)}</td>
+        <td key={slot}>{orDash(figure(row, slot))}</td>
       ))}
       <td className="text-right tabular-nums">
         {orDash(row.mid)}
-        {row.mid !== null && <span className="ml-1 text-xs text-text-secondary">computed</span>}
+        {row.mid !== null && traceById[row.traceId]?.kind === "computed" && (
+          <span className="ml-1 text-xs text-text-secondary">computed</span>
+        )}
       </td>
-      <td>{withQuotes ? quote(row, "bid") : orDash(row.bid)}</td>
-      <td>{withQuotes ? quote(row, "ask") : orDash(row.ask)}</td>
+      <td>{withQuotes ? quote(row, "bid", index) : orDash(row.bid)}</td>
+      <td>{withQuotes ? quote(row, "ask", index) : orDash(row.ask)}</td>
       <td>
         <TraceButton traceId={row.traceId} label={row.name} />
       </td>
     </tr>
   );
+  const hasRows = rv.indexRow !== null || rv.issuerRows.length > 0 || peers.length > 0;
   const head = ["Name", ...SLOTS, "Mid", "Bid", "Ask", ""];
   const table = (rows: ReactNode, label: string) => (
     <ScrollRegion label={label}>
@@ -125,7 +144,7 @@ export function RelativeValueSection({
           plotted ? (
             <div className={CHART_HEIGHT}>
               <ResponsiveContainer width="100%" height="100%" minWidth={320} minHeight={220}>
-                <ScatterChart>
+                <ScatterChart margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
                   <CartesianGrid stroke={GRID} />
                   <XAxis
                     type="number"
@@ -134,6 +153,7 @@ export function RelativeValueSection({
                     domain={["dataMin - 1", "dataMax + 1"]}
                     tick={AXIS}
                     tickFormatter={String}
+                    padding={{ left: 20, right: 20 }}
                   />
                   <YAxis type="number" dataKey="y" name="3Y DM (bps)" tick={AXIS} width={44} />
                   <Tooltip />
@@ -159,14 +179,20 @@ export function RelativeValueSection({
           )
         }
         table={
-          <DataTable
-            caption="3Y DM by maturity"
-            head={["Name", "Maturity", "3Y DM (bps)"]}
-            rows={[
-              ...issuer.map((p) => ["Issuer: " + p.name, String(p.x), fmtNum(p.y)]),
-              ...others.map((p) => [p.name, String(p.x), fmtNum(p.y)]),
-            ]}
-          />
+          plotted ? (
+            <DataTable
+              caption="3Y DM by maturity"
+              head={["Name", "Maturity", "3Y DM (bps)"]}
+              rows={[
+                ...issuer.map((p) => ["Issuer: " + p.name, String(p.x), fmtNum(p.y)]),
+                ...others.map((p) => [p.name, String(p.x), fmtNum(p.y)]),
+              ]}
+            />
+          ) : (
+            <p className="py-2 text-sm text-text-secondary">
+              Fewer than two priced points to plot.
+            </p>
+          )
         }
         footer={
           <div className="mt-2 border-t border-border-hairline pt-2">
@@ -176,14 +202,15 @@ export function RelativeValueSection({
                 <TraceButton traceId={rv.traceId} label="Market data gap" />
               </p>
             )}
-            {table(
-              <>
-                {rv.indexRow !== null && line(rv.indexRow, "", false)}
-                {rv.issuerRows.map((r) => line(r, "bg-surface-selected", true))}
-                {peers.map((r) => line(r, "", true))}
-              </>,
-              "Relative value table",
-            )}
+            {hasRows &&
+              table(
+                <>
+                  {rv.indexRow !== null && line(rv.indexRow, "", false)}
+                  {rv.issuerRows.map((r, i) => line(r, "bg-surface-selected", true, i))}
+                  {peers.map((r, i) => line(r, "", true, rv.issuerRows.length + i))}
+                </>,
+                "Relative value table",
+              )}
             {rv.totalSelectedPeers > peers.length && (
               <p className="mt-1 text-xs text-text-secondary">
                 {`Showing top ${String(SHOWN)} of ${String(rv.totalSelectedPeers)} selected peers; full set on Evidence.`}
@@ -193,7 +220,7 @@ export function RelativeValueSection({
               <div className="mt-3 border-t border-border-hairline pt-2">
                 <h3 className="text-xs font-medium text-text-secondary">Valuation peers</h3>
                 {table(
-                  rv.valuationPeers.map((r) => line(r, "", false)),
+                  rv.valuationPeers.map((r, i) => line(r, "", false, i)),
                   "Valuation peers",
                 )}
               </div>

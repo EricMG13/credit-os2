@@ -1,6 +1,16 @@
 // Reported EBITDA to Adj. EBITDA as a waterfall. Unrealised and unclassified add-backs sit below,
 // apart from Adj. EBITDA, with Structuring EBITDA.
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Rectangle,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import type { BarShapeProps } from "recharts";
 import type { SnapshotPayload } from "../types";
 import {
   AXIS,
@@ -13,51 +23,45 @@ import {
   parseNum,
 } from "./ChartPrimitives";
 
-interface Bar3 {
+// One ranged bar per step. The tone is never called `fill`: Recharts copies a datum's own `fill`
+// onto its bar.
+interface Step {
   label: string;
-  start: number;
-  size: number;
-  fill: string;
+  range: [number, number];
+  tone: string;
   amount: number;
 }
 
-function bars(bridge: SnapshotPayload["ebitdaBridge"]): Bar3[] {
+const total = (label: string, value: number): Step => ({
+  label,
+  range: [Math.min(0, value), Math.max(0, value)],
+  amount: value,
+  tone: "var(--color-waterfall-total)",
+});
+
+function bars(bridge: SnapshotPayload["ebitdaBridge"]): Step[] {
   const open = parseNum(bridge.reported);
   if (open === null) return [];
-  const out: Bar3[] = [
-    {
-      label: "Reported EBITDA",
-      start: 0,
-      size: open,
-      amount: open,
-      fill: "var(--color-waterfall-total)",
-    },
-  ];
+  const out: Step[] = [total("Reported EBITDA", open)];
   let running = open;
   for (const step of bridge.realisedAddBacks) {
     const amount = parseNum(step.value);
     if (amount === null) continue;
     out.push({
       label: step.label,
-      start: Math.min(running, running + amount),
-      size: Math.abs(amount),
+      range: [Math.min(running, running + amount), Math.max(running, running + amount)],
       amount,
-      fill: amount < 0 ? "var(--color-waterfall-down)" : "var(--color-waterfall-up)",
+      tone: amount < 0 ? "var(--color-waterfall-down)" : "var(--color-waterfall-up)",
     });
     running += amount;
   }
   const adj = parseNum(bridge.adjEbitda);
-  if (adj !== null) {
-    out.push({
-      label: "Adj. EBITDA",
-      start: 0,
-      size: adj,
-      amount: adj,
-      fill: "var(--color-waterfall-total)",
-    });
-  }
+  if (adj !== null) out.push(total("Adj. EBITDA", adj));
   return out;
 }
+
+const SHORT = 12;
+const compact = (label: string) => (label.length > SHORT ? `${label.slice(0, SHORT - 1)}…` : label);
 
 function Memo({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
   const rows = [
@@ -67,8 +71,8 @@ function Memo({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
   ];
   return (
     <dl className="mt-2 grid grid-cols-2 gap-x-6 border-t border-border-hairline pt-1 lg:grid-cols-3">
-      {rows.map((row) => (
-        <div key={row.label}>
+      {rows.map((row, index) => (
+        <div key={`${String(index)}:${row.label}`}>
           <dt className="text-xs text-text-secondary">{row.label}</dt>
           <dd className="text-sm text-text-primary tabular-nums">
             {fmtNum(parseNum(row.value), 1)}
@@ -91,13 +95,23 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
         ok ? (
           <div className={CHART_HEIGHT}>
             <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
-              <BarChart data={data}>
+              <BarChart data={data} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
                 <CartesianGrid stroke={GRID} vertical={false} />
-                <XAxis dataKey="label" tick={AXIS} interval={0} />
+                <XAxis
+                  dataKey="label"
+                  tick={AXIS}
+                  tickFormatter={compact}
+                  padding={{ left: 16, right: 16 }}
+                />
                 <YAxis tick={AXIS} width={44} />
                 <Tooltip />
-                <Bar dataKey="start" stackId="w" fill="transparent" isAnimationActive={false} />
-                <Bar dataKey="size" stackId="w" isAnimationActive={false} />
+                <Bar
+                  dataKey="range"
+                  isAnimationActive={false}
+                  shape={(props: BarShapeProps) => (
+                    <Rectangle {...props} fill={(props.payload as Step).tone} />
+                  )}
+                />
               </BarChart>
             </ResponsiveContainer>
           </div>

@@ -15,7 +15,7 @@ export function BusinessMixCard({ narrative }: { narrative: SnapshotPayload["nar
   const numeric = (list: typeof narrative.segmentMix) =>
     list.flatMap((s) => {
       const value = parseNum(s.value);
-      return value === null ? [] : [{ ...s, num: value }];
+      return value === null || value <= 0 ? [] : [{ ...s, num: value }];
     });
   const sets = { segment: numeric(narrative.segmentMix), geo: numeric(narrative.geoMix) };
   const both = sets.segment.length > 0 && sets.geo.length > 0;
@@ -79,7 +79,7 @@ export function BusinessMixCard({ narrative }: { narrative: SnapshotPayload["nar
             <table className="w-full text-sm">
               <tbody>
                 {slices.map((s, i) => (
-                  <tr key={s.label} className="border-t border-border-hairline">
+                  <tr key={`${String(i)}:${s.label}`} className="border-t border-border-hairline">
                     <td className="py-0.5">
                       <span
                         className="mr-2 inline-block h-2 w-2"
@@ -88,6 +88,9 @@ export function BusinessMixCard({ narrative }: { narrative: SnapshotPayload["nar
                       {s.label}
                     </td>
                     <td className="py-0.5 text-right tabular-nums">{s.value}</td>
+                    <td className="w-8">
+                      <TraceButton traceId={s.traceId} label={s.label} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

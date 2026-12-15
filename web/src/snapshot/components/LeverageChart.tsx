@@ -25,7 +25,7 @@ import {
 type Point = Pick<
   LeverageChartPoint,
   "periodId" | "compactLabel" | "baseNetLeverage" | "downsideNetLeverage"
->;
+> & { traceId?: string | null };
 
 const BASIS = {
   structuring_ebitda: "(on Structuring EBITDA)",
@@ -44,14 +44,16 @@ function fromModel({ model }: SnapshotPayload): Point[] {
     id === undefined ? null : parseNum(row.cells[id]?.value ?? null);
   const ids = (...groups: string[]) => model.periods.filter((p) => groups.includes(p.group));
   const downside = ids("downside");
+  // History and the LTM / PF anchor pair with themselves, so Downside branches from them.
   return [
-    ...ids("historic", "ltm", "pf").map((p) => ({ p, d: undefined })),
+    ...ids("historic", "ltm", "pf").map((p) => ({ p, d: p.id })),
     ...ids("base").map((p, i) => ({ p, d: downside[i]?.id })),
   ].map(({ p, d }) => ({
     periodId: p.id,
     compactLabel: p.compactLabel,
     baseNetLeverage: value(p.id),
     downsideNetLeverage: d === undefined ? null : value(d),
+    traceId: row.cells[p.id]?.traceId ?? null,
   }));
 }
 
@@ -74,18 +76,21 @@ export function LeverageChart({
     [liveSeries, payload],
   );
   const shown = points.some((p) => p.baseNetLeverage !== null || p.downsideNetLeverage !== null);
+  const traceId =
+    [...points].reverse().find((p) => p.baseNetLeverage !== null && p.traceId)?.traceId ??
+    payload.kpis.ltmNetLeverage.traceId;
   const title = `Net leverage ${BASIS[basis]}`.trim();
   return (
     <ChartPanel
       title={title}
-      traceId={payload.capitalStructure.traceId}
+      traceId={traceId}
       figure={
         shown ? (
           <div className={CHART_HEIGHT}>
             <ResponsiveContainer width="100%" height="100%" minWidth={320} minHeight={220}>
-              <LineChart data={points}>
+              <LineChart data={points} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
                 <CartesianGrid stroke={GRID} vertical={false} />
-                <XAxis dataKey="compactLabel" tick={AXIS} />
+                <XAxis dataKey="compactLabel" tick={AXIS} padding={{ left: 20, right: 20 }} />
                 <YAxis tick={AXIS} unit="x" width={44} />
                 <Tooltip />
                 <Line
