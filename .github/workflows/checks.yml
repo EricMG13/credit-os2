@@ -38,8 +38,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run python tools/quality_gate.py --checks imports
 
-  web-checks:
-    name: connected application checks (lint, types, build, browser)
+  web-static:
+    name: connected application static checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -51,18 +51,6 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: bash tools/ci_scope.sh "$BASE" >> "$GITHUB_OUTPUT"
-      - name: identify changes that can affect the rendered application
-        if: steps.scope.outputs.web != 'false'
-        id: browser
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: |
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
-            echo "connected=true" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs .github/workflows/checks.yml; then
-            echo "dashboard=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.scope.outputs.web != 'false'
         with:
@@ -96,6 +84,52 @@ jobs:
       - run: npm --prefix web run test:scripts
         if: steps.scope.outputs.web != 'false'
 
+  web-browser:
+    name: connected browser proof (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chrome
+            brand: Chrome
+            command: google-chrome
+          - browser: msedge
+            brand: Edge
+            command: microsoft-edge
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: identify what this change can affect
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash tools/ci_scope.sh "$BASE" >> "$GITHUB_OUTPUT"
+      - name: identify changes that can affect the rendered application
+        if: steps.scope.outputs.web != 'false'
+        id: browser
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
+            echo "connected=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs web/scripts/proof-browsers.mjs .github/workflows/checks.yml; then
+            echo "dashboard=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+        if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
+      # The connected proof serves the built application; web-static is the build check.
+      - run: npm --prefix web run build
+        if: steps.browser.outputs.connected == 'true'
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
         with:
@@ -104,14 +138,18 @@ jobs:
         if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
         run: |
           uv sync --frozen --group dev
-          if ! command -v google-chrome || ! command -v microsoft-edge; then
-            (cd web && node_modules/.bin/playwright install --with-deps chrome msedge)
+          if ! command -v ${{ matrix.command }}; then
+            (cd web && node_modules/.bin/playwright install --with-deps ${{ matrix.browser }})
           fi
-      - name: run the connected workflow in live Chrome and Edge
+      - name: run the connected workflow in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
+        env:
+          CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
         run: npm --prefix web run proof:connected
-      - name: run the development dashboard in live Chrome and Edge
+      - name: run the development dashboard in live ${{ matrix.brand }}
         if: steps.browser.outputs.dashboard == 'true'
+        env:
+          CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
         run: |
           mkdir -p proof-artifacts/dev-dashboard
           CREDIT_OS2_DASHBOARD_PROOF=proof-artifacts/dev-dashboard node web/scripts/dev-dashboard-proof.mjs
@@ -119,13 +157,28 @@ jobs:
         if: always() && (steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: connected-browser-proof-${{ github.sha }}
+          name: connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}
           path: |
             proof-artifacts/run-*/*.json
             proof-artifacts/run-*/*.png
             proof-artifacts/dev-dashboard
           if-no-files-found: warn
           retention-days: 7
+
+  web-checks:
+    name: connected application checks (lint, types, build, browser)
+    needs: [web-static, web-browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: static checks and both browser proofs passed
+        env:
+          STATIC: ${{ needs.web-static.result }}
+          BROWSERS: ${{ needs.web-browser.result }}
+        run: |
+          echo "web-static: $STATIC, web-browser: $BROWSERS"
+          [[ "$STATIC" == "success" && "$BROWSERS" == "success" ]]
 
   web-tests:
     name: web tests shard ${{ matrix.shard }}
