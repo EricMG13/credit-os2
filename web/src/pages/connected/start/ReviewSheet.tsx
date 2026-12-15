@@ -1,8 +1,8 @@
 import { displayDocuments } from "./documentFamilies";
 import { SectorRvBanner } from "./SectorRvBanner";
 import { useId, type ReactNode } from "react";
-import { ChevronDown } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import {
   changesSentence,
@@ -68,23 +68,7 @@ type SheetReview = {
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
 const CHECK_TARGET = "min-h-8 max-[480px]:min-h-11";
-const SUMMARY = cx(
-  "flex w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-small font-medium text-text-link outline-focus-ring hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden",
-  TARGET,
-);
-
-/** A disclosure's summary drawn as the control it is: link colour and a chevron that turns. */
-function Opener({ children }: { children: ReactNode }) {
-  return (
-    <summary className={SUMMARY}>
-      <ChevronDown
-        aria-hidden="true"
-        className="size-4 shrink-0 transition-transform group-open/opener:rotate-180"
-      />
-      {children}
-    </summary>
-  );
-}
+const SUMMARY = cx(TARGET, "hover:underline focus-visible:outline-offset-2");
 
 /** Each term and its value; a fact whose value is `undefined` is left out. */
 function Facts({ rows }: { rows: readonly (readonly [string, string | number | undefined])[] }) {
@@ -315,8 +299,7 @@ function HowToLift({
   const canLeaveOut = leaveOut(group, choice.requested, choice.modules) !== null;
   if (!fixes.length && !canLeaveOut) return null;
   return (
-    <details className="motion-none group/opener min-w-0">
-      <Opener>How to lift it</Opener>
+    <Expanding className="min-w-0" triggerClassName={SUMMARY} summary="How to lift it">
       <div className="mt-2 grid gap-2">
         {fixes.map((fix) => (
           <p key={fix}>{serviceText(fix, choice.pathway)}</p>
@@ -336,7 +319,7 @@ function HowToLift({
         )}
         <LeaveOut group={group} choice={choice} disabled={disabled} />
       </div>
-    </details>
+    </Expanding>
   );
 }
 
@@ -444,8 +427,11 @@ function LimitsToDecide({
         </div>
         {/* What needs no decision sits beside the heading; opened, it takes the full width. */}
         {passive.length > 0 && (
-          <details className="motion-none group/opener text-small text-text-small-strong open:basis-full">
-            <Opener>{`No action needed (${String(passive.length)})`}</Opener>
+          <Expanding
+            className="text-small text-text-small-strong data-[expanded]:basis-full"
+            triggerClassName={SUMMARY}
+            summary={`No action needed (${String(passive.length)})`}
+          >
             <ul className="mt-1 mb-2 list-disc space-y-1 pl-5">
               {passive.map((item) => (
                 <li key={item.id}>
@@ -459,7 +445,7 @@ function LimitsToDecide({
                 </li>
               ))}
             </ul>
-          </details>
+          </Expanding>
         )}
       </div>
       {groups.length === 0 ? (
@@ -790,19 +776,18 @@ function EverythingSubmitSends({
   const empty = inputBlocks.filter(({ group }) => allNotGiven(group)).length;
   const count = 4 + inputBlocks.length;
   return (
-    <details className="motion-none group min-w-0">
-      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-6 [&::-webkit-details-marker]:hidden">
-        <span className="flex items-center gap-2 text-body font-medium text-text-primary">
-          <ChevronDown
-            aria-hidden="true"
-            className="size-4 shrink-0 text-text-tertiary transition-transform group-open:rotate-180"
-          />
-          Everything Submit sends
+    <Expanding
+      className="min-w-0"
+      triggerClassName="min-h-11 w-full gap-2 rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 hover:bg-surface-subtle focus-visible:outline-offset-2 sm:px-6"
+      summary={
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <span className="text-body font-medium text-text-primary">Everything Submit sends</span>{" "}
+          <span className="text-small font-normal text-text-small-strong tabular-nums">
+            {`${String(count)} groups of inputs${empty ? ` · ${String(empty)} not given` : ""}`}
+          </span>
         </span>
-        <span className="text-small text-text-small-strong tabular-nums">
-          {`${String(count)} groups of inputs${empty ? ` · ${String(empty)} not given` : ""}`}
-        </span>
-      </summary>
+      }
+    >
       <div className="mt-4">
         <Tile
           span={12}
@@ -929,6 +914,6 @@ function EverythingSubmitSends({
           </div>
         </Tile>
       </div>
-    </details>
+    </Expanding>
   );
 }

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { SelectMenu } from "@/components/base/select/select-menu";
+import { Expanding } from "@/components/kit/Expanding";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { postJson, request } from "./api";
 import { errorText, useResource } from "./useResource";
@@ -97,11 +99,9 @@ const POLL_LIMIT = 1000;
 const FIELD =
   "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
-const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
-const LIST_GROUP = `motion-none ${GROUP}`;
+const CARD = "rounded-ds-md border border-border-subtle p-4";
 const HEADING = "text-small font-semibold text-text-primary";
-const SUMMARY =
-  "min-h-8 cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
+const SUMMARY = "min-h-8 py-1.5 text-text-primary";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
 
 function when(value: string | null) {
@@ -120,11 +120,25 @@ function TemperatureBands({
   bands: Options["bands"];
   update: (key: Band, index: 0 | 1, value: number) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const keys = Object.keys(BAND_LABELS) as Band[];
   return (
-    <details className={GROUP}>
-      <summary className={SUMMARY}>Credit temperature bands</summary>
-      <div className="mt-3 grid gap-3">
+    <Expanding
+      className={CARD}
+      triggerClassName={SUMMARY}
+      summary="Credit temperature bands"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div
+        className="mt-3 grid gap-3"
+        onInvalidCapture={() => {
+          if (open) return;
+          flushSync(() => {
+            setOpen(true);
+          });
+        }}
+      >
         {keys.map((key) => (
           <fieldset key={key} className="grid min-w-0 grid-cols-2 gap-3">
             <legend className="mb-1 text-small font-semibold text-text-primary">
@@ -153,7 +167,7 @@ function TemperatureBands({
           </fieldset>
         ))}
       </div>
-    </details>
+    </Expanding>
   );
 }
 
@@ -248,8 +262,7 @@ function MarketReadStatus({ status }: { status: Status }) {
         <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
       )}
       {status.history.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Read history</summary>
+        <Expanding className={CARD} triggerClassName={SUMMARY} summary="Read history">
           <ul className="mt-2 grid divide-y divide-border-hairline">
             {status.history.map((item, index) => (
               <li className="grid gap-1 py-2 text-small" key={item.read_at + String(index)}>
@@ -261,7 +274,7 @@ function MarketReadStatus({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
     </div>
   );
@@ -564,10 +577,11 @@ function Matching({ status }: { status: Status }) {
   return (
     <>
       {status.unmatched.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>
-            Issuers with no RV book row · {status.unmatched.length}
-          </summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Issuers with no RV book row · ${String(status.unmatched.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.unmatched.map((item) => (
               <li key={item.issuer} className="py-2 text-small wrap-anywhere">
@@ -575,13 +589,14 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {status.unmatched_borrowers.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>
-            Borrower names matching no issuer · {status.unmatched_borrowers.length}
-          </summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Borrower names matching no issuer · ${String(status.unmatched_borrowers.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.unmatched_borrowers.map((name) => (
               <li key={name} className="py-2 text-small wrap-anywhere">
@@ -589,11 +604,14 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {status.sector_notes.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Sector notes · {status.sector_notes.length}</summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Sector notes · ${String(status.sector_notes.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {status.sector_notes.map((note) => (
               <li
@@ -604,7 +622,7 @@ function Matching({ status }: { status: Status }) {
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
     </>
   );
@@ -750,8 +768,11 @@ function OpenFigiSection({
         </ul>
       )}
       {check.skipped.length > 0 && (
-        <details className={LIST_GROUP}>
-          <summary className={SUMMARY}>Rows skipped · {check.skipped.length}</summary>
+        <Expanding
+          className={CARD}
+          triggerClassName={SUMMARY}
+          summary={`Rows skipped · ${String(check.skipped.length)}`}
+        >
           <ul className="mt-2 divide-y divide-border-hairline">
             {check.skipped.map((item) => (
               <li key={`${item.tab}|${String(item.line)}`} className="py-2 text-small">
@@ -759,7 +780,7 @@ function OpenFigiSection({
               </li>
             ))}
           </ul>
-        </details>
+        </Expanding>
       )}
       {rows.length > 0 && (
         <DataTable
@@ -971,7 +992,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
   const dismiss = setConfirm.bind(null, false);
   const alert = { role: "alertdialog", "aria-modal": true, "aria-label": "Purge RV history" };
   return (
-    <section className={GROUP} aria-label="RV history">
+    <section className={`grid gap-3 ${CARD}`} aria-label="RV history">
       <h3 className={HEADING}>RV history</h3>
       <p className="text-small text-text-small-strong">
         {count
