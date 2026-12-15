@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { scrubbedDrivers } from "./components/AssumptionsScrubberRail";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
 import { HeaderBar } from "./components/HeaderBar";
 import { KpiStrip } from "./components/KpiStrip";
@@ -76,17 +77,6 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
     manualOverrides: {},
     ...saved,
   };
-}
-
-// Drivers the analyst has moved off the baseline, counted across both cases.
-function scrubbedDrivers({ base, downside }: AnalystState["assumptions"]): number {
-  return [base, downside].reduce(
-    (total, side) =>
-      total +
-      Object.values(side.deltas).filter((list) => list.some((delta) => delta !== 0)).length +
-      (side.cashSweep ? 1 : 0),
-    0,
-  );
 }
 
 function onHashChange(changed: () => void): () => void {

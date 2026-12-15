@@ -27,9 +27,12 @@ const GROUP_STYLE: Record<ModelPeriod["group"], { title: string; tone: string }>
 
 const AS_REPORTED = "As reported";
 
+// A scrolling grid is a named region the keyboard can focus to scroll it.
+const SCROLL_FOCUS = { tabIndex: 0 };
+
 type Line =
   | { kind: "section"; section: ModelSection; no: number }
-  | { kind: "row"; row: ModelRow; no: number; depth: number; parent: boolean };
+  | { kind: "row"; row: ModelRow; no: number; depth: number; parent: boolean; printed: boolean };
 
 // Row numbers follow the engine's coordinates: headings on row 1, then each section's title row and
 // its rows, whether or not a group is folded away.
@@ -65,7 +68,14 @@ function layout(
     for (const row of section.rows) {
       no += 1;
       if ((section.title === AS_REPORTED && !asReportedOpen) || hidden(row)) continue;
-      lines.push({ kind: "row", row, no, depth: depthOf(row), parent: parents.has(row.id) });
+      lines.push({
+        kind: "row",
+        row,
+        no,
+        depth: depthOf(row),
+        parent: parents.has(row.id),
+        printed: section.title !== AS_REPORTED,
+      });
       rows.push(row);
     }
   }
@@ -101,7 +111,7 @@ export function ModelSheet({
   periods: readonly ModelPeriod[];
   editable: boolean;
   selected: CellRef | null;
-  onSelect: (cell: CellRef) => void;
+  onSelect: (cell: CellRef | null) => void;
   highlighted: ReadonlySet<string>;
   onCommit: (cell: CellRef, text: string) => void;
   onClear: (cell: CellRef) => void;
@@ -117,12 +127,30 @@ export function ModelSheet({
     [model, folded, asReportedOpen],
   );
   const selectedKey = selected === null ? null : keyOf(selected.rowId, selected.periodId);
+  const visible =
+    selected !== null &&
+    rows.some((row) => row.id === selected.rowId) &&
+    periods.some((period) => period.id === selected.periodId);
+  // The one cell in the tab order: the selection, else the first cell drawn.
+  const first =
+    rows[0] === undefined || periods[0] === undefined ? null : keyOf(rows[0].id, periods[0].id);
+  const tabKey = visible ? selectedKey : first;
+  const wasEditing = useRef(false);
 
-  // Keyboard moves follow the selection: focus the cell it lands on, when focus is in the grid.
+  // A selection that a toggle or a fold has hidden is dropped.
+  useEffect(() => {
+    if (selected !== null && !visible) onSelect(null);
+  }, [selected, visible, onSelect]);
+
+  // Keyboard moves follow the selection: focus the cell it lands on, when focus is in the grid or
+  // an inline edit has just closed and left it on the page body.
   useEffect(() => {
     const grid = table.current;
+    const closed = wasEditing.current && editing === null;
+    wasEditing.current = editing !== null;
     if (selectedKey === null || editing !== null || grid === null) return;
-    if (!grid.contains(grid.ownerDocument.activeElement)) return;
+    const active = grid.ownerDocument.activeElement;
+    if (!grid.contains(active) && !(closed && active === grid.ownerDocument.body)) return;
     for (const cell of grid.querySelectorAll<HTMLElement>("[data-cell]")) {
       if (cell.dataset.cell === selectedKey) cell.focus();
     }
@@ -176,7 +204,7 @@ export function ModelSheet({
   };
 
   const paste = (event: ClipboardEvent) => {
-    if (!editable || selected === null) return;
+    if (!editable || selected === null || editing !== null) return;
     const grid = parseTsvPaste(event.clipboardData.getData("text/plain"));
     const r0 = rows.findIndex((row) => row.id === selected.rowId);
     const c0 = periods.findIndex((period) => period.id === selected.periodId);
@@ -194,7 +222,7 @@ export function ModelSheet({
       });
     });
     const count = Object.keys(values).length;
-    onPaste(values);
+    if (count > 0) onPaste(values);
     setStatus(
       skipped > 0
         ? `Pasted ${String(count)} values; skipped ${String(skipped)} read-only cells`
@@ -215,7 +243,12 @@ export function ModelSheet({
 
   return (
     <div className="space-y-1">
-      <div className="max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card">
+      <div
+        {...SCROLL_FOCUS}
+        role="region"
+        aria-label="Model grid"
+        className="max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card"
+      >
         <table
           ref={table}
           role="grid"
@@ -265,7 +298,10 @@ export function ModelSheet({
           <tbody>
             {lines.map((line) =>
               line.kind === "section" ? (
-                <tr key={line.section.id}>
+                <tr
+                  key={line.section.id}
+                  className={line.section.title === AS_REPORTED ? "print:hidden" : undefined}
+                >
                   <td
                     className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
                   >
@@ -298,7 +334,7 @@ export function ModelSheet({
                   </th>
                 </tr>
               ) : (
-                <tr key={line.row.id}>
+                <tr key={line.row.id} className={line.printed ? undefined : "print:hidden"}>
                   <td
                     className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
                   >
@@ -342,6 +378,7 @@ export function ModelSheet({
                         row={line.row}
                         evaluated={evaluated}
                         selected={key === selectedKey}
+                        tabbable={key === tabKey}
                         lit={highlighted.has(key)}
                         editing={editing === key}
                         editable={editable}
@@ -389,6 +426,7 @@ function SheetCell({
   row,
   evaluated,
   selected,
+  tabbable,
   lit,
   editing,
   editable,
@@ -402,6 +440,7 @@ function SheetCell({
   row: ModelRow;
   evaluated: EvaluatedModel;
   selected: boolean;
+  tabbable: boolean;
   lit: boolean;
   editing: boolean;
   editable: boolean;
@@ -416,9 +455,13 @@ function SheetCell({
   const overridden = cell?.isOverridden === true;
   const tone = [
     "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums",
-    isRatio(row) ? "not-italic text-text-secondary" : "text-text-primary",
+    overridden
+      ? "text-pastel-amber-ink"
+      : isRatio(row)
+        ? "not-italic text-text-secondary"
+        : "text-text-primary",
     isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
-    overridden ? "border-b border-dotted border-warning-mark text-pastel-amber-ink" : "border-b",
+    "border-b",
     lit ? "bg-surface-selected ring-1 ring-inset ring-action" : "",
     selected ? "ring-2 ring-inset ring-action" : "",
     editable && row.editable ? "cursor-cell" : "",
@@ -426,7 +469,7 @@ function SheetCell({
   return (
     <td
       role="gridcell"
-      tabIndex={selected ? 0 : -1}
+      tabIndex={tabbable ? 0 : -1}
       aria-selected={selected}
       data-cell={cellKey}
       data-highlighted={lit ? "true" : undefined}
@@ -447,6 +490,8 @@ function SheetCell({
           onCommit={onCommit}
           onCancel={onCancel}
         />
+      ) : overridden ? (
+        <span className="border-b border-dotted border-warning-mark">{text}</span>
       ) : (
         text
       )}

@@ -125,8 +125,20 @@ function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, Dr
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 
+const moved = (list: readonly number[] | undefined): boolean =>
+  list?.some((delta) => delta !== 0) === true;
+
 const isChanged = (side: CaseAssumptions): boolean =>
-  side.cashSweep || Object.values(side.deltas).some((list) => list.some((delta) => delta !== 0));
+  side.cashSweep || Object.values(side.deltas).some(moved);
+
+// Drivers the analyst has moved off the baseline, counted across both cases.
+export function scrubbedDrivers({ base, downside }: ModelAssumptionsState): number {
+  return [base, downside].reduce(
+    (total, side) =>
+      total + Object.values(side.deltas).filter(moved).length + (side.cashSweep ? 1 : 0),
+    0,
+  );
+}
 
 export function Segments<T extends string | number>({
   label,
@@ -230,6 +242,7 @@ export function AssumptionsScrubberRail({
                 key={id}
                 label={driver.label}
                 value={read(id)}
+                changed={scope === "all" ? moved(current.deltas[id]) : undefined}
                 unit={driver.unit ?? model.unit ?? ""}
                 step={driver.step}
                 min={driver.min}
@@ -263,12 +276,21 @@ export function AssumptionsScrubberRail({
       ))}
       {!reader && isChanged(current) && (
         <div className="flex gap-2">
-          {caseId === "base" && (
+          {caseId === "base" && spec.downside_years.length > 0 && (
             <button
               type="button"
               className={`${BUTTON} flex-1 border border-border-container text-text-primary hover:bg-surface-subtle`}
               onClick={() => {
-                onAssumptions({ ...assumptions, downside: current });
+                const keep = spec.downside_years.length;
+                onAssumptions({
+                  ...assumptions,
+                  downside: {
+                    ...current,
+                    deltas: Object.fromEntries(
+                      Object.entries(current.deltas).map(([id, list]) => [id, list.slice(0, keep)]),
+                    ),
+                  },
+                });
               }}
             >
               Copy Base to Downside

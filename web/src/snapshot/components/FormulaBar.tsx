@@ -109,7 +109,10 @@ export function FormulaBar({
           Manual override
         </span>
       ) : (
-        <span className="min-w-0 flex-1 truncate font-mono text-sm text-text-primary">
+        <span
+          title={formula.expression}
+          className="min-w-0 flex-1 truncate font-mono text-sm text-text-primary"
+        >
           {formula.expression}
         </span>
       )}
@@ -117,7 +120,7 @@ export function FormulaBar({
         {canEdit && (
           <CommitInput
             key={`${rowId}:${periodId}:${display}`}
-            initial={display}
+            initial={display === "–" ? "" : display}
             label="Cell value"
             className="min-h-8 w-32 rounded-ds-xs border border-border-control bg-surface-card px-2 text-right font-mono text-sm tabular-nums text-text-primary"
             onCommit={onCommit}

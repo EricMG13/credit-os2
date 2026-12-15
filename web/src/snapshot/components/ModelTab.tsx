@@ -8,7 +8,7 @@ import {
   type EvaluatedModel,
 } from "../engines/modelEngine";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
-import { AssumptionsScrubberRail, Segments } from "./AssumptionsScrubberRail";
+import { AssumptionsScrubberRail, scrubbedDrivers, Segments } from "./AssumptionsScrubberRail";
 import { FormulaBar, type CellRef } from "./FormulaBar";
 import { ModelSheet } from "./ModelSheet";
 import { BUTTON } from "./Panel";
@@ -120,7 +120,7 @@ export function ModelTab({
           <button type="button" className={TOGGLE} onClick={resetAll}>
             Reset all overrides
             <span className="rounded-ds-xs bg-surface-subtle px-1.5 font-mono text-xs">
-              {evaluated.overrideCount}
+              {evaluated.overrideCount + scrubbedDrivers(analyst.assumptions)}
             </span>
           </button>
         )}

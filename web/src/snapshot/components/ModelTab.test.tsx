@@ -208,6 +208,7 @@ beforeEach(() => {
   window.location.hash = "#model";
   // jsdom does not implement pointer capture.
   Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
 });
 
 afterEach(() => {
@@ -401,5 +402,104 @@ describe("the rest of the Snapshot follows the Model", () => {
     await screen.findByRole("region", { name: "Key figures" });
     expect(screen.getByTestId("kpi-ltmAdjEbitda")).toHaveTextContent("280.0");
     expect(screen.getByRole("link", { name: /Model and forecast/ })).toHaveTextContent("1 edited");
+  });
+});
+
+describe("W3 fix round 1", () => {
+  it("S-1: a cell hidden by a toggle is no longer selected and the grid stays reachable", () => {
+    draw();
+    click("Show quarters");
+    fireEvent.click(cellAt("r-rev", "Q1"));
+    expect(screen.getByText("B3")).toBeInTheDocument();
+    click("Show quarters");
+    expect(screen.queryByText("B3")).not.toBeInTheDocument();
+    expect(screen.getByText("Select a cell to see how it is worked.")).toBeInTheDocument();
+    const tabbable = document.querySelectorAll('[data-cell][tabindex="0"]');
+    expect(tabbable).toHaveLength(1);
+  });
+
+  it("S-1: folding the row that holds the selection clears it", () => {
+    draw();
+    fireEvent.click(cellAt("r-yoy", "B1"));
+    click("Collapse Revenue");
+    expect(screen.getByText("Select a cell to see how it is worked.")).toBeInTheDocument();
+  });
+
+  it("Q-1: a scrubber box accepts an emptied box and a key-by-key negative", () => {
+    draw();
+    const box = field("Revenue growth");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "2" } });
+    fireEvent.change(box, { target: { value: "" } });
+    expect(box).toHaveValue(null);
+    fireEvent.change(box, { target: { value: "-" } });
+    fireEvent.change(box, { target: { value: "-2.5" } });
+    expect(box).toHaveValue(-2.5);
+    fireEvent.blur(box);
+    expect(box).toHaveValue(-2.5);
+  });
+
+  it("Q-2: Enter and Escape on an inline edit return focus to the cell", () => {
+    draw();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    cellAt("r-rev", "B1").focus();
+    press(cellAt("r-rev", "B1"), "Enter");
+    const box = screen.getByRole("textbox", { name: "Edit Revenue" });
+    fireEvent.change(box, { target: { value: "1400" } });
+    press(box, "Enter");
+    expect(cellAt("r-rev", "B1")).toHaveFocus();
+    press(cellAt("r-rev", "B1"), "ArrowRight");
+    expect(cellAt("r-rev", "B2")).toHaveFocus();
+    press(cellAt("r-rev", "B2"), "Enter");
+    press(screen.getByRole("textbox", { name: "Edit Revenue" }), "Escape");
+    expect(cellAt("r-rev", "B2")).toHaveFocus();
+  });
+
+  it("Q-3: the scroll region is named and focusable; the formula text has a title", () => {
+    draw();
+    const region = screen.getByRole("region", { name: "Model grid" });
+    expect(region).toHaveAttribute("tabindex", "0");
+    fireEvent.click(cellAt("r-rev", "B1"));
+    expect(screen.getByText("Baseline run figure")).toHaveAttribute("title", "Baseline run figure");
+  });
+
+  it("S-3: As reported rows are hidden from print", () => {
+    draw();
+    click("As reported");
+    expect(cellAt("r-rep", "B1").closest("tr")).toHaveClass("print:hidden");
+  });
+
+  it("S-5: the reset badge counts scrubbed drivers too", () => {
+    draw();
+    drag("Revenue growth", 100, 120);
+    fireEvent.pointerUp(field("Revenue growth"), { pointerId: 1 });
+    expect(screen.getByRole("button", { name: /Reset all overrides/ })).toHaveTextContent("1");
+  });
+
+  it("Q-4: an overridden cell keeps its hairline left border and one text colour", () => {
+    draw();
+    enter("r-rev", "B1", "1400");
+    const td = cellAt("r-rev", "B1");
+    expect(td).toHaveClass("border-l", "border-border-hairline");
+    expect(td).not.toHaveClass("border-dotted");
+    expect(td).not.toHaveClass("text-text-primary");
+  });
+
+  it("Q-5: paste into an open editor is left to the editor", () => {
+    draw();
+    fireEvent.click(cellAt("r-rev", "B1"));
+    press(cellAt("r-rev", "B1"), "Enter");
+    const box = screen.getByRole("textbox", { name: "Edit Revenue" });
+    fireEvent.paste(box, { clipboardData: { getData: () => "1400\t1500" } });
+    expect(cellAt("r-rev", "B2")).not.toHaveAttribute("data-overridden");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("S-4: All scope shows a driver as changed when any year moved", () => {
+    draw();
+    click("Y2");
+    fireEvent.change(field("Revenue growth"), { target: { value: "2" } });
+    click("All");
+    expect(screen.getByRole("button", { name: "Reset Revenue growth" })).toBeInTheDocument();
   });
 });
