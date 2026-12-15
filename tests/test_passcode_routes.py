@@ -1,8 +1,9 @@
-"""B3b answer key, part 1: sign in, use an invite, sign out (K3.1 to K3.5, K3.14).
+"""B3b answer key, part 1: the harness the other files import, and K3.1 (cookies, HTTPS, device
+cookies), K3.2, K3.3, K3.4 (a good code, every refusal alike) and K3.14 (sign-out). K3.4's 422 and
+lock and all of K3.5 are in ``test_passcode_limits.py``.
 
-The application's own server runs behind the test-only switch; every request is a real HTTP request
-and a hash is counted by watching the real ``hashlib.scrypt``. Expected values are written here by
-hand. The helpers are imported by ``test_passcode_limits.py`` and ``test_passcode_admin.py``.
+The server runs behind the test-only switch; every request is real HTTP and a hash is counted by
+watching ``hashlib.scrypt``. The helpers are imported by the other three files.
 """
 
 from __future__ import annotations

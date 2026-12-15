@@ -1,5 +1,7 @@
-"""B3b answer key, part 3: secrets in logs and replies (K3.8), a full minute, every kind of refusal
-counted in its own bucket, the shape of a success, and the switch off.
+"""B3b answer key, part 3 (lands after routes and limits): K3.8 secrets in logs and replies; the
+service-wide limit when full (device tokens, locks, refusals that take no place); one count per
+kind of refusal and the six-attempt lock on both posts; the shape of a success over HTTP and HTTPS;
+email case and spaces; sign-out and the device; the switch off; no-store and no-referrer headers.
 
 The server, requests and accounts come from ``test_passcode_routes``; the clock and hash hooks from
 ``test_passcode_limits``. A full minute is made cheaply: five wrong sign-ins lock one email, and
@@ -25,6 +27,7 @@ from deploy_workflow.accounts import attempts, invites
 
 BUSY = {"error": "busy"}
 LOCKED = {"error": "locked"}
+SIGN_IN_FIRST = {"error": "sign in first"}
 NEEDS = "SELECT bucket, failed_count, locked_until IS NOT NULL FROM sign_in_attempts"
 
 
@@ -65,6 +68,7 @@ def test_k38_no_log_record_or_reply_holds_a_passcode_code_or_token(
         rt.new_passcode(),
         rt.other_code(),
     )
+    too_short, locked_email = secrets.token_urlsafe(8)[:11], rt.fresh_email()
     user, (invited, code) = rt.make_user(site), rt.make_invited(site)
     twin, (twin_invited, twin_code) = rt.make_user(site), rt.make_invited(site)
     sent = [rt.Browser(rt.session_for(site, a), rt.device_for(site, a)) for a in (user, twin)]
@@ -73,9 +77,10 @@ def test_k38_no_log_record_or_reply_holds_a_passcode_code_or_token(
         rt.use_invite(site, invited.email, code, chosen, sent[0]),
         rt.sign_in(site, user.email, wrong, sent[0]),
         rt.use_invite(site, invited.email, bad_code, wrong, sent[0]),
-        rt.use_invite(site, invited.email, code, "short", sent[0]),  # 422
-        *[rt.sign_in(site, rt.fresh_email(), wrong) for _ in range(6)],  # five 401, then a lock
+        rt.use_invite(site, invited.email, code, too_short, sent[0]),  # 422
+        *[rt.sign_in(site, locked_email, wrong, sent[0]) for _ in range(6)],  # five 401, a lock
     ]
+    assert replies[4].status == 422 and replies[-1].status == 429
     with site.db() as db:
         write(db, TRIGGERS["sessions"])
     failed = [
@@ -92,6 +97,7 @@ def test_k38_no_log_record_or_reply_holds_a_passcode_code_or_token(
         code,
         bad_code,
         twin_code,
+        too_short,
         str(invites.normalise_code(code)),
     ]
     secret_texts += [str(invites.normalise_code(bad_code)), str(invites.normalise_code(twin_code))]
@@ -103,8 +109,8 @@ def test_k38_no_log_record_or_reply_holds_a_passcode_code_or_token(
     )
     for secret in secret_texts:
         assert secret and secret not in logged, "log"
-    for secret in secret_texts[:7]:
-        assert secret not in shown, "reply"  # a token is in a success reply's cookie, nowhere else
+    for secret in secret_texts:  # a token is in a success reply's Set-Cookie, left out of `shown`
+        assert secret not in shown, "reply"
 
 
 def test_a_full_minute_also_refuses_unrecognised_device_tokens_as_busy(
@@ -123,7 +129,7 @@ def test_a_full_minute_also_refuses_unrecognised_device_tokens_as_busy(
     for answer in (
         rt.sign_in(site, ann.email, typed, rt.Browser(None, made_up)),
         rt.sign_in(site, ann.email, typed, rt.Browser(None, theirs)),
-        rt.use_invite(site, rt.fresh_email(), rt.other_code(), typed, rt.Browser(None, mine)),
+        rt.use_invite(site, ann.email, rt.other_code(), typed, rt.Browser(None, mine)),
         rt.use_invite(site, rt.fresh_email(), rt.other_code(), typed, rt.Browser(None, made_up)),
     ):
         assert (answer.status, answer.json) == (429, BUSY)
@@ -235,6 +241,32 @@ def test_six_invite_attempts_lock_every_kind_of_refusal_alike(
     assert len({tuple(a.shape for a in run) for run in runs.values()}) == 1
 
 
+def test_six_invite_attempts_lock_a_disabled_an_expired_and_a_no_invite_account_alike(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    off, off_code = rt.make_invited(site)
+    old, old_code = rt.make_invited(site)
+    bare = rt.make_user(site)  # an account that holds no invite
+    with site.db() as db:
+        write(db, "UPDATE accounts SET disabled=1 WHERE id=?", off.id)
+        write(db, "UPDATE invites SET expires_at=? WHERE account_id=?", rt.PAST, old.id)
+    kinds = {
+        "disabled": (off.email, off_code),
+        "expired": (old.email, old_code),
+        "no invite": (bare.email, rt.other_code()),
+    }
+    runs = {
+        kind: run_six(
+            site,
+            monkeypatch,
+            lambda e=e, c=c: rt.use_invite(site, e, c, rt.new_passcode()),
+            attempts.invite_bucket(key_of(e)),
+        )
+        for kind, (e, c) in kinds.items()
+    }
+    assert len({tuple(a.shape for a in run) for run in runs.values()}) == 1
+
+
 @pytest.mark.parametrize("path", ["/auth/sign-in", "/auth/invite"])
 def test_a_success_has_one_body_and_one_set_of_cookie_flags_over_http_and_https(
     anywhere: Site, path: str
@@ -280,17 +312,24 @@ def test_sign_out_leaves_the_device_and_its_cookie_alone(site: Site) -> None:
 
 def test_with_the_switch_off_the_new_posts_are_not_served_and_change_nothing(today: Site) -> None:
     """Today's list fields are proved by tests/test_auth_admin_accounts.py (line 141), left out."""
-    admin = rt.make_user(today, "admin")
-    browser = rt.Browser(rt.session_for(today, admin))
-    before = rt.snapshot(today)
-    for path, body in (
-        ("/auth/sign-in", GOOD),
-        ("/auth/invite", GOOD | {"code": "7K3M-9QWX-2HPD"}),
+    admin, user = rt.make_user(today, "admin"), rt.make_user(today)
+    invited, code = rt.make_invited(today)
+    posts = (
+        ("/auth/sign-in", {"email": user.email, "passcode": prepared()[0]}),
+        ("/auth/invite", {"email": invited.email, "code": code, "passcode": rt.new_passcode()}),
         ("/auth/accounts", {"name": "Dana", "email": rt.fresh_email(), "profile_type": "reader"}),
-        (f"/auth/accounts/{admin.id}/reset", None),
-    ):
+        (f"/auth/accounts/{user.id}/reset", None),
+    )
+    before = rt.snapshot(today)
+    for path, body in posts:  # signed out: today's gate refuses them all
+        answer = rt.post(today, path, body)
+        assert (answer.status, answer.json, answer.cookies) == (401, SIGN_IN_FIRST, []), path
+    assert rt.snapshot(today) == before
+    browser = rt.Browser(rt.session_for(today, admin))
+    before = rt.snapshot(today)  # the Admin's own session row is part of the state now
+    for path, body in posts:  # signed in as an Admin: today's server has no such route
         answer = rt.post(today, path, body, browser)
-        assert answer.status >= 400 and answer.cookies == [], path
+        assert (answer.status, answer.cookies) == (404, []), path
     assert rt.snapshot(today) == before
 
 

@@ -1,10 +1,11 @@
-"""B3b answer key, part 3: the Admin routes (K3.10, K3.13) and the Admin rulings.
+"""B3b answer key, part 4 (lands last): the Admin routes. K3.10 (create, reset and list: fields,
+who may, the code shown once), K3.13 (reset yourself), a name that has run out, an Admin changed
+between the gate and the store, create errors, email in use, the reset order and body, a query,
+a cross-site post, and the four states at the routes' clock. The headers of these routes are
+checked in ``test_passcode_secrets.py``.
 
-``POST /auth/accounts``, ``POST /auth/accounts/<id>/reset`` and ``GET /auth/accounts`` on the
-application's own server behind the test-only switch. The server, requests and accounts come from
-``test_passcode_routes``, the hooks from ``test_passcode_limits``. Expected replies are written
-here by hand, from the spec's route table.
-No network beyond the test's own localhost server.
+The server, requests and accounts come from ``test_passcode_routes``, the hooks from
+``test_passcode_limits``. Expected replies are written by hand, from the spec's route table.
 """
 
 from __future__ import annotations

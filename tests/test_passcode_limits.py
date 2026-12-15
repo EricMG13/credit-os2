@@ -1,5 +1,7 @@
-"""B3b answer key, part 2: counts, limits, ordering and what a failure leaves (K3.5 and K3.9,
-K3.11, K3.12, the body, email and clock rulings; K3.4's 422 and lock). K3.8 is in
+"""B3b answer key, part 2 (lands after routes): K3.5 (a post from outside the page), K3.4's 422 and
+six-wrong-codes lock, the body-shape 400s, the email-outside-the-grammar 401, what a 401 leaves
+behind, K3.9 (thirty a minute, sixty-one seconds), K3.11 (five at once), K3.12 (a reset during the
+hash), the clock read again before step 3, and an error inside step 3. K3.8 is in
 ``test_passcode_secrets.py``.
 
 The server, requests and accounts come from ``test_passcode_routes``. The clock of the routes is
