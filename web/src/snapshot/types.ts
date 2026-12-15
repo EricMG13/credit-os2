@@ -371,7 +371,7 @@ export interface PortfolioOverride {
   confirmed: boolean;
 }
 
-type DriverId =
+export type DriverId =
   | "revenueGrowthPp"
   | "ebitdaMarginPp"
   | "capexPctRevenuePp"
