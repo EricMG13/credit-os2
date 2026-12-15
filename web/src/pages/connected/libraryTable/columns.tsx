@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Pin01 } from "@untitledui/icons";
 import type { DataTableColumn } from "@/components/application/table/data-table";
 import { StaleMark } from "@/components/gap/StaleMark";
 import { asOfDate } from "@/pages/connected/runFigures";
@@ -17,6 +18,7 @@ export type LibraryCellRender = {
   completeness?: (row: LibraryTableRow) => ReactNode;
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
+  pin?: (row: LibraryTableRow) => ReactNode;
   /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
   reportFolder?: (row: LibraryTableRow) => string | null;
   /** The Open link and "View in Coverage" link. */
@@ -39,6 +41,33 @@ type IssuerDisplay = Extract<LibraryDisplayRow, { kind: "issuer" }>;
 function issuerCell(read: (display: IssuerDisplay) => ReactNode) {
   return (display: LibraryDisplayRow): ReactNode =>
     display.kind === "issuer" ? read(display) : null;
+}
+
+export function IssuerPinButton({
+  name,
+  pinned,
+  pending,
+  onToggle,
+}: {
+  name: string;
+  pinned: boolean;
+  pending: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Pin ${name}`}
+      aria-pressed={pinned}
+      aria-disabled={pending}
+      className="inline-grid size-8 shrink-0 cursor-pointer place-items-center rounded-ds-xs border border-transparent text-text-secondary outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 aria-disabled:cursor-wait aria-pressed:border-current aria-pressed:bg-action-subtle aria-pressed:text-text-link print:hidden"
+      onClick={() => {
+        if (!pending) onToggle();
+      }}
+    >
+      <Pin01 aria-hidden="true" className="size-4" />
+    </button>
+  );
 }
 
 /** The reason the reply states for a missing `field`, when it states one. */
@@ -129,6 +158,7 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
               {display.row.issuer}
             </span>
           )}
+          {render.pin?.(display.row)}
         </span>
       )),
     },

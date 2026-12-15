@@ -57,6 +57,11 @@ yet. In short:
   | `--blue` | `#2563eb` | primary button |
   | `--scrollbar-thumb` | `#2b406f` | scroll bar |
   | `--focus` | `#8fbdff` | focus outline |
+  | `--field-border` | `#5a6f9c` | field border |
+  | `--field` | `#0a1330` | field ground |
+  | `--alert` | `#ffb4b4` | message line |
+  | `--blue-hover` | `#2f6bf0` | primary button on hover |
+  | `--on-blue` | `#ffffff` | text on the primary button |
 
 - **Layout:** each module page has fixed slots whatever its handoff holds.
 

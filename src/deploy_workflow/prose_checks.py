@@ -829,11 +829,14 @@ FIGURE_ADVICE = {
     "decimals": (
         "round to at most two decimals (eighth-point bond coupons such as 6.375% are permitted)."
     ),
-    "scale": "put a currency (`USD`, `GBP` or a symbol) before a scaled amount, or reword a count.",
+    "scale": (
+        "put a currency symbol or code before a scaled amount (`€250mm`, `CHF 250mm`), or reword "
+        "a count."
+    ),
     "unit": (
         "a number with no unit does not belong in a reader sentence: reword it in words or move "
         "it to a table, or add a unit or currency if it is an amount or ratio (for example "
-        "`USD 1,250 million` or `GBP 1,250 million`, `45%`, `3.1x`, `18 months`)."
+        "`€1.25bn` or `£250mm`, `45%`, `3.1x`, `18 months`)."
     ),
 }
 
@@ -1865,23 +1868,75 @@ def _rounding_match(figure: _Figure, held: list[_Figure]) -> bool:
     return any(_display_rounding_match(figure, h) for h in held)
 
 
-def _example_amount(figure: _Figure, held: list[_Figure]) -> str:
-    """The figure as the message's example writes it: no brackets, and its currency first (`USD 486
-    million`). A currency written outside the brackets is not in `figure`, so it is the one the
-    held figures it matches share."""
-    text = re.sub(r"[()]", "", figure.shown).strip()
-    word = _CURRENCY_WORD.search(text)
-    if word is not None:
-        if word.start() > 0:  # `486 USD million`: the currency goes before the number
-            text = f"{word[0]} {text[: word.start()]}{text[word.end() :]}"
-        return " ".join(text.split())
-    bare = figure._replace(negative=False, bracketed=False)
+_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£"}
+
+
+def _written_number(value: Decimal, places: int) -> str:
+    return f"{value:,.{places}f}"
+
+
+def _held_reading(figure: _Figure, held_fig: _Figure, *, allow_rounding: bool) -> bool:
+    """The held figure is the passage figure in its digits and unit (or, when `allow_rounding`, a
+    rounding of it), whatever sign it is held with."""
+    signed = figure._replace(negative=held_fig.negative, bracketed=held_fig.bracketed)
+    if held_fig.number == figure.number and _exact_match(signed, [held_fig]):
+        return True
+    return allow_rounding and _rounding_match(signed, [held_fig])
+
+
+def _example_currency(figure: _Figure, held: list[_Figure], *, allow_rounding: bool) -> str | None:
+    """The currency code the example writes: the figure's own, or the one the held figures it
+    matches share (a currency written outside the brackets is not in `figure`)."""
+    if figure.currency is not None:
+        return _figure_key(figure)[3]
     codes = {
-        _figure_key(h)[3]
-        for h in held
-        if (h.number == figure.number and _exact_match(bare, [h])) or _rounding_match(bare, [h])
+        _figure_key(h)[3] for h in held if _held_reading(figure, h, allow_rounding=allow_rounding)
     } - {None}
-    return f"{codes.pop()} {text}" if len(codes) == 1 else text
+    return codes.pop() if len(codes) == 1 else None
+
+
+def _example_candidates(figure: _Figure, code: str) -> list[str]:
+    """The money style (`$486mm`, `€1.53bn`, `CHF 486mm`) for an amount, the preferred reading
+    first and the exact one last; none for a unit that is not a scale (`%`, `x`, `bp`)."""
+    head = _SYMBOLS.get(code) or f"{code} "
+    sign = "-" if figure.negative and not figure.bracketed else ""
+    value, places = Decimal(figure.number), figure.raw_places
+
+    def write(amount: Decimal, places: int, tail: str) -> str:
+        return f"{sign}{head}{_written_number(amount, places)}{tail}"
+
+    tails = {None: "", "k": "k", "b": "bn", "t": " trillion"}
+    if figure.unit in tails:
+        return [write(value, places, tails[figure.unit])]
+    if figure.unit != "m":
+        return []
+    readings = [write(value, places, "mm")]
+    if value >= 1000:
+        size = len(figure.number) + 8
+        with localcontext(Context(prec=size, Emax=max(size, 999))):
+            billions = (value / 1000).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        readings.insert(0, write(billions, 2, "bn"))
+    return readings
+
+
+def _example_amount(figure: _Figure, held: list[_Figure], *, allow_rounding: bool = True) -> str:
+    """The figure as the message's example writes it: no brackets, in the money style, with its
+    currency. A scaled amount in millions of 1,000 or more is offered in `bn` only when that
+    reading, put in the passage, is held (as the same call reads it: with rounding only if
+    `allow_rounding`); with no currency known the figure is shown as written, without its
+    brackets, and a decimal duration keeps its word."""
+    text = " ".join(re.sub(r"[()]", "", figure.shown).split())
+    if figure.duration is not None:
+        return f"{text} {figure.duration}s"
+    code = _example_currency(figure, held, allow_rounding=allow_rounding)
+    readings = _example_candidates(figure, code) if code else []
+    for reading in readings:
+        found = _figures(reading, passage=True)
+        if len(found) == 1 and any(
+            _held_reading(found[0], h, allow_rounding=allow_rounding) for h in held
+        ):
+            return reading
+    return readings[-1] if readings else text
 
 
 def _is_held(figure: _Figure, held: list[_Figure], allow_rounding: bool) -> bool:
@@ -1921,7 +1976,9 @@ def _currency_problem(figure: _Figure, apart: list[_Figure], allow_rounding: boo
     )
 
 
-def _bracket_problem(figure: _Figure, held: list[_Figure], allow_rounding: bool) -> str | None:
+def _bracket_problem(
+    figure: _Figure, held: list[_Figure], allow_rounding: bool, exact_examples: bool = False
+) -> str | None:
     """The refusal for a positive figure written alone in brackets that `held` holds without."""
     if not figure.bracketed:
         return None
@@ -1933,29 +1990,47 @@ def _bracket_problem(figure: _Figure, held: list[_Figure], allow_rounding: bool)
         or (allow_rounding and _rounding_match(bare, stated))
     ):
         return None
-    text = _example_amount(figure, stated)
+    shown = figure
+    if exact_examples:
+        # CP-8 compares digits: offer the held figure's own, not the passage's rounding of them.
+        own = next(
+            (h for h in stated if _held_reading(bare, h, allow_rounding=allow_rounding)), None
+        )
+        if own is not None:
+            shown = figure._replace(
+                number=own.number,
+                raw_places=own.raw_places,
+                unit=own.unit or own.inferred_scale or figure.unit,
+            )
+    text = _example_amount(shown, stated, allow_rounding=allow_rounding and not exact_examples)
     return (
         f'"{figure.shown}" does not match the handoff: alone in brackets, it is read as a '
-        "minus. If it is positive, write it without the brackets, or with words inside "
-        f"them, for example (of {text}). If it is negative, write it with a minus sign "
-        "and hold that negative figure in a table."
+        "minus. If it is positive, write it without the brackets, for example "
+        f"`{text}`. If it is negative, write it with a minus sign and hold that negative "
+        "figure in a table."
     )
 
 
 def _fidelity_problem(
-    figure: _Figure, held: list[_Figure], *, allow_rounding: bool = False
+    figure: _Figure,
+    held: list[_Figure],
+    *,
+    allow_rounding: bool = False,
+    exact_examples: bool = False,
 ) -> str | None:
     """Why a passage figure is not held in the handoff, or None: 12.3% is not (12.3)%, 4.1x is
     not 4.1%, 250 thousand is not 250 million; when `allow_rounding` is True, coarser display
     rounding and scale-equivalent currency shorthand match. A held figure of another known
-    currency holds nothing (a bare `$` agrees with any dollar)."""
+    currency holds nothing (a bare `$` agrees with any dollar). `exact_examples` keeps the digits
+    of the example the message offers (a module whose check compares digits); it does not change
+    the verdict."""
     known = figure.ccy is not None  # a figure with no currency agrees with every held figure
     usable = [h for h in held if _ccy_agree(figure.ccy, h.ccy)] if known else held
     same = [h for h in held if h.number == figure.number]
     where = "elsewhere in the handoff (tables, calculations or other findings)"
     if _is_held(figure, usable, allow_rounding):
         return None
-    if problem := _bracket_problem(figure, usable, allow_rounding):
+    if problem := _bracket_problem(figure, usable, allow_rounding, exact_examples):
         return problem
     apart = [h for h in held if not _ccy_agree(figure.ccy, h.ccy)] if known else []
     if apart and (problem := _currency_problem(figure, apart, allow_rounding)):
@@ -2312,10 +2387,20 @@ def _stated(line: str) -> str:
     return "|".join(_stated_cell(cell) for cell in line.split("|"))
 
 
-_NOTE_ONLY = (
-    '"{}" appears only in a note beside a different table value, and a note states no value: '
-    "state the sourced figure for this metric as a table value with its sign, unit and scale, "
-    "or correct the passage against that metric's evidence."
+_HELD_ONLY = (
+    '"{shown}" does not match the handoff: the handoff holds it {reason}. {fix} Or correct the '
+    "passage against that metric's evidence."
+)
+_FIX_NOTE = "Hold the figure in a table cell of its own, without brackets, for example `{text}`."
+_FIX_BRACKETS = (
+    "If it is positive, hold it in a table cell of its own, without brackets, for example "
+    "`{text}`; if it is negative, write the passage figure with a minus sign, `-{text}`."
+)
+_IN_BRACKETS = "only in brackets, as {written}, and alone in brackets a figure reads as a minus"
+_IN_A_NOTE = "only in a note beside a different table value, and a note states no value"
+_IN_BOTH = (
+    "only in brackets, as {written}, and in a note beside a different table value; alone in "
+    "brackets a figure reads as a minus, and a note states no value"
 )
 
 
@@ -2385,10 +2470,46 @@ def _bare_number_problem(
     return _currency_problem(figure, apart, True)
 
 
-def figure_issues(text: str) -> tuple[str, ...]:
+def _held_only_in(
+    figure: _Figure, held: list[_Figure], noted: list[_Figure], *, exact: bool = False
+) -> str | None:
+    """Why a passage figure is refused though its digits and unit are held, only in brackets,
+    only in a note beside a table value, or both; None where it is neither (the digits are held
+    with another unit, or not at all)."""
+    if figure.bracketed:
+        return None
+
+    def own_currency(figures: list[_Figure]) -> list[_Figure]:
+        return [h for h in figures if _ccy_agree(figure.ccy, h.ccy)]
+
+    same = [h for h in held if h.number == figure.number]
+    bracketed = [
+        h
+        for h in own_currency(same)
+        if h.bracketed
+        and not figure.negative
+        and _exact_match(figure._replace(negative=h.negative, bracketed=h.bracketed), [h])
+    ]
+    if len(bracketed) < len(same):
+        # The digits are also held with another unit or currency: the general message says so.
+        return None
+    in_note = _fidelity_problem(figure, own_currency(noted)) is None
+    if not bracketed and not in_note:
+        return None
+    written = ", ".join(dict.fromkeys(h.shown for h in bracketed[:3]))
+    reason = (_IN_BOTH if in_note else _IN_BRACKETS) if bracketed else _IN_A_NOTE
+    text = _example_amount(figure, [*held, *noted], allow_rounding=False)
+    fix = (_FIX_BRACKETS if bracketed else _FIX_NOTE).format(text=text.removeprefix("-"))
+    if not bracketed and figure.negative:
+        fix = _FIX_NOTE.format(text=text)
+    return _HELD_ONLY.format(shown=figure.shown, reason=reason.format(written=written), fix=fix)
+
+
+def figure_issues(text: str, *, exact: bool = False) -> tuple[str, ...]:
     """Every figure of a reader passage not held, with its sign, unit and scale, in the handoff
     outside the reader passages (a note beside a table value holds only that value). Sentence
-    text only, as in the prose checks."""
+    text only, as in the prose checks. With `exact`, an amount the messages offer keeps its digits
+    (`$6,261mm`, not `$6.26bn`); which figures are refused does not change."""
     passages = _pooled(_findings_sections(text) or [])
     inside = {number for body in passages.values() for number, _ in body}
     inside |= _forecast_block_lines(text)
@@ -2405,13 +2526,11 @@ def figure_issues(text: str) -> tuple[str, ...]:
     issues = []
     for line in lines:
         for figure in dict.fromkeys(_figures(line.text, passage=True)):
-            problem = _fidelity_problem(figure, held, allow_rounding=True)
-            only_noted = all(h.number != figure.number for h in held)
+            problem = _fidelity_problem(figure, held, allow_rounding=True, exact_examples=exact)
             if problem is None:
                 problem = _bare_number_problem(figure, held, outside_text, named)
-            elif only_noted and _fidelity_problem(figure, noted) is None:
-                problem = _NOTE_ONLY.format(figure.shown)
             if problem is not None:
+                problem = _held_only_in(figure, held, noted, exact=exact) or problem
                 issues.append(f"Fidelity check, line {line.number}: {problem}")
     return tuple(issues)
 

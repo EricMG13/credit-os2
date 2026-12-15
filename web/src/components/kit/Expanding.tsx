@@ -1,7 +1,14 @@
 import { DisclosurePanel as AnimatedPanel } from "@animate-ui/react/primitives/react-aria/disclosure";
 import { ChevronRight } from "@untitledui/icons";
 import { AnimatePresence, MotionConfigContext, MotionGlobalConfig } from "motion/react";
-import { useContext, useState, type PropsWithChildren, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+  type ReactNode,
+} from "react";
 import { Button, Disclosure, DisclosurePanel, DisclosureStateContext } from "react-aria-components";
 import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
@@ -18,12 +25,32 @@ function Panel({ id, children }: PanelContent) {
   // when the preference changes, so the mounted controls keep focus and state.
   const [animated] = useState(() => !!browser.matchMedia && !instant);
   const open = state?.isExpanded;
+  const body = useRef<HTMLDivElement>(null);
+  // React Aria closes an open panel on a bubbled beforematch; stop it, then resend it above.
+  useEffect(() => {
+    const node = body.current;
+    if (!node || !open) return;
+    const keepOpen = (event: Event) => {
+      event.stopPropagation();
+      const root = node.parentElement?.parentElement;
+      if (root?.parentElement?.closest('[hidden="until-found"]')) {
+        root.dispatchEvent(new Event("beforematch", { bubbles: true }));
+      }
+    };
+    node.addEventListener("beforematch", keepOpen);
+    return () => {
+      node.removeEventListener("beforematch", keepOpen);
+    };
+  }, [open]);
+
   const motionState = open ? "" : "leaving";
 
   if (!animated) {
     return (
       <DisclosurePanel id={id} data-motion={motionState}>
-        {children}
+        <div ref={body} className="contents">
+          {children}
+        </div>
       </DisclosurePanel>
     );
   }
@@ -39,7 +66,9 @@ function Panel({ id, children }: PanelContent) {
         transition={ENVELOPE}
       >
         {/* Leave space for the report's 2px outline and 2px offset inside the panel mask. */}
-        <div style={{ padding: 4 }}>{children}</div>
+        <div ref={body} style={{ padding: 4 }}>
+          {children}
+        </div>
       </AnimatedPanel>
     </AnimatePresence>
   );
