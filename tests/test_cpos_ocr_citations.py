@@ -217,3 +217,25 @@ def test_an_answer_accepted_without_ocr_is_not_sent_back_on_resume(
     assert cpos._judge(task, raw, check, review) == ()
     # Judged afresh, the same answer is sent back for the OCR page.
     assert any("read by OCR" in issue for issue in cpos._checked_handoff(task, raw, check))
+
+
+def test_an_answer_sent_back_before_and_clean_now_is_judged_afresh_for_ocr(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sent back before for another issue that it no longer has, the answer would be newly
+    accepted: `cpos._judge` checks it as never judged, so an OCR page it cites is flagged."""
+    prepared, task, context = good_task(tmp_path, "CP-2")
+    pdf = _blank_image_pdf(1000, 700)
+    task = dataclasses.replace(task, sources={**task.sources, "annual.pdf": pdf})
+    text = answer(context, list(prepared.plan.layout.routes))
+    sha = hashlib.sha256(pdf).hexdigest()
+    text = text.replace("## Sources\n\n", f"## Sources\n\n- annual.pdf {sha}\n", 1)
+    raw = text.replace("Basis: annual.txt, page 2", "Basis: annual.pdf, page 1").encode()
+    check = cpos_launch.checker(prepared.layout)
+    _mock_ocr(monkeypatch, CHART_OCR)
+    review = tmp_path / "1.review.json"
+    earlier = {"response_sha256": hashlib.sha256(raw).hexdigest(), "issues": ["Another issue."]}
+    review.write_text(json.dumps(earlier))
+    issues = cpos._judge(task, raw, check, review)
+    assert "Another issue." not in issues
+    assert any("`annual.pdf` page 1 was read by OCR" in issue for issue in issues)
