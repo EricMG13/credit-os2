@@ -1694,83 +1694,8 @@ def _attach_inferred(
     return out
 
 
-_CURRENCY_HEADING = re.compile(
-    r"(?:currency|ccy)(?:\s+and\s+scale|\s*[&/]\s*scale)?", re.IGNORECASE
-)
-_OWN_AMOUNT_HEADING = re.compile(
-    r"amount(?: outstanding)?|principal(?: outstanding)?|outstanding|nominal|drawn|undrawn"
-    r"|commitment|committed|notional|face value"
-    r"|(?:principal|drawn|undrawn|committed|outstanding|facility|notional) amount",
-    re.IGNORECASE,
-)
-_SCALE_BRACKET = re.compile(rf"\s*\(\s*{_SCALE_WORDS}\s*\)$")
-_FOOTNOTE_MARKS = re.compile(r"(?:\s*(?:[*†‡¹²³⁴⁵⁶⁷⁸⁹⁰]|\[\d+\]))+$")
-_PLACEHOLDER_CELL = re.compile(r"[-–—]+|n/?a", re.IGNORECASE)
-
-
-def _plain_cell(text: str) -> str:
-    return _FOOTNOTE_MARKS.sub("", re.sub(r"[*_`]", "", text).strip())
-
-
-def _mentioned_ccys(text: str) -> list[str | None]:
-    return [_ccy(m["w"]) for m in _MENTION.finditer(_suffix_form(CODE.sub(" ", text)))]
-
-
-def _skip_total_ccy(row: list[str], col: int) -> bool:
-    return _plain_cell(row[0]).casefold() == "total" and (
-        col == 0 or _PLACEHOLDER_CELL.fullmatch(_plain_cell(row[col])) is not None
-    )
-
-
-def _currency_column(rows: list[list[str]], caption: str) -> tuple[int | None, set[int]]:
-    """The one `Currency` column of a table, and the columns whose amounts are in it: only the
-    headings of a figure that is its row's own amount (a carrying or market value, a revenue or a
-    rate may be in another currency or not be money). The column is read only when every row
-    states the same currency: with mixed rows it may be each row's denomination while the
-    amounts are all in one reporting currency. A row with no currency, or a `Total` row whose
-    currency cell is only a placeholder (or is column 0 itself), is skipped; a `Total` row
-    stating a currency is kept. The column is also skipped when the context above the table
-    names a different currency."""
-    plain = [_plain_cell(h) for h in rows[0]]
-    columns = [i for i, h in enumerate(plain) if _CURRENCY_HEADING.fullmatch(h)]
-    if len(columns) != 1:
-        return None, set()
-    col = columns[0]
-    stated = {
-        _declared_ccy(c[col], bare=True)
-        for c in rows[2:]
-        if col < len(c) and c[col] and not _skip_total_ccy(c, col)
-    }
-    named = _mentioned_ccys(caption)
-    if len(stated) != 1 or None in stated:
-        return None, set()
-    if any(other is None or not _ccy_agree(next(iter(stated)), other) for other in named):
-        return None, set()
-    own = {
-        i for i, h in enumerate(plain) if _OWN_AMOUNT_HEADING.fullmatch(_SCALE_BRACKET.sub("", h))
-    }
-    return col, own
-
-
-def _with_column_ccy(figures: list[_Figure], cell_text: str, ccy: str) -> list[_Figure]:
-    """The amount a cell holds on its own, in the currency its row's currency cell states."""
-    if len(figures) != 1:
-        return figures
-    fig = figures[0]
-    if (
-        fig.ccy is not None
-        or fig.unit in _ROUNDABLE_UNITS
-        or fig.duration
-        or fig.inferred_unit
-        or not _is_pure_numeric_cell(cell_text, fig, 1)
-    ):
-        return figures
-    return [fig._replace(ccy=ccy)]
-
-
-def _table_block_figures(block: list[str], caption: str = "") -> list[_Figure]:
-    raw_rows = [_raw_cells(line) for line in block]
-    rows = [[c.strip().strip("`* ") for c in r] for r in raw_rows]
+def _table_block_figures(block: list[str]) -> list[_Figure]:
+    rows = [_cells(line) for line in block]
     if len(rows) < 3 or not rows[1] or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
         return _figures("\n".join(block))
     headers = rows[0]
@@ -1779,18 +1704,12 @@ def _table_block_figures(block: list[str], caption: str = "") -> list[_Figure]:
     col_scales = [_declared_scale(h) for h in headers]
     col_units = [_declared_unit(h) for h in headers]
     col_ccys = [_declared_ccy(h) for h in headers]
-    ccy_col, own_cols = _currency_column(rows, caption)
     figures = _figures(block[0])
-    for line, raw in zip(block[2:], raw_rows[2:], strict=True):
+    for line in block[2:]:
         has_row_unit, row_scale, row_unit, row_ccy = _row_unit_override(line, unit_cols)
         # any other currency mention in the row makes the inferred one unknown
-        named = _mentioned_ccys(line)
-        row_ccy_cell = None
-        if ccy_col is not None and ccy_col < len(raw):
-            row_ccy_cell = _declared_ccy(raw[ccy_col], bare=True)
-        if any(other is None or not _ccy_agree(row_ccy_cell, other) for other in named):
-            row_ccy_cell = None
-        for idx, cell_text in enumerate(raw):
+        named = [_ccy(m["w"]) for m in _MENTION.finditer(CODE.sub(" ", line))]
+        for idx, cell_text in enumerate(_raw_cells(line)):
             inferred: tuple[str | None, str | None, str | None]
             if idx in non_value_cols:
                 inferred = (None, None, None)
@@ -1803,10 +1722,7 @@ def _table_block_figures(block: list[str], caption: str = "") -> list[_Figure]:
             scale, unit_inferred, ccy = inferred
             if any(other is None or not _ccy_agree(ccy, other) for other in named):
                 ccy = None
-            made = _attach_inferred(cell_text, scale, unit_inferred, ccy)
-            if row_ccy_cell and idx in own_cols:
-                made = _with_column_ccy(made, cell_text, row_ccy_cell)
-            figures.extend(made)
+            figures.extend(_attach_inferred(cell_text, scale, unit_inferred, ccy))
     return figures
 
 
@@ -1816,7 +1732,6 @@ def _held_figures(outside: list[str]) -> list[_Figure]:
     figures: list[_Figure] = []
     block: list[str] = []
     plain: list[str] = []
-    context: list[str] = []  # lines from the nearest heading, previous table, or fence
     fenced = False
 
     def flush_plain() -> None:
@@ -1826,28 +1741,21 @@ def _held_figures(outside: list[str]) -> list[_Figure]:
 
     def flush_block() -> None:
         if block:
-            figures.extend(_table_block_figures(block, "\n".join(context)))
+            figures.extend(_table_block_figures(block))
             block.clear()
-            context.clear()
 
     for line in outside:
         if line.lstrip().startswith(FENCE):
             flush_block()
             fenced = not fenced
             plain.append(line)
-            context.clear()
             continue
         if not fenced and line.lstrip().startswith("|"):
             flush_plain()
             block.append(line)
-            continue
-        flush_block()
-        plain.append(line)
-        if fenced or not line.strip():
-            continue
-        if line.lstrip().startswith("#"):
-            context.clear()
-        context.append(line)
+        else:
+            flush_block()
+            plain.append(line)
     flush_plain()
     flush_block()
     return figures

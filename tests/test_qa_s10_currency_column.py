@@ -1,11 +1,11 @@
-"""S10 currency, second part: the currency column and a bare number beside a stated other currency.
+"""S10 currency, second part: a bare number beside a stated other currency (rule 2; the Currency
+column rule was dropped, owner D1140, so a table's Currency column is scenery here).
 
 A refusal costs a paid retry, so most cases here are sentences that must pass."""
 
 import pytest
 
 from deploy_workflow.prose_checks import (
-    _held_figures,
     figure_issues,
     key_figures_issues,
     lead_issues,
@@ -58,23 +58,14 @@ CASES = [  # the trial's 31 cases: sentence, tables, whether it is refused
     ("GBP 428.5 million", DEBT, False),
     ("GBP 412.0 million", DEBT, False),
     ("GBP 0.86", DEBT, False),
-    # Changed from refused (D1124): the Currency column of DEBT gives each row's denomination and
-    # not every row's currency is the same, so no amount takes a currency from it.
+    # No amount takes a currency from a Currency column (the column rule was dropped, D1140).
     ("USD 500 million", DEBT, False),
     ("EUR 600 million", DEBT, False),
     ("EUR 3,100 million", PEERS, False),
     ("USD 9,400 million", PEERS, False),
     ("EUR 500 million", REPORTING, False),
     ("GBP 430 million", REPORTING, False),
-    ("USD 500 million", REPORTING, True),
-    ("EUR 486 million", AMOUNT_USD, True),
     ("USD 486 million", AMOUNT_USD, False),
-    (
-        "EUR 486 million",
-        table(["L", "Amount", "Currency and Scale"], ["A", "486", "USD millions"]),
-        True,
-    ),
-    ("EUR 486 million", table(["L", "Amount", "Currency and Scale"], ["A", "486", "US$m"]), True),
     (
         "EUR 486 million",
         table(["L", "Amount", "Currency"], ["A", "486", "USD reporting basis only"]),
@@ -121,84 +112,6 @@ CASES = [  # the trial's 31 cases: sentence, tables, whether it is refused
 @pytest.mark.parametrize(("sentence", "tables", "want"), CASES, ids=range(len(CASES)))
 def test_the_trial_cases(sentence: str, tables: str, want: bool) -> None:
     assert refused(sentence, tables) is want
-
-
-OWN_HEADINGS = [
-    "Amount",
-    "Principal",
-    "Drawn",
-    "Undrawn",
-    "Commitment",
-    "Committed",
-    "Notional",
-    "Face Value",
-    "Principal Amount",
-    "Drawn Amount",
-    "Undrawn Amount",
-    "Committed Amount",
-    "Outstanding Amount",
-    "Facility Amount",
-    "Notional Amount",
-    "Principal Outstanding",
-    "**amount**",
-]
-
-
-@pytest.mark.parametrize("heading", OWN_HEADINGS)
-@pytest.mark.parametrize("scaled", [False, True])
-def test_an_own_amount_heading_takes_the_currency_column(heading: str, scaled: bool) -> None:
-    head, cell = (f"{heading} (m)", "486") if scaled else (heading, "486 million")
-    assert refused("EUR 486 million", table(["L", head, "Currency"], ["A", cell, "USD"]))
-    assert not refused("USD 486 million", table(["L", head, "Currency"], ["A", cell, "USD"]))
-
-
-@pytest.mark.parametrize(
-    "heading",
-    [
-        "Carrying Value", "Book Value", "Fair Value", "Market Value", "Value", "Revenue", "EBITDA",
-        "Market Cap", "Spot Rate", "Coupon", "Tenor (years)", "Page", "Reporting Currency Amount",
-    ],
-)  # fmt: skip
-def test_any_other_heading_is_not_given_the_currency(heading: str) -> None:
-    assert not issues(
-        "EUR 486 million", table(["L", heading, "Currency"], ["A", "486 million", "USD"])
-    )
-
-
-@pytest.mark.parametrize(
-    "heading", ["Currency", "Ccy", "CURRENCY and scale", "*Currency* & scale", "Ccy / scale"]
-)
-def test_the_currency_headings_are_read(heading: str) -> None:
-    assert refused("EUR 486 million", table(["L", "Amount", heading], ["A", "486 million", "USD"]))
-
-
-@pytest.mark.parametrize(
-    "heading", ["Reporting Currency", "Revenue Currency / Region", "Period, currency and quantity"]
-)
-def test_other_currency_headings_are_not_read(heading: str) -> None:
-    assert not issues(
-        "EUR 486 million", table(["L", "Amount", heading], ["A", "486 million", "USD"])
-    )
-
-
-def test_two_currency_columns_give_no_currency() -> None:
-    both = table(["L", "Amount", "Currency", "Ccy"], ["A", "486 million", "USD", "USD"])
-    assert not issues("EUR 486 million", both)
-
-
-def test_a_row_that_names_another_currency_gives_no_currency() -> None:
-    row = table(["L", "Amount", "Currency"], ["A (EUR notes)", "486 million", "USD"])
-    assert not issues("EUR 486 million", row)
-
-
-@pytest.mark.parametrize("unit", ["%", "x"])
-def test_a_percentage_or_multiple_is_given_no_currency(unit: str) -> None:
-    held = table(["L", "Amount", "Currency", "Unit"], ["A", "486", "USD", unit])
-    assert issues("EUR 486", held) == ()
-
-
-def test_a_bare_dollar_in_the_column_is_a_dollar() -> None:
-    assert refused("EUR 486 million", table(["L", "Amount", "Currency"], ["A", "486 million", "$"]))
 
 
 # Rule 2: the names a sentence's currency can be written as.
@@ -278,54 +191,6 @@ def test_a_lead_and_a_key_figure_are_not_refused_by_the_bare_number_rule() -> No
     assert key_figures_issues(f"## Findings\n\n### Key figures\n\n{key}\n", cp1) == ()
 
 
-# Fix round 1 (Neon review, D1124): a Currency column of mixed rows is a denomination, not a unit.
-def by_currency(*rows: list[str]) -> str:
-    return "Debt by currency (EUR millions)\n\n" + table(["Item", "Currency", "Amount (m)"], *rows)
-
-
-MIXED_EUR = by_currency(
-    ["Notes", "EUR", "1,200"],
-    ["Notes", "USD", "720"],
-    ["Notes", "GBP", "480"],
-    ["Total", "", "2,400"],
-)
-FACILITIES = table(
-    ["Facility", "Currency", "Commitment (m)"],
-    ["Revolver", "USD", "540.0"],
-    ["Term A", "EUR", "125.0"],
-    ["Term B", "GBP", "255.0"],
-)
-
-
-@pytest.mark.parametrize(
-    ("sentence", "tables"),
-    [
-        ("EUR 720 million", MIXED_EUR),
-        ("EUR 480 million", MIXED_EUR),
-        ("USD 540.0 million", FACILITIES),
-        ("USD 125.0 million", FACILITIES),
-        ("USD 255.0 million", FACILITIES),
-    ],
-)
-def test_a_mixed_currency_table_is_not_read_for_its_rows(sentence: str, tables: str) -> None:
-    assert issues(sentence, tables) == ()
-
-
-def test_the_same_tables_with_one_currency_in_every_row_are_read() -> None:
-    one = by_currency(["Notes", "EUR", "1,200"], ["Notes", "EUR", "720"], ["Total", "EUR", "1,920"])
-    assert refused("USD 720 million", one)
-    assert not refused("EUR 720 million", one)
-    same = table(
-        ["Facility", "Currency", "Commitment (m)"], ["A", "USD", "540.0"], ["B", "USD", "125.0"]
-    )
-    assert refused("EUR 125.0 million", same)
-
-
-def test_a_mixed_register_without_a_total_row_is_not_read_a_miss_we_accept() -> None:
-    mixed = by_currency(["Notes", "EUR", "500"], ["Notes", "USD", "600"])
-    assert issues("USD 500 million", mixed) == ()
-
-
 SUFFIXES = ["mm", "mn", "mln", "mio", "bln", "bn", "tn", "trn", "k", "m", "b", "t"]
 BASES = [
     ("EUR", "EUR"),
@@ -343,92 +208,6 @@ def test_a_glued_scale_suffix_still_names_the_currency(code: str, base: str, suf
     assert not issues(*with_name(code, f"{base}{suffix}"))
     assert refused(*with_name(code, None))
     assert refused(*with_name(code, f"{base}{suffix}x"))  # a letter after the suffix is a word
-
-
-def column_figures(cell: str, currency: str = "USD") -> list[tuple[str, str | None]]:
-    rows = table(["L", "Amount", "Currency"], ["A", cell, currency]).splitlines()
-    return [(f.shown, f.ccy) for f in _held_figures(rows) if f.number != ""]
-
-
-@pytest.mark.parametrize(
-    "cell", ["486%", "4.2x", "250 bps", "5 years", "approx 486 million", "486 / 500"]
-)
-def test_a_cell_that_is_not_just_an_amount_gets_no_currency(cell: str) -> None:
-    figures = column_figures(cell)
-    assert figures  # the cell yields figures, so the check below is not vacuous
-    assert all(ccy is None for _, ccy in figures)
-
-
-def test_a_bracketed_amount_takes_the_rows_currency() -> None:
-    assert [ccy for _, ccy in column_figures("(486)")] == ["USD"]
-
-
-def test_an_amount_that_states_its_currency_keeps_it() -> None:
-    assert [ccy for _, ccy in column_figures("USD 486 million", "$")] == ["USD"]
-
-
-@pytest.mark.parametrize("heading", ["Currencyand scale", "Currency andscale", "Currency or scale"])
-def test_the_word_and_needs_spaces_in_a_currency_heading(heading: str) -> None:
-    held = table(["L", "Amount", heading], ["A", "486 million", "USD"])
-    assert not issues("EUR 486 million", held)
-
-
-# Fix round 2 (code review of PR 773)
-BONDS = table(
-    ["Bond", "Currency", "Amount (m)"], ["2029 notes", "USD", "486"], ["2031 notes", "USD", "300"]
-)
-
-
-def test_a_heading_naming_another_currency_stops_the_column_being_read() -> None:
-    held = "### Bonds (EUR millions)\n\n" + BONDS
-    assert issues("EUR 486 million", held) == ()
-    assert refused("GBP 486 million", "### Bonds (USD millions)\n\n" + BONDS)
-    assert refused("GBP 486 million", "### Bonds\n\n" + BONDS)
-    assert refused("GBP 486 million", "### Bonds (US$ millions)\n\n" + BONDS)
-    assert issues("EUR 486 million", "### Bonds (MEUR)\n\n" + BONDS) == ()
-
-
-def test_the_nearest_line_above_a_second_table_is_its_caption() -> None:
-    held = "### Bonds (EUR millions)\n\n" + table(["B", "P"], ["x", "1"]) + "\n\n" + BONDS
-    assert refused("GBP 486 million", held)
-
-
-def test_a_total_row_does_not_stop_the_column_being_read() -> None:
-    drawn = table(
-        ["Facility", "Currency", "Drawn (m)"], ["TLB", "EUR", "500"], ["**Total**", "", "500"]
-    )
-    assert refused("USD 500 million", drawn)
-    mixed = table(
-        ["Facility", "Currency", "Drawn (m)"],
-        ["TLB", "EUR", "500"],
-        ["RCF", "USD", "200"],
-        ["Total", "", "700"],
-    )
-    assert issues("GBP 500 million", mixed) == ()
-    assert issues("USD 500 million", mixed) == ()
-
-
-@pytest.mark.parametrize(
-    "heading",
-    [
-        "Amount Outstanding",
-        "Outstanding",
-        "Nominal",
-        "Amount*",
-        "Principal†",
-        "Drawn ‡",
-        "Notional²",
-    ]
-    + ["Amount [1]", "Nominal (m) [12]", "Amount outstanding (m)"],
-)
-def test_more_own_amount_headings_and_footnote_marks(heading: str) -> None:
-    cell = "486" if "(m)" in heading else "486 million"
-    assert refused("EUR 486 million", table(["L", heading, "Currency"], ["A", cell, "USD"]))
-
-
-def test_a_row_with_an_escaped_pipe_keeps_its_cells_in_step() -> None:
-    row = table(["L", "Amount", "Currency"], ["A \\| B", "486 million", "USD"])
-    assert refused("EUR 486 million", row)
 
 
 CANADIAN = table(["ID", "CAD millions"], ["A", "486"]) + "\n\n" + table(["L", "P"], ["N", "486"])
@@ -481,44 +260,6 @@ def test_prefixed_yen_and_yuan_headings_disambiguate(sign: str) -> None:
     assert issues("JPY 2 billion", yen) == ()
     assert refused("CNY 2 billion", yen)
     assert "JPY" in issues("CNY 2 billion", yen)[0]
-
-
-@pytest.mark.parametrize(("label", "placeholder"), [("_Total_", "—"), ("**Total**†", "N/A")])
-def test_a_formatted_total_row_with_placeholder_ccy_is_skipped(
-    label: str, placeholder: str
-) -> None:
-    drawn = table(
-        ["Facility", "Currency", "Drawn (m)"],
-        ["TLB", "EUR", "300"],
-        ["RCF", "EUR", "200"],
-        [label, placeholder, "500"],
-    )
-    assert refused("USD 300 million", drawn)
-
-
-def test_a_total_row_with_a_conflicting_currency_stops_the_column_being_read() -> None:
-    reporting = table(
-        ["Facility", "Currency", "Drawn (m)"],
-        ["TLB", "USD", "500"],
-        ["RCF", "USD", "200"],
-        ["**Total**", "EUR", "700"],
-    )
-    assert issues("EUR 500 million", reporting) == ()
-
-
-def test_a_row_mentioning_prefix_scale_other_currency_gives_no_currency() -> None:
-    row = table(
-        ["Bond", "Currency", "Amount (m)"],
-        ["2029 notes, 500 MEUR eq.", "USD", "486"],
-    )
-    assert issues("EUR 486 million", row) == ()
-
-
-def test_a_source_note_below_a_heading_does_not_erase_its_currency() -> None:
-    held = "### Bonds (EUR millions)\n*Source: FY25 Annual Report, Note 14.*\n\n" + BONDS
-    assert issues("EUR 486 million", held) == ()
-    reset = "### Other (EUR millions)\n\n### Bonds (USD millions)\n*Source: Note 14.*\n\n" + BONDS
-    assert refused("GBP 486 million", reset)
 
 
 def test_issuer_names_ending_in_nz_still_name_us_dollars() -> None:
