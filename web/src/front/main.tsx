@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import "./theme.css";
 import "./front.css";
 import { DotField } from "./field/DotField";
 import { Mark } from "./Mark";
