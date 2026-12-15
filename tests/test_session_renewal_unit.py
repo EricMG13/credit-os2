@@ -175,11 +175,24 @@ def test_a_locked_store_delays_the_reply_by_a_second_not_thirty(
     assert warnings == ["session renewal failed (SQLITE_BUSY)"]
 
 
+@pytest.mark.parametrize("route", ["raises", "returns"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        sqlite3.OperationalError("database is locked"),
+        sqlite3.DatabaseError("file is not a database"),
+        store.StoreError("the store is broken"),
+        PermissionError("not readable"),
+    ],
+    ids=["operational", "database", "store", "permission"],
+)
 def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     server: Server,
     accounts: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    route: str,
 ) -> None:
     real: Callable[..., Any] = sessions.session_account
     seen: list[int] = []
@@ -187,13 +200,22 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
     def flaky(*args: Any, **kwargs: Any) -> Any:
         seen.append(1)
         if len(seen) == 2:  # the gate's read passes; the one before the cookie fails
-            raise sqlite3.OperationalError("database is locked")
+            raise error
         return real(*args, **kwargs)
 
+    def returned(*_: object) -> http_base.Reply:
+        return http_base.Reply(200, b"x", TEXT)
+
+    def raised(*_: object) -> None:
+        raise http_base.Reply(200, b"x", TEXT)
+
     monkeypatch.setattr(sessions, "session_account", flaky)
+    if route == "returns":
+        monkeypatch.setattr(server.RequestHandlerClass, "_get", returned)
+    else:
+        monkeypatch.setattr(react_frontend, "_app_get", raised)
     caplog.set_level(logging.WARNING)
-    token = stale(accounts)
-    status, headers, _ = ask(server, token)
+    status, headers, _ = ask(server, stale(accounts), "/anything")
     assert status == 200
     assert session_cookies(headers) == []
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
@@ -201,8 +223,7 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
 
 
 def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
-    with pytest.raises(store.StoreError):
-        auth_gate.still_live(tmp_path / "none", "x" * 43)
+    assert auth_gate.still_live(tmp_path / "none", "x" * 43) is False
     assert not (tmp_path / "none").exists()
 
 

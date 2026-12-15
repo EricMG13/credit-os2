@@ -133,17 +133,19 @@ def _quick_db(folder: Path) -> sqlite3.Connection:
     return db
 
 
-def _failed(error: sqlite3.OperationalError) -> None:
-    """The one documented fail-open of the renewal: a locked store is logged (no token, no hash)
-    and the request goes on. The session is still valid by its stored expiry, and nothing is
-    granted that the store had not granted. Any other error is not caught."""
+def _failed(error: Exception) -> None:
+    """Log a failed renewal read (the error's SQLite name or ``unknown``, never its message, a
+    token or a hash). The caller decides what the failure means: ``renew`` fails open and
+    ``still_live`` fails closed."""
     log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
 
 
 def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
     the store was written, else None. The store is read first and opened for writing only when a
-    refresh is due. ``sqlite3.OperationalError`` is the documented fail-open (``_failed``)."""
+    refresh is due. ``sqlite3.OperationalError`` (a locked store) is the one documented fail-open:
+    logged, the request goes on, and the session is still valid by its stored expiry, so nothing
+    is granted that the store had not granted. Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
     if account is None or (
         handler.command == "POST" and (path in KEEPS_SESSION or DISABLE.fullmatch(path))
@@ -171,15 +173,17 @@ def renew(handler: http_base.Handler, folder: Path, account: store.Account | Non
 def still_live(folder: Path, token: str) -> bool:
     """Whether ``token`` still names a live session, read just before its renewed cookie is sent,
     so a reply that finishes after a sign-out or a new sign-in does not put the old cookie back.
-    The gap between this read and the browser is accepted. A locked store counts as not live
-    (same fail-open as ``renew``): the cookie is skipped, the stored row is already extended."""
+    The gap between this read and the browser is accepted. This read fails closed: a store that
+    cannot be read (locked, damaged, missing or not readable) counts as not live, the failure is
+    logged, and no cookie is sent. Nothing is granted, and the reply itself goes out unchanged.
+    A ``ValueError`` is a defect, not a store failure, and is not caught."""
     try:
         db = _quick_db(folder)
         try:
             return sessions.session_account(db, token, now=datetime.now(UTC)) is not None
         finally:
             db.close()
-    except sqlite3.OperationalError as error:
+    except (sqlite3.Error, OSError, store.StoreError) as error:
         _failed(error)
         return False
 
