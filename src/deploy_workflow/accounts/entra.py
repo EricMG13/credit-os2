@@ -40,12 +40,15 @@ class EntraIds:
         return cls(tenant_id=tenant_id, client_id=client_id)
 
 
-def configured_https_origin(environ: Mapping[str, str], ids: EntraIds | None) -> str | None:
-    """Read the office hostname configured by the launcher for an IT-managed HTTPS proxy."""
+def configured_https_origin(
+    environ: Mapping[str, str], ids: EntraIds | None, *, ids_required: bool = True
+) -> str | None:
+    """Read the office hostname configured by the launcher for an IT-managed HTTPS proxy. Without
+    ``ids_required`` (the front page's passcode sign-in) the origin is checked and no IDs are."""
     origin = environ.get(PUBLIC_ORIGIN_ENV)
     if origin is None:
         return None
-    if ids is None:
+    if ids is None and ids_required:
         raise ValueError(PAIR_REQUIRED)
     try:
         parsed = urlsplit(origin)
@@ -64,7 +67,7 @@ def configured_https_origin(environ: Mapping[str, str], ids: EntraIds | None) ->
         and origin == f"https://{hostname}"
     ):
         raise ValueError(f"{PUBLIC_ORIGIN_ENV} must be a dedicated HTTPS hostname")
-    for value in (ids.tenant_id, ids.client_id):
+    for value in (ids.tenant_id, ids.client_id) if ids is not None else ():
         try:
             parsed_uuid = UUID(value)
         except ValueError as error:
