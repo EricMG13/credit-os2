@@ -2990,6 +2990,14 @@ def _reported_year_issues(
     return (f"Forecast inputs: CP-1 reports {reported[-1]}; {advice}",)
 
 
+def _base_operand_issue(message: str, name: str) -> str:
+    return (
+        f"Forecast inputs: {message.removesuffix('.')}. Correct the row, period, column or "
+        f"amount of {name}; if you cannot, state {name} as missing: amount null, no row, "
+        "period or column, and the reason."
+    )
+
+
 def _forecast_issues(
     task: HandoffTask,
     text: str,
@@ -3006,16 +3014,14 @@ def _forecast_issues(
         inputs = cpos_forecast.parse(
             text, task.handoffs["CP-1"].decode("utf-8"), require_lines=require_lines
         )
+    except cpos_forecast.BaseOperandError as error:
+        return tuple(_base_operand_issue(message, key) for key, message in error.problems)
     except ValueError as error:
         message = str(error)
         stem = message.removesuffix(".")  # the sentences below add their own full stop
         operand = re.search(r"^[\w-]+: base (\w+)\b", message)
         if operand:  # a wrong row label should not cost the forecast
-            name = operand.group(1)
-            fix = f"Correct the row, period, column or amount of {name}; "
-            fix += f"if you cannot, state {name} "
-            missing = "as missing: amount null, no row, period or column, and the reason."
-            return (f"Forecast inputs: {stem}. {fix}{missing}",)
+            return (_base_operand_issue(message, operand.group(1)),)
         if re.match(r"^[\w-]+: the handoff gives no forecast drivers", message):
             return ()  # declining stays the method's call
         both = _BOTH_KEYS.match(message)
@@ -3023,8 +3029,7 @@ def _forecast_issues(
             names = list(dict.fromkeys(_BOTH_KEY_OPERAND.findall(message)))
             who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
             advice = f"State either `period` or `column` for {who}, not both."
-            return (f"Forecast inputs: {stem}. {advice}",)
-        if _UNNAMED_AT_SCALE.match(message):
+        elif _UNNAMED_AT_SCALE.match(message):
             advice = _NAME_THE_CELLS
         elif _FACILITY_REFUSAL.match(message):
             fallback = "write `facilities` as null and keep the drivers."
