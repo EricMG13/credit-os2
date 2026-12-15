@@ -1,19 +1,19 @@
-"""B3c answer key: the host command `accounts invite-admin` (spec section 8), rows KC.1 to KC.4.
+"""B3c answer key, part 1: the host command `accounts invite-admin` (spec section 8), what it
+does: rows KC.1, KC.3 (with `yes`), KC.4 and the folders. Refusals are in `test_invite_admin_refusals`.
 
 The terminal is a stand-in `sys.stdin` and `sys.stdout` that answer `isatty`; the command's own
-`input()` reads through `readline`. Nothing else is replaced; the clock is real. Open points of
-the spec, as read here: an interrupted read (Ctrl-C) is input that cannot be read, so exit 2 and
-no change, never a traceback; the notes before the question may go to either stream, so they are
-looked for in both; the invite goes to standard output only."""
+`input()` reads through `readline`. Nothing else is replaced; the clock is real. Rulings: what the
+command says before the question, the question and the invite go to standard output; a refusal goes
+to the error stream only; an interrupted read (Ctrl-C) is input that cannot be read (exit 2, no
+change, no traceback); an account without an `email_key` does not hold its email for this command."""
 
 from __future__ import annotations
 
 import io
 import logging
+import os
 import re
-import subprocess
 import sys
-import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -37,6 +37,7 @@ from test_invites import (
 
 from deploy_workflow.accounts import attempts, cli, credentials, invites, sessions, store
 
+ANYCODE = re.compile(PRINTED.pattern, re.IGNORECASE)
 PIPE = (
     "error: run this at a terminal: the invite code is shown once on screen and written nowhere\n"
 )
@@ -46,6 +47,10 @@ UNTIL = re.compile(r"^Valid until (\d{4}-\d\d-\d\d \d\d:\d\d) UTC\. ", re.MULTIL
 EMAIL = "ada@example.org"
 NAME = "Ada Lovelace"
 OTHER = "other@example.org"
+MIXED, TYPED = "Ada@Example.org", "  ADA@Example.org "  # as stored, and as typed
+MAKES = (
+    f"This makes {NAME} an Admin, enables the account, ends its sessions and removes its passcode."
+)
 FILES = ("accounts.db", "accounts.db-wal", "accounts.db-shm")
 
 
@@ -141,13 +146,21 @@ def loaded_reader(db, email: str = EMAIL, name: str = NAME) -> tuple[store.Accou
     return account, session, device, old.code
 
 
-def check_no_leak(caplog: pytest.LogCaptureFixture, folder: Path, code: str) -> None:
-    plain = code.replace("-", "")
-    for record in caplog.records:
-        text = f"{record.getMessage()} {record.args}"
-        assert code not in text and plain not in text
+def seed_counts(db, email: str) -> list[str]:
+    buckets = [attempts.new_bucket(key_of(email)), attempts.invite_bucket(key_of(email))]
+    for bucket in buckets:
+        for _ in range(2):
+            attempts.count(db, bucket, now=now())
+    return buckets
+
+
+def check_no_leak(caplog: pytest.LogCaptureFixture, folder: Path, code: str, err: str) -> None:
+    seen = [caplog.text, err, *os.environ.values()]
+    seen += [f"{r.getMessage()} {vars(r)}" for r in caplog.records]
+    for form in (code.lower(), code.lower().replace("-", "")):
+        assert not [t for t in seen if form in t.lower()]
+        assert form.encode() not in store_bytes(folder).lower()
     assert {p.name for p in folder.iterdir()} <= set(FILES)
-    assert code.encode() not in store_bytes(folder) and plain.encode() not in store_bytes(folder)
 
 
 @pytest.mark.parametrize("crowded", [False, True], ids=["empty-folder", "store-with-others"])
@@ -177,75 +190,32 @@ def test_new_admin_and_the_invite_text(tmp_path, monkeypatch, caplog, crowded):
     pending = credentials.begin_sign_in(db, key_of(EMAIL), now=now())
     assert pending and credentials.judge_sign_in(pending, prepared()[0])
     assert credentials.finish_sign_in(db, pending, now=now()) is not None
-    check_no_leak(caplog, folder, code)
-
-
-@pytest.mark.parametrize("name", ["Ada\x1b[31m Lovelace\x07", "Ada\tLove\nlace"])
-def test_a_name_is_cleaned_as_the_store_cleans_it(tmp_path, monkeypatch, name):
-    ran = invite_admin(monkeypatch, tmp_path / "store", EMAIL, name)
-    assert not [
-        c for c in ran.out + ran.err if unicodedata.category(c) in ("Cc", "Cf") and c != "\n"
-    ]
-    if ran.code == 0:  # cleaned: the printed name is the stored one
-        saved = by_email(open_store(tmp_path), EMAIL).display_name
-        assert ran.out.splitlines()[0] == f"Invite for {saved} <{EMAIL}> (Admin)"
-    else:
-        assert ran.code == 2 and not (tmp_path / "store" / "accounts.db").exists()
-
-
-REFUSED = [  # (email, name): each breaks one rule only
-    ("not-an-email", NAME), ("a@b", NAME), ("ünï@example.org", NAME), ("a b@example.org", NAME),
-    ("a" * 250 + "@x.org", NAME), (EMAIL, None), (EMAIL, ""), (EMAIL, "   "),
-    (EMAIL, "\x07\x1b"), (EMAIL, "N" * 61),
-]  # fmt: skip
-
-
-@pytest.mark.parametrize("stdin_tty, stdout_tty", [(False, True), (True, False), (False, False)])
-def test_a_pipe_is_refused_before_anything_else(tmp_path, monkeypatch, stdin_tty, stdout_tty):
-    folder = tmp_path / "store"
-    for email in (EMAIL, "not-an-email"):  # the terminal rule comes before the email rule
-        ran = invite_admin(monkeypatch, folder, email, NAME, tty=(stdin_tty, stdout_tty))
-        assert (ran.code, ran.out, ran.err) == (2, "", PIPE)
-    assert not folder.exists()
-
-
-@pytest.mark.parametrize("email, name", REFUSED)
-def test_a_bad_email_or_name_leaves_the_folder_missing(tmp_path, monkeypatch, email, name):
-    folder = tmp_path / "store"
-    ran = invite_admin(monkeypatch, folder, email, name)
-    assert (ran.code, ran.out) == (2, "") and ran.err.startswith("error:") and ran.err != PIPE
-    assert "Traceback" not in ran.err and not folder.exists()
-
-
-def test_one_real_child_process_with_piped_streams(tmp_path):
-    folder = tmp_path / "store"
-    cmd = [sys.executable, "-m", "deploy_workflow.accounts", "--accounts-dir", str(folder)]
-    result = subprocess.run(
-        [*cmd, "accounts", "invite-admin", "--name", NAME, "--email", EMAIL],
-        input=b"yes\n", capture_output=True, start_new_session=True, timeout=120, check=False,
-    )  # fmt: skip
-    assert (result.returncode, result.stdout, result.stderr.decode()) == (2, b"", PIPE)
-    assert not folder.exists()
+    check_no_leak(caplog, folder, code, ran.err)
 
 
 def test_recovery_says_what_it_does_and_asks(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     db = open_store(tmp_path)
     held, session, device, old_code = loaded_reader(db)
-    other = make_active(db, "Other Person", OTHER)
+    other = make_active(db, "Other Person", OTHER)  # a bystander with a session, a browser, a count
     other_session = sessions.mint_session(db, other.id, now=now())
-    other_before = rows_of_account(db, other.id)
+    with store.write_transaction(db):
+        other_device = attempts.mint_device_in(db, other.id, now=now())
+    attempts.count(db, attempts.device_bucket(other_device), now=now())
+    third, third_invite = invites.create_account(  # and one with a pending invite
+        db, name="Third Person", email="third@example.org", profile_type="reader", now=now()
+    )
+    bystanders = (other, third)
+    before = [rows_of_account(db, o.id) for o in bystanders]
     db.close()
     folder = tmp_path / "store"
     ran = invite_admin(monkeypatch, folder, EMAIL, "Someone Else", answer="yes\n")
-    assert ran.code == 0
-    said = ran.out + ran.err
-    assert f"--name is ignored: the account keeps its name {NAME}" in said
-    makes = f"This makes {NAME} an Admin, enables the account, ends its sessions and removes its "
-    assert makes + "passcode." in said
-    assert said.endswith(text_of(NAME, EMAIL, ran.out)) and QUESTION in said
-    code, _ = shown(ran.out)
-    assert PRINTED.search(ran.err) is None
+    assert (ran.code, ran.err) == (0, "")
+    ignored = f"--name is ignored: the account keeps its name {NAME}"
+    assert ran.out.index(ignored) < ran.out.index(MAKES) < ran.out.index(QUESTION)
+    assert ran.out.endswith(text_of(NAME, EMAIL, ran.out))
+    code, until = shown(ran.out)
+    assert abs(until - (now() + timedelta(days=7))) < timedelta(minutes=2)
     db = open_store(tmp_path)
     ada = store.account_by_id(db, held.id)
     assert ada and (ada.profile_type, ada.disabled, ada.display_name) == ("admin", False, NAME)
@@ -255,61 +225,59 @@ def test_recovery_says_what_it_does_and_asks(tmp_path, monkeypatch, caplog):
     assert count_of(db, attempts.device_bucket(device)) is None
     assert rows_of(db, "invites", ada.id) == 1
     assert redeem(db, EMAIL, old_code, now=now()) is None  # the old invite is gone
-    assert rows_of_account(db, other.id) == other_before
+    assert [rows_of_account(db, o.id) for o in bystanders] == before
+    assert count_of(db, attempts.device_bucket(other_device)) == 1
     assert sessions.session_account(db, other_session, now=now()) is not None
+    assert redeem(db, "third@example.org", third_invite.code, now=now()) is not None
     assert redeem(db, EMAIL, code, now=now()) is not None
-    check_no_leak(caplog, folder, code)
+    check_no_leak(caplog, folder, code, ran.err)
 
 
-def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_and_id(tmp_path, monkeypatch):
+def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_id_and_email(
+    tmp_path, monkeypatch
+):
     db = open_store(tmp_path)
     held, *_ = loaded_reader(db, "Ada.Held@Example.org", "Held Person")
-    entra = make_account(
+    made = make_account(
         db, "Entra P", "Entra.P@Example.org", now=now(), tenant_id="t", object_id="o"
     )
-    db.close()
-    for typed, who in (("  ADA.held@example.ORG ", held), ("  entra.p@EXAMPLE.org", entra)):
+    write(db, "UPDATE accounts SET email_key=? WHERE id=?", key_of(made.email), made.id)
+    db.close()  # `made` is an Entra identity as the version 3 upgrade leaves it: with its key
+    for typed, who in (("  ADA.held@example.ORG ", held), ("  entra.p@EXAMPLE.org", made)):
         ran = invite_admin(monkeypatch, tmp_path / "store", typed, answer="yes\n")
-        assert ran.code == 0, ran.err
+        assert (ran.code, ran.err) == (0, "") and "ignored" not in ran.out
+        assert ran.out.endswith(text_of(who.display_name, who.email, ran.out))
         db = open_store(tmp_path)
         after = store.account_by_id(db, who.id)
         assert after and (after.display_name, after.identity_key) == (
-            who.display_name,
-            who.identity_key,
-        )
-        assert (after.profile_type, after.disabled) == ("admin", False)
+            who.display_name, who.identity_key,
+        )  # fmt: skip
+        assert (after.email, after.profile_type, after.disabled) == (who.email, "admin", False)
         assert len(store.list_accounts(db)) == 2
         assert redeem(db, typed, shown(ran.out)[0], now=now()) is not None
         db.close()
 
 
-@pytest.mark.parametrize("answer", ["Yes\n", "y\n", "yes please\n", "\n", "YES\n", "no\n"])
-def test_anything_but_yes_changes_nothing(tmp_path, monkeypatch, answer):
-    db = open_store(tmp_path)
-    loaded_reader(db)
-    before = snapshot_rows(db)
+def test_an_email_held_only_by_an_account_without_a_key_is_a_new_email(tmp_path, monkeypatch):
+    db = open_store(tmp_path)  # Entra sign-in leaves no email_key: such a person is invited afresh
+    old = make_account(
+        db, "Entra P", "Entra.P@Example.org", now=now(), tenant_id="t", object_id="o"
+    )
+    session = sessions.mint_session(db, old.id, now=now())
+    with store.write_transaction(db):
+        attempts.mint_device_in(db, old.id, now=now())
+    before, snap = rows_of_account(db, old.id), snapshot_rows(db)
     db.close()
-    ran = invite_admin(monkeypatch, tmp_path / "store", EMAIL, answer=answer)
-    assert ran.code == 2 and QUESTION in ran.out + ran.err
-    assert PRINTED.search(ran.out + ran.err) is None
-    assert snapshot_rows(open_store(tmp_path)) == before
-
-
-@pytest.mark.parametrize(
-    "fail",
-    [None, KeyboardInterrupt(), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")],
-    ids=["end-of-input", "interrupted", "not-text"],
-)
-def test_an_unreadable_answer_changes_nothing_and_shows_no_traceback(tmp_path, monkeypatch, fail):
+    ran = invite_admin(monkeypatch, tmp_path / "store", "entra.p@example.org", answer="yes\n")
+    assert ran.code == 2 and ran.err.startswith("error:") and "Traceback" not in ran.err
+    assert snapshot_rows(open_store(tmp_path)) == snap
+    ran = invite_admin(monkeypatch, tmp_path / "store", "entra.p@example.org", "New Admin")
+    assert (ran.code, ran.err) == (0, "") and QUESTION not in ran.out
     db = open_store(tmp_path)
-    loaded_reader(db)
-    before = snapshot_rows(db)
-    db.close()
-    ran = invite_admin(monkeypatch, tmp_path / "store", EMAIL, fail=fail)
-    assert ran.code == 2 and QUESTION in ran.out + ran.err
-    assert PRINTED.search(ran.out + ran.err) is None
-    assert "Traceback" not in ran.err and "\\xff" not in ran.err and "0xff" not in ran.err
-    assert snapshot_rows(open_store(tmp_path)) == before
+    new = by_email(db, "entra.p@example.org")
+    assert (new.id != old.id, new.profile_type, new.display_name) == (True, "admin", "New Admin")
+    assert rows_of_account(db, old.id) == before
+    assert sessions.session_account(db, session, now=now()) is not None
 
 
 def test_the_only_admin_can_be_recovered(tmp_path, monkeypatch):
@@ -330,13 +298,14 @@ def test_the_only_admin_can_be_recovered(tmp_path, monkeypatch):
 def test_a_failed_insert_of_the_invite_changes_nothing(tmp_path, monkeypatch, existing):
     db = open_store(tmp_path)
     if existing:
-        loaded_reader(db)
+        loaded_reader(db, MIXED)
+    seed_counts(db, EMAIL)  # counts that must still be there
     write(db, TRIGGERS["invites"])
     before = snapshot_rows(db)
     db.close()
-    ran = invite_admin(monkeypatch, tmp_path / "store", EMAIL, NAME, answer="yes\n")
-    assert ran.code == 2 and ran.err.startswith("error:") and "Traceback" not in ran.err
-    assert PRINTED.search(ran.out + ran.err) is None
+    ran = invite_admin(monkeypatch, tmp_path / "store", TYPED, NAME, answer="yes\n")
+    assert ran.code == 2 and ran.err.startswith("error:") and "Traceback" not in ran.out + ran.err
+    assert ANYCODE.search(ran.out + ran.err) is None
     assert snapshot_rows(open_store(tmp_path)) == before
 
 
@@ -344,15 +313,11 @@ def test_a_failed_insert_of_the_invite_changes_nothing(tmp_path, monkeypatch, ex
 def test_wrong_attempts_for_that_email_are_cleared_and_others_stay(tmp_path, monkeypatch, existing):
     db = open_store(tmp_path)
     if existing:
-        loaded_reader(db)
-    mine = [attempts.new_bucket(key_of(EMAIL)), attempts.invite_bucket(key_of(EMAIL))]
-    theirs = [attempts.new_bucket(key_of(OTHER)), attempts.invite_bucket(key_of(OTHER))]
-    for bucket in mine + theirs:
-        for _ in range(2):
-            attempts.count(db, bucket, now=now())
+        loaded_reader(db, MIXED)  # stored in mixed case, typed in another
+    mine, theirs = seed_counts(db, EMAIL), seed_counts(db, OTHER)
     db.close()
     name = None if existing else NAME
-    ran = invite_admin(monkeypatch, tmp_path / "store", EMAIL, name, answer="yes\n")
+    ran = invite_admin(monkeypatch, tmp_path / "store", TYPED, name, answer="yes\n")
     assert ran.code == 0
     db = open_store(tmp_path)
     assert [count_of(db, b) for b in mine] == [None, None]
