@@ -57,11 +57,14 @@ _CURRENCY_SYMBOLS = {
 }
 # What may not be drawn outside `sources`: a module code, a file name, a hash, an address, a local
 # path, a run code or a gap mark. The run id is checked beside it.
-_LEAKS = re.compile(
-    r"CP-\w+|\w\.[A-Za-z]{2,7}\b|\b[0-9a-f]{64}\b"
-    r"|https?://|/Users/|/tmp/|\b\d{8}-\d{6}-\d{2}\b|∅",
-    re.IGNORECASE,
+_PROVENANCE = (
+    r"CP-\w+|\b[0-9a-f]{64}\b|https?://\S+|news_pack:|\bweb-[0-9a-f]{6,}\b"
+    r"|(?:/Users|/home|/private|/tmp|/var/folders)/[^\s'\"]+|[A-Za-z]:\\[^\s'\"]+"
+    r"|\b\d{8}-\d{6}-\d{2}\b|∅"
 )
+_LEAKS = re.compile(rf"{_PROVENANCE}|\w\.[A-Za-z]{{2,7}}\b", re.IGNORECASE)
+# The issuer's own name may hold a dot-extension look-alike ("Amazon.com, Inc."), nothing else.
+_ISSUER_LEAKS = re.compile(_PROVENANCE, re.IGNORECASE)
 
 # --- The T4.18 money units (the retained rules of `credit_snapshot_formulas`) ------------------
 
@@ -306,6 +309,7 @@ class _Context:
     traces: _Traces
     money: _Money
     blocks: Mapping[tuple[str, str], tuple[snap.SnapshotCell, ...]]
+    clean: Callable[[str], str]
 
     def cells(self, name: str, sheet: str = "Snapshot") -> tuple[snap.SnapshotCell, ...]:
         return self.blocks.get((sheet, name), ())
@@ -373,7 +377,8 @@ def _drawn_format(title: str, row: str, cell: snap.SnapshotCell) -> str | None:
     Assumptions figure is a driver fraction, so it is formatted as a computed one is."""
     if title == "Assumptions":
         return tpl.PERCENT_FORMAT if cell.number_format != tpl.MULTIPLE_FORMAT else None
-    return tpl.display_format(title, row) if cell.kind == snap.COMPUTED else None
+    drawn = tpl.display_format(title, row)
+    return drawn if cell.kind == snap.COMPUTED or drawn == tpl.MULTIPLE_FORMAT else None
 
 
 def _model_cell(ctx: _Context, title: str, row: str, cell: snap.SnapshotCell) -> dict[str, Any]:
@@ -412,10 +417,11 @@ def _missing_cell() -> dict[str, Any]:
 
 
 def _model_section(
-    ctx: _Context, block: snap.Block, clean: Callable[[str], str]
+    ctx: _Context, block: snap.Block, ids: Mapping[str, str]
 ) -> dict[str, Any] | None:
     title = block.name
-    periods = [period.id for period in ctx.model.periods]
+    clean = ctx.clean
+    periods = list(ids)
     found = [
         (name, {c.column: c for c in cells if c.column in periods})
         for name, cells in _by_row(block.cells)
@@ -434,6 +440,8 @@ def _model_section(
         unit = ctx.model.row_units.get((title, name)) or ctx.model.row_suffixes.get((title, name))
         kind = _format_kind(title, name, unit)
         style, display = styles[name]
+        if display.startswith(name):  # a synthesized suffix ("(unrealised)") follows the name
+            display = clean(name) + display[len(name) :]
         total = labels.get(parents.get(name, ""))
         rows.append(
             {
@@ -446,7 +454,9 @@ def _model_section(
                 "formatKind": kind,
                 "unit": unit if kind == "money" else None,
                 "cells": {
-                    p: _model_cell(ctx, title, name, cells[p]) if p in cells else _missing_cell()
+                    ids[p]: _model_cell(ctx, title, name, cells[p])
+                    if p in cells
+                    else _missing_cell()
                     for p in periods
                 },
             }
@@ -469,13 +479,27 @@ def _lists(value: Any) -> Any:
     return value
 
 
-def _build_model(ctx: _Context, clean: Callable[[str], str]) -> dict[str, Any]:
-    sections = [_model_section(ctx, block, clean) for block in ctx.model.blocks]
+def _remap(value: Any, ids: Mapping[str, str]) -> Any:
+    """The forecast engine with every period id as the model draws it."""
+    if isinstance(value, dict):
+        return {
+            k: ids.get(v, v) if k in ("anchor_period_id", "period_id") else _remap(v, ids)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_remap(item, ids) for item in value]
+    return value
+
+
+def _build_model(ctx: _Context) -> dict[str, Any]:
+    taken: set[str] = set()
+    ids = {p.id: _unique(ctx.clean(p.id), taken) for p in ctx.model.periods}  # one map for all
+    sections = [_model_section(ctx, block, ids) for block in ctx.model.blocks]
     return {
         "unit": ctx.model.unit or None,
         "periods": [
             {
-                "id": p.id,
+                "id": ids[p.id],
                 "label": p.label,
                 "compactLabel": p.compact_label,
                 "group": p.group,
@@ -485,7 +509,7 @@ def _build_model(ctx: _Context, clean: Callable[[str], str]) -> dict[str, Any]:
             for p in ctx.model.periods
         ],
         "sections": [section for section in sections if section is not None],
-        "forecastEngine": _lists(asdict(ctx.model.forecast_engine)),
+        "forecastEngine": _remap(_lists(asdict(ctx.model.forecast_engine)), ids),
     }
 
 
@@ -863,7 +887,8 @@ def _build_recommendations(ctx: _Context) -> dict[str, Any]:
 def _labelled(ctx: _Context, prefix: str) -> list[dict[str, Any]]:
     found = []
     for row, cells in ctx.rows("Strengths and weaknesses"):
-        label, mechanism = _text(cells.get("Label")), _text(cells.get("Mechanism"))
+        label, mechanism = (_text(cells.get(k)) for k in ("Label", "Mechanism"))
+        label, mechanism = (ctx.clean(w) if w else w for w in (label, mechanism))
         if row.startswith(prefix) and (label or mechanism):
             value = ": ".join(part for part in (label, mechanism) if part)
             cell = cells.get("Mechanism") or cells["Label"]
@@ -999,6 +1024,19 @@ def _bridge_gap(ctx: _Context, totals: Mapping[str, dict[str, snap.SnapshotCell]
     return next((c.text for c in ctx.cells("EBITDA bridge") if c.row == "Gap"), None)
 
 
+def _bridge_trace(
+    ctx: _Context, totals: Mapping[str, dict[str, snap.SnapshotCell]], endpoints: _Steps
+) -> str:
+    anchor = (
+        totals.get("Structuring EBITDA", {}).get("Value")
+        or totals.get("Adj. EBITDA", {}).get("Value")
+        or (endpoints[0][1].get("Amount") if endpoints else None)
+    )
+    if anchor is not None:
+        return ctx.traces.cell(anchor)
+    return ctx.first_trace(ctx.cells("EBITDA bridge"), "No EBITDA bridge is stated.")
+
+
 def _build_bridge(ctx: _Context) -> dict[str, Any]:
     rows = ctx.rows("EBITDA bridge")
     endpoints, steps = _bridge_steps(rows)
@@ -1016,9 +1054,7 @@ def _build_bridge(ctx: _Context) -> dict[str, Any]:
         "unclassifiedAddBacks": _step_values(steps["unclassified"]),
         "structuringEbitda": _figure_of(structuring),
         "gapReason": _bridge_gap(ctx, totals),
-        "traceId": ctx.traces.cell(structuring)
-        if structuring is not None
-        else ctx.traces.gap("No EBITDA bridge is stated."),
+        "traceId": _bridge_trace(ctx, totals, endpoints),
     }
 
 
@@ -1033,12 +1069,12 @@ def _build_transaction(ctx: _Context) -> dict[str, Any] | None:
     return {
         "rows": [
             {
-                "key": f"{key}|{cell.row}|{cell.column}",
-                "label": f"{cell.row} · {cell.column}",
+                "key": f"{key}|{at}",
+                "label": f"{ctx.clean(cell.row)} · {ctx.clean(cell.column)}",
                 "value": _text(cell),
                 "analystSlot": cell.kind == snap.ANALYST,
             }
-            for key, cell in cells
+            for at, (key, cell) in enumerate(cells)
         ],
         "traceId": ctx.traces.cell(next(c for _, c in cells if c.kind not in _MISSING_KINDS)),
     }
@@ -1167,7 +1203,7 @@ def _peer(
 def _extract_peer(ctx: _Context, at: int, row: Mapping[str, str]) -> dict[str, Any]:
     """D409: a stated Mid is copied; else the exact mean of a numeric Bid and Ask; else None."""
     name = next((row[key] for key in _NAME_KEYS if row.get(key)), f"Unnamed peer {at}")
-    bid, ask, stated = (_plain_figure(row.get(key, "")) for key in _QUOTE_KEYS)
+    bid, ask, stated = (_plain_figure(row.get(key) or "") for key in _QUOTE_KEYS)
     mid = stated
     if mid is None and bid is not None and ask is not None:
         mid = format((Decimal(bid) + Decimal(ask)) / 2, "f")
@@ -1179,8 +1215,19 @@ def _extract_peer(ctx: _Context, at: int, row: Mapping[str, str]) -> dict[str, A
         )
     else:
         trace_id = ctx.traces.add("copied", "source", module=snap.RV_MODULE, written=stated)
-    figures = {k: v or None for k, v in row.items() if k not in (*_NAME_KEYS, *_QUOTE_KEYS)}
+    figures = {
+        k: (v.strip() if isinstance(v, str) else v) or None
+        for k, v in row.items()
+        if k not in (*_NAME_KEYS, *_QUOTE_KEYS)
+    }
     return _peer(name, figures, trace_id, bid=bid, ask=ask, mid=mid)
+
+
+def _is_placeholder_peer(row: str, cells: Mapping[str, snap.SnapshotCell]) -> bool:
+    """An unfilled `Peer 1` line; an instrument that merely starts with "Peer" is a real row."""
+    return bool(re.fullmatch(r"Peer \d+", row)) and all(
+        c.kind in _MISSING_KINDS for c in cells.values()
+    )
 
 
 def _issuer_rows(ctx: _Context) -> list[dict[str, Any]]:
@@ -1191,7 +1238,7 @@ def _issuer_rows(ctx: _Context) -> list[dict[str, Any]]:
             ctx.traces.cell(next(iter(cells.values()))),
         )
         for row, cells in ctx.rows("Peers and relative value")
-        if not row.startswith("Peer ")
+        if not _is_placeholder_peer(row, cells)
     ]
 
 
@@ -1256,9 +1303,12 @@ def _register_row(
     block: str,
     cell: snap.SnapshotCell,
 ) -> dict[str, str | None]:
-    sha = ctx.snapshot.handoff_sha256.get(cell.module or "") or ctx.snapshot.source_sha256.get(
-        cell.section or ""
-    )
+    if cell.module == "Model output":
+        sha = ctx.snapshot.source_sha256.get(f"model:{cell.section}")
+    else:
+        sha = ctx.snapshot.handoff_sha256.get(cell.module or "") or ctx.snapshot.source_sha256.get(
+            cell.section or ""
+        )
     return {
         "sheet": sheet,
         "block": block,
@@ -1383,6 +1433,16 @@ def _build_sources(ctx: _Context, extract: Sequence[Mapping[str, str]]) -> dict[
 # --- Drawn text --------------------------------------------------------------------------------
 
 
+# Fields that hold an id, a key or an enum the builder wrote: cleaned where built, never here.
+_OPAQUE = frozenset(
+    ("schema", "traceId", "id", "key", "group", "formatKind", "ebitda_basis", "downside_mode")
+    + ("state", "issuerSlug", "rowId", "primaryPeriodId", "comparePeriodIds", "anchor_period_id")
+    + ("period_id", "section", "groupParentId")
+)
+# Mappings whose keys are handoff words.
+_DYNAMIC_KEYS = frozenset(("figures",))
+
+
 @dataclass(frozen=True)
 class _Cleaner:
     """Every string drawn outside `sources`: Bloomberg codes closing a name are left off (D216),
@@ -1396,8 +1456,11 @@ class _Cleaner:
 
     def text(self, value: str) -> str:
         if value == self.issuer:
+            if _ISSUER_LEAKS.search(value) or self._runs(value):
+                _LOG.warning("credit snapshot payload: a text showing provenance was replaced")
+                return snap.SOURCE_REFERENCE
             return value
-        drawn = self.names.draw(value)
+        drawn = self.names.label(value)
         if snap.contains_reference(drawn) or self._runs(drawn):
             words = snap.without_references(drawn)
             drawn = snap.SOURCE_REFERENCE if not words or self._runs(words) else words
@@ -1410,21 +1473,27 @@ class _Cleaner:
     def _runs(self, value: str) -> bool:
         return bool(self.run_id) and self.run_id in value
 
-    def tree(self, value: Any) -> Any:
+    def tree(self, value: Any, key: str = "") -> Any:
+        """Cleans the words. A fixed key and an opaque field (an id, a state, a format) are left
+        as built; only the keys of `_DYNAMIC_KEYS` mappings are words."""
         if isinstance(value, str):
-            return self.text(value)
+            return value if key in _OPAQUE else self.text(value)
         if isinstance(value, list):
-            return [self.tree(item) for item in value]
+            return [self.tree(item, key) for item in value]
         if not isinstance(value, dict):
             return value
+        if key not in _DYNAMIC_KEYS:
+            return {k: self.tree(item, k) for k, item in value.items()}
         taken: set[str] = set()
-        return {_unique(self.text(key), taken): self.tree(item) for key, item in value.items()}
+        return {_unique(self.text(k), taken): self.tree(item, k) for k, item in value.items()}
 
 
 # --- The payload -------------------------------------------------------------------------------
 
 
-def _context(snapshot: snap.Snapshot, names: Mapping[str, str]) -> _Context:
+def _context(
+    snapshot: snap.Snapshot, names: Mapping[str, str], clean: Callable[[str], str]
+) -> _Context:
     model = axis_mod.project_snapshot_model(snapshot)
     currency, scale = snap._money_unit_parts(model.unit) or (None, None)
     return _Context(
@@ -1433,6 +1502,7 @@ def _context(snapshot: snap.Snapshot, names: Mapping[str, str]) -> _Context:
         _Traces(names),
         _Money(currency, scale),
         {(block.sheet, block.name): block.cells for block in snapshot.blocks},
+        clean,
     )
 
 
@@ -1442,12 +1512,12 @@ def build_payload(
     """The report's data for `snapshot`. `rv_peer_extract` is the run's selected RV peers in
     selection order (D410); without it no peer row is drawn."""
     module_names = chips.module_names(snapshot.pathway)
-    ctx = _context(snapshot, module_names)
     cleaner = _Cleaner(
         dn.Names(snapshot.handoff_names), module_names, snapshot.run_id, snapshot.issuer
     )
+    ctx = _context(snapshot, module_names, cleaner.text)
     extract = rv_peer_extract or ()
-    model = _build_model(ctx, cleaner.text)
+    model = _build_model(ctx)
     transaction = _build_transaction(ctx)
     drawn = {
         "schema": SCHEMA_VERSION,

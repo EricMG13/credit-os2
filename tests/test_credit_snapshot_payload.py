@@ -786,3 +786,188 @@ def test_the_portfolio_names_are_the_stores_own_and_distinct(tmp_path):
     ]
     assert {"CLO portfolio", "CLO portfolio (2)"} <= set(names) and len(names) == len(set(names))
     assert rp.STANDING  # the standing references are what the custom name collides with
+
+
+# --- Fix round 1: the cross-vendor audit (H1, M1-M3, L1-L4) -------------------------------------
+
+
+def cleaner(
+    *, run_id: str = "synthetic-run-0001", issuer: str = "Acme plc"
+) -> payload_mod._Cleaner:
+    return payload_mod._Cleaner(payload_mod.dn.Names({}), {}, run_id, issuer)
+
+
+@pytest.mark.parametrize(
+    "leak",
+    (
+        "ref=/home/secret/file",
+        "ref=/private/var/secret",
+        "ref=/var/folders/ab/cd/x",
+        r"ref=C:\Users\secret\doc",
+        "[/tmp/x]",
+        "see news_pack:abc123",
+        "see web-0a1b2c3d4e",
+    ),
+)
+def test_h1_a_prefixed_local_path_or_pack_reference_is_replaced(leak):
+    assert cleaner().text(leak) == snap.SOURCE_REFERENCE
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    (
+        "Acme CP-1 plc",
+        "Acme /Users/x/y",
+        "Acme ref=/home/x",
+        "https://acme.example",
+        "Acme " + "a" * 64,
+        "Acme synthetic-run-0001",
+        "Acme ∅",
+        "Acme news_pack:abc123",
+    ),
+)
+def test_h1_the_issuer_name_still_passes_the_provenance_checks(issuer):
+    assert cleaner(issuer=issuer).text(issuer) == snap.SOURCE_REFERENCE
+
+
+def test_h1_a_legal_name_with_a_dot_is_kept():
+    assert cleaner(issuer="Amazon.com, Inc.").text("Amazon.com, Inc.") == "Amazon.com, Inc."
+
+
+def build_with(snapshot: snap.Snapshot, name: str, cells: tuple[snap.SnapshotCell, ...]) -> dict:
+    block = snap.Block("Snapshot", name, cells)
+    others = tuple(b for b in snapshot.blocks if b.name != name)
+    return payload_mod.build_payload(replace(snapshot, blocks=(*others, block)))
+
+
+def cell(
+    block: str, row: str, column: str, text: str, kind: str = snap.COPIED
+) -> snap.SnapshotCell:
+    return snap.SnapshotCell("Snapshot", block, row, column, kind, text)
+
+
+def test_m1_a_code_inside_a_composed_string_is_left_off(snapshots, tmp_path):
+    full = snapshots["full"]
+    p = build_with(
+        full,
+        "Transaction summary",
+        (cell("Transaction summary", "Use of proceeds / BL4793859", "Amount", "100"),),
+    )
+    labels = [r["label"] for r in p["transaction"]["rows"]]
+    assert "Use of proceeds · Amount" in labels
+    q = build_with(
+        full,
+        "Strengths and weaknesses",
+        (
+            cell("Strengths and weaknesses", "Strength 1", "Label", "Moat / BL4793859"),
+            cell("Strengths and weaknesses", "Strength 1", "Mechanism", "Sticky demand"),
+        ),
+    )
+    assert [s["value"] for s in q["narrative"]["creditSummary"]["strengths"]] == [
+        "Moat: Sticky demand"
+    ]
+
+
+def test_m1_a_code_before_a_synthesized_suffix_is_left_off(tmp_path):
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    raw = snapshot.model_handoffs["CP-1"]
+    changed = raw.replace(b"Run-rate synergies", b"Run-rate synergies / BL4793859")
+    blocks = tuple(
+        replace(
+            b,
+            cells=tuple(
+                replace(
+                    c, row=c.row.replace("Run-rate synergies", "Run-rate synergies / BL4793859")
+                )
+                for c in b.cells
+            ),
+        )
+        for b in snapshot.blocks
+    )
+    p = payload_mod.build_payload(
+        replace(snapshot, blocks=blocks, model_handoffs={"CP-1": changed})
+    )
+    [row] = [r for s in p["model"]["sections"] for r in s["rows"] if "synergies" in r["label"]]
+    assert (row["label"], row["display"]) == (
+        "Run-rate synergies",
+        "Run-rate synergies (unrealised)",
+    )
+    assert not any("BL4793859" in text for _, text in outside_sources(p))
+
+
+def test_m2_transaction_keys_are_unique_and_never_the_cleaned_text(snapshots):
+    cells = tuple(
+        cell("Transaction summary", f"Fee see {name}.pdf", "Value", "1")
+        for name in ("report", "other")
+    )
+    p = build_with(snapshots["full"], "Transaction summary", cells)
+    keys = [r["key"] for r in p["transaction"]["rows"]]
+    assert len(set(keys)) == len(keys) and all("Source reference" not in k for k in keys)
+
+
+@pytest.mark.parametrize("run_id", ("t000", "model", "id", "Q1"))
+def test_m2_a_short_run_id_corrupts_no_key_trace_id_or_period_id(snapshots, tmp_path, run_id):
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    p = payload_mod.build_payload(replace(snapshot, run_id=run_id))
+    assert set(p) == TOP
+    known = set(p["sources"]["traceById"])
+    assert set(trace_ids({k: v for k, v in p.items() if k != "sources"})) <= known
+    ids = [x["id"] for x in p["model"]["periods"]]
+    assert len(set(ids)) == len(ids)
+    for section in p["model"]["sections"]:
+        for row in section["rows"]:
+            assert set(row["cells"]) == set(ids)
+    engine = p["model"]["forecastEngine"]
+    engine_ids = {engine["anchor_period_id"]} | {
+        y["period_id"] for y in (*engine["base_years"], *engine["downside_years"])
+    }
+    assert engine_ids <= set(ids)
+    for card in p["kpis"].values():
+        model = card.get("model")
+        if model:
+            assert {model["primaryPeriodId"], *model["comparePeriodIds"]} <= set(ids)
+
+
+def test_m3_a_model_output_row_carries_the_files_sha256(tmp_path):
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim_adjusted"])
+    p = payload_mod.build_payload(snapshot)
+    rows = [r for r in p["sources"]["register"] if r["module"] == "Model output"]
+    assert rows
+    for row in rows:
+        assert row["sha256"] == snapshot.source_sha256[f"model:{row['section']}"]
+
+
+def test_l1_an_instrument_named_peer_is_an_issuer_row_and_a_placeholder_is_not(snapshots):
+    block = "Peers and relative value"
+    cells = (
+        cell(block, "Peer Holdings 2030 Notes", "FIGI", "BBG000SYNTH1"),
+        cell(block, "Peer 1", "FIGI", payload_mod.DASH, snap.GAP),
+    )
+    p = build_with(snapshots["full"], block, cells)
+    assert [r["name"] for r in p["relativeValue"]["issuerRows"]] == ["Peer Holdings 2030 Notes"]
+
+
+def test_l2_a_bridge_without_a_structuring_row_is_not_a_stated_gap(snapshots):
+    block = "EBITDA bridge"
+    full = snapshots["full"]
+    kept = tuple(
+        c for b in full.blocks if b.name == block for c in b.cells if c.row != "Structuring EBITDA"
+    )
+    p = build_with(full, block, kept)
+    assert p["ebitdaBridge"]["reported"] is not None
+    assert trace(p, p["ebitdaBridge"]["traceId"])["reason"] != "No EBITDA bridge is stated."
+
+
+def test_l3_a_copied_multiple_is_drawn_with_its_x(tmp_path):
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim"])
+    p = payload_mod.build_payload(snapshot)
+    row = model_row(p, "Credit metrics|Total leverage")
+    assert row["cells"]["LTM FY2025"]["display"] == "4.71x"
+
+
+def test_l4_a_blank_figure_and_a_none_quote_are_absent_not_crashes(snapshots):
+    extract = [{"Name": "Peer A", "Spread": "  ", "Bid": None, "Ask": "101", "Mid": None}]
+    p = payload_mod.build_payload(snapshots["full"], rv_peer_extract=extract)
+    [peer] = p["relativeValue"]["peerRows"]
+    assert peer["figures"]["Spread"] is None
+    assert (peer["bid"], peer["mid"]) == (None, None)

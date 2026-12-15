@@ -14899,205 +14899,205 @@
     "rows": [
       {
         "analystSlot": false,
-        "key": "transaction|Refinancing of the 2027 term loan|Transaction",
+        "key": "transaction|0",
         "label": "Refinancing of the 2027 term loan · Transaction",
         "value": "Refinancing of the 2027 term loan"
       },
       {
         "analystSlot": false,
-        "key": "transaction|Refinancing of the 2027 term loan|Status",
+        "key": "transaction|1",
         "label": "Refinancing of the 2027 term loan · Status",
         "value": "Proposed"
       },
       {
         "analystSlot": false,
-        "key": "transaction|Refinancing of the 2027 term loan|Credit relevance",
+        "key": "transaction|2",
         "label": "Refinancing of the 2027 term loan · Credit relevance",
         "value": "Extends the maturity wall to 2031."
       },
       {
         "analystSlot": false,
-        "key": "transaction|Bolt-on acquisition of Cedar Valves|Transaction",
+        "key": "transaction|3",
         "label": "Bolt-on acquisition of Cedar Valves · Transaction",
         "value": "Bolt-on acquisition of Cedar Valves"
       },
       {
         "analystSlot": false,
-        "key": "transaction|Bolt-on acquisition of Cedar Valves|Status",
+        "key": "transaction|4",
         "label": "Bolt-on acquisition of Cedar Valves · Status",
         "value": "Signed"
       },
       {
         "analystSlot": false,
-        "key": "transaction|Bolt-on acquisition of Cedar Valves|Credit relevance",
+        "key": "transaction|5",
         "label": "Bolt-on acquisition of Cedar Valves · Credit relevance",
         "value": "Adds EBITDA but is funded with debt."
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Instrument",
+        "key": "new-issue|6",
         "label": "Term Loan B 2031 · Instrument",
         "value": "Term Loan B 2031"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Tranche size, m",
+        "key": "new-issue|7",
         "label": "Term Loan B 2031 · Tranche size, m",
         "value": "USD 600"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Maturity",
+        "key": "new-issue|8",
         "label": "Term Loan B 2031 · Maturity",
         "value": "2033-03-31"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Use of proceeds",
+        "key": "new-issue|9",
         "label": "Term Loan B 2031 · Use of proceeds",
         "value": "Refinance the 2027 term loan and pay fees."
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Talk spread low (bps)",
+        "key": "new-issue|10",
         "label": "Term Loan B 2031 · Talk spread low (bps)",
         "value": "350"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Talk spread high (bps)",
+        "key": "new-issue|11",
         "label": "Term Loan B 2031 · Talk spread high (bps)",
         "value": "375"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Talk OID low",
+        "key": "new-issue|12",
         "label": "Term Loan B 2031 · Talk OID low",
         "value": "98.5"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Term Loan B 2031|Talk OID high",
+        "key": "new-issue|13",
         "label": "Term Loan B 2031 · Talk OID high",
         "value": "99.0"
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|Borrower",
+        "key": "new-issue|14",
         "label": "Term Loan B 2031 · Borrower",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|FIGI",
+        "key": "new-issue|15",
         "label": "Term Loan B 2031 · FIGI",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|Debt type",
+        "key": "new-issue|16",
         "label": "Term Loan B 2031 · Debt type",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|Expected ratings",
+        "key": "new-issue|17",
         "label": "Term Loan B 2031 · Expected ratings",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|Covenant score",
+        "key": "new-issue|18",
         "label": "Term Loan B 2031 · Covenant score",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Term Loan B 2031|Commit date",
+        "key": "new-issue|19",
         "label": "Term Loan B 2031 · Commit date",
         "value": null
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Instrument",
+        "key": "new-issue|20",
         "label": "Senior Notes 2032 · Instrument",
         "value": "Senior Notes 2032"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Tranche size, m",
+        "key": "new-issue|21",
         "label": "Senior Notes 2032 · Tranche size, m",
         "value": "EUR 400"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Maturity",
+        "key": "new-issue|22",
         "label": "Senior Notes 2032 · Maturity",
         "value": "2032-09-01"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Use of proceeds",
+        "key": "new-issue|23",
         "label": "Senior Notes 2032 · Use of proceeds",
         "value": "Fund the Cedar Valves acquisition."
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Talk spread low (bps)",
+        "key": "new-issue|24",
         "label": "Senior Notes 2032 · Talk spread low (bps)",
         "value": "425"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Talk spread high (bps)",
+        "key": "new-issue|25",
         "label": "Senior Notes 2032 · Talk spread high (bps)",
         "value": "450"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Talk OID low",
+        "key": "new-issue|26",
         "label": "Senior Notes 2032 · Talk OID low",
         "value": "98.5"
       },
       {
         "analystSlot": false,
-        "key": "new-issue|Senior Notes 2032|Talk OID high",
+        "key": "new-issue|27",
         "label": "Senior Notes 2032 · Talk OID high",
         "value": "99.0"
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|Borrower",
+        "key": "new-issue|28",
         "label": "Senior Notes 2032 · Borrower",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|FIGI",
+        "key": "new-issue|29",
         "label": "Senior Notes 2032 · FIGI",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|Debt type",
+        "key": "new-issue|30",
         "label": "Senior Notes 2032 · Debt type",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|Expected ratings",
+        "key": "new-issue|31",
         "label": "Senior Notes 2032 · Expected ratings",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|Covenant score",
+        "key": "new-issue|32",
         "label": "Senior Notes 2032 · Covenant score",
         "value": null
       },
       {
         "analystSlot": true,
-        "key": "new-issue|Senior Notes 2032|Commit date",
+        "key": "new-issue|33",
         "label": "Senior Notes 2032 · Commit date",
         "value": null
       }
