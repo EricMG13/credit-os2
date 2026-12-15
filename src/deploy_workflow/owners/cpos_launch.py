@@ -42,6 +42,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
 from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -69,7 +70,16 @@ from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+from deploy_workflow.credit_os_chips import BASIS as BASIS_LINE
+from deploy_workflow.credit_os_chips import (
+    BASIS_OCR,
+    FILE_START,
+    MARKER,
+    MAX_PAGE_DIGITS,
+    NUMBERS,
+    cited_spans,
+    module_names,
+)
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
@@ -153,6 +163,7 @@ from deploy_workflow.model.pricing import (
 )
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
+from deploy_workflow.module_display_names import MODULE_NAMES
 from deploy_workflow.owners import (
     cp2g,
     cpos_cp5_plan,
@@ -629,8 +640,13 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
 
 
 def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
+    """The pages read to accept a file. A PDF's first pages suffice for the run-start page, unless
+    they hold no text (a scan): then the pages the launch reads, through the OCR fallback, so the
+    page refuses no file the launch would accept."""
     if cover_only and not is_html and readable.startswith(b"%PDF"):
-        return pdf_cover_pages(readable, limit=FIRST_PAGES)
+        cover = pdf_cover_pages(readable, limit=FIRST_PAGES)
+        if any(page.strip() for page in cover):
+            return cover
     return _pages(key, readable)
 
 
@@ -2682,6 +2698,70 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
+_OCR_NOTES = (f"[{OCR_MARK}", f"[{OCR_ADDED_MARK}")
+
+
+def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
+    """For each PDF source the module was sent, the pages whose handoff text was read by OCR:
+    those carrying the fallback's note (`preparation.ocr_pdf_pages`). An image page where OCR
+    added nothing is not one: its figures come from the text layer."""
+    found: dict[str, frozenset[int]] = {}
+    for name, raw in task.sources.items():
+        if raw.startswith(b"%PDF"):
+            pages = frozenset(
+                number
+                for number, text in enumerate(_pages(name, raw), 1)
+                if any(note in text for note in _OCR_NOTES)
+            )
+            if pages:
+                found[name] = pages
+    return found
+
+
+def _marked_ocr(line: str) -> bool:
+    """The line carries `read by OCR` as an item of its own, as the library reads it: a Basis
+    line's items split at `; ` (`credit_os_chips.basis_locators`), else a table cell's."""
+    line = line.strip()
+    if line.startswith(BASIS_LINE):
+        items = line.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
+    else:
+        items = [item for cell in line.split("|") for item in cell.strip().split("; ")]
+        items = [item.removesuffix(".") for item in items]  # a cell or list line's full stop
+    return BASIS_OCR in (item.strip() for item in items)
+
+
+def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """A line that cites a page read by OCR, in any page form the issuer library draws as that
+    file's page (`credit_os_chips` patterns), must carry `read by OCR` as its own item: OCR
+    digits are not trusted unchecked (CP1H-R23.23). One issue per page. A recheck repeats it only
+    where the answer's first judgement gave it (`HandoffTask.prior_issues`), as `_unstated_scale`
+    does: an answer judged before OCR could read its page never saw OCR text."""
+    prior = task.prior_issues
+    if prior == ():
+        return ()  # accepted before: nothing to repeat, and no page is read again for it
+    flagged: dict[tuple[str, int], None] = {}
+    for name, pages in _ocr_pages(task).items():
+        words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
+        cited = re.compile(rf"{FILE_START}{words}(?:\s*,\s*|\s+){MARKER}{NUMBERS}")
+        for line in text.splitlines():
+            if _marked_ocr(line):
+                continue
+            for match in cited.finditer(line):
+                for first, last in cited_spans(match):
+                    if max(len(first), len(last)) > MAX_PAGE_DIGITS:
+                        continue  # no page number: the library draws it as a gap
+                    span = range(int(first), int(last or first) + 1)
+                    flagged |= {(name, number): None for number in sorted(pages) if number in span}
+    issues = (
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"as in `{name}, page {number}; {BASIS_OCR}`."
+        for name, number in sorted(flagged)
+    )
+    return tuple(issue for issue in issues if prior is None or issue in prior)
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -2705,6 +2785,7 @@ def checker(layout: MarkdownLayout) -> Check:
                 exempt_blocked_repeats=has_carry_marker(task),
             ),
             *figure_issues(text, exact=task.module_id == "CP-8"),
+            *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
         ]
