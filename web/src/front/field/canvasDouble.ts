@@ -67,6 +67,8 @@ export const env = {
   webgl2: true,
   failCompile: false,
   failLink: false,
+  /** A kind of object ("vertexArray", "buffer") the context fails to create, as a real one can; "" for none. */
+  nullKind: "",
   width: 1440,
   height: 900,
   ratio: 2,
@@ -96,7 +98,7 @@ function define(target: object, name: string, value: unknown, get = false) {
 
 function makeGl(canvas: HTMLCanvasElement, s: GlState): WebGL2RenderingContext {
   const make = (kind: string) => () => {
-    if (s.lost) return null;
+    if (s.lost || env.nullKind === kind) return null;
     const object: Owned = { epoch: s.epoch, kind };
     s.made.push(object);
     return object;
@@ -238,6 +240,7 @@ export function installDoubles() {
       webgl2: true,
       failCompile: false,
       failLink: false,
+      nullKind: "",
       width: 1440,
       height: 900,
       ratio: 2,
