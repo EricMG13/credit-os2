@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import subprocess
 from collections import Counter
@@ -17,6 +18,13 @@ from deploy_vii.preparation import PreparationRequest, SourceRequest
 from deploy_vii.second_reading import SECOND_READING_FILE, Limits
 from tests.test_pdf_text import _blank_image_pdf, _make_pdf, _text_stream
 
+_RUN = Run(
+    run_id="second-reading",
+    issuer_id="issuer",
+    issuer_name="Synthetic issuer",
+    as_of=date(2026, 12, 15),
+    case_kind="synthetic",
+)
 PARSED = "Revenue 1,003.0 EBITDA margin 60.45% in 2025"
 
 
@@ -25,13 +33,7 @@ def _pack(tmp_path: Path, raw: bytes) -> Path:
     root.mkdir(parents=True)
     (root / "report.pdf").write_bytes(raw)
     request = PreparationRequest(
-        run=Run(
-            run_id="second-reading",
-            issuer_id="issuer",
-            issuer_name="Synthetic issuer",
-            as_of=date(2026, 12, 15),
-            case_kind="synthetic",
-        ),
+        run=_RUN,
         sources=(
             SourceRequest(source_id="report", path="report.pdf", media_type="application/pdf"),
         ),
@@ -66,7 +68,7 @@ def _ocr(monkeypatch: pytest.MonkeyPatch, pages: dict[int, str | Exception]) -> 
 
 def test_figures_counts_each_occurrence_without_thousands_commas() -> None:
     assert second_reading.figures("1,003.0 and 1,003.0; 2025, (12) 60.45%") == Counter(
-        {"1003.0": 2, "2025": 1, "12": 1, "60.45": 1}
+        {"1003.0": 2, "2025": 1, "-12": 1, "60.45": 1}
     )
 
 
@@ -82,6 +84,7 @@ def test_ordinary_page_where_both_readings_agree(
             "both": {"1003.0": 1, "2025": 1, "60.45": 1},
             "parser_only": {},
             "ocr_only": {},
+            "parser_empty": False,
         }
     ]
     assert source["not_read"] == []
@@ -99,6 +102,7 @@ def test_ocr_misread_is_recorded_and_the_parser_text_is_untouched(
         "both": {"2025": 1},
         "parser_only": {"1003.0": 1, "60.45": 1},
         "ocr_only": {"4003.0": 1, "69.45": 1},
+        "parser_empty": False,
     }
     assert preparation.load_pack(destination).sources[0].spans == spans
     assert PARSED in spans[0].text
@@ -116,12 +120,13 @@ def test_page_and_time_limits_record_what_was_left_unread(
         {"locator": "page:3", "reason": "page limit reached"},
     ]
 
-    ticks = iter([0.0, 0.0, 99.0, 99.0])  # the deadline is set, page 1 starts, then time is spent
+    ticks = iter([0.0, 99.0, 99.0])  # page 1 starts in time, then the time is spent
     pack = preparation.load_pack(destination)
     found = second_reading.read_source(
         pack.sources[0],
         (destination / "originals" / str(pack.sources[0].sha256)).read_bytes(),
-        Limits(seconds=10, workers=1),
+        Limits(workers=1),
+        deadline=10.0,
         clock=lambda: next(ticks),
     )
     assert [page["locator"] for page in found["pages"]] == ["page:1"]
@@ -178,3 +183,120 @@ def test_real_second_reading_of_a_text_page(tmp_path: Path) -> None:
     source = _record(_pack(tmp_path, _make_pdf([stream])))
     assert source["pages"][0]["both"] == {"1003.0": 1, "2025": 1}
     assert source["not_read"] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1.003.250,00", {"1.003.250": 1, "00": 1}),  # European: no digit is lost
+        ("31.12.2025", {"31.12.2025": 1}),
+        ("2024,2025", {"2024": 1, "2025": 1}),  # the same as "2024, 2025"
+        ("2024, 2025", {"2024": 1, "2025": 1}),
+        ("1,234,567.5", {"1234567.5": 1}),
+        ("(1,003.0) -12 12 (see note 7)", {"-1003.0": 1, "-12": 1, "12": 1, "7": 1}),
+        ("2024-2025", {"2024": 1, "2025": 1}),
+    ],
+)
+def test_figures_keep_every_digit_group_and_the_sign(text: str, expected: dict[str, int]) -> None:
+    assert second_reading.figures(text) == Counter(expected)
+
+
+def test_appended_reading_order_text_is_not_counted_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page whose layout text missed form text holds layout plus reading-order text: each
+    figure once from whichever part has it more often."""
+    from tests.test_pdf_form_text import WITH_FORM, make  # form text: "Revenue 4,275.5"
+
+    destination = _pack(tmp_path, make(WITH_FORM))
+    source = preparation.load_pack(destination).sources[0]
+    assert preparation.PLAIN_HEADER in source.spans[0].text
+    _ocr(monkeypatch, {1: "Page heading 2026\nRevenue 4,275.5\n"})
+    page = _record(destination)["pages"][0]
+    assert page["both"] == {"2026": 1, "4275.5": 1}
+    assert page["parser_only"] == {}
+
+
+def test_one_time_limit_covers_the_whole_pack_and_is_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = tmp_path / "in"
+    root.mkdir()
+    for name in ("a.pdf", "b.pdf"):
+        (root / name).write_bytes(_make_pdf([_text_stream("Page 1")]))
+    request = PreparationRequest(
+        run=_RUN,
+        sources=tuple(
+            SourceRequest(source_id=name[0], path=name, media_type="application/pdf")
+            for name in ("a.pdf", "b.pdf")
+        ),
+    )
+    preparation.prepare(request, root, tmp_path / "pack")
+    _ocr(monkeypatch, {1: "Page 1"})
+    ticks = iter([0.0, 0.0, 99.0])  # the deadline is set, a's page starts, then time is spent
+    pack = preparation.load_pack(tmp_path / "pack")
+    originals = tmp_path / "pack" / "originals"
+    with caplog.at_level(logging.WARNING, logger=second_reading.LOGGER.name):
+        found = second_reading.record(
+            pack,
+            lambda sha: (originals / sha).read_bytes(),
+            Limits(seconds=10, workers=1),
+            clock=lambda: next(ticks),
+        )
+    a, b = found["sources"]
+    assert [page["locator"] for page in a["pages"]] == ["page:1"]
+    assert b["pages"] == []
+    assert b["not_read"] == [{"locator": "page:1", "reason": "time limit reached"}]
+    assert "time limit reached" in caplog.text
+
+
+def test_page_images_are_removed_as_each_page_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _pack(tmp_path, _make_pdf([_text_stream(f"Page {n}") for n in (1, 2, 3)]))
+    seen: list[int] = []
+
+    def ocr_page(source: Path, number: int, dpi: int) -> str:
+        seen.append(len(list(source.parent.glob("page-*.png"))))
+        (source.parent / f"page-{number}.png").write_bytes(b"png")
+        return f"Page {number}"
+
+    _ocr(monkeypatch, {})
+    monkeypatch.setattr(preparation, "_ocr_page", ocr_page)
+    _record(destination, Limits(workers=1))
+    assert seen == [0, 0, 0]
+
+
+def test_a_page_whose_size_cannot_be_read_is_the_only_page_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _pack(tmp_path, _make_pdf([_text_stream("Page 1"), _text_stream("Page 2")]))
+    dpi = preparation._dpi
+    calls = iter([ValueError("bad mediabox"), None])
+
+    def flaky(page: object) -> int:
+        failure = next(calls)
+        if failure is not None:
+            raise failure
+        return dpi(page)  # type: ignore[arg-type]
+
+    _ocr(monkeypatch, {2: "Page 2"})
+    monkeypatch.setattr(preparation, "_dpi", flaky)
+    source = _record(destination)
+    assert [page["locator"] for page in source["pages"]] == ["page:2"]
+    assert source["not_read"] == [{"locator": "page:1", "reason": "OCR failed: ValueError"}]
+
+
+def test_a_page_with_no_parser_text_is_marked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _pack(tmp_path, _make_pdf([b"", _text_stream("Page 2")]))
+    _ocr(monkeypatch, {1: "Scanned 7", 2: "Page 2"})
+    monkeypatch.setattr(
+        preparation, "_ocr_page", lambda _s, n, _d: {1: "Scanned 7", 2: "Page 2"}[n]
+    )
+    pages = _record(destination)["pages"]
+    assert [(page["locator"], page["parser_empty"]) for page in pages] == [
+        ("page:1", True),
+        ("page:2", False),
+    ]

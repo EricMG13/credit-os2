@@ -19,7 +19,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -33,34 +33,49 @@ from deploy_vii.contracts import Source
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
 SCHEMA = "second-reading/1"
-# A figure: digits with thousands commas and one decimal part. "1,003.0" counts as "1003.0".
-_FIGURE = re.compile(r"(?<![\d.])\d[\d,]*(?:\.\d+)?")
+# A figure: digit groups joined by "." or ",", with an optional sign: "-12" or "(12)". A comma
+# before exactly three digits is a thousands comma and is removed ("1,003.0" counts as "1003.0");
+# any other comma separates two figures ("2024,2025" is "2024" and "2025", as "2024, 2025" is).
+_FIGURE = re.compile(r"(?<![\d.,])(\()?(-)?(\d+(?:[.,]\d+)*)(\))?")
+_SEPARATOR = re.compile(r",(?!\d{3}(?!\d))")
 _ADDED = f"\n\n{preparation.OCR_ADDED_HEADER}\n"
+_APPENDED = f"\n\n{preparation.PLAIN_HEADER}\n"
 
 
 @dataclass(frozen=True)
 class Limits:
     """The second reading's own limits, separate from the fallback's `OCR_PAGE_CAP`. A trial
-    read 189 pages in 224 seconds four at a time, so the defaults read about 500 pages per
-    document; a page left unread is recorded with the limit that stopped it."""
+    read 189 pages in 224 seconds four at a time. A page not started within `seconds` of the
+    start is not read; a page already started finishes within `_ocr_page`'s own timeouts (60 s
+    for pdftoppm, 120 s for tesseract), so the reading ends at most 180 s after `seconds`. Every
+    page a limit left unread is recorded with that limit, and logged."""
 
     pages: int = 500  # pages read per document
-    seconds: float = 600.0  # per document; a page not started by then is not read
+    seconds: float = 900.0  # for the whole pack
     workers: int = 4  # pages read at once, one pdftoppm and tesseract pair each
 
 
 def figures(text: str) -> Counter[str]:
     """Every figure in `text`, counted per occurrence, thousands commas removed."""
-    return Counter(found.rstrip(",").replace(",", "") for found in _FIGURE.findall(text))
+    found: Counter[str] = Counter()
+    for opening, minus, number, closing in _FIGURE.findall(text):
+        sign = "-" if minus or (opening and closing) else ""
+        for index, part in enumerate(_SEPARATOR.split(number)):
+            found[(sign if index == 0 else "") + part.replace(",", "")] += 1
+    return found
 
 
-def compare(parser: str, ocr: str) -> dict[str, dict[str, int]]:
-    """The figures both readings have, only the parser has and only OCR has, with counts."""
-    ours, theirs = figures(parser), figures(ocr)
+def compare(parser: str, ocr: str) -> dict[str, Any]:
+    """The figures both readings have, only the parser has and only OCR has, with counts. Where
+    reading-order text was appended after the layout text, each figure counts as often as the
+    part holding it more often, not twice."""
+    layout, _, plain = parser.partition(_APPENDED)
+    ours, theirs = figures(layout) | figures(plain), figures(ocr)
     return {
         "both": dict(sorted((ours & theirs).items())),
         "parser_only": dict(sorted((ours - theirs).items())),
         "ocr_only": dict(sorted((theirs - ours).items())),
+        "parser_empty": not parser.strip(),
     }
 
 
@@ -79,63 +94,98 @@ def parser_text(source: Source, locator: str) -> str:
 def _read_page(
     path: Path, number: int, dpi: int, deadline: float, clock: Callable[[], float]
 ) -> str:
-    """OCR text of one page, or raises; `TimeoutError` when the document's time is spent."""
+    """OCR text of one page, or raises; `TimeoutError` when the pack's time is spent. The page
+    image is removed as soon as it is read."""
     if clock() >= deadline:
         raise TimeoutError("time limit reached")
-    return preparation._ocr_page(path, number, dpi)
+    try:
+        return preparation._ocr_page(path, number, dpi)
+    finally:
+        (path.parent / f"page-{number}.png").unlink(missing_ok=True)
+
+
+def _dpis(raw: bytes) -> list[int | str]:
+    """Each page's OCR resolution, or the name of the error that stopped it."""
+    found: list[int | str] = []
+    for page in PdfReader(io.BytesIO(raw)).pages:
+        try:
+            found.append(preparation._dpi(page))
+        except (ValueError, TypeError, AttributeError, KeyError, PyPdfError) as error:
+            found.append("ValueError" if isinstance(error, ValueError) else type(error).__name__)
+    return found
+
+
+def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str]:
+    """A page's OCR text, or None and why it was not read."""
+    if future is None:
+        return None, f"OCR failed: {dpi}"
+    try:
+        return future.result(), ""
+    except TimeoutError:
+        return None, "time limit reached"
+    except preparation.OCR_ERRORS as error:
+        return None, f"OCR failed: {type(error).__name__}"
 
 
 def read_source(
     source: Source,
     raw: bytes,
     limits: Limits,
+    deadline: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """The second reading of one PDF source."""
-    entry: dict[str, Any] = {"source_id": source.source_id, "name": source.name, "pages": []}
+    """The second reading of one PDF source; pages not started by `deadline` are not read."""
+    entry: dict[str, Any] = {
+        "source_id": source.source_id,
+        "name": source.name,
+        "pages": [],
+        "not_read": [],
+    }
     try:
-        pages = PdfReader(io.BytesIO(raw)).pages
-        dpis = [preparation._dpi(page) for page in pages]
+        dpis = _dpis(raw)
     except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
         LOGGER.warning("Second reading skipped %s: %s", source.source_id, type(error).__name__)
         entry["not_checked"] = f"PDF not readable: {type(error).__name__}"
         return entry
     locators = [f"page:{n}" for n in range(1, len(dpis) + 1)]
+    unread = entry["not_read"]
     if not (shutil.which("pdftoppm") and shutil.which("tesseract")):
         LOGGER.warning("Second reading skipped %s: OCR unavailable", source.source_id)
-        entry["not_read"] = [
-            {"locator": loc, "reason": preparation.OCR_MISSING} for loc in locators
-        ]
+        unread.extend({"locator": loc, "reason": preparation.OCR_MISSING} for loc in locators)
         return entry
-    entry["not_read"] = [
+    unread.extend(
         {"locator": loc, "reason": "page limit reached"} for loc in locators[limits.pages :]
-    ]
-    deadline = clock() + limits.seconds
+    )
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "in.pdf"
         path.write_bytes(raw)
         with ThreadPoolExecutor(max_workers=limits.workers) as pool:
-            futures = [
-                pool.submit(_read_page, path, n, dpis[n - 1], deadline, clock)
-                for n in range(1, min(len(dpis), limits.pages) + 1)
-            ]
-            for locator, future in zip(locators, futures, strict=False):
-                try:
-                    ocr = future.result()
-                except TimeoutError:
-                    entry["not_read"].append({"locator": locator, "reason": "time limit reached"})
-                    continue
-                except preparation.OCR_ERRORS as error:
-                    name = type(error).__name__
-                    LOGGER.warning(
-                        "Second reading failed for %s %s: %s", source.source_id, locator, name
-                    )
-                    entry["not_read"].append({"locator": locator, "reason": f"OCR failed: {name}"})
+            futures = {
+                n: pool.submit(_read_page, path, n, dpi, deadline, clock)
+                for n, dpi in enumerate(dpis[: limits.pages], 1)
+                if isinstance(dpi, int)
+            }
+            for n, dpi in enumerate(dpis[: limits.pages], 1):
+                locator = f"page:{n}"
+                ocr, reason = _result(futures.get(n), dpi)
+                if ocr is None:
+                    if reason.startswith("OCR failed"):
+                        LOGGER.warning(
+                            "Second reading of %s %s: %s", source.source_id, locator, reason
+                        )
+                    unread.append({"locator": locator, "reason": reason})
                     continue
                 entry["pages"].append(
                     {"locator": locator, **compare(parser_text(source, locator), ocr)}
                 )
-    entry["not_read"].sort(key=lambda item: int(item["locator"].removeprefix("page:")))
+    unread.sort(key=lambda item: int(item["locator"].removeprefix("page:")))
+    limited = Counter(item["reason"] for item in unread if "limit" in item["reason"])
+    if limited:
+        LOGGER.warning(
+            "Second reading of %s left pages unread: %s",
+            source.source_id,
+            ", ".join(f"{count} by {reason}" for reason, count in sorted(limited.items())),
+        )
     return entry
 
 
@@ -153,8 +203,9 @@ def record(
             version = preparation._tesseract_version()
         except preparation.OCR_ERRORS as error:
             LOGGER.warning("tesseract --version failed: %s", type(error).__name__)
+    deadline = clock() + limits.seconds
     sources = [
-        read_source(source, originals(source.sha256), limits, clock)
+        read_source(source, originals(source.sha256), limits, deadline, clock)
         for source in pack.sources
         if source.media_type == "application/pdf" and source.sha256 is not None
     ]
