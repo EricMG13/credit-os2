@@ -85,9 +85,11 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   const paintOnce = () => {
     drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER });
   };
+  // Wherever drawing stops (a hidden tab, a lost context, the still), the time until it starts again is not a frame.
   const cancel = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
+    slow.previous = -1;
   };
   const schedule = () => {
     if (!frame && drawing && !reduced && !document.hidden) frame = requestAnimationFrame(tick);
@@ -150,7 +152,6 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   on(document, "visibilitychange", () => {
     if (document.hidden) {
       cancel();
-      slow.previous = -1;
       if (sweeping) finish();
     } else {
       last = performance.now();
