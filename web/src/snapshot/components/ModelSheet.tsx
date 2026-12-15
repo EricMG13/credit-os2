@@ -307,7 +307,9 @@ export function ModelSheet({
                   <th
                     scope="row"
                     className={`${stick} left-10 h-8 min-w-56 whitespace-nowrap border-b border-border-hairline px-3 text-left text-sm ${isSubtotal(line.row) ? "border-t border-t-border-container font-medium text-text-primary" : "font-normal text-text-primary"}`}
-                    style={{ paddingLeft: `${String(0.75 + line.depth)}rem` }}
+                    style={{
+                      paddingLeft: `${String(0.75 + line.depth + (line.row.style === "indent" ? 1 : 0))}rem`,
+                    }}
                   >
                     {line.parent ? (
                       <button
@@ -377,8 +379,10 @@ export function ModelSheet({
   );
 }
 
-const isSubtotal = (row: ModelRow): boolean => /total|subtotal/i.test(row.style);
-const isRatio = (row: ModelRow): boolean => row.formatKind !== "money" || /ratio/i.test(row.style);
+// Row styles written by the template: plain, indent, subtotal, ratio and memo.
+const isSubtotal = (row: ModelRow): boolean => row.style === "subtotal";
+const isRatio = (row: ModelRow): boolean =>
+  row.style === "ratio" || row.style === "memo" || row.formatKind !== "money";
 
 function SheetCell({
   cellKey,
