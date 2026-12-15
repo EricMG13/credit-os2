@@ -226,6 +226,8 @@ text, within the existing retry and cost cap; nothing else about retries changes
 7. **No limitation repeated within the run**: normalise each `### Limitations` item (lower case,
    drop the Basis line, remove punctuation, collapse whitespace). No two items in the run,
    across this handoff and the handoffs already accepted in the run, are identical.
+   Narrowed by D1046 (`2026-12-14-start-when-ready.md`, R3): the handoffs compared are this
+   module's upstream chain, not every handoff accepted in the run.
 8. **Figures carry unit and currency, at most two decimals**: a figure is a run of digits with
    optional thousands commas and decimal part, not touching a letter or a hyphen-joined letter
    (so `10-K`, `B-1` and `FY2024` are not figures). Exempt: a four-digit year from 1900 to 2099;

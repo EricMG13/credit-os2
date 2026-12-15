@@ -144,9 +144,10 @@ def run_events(
 
 
 def run_record(run_dir: Path, folder: str, issues: list[str]) -> dict[str, Any] | None:
-    """The run's requested modules in recorded order (deploy_vii.registry plan order for those
-    never started) with the times its event log states. Nothing is written, and no time is made
-    up: a module with no event has none."""
+    """The run's requested modules in deploy_vii.registry plan order, started ones first (start
+    order varies run to run, so it is not used; a started module outside the plan follows them),
+    with the times its event log states. Nothing is written, and no time is made up: a module with
+    no event has none."""
     try:
         raw = strict_loads(b"".join(regular_chunks(run_dir / "workflow.json", follow=False)))
         requested = tuple(raw["run"]["requested_modules"])
@@ -165,7 +166,8 @@ def run_record(run_dir: Path, folder: str, issues: list[str]) -> dict[str, Any] 
         if kind and isinstance(module, str) and isinstance(at, str) and not is_audit_id(module):
             seen.setdefault(module, {"started": None, "accepted": None})
             seen[module][kind] = seen[module][kind] or at
-    started = [m for m, t in seen.items() if t["started"]]
+    started = [m for m in order if seen.get(m, {}).get("started")]
+    started += [m for m, t in seen.items() if t["started"] and m not in order]
     steps = [{"module": m, **seen[m]} for m in started]
     steps += [{"module": m, "started": None, "accepted": None} for m in order if m not in started]
     record = {"steps": steps, "timed": bool(started)}
