@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { Downside, downsideView } from "./Downside";
@@ -305,10 +305,9 @@ function recordedShock(document: Record<string, unknown>, seen: string[] = []) {
       }}
     />,
   );
-  const details = screen
-    .getByText("Recorded drivers, rationale and limitations")
-    .closest("details");
-  details?.setAttribute("open", "");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Recorded drivers, rationale and limitations" }),
+  );
   return within(screen.getByRole("region", { name: "Recorded downside shock" }));
 }
 const entries = (region: ReturnType<typeof recordedShock>) =>
