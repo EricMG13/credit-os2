@@ -530,8 +530,15 @@ def account_directory(
 
     Given `states_at`, each row also has the Admin fields `email`, `state` and `invite_expires_at`.
     """
+    _need_zone(states_at)
     rows = db.execute(f"{_SUMMARY_SELECT} GROUP BY a.id ORDER BY a.id").fetchall()
     return [_account_summary(row, states_at) for row in rows]
+
+
+def _need_zone(states_at: datetime | None) -> None:
+    """Refuse a `states_at` without a time zone, before any query or transaction."""
+    if states_at is not None:
+        utc_text(states_at)
 
 
 def _state(row: sqlite3.Row, at: datetime) -> str:
@@ -567,6 +574,7 @@ def account_summary(
     db: sqlite3.Connection, account_id: int, *, states_at: datetime | None = None
 ) -> dict[str, object] | None:
     """Return one safe browser projection without changing session state."""
+    _need_zone(states_at)
     row = db.execute(f"{_SUMMARY_SELECT} WHERE a.id=? GROUP BY a.id", (account_id,)).fetchone()
     return None if row is None else _account_summary(row, states_at)
 
@@ -695,6 +703,7 @@ def enable_account_as_admin(
     db: sqlite3.Connection, actor_id: int, account_id: int, *, states_at: datetime | None = None
 ) -> dict[str, object]:
     """Restore access while keeping the existing profile and requiring a fresh sign-in."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         _enable_account_locked(db, account_id)
@@ -736,6 +745,7 @@ def disable_account_as_admin(
     db: sqlite3.Connection, actor_id: int, account_id: int, *, states_at: datetime | None = None
 ) -> dict[str, object]:
     """Disable an account after rechecking actor authority under the same write lock."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         _require_admin_remains(db, account_id, removes_admin=True)
@@ -768,6 +778,7 @@ def set_profile_type_as_admin(
     states_at: datetime | None = None,
 ) -> dict[str, object]:
     """Change a profile after rechecking actor authority under the same write lock."""
+    _need_zone(states_at)
     if profile_type not in PROFILE_TYPES:
         raise StoreError(
             f"invalid profile type {profile_type!r}; expected one of {', '.join(PROFILE_TYPES)}"

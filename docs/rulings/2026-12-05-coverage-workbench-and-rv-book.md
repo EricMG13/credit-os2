@@ -5,6 +5,8 @@
 **Target Repository Path:** `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`  
 **Paired Specification:** `docs/superpowers/specs/2026-12-05-coverage-workbench.md`
 
+Amended 2026-12-14 by `2026-12-14-rv-sheet-update.md`: §3.1 `Loans` columns and the desk's own relative-value columns.
+
 This decision record is owner-approved (2026-12-05). It does not lift any paid-run pause, changes no pathway cost cap, authorizes zero provider calls, preserves the Thesis composer, and preserves the Credit Snapshot workbook as the sole generated Excel workbook.
 
 ---

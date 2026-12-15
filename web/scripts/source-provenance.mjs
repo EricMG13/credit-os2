@@ -21,11 +21,13 @@ const sourceFiles = [
   "tests/fixtures/cp1-instruction-pr/answer-key.json",
   "web/index.html",
   "web/connected.html",
+  "web/front.html",
   "web/package.json",
   "web/package-lock.json",
   "web/tsconfig.json",
   "web/vite.config.ts",
   "web/vite.connected.config.ts",
+  "web/vite.front.config.ts",
 ];
 const maxFiles = 30000;
 const maxBytes = 256 * 1024 * 1024;

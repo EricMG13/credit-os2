@@ -167,6 +167,7 @@ describe("the Custom selection option", () => {
     chooseControl("Run form level", "advanced");
     fireEvent.click(screen.getByRole("radio", { name: "Deep credit assessment" }));
     await toContext();
+    fireEvent.click(screen.getByRole("button", { name: /^Model and modules\b/u, expanded: false }));
     expect(screen.getByRole("group", { name: "Requested modules" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Modules for this run" })).not.toBeInTheDocument();
   });
@@ -383,7 +384,10 @@ describe("the picker", () => {
 
   it("is drawn open on the Model and modules section", async () => {
     await atPicker();
-    expect(picker().closest("details")).toHaveAttribute("open");
+    const trigger = screen.getByRole("button", { name: /^Model and modules\b/u, expanded: true });
+    expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toContainElement(
+      picker(),
+    );
   });
 });
 

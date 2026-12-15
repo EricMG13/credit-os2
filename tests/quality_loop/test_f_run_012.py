@@ -30,6 +30,8 @@ def test_chain_finished_refused(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # SYNTHETIC runs through the canned test launcher of tests/test_run_fault_resume.py.
+    # These runs are made one module at a time: with no limit CP-1A is often accepted beside CP-1.
+    monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
     monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
     scheduler = Scheduler(settings(root, launcher=(sys.executable, _write_test_launcher(root))))
     plan = {"calls_log": str(root / "calls.log")}

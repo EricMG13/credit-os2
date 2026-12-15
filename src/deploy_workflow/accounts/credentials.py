@@ -158,7 +158,7 @@ def start_session_in(
     return SignedIn(account, token, new_device)
 
 
-_NOT_A_PASSCODE = "!" * MIN_LENGTH  # hashed in place of text outside the rule; never a match
+_NOT_A_PASSCODE = "!" * (MIN_LENGTH - 1)  # one short of the rule, so no real passcode is this text
 
 
 @dataclass(frozen=True)
@@ -228,7 +228,11 @@ def finish_sign_in(
 
     None, with nothing written and the count kept, when the account is gone or disabled or no
     longer holds the hash and salt that were judged. An exception rolls everything back.
+
+    `now` is read just before this call. Call it once, only after `judge_sign_in` said True; retry
+    it only after it raised, since a refusal (None) is final for that `pending`.
     """
+    utc_text(now)  # a clock without a zone is refused before anything is read or written
     if pending.account_id is None:
         return None
     with write_transaction(db):

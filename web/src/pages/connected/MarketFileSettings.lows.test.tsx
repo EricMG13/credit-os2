@@ -154,7 +154,10 @@ describe("T23 summaries are 32 px targets", () => {
     stubFetch(() => ({ body: status({ bindings: [KESTREL] }) }));
     const { container } = render(<MarketFileSettings />);
     await screen.findByRole("button", { name: /clear binding for kestrel/i });
-    const summaries = Array.from(container.querySelectorAll("summary"));
+    const summaries = within(container).getAllByRole("button", {
+      name: /^(Credit temperature bands|Read history|Issuers with no RV book row|Borrower names matching no issuer|Sector notes|Rows skipped)\b/u,
+      expanded: false,
+    });
     expect(summaries.length).toBeGreaterThan(0);
     for (const summary of summaries) expect(summary).toHaveClass("min-h-8");
   });

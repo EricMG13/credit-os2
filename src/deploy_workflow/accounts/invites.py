@@ -148,13 +148,14 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
 
 def _make_invite(now: datetime) -> _NewInvite:
     """A fresh code with its salt and hash, made outside any transaction."""
+    created = store.utc_text(now)  # a clock without a zone is refused before any hashing
     code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
     salt = secrets.token_bytes(credentials.SALT_BYTES)
     return _NewInvite(
         code,
         salt,
         credentials.hash_passcode(code, salt),
-        store.utc_text(now),
+        created,
         now.astimezone(UTC) + VALID_FOR,
     )
 
