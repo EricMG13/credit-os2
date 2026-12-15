@@ -379,7 +379,7 @@ type Check = { first: Control; marks: [FieldKey, string][]; worded: boolean };
  * gathered until that task ends. When its first failing control is one the page has words for,
  * every failing control's bubble is cancelled and each one the page has words for is marked
  * with them; the first takes the focus, which opens its section (only its section: the sections
- * share one name, so opening another would close it). When the first is one the page has no
+ * are exclusive, so opening another would close it). When the first is one the page has no
  * words for, its section is opened so the browser's own bubble can show there. The step is not
  * sent either way. A double click's second click, landing on a section's heading as the page
  * moves, is ignored for a moment after a check.
@@ -403,7 +403,10 @@ function useInvalidControls(
       const worded = Boolean(field && message);
       check.current = { first: control, marks: [], worded };
       checkedAt.current = Date.now();
-      if (!worded) openHolders(control);
+      if (!worded) {
+        openHolders(control);
+        control.focus();
+      }
       setTimeout(() => {
         const done = check.current;
         check.current = undefined;
@@ -420,8 +423,12 @@ function useInvalidControls(
   // mousedown would move the focus there and its click would close the section.
   const onSecondPress = (event: MouseEvent<HTMLFormElement>) => {
     const recent = Date.now() - checkedAt.current < 600;
-    if (recent && event.detail > 1 && (event.target as Element).closest("summary"))
-      event.preventDefault();
+    if (!recent || event.detail < 2 || !(event.target instanceof Element)) return;
+    const trigger = event.target.closest("button[aria-controls][aria-expanded]");
+    const panelId = trigger?.getAttribute("aria-controls");
+    if (!panelId || !document.getElementById(panelId)?.hasAttribute("data-motion")) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
   return { onInvalid, onClick: onSecondPress, onMouseDown: onSecondPress };
 }

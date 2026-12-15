@@ -1,5 +1,6 @@
 import { Button } from "@/components/base/buttons/button";
 import { ArrowRight, ChevronDown } from "@untitledui/icons";
+import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -35,6 +36,7 @@ import { BARE_MODULE_CODE, handoffName } from "./evidenceLabels";
 import { EvidenceGaps, untitledGapRows } from "./EvidenceGaps";
 import { EvidenceTrust } from "./EvidenceTrust";
 import { EvidenceAuditDetails } from "./EvidenceAudit";
+import { opensAuditRecords } from "./evidenceAddress";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
@@ -397,7 +399,7 @@ function evidenceRoute(entries: OutputEntry[], target: string | undefined) {
     recordTarget,
     sourceDetails,
     sourceRow: file === undefined ? undefined : Number(file),
-    explicitAudit: explicitRecord || section === "checks",
+    explicitAudit: opensAuditRecords(section),
     checksOnly: section === "checks",
     traceIndex: section === "trace",
   };
@@ -852,6 +854,7 @@ export function ReportEvidence(props: EvidenceProps) {
 
   return (
     <div className="cs-mod-frame grid min-w-0 gap-5">
+      <ReadingProgress />
       <EvidenceNavigation
         modules={modules}
         tab={tab}
