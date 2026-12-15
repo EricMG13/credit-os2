@@ -44,7 +44,8 @@ def _replace_once(path: Path, old: str, new: str) -> None:
 
 def _restore_audit_time_python_manifests(tree: Path) -> None:
     # The frozen requirements tool records the 2026-11-16 audit-time manifests, not today's:
-    # it has no description for the later dev tools (mutmut included, #742) and asserts the audit-time pypdf pin.
+    # it has no description for the later dev tools (mutmut included, #742) and asserts the
+    # audit-time pypdf pin.
     pyproject = tree / "pyproject.toml"
     _replace_once(pyproject, ', "bandit==1.9.4"', "")
     _replace_once(pyproject, ', "pip-audit==2.10.1"', "")
