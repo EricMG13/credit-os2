@@ -294,9 +294,11 @@ it("gives every Report history row its modules run, its status and its labels", 
   expect(rows).toHaveLength(2);
   const [current, earlier] = rows as [HTMLElement, HTMLElement];
   const modulesRun = "2 modules runFundamental credit, Changes since the last run";
-  expect((await within(current).findByText("2 modules run")).closest("details")).toHaveTextContent(
-    modulesRun,
-  );
+  // D646: The current run's module list is in the panel addressed by the count button.
+  const trigger = await within(current).findByRole("button", { name: "2 modules run" });
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  expect(current).toContainElement(panel);
+  expect(panel).toHaveTextContent("Fundamental credit, Changes since the last run");
   expect(within(section).getAllByText(/Finished runs, newest first\./)).toHaveLength(1);
   expect(current).not.toHaveTextContent("Earlier");
   expect(await within(earlier).findByText("Earlier format")).toBeInTheDocument();

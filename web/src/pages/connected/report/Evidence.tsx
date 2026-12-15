@@ -35,6 +35,7 @@ import { BARE_MODULE_CODE, handoffName } from "./evidenceLabels";
 import { EvidenceGaps, untitledGapRows } from "./EvidenceGaps";
 import { EvidenceTrust } from "./EvidenceTrust";
 import { EvidenceAuditDetails } from "./EvidenceAudit";
+import { opensAuditRecords } from "./evidenceAddress";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
@@ -397,7 +398,7 @@ function evidenceRoute(entries: OutputEntry[], target: string | undefined) {
     recordTarget,
     sourceDetails,
     sourceRow: file === undefined ? undefined : Number(file),
-    explicitAudit: explicitRecord || section === "checks",
+    explicitAudit: opensAuditRecords(section),
     checksOnly: section === "checks",
     traceIndex: section === "trace",
   };

@@ -206,10 +206,13 @@ it("shows pathway, finished state, labels, modules run and the two links", () =>
   // Every listed run is finished: the tile explains the timeline once, and no row repeats it.
   expect(screen.getAllByText(/As-of dates descend\./)).toHaveLength(1);
   expect(within(row(items, 0)).queryByText(/Finished/)).toBeNull();
+  // D646: The names remain in the mounted panel, initially closed.
   for (const at of [0, 1]) {
-    const modules = within(row(items, at)).getByText("1 module run").closest("details");
-    expect(modules).not.toHaveAttribute("open");
-    expect(modules).toHaveTextContent(/1 module run\S/);
+    const trigger = within(row(items, at)).getByRole("button", { name: "1 module run" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+    expect(panel).toHaveAttribute("hidden", "until-found");
+    expect(panel).toHaveTextContent("Committee decision");
   }
   expect(within(row(items, 3)).getByText("Earlier format")).toBeTruthy();
   const overview = within(row(items, 2)).getByRole("link", { name: "Open overview" });
