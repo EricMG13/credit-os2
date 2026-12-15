@@ -195,6 +195,81 @@ def test_live_bootstraps_once_and_dispatches_from_sqlite(
     assert len(probed) == 1 and probed[0]
 
 
+def _meta(layout: Layout) -> dict[str, str]:
+    with closing(library_store.open_db(layout.engine / "library", read_only=True)) as db:
+        return library_store.read_meta(db)
+
+
+def _record_publishes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    real_publish = update_library.update_library
+    calls: list[Path] = []
+
+    def recorded(engine: Path) -> update_library.Library:
+        calls.append(engine)
+        return real_publish(engine)
+
+    monkeypatch.setattr(update_library, "update_library", recorded)
+    return calls
+
+
+@pytest.mark.parametrize("key", ["publisher_code_digest", "method_specs_digest"])
+def test_live_start_republishes_an_index_built_by_other_digests(
+    workspace: tuple[Layout, Path], monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    layout, web = workspace
+    retained_run(layout)
+    update_library.update_library(layout.engine)
+    current = _meta(layout)[key]
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        db.execute("UPDATE meta SET value=? WHERE key=?", ("0" * 64, key))
+    calls = _record_publishes(monkeypatch)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine]
+        assert _meta(layout)[key] == current
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+    with serving(layout, web):
+        assert calls == [layout.engine]
+
+
+def test_live_start_republishes_an_index_that_cannot_be_checked(
+    workspace: tuple[Layout, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, web = workspace
+    retained_run(layout)
+    update_library.update_library(layout.engine)
+    library_store.db_path(layout.engine / "library").write_bytes(b"not a database")
+    calls = _record_publishes(monkeypatch)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+
+
+def test_failed_startup_republish_is_logged_and_the_server_still_starts(
+    workspace: tuple[Layout, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    layout, web = workspace
+    retained_run(layout)
+    update_library.update_library(layout.engine)
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        db.execute("UPDATE meta SET value=? WHERE key='publisher_code_digest'", ("0" * 64,))
+
+    def broken(_engine: Path) -> update_library.Library:
+        raise RuntimeError("publisher broke on this workspace")
+
+    monkeypatch.setattr(update_library, "update_library", broken)
+    with serving(layout, web) as server:
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+    assert "Could not bootstrap the library publication" in caplog.text
+    assert "publisher broke on this workspace" in caplog.text
+
+
 def test_empty_live_workspace_does_not_publish(workspace: tuple[Layout, Path]) -> None:
     layout, web = workspace
     with serving(layout, web) as server:

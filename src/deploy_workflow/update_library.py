@@ -742,6 +742,30 @@ def _publisher_digest() -> str:
     return _digest([files, [(rule.__module__, rule.__qualname__) for rule in rules]])
 
 
+def _build_digests(
+    method: tuple[library_index.MethodText, library_index.MethodHeadings],
+    visuals: list[dict[str, str]],
+) -> dict[str, str]:
+    return {
+        "method_specs_digest": _method_digest(method),
+        "publisher_code_digest": _publisher_digest(),
+        "visuals_sha256": _digest(visuals),
+    }
+
+
+def published_by_current_inputs(workspace: Path) -> bool:
+    """False when ``library.db`` was built from other publisher, method or visual inputs, or its
+    record of them cannot be read (logged; the next publish rebuilds or refuses it)."""
+    try:
+        with closing(library_store.open_db(workspace / "library", read_only=True)) as db:
+            meta = library_store.read_meta(db)
+    except (LibraryStoreError, sqlite3.DatabaseError) as error:
+        logging.getLogger(__name__).warning("Could not check the library publication: %s", error)
+        return False
+    digests = _build_digests(_method_inputs(), visual_catalogue())
+    return all(meta.get(key) == value for key, value in digests.items())
+
+
 type FileStamp = tuple[int, int, int, int, int]
 
 
@@ -2129,11 +2153,7 @@ def _publish_locked(workspace: Path, *, rebuild: bool, write_legacy_data_js: boo
     _shared_directory(target)
     method = _method_inputs()
     visuals = visual_catalogue()
-    digests = {
-        "method_specs_digest": _method_digest(method),
-        "publisher_code_digest": _publisher_digest(),
-        "visuals_sha256": _digest(visuals),
-    }
+    digests = _build_digests(method, visuals)
     build = BuildOptions(method, digests, visuals, rebuild, write_legacy_data_js)
     try:
         existing = _open_publication(target)

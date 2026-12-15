@@ -48,7 +48,6 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.library_index import Refused
 from deploy_workflow.run_start import (
     public_sources,
     reference_portfolio,
@@ -1382,18 +1381,23 @@ def _has_bootstrap_runs(runs_dir: Path) -> bool:
 
 
 def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
-    """Reverify retained runs once on live startup when SQLite has yet to be published."""
-    if preview or admission.has_library_db(layout):
+    """Publish once on live startup when SQLite is missing or was built from other inputs."""
+    if preview:
         return
     try:
-        legacy = layout.engine / "library" / "data.js"
-        if os.path.lexists(legacy) or _has_bootstrap_runs(layout.runs):
-            update_library.update_library(layout.engine)
-    except (Refused, OSError, sqlite3.OperationalError) as error:
-        # Startup can continue with the existing read-only legacy fallback after a refusal.
-        logging.getLogger(__name__).warning(
-            "Could not bootstrap the library publication: %s", error
-        )
+        if admission.has_library_db(layout):
+            if update_library.published_by_current_inputs(layout.engine):
+                return
+        elif not (
+            os.path.lexists(layout.engine / "library" / "data.js")
+            or _has_bootstrap_runs(layout.runs)
+        ):
+            return
+        update_library.update_library(layout.engine)
+    except Exception:
+        # Documented fail-open, as for the scheduler's rebuild: the publication is display, so the
+        # server starts on what was published before and the log keeps the traceback.
+        logging.getLogger(__name__).exception("Could not bootstrap the library publication")
 
 
 @contextmanager
