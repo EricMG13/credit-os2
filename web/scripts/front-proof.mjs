@@ -261,7 +261,7 @@ async function proveShell(page, viewport, problems) {
     name,
     "symbol left of the form column",
     true,
-    symbol.right <= viewport.width * 0.6 || !isWide(page),
+    symbol.found && (symbol.right <= viewport.width * 0.6 || !isWide(page)),
     shot,
   );
   record(name, "the .ground element exists", true, seen.hasGround, shot);
@@ -350,8 +350,9 @@ async function tabOrder(page, name, mode, expected) {
 // The whole form can be reached by scrolling, at any window height.
 async function reachable(page, name, state, lastControl) {
   const symbol = await symbolOf(page);
+  record(name, `${state}: the symbol is found, so its position can be compared`, true, symbol.found, "");
   const seen = await page.evaluate(
-    ({ selector, markRight }) => {
+    ({ selector, markRight, found }) => {
       window.scrollTo(0, 0);
       const top = document.querySelector("h1").getBoundingClientRect().top;
       window.scrollTo(0, document.documentElement.scrollHeight);
@@ -362,10 +363,10 @@ async function reachable(page, name, state, lastControl) {
         topReachable: top >= 0,
         bottomReachable: bottom <= innerHeight,
         // From 1024 wide the symbol is left of the form; being above it does not count.
-        markClear: innerWidth < 1024 || markRight <= form.left,
+        markClear: found && (innerWidth < 1024 || markRight <= form.left),
       };
     },
-    { selector: lastControl, markRight: symbol.right },
+    { selector: lastControl, markRight: symbol.right, found: symbol.found },
   );
   record(name, `${state}: the heading is reachable`, true, seen.topReachable, "");
   record(
@@ -385,8 +386,14 @@ async function symbolSteady(page, name) {
   await side.setViewportSize({ width: page.viewportSize().width, height: 360 });
   await side.goto(page.url());
   await ready(side);
+  // One painted frame after the page is ready, so the first capture sees the symbol drawn.
+  await side.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  const first = await symbolOf(side);
+  record(name, "sign-in: the symbol is found in the short window", true, first.found, "");
   const markTop = async () => (await symbolOf(side)).top;
-  const resting = await markTop();
+  const resting = first.top;
   await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
   await side.locator('[role="alert"]').waitFor();
   record(name, "sign-in: a message does not move the symbol", resting, await markTop(), "");
