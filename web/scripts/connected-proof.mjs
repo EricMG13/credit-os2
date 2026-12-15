@@ -12,6 +12,7 @@ import { checkSignalS16a } from "./motion-proof-s16a.mjs";
 import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
+import { checkMotionS12a } from "./motion-proof-s12a.mjs";
 import { checkMotionS15 } from "./motion-proof-s15.mjs";
 import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
@@ -2894,6 +2895,45 @@ for (const [channel, brand, envName] of browserCases) {
       );
     }),
   );
+  test(`${brand} S12a pinned issuers persistence proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
+      const guard = await installOfflineGuard(context);
+      const { endpoint } = service;
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto(endpoint);
+      const label = `${channel}-s12a-setup`;
+      const run = await submit(page, label);
+      await waitForFinishedRun(page, endpoint, workspace, label, run);
+      await page.close();
+      const s12a = await checkMotionS12a(context, { endpoint, run });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-s12a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), run, s12a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
   test(`${brand} S7 to-review proof`, { timeout: 300000 }, async () => {
     await using resources = new AsyncDisposableStack();
     const workspace = await mkdtemp(path.join("/tmp", "coc-"));
