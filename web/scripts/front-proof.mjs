@@ -1000,7 +1000,8 @@ async function proveSweep(browser, base) {
     swept < quiet * 0.8,
     "",
   );
-  await page.clock.runFor(300);
+  // Frames land on 16 ms steps under the fake clock, so the total (200 + 600 + 400 = 1.2 s) must pass 1.1 s by a frame.
+  await page.clock.runFor(400);
   await page.waitForURL(`${base}/workspace`);
   record(name, "sweep: after 1.1 s the address is /workspace", `${base}/workspace`, page.url(), "");
   await context.close();
