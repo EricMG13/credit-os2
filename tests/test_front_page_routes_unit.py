@@ -66,6 +66,8 @@ def test_every_reply_of_the_routes_says_no_referrer(tmp_path: Path) -> None:
             (client.send("/auth/sign-out?x=1", "POST"), 400, SIGN_OUT),
             (client.send("/auth/sign-out", "POST"), 204, b""),
             (g.Client(server, None).send("/sign-in", "GET"), 302, b""),  # Host 127.0.0.1
+            (client.send("/auth/accounts", "GET"), 401, b'{"error": "sign in first"}'),
+            (client.send("/library", "GET"), 303, b""),
         ]
         for (status, body, headers), wanted, text in rows:
             assert (status, body) == (wanted, text)
@@ -79,6 +81,7 @@ def test_sign_out_ends_the_session_and_an_asset_comes_from_the_list(tmp_path: Pa
         status, body, headers = client.send("/front-assets/plain.js", "GET")
         assert (status, body) == (200, g.SERVED["plain.js"])
         assert headers["Cache-Control"] == "no-store"  # a name with no hash is never immutable
+        assert headers["Referrer-Policy"] == NO_REFERRER
         (web / "front-assets" / "plain.js").unlink()  # gone after the start
         status, body, headers = client.send("/front-assets/plain.js", "GET")
         assert (status, body) == (404, b'{"error": "not found"}')
