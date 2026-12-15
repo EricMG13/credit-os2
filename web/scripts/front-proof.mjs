@@ -863,26 +863,22 @@ async function proveField(browser, base, viewport) {
   await page.context().close();
 }
 
-// The mean distance of a capture's pixels from the Workspace's ground, decoded in a page of its own.
-async function groundDistance(page, picture) {
-  const scratch = await page.context().newPage();
-  try {
-    return await scratch.evaluate(async (base64) => {
-      const bitmap = await createImageBitmap(
-        new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: "image/png" }),
-      );
-      const paint = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-      paint.drawImage(bitmap, 0, 0);
-      const { data } = paint.getImageData(0, 0, bitmap.width, bitmap.height);
-      let total = 0;
-      for (let at = 0; at < data.length; at += 4)
-        total +=
-          Math.abs(data[at] - 245) + Math.abs(data[at + 1] - 247) + Math.abs(data[at + 2] - 251);
-      return total / (data.length / 4);
-    }, picture.toString("base64"));
-  } finally {
-    await scratch.close();
-  }
+// The mean distance of a capture's pixels from the Workspace's ground, decoded in `decoder`: a page that is
+// not sweeping, so opening nothing beside the swept page keeps it visible and its sweep running.
+async function groundDistance(decoder, picture) {
+  return decoder.evaluate(async (base64) => {
+    const bitmap = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: "image/png" }),
+    );
+    const paint = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+    paint.drawImage(bitmap, 0, 0);
+    const { data } = paint.getImageData(0, 0, bitmap.width, bitmap.height);
+    let total = 0;
+    for (let at = 0; at < data.length; at += 4)
+      total +=
+        Math.abs(data[at] - 245) + Math.abs(data[at + 1] - 247) + Math.abs(data[at + 2] - 251);
+    return total / (data.length / 4);
+  }, picture.toString("base64"));
 }
 
 // The sweep after a confirmed sign-in, on a fake clock: still on the page at 300 and 900 ms, on /workspace after 1.1 s.
@@ -934,8 +930,8 @@ async function proveSweep(browser, base) {
   await idle.clock.runFor(1400);
   await idle.waitForTimeout(300);
   const [swept, quiet] = [
-    await groundDistance(page, late),
-    await groundDistance(page, await idle.screenshot()),
+    await groundDistance(idle, late),
+    await groundDistance(idle, await idle.screenshot()),
   ];
   await control.close();
   record(name, "sweep: the field is above the form while it runs", true, above, "");
