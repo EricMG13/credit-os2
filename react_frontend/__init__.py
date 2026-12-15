@@ -88,6 +88,7 @@ from .library_cards import (
     lead_summary,
     not_assessable_modules,
 )
+from .passcode_routes import PasscodeRoutes, check_switch, front_assets, read_front_page
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -566,7 +567,8 @@ class _SignalReplies(service.Handler):
     accounts: Path | None = None  # the resolved account store folder where sign-in is on
     account: account_store.Account | None = None  # who the gate found (None without a session)
     auth_config: EntraRuntimeConfig | None = None
-    auth_routes: auth_routes.AuthRoutes | None = None
+    auth_routes: auth_routes.AuthRoutes | PasscodeRoutes | None = None
+    front: PasscodeRoutes | None = None  # set only under the test-only front page switch
     local_user_id: int | None = None
 
     def draft_actor(self) -> DraftActor | None:
@@ -598,6 +600,7 @@ class _SignalReplies(service.Handler):
                     path, signal=self.hosted is not None, sign_in=self.accounts is not None
                 ),
                 configured=self.auth_config is not None,
+                is_open=None if self.front is None else self.front.is_open,
             )
             if (
                 self.auth_config is not None
@@ -980,7 +983,8 @@ def _handler(
                     "Cache-Control": "no-store",
                     **reply.headers,
                 }
-            response = http_base.Reply(reply.status, body, headers)
+            cookies = reply.cookies
+            response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             if _compressible(response, self.path):
                 _vary(headers)
                 quality = _gzip_quality(self.headers.get("Accept-Encoding", ""))
@@ -988,11 +992,13 @@ def _handler(
                     compressed = gzip.compress(body, mtime=0)
                     if len(body) >= 256 and len(compressed) < len(body):
                         headers["Content-Encoding"] = "gzip"
-                        response = http_base.Reply(reply.status, compressed, headers)
+                        response = http_base.Reply(
+                            reply.status, compressed, headers, cookies=cookies
+                        )
                     else:
-                        response = http_base.Reply(reply.status, body, headers)
+                        response = http_base.Reply(reply.status, body, headers, cookies=cookies)
                 else:
-                    response = http_base.Reply(reply.status, body, headers)
+                    response = http_base.Reply(reply.status, body, headers, cookies=cookies)
             super().send_reply(response)
 
         def _post(self, url: SplitResult) -> None:
@@ -1109,6 +1115,28 @@ def _offline_resolve(host: str) -> Iterator[str]:
     in the run root, which stops later automatic fetches there, so the root must be throwaway
     (``proof/serve.py`` enforces an empty one)."""
     raise signal_fetch.FetchRefused("a synthetic run fetches nothing")
+
+
+def _entra_settings(
+    environment: Mapping[str, str],
+    provider_factory: EntraProviderFactory | None,
+    *,
+    preview: bool,
+    passcode: bool,
+) -> tuple[EntraIds | None, str | None, EntraProviderFactory | None]:
+    """The Entra IDs, the HTTPS origin and the provider factory a start uses. With the front page
+    switch there are no Entra IDs, and ``CREDIT_OS_HTTPS_ORIGIN`` needs none."""
+    ids = None if preview or passcode else EntraIds.from_environment(environment)
+    origin = (
+        None if preview else configured_https_origin(environment, ids, ids_required=not passcode)
+    )
+    if origin is not None and provider_factory is None and not passcode:
+        provider_factory = microsoft_provider
+    if provider_factory is not None and ids is None:
+        raise ValueError(PAIR_REQUIRED)
+    if ids is not None and provider_factory is None:
+        raise ValueError(HTTPS_REQUIRED)
+    return ids, origin, provider_factory
 
 
 def _entra_runtime_config(
@@ -1415,6 +1443,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     accounts_dir: Path | None = None,
     provider_factory: EntraProviderFactory | None = None,
     local_user: str | None = None,
+    passcode_routes: bool = False,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1431,16 +1460,14 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     _check_local_user(local_user, environment, provider_factory, preview=preview, sign_in=sign_in)
     if preview and provider_factory is not None:
         raise ValueError("sign-in is for the live application only")
-    entra_ids = None if preview else EntraIds.from_environment(environment)
-    https_origin = None if preview else configured_https_origin(environment, entra_ids)
-    if https_origin is not None and provider_factory is None:
-        provider_factory = microsoft_provider
-    if provider_factory is not None and entra_ids is None:
-        raise ValueError(PAIR_REQUIRED)
-    if entra_ids is not None and provider_factory is None:
-        raise ValueError(HTTPS_REQUIRED)
+    if passcode_routes:
+        check_switch(local_user, provider_factory)
+    entra_ids, https_origin, provider_factory = _entra_settings(
+        environment, provider_factory, preview=preview, passcode=passcode_routes
+    )
     sign_in_enabled = (
         sign_in
+        or passcode_routes
         or (local_user is not None)
         or (entra_ids is not None and provider_factory is not None)
     )
@@ -1463,6 +1490,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     context = _form_template(synthetic=synthetic)
+    front = (
+        PasscodeRoutes(accounts, read_front_page(dist), front_assets(dist))
+        if passcode_routes and accounts is not None
+        else None
+    )  # read once, before the scheduler is made
     scheduler = _connected_scheduler(root, launcher, copilot_models)
     screen_db = (
         _screen_store(accounts, scheduler.layout, local_account, preview=preview)
@@ -1510,8 +1542,9 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_config = auth_config
+        handler.front = front
         handler.auth_routes = (
-            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
+            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else front
         )
         with Server(("127.0.0.1", port), handler) as server:
             _apply_https_origin(server, https_origin)

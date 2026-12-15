@@ -202,9 +202,19 @@ class AdmissionGate:
 
 
 class Reply(Exception):  # control flow: it carries the response, not a failure
-    def __init__(self, status: int, body: Any, headers: dict[str, str] | None = None) -> None:
+    """``cookies`` are whole ``Set-Cookie`` values, each sent as its own header."""
+
+    def __init__(
+        self,
+        status: int,
+        body: Any,
+        headers: dict[str, str] | None = None,
+        *,
+        cookies: tuple[str, ...] = (),
+    ) -> None:
         super().__init__(status)
         self.status, self.body, self.headers = status, body, headers or {}
+        self.cookies = tuple(cookies)
 
 
 def refuse(status: int, text: str) -> Reply:
@@ -508,6 +518,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
             for name, value in headers.items():
                 self.send_header(name, value)
+            for cookie in reply.cookies:
+                self.send_header("Set-Cookie", cookie)
             self.end_headers()
             if self.command != "HEAD" and not bodyless:
                 self.wfile.write(data)

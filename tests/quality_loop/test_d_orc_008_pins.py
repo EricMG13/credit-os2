@@ -224,10 +224,12 @@ def test_the_pinned_table_is_headed_as_the_library_pages_read_it(tmp_path: Path)
     columns = _page_list("web/src/pages/connected/report/Downside.tsx", "SCENARIOS")
     assert len(shocks) == 2 and set(shocks) <= set(columns)
     columns.insert(columns.index("Name") + 1, "Designation")  # the page reads it as optional
+    # The pages read columns by header and ignore extra ones, so the g column (D999) is last.
+    columns.append("Scheduled Part g")
     assert f"`{' | '.join(columns)}`" in block
     assert "heading `T2DS.1 Scenarios`" in block
     rows = (
-        "s01 | n | Sensitivity | 0.20 | 0.10 | a | b | c | d",
-        "s02 | n | Downside | 0.35 | 0.125 | a | b | c | d",
+        "s01 | n | Sensitivity | 0.20 | 0.10 | a | b | c | d | 0",
+        "s02 | n | Downside | 0.35 | 0.125 | a | b | c | d | 0",
     )
     assert _pin_issues(prepared, context, _answer(*rows, header=" | ".join(columns))) == []

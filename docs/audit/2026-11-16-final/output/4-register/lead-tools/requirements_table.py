@@ -183,6 +183,7 @@ devuse = {
     "mypy": "`tools/quality_gate.py`: strict type check on changed code.",
     "hypothesis": f"Property tests in {py_files('tests', 'hypothesis')} files under `tests/`.",
     "import-linter": "`tools/quality_gate.py --checks imports`: `lint-imports` on `.importlinter`.",
+    "mutmut": "Mutation testing for the forecast code selected in `pyproject.toml`.",
 }
 for spec in py["dependency-groups"]["dev"]:
     name, ver = pinned(spec)

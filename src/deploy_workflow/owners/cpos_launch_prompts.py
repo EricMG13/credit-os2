@@ -19,6 +19,15 @@ from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_cp5_audit import MARKER
+from deploy_workflow.owners.cpos_launch_forecast_check import (
+    CP2G_FACILITY_TREATMENT_CONTRACT,
+    CP2G_FORECAST_ROWS_CONTRACT,
+    FIRST_LINE_NONE,
+    FIRST_LINE_SOME,
+    FIRST_LINE_TOO_LOW,
+    FIRST_LINE_UNCHECKED,
+    FIRST_LINE_UNSTATED,
+)
 from deploy_workflow.owners.cpos_launch_methods import active_scope_cuts
 from deploy_workflow.owners.cpos_launch_tables import (
     MONEY,
@@ -379,6 +388,7 @@ CP5_HYBRID_BLOCK = (
 # carry this marker. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`; the
 # stress design revision `5c6e61b` stays the selected method.
 CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
+CP2A_SCHEDULED_PART_CONTRACT = "CP-2A scheduled part contract v1"
 STRESS_BLOCK = (
     "Stress design: where the method sections below differ on stress magnitudes, "
     "`CP-2A_STRESS_DESIGN_CPOS.md` governs. You choose the base period, the scenarios, the "
@@ -395,6 +405,11 @@ STRESS_BLOCK = (
     "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
     "is `Sensitivity`. The cell holds only that one word; write any analyst-judgement label in "
     "the row's `Category` column. Write the control row's two shocks as `0`.\n\n"
+    f"{CP2A_SCHEDULED_PART_CONTRACT}. The last column of T2DS.1, `Scheduled Part g`, is how "
+    "much of the cash-interest increase (k) the present debt terms already fix "
+    "(a coupon reset, a maturity at a signed rate), as a fraction of the same base interest "
+    "with at most four decimal places: 0 when none, never above k. The `Anchor` column gives "
+    "the reason for g and the source of the scheduled change.\n\n"
 )
 # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
 # compares T2DS.1 with the pins only where the instructions carry this marker.
@@ -425,10 +440,12 @@ def cp2a_pinned_block(context: RunContext) -> str:
         "`T2DS.1 Scenarios` with `<!-- table-id: T2DS.1 -->`, and exactly these columns, in this "
         "order: "
         "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
-        "Anchor | What the assumption leaves out | Category | Confidence`. Write one row per "
+        "Anchor | What the assumption leaves out | Category | Confidence | Scheduled Part g`. "
+        "Write one row per "
         "pinned scenario in the order above (the control row, both shocks 0, may come first), "
-        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not the "
-        "designation: you designate exactly one pinned scenario `Downside`, as the designation "
+        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not g "
+        "or the designation: you state g, as the scheduled part paragraph above says, and you "
+        "designate exactly one pinned scenario `Downside`, as the designation "
         "paragraph above says. A handoff whose T2DS.1 shocks differ from these is "
         "rejected.\n\n"
     )
@@ -524,11 +541,27 @@ ZERO_YEAR_RULE = (
 # Source: docs/rulings/2026-12-06-cp2a-downside-designation.md D3 (owner, 2026-12-06).
 CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
 DOWNSIDE_COPY_RULE = (
-    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
+    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy `ebitda_decline` from the row of "
     "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Where T2DS.1 has no "
     "`Designation` column (an older handoff), has not exactly one `Downside`, or its `Downside` "
     "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
     "`downside_shock` stays null when no shock was supplied or no row can be copied."
+)
+FORECAST_ROWS_RULE = (
+    f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}. Every Base and Downside row of T2H.4, T2H.5 and T2H.6 "
+    "(FCF, interest, closing debt and cash, leverage, coverage) must match the forecast your block "
+    "defines to one unit in the last place you state."
+)
+FACILITY_TREATMENT_RULE = (
+    f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
+    "at `maturity`: `repaid` (that year, full year's interest), `refinanced` "
+    "(carried) or `expires` (`balance` 0). `undrawn` is the amount CP-1 gives as "
+    "available for that facility, after letters of credit and other limits, in the block's "
+    "unit; null if CP-1 gives none or `base.undrawn` does not count it. A `repaid` or "
+    "`expires` row's leaves liquidity at that year-end; those rows' sum to at most "
+    "`base.undrawn`. "
+    "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
+    "counts it, state that operand missing."
 )
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
@@ -602,52 +635,58 @@ FORECAST_BLOCK = (
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. When the method gives no forecast "
     "(for example a blocked dependency), still write the block, with every driver's `values` as "
     "`[null, null, null]`. `downside_shock` is "
-    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1>"}`: both values are copied '
-    "unchanged from one CP-2A scenario row; `rate_increase` is that row's proportional "
-    "cash-interest increase, never a yield change; null when no shock was supplied; Python "
-    "applies it to your downside drivers, or to the base drivers when you set none. "
-    "The reader is shown Python's computation from this block, not your tables: every downside "
-    "figure you write in a table or in prose must be the one Python computes from "
-    "`downside_shock` over those drivers, and a driver you hold flat or at another level in the "
-    "downside (cash interest held flat, for example) you state in `downside_drivers`, whose keys "
-    "are `revenue_growth`, `ebitda_margin`, `capex_pct_revenue`, `tax_wc_pct_revenue`, "
-    "`interest_rate`, `dividends` or `debt_repayment`. `downside_shock` is applied on top of "
-    "those drivers (it lowers EBITDA and raises cash interest), so a driver held flat is stated "
-    "at its level before the shock, or you set `downside_shock` to null and state the whole "
-    "downside case in `downside_drivers`; your downside rows in the cash-flow, debt and "
-    "credit-metrics tables must all be that path, and a downside net leverage that differs from "
-    "Python's is sent back. "
+    '`{"ebitda_decline": "<0 to 1>", "rate_increase": "<0 to 1, at most six decimals>", '
+    '"rate_increase_base": "<amount>"}`, or null when no shock was supplied. '
+    "`ebitda_decline` is copied from CP-2A's Downside row. `rate_increase_base` is your first "
+    "forecast year's cash interest before the shock, in the block's unit. `rate_increase` is a "
+    "proportional cash-interest increase, never a yield change. It is (1 + k) / (1 + g) - 1 to "
+    "six decimals, applied to your own first-year cash interest, where k and g are the "
+    "cash-interest increase and the `Scheduled Part g` of CP-2A's Downside row; where g is not "
+    "stated or not readable, `rate_increase` is k. Where the row is read and k is above 0, "
+    "the first line of "
+    f'`scope_limits` is, word for word, "{FIRST_LINE_SOME}" where g is below k, '
+    f'"{FIRST_LINE_NONE}" where g equals k, and "{FIRST_LINE_UNSTATED}" where g is not stated '
+    "or not readable; when k is 0, write no such line. Instead of the others, "
+    f'"{FIRST_LINE_TOO_LOW}" where g is above 0 and `rate_increase_base` is below '
+    "`base.interest` x (1 + g) by more than 0.0001 x `base.interest`. "
+    f'"{FIRST_LINE_UNCHECKED}" where CP-2A\'s Downside row cannot be read, whatever '
+    "`rate_increase` is. The shock is applied to your "
+    "downside drivers, or to the base drivers when you set none. A driver you hold flat or at "
+    "another level in the downside (such as cash interest) you state in `downside_drivers`, "
+    "at its level before the shock; so is `ebitda_margin`, because the shock lowers EBITDA by "
+    "`ebitda_decline` and a margin already lowered would lower it twice. "
+    "When `rate_increase_base` is not calculable, or the shock "
+    "does not fit your downside, set `downside_shock` to null and state the downside in "
+    "`downside_drivers`. The reader "
+    "is shown the forecast this block defines, not your tables: every downside figure in a "
+    "table or in prose must follow from it. "
     "`upside_drivers` and `downside_drivers` are your own upside and downside cases: each holds "
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
-    "`facilities` is optional: state it when CP-1 prints the debt facilities' balances and rate "
-    "terms, otherwise null. Each row is "
+    "`facilities`: null unless CP-1 prints balances and rate terms. Rows: "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
-    '"annual_amortisation", "maturity"}`. `balance` is in the block\'s unit and `fixed_rate_pct`, '
-    "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
-    'print each rate with its % sign (a 9.500% coupon is "9.500"). A fixed-rate facility states '
-    "`fixed_rate_pct` and null for the other rate fields; a floating-rate facility states "
-    "`spread_pct`, `floor_pct` or null, and `reference_rate`, your assumed reference rate for "
-    "each forecast year as three decimal fractions "
-    '(4% is "0.04", not "4"); the reference rate (or the floor, when higher) plus the spread '
-    "must be between 0% and 30% in every year. The facilities' "
-    "scheduled repayments over the three years must not exceed base debt. "
+    '"annual_amortisation", "maturity", "treatment", "undrawn"}`. `balance` is in the block\'s '
+    'unit. Copy rates with a % sign exactly as CP-1 prints them, omitting % (9.500% is "9.500"). '
+    'Write spreads or floors stated in bps as percents (325 bps is "3.25"). A fixed rate uses '
+    "`fixed_rate_pct` and null for the other rate fields. A floating rate uses "
+    "`spread_pct`, `floor_pct` or null, and `reference_rate`, three annual assumed rates "
+    "as decimal fractions "
+    '(4% is "0.04"); that rate (or the floor, when higher) plus the spread must be between 0% '
+    "and 30%. Three-year repayments cannot exceed base debt. "
     "`annual_amortisation` is in the block's unit, a year, or null when CP-1 states none; "
-    "`maturity` is YYYY-MM-DD or null. A row's `balance` is its drawn principal. Leave out a "
-    "facility whose balance CP-1 prints only in the other unit. Copy each `name` exactly as "
-    "T4.18's `Instrument` prints it. Leave out a facility whose T4.18 `Currency` is not the "
-    "block's `currency`: its debt stays in base debt at your `interest_rate` driver. At most "
-    "40 rows; names are "
-    "unique ignoring case; balances may total at most 1.25 times base debt; `fixed_rate_pct` is "
-    "at most 30, `spread_pct` at most 20 and `floor_pct` at most 10; `reference_rate` values have "
-    "at most four decimal places. When `facilities` is stated Python computes cash interest on "
-    "those facilities and scheduled repayment from it; debt not in a row bears interest at your "
-    "`interest_rate` driver and is not repaid; the `debt_repayment` driver is not used, so do "
-    "not vary it in `upside_drivers` or `downside_drivers`. "
+    "`maturity` is YYYY-MM-DD. A row's `balance` is its drawn principal. Leave out a facility "
+    "with no CP-1 maturity, or whose balance CP-1 prints only in the other unit. Copy each "
+    "`name` exactly as T4.18's `Instrument` prints it. Leave out a facility whose T4.18 "
+    "`Currency` is not the block's `currency`: its debt stays in base debt at your "
+    "`interest_rate` driver. At most 40 rows; names unique ignoring case; balances total at most "
+    "1.25 times base debt; `fixed_rate_pct` at most 30, `spread_pct` 20, `floor_pct` 10; "
+    "`reference_rate` at most four decimals. Python computes these facilities' interest and "
+    "repayment. Debt outside the rows bears your `interest_rate` driver and is not repaid. "
+    "When `facilities` is stated, Python ignores `debt_repayment`, so do not vary it. "
     "`years` is three consecutive fiscal years, each "
     '`{"year": <int>, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. '
     "`scope_limits` is a list of text limits. Set `schema_version` to "
-    f"`{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON object.\n\n"
+    f"`{cpos_forecast.SCHEMA_VERSION_V2}`. Write each key once per JSON object.\n\n"
     # Live run tdg-forecast-001 (2026-11-10): with no command qualifier the method's entry protocol
     # found no forecast horizon and blocked, and it named the helper scripts as a second gate.
     "Entry values: this run's command is `Run CP-2G [forecast horizon: the three fiscal years "
@@ -669,6 +708,8 @@ FORECAST_BLOCK = (
     + DRIVER_NULL_RULE
     + FORECAST_LINES_RULE
     + DOWNSIDE_COPY_RULE
+    + FACILITY_TREATMENT_RULE
+    + FORECAST_ROWS_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.
