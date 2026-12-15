@@ -19,6 +19,7 @@ from deploy_vii import registry
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, Run
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.handoff import HandoffExecutor, ModuleTools, _module_system
 from deploy_workflow.model.turn import ToolCall
 from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_launch
@@ -440,6 +441,38 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
     assert receipt.is_file()
 
 
+def test_live_binding_requires_exact_audit_check_for_cp5_hybrid(tmp_path, monkeypatch):
+    class _FakeCopilot(CopilotAdapter):
+        config_id = "copilot-sol-medium"
+        ruling = None
+
+        def __init__(self) -> None:
+            pass
+
+    hybrid = Hybrid(tmp_path, monkeypatch)
+    live_plan = json.loads(hybrid.manifest.read_text())
+    live_plan["execution"] = "live-provider"
+    live_plan["provider_cap_usd"] = "25"
+    live_plan["max_attempts"] = 1
+    manifest = hybrid.manifest.with_name("live-binding.json")
+    manifest.write_text(json.dumps(live_plan))
+
+    def _stub_audit(_t: HandoffTask, _r: bytes) -> tuple[str, ...]:
+        return ()
+
+    for idx, bad_audit_check in enumerate((None, _stub_audit)):
+        run_dir = tmp_path / f"live-run-{idx}"
+        executor = HandoffExecutor(
+            run_dir / "live",
+            adapter=_FakeCopilot(),
+            cap_usd=Decimal(25),
+            check=hybrid.base,
+            audit_check=bad_audit_check,
+        )
+        with pytest.raises(ValueError, match="cpos_live_binding"):
+            cpos.run_handoffs(manifest, run_dir, execute=executor, check=hybrid.base)
+
+
 def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(tmp_path, monkeypatch):
     executor = HandoffExecutor(
         tmp_path / "ok",
@@ -541,6 +574,15 @@ def test_driver_refuses_corrupted_manifest_keys_even_when_cp5_hybrid_is_true(
     assert driver.main(driver_argv) == 2
     err = capsys.readouterr().err.strip()
     assert err.endswith("launcher manifest instructions differ from the Modules: line")
+
+
+def test_driver_cp5_fan_in_and_audit_id_match_registry():
+    all_ids = tuple(m.module_id for m in registry.modules())
+    audited_ids = registry.audited(all_ids)
+    assert driver._NOT_CP5_FAN_IN == frozenset(all_ids) - frozenset(audited_ids)
+    tasks = {m: {} for m in all_ids} | {registry.audit_id(m): {} for m in audited_ids}
+    got = driver._validate_manifest_tasks(all_ids, {"cp5_hybrid": True, "instructions": tasks})
+    assert got == tasks
 
 
 # ---------------------------------------------------------------- Fix 3: cp5_hybrid staged resume

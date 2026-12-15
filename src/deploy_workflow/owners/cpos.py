@@ -341,10 +341,11 @@ class ComparisonPlan(Contract):
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
-# Reverted to 1 (one module at a time) under REM-D4 until a live paid Copilot trial confirms
-# concurrency (matching docs/rulings/2026-12-14-start-when-ready.md and docs/COPILOT.md). Passing
-# ``None`` (no limit) or 2..MAX_MODULE_WIDTH opts into parallel execution; each module in flight is
-# one provider session, so the width is also the run's provider concurrency.
+# Default is 1 (one module at a time) under the D1046 hold / REM-D4 (see docs/COPILOT.md and the
+# 2026-12-15 amendment to docs/rulings/2026-12-14-start-when-ready.md) until a live paid Copilot
+# trial runs; ``--parallel-modules N`` / ``CREDIT_OS_PARALLEL_MODULES`` (or ``None`` for no limit)
+# opts into parallel execution. Each module in flight is one provider session, so width equals
+# provider concurrency.
 MODULE_WIDTH: int | None = 1
 MAX_MODULE_WIDTH = 4
 
@@ -2486,7 +2487,7 @@ def _live_binding(
             or (
                 isinstance(request, HandoffPlan)
                 and request.cp5_hybrid
-                and execute.audit_check is None
+                and execute.audit_check is not cpos_cp5_audit.judged
             )
         )
     ):
