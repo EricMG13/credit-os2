@@ -398,7 +398,7 @@ EVENTS = [
 ]
 
 
-def test_a_run_record_has_the_recorded_event_order_with_its_times(tmp_path):
+def test_a_run_record_has_the_plan_order_of_the_started_modules_with_their_times(tmp_path):
     record, issues = record_of(tmp_path, EVENTS)
     assert issues == []
     assert "edges" not in record
@@ -407,7 +407,38 @@ def test_a_run_record_has_the_recorded_event_order_with_its_times(tmp_path):
         {"module": "CP-0", "started": started, "accepted": "2026-01-01T10:05:00Z"},
         {"module": "CP-1A", "started": "2026-01-01T10:06:00Z", "accepted": None},
         {"module": "CP-1", "started": None, "accepted": None},
-    ], "recorded start order first, then the modules never started, in plan order; no time invented"
+    ], "started modules in plan order, then those never started; no time invented"
+
+
+def test_started_modules_are_in_plan_order_whatever_order_they_started(tmp_path):
+    events = [
+        {"at": "2026-01-01T10:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-01-01T10:01:00Z", "event": "module_started", "module": "CP-1D"},
+        {"at": "2026-01-01T10:02:00Z", "event": "module_started", "module": "CP-1C"},
+    ]
+    record, issues = record_of(tmp_path, events, requested=("CP-0", "CP-1C", "CP-1D"))
+    assert issues == []
+    modules = [s["module"] for s in record["steps"]]
+    assert modules[:3] == ["CP-0", "CP-1C", "CP-1D"], modules
+    assert [s["started"] for s in record["steps"][:3]] == [
+        "2026-01-01T10:00:00Z",
+        "2026-01-01T10:02:00Z",
+        "2026-01-01T10:01:00Z",
+    ], "each module keeps its own start time"
+
+
+def test_a_started_module_outside_the_plan_follows_the_planned_ones_once(tmp_path):
+    events = [
+        {"at": "2026-01-01T10:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-01-01T10:01:00Z", "event": "module_started", "module": "CP-1D"},
+        {"at": "2026-01-01T10:02:00Z", "event": "module_started", "module": "CP-1"},
+        {"at": "2026-01-01T10:03:00Z", "event": "module_started", "module": "CP-1D"},
+    ]
+    record, issues = record_of(tmp_path, events, requested=("CP-0", "CP-1"))
+    assert issues == []
+    steps = record["steps"]
+    assert [s["module"] for s in steps] == ["CP-0", "CP-1", "CP-1D"], steps
+    assert steps[2] == {"module": "CP-1D", "started": "2026-01-01T10:01:00Z", "accepted": None}
 
 
 def test_a_run_without_an_event_log_has_the_plan_order_and_no_times(tmp_path):

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from account_fixtures import account as value_account
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -25,17 +26,14 @@ from react_frontend.coverage_engine.snapshot_store import (
 
 def _acct(acct_id: int, role: str = "analyst") -> Account:
     ts = datetime(2026, 12, 1, tzinfo=UTC)
-    return Account(
+    return value_account(
         acct_id,
-        "t1",
-        f"oid-{acct_id}",
         f"User {acct_id}",
         f"u{acct_id}@desk.test",
-        None,
-        None,
         role,
-        ts,
-        False,
+        tenant_id="t1",
+        object_id=f"oid-{acct_id}",
+        created_at=ts,
     )
 
 

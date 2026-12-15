@@ -176,7 +176,7 @@ pause, and changes no pathway or custom spend cap rule.
    digest-verified paired `<sha>.pdf.txt` text sidecars bound strictly to indexed `.pdf` rows while
    strictly refusing unexpected files, tampered/orphan `.pdf.txt` sidecars, symlinks, missing
    required post-`S2.2` counters (including whole-directory loss), or malformed counters, and Resume
-   invokes that verification **independently of `_collect_accepted_prefix()`'s early exits** (so
+   invokes that verification **independently of `_collect_reusable_accepted()`'s early exits** (so
    interrupted searches prior to handoff acceptance are never lost on resume). Shared atomic
    `RunWebBudget` enforces run-wide `40` pages / `40 MB` per distinct `(module, fetch_key(url))`
    across concurrent threads and resume (body files deduplicated on disk by SHA-256), with
