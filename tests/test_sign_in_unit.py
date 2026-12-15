@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from test_invites import (
     NOW,
+    WEEK,
     invite_ben,
     make_active,
     open_store,
@@ -18,7 +20,7 @@ from test_invites import (
 )
 from test_reset_unit import NAIVE, blocked
 
-from deploy_workflow.accounts import attempts, credentials, invites, store
+from deploy_workflow.accounts import attempts, credentials, invites, sessions, store
 
 EMAIL = "ann@example.org"
 DEVICE = "A" * 43  # well formed, belongs to no one
@@ -445,3 +447,65 @@ def test_a_passcode_outside_the_rule_is_a_miss_even_when_it_is_what_is_stored(
     assert credentials.judge_sign_in(pending, typed) is False
     with pytest.raises(store.StoreError, match="match"):
         credentials.finish_sign_in(db, pending, now=NOW)
+
+
+def _judged_ben(db: sqlite3.Connection) -> tuple[store.Account, invites.PendingInvite]:
+    ben, invite = invite_ben(db)
+    pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert pending is not None and invites.judge(pending, invite.code)
+    return ben, pending
+
+
+def test_redeeming_an_invite_ends_the_session_the_browser_held(tmp_path: Path) -> None:
+    # Mistake caught: `finish` ignores `old_session`, so the browser keeps its earlier session.
+    db = open_store(tmp_path / "s")
+    ben, pending = _judged_ben(db)
+    held = sessions.mint_session(db, ben.id, now=NOW)
+    assert invites.finish(db, pending, prepared()[1], now=NOW, old_session=held) is not None
+    assert sessions.session_account(db, held, now=NOW) is None
+    assert rows_of(db, "sessions", ben.id) == 1  # only the new one
+
+
+def test_redeeming_an_invite_with_a_known_device_reuses_it(tmp_path: Path) -> None:
+    # Mistake caught: `finish` ignores `device`, so a known browser is given a second device.
+    db = open_store(tmp_path / "s")
+    ben, pending = _judged_ben(db)
+    with store.write_transaction(db):
+        known = attempts.mint_device_in(db, ben.id, now=NOW)
+    signed = invites.finish(db, pending, prepared()[1], now=NOW, device=known)
+    assert signed is not None and signed.device is None
+    assert rows_of(db, "devices", ben.id) == 1
+
+
+@pytest.mark.parametrize("late", [timedelta(0), timedelta(days=1)])
+def test_an_invite_that_expired_between_the_judge_and_the_finish_is_refused(
+    tmp_path: Path, late: timedelta
+) -> None:
+    # Mistake caught: expiry is checked only at `begin`, or the boundary instant still redeems.
+    db = open_store(tmp_path / "s")
+    ben, pending = _judged_ben(db)
+    assert invites.finish(db, pending, prepared()[1], now=NOW + WEEK + late) is None
+    assert rows_of(db, "invites", ben.id) == 1 and rows_of(db, "sessions", ben.id) == 0
+
+
+def test_the_last_second_before_expiry_still_redeems(tmp_path: Path) -> None:
+    # Mistake caught: the boundary is off by one on the early side, refusing a valid invite.
+    db = open_store(tmp_path / "s")
+    _, pending = _judged_ben(db)
+    now = NOW + WEEK - timedelta(seconds=1)
+    assert invites.finish(db, pending, prepared()[1], now=now) is not None
+
+
+def test_an_invite_taken_by_another_pending_makes_finish_answer_none_not_raise(
+    tmp_path: Path,
+) -> None:
+    # Mistake caught: a vanished invite row raises (or redeems) instead of the refusal None.
+    db = open_store(tmp_path / "s")
+    ben, invite = invite_ben(db)
+    pendings = [invites.begin(db, "ben@example.org", now=NOW) for _ in range(2)]
+    first, second = pendings
+    assert first is not None and second is not None
+    assert invites.judge(first, invite.code) and invites.judge(second, invite.code)
+    assert invites.finish(db, first, prepared()[1], now=NOW) is not None
+    assert invites.finish(db, second, prepared()[1], now=NOW) is None
+    assert rows_of(db, "sessions", ben.id) == 1
