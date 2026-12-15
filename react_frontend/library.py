@@ -60,7 +60,6 @@ _RUN_FIELDS = (
     "issuerTerms",
     "forecastWithheld",
 )
-_ISSUER_FIELDS = ("issuerKey", "issuerName", "issuerTerms")
 _PRIVATE_META = {"record", "hasCovenants"}
 
 
@@ -392,14 +391,8 @@ def _card_identity(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _current_record(row: dict[str, Any], cached: dict[str, Any]) -> dict[str, Any]:
-    summary = json.loads(row["run_summary_json"])
-    record = {**cached, **{field: summary[field] for field in _ISSUER_FIELDS if field in summary}}
-    if summary.get("issuerKey") == row["folder"] and cached.get("issuerKey") != row["folder"]:
-        # The publisher uses the folder as a SQL grouping key for an unrecorded issuer.
-        if "issuerKey" in cached:
-            record["issuerKey"] = None
-        else:
-            record.pop("issuerKey", None)
+    record = dict(cached)
+    library_store.overlay_run_summary(record, json.loads(row["run_summary_json"]), row["folder"])
     return record
 
 

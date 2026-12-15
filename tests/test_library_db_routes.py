@@ -383,6 +383,38 @@ def test_warm_cards_use_current_summary_and_model_budget(card_workspace, monkeyp
     assert body["completeness"]["renamed-key"]["F"]["state"] == "absent"
 
 
+def test_warm_cards_drop_cross_run_keys_the_patched_summary_lost(card_workspace):
+    layout, writes, models = card_workspace
+    _publish(layout, *writes, models_json=models)
+    # Warm the per-run cache so the stored record still carries the cross-run keys.
+    first = library.library_index_reply(layout)
+    assert first.body["workspace"]["runs"]["case-key"]["issuerTerms"]
+    row = writes[0].row
+    summary = json.loads(row["run_summary_json"])
+    for field in ("issuerHeading", "issuerTerms", "revisions"):
+        summary.pop(field, None)
+    patch = store.RunSummaryPatch(
+        "case",
+        "ridge-key",
+        "Kestrel Ridge Finco Inc",
+        1,
+        0,
+        row["catalogue_json"],
+        json.dumps(summary),
+    )
+    with closing(store.open_db(_directory(layout))) as db:
+        store.upsert_runs_atomic(
+            db,
+            upserts=[],
+            remove_folders=[],
+            meta_updates={},
+            refresh_run_summaries=[patch],
+        )
+    record = library.library_index_reply(layout).body["workspace"]["runs"]["case-key"]
+    for field in ("issuerHeading", "issuerTerms", "revisions"):
+        assert field not in record
+
+
 def test_library_retains_published_order_and_catalogue_only_entries(card_workspace):
     layout, writes, models = card_workspace
     snapshot = deepcopy(admission.published(layout))
