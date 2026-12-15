@@ -7,7 +7,11 @@ the instants and pruning is one `DELETE`.
 from __future__ import annotations
 
 import hashlib
+import re
+import secrets
 import sqlite3
+import threading
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -16,6 +20,8 @@ from deploy_workflow.accounts.store import StoreError, utc_text, write_transacti
 LOCK_AFTER = 5
 WINDOW = timedelta(hours=1)
 LOCK_FOR = timedelta(hours=1)
+KEPT_DEVICES = 10
+_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,14 @@ def new_bucket(email_key: str) -> str:
 
 def invite_bucket(email_key: str) -> str:
     return f"i:{_key(email_key)}"
+
+
+def _device_bucket(token_hash: str) -> str:
+    return f"p:dev:{token_hash}"
+
+
+def device_bucket(token: str) -> str:
+    return _device_bucket(_key(token))
 
 
 def _utc(at: datetime) -> datetime:
@@ -112,3 +126,68 @@ def take_back_in(db: sqlite3.Connection, receipt: Receipt) -> None:
         " locked_until=CASE WHEN ? < ? THEN NULL ELSE locked_until END WHERE bucket=?",
         (left, left, LOCK_AFTER, receipt.bucket),
     )
+
+
+def mint_device_in(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
+    """Remember a new browser for the account and return its token, once.
+
+    Only the token's SHA-256 is stored. The account keeps this device and the nine newest others
+    by instant; an evicted device's `p:dev` row is left to pruning.
+    """
+    _need_transaction(db, "remembering a browser")
+    created = utc_text(now)
+    token = secrets.token_urlsafe(32)
+    db.execute(
+        "INSERT INTO devices(token_hash, account_id, created_at) VALUES (?, ?, ?)",
+        (_key(token), account_id, created),
+    )
+    others = [
+        (datetime.fromisoformat(r["created_at"]), r["token_hash"])
+        for r in db.execute(
+            "SELECT token_hash, created_at FROM devices WHERE account_id=? AND token_hash<>?",
+            (account_id, _key(token)),
+        )
+    ]
+    others.sort(reverse=True)
+    for _, old in others[KEPT_DEVICES - 1 :]:
+        db.execute("DELETE FROM devices WHERE token_hash=?", (old,))
+    return token
+
+
+def known_device(db: sqlite3.Connection, account_id: int, token: str) -> bool:
+    if _TOKEN_SHAPE.fullmatch(token) is None:
+        return False
+    found = db.execute(
+        "SELECT 1 FROM devices WHERE token_hash=? AND account_id=?", (_key(token), account_id)
+    ).fetchone()
+    return found is not None
+
+
+def forget_in(db: sqlite3.Connection, account_id: int) -> None:
+    """Drop the account's devices and their `p:dev` rows, inside the caller's transaction."""
+    _need_transaction(db, "forgetting browsers")
+    hashes = [
+        r[0] for r in db.execute("SELECT token_hash FROM devices WHERE account_id=?", (account_id,))
+    ]
+    for token_hash in hashes:
+        db.execute("DELETE FROM sign_in_attempts WHERE bucket=?", (_device_bucket(token_hash),))
+    db.execute("DELETE FROM devices WHERE account_id=?", (account_id,))
+
+
+class MinuteLimit:
+    """A sliding minute: at most `limit` admissions in any 60 seconds, safe across threads."""
+
+    def __init__(self, limit: int = 30) -> None:
+        self._limit = limit
+        self._seen: deque[datetime] = deque()
+        self._lock = threading.Lock()
+
+    def admit(self, now: datetime) -> bool:
+        moment = _utc(now)
+        with self._lock:
+            while self._seen and moment - self._seen[0] >= timedelta(minutes=1):
+                self._seen.popleft()
+            if len(self._seen) >= self._limit:
+                return False
+            self._seen.append(moment)
+            return True
