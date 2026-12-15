@@ -240,10 +240,10 @@ describe("tabs and modes", () => {
     await goTo(/Model and forecast/, "Model and forecast");
     expect(window.location.hash).toBe("#model");
     expect(region("Model and forecast")).toHaveTextContent("Income statement");
-    await goTo(/Valuation and matrix/, "Valuation and matrix");
-    expect(region("Valuation and matrix")).toHaveTextContent("12 scored factors");
-    await goTo(/Sources/, "Sources");
-    expect(region("Sources")).toHaveTextContent("Market data was withheld");
+    await goTo(/Valuation and matrix/, "Recommendation matrix");
+    expect(region("Matrix rules")).toHaveTextContent("12 scored factors");
+    await goTo(/Sources/, "Run and limitations");
+    expect(region("Run and limitations")).toHaveTextContent("Market data was withheld");
     window.location.hash = "#snapshot";
     expect(await screen.findByRole("region", { name: "Key figures" })).toBeInTheDocument();
   });
@@ -348,10 +348,10 @@ describe("trace drawer", () => {
   it("jumps to the trace on the Sources tab", async () => {
     open();
     click("View in Sources");
-    await screen.findByRole("region", { name: "Sources" });
+    await screen.findByRole("region", { name: "Selected trace" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.hash).toBe("#sources");
-    expect(region("Sources")).toHaveTextContent("Financial foundation · Summary · line 12");
+    expect(region("Selected trace")).toHaveTextContent("Financial foundation · Summary · line 12");
   });
 
   it("says when nothing is recorded for a figure", () => {
@@ -367,7 +367,7 @@ describe("Save HTML", () => {
     draw();
     fireEvent.change(thesisBox(), { target: { value: "Typed" } });
     click("Confirm CLO");
-    click("Save HTML");
+    click(/^Save HTML/);
     expect(download).toHaveBeenCalledWith(
       PRISTINE,
       expect.objectContaining({
@@ -386,7 +386,7 @@ describe("Save HTML", () => {
     });
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     draw();
-    click("Save HTML");
+    click(/^Save HTML/);
     expect(screen.getByRole("alert")).toHaveTextContent("The document has no #root element");
     expect(logged).toHaveBeenCalledWith("Credit Snapshot could not be saved", expect.any(Error));
   });

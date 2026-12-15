@@ -2,6 +2,7 @@
 // trace drawer. Later slices fill the render slots.
 import {
   useCallback,
+  useEffect,
   useState,
   useSyncExternalStore,
   type Dispatch,
@@ -18,6 +19,8 @@ import { RiskRubricStrip } from "./components/RiskRubricStrip";
 import { ThesisCatalysts } from "./components/ThesisCatalysts";
 import { TraceContext } from "./components/TraceButton";
 import { TraceDrawer } from "./components/TraceDrawer";
+import { ValuationMatrixTab } from "./components/ValuationMatrixTab";
+import { SourcesTab } from "./components/SourcesTab";
 import { TransactionSummaryCard } from "./components/TransactionSummaryCard";
 import { downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload, ViewMode } from "./types";
@@ -107,31 +110,6 @@ function modelSummary({ model }: SnapshotPayload): string[] {
   ];
 }
 
-function valuationSummary({ recommendations }: SnapshotPayload): string[] {
-  const { matrixRules: rules, creditScore } = recommendations;
-  return [
-    `Credit score ${creditScore.scoreName ?? "–"}: ${String(creditScore.scoredCount)} of ${String(creditScore.totalFactors)} factors scored`,
-    `A credit score needs ${String(rules.minScored)} scored factors`,
-    `${rules.floorFactors.join(" or ")} at level 5 holds the score to at least ${String(rules.floorLevel)}`,
-    `Valuation band edges (bps): ${rules.bandEdges.join(", ")}`,
-    `A rating bucket needs ${String(rules.minNames)} names`,
-  ];
-}
-
-function sourcesSummary({ sources }: SnapshotPayload, traceId: string | null): string[] {
-  const entry = traceId === null ? undefined : sources.traceById[traceId];
-  return [
-    ...(entry === undefined
-      ? []
-      : [
-          `Selected: ${entry.moduleName ?? "–"} · ${entry.section ?? "–"} · line ${String(entry.line ?? "–")}`,
-        ]),
-    `Run ${sources.runId} · ${sources.pathwayCode}`,
-    `${String(sources.sourceDigests.length)} source files · ${String(sources.handoffDigests.length)} handoffs`,
-    ...sources.limitations,
-  ];
-}
-
 export function SnapshotApp({
   payload,
   initialAnalyst,
@@ -148,11 +126,22 @@ export function SnapshotApp({
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(analyst));
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
   const tab = useTab();
+  const onTrace = useCallback((traceId: string) => {
+    // The page goes inert under the drawer, so note who opened it before focus is lost.
+    setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setOpenTrace(traceId);
+  }, []);
   const closeTrace = useCallback(() => {
     setOpenTrace(null);
   }, []);
-  const slot = { mode, analyst, setAnalyst, onTrace: setOpenTrace };
+  useEffect(() => {
+    if (openTrace !== null) return;
+    if (opener?.isConnected === true) opener.focus();
+  }, [openTrace, opener]);
+  const slot = { mode, analyst, setAnalyst, onTrace };
   const edited = editedModelCount ?? Object.keys(analyst.manualOverrides).length;
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
@@ -164,6 +153,7 @@ export function SnapshotApp({
   const save = () => {
     try {
       downloadFinalizedHtml(pristineDocHtml, analyst, payload.meta.issuerSlug, payload.meta.asOf);
+      setSavedJson(JSON.stringify(analyst));
       setSaveError(null);
     } catch (error) {
       console.error("Credit Snapshot could not be saved", error);
@@ -205,22 +195,24 @@ export function SnapshotApp({
           <Lines lines={modelSummary(payload)} />
         </Panel>
       ),
-    valuation: () =>
-      renderValuationTab?.(slot) ?? (
-        <Panel title={TAB_LABELS.valuation}>
-          <Lines lines={valuationSummary(payload)} />
-        </Panel>
-      ),
+    valuation: () => renderValuationTab?.(slot) ?? <ValuationMatrixTab payload={payload} />,
     sources: () =>
-      renderSourcesTab?.({ highlightTraceId, onTrace: setOpenTrace }) ?? (
-        <Panel title={TAB_LABELS.sources}>
-          <Lines lines={sourcesSummary(payload, highlightTraceId)} />
-        </Panel>
+      renderSourcesTab?.({ highlightTraceId, onTrace }) ?? (
+        <SourcesTab
+          sources={payload.sources}
+          d666={payload.recommendations.d666Review}
+          asOf={payload.meta.asOf}
+          runKind={payload.meta.runKind}
+          highlightTraceId={highlightTraceId}
+          onClearHighlight={() => {
+            setHighlight(null);
+          }}
+        />
       ),
   };
 
   return (
-    <TraceContext value={{ traceById: payload.sources.traceById, onTrace: setOpenTrace }}>
+    <TraceContext value={{ traceById: payload.sources.traceById, onTrace }}>
       {/* inert keeps focus and the pointer in the drawer while it is open. */}
       <div inert={openTrace !== null} className="min-h-screen bg-surface-canvas">
         <HeaderBar
@@ -228,6 +220,7 @@ export function SnapshotApp({
           mode={mode}
           onMode={setMode}
           onSaveHtml={save}
+          unsaved={JSON.stringify(analyst) !== savedJson}
           tabs={(Object.keys(TAB_LABELS) as SnapshotTabId[]).map((id) => ({
             id,
             label: TAB_LABELS[id],

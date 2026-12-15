@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 export const orDash = (value: string | null): string =>
   value === null || value === "" ? "–" : value;
 
+export const SELECTED = "bg-surface-selected ring-1 ring-inset ring-action";
+
 export const FIELD =
   "min-h-8 w-full border-0 border-b border-border-control bg-transparent text-sm text-text-primary";
 
@@ -30,5 +32,44 @@ export function Panel({
       </div>
       {children}
     </section>
+  );
+}
+
+// A hairline-ruled semantic table; every cell is already a node, every row keyed by its first cell.
+export function Table({
+  heads,
+  rows,
+  marked,
+}: {
+  heads: readonly string[];
+  rows: readonly (readonly ReactNode[])[];
+  marked?: (row: number) => boolean;
+}) {
+  return (
+    <table className="w-full text-left text-sm text-text-primary">
+      <thead>
+        <tr className="text-xs text-text-secondary">
+          {heads.map((head) => (
+            <th key={head} scope="col" className="py-1 pr-3 font-medium">
+              {head}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((cells, index) => (
+          <tr
+            key={index}
+            className={`break-inside-avoid border-t border-border-hairline ${marked?.(index) === true ? SELECTED : ""}`}
+          >
+            {cells.map((cell, column) => (
+              <td key={column} className="py-1 pr-3 align-top">
+                {cell}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

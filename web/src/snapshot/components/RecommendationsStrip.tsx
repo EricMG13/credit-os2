@@ -18,8 +18,9 @@ const SIGN_OFF = [
   { key: "reviewDate", label: "Review date", type: "date" },
 ] as const;
 
-function statusOf(confirmed: boolean, contradicted: boolean): string {
+function statusOf(confirmed: boolean, contradicted: boolean, proposed: boolean): string {
   if (confirmed) return "Confirmed";
+  if (!proposed) return "–";
   return contradicted ? "Proposed · to review" : "Proposed";
 }
 
@@ -66,8 +67,15 @@ function Portfolio({
       <p className="text-lg font-medium text-text-primary">
         {proposedCode === null ? "–" : `${String(proposedCode)} · ${orDash(proposedName)}`}
       </p>
-      <p data-testid={`status-${portfolio.key}`} className="text-xs font-medium text-action">
-        {statusOf(override.confirmed, contradicted)}
+      <p
+        data-testid={`status-${portfolio.key}`}
+        className={`text-xs font-medium ${contradicted && !override.confirmed ? "text-pastel-amber-ink" : "text-action"}`}
+      >
+        {statusOf(
+          override.confirmed,
+          contradicted,
+          proposedName !== null || override.view !== null,
+        )}
       </p>
       <p className="text-xs text-text-secondary">
         Weight {orDash(portfolio.weight)} {portfolio.weightNote}

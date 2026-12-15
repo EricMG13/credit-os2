@@ -10,12 +10,14 @@ export function HeaderBar({
   mode,
   onMode,
   onSaveHtml,
+  unsaved,
   tabs,
 }: {
   meta: SnapshotPayload["meta"];
   mode: ViewMode;
   onMode: (mode: ViewMode) => void;
   onSaveHtml: () => void;
+  unsaved: boolean;
   tabs: readonly { id: string; label: string; count: string; active: boolean }[];
 }) {
   const details = [
@@ -34,7 +36,7 @@ export function HeaderBar({
           <p className="text-xs text-text-secondary">Credit snapshot</p>
           <p className="text-xs text-text-secondary">{details.join(" · ")}</p>
         </div>
-        <div className="ml-auto flex items-center gap-2 print:hidden">
+        <div className="ml-auto flex items-center gap-2 snap-no-print">
           <div
             role="group"
             aria-label="View mode"
@@ -71,10 +73,16 @@ export function HeaderBar({
           >
             <Download01 className="h-4 w-4" aria-hidden="true" />
             Save HTML
+            {unsaved && (
+              <>
+                <span className="h-2 w-2 rounded-full bg-text-on-action" aria-hidden="true" />
+                <span className="sr-only">Unsaved</span>
+              </>
+            )}
           </button>
         </div>
       </div>
-      <div className="flex flex-wrap items-end justify-between gap-2 pt-2 print:hidden">
+      <div className="flex flex-wrap items-end justify-between gap-2 pt-2 snap-no-print">
         <nav aria-label="Report sections" className="flex gap-4">
           {tabs.map((tab) => (
             <a
