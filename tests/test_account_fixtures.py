@@ -85,7 +85,7 @@ def test_names_and_the_identity_are_written_exactly_as_passed(tmp_path: Path) ->
     db = _open(tmp_path)
     try:
         plain = make_account(db, "Ann Marie One", "ann@example.org", now=NOW)
-        assert (plain.given_name, plain.family_name) == (None, None)
+        assert (plain.given_name, plain.family_name) == ("Ann", "One")  # the invite path's own
         given = make_account(
             db, "Bo Two", "bo@example.org", now=NOW,
             given_name="Bo", family_name="Two", tenant_id="t-1", object_id="o-1",

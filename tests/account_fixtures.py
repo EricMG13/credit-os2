@@ -3,16 +3,18 @@
 `account` builds an `Account` value with no store behind it. `make_account` makes a new account
 through the invite path (`invites.create_account`); it refuses an email outside the sign-in grammar
 and one or an identity already in the store. By default the account can sign in with `PASSCODE`
-(one real hash, made once per process) and holds no invite; `invited=True` leaves the invite
+(one real hash, made at import) and holds no invite; `invited=True` leaves the invite
 unredeemed and no passcode. `get_or_make_account` returns the account already holding the email,
 else makes it.
+
+Every default account shares one salt and hash of `PASSCODE`; that is declined as a risk here
+because they are test accounts only.
 
 Optional fields are keywords: `tenant_id`, `object_id`, `given_name`, `family_name`. A test that
 asserts on the identity pair passes both explicitly. `account` also takes `created_at`,
 `disabled` and `analyst_name_override`.
 """
 
-import functools
 import secrets
 import sqlite3
 from datetime import UTC, datetime
@@ -22,6 +24,7 @@ from uuid import uuid4
 from deploy_workflow.accounts import credentials, invites, store
 
 PASSCODE = secrets.token_urlsafe(12)  # the passcode every default account signs in with
+PASSCODE_HASH = credentials.prepare_passcode(PASSCODE)  # one real scrypt (about 0.16 s), at import
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _STORE_FIELDS = {"tenant_id", "object_id", "given_name", "family_name", "invited"}
 _VALUE_FIELDS = (_STORE_FIELDS - {"invited"}) | {"created_at", "disabled", "analyst_name_override"}
@@ -62,12 +65,6 @@ def _email_holder(db: sqlite3.Connection, email: str) -> store.Account | None:
     return None
 
 
-@functools.cache
-def _passcode_hash() -> credentials.PasscodeHash:
-    """One real scrypt hash of `PASSCODE`, made on first use (about 0.16 s) and shared."""
-    return credentials.prepare_passcode(PASSCODE)
-
-
 def _register(
     db: sqlite3.Connection,
     name: str,
@@ -80,7 +77,9 @@ def _register(
     tenant, object_id = fields.get("tenant_id"), fields.get("object_id")
     identity = None
     if tenant is not None or object_id is not None:
-        identity = store.pair_identity_key(tenant or "tenant", object_id or uuid4().hex)
+        identity = store.pair_identity_key(
+            tenant if tenant is not None else "tenant", object_id or uuid4().hex
+        )
         if db.execute("SELECT 1 FROM accounts WHERE identity_key=?", (identity,)).fetchone():
             raise ValueError("an account already holds that identity")
     made, _ = invites.create_account(
@@ -88,12 +87,11 @@ def _register(
     )
     with store.write_transaction(db):
         if not fields.get("invited", False):
-            credentials.write_passcode_in(db, made.id, _passcode_hash(), now=now)
+            credentials.write_passcode_in(db, made.id, PASSCODE_HASH, now=now)
             db.execute("DELETE FROM invites WHERE account_id=?", (made.id,))
-        db.execute(
-            "UPDATE accounts SET given_name=?, family_name=? WHERE id=?",
-            (fields.get("given_name"), fields.get("family_name"), made.id),
-        )
+        for column in ("given_name", "family_name"):
+            if column in fields:  # written only when passed; else the invite path's own value stays
+                db.execute(f"UPDATE accounts SET {column}=? WHERE id=?", (fields[column], made.id))
         if identity is not None:
             db.execute("UPDATE accounts SET identity_key=? WHERE id=?", (identity, made.id))
     written = store.account_by_id(db, made.id)
