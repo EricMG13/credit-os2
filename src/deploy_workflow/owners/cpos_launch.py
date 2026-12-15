@@ -69,8 +69,8 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
+from deploy_workflow.credit_os_chips import BASIS as BASIS_LINE
 from deploy_workflow.credit_os_chips import (
-    BASIS,
     BASIS_OCR,
     FILE_START,
     MARKER,
@@ -2705,13 +2705,15 @@ def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
     return found
 
 
-_ITEMS = re.compile(r"; |\|")  # Basis items and table cells
-
-
 def _marked_ocr(line: str) -> bool:
-    """The line carries `read by OCR` as an item of its own, the one form the library reads."""
-    items = (item.strip().removeprefix(BASIS).rstrip(".").strip() for item in _ITEMS.split(line))
-    return BASIS_OCR in items
+    """The line carries `read by OCR` as an item of its own, as the library reads it: a Basis
+    line's items split at `; ` (`credit_os_chips.basis_locators`), else a table cell's."""
+    line = line.strip()
+    if line.startswith(BASIS_LINE):
+        items = line.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
+    else:
+        items = [item for cell in line.split("|") for item in cell.split("; ")]
+    return BASIS_OCR in (item.strip() for item in items)
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
@@ -2720,7 +2722,8 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     digits are not trusted unchecked (CP1H-R23.23). One issue per page."""
     flagged: dict[tuple[str, int], None] = {}
     for name, pages in _ocr_pages(task).items():
-        cited = re.compile(rf"{FILE_START}{re.escape(name)},?\s*{MARKER}{NUMBERS}")
+        words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
+        cited = re.compile(rf"{FILE_START}{words},?\s*{MARKER}{NUMBERS}")
         for line in text.splitlines():
             if _marked_ocr(line):
                 continue
@@ -2734,7 +2737,7 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
         "figure taken from it against the original's arithmetic or another page, then add "
         f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
-        f"so the line ends `page {number}; {BASIS_OCR}`."
+        f"as in `{name}, page {number}; {BASIS_OCR}`."
         for name, number in sorted(flagged)
     )
 

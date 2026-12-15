@@ -23,8 +23,8 @@ NAME = "Annual Report 2025.pdf"
 ISSUE = (
     f"`{NAME}` page 2 was read by OCR, so its figures may be misread: check each figure taken "
     "from it against the original's arithmetic or another page, then add `; read by OCR` as its "
-    "own item after the citation in the Basis line or Source cell, so the line ends "
-    "`page 2; read by OCR`."
+    "own item after the citation in the Basis line or Source cell, as in "
+    f"`{NAME}, page 2; read by OCR`."
 )
 
 
@@ -58,6 +58,11 @@ def task(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         f"Basis: {NAME}, page 2, read by OCR.",
         f"Basis: {NAME}, page 2; Read by OCR.",
         f"Basis: {NAME}, page 2 (not read by OCR).",
+        f"Basis: {NAME}, page 2 | read by OCR.",  # the library reads Basis items at `; ` only
+        f"Basis: {NAME}, page 2; read by OCR..",
+        # The library joins a file name's words by any whitespace.
+        "Basis: Annual  Report 2025.pdf, page 2.",
+        "Basis: Annual\u00a0Report 2025.pdf, page 2.",
     ],
 )
 def test_a_citation_of_an_ocr_page_without_the_marker_is_flagged(
@@ -71,6 +76,7 @@ def test_a_citation_of_an_ocr_page_without_the_marker_is_flagged(
     [
         f"Net debt was 4,003.0.\nBasis: {NAME}, page 2; read by OCR.",
         f"| Net debt | 4,003.0 | {NAME}, page 2; read by OCR |",
+        f"Net debt was 4,003.0.\nBasis: read by OCR; {NAME}, page 2.",  # the marker first
         f"Basis: {NAME}, page 3.",  # a page with a text layer
         f"Basis: {NAME}, page 12.",  # not page 2
         "Basis: Other.pdf, page 2.",  # another file
