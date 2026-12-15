@@ -127,26 +127,22 @@ DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
 
 
 def _quick_db(folder: Path) -> sqlite3.Connection:
-    """The store for the renewal: a lock is waited for at most ``RENEWAL_WAIT_MS``, not thirty
-    seconds, so a busy store delays a reply by a second at most."""
+    """The store for the renewal: a lock is waited for at most ``RENEWAL_WAIT_MS``."""
     db = store.open_db(folder, create=False)
     db.execute(f"PRAGMA busy_timeout={RENEWAL_WAIT_MS}")
     return db
 
 
 def _failed(error: Exception) -> None:
-    """Log a failed renewal read (the error's SQLite name or ``unknown``, never its message, a
-    token or a hash). The caller decides what the failure means: ``renew`` fails open and
-    ``still_live`` fails closed."""
+    """Log a failed renewal read (SQLite's error name or ``unknown``; never a message or token)."""
     log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
 
 
 def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
     the store was written, else None. The store is read first and opened for writing only when a
-    refresh is due. ``sqlite3.OperationalError`` (a locked store) is the one documented fail-open:
-    logged, the request goes on, and the session is still valid by its stored expiry, so nothing
-    is granted that the store had not granted. Any other error is not caught."""
+    refresh is due. ``sqlite3.OperationalError`` (a locked store) fails open: logged, the request
+    goes on, and the session is still valid by its stored expiry. Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
     if account is None or (
         handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
@@ -174,10 +170,8 @@ def renew(handler: http_base.Handler, folder: Path, account: store.Account | Non
 def still_live(folder: Path, token: str) -> bool:
     """Whether ``token`` still names a live session, read just before its renewed cookie is sent,
     so a reply that finishes after a sign-out or a new sign-in does not put the old cookie back.
-    The gap between this read and the browser is accepted. This read fails closed: a store that
-    cannot be read (locked, damaged, missing or not readable) counts as not live, the failure is
-    logged, and no cookie is sent. Nothing is granted, and the reply itself goes out unchanged.
-    A ``ValueError`` is a defect, not a store failure, and is not caught."""
+    The gap between this read and the browser is accepted. It fails closed: a store that cannot
+    be read counts as not live, is logged, and no cookie is sent; the reply itself is unchanged."""
     try:
         db = _quick_db(folder)
         try:

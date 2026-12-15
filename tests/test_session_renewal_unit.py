@@ -12,38 +12,30 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
-from test_front_page_gate import front_folder
-from test_session_renewal import NAME, ask, new_session, row_of, session_cookies, stale
+from test_front_page_gate import front_folder, serving
+from test_session_renewal import NAME, ask, new_session, row_of, running, session_cookies, stale
 
 import react_frontend
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
-from react_frontend import Server, auth_gate, make_server
+from react_frontend import Server, auth_gate
 
 TEXT = {"Content-Type": "text/plain"}
 
 
 @contextmanager
-def front_server(base: Path, environ: dict[str, str] | None = None) -> Iterator[Server]:
-    web = front_folder(base / "web")
+def front_server(base: Path) -> Iterator[Server]:
     with (
         TemporaryDirectory(dir="/tmp") as root,
-        make_server(
+        serving(
             Path(root),
-            web=web,
-            environ=environ or {},
+            front_folder(base / "web"),
             sign_in=True,
             accounts_dir=base / "accounts",
             passcode_routes=True,
         ) as server,
     ):
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
+        yield server
 
 
 @pytest.fixture
@@ -60,6 +52,14 @@ def accounts(tmp_path: Path) -> Path:
 def header(headers: list[tuple[str, str]], name: str) -> str | None:
     found = [v for k, v in headers if k.lower() == name.lower()]
     return found[0] if found else None
+
+
+def _returns(*_: object) -> http_base.Reply:
+    return http_base.Reply(200, b"x", TEXT)
+
+
+def _raises(*_: object) -> None:
+    raise _returns()
 
 
 OPEN_PATHS = [
@@ -203,17 +203,11 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
             raise error
         return real(*args, **kwargs)
 
-    def returned(*_: object) -> http_base.Reply:
-        return http_base.Reply(200, b"x", TEXT)
-
-    def raised(*_: object) -> None:
-        raise http_base.Reply(200, b"x", TEXT)
-
     monkeypatch.setattr(sessions, "session_account", flaky)
     if route == "returns":
-        monkeypatch.setattr(server.RequestHandlerClass, "_get", returned)
+        monkeypatch.setattr(server.RequestHandlerClass, "_get", _returns)
     else:
-        monkeypatch.setattr(react_frontend, "_app_get", raised)
+        monkeypatch.setattr(react_frontend, "_app_get", _raises)
     caplog.set_level(logging.WARNING)
     status, headers, _ = ask(server, stale(accounts), "/anything")
     assert status == 200
@@ -229,13 +223,10 @@ def test_an_error_reply_never_renews_again(
 
     def broken(*_: object, **__: object) -> bool:
         calls.append(1)
-        raise ValueError("a defect")
-
-    def returned(*_: object) -> http_base.Reply:
-        return http_base.Reply(200, b"x", TEXT)
+        raise ValueError
 
     monkeypatch.setattr(auth_gate, "still_live", broken)
-    monkeypatch.setattr(server.RequestHandlerClass, "_get", returned)
+    monkeypatch.setattr(server.RequestHandlerClass, "_get", _returns)
     status, headers, _ = ask(server, stale(accounts), "/anything")
     assert status == 500
     assert session_cookies(headers) == []
@@ -259,64 +250,43 @@ def test_a_store_error_from_the_refresh_is_the_ordinary_500(
     assert session_cookies(headers) == []
 
 
-def test_the_second_request_on_one_connection_does_not_inherit_the_renewal(
-    server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(server.RequestHandlerClass, "protocol_version", "HTTP/1.1")
-    token = stale(accounts)
-    port = server.server_address[1]
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.putrequest("GET", "/auth/me", skip_host=True, skip_accept_encoding=True)
-        connection.putheader("Host", f"127.0.0.1:{port}")
-        connection.putheader("Cookie", f"{NAME}={token}")
-        connection.endheaders()
-        first = connection.getresponse()
-        first.read()
-        assert len(session_cookies(first.msg.items())) == 1
-        connection.putrequest("GET", "/auth/me", skip_host=True, skip_accept_encoding=True)
-        connection.putheader("Host", "wrong.example")  # refused before the gate's renewal
-        connection.putheader("Cookie", f"{NAME}={token}")
-        connection.endheaders()
-        second = connection.getresponse()
-        second.read()
-        assert second.status == 403
-        assert session_cookies(second.msg.items()) == []
-    finally:
-        connection.close()
-
-
-def test_the_second_request_on_one_connection_does_not_inherit_the_account(
+def test_the_second_request_on_one_connection_inherits_neither_renewal_nor_account(
     server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     handler = server.RequestHandlerClass
     monkeypatch.setattr(handler, "protocol_version", "HTTP/1.1")
     real = handler.send_reply
-    seen: list[object] = []
+    accounts_seen: list[object] = []
 
     def watched(self: Any, reply: http_base.Reply) -> None:
-        seen.append(self.account)
+        accounts_seen.append(self.account)
         real(self, reply)
 
     monkeypatch.setattr(handler, "send_reply", watched)
+    token = stale(accounts)
     port = server.server_address[1]
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    answers = []
     try:
-        for host in (f"127.0.0.1:{port}", "wrong.example"):  # the second is refused at the Host
+        for host in (f"127.0.0.1:{port}", "wrong.example"):  # the second: refused at the Host
             connection.putrequest("GET", "/auth/me", skip_host=True, skip_accept_encoding=True)
             connection.putheader("Host", host)
-            connection.putheader("Cookie", f"{NAME}={new_session(accounts, datetime.now(UTC))}")
+            connection.putheader("Cookie", f"{NAME}={token}")
             connection.endheaders()
-            connection.getresponse().read()
+            answer = connection.getresponse()
+            answer.read()
+            answers.append(answer)
     finally:
         connection.close()
-    assert seen[0] is not None
-    assert seen[1] is None
+    assert [a.status for a in answers] == [200, 403]
+    assert [len(session_cookies(a.msg.items())) for a in answers] == [1, 0]
+    assert accounts_seen[0] is not None
+    assert accounts_seen[1] is None  # nor the first request's account
 
 
 def test_sign_out_over_https_clears_the_host_bound_cookie(tmp_path: Path) -> None:
     origin = "https://credit.example"
-    with front_server(tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": origin}) as server:
+    with running(tmp_path / "accounts", tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": origin}) as server:
         token = new_session(tmp_path / "accounts", datetime.now(UTC))
         status, headers, _ = ask(server, token, "/auth/sign-out", "POST")
         assert status == 204
