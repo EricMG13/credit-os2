@@ -97,7 +97,8 @@ UNCONFIRMED_QUOTE_RULE = (
     "`Unconfirmed quotes` of the same level as the registers' headings, with the source's own "
     "names, their written figures and why each is unconfirmed. Confirmed quotes stay, and so do "
     "the peers', indices' and benchmarks' own quotes, audited fair values, contractual terms, "
-    "and ratings sourced from an agency or a filing.\n\n"
+    "and ratings an agency or a filing states, however they reach you (a rating printed only "
+    "with an unconfirmed quote in another source does not count).\n\n"
 )
 COVERAGE_HEADING = "Coverage data"
 COVERAGE_COLUMNS = ("Field", "Period", "Value", "Unit", "Basis")
@@ -319,10 +320,10 @@ CASH_BRIDGE_RULE = (
 CAPITAL_STRUCTURE_RULE = (
     f"{CAPITAL_STRUCTURE_PIN}. In the same Coverage data table write these fields once, under the "
     "one Period whose End date is the latest in your Period table, not in the other periods: "
-    "enterprise value (the stated money unit in millions), enterprise value basis (text), "
-    "enterprise value date (date), equity value (the stated money unit in millions), equity "
-    "value basis (text) and, for each "
-    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>) (%). State "
+    "enterprise value: the stated money unit in millions; enterprise value basis: text; "
+    "enterprise value date: date; equity value: the stated money unit in millions; equity "
+    "value basis: text; and, for each "
+    f"Facility of `### {DEBT_STACK_HEADING}` as written there, share of EV (<Facility>): %. State "
     "enterprise value and equity value only as a source states them, and write `Not supplied: "
     "<reason>` here when none does; the debt stack still gets no enterprise value row unless a "
     "source states it. The enterprise value date is the pricing or measurement date of "
@@ -368,9 +369,9 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         )
         fields = {**fields, **dict.fromkeys((LEGAL_LEVEL, LEGAL_HEADROOM), "test unit")}
         count = (
-            "For each named blocker write one `blocker (Name)` row, Unit `yes/no`, "
+            "For each named blocker write one blocker (Name) row, Unit yes/no, "
             "with Yes when present, No when ruled out, or an evidence gap. If none are named, "
-            "write one `blocker (Not assessed)` row with the reason as a gap. Other fields"
+            "write one blocker (Not assessed) row with the reason as a gap. Other fields"
         )
     if module == "CP-4C":
         count = (
@@ -389,10 +390,11 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
             "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
         )
-    units = "; ".join(f"{field} ({unit})" for field, unit in fields.items())
+    units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
         f"{coverage_pin(module)}. In Findings write one `### {COVERAGE_HEADING}` table headed "
-        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. "
+        f"`| {' | '.join(COVERAGE_COLUMNS)} |`. {count}: {units}. Field holds only the name "
+        "before the colon, plus a suffix in parentheses only where these instructions ask for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
         "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
