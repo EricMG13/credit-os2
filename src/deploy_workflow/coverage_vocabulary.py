@@ -412,7 +412,13 @@ _RV_TEXT_HEADERS = (
     "Base Rate",
     "Moody's Bucket",
     "BBG Key",
+    "Loan Name",
+    "Sponsor",
+    "Domiciled",
+    "Issue Date",
 )
+# The desk sheet's own relative-value columns: Instruments mode only, never an operand.
+DESK_RV_FIELDS = ("rv.Peer 3Y DM", "rv.DM vs Peer", "rv.Peer Basis", "rv.RV Signal")
 
 
 def _add_rv(add: Callable[[FieldSpec], None]) -> None:
@@ -455,7 +461,7 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
     rv("OID", NUMBER)
     rv("quoteDate", DATE, None, ("quoteDate", "quote_date"), aliases=("rv.quote_date",))
     for header in _RV_TEXT_HEADERS:
-        kind = DATE if header in ("Maturity", "Next Call Date") else STRING
+        kind = DATE if header in ("Maturity", "Next Call Date", "Issue Date") else STRING
         rv(header, kind, aliases=(f"rv.{header.lower()}",))
     for header in ("Bloomberg", "FIGI"):
         rv(
@@ -464,6 +470,14 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
             None,
             (header, header.lower()),
             aliases=(f"rv.{header.lower()}",),
+            modes=INSTRUMENTS,
+        )
+    for name in (f[3:] for f in DESK_RV_FIELDS):
+        rv(
+            name,
+            NUMBER if "DM" in name else STRING,
+            "bps" if "DM" in name else None,
+            aliases=(f"rv.{name.lower()}",),
             modes=INSTRUMENTS,
         )
     rv("tenor_bucket", STRING, v1_filter="tenor", supply="gated:T4")

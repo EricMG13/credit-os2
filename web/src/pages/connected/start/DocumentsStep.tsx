@@ -1,9 +1,10 @@
 import { SectorRvBanner } from "./SectorRvBanner";
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
-import { ChevronDown, File05, Folder } from "@untitledui/icons";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { File05, Folder } from "@untitledui/icons";
 import { FileUpload } from "@/components/application/file-upload/file-upload-base";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { field } from "../layout";
 import { StatusBadge } from "@/components/status/StatusBadge";
@@ -19,7 +20,14 @@ import {
   documentsRead,
   carriedIntro,
 } from "./intake";
-import { FieldMessage, problemAttrs, problemOn, SelectField, useAnalystNameGap } from "./fields";
+import {
+  FieldMessage,
+  problemAttrs,
+  problemOn,
+  SelectField,
+  useAnalystNameGap,
+  useDisclosureReveal,
+} from "./fields";
 import { Legend, type LegendColour, type LegendEntry } from "../report/leads/kit/marks/Legend";
 import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
 import { ComparisonPortfolio } from "./ComparisonPortfolio";
@@ -324,6 +332,8 @@ function useFocusAfterRemove(root: RefObject<HTMLDivElement | null>, count: numb
 }
 
 function OptionalPortfolios({ view }: { view: IntakeView }) {
+  const [open, setOpen] = useState(false);
+  const bodyRef = useDisclosureReveal(setOpen);
   const { comparison, standing } = view;
   const count = comparison.files.length;
   const standingProblem =
@@ -333,18 +343,22 @@ function OptionalPortfolios({ view }: { view: IntakeView }) {
   const comparisonProblem =
     comparison.fileProblem || problemOn(view.problem, "reference_portfolio");
   return (
-    <details className="motion-none group/portfolios min-w-0 rounded-ds-md border border-border-hairline sm:col-span-2">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-ds-md px-4 py-2 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
+    <Expanding
+      open={open}
+      onOpenChange={setOpen}
+      className="min-w-0 rounded-ds-md border border-border-hairline sm:col-span-2"
+      triggerClassName="min-h-11 w-full gap-3 rounded-ds-md px-4 py-2 font-normal hover:bg-surface-subtle focus-visible:-outline-offset-2"
+      summary={
         <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="text-body font-medium text-text-primary">Optional portfolios</span>
+          <span className="text-body font-medium text-text-primary">Optional portfolios</span>{" "}
           <span className="text-small wrap-anywhere text-text-small-strong">
             {count > 0
               ? `${comparison.name.trim() || "Comparison portfolio"} · ${String(count)} ${count === 1 ? "file" : "files"} selected`
               : "Manage standing portfolios or add a comparison for this run."}
-          </span>
+          </span>{" "}
           {standingProblem && (
             <span className="text-small text-warning-text">
-              Check the standing portfolio details.
+              Check the standing portfolio details.{" "}
             </span>
           )}
           {comparisonProblem && (
@@ -353,12 +367,9 @@ function OptionalPortfolios({ view }: { view: IntakeView }) {
             </span>
           )}
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 shrink-0 text-text-tertiary group-open/portfolios:rotate-180"
-        />
-      </summary>
-      <div className="grid gap-6 border-t border-border-hairline px-4 py-4">
+      }
+    >
+      <div ref={bodyRef} className="grid gap-6 border-t border-border-hairline px-4 py-4">
         <StandingPortfolios view={standing} />
         <ComparisonPortfolio
           view={comparison}
@@ -366,7 +377,7 @@ function OptionalPortfolios({ view }: { view: IntakeView }) {
           busy={view.busy !== undefined}
         />
       </div>
-    </details>
+    </Expanding>
   );
 }
 

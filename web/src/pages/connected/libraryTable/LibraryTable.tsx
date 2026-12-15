@@ -128,6 +128,7 @@ type RenderContext = {
   hasSignal: boolean;
   completeness?: Readonly<Record<string, CompletenessRecord>>;
   signalState?: "ok" | "empty" | "unavailable";
+  pin?: LibraryCellRender["pin"];
   toggleRow: (id: string) => void;
 };
 
@@ -202,6 +203,7 @@ function cellRender(
       </button>
     ),
     reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
+    pin: context.pin,
     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
     trace: (figure, row) =>
       figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
@@ -384,11 +386,13 @@ export function LibraryTable({
   groupOf,
   completeness,
   signalState,
+  pin,
 }: {
   rows: readonly LibraryTableRow[];
   groupOf: ReadonlyMap<string, IssuerGroup>;
   completeness?: Readonly<Record<string, CompletenessRecord>>;
   signalState?: "ok" | "empty" | "unavailable";
+  pin?: LibraryCellRender["pin"];
 }): ReactElement {
   const [sort, setSort] = useState<LibrarySort | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -539,11 +543,12 @@ export function LibraryTable({
       hasSignal,
       completeness,
       signalState,
+      pin,
       toggleRow: (id) => {
         setExpanded((held) => toggled(held, id));
       },
     }),
-    [groupOf, hasSignal, completeness, signalState],
+    [groupOf, hasSignal, completeness, signalState, pin],
   );
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));
