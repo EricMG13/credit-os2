@@ -173,8 +173,8 @@ button:disabled {
   align-items: stretch;
   height: 44px;
   border-radius: 8px;
-  border: 1px solid #5a6f9c;
-  background: #0a1330;
+  border: 1px solid var(--field-border);
+  background: var(--field);
 }
 
 .row input {
@@ -190,7 +190,7 @@ button:disabled {
 }
 
 .row:has(input:focus-visible) {
-  outline: 3px solid #8fbdff;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 
