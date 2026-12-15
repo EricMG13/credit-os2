@@ -13,6 +13,9 @@ This record lifts no paid-run pause, changes no pathway cap figure, authorises n
 and no merge. The Credit Snapshot stays the only workbook the app composes; under D399 the app
 also puts Excel's own refreshed save of the desk's RV Book back in the desk's file (section 3).
 
+Amended 2026-12-14 by `2026-12-14-rv-sheet-update.md`: D356's required Rating header, the reading of a
+`Loans` Currency column (D401) and which `Loans` rows are loans.
+
 ## 1. Decisions
 
 | ID | By | Decision |

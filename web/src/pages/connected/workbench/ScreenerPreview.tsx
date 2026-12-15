@@ -317,7 +317,16 @@ export function ScreenerLens(
       />
       <div role="group" aria-label="Column packs" className="flex flex-wrap gap-1.5">
         {P.SCREENER_PACKS.map((k) =>
-          btn(k.label, sync.bind(null, null, k.columnIds, k.id), !customIds && packId === k.id),
+          btn(
+            k.label,
+            sync.bind(
+              null,
+              null,
+              P.packColumns(k.id, p.mode).map((c) => c.id),
+              k.id,
+            ),
+            !customIds && packId === k.id,
+          ),
         )}
       </div>
       {toast && (

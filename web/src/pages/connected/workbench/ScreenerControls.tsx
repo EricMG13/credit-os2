@@ -54,7 +54,7 @@ export function ScreenerControls(p: {
             </li>
             {P.availableColumnsForMode(p.mode).map((c) => (
               <li key={c.id}>
-                <label>
+                <label title={P.DESK_RV_IDS.includes(c.id) ? P.DESK_RV_HELP : undefined}>
                   <input
                     type="checkbox"
                     checked={p.activeIds.includes(c.id)}
