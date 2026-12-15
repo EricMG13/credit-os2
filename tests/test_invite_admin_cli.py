@@ -1,11 +1,13 @@
 """B3c answer key, part 1: the host command `accounts invite-admin` (spec section 8), what it
-does: rows KC.1, KC.3 (with `yes`), KC.4 and the folders. Refusals are in `test_invite_admin_refusals`.
+does: rows KC.1, KC.3 (with `yes`), KC.4 and the folders. Refusals are in
+`test_invite_admin_refusals`.
 
 The terminal is a stand-in `sys.stdin` and `sys.stdout` that answer `isatty`; the command's own
 `input()` reads through `readline`. Nothing else is replaced; the clock is real. Rulings: what the
 command says before the question, the question and the invite go to standard output; a refusal goes
 to the error stream only; an interrupted read (Ctrl-C) is input that cannot be read (exit 2, no
-change, no traceback); an account without an `email_key` does not hold its email for this command."""
+change, no traceback); an account without an `email_key` does not hold its email for this
+command."""
 
 from __future__ import annotations
 
