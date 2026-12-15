@@ -238,6 +238,7 @@ def test_fast_tests_workflow_runs_trusted_inline_pytest_with_concurrency():
     assert 'CI: "true"' in workflow
     assert "PYTEST_SHARD_INDEX: ${{ matrix.shard }}" in workflow
     assert "PYTEST_SHARD_TOTAL: 10" in workflow
+    assert '-o addopts="-ra --strict-markers"' in workflow
     assert '-m "not live and not browser and not slow"' in workflow
     assert "[[:space:]]" in workflow
     assert r"\s" not in workflow

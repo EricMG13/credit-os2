@@ -9,15 +9,16 @@ from __future__ import annotations
 import errno
 import os
 import sys
-from collections import deque
-from collections.abc import Iterator
 
 DEFAULT_ACL = "system.posix_acl_default"
 ACCESS_ACL = "system.posix_acl_access"
 ACL_ATTRIBUTES = (DEFAULT_ACL, ACCESS_ACL)
 MAX_DEPTH = 32
-_IGNORED_ERRNOS: frozenset[int] = frozenset(
+_IGNORED_XATTR_ERRNOS: frozenset[int] = frozenset(
     {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOENT, errno.ENOTDIR, errno.ENODATA}
+)
+_IGNORED_OPEN_ERRNOS: frozenset[int] = frozenset(
+    {errno.ELOOP, errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM}
 )
 
 
@@ -25,63 +26,79 @@ def _default_folder() -> str:
     return os.path.join(os.sep, "tmp")
 
 
-def _subdirectories(folder: str) -> list[str]:
-    try:
-        with os.scandir(folder) as entries:
-            children: list[str] = []
-            for entry in entries:
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        children.append(entry.path)
-                except OSError as exc:
-                    if exc.errno not in _IGNORED_ERRNOS:
-                        raise
-            return children
-    except OSError as exc:
-        if exc.errno not in _IGNORED_ERRNOS:
-            raise
-        return []
+def _normalize_target(folder: str) -> str:
+    if not folder:
+        return folder
+    return folder.rstrip(os.sep) or os.sep
 
 
-def _iter_dirs(root: str, max_depth: int = MAX_DEPTH) -> Iterator[str]:
-    """Yield `root` and non-symlink subdirectories up to `max_depth` levels deep."""
-    queue: deque[tuple[str, int]] = deque([(root, 0)])
-    while queue:
-        current, depth = queue.popleft()
-        yield current
-        if depth >= max_depth:
-            continue
-        for child in _subdirectories(current):
-            queue.append((child, depth + 1))
-
-
-def _clear_path_acls(path: str) -> None:
+def _clear_fd_acls(dir_fd: int) -> None:
     if not sys.platform.startswith("linux"):  # lets mypy see listxattr/removexattr
         return
     try:
-        attrs = os.listxattr(path, follow_symlinks=False)
+        attrs = os.listxattr(dir_fd)
     except OSError as exc:
-        if exc.errno not in _IGNORED_ERRNOS:
+        if exc.errno not in _IGNORED_XATTR_ERRNOS:
             raise
         return
     for attr in ACL_ATTRIBUTES:
-        if attr in attrs:
-            try:
-                os.removexattr(path, attr, follow_symlinks=False)
-            except OSError as exc:
-                if exc.errno not in _IGNORED_ERRNOS:
-                    raise
+        if attr not in attrs:
+            continue
+        try:
+            os.removexattr(dir_fd, attr)
+        except OSError as exc:
+            if exc.errno not in _IGNORED_XATTR_ERRNOS:
+                raise
+
+
+def _child_dir_names(dir_fd: int) -> list[str]:
+    names: list[str] = []
+    try:
+        with os.scandir(dir_fd) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                        names.append(entry.name)
+                except OSError as exc:
+                    if exc.errno not in _IGNORED_OPEN_ERRNOS:
+                        raise
+    except OSError as exc:
+        if exc.errno not in _IGNORED_OPEN_ERRNOS:
+            raise
+    return names
+
+
+def _walk_and_clear(dir_fd: int, open_flags: int, depth: int = 0) -> None:
+    _clear_fd_acls(dir_fd)
+    if depth >= MAX_DEPTH:
+        return
+    for name in _child_dir_names(dir_fd):
+        try:
+            child_fd = os.open(name, open_flags, dir_fd=dir_fd)
+        except OSError as exc:
+            if exc.errno not in _IGNORED_OPEN_ERRNOS:
+                raise
+            continue
+        try:
+            _walk_and_clear(child_fd, open_flags, depth + 1)
+        finally:
+            os.close(child_fd)
 
 
 def main(folder: str | None = None) -> int:
     """Clear POSIX ACL extended attributes on `folder` and its subdirectories."""
     if not sys.platform.startswith("linux"):
         return 0
-    target = folder if folder is not None else _default_folder()
-    if os.path.islink(target):
+    target = _normalize_target(folder if folder is not None else _default_folder())
+    open_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        root_fd = os.open(target, open_flags)
+    except OSError:
         return 0
-    for path in _iter_dirs(target):
-        _clear_path_acls(path)
+    try:
+        _walk_and_clear(root_fd, open_flags)
+    finally:
+        os.close(root_fd)
     return 0
 
 

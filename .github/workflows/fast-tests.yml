@@ -56,10 +56,13 @@ jobs:
         run: |
           deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
           deselect_args=()
-          while IFS= read -r node; do
-            [[ -n "$node" ]] && deselect_args+=("--deselect=$node")
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ -n "$line" ]]; then
+              deselect_args+=("--deselect=$line")
+            fi
           done <<< "$deselect_raw"
           uv run --no-sync pytest -q -p no:cacheprovider \
+            -o addopts="-ra --strict-markers" \
             -m "not live and not browser and not slow" \
             ${deselect_args[@]+"${deselect_args[@]}"} \
             tests proof/test_launcher.py

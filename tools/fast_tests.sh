@@ -38,7 +38,7 @@ else
 fi
 deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
 deselect_args=()
-while IFS= read -r node; do
+while IFS= read -r node || [[ -n "$node" ]]; do
   if [[ -n "$node" ]]; then
     deselect_args+=("--deselect=$node")
   fi
@@ -68,16 +68,19 @@ pids=()
 # stops one with SIGINT times out. Job control (`set -m`) leaves SIGINT alone, but puts each shard in
 # its own process group, which Ctrl-C on the script does not reach: the traps below pass a stop on.
 stop_shards() {
-  local pid
-  for pid in ${pids[@]+"${pids[@]}"}; do
+  local i pid
+  for i in "${!pids[@]}"; do
+    pid="${pids[i]}"
     # A shard that already finished and was reaped has pid="" and is skipped.
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       kill -TERM -- "-$pid" 2>/dev/null || true
     fi
   done
-  for pid in ${pids[@]+"${pids[@]}"}; do
+  for i in "${!pids[@]}"; do
+    pid="${pids[i]}"
     if [[ -n "$pid" ]]; then
       wait "$pid" 2>/dev/null || true
+      pids[i]=""
     fi
   done
 }
@@ -98,7 +101,11 @@ done
 set +m
 failed=""
 for ((i = first; i < end; i++)); do
-  if wait "${pids[i]}"; then
+  pid="${pids[i]}"
+  status=0
+  wait "$pid" || status=$?
+  pids[i]=""
+  if ((status == 0)); then
     echo "--- shard $i of $shards passed"
     tail -n 3 "$logs/$i.log"
   else
@@ -106,7 +113,6 @@ for ((i = first; i < end; i++)); do
     echo "--- shard $i of $shards FAILED"
     cat "$logs/$i.log"
   fi
-  pids[i]=""
 done
 if [[ -n "$failed" ]]; then
   echo "fast_tests: FAILED at $head (shards:$failed)" >&2
