@@ -51,8 +51,7 @@ def test_shared_rule_preserves_legacy_manual_name_grammar() -> None:
 def test_effective_name_prefers_valid_override_and_ignores_display_name() -> None:
     account = store.Account(
         7,
-        "tenant",
-        "object",
+        '["tenant","object"]',
         "Eric Green (example)",
         "unrelated@example.org",
         "Eric",
@@ -66,8 +65,7 @@ def test_effective_name_prefers_valid_override_and_ignores_display_name() -> Non
         store.effective_analyst_name(
             store.Account(
                 account.id,
-                account.tenant_id,
-                account.object_id,
+                account.identity_key,
                 account.display_name,
                 account.email,
                 account.given_name,
@@ -117,9 +115,9 @@ def test_v1_store_upgrade_preserves_rows_and_pinned_migration_one(tmp_path: Path
 
     db = store.open_db(folder)
     try:
-        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "2"
+        assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == "3"
         assert db.execute("SELECT value FROM meta WHERE key='schema_hash'").fetchone()[0] == (
-            store.scripts_hash(2)
+            store.scripts_hash(3)
         )
         account = store.account_by_id(db, 7)
         assert account is not None
@@ -153,7 +151,7 @@ def test_v1_store_upgrade_preserves_rows_and_pinned_migration_one(tmp_path: Path
 
 def test_old_account_constructor_defaults_override_to_none() -> None:
     account = store.Account(
-        1, "t", "o", "Name", "name@example.org", None, None, "reader", NOW, False
+        1, '["t","o"]', "Name", "name@example.org", None, None, "reader", NOW, False
     )
     assert account.analyst_name_override is None
 

@@ -196,7 +196,7 @@ def test_published_cp_news_basis_recognition(
         json.dumps(_valid_sealed_pack()), encoding="utf-8"
     )
 
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     script = (tmp_path / "library" / "data.js").read_text(encoding="utf-8")
     snapshot = json.loads(script.removeprefix("window.CREDIT_OS_DATA=").strip().removesuffix(";"))
     workspace = snapshot["workspace"]

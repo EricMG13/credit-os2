@@ -42,7 +42,8 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.registry import modules, plan
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
+from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -68,7 +69,17 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os_chips import BASIS as BASIS_LINE
+from deploy_workflow.credit_os_chips import (
+    BASIS_OCR,
+    FILE_START,
+    MARKER,
+    MAX_PAGE_DIGITS,
+    NUMBERS,
+    cited_spans,
+    module_names,
+)
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
@@ -152,8 +163,10 @@ from deploy_workflow.model.pricing import (
 )
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
+from deploy_workflow.module_display_names import MODULE_NAMES
 from deploy_workflow.owners import (
     cp2g,
+    cpos_cp5_plan,
     cpos_custom,
     cpos_forecast,
     cpos_history,
@@ -179,6 +192,7 @@ from deploy_workflow.owners.cpos import (
 )
 from deploy_workflow.owners.cpos_cp1_check import cp1_issues as _cp1_issues
 from deploy_workflow.owners.cpos_cp1_check import money_unit
+from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
 from deploy_workflow.owners.cpos_launch_host import (
     ANSWER_NEEDED,
     HOST,
@@ -626,8 +640,13 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
 
 
 def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
+    """The pages read to accept a file. A PDF's first pages suffice for the run-start page, unless
+    they hold no text (a scan): then the pages the launch reads, through the OCR fallback, so the
+    page refuses no file the launch would accept."""
     if cover_only and not is_html and readable.startswith(b"%PDF"):
-        return pdf_cover_pages(readable, limit=FIRST_PAGES)
+        cover = pdf_cover_pages(readable, limit=FIRST_PAGES)
+        if any(page.strip() for page in cover):
+            return cover
     return _pages(key, readable)
 
 
@@ -1458,6 +1477,7 @@ def _instructions(
             else ""
         )
         + H2_RULE
+        + carry_rule(module)
         + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
@@ -1697,14 +1717,14 @@ def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
 def _custom_resume_advice(
     held: HandoffPlan | None,
     request: HandoffPlan,
-    cap_for: Callable[[frozenset[str]], int],
+    estimate_for: Callable[[frozenset[str]], cpos_custom.Estimate],
     config: str,
     ordered: Sequence[str],
 ) -> str:
     """Why a custom run folder's request differs when its cap is the cause: the effort flags it
     was started with. A custom run's cap follows from them and never from ``--cap``, so the advice
-    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``cap_for`` is
-    the cap the estimate gives for the modules sent at high effort."""
+    names the flags: none, ``--balanced``, or the ``--high-modules`` it was given. ``estimate_for``
+    prices the modules sent at high effort before adding any audit costs."""
     if held is None or held.provider_cap_usd == request.provider_cap_usd:
         return ""
     options = (
@@ -1713,7 +1733,16 @@ def _custom_resume_advice(
     )
     advice = "with the --high-modules it was started with"
     for high, words in options:
-        if Decimal(cap_for(high)) == held.provider_cap_usd:
+        estimate = estimate_for(high)
+        candidate: cpos_custom.Estimate | None = estimate
+        if request.cp5_hybrid and config != HOST:
+            try:
+                candidate = cpos_cp5_plan.audited_estimate(
+                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused
+                )
+            except LaunchRefused:
+                continue  # An over-cap option could never have started this folder.
+        if candidate is not None and candidate.cap == held.provider_cap_usd:
             advice = words
             break
     return (
@@ -2245,7 +2274,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
-    host_pins = host_instruction_pins(directory, held if host else None, ordered)
+    hybrid = cpos_cp5_plan.planned(settings.run.pathway, held, ordered)  # D653, flag off: False
+    host_pins = host_instruction_pins(
+        directory, held if host else None, hybrid_order(ordered) if hybrid else ordered
+    )
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
@@ -2299,6 +2331,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if host_pins is None
         else {}
     )
+    scope_note = upstream_scope_note(ordered, phase_selection)
+    texts = (
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+    )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
@@ -2311,7 +2347,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
-        ("CP-5", upstream_scope_note(ordered, phase_selection), True),
+        ("CP-5", scope_note, True),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
@@ -2394,6 +2430,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         high=high,
         hold=hold,
     )
+    # With the hybrid the audits count inside the pathway's cap, or the plan is refused.
+    estimate = (
+        cpos_cp5_plan.audited_estimate(estimate, ordered, run, (high, hold), LaunchRefused)
+        if hybrid and not host
+        else estimate
+    )
     provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
     items = expectations(
         ordered,
@@ -2431,6 +2473,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         selection=selection,
         direction_comparison=direction_comparison,
+        cp5_hybrid=hybrid,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
@@ -2469,10 +2512,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             _custom_resume_advice(
                 held,
                 request,
-                lambda high: (
-                    cpos_custom.estimate(
-                        completion, compared=prior is not None, high=high, hold=estimate_hold
-                    ).cap
+                lambda high: cpos_custom.estimate(
+                    completion, compared=prior is not None, high=high, hold=estimate_hold
                 ),
                 config,
                 ordered,
@@ -2657,6 +2698,70 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
+_OCR_NOTES = (f"[{OCR_MARK}", f"[{OCR_ADDED_MARK}")
+
+
+def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
+    """For each PDF source the module was sent, the pages whose handoff text was read by OCR:
+    those carrying the fallback's note (`preparation.ocr_pdf_pages`). An image page where OCR
+    added nothing is not one: its figures come from the text layer."""
+    found: dict[str, frozenset[int]] = {}
+    for name, raw in task.sources.items():
+        if raw.startswith(b"%PDF"):
+            pages = frozenset(
+                number
+                for number, text in enumerate(_pages(name, raw), 1)
+                if any(note in text for note in _OCR_NOTES)
+            )
+            if pages:
+                found[name] = pages
+    return found
+
+
+def _marked_ocr(line: str) -> bool:
+    """The line carries `read by OCR` as an item of its own, as the library reads it: a Basis
+    line's items split at `; ` (`credit_os_chips.basis_locators`), else a table cell's."""
+    line = line.strip()
+    if line.startswith(BASIS_LINE):
+        items = line.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
+    else:
+        items = [item for cell in line.split("|") for item in cell.strip().split("; ")]
+        items = [item.removesuffix(".") for item in items]  # a cell or list line's full stop
+    return BASIS_OCR in (item.strip() for item in items)
+
+
+def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """A line that cites a page read by OCR, in any page form the issuer library draws as that
+    file's page (`credit_os_chips` patterns), must carry `read by OCR` as its own item: OCR
+    digits are not trusted unchecked (CP1H-R23.23). One issue per page. A recheck repeats it only
+    where the answer's first judgement gave it (`HandoffTask.prior_issues`), as `_unstated_scale`
+    does: an answer judged before OCR could read its page never saw OCR text."""
+    prior = task.prior_issues
+    if prior == ():
+        return ()  # accepted before: nothing to repeat, and no page is read again for it
+    flagged: dict[tuple[str, int], None] = {}
+    for name, pages in _ocr_pages(task).items():
+        words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
+        cited = re.compile(rf"{FILE_START}{words}(?:\s*,\s*|\s+){MARKER}{NUMBERS}")
+        for line in text.splitlines():
+            if _marked_ocr(line):
+                continue
+            for match in cited.finditer(line):
+                for first, last in cited_spans(match):
+                    if max(len(first), len(last)) > MAX_PAGE_DIGITS:
+                        continue  # no page number: the library draws it as a gap
+                    span = range(int(first), int(last or first) + 1)
+                    flagged |= {(name, number): None for number in sorted(pages) if number in span}
+    issues = (
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"as in `{name}, page {number}; {BASIS_OCR}`."
+        for name, number in sorted(flagged)
+    )
+    return tuple(issue for issue in issues if prior is None or issue in prior)
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -2668,14 +2773,19 @@ def checker(layout: MarkdownLayout) -> Check:
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
         for name, handoff in task.handoffs.items():
-            if _sha(handoff) not in text:
+            if not is_audit_id(name) and _sha(handoff) not in text:
                 issues.append(f"List the current {name} handoff with its exact sha256.")
         evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
         if not any(digest in text for digest in evidence):
             issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += [
-            *prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()}),
-            *figure_issues(text),
+            *prose_issues(
+                text,
+                {m: v.decode("utf-8") for m, v in task.accepted.items()},
+                exempt_blocked_repeats=has_carry_marker(task),
+            ),
+            *figure_issues(text, exact=task.module_id == "CP-8"),
+            *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
         ]
@@ -2729,6 +2839,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *screen_issues(task.module_id, text, task.run.pathway),
             *scorecard_issues(task.module_id, text),
             *_method_issues(task, text),
+            *carry_issues(task, text),
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
@@ -3800,9 +3911,10 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="independent modules in flight at once, each one provider session: default "
-        f"{MODULE_WIDTH} (one at a time), or {PARALLEL_VARIABLE} when set; above 1 has not "
-        "been run against a live provider",
+        help="at most N independent modules in flight at once, each one provider session: "
+        "default no limit (every module starts when its upstream is accepted), or "
+        f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
+        "live provider",
     )
     parser.add_argument(
         "--no-library",
@@ -3813,14 +3925,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 # The launching environment's setting for --parallel-modules, so the run start service, which
-# passes no such flag, can be given a width above one without a code change. Unset, a run keeps
-# one module at a time.
+# passes no such flag, can be given a limit without a code change. Unset, a run has no limit.
 PARALLEL_VARIABLE = "CREDIT_OS_PARALLEL_MODULES"
 
 
-def module_width(asked: int | None, environ: Mapping[str, str]) -> int:
+def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
     """How many modules the run keeps in flight: the flag, else the environment's setting, else
-    the default. A setting outside 1 to the maximum is refused, never rounded."""
+    default (None, no limit). A setting outside 1 to the maximum is refused, never rounded."""
     if asked is not None:
         return asked
     text = environ.get(PARALLEL_VARIABLE, "").strip()
@@ -3833,19 +3944,17 @@ def module_width(asked: int | None, environ: Mapping[str, str]) -> int:
     return int(text)
 
 
-def parallel_line(width: int, retained: bool) -> str:
-    """What the launcher says of a width above one: the width the run uses. A plan with retained
-    handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
-    asked = f"--parallel-modules or {PARALLEL_VARIABLE}"
+def parallel_line(width: int | None, retained: bool) -> str:
+    """What the launcher says of the width the run uses: no limit, or the number asked for. A plan
+    with retained handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
     if retained:
+        return "Parallel: one module at a time: the plan has retained handoffs"
+    if width is None:
         return (
-            f"Parallel: one module at a time, not the {width} asked ({asked}): "
-            "the plan has retained handoffs"
+            "Parallel: no limit; every module starts when its upstream is accepted; "
+            f"ask for fewer with --parallel-modules or {PARALLEL_VARIABLE}"
         )
-    return (
-        f"Parallel: up to {width} independent modules at once, as asked ({asked}); "
-        "the default is one at a time"
-    )
+    return f"Parallel: up to {width} at once, as asked"
 
 
 def update_library_at(workspace: Path) -> Any:
@@ -3878,7 +3987,8 @@ def _refresh_library(directory: Path) -> None:
         )
         return
     if library is not None:
-        print(f"Library:  {workspace / 'library' / 'data.js'} ({len(library.runs)} run(s))")
+        db_file = library_store.db_path(workspace / "library")
+        print(f"Library:  {db_file} ({len(library.runs)} run(s))")
 
 
 def _record_own_pid() -> None:
@@ -4120,8 +4230,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     if not args.live:
         print(_offline_hint(prepared))
         return 0
-    if width > 1:
-        print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
+    print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
     try:
         receipt = run_live_handoffs(
             prepared.manifest,

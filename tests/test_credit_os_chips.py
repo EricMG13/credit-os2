@@ -207,7 +207,7 @@ def test_a_missing_source_file_is_reported_on_the_chip(tmp_path):
 
 def test_update_library_writes_chips_into_data_js(tmp_path):
     run, store = built(tmp_path)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
     data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
     key = line_of(run, store, "| Cash interest")
@@ -803,6 +803,16 @@ def test_basis_line_file_not_in_inventory_is_a_gap(tmp_path):
     run, inv = one_run(tmp_path, BASIS_PAGES, ANNUAL, ANNUAL)
     (got,) = paragraph_chips(run, inv, "Claim.\nBasis: Other file.pdf, page 3.")
     assert got["kind"] == "gap" and "not in inventory" in got["label"]
+
+
+def test_basis_item_read_by_ocr_is_recognised_not_a_gap(tmp_path):
+    """A module marks a citation of a page read by OCR with `read by OCR` (the CP-OS checker
+    asks for it): the page's chip stays, and the marker is no gap."""
+    run, inv = one_run(tmp_path, BASIS_PAGES, ANNUAL, ANNUAL)
+    plain = paragraph_chips(run, inv, f"Claim.\nBasis: {ANNUAL}, page 3.")
+    marked = paragraph_chips(run, inv, f"Claim.\nBasis: {ANNUAL}, page 3; read by OCR.")
+    assert marked == plain
+    assert all(chip["kind"] != "gap" for chip in marked)
 
 
 def test_basis_line_file_without_a_page_and_unknown_item(tmp_path):

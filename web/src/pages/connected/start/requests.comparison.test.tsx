@@ -120,7 +120,7 @@ async function start(log: readonly Recorded[]) {
 }
 
 function choosePortfolio(name: string, files: readonly File[]) {
-  fireEvent.click(screen.getByText("Optional portfolios"));
+  fireEvent.click(screen.getByRole("button", { name: /^Optional portfolios\b/u }));
   fireEvent.change(screen.getByLabelText("Portfolio name"), { target: { value: name } });
   fireEvent.change(screen.getByLabelText("Comparison portfolio files"), { target: { files } });
 }
@@ -246,7 +246,7 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
   it("asks for a name before sending anything, and refuses a file that is not CSV or Excel", async () => {
     const log = service();
     await start(log);
-    fireEvent.click(screen.getByText("Optional portfolios"));
+    fireEvent.click(screen.getByRole("button", { name: /^Optional portfolios\b/u }));
     fireEvent.change(screen.getByLabelText("Comparison portfolio files"), {
       target: { files: [SLIDES, HOLDINGS, HOLDINGS] },
     });
@@ -270,8 +270,12 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
     expect(screen.getByRole("heading", { name: "Documents", level: 2 })).toBeVisible();
     const name = screen.getByLabelText("Portfolio name");
     await waitFor(() => expect(name).toHaveFocus());
-    expect(name.closest("details")).toHaveAttribute("open");
-    expect(name.closest("details")).toHaveClass("motion-none");
+    const trigger = screen.getByRole("button", { name: /^Optional portfolios\b/u });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById(trigger.getAttribute("aria-controls") ?? "")).toContainElement(
+      name,
+    );
+    expect(name).toBeVisible();
     expect(log.some(({ path }) => path.endsWith("/summary"))).toBe(false);
   });
 });

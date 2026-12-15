@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState, type Ref } from "react";
 import { FilterLines } from "@untitledui/icons";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { RemovableChip } from "@/components/kit/Chip";
+import { RemovableChips, type RemovableChipItem } from "@/components/kit/Chip";
 import { filterLabel, FilterDrawerTabs, rangeIssue, type FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, QuerySpec } from "./workbenchTypes";
 
@@ -32,32 +32,45 @@ export function withoutField(filters: FilterSet, field: string): FilterSet {
   return { ...filters, leaves: filters.leaves.filter((leaf) => leaf.field !== field) };
 }
 
-type AppliedChipsProps = { filters: FilterSet; onRemove: (field: string) => void };
-
-export function AppliedChips({ filters, onRemove }: AppliedChipsProps) {
-  const { heatmap } = filters;
-  return (
-    <>
-      {filters.leaves.map((leaf) => (
-        <RemovableChip key={leaf.field} onRemove={onRemove.bind(undefined, leaf.field)}>
-          {filterLabel(leaf)}
-        </RemovableChip>
-      ))}
-      {Boolean(filters.extra?.length) && <span>Saved predicates</span>}
-      {heatmap && (
-        <RemovableChip onRemove={onRemove.bind(undefined, "heatmap")}>
-          {`Credit score ${String(heatmap.credit)} · Valuation ${String(heatmap.valuation)}`}
-        </RemovableChip>
-      )}
-    </>
-  );
+export function appliedChipItems(filters: FilterSet, onRemove: (field: string) => void) {
+  const { leaves, extra, heatmap } = filters;
+  const occurrences = new Map<string, number>();
+  const items: RemovableChipItem[] = leaves.map((leaf) => {
+    const index = occurrences.get(leaf.field) ?? 0;
+    occurrences.set(leaf.field, index + 1);
+    return {
+      key: `filter:${leaf.field}:${String(index)}`,
+      label: filterLabel(leaf),
+      removalGroup: leaf.field,
+      onRemove: () => {
+        onRemove(leaf.field);
+      },
+    };
+  });
+  if (extra?.length) items.push({ key: "saved-predicates", label: "Saved predicates" });
+  if (heatmap) {
+    items.push({
+      key: "heatmap",
+      label: `Credit score ${String(heatmap.credit)} · Valuation ${String(heatmap.valuation)}`,
+      onRemove: () => {
+        onRemove("heatmap");
+      },
+    });
+  }
+  return items;
 }
 
-type Props = { meta: MetaPayload; filters: FilterSet; onApply: (filters: FilterSet) => void };
+type Props = {
+  meta: MetaPayload;
+  filters: FilterSet;
+  onApply: (filters: FilterSet) => void;
+  triggerRef?: Ref<HTMLButtonElement>;
+};
 
-export function FilterDrawer({ meta, filters, onApply }: Props) {
+export function FilterDrawer({ meta, filters, onApply, triggerRef }: Props) {
   const [draft, setDraft] = useState(filters);
   const [open, setOpen] = useState(false);
+  const header = useRef<HTMLElement>(null);
   const invalidRange = draft.leaves.some((leaf) => leaf.op === "between" && rangeIssue(leaf));
   const count = filters.leaves.length + Number(!!filters.heatmap) + Number(!!filters.extra?.length);
   const close = setOpen.bind(null, false);
@@ -78,6 +91,7 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
       }}
     >
       <Button
+        ref={triggerRef}
         size="sm"
         color="secondary"
         iconLeading={FilterLines}
@@ -100,6 +114,7 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
         dialogClassName="gap-0 overflow-hidden tabular-nums"
       >
         <SlideoutMenu.Header
+          ref={header}
           className="shrink-0 border-b border-border-hairline pb-3"
           onClose={close}
         >
@@ -118,15 +133,18 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
               Clear all
             </Button>
           </div>
-          {count > 0 && (
-            <div
-              role="group"
-              aria-label="Applied filters"
-              className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto overscroll-contain"
-            >
-              <AppliedChips filters={filters} onRemove={remove} />
-            </div>
-          )}
+          <RemovableChips
+            label="Applied filters"
+            items={appliedChipItems(filters, remove)}
+            className={
+              count
+                ? "relative max-h-28 gap-1.5 overflow-y-auto overscroll-contain"
+                : "pointer-events-none absolute inset-x-4 bottom-3 z-10 md:inset-x-6"
+            }
+            focusFallback={() =>
+              header.current?.querySelector<HTMLButtonElement>('button[aria-label="Close"]') ?? null
+            }
+          />
         </SlideoutMenu.Header>
         <FilterDrawerTabs meta={meta} filters={draft} onChange={setDraft} />
         <SlideoutMenu.Footer className="flex shrink-0 items-center justify-between gap-3">

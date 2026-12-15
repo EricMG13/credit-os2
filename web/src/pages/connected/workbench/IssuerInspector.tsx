@@ -9,6 +9,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { CleanErrorState } from "@/clean-sheet/Limitations";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { displayNumber } from "@/utils/displayNumber";
 import { moduleCodeName, serviceText } from "../api";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { withoutInstrumentCode } from "../drawnNames";
@@ -47,8 +48,21 @@ const RATIOS: [string, string, string?][] = [
   ["revenue_growth", "Revenue growth"],
 ];
 type Tranche = NonNullable<IssuerDetail["tranches"]>[number];
-const tName = (r: Tranche) =>
-  w([r.rv?.["Loan Type"], r.assetClass, r.rv?.["Asset Class"]].map(s).find((v) => v.trim()));
+const tName = (r: Tranche) => {
+  const rv: Record<string, string | number | null> | undefined = r.rv;
+  return w(
+    [rv?.["Loan Name"], rv?.["Loan Type"], r.assetClass, rv?.["Asset Class"]]
+      .map(s)
+      .find((v) => v.trim()),
+  );
+};
+/** A figure rounded as the Screener rounds it, its unit left to the header; the written value is the title. */
+const figure = (v: string | number | null | undefined, unit: string) => {
+  const written = s(v).trim();
+  if (!written) return "–";
+  const shown = displayNumber(written, unit, "grid").replace(/(?:bps|%)(?=\)?$)/, "");
+  return <span title={written}>{shown}</span>;
+};
 const cols: DataTableColumn<Tranche>[] = [
   { key: "assetClass", header: "Tranche", cell: tName },
   {
@@ -57,8 +71,8 @@ const cols: DataTableColumn<Tranche>[] = [
     cell: (r) => <span className="whitespace-nowrap">{w(r.maturity?.text)}</span>,
   },
   { key: "rating", header: "Rating · computed", cell: (r) => rtg(r.composite) },
-  { key: "dm", header: "3Y DM (bps)", numeric: true, cell: (r) => w(r.rv?.mid_3y_dm) },
-  { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => w(r.rv?.mid_ytm) },
+  { key: "dm", header: "3Y DM (bps)", numeric: true, cell: (r) => figure(r.rv?.mid_3y_dm, "bps") },
+  { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => figure(r.rv?.mid_ytm, "%") },
 ];
 const fOpt = { preventScroll: true };
 type DP = {
@@ -430,7 +444,10 @@ export function IssuerInspector(p: Props) {
             </dl>
           </section>
           {!!d.tranches?.length && (
-            <div className="cs-cov-table-wrap" {...scrollRegion(true, "Tranches")}>
+            <div
+              className="cs-cov-table-wrap [&_td]:!px-2.5 [&_th]:!px-2.5"
+              {...scrollRegion(true, "Tranches")}
+            >
               <DataTable
                 label="Tranche and RV summary"
                 columns={cols}

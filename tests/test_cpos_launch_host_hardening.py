@@ -110,10 +110,10 @@ def write_check(folder: Path, attempt: int, run_dir: Path, reason: str) -> None:
 
 
 def evidence_checks(workspace: Path, folder: str) -> list[dict]:
+    from test_update_library import data_of
+
     update_library.update_library(workspace)
-    text = (workspace / "library" / "data.js").read_text(encoding="utf-8")
-    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    return data["workspace"]["runs"][folder]["evidence"]["scriptChecks"]
+    return data_of(workspace)["workspace"]["runs"][folder]["evidence"]["scriptChecks"]
 
 
 @pytest.fixture

@@ -133,7 +133,7 @@ function YearAxis({
         {scale.map((tick) => (
           <span
             key={tick.value}
-            className="absolute right-0 translate-y-1/2 font-mono text-caption text-text-tertiary tabular-nums"
+            className="absolute right-0 translate-y-1/2 font-mono text-caption text-text-small-strong tabular-nums"
             style={{ bottom: height(tick.value, top) }}
           >
             {tick.label}
@@ -188,18 +188,20 @@ function YearAxis({
             <span
               className={cx(
                 "font-mono text-caption tabular-nums",
-                slot.row ? "font-medium text-text-primary" : "text-text-tertiary",
+                slot.row ? "font-medium text-text-primary" : "text-text-small-strong",
               )}
             >
               {periodLabel(slot.label)}
             </span>
-            {!slot.row && <span className="text-caption text-text-tertiary">No row stated</span>}
+            {!slot.row && (
+              <span className="text-caption text-text-small-strong">No row stated</span>
+            )}
             {slot.row?.cells.map((cell, at) =>
               placeable(cell) ? (
                 <span
                   key={MEASURES[at]}
                   data-figure
-                  className="flex items-center gap-1 font-mono text-caption whitespace-nowrap text-text-secondary tabular-nums"
+                  className="flex items-center gap-1 font-mono text-caption whitespace-nowrap text-text-primary tabular-nums"
                 >
                   <span className={cx("size-1.5 flex-none rounded-ds-xs", TONE[at])} />
                   {amountLabel(cell, unit)}
@@ -233,7 +235,7 @@ function Undrawn({
           {missing.map((row) => (
             <li
               key={row.line}
-              className="flex min-w-0 items-center justify-between gap-2 text-caption text-text-secondary"
+              className="flex min-w-0 items-center justify-between gap-2 text-caption text-text-small-strong"
             >
               <span className="flex flex-wrap gap-x-3 gap-y-0.5">
                 <span>{periodLabel(row.period)}</span>
@@ -398,7 +400,7 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
 }
 
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "need", size: "metric", label: "Need", title: TITLE, read: needSlot },
+  { id: "need", size: "table", label: "Need", title: TITLE, read: needSlot },
   {
     id: "lme-paths",
     size: "list",

@@ -5,23 +5,34 @@ the module's own; nothing is averaged, differenced or scored. ``at`` only sorts 
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import without_lead_lines
 from deploy_workflow.signal.store import StoreError
-from react_frontend import coverage_market, coverage_peers, coverage_periods, coverage_typed
+from react_frontend import (
+    admission,
+    coverage_market,
+    coverage_peers,
+    coverage_periods,
+    coverage_typed,
+)
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service
 from react_frontend.failure_streak import FailureStreak
@@ -678,6 +689,104 @@ def _news(
     return {
         key: {k: v for k, v in item.items() if k != "recent"} for key, item in found.items()
     }, None
+
+
+def _library_db_dir(layout: Layout) -> Path | None:
+    directory = layout.engine / "library"
+    return directory if os.path.lexists(library_store.db_path(directory)) else None
+
+
+@contextmanager
+def _open_publication(directory: Path) -> Iterator[sqlite3.Connection]:
+    with closing(library_store.open_db(directory, read_only=True)) as db:
+        # Pin metadata, rows and payloads to a single WAL snapshot.
+        db.execute("BEGIN")
+        yield db
+
+
+def _db_run_rows(
+    db: sqlite3.Connection, flt: admission.AdmissionFilter, meta: dict[str, str]
+) -> list[dict[str, Any]]:
+    if flt.state_blocked:
+        return []
+    rows = library_store.list_runs(
+        db, exclude_folders=flt.unfinished, exclude_unreadable_stems=flt.unreadable_stems
+    )
+    order = {
+        folder: i for i, folder in enumerate(json.loads(meta.get("catalogue_order_json", "[]")))
+    }
+    # list_runs already orders by descending date and then folder.
+    return sorted(
+        rows,
+        key=lambda row: (
+            order.get(row["folder"], len(order)),
+            row["recorded_name"] or row["issuer_name"],
+        ),
+    )
+
+
+def _db_run_payload(db: sqlite3.Connection, folder: str) -> dict[str, Any]:
+    payload = library_store.get_run_payload(db, folder)
+    if payload is None:
+        raise library_store.LibraryStoreError(f"A listed library run has no payload: {folder}")
+    return payload
+
+
+def _admitted_models(
+    models: list[dict[str, Any]], flt: admission.AdmissionFilter
+) -> list[dict[str, Any]]:
+    if flt.state_blocked:
+        return []
+    return [
+        model
+        for model in models
+        if not flt.is_hidden(model.get("runId")) and not flt.is_hidden(model.get("runFolder"))
+    ]
+
+
+def _db_coverage_snapshot(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
+    meta = library_store.read_meta(db)
+    catalogue, runs, outputs, handoffs = [], {}, {}, {}
+    for row in _db_run_rows(db, flt, meta):
+        part = _db_run_payload(db, row["folder"])
+        run = part["run"]
+        library_store.overlay_run_summary(run, json.loads(row["run_summary_json"]), row["folder"])
+        catalogue.append(json.loads(row["catalogue_json"]))
+        runs[row["run_key"]] = run
+        outputs.update(part["outputs"])
+        handoffs.update(part["handoffs"])
+    catalogue_meta = json.loads(meta.get("catalogue_json", "{}"))
+    issues = (
+        catalogue_meta["issues"] if "issues" in catalogue_meta else json.loads(meta["issues_json"])
+    )
+    return {
+        "catalogue": {"real": catalogue, "issues": issues},
+        "workspace": {
+            "runs": runs,
+            "outputs": outputs,
+            "handoffs": handoffs,
+            "models": _admitted_models(json.loads(meta["models_json"]), flt),
+        },
+        "preview": json.loads(meta["preview_json"]),
+    }
+
+
+def coverage_for_layout(
+    layout: Layout,
+    *,
+    desk: market_desk.Desk | None = None,
+    signal_root: Path | None = None,
+) -> dict[str, Any] | None:
+    """Read legacy Coverage from the local publication, if present."""
+    snapshot: dict[str, Any] | None
+    if (directory := _library_db_dir(layout)) is not None:
+        flt = admission.admitted_filter(layout)
+        with _open_publication(directory) as db:
+            snapshot = _db_coverage_snapshot(db, flt)
+    else:
+        published = admission.published(layout)
+        snapshot = admission.admitted(published, layout) if published is not None else None
+    return coverage(snapshot, desk=desk, signal_root=signal_root)
 
 
 def coverage(

@@ -1,0 +1,433 @@
+"""`tools/ci_scope.py`: which suites a pull request can skip in `checks.yml`.
+
+The answer keys are literal: each case names the changed files and whether the Python shards and
+the web suite must run. Anything the allow-list does not name runs both.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import shutil
+import subprocess  # nosec B404
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import ci_scope
+
+BOTH = (True, True)  # (Python shards, web suite)
+WEB_ONLY = (False, True)
+NEITHER = (False, False)
+
+
+def modified(*paths: str) -> list[tuple[str, str]]:
+    return [("M", path) for path in paths]
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (("web/src/pages/Kit.tsx", "web/scripts/kit-chrome.mjs"), WEB_ONLY),
+        (("web/src/pages/Kit.tsx", "VERIFICATION.md"), WEB_ONLY),
+        (("web/src/pages/Kit.tsx", "src/deploy_vii/render.py"), BOTH),
+        (("web/src/pages/Kit.tsx", "web/src/fixtures/build_fixtures.py"), BOTH),
+        # rulings that are configuration
+        (("docs/rulings/2026-11-11-run-start-submit.md",), BOTH),
+        (("docs/rulings/2026-12-20-signal-ai-pass.md",), BOTH),
+        ((".github/workflows/checks.yml",), BOTH),
+        ((), BOTH),
+        # docs only
+        (("VERIFICATION.md", "docs/rulings/2026-12-02-pr-manager.md"), NEITHER),
+        (("docs/superpowers/plans/new-plan.md", "docs/audit/2026-12-20/report.md"), NEITHER),
+        (("README.md", "PRODUCT.md", "docs/QUALITY-GATE.md"), NEITHER),
+        # docs plus one source file
+        (("VERIFICATION.md", "src/deploy_workflow/changes.py"), BOTH),
+        # method, prompt, product and instruction Markdown is product content
+        (("docs/reuse/selected-methods/CANON_SHARED.md",), BOTH),
+        (("docs/methodology/portfolio-recommendation.md",), BOTH),
+        (("prompts/CP-1.md",), BOTH),
+        (("src/deploy_vii/methods/cp1a.md",), BOTH),
+        (("src/deploy_workflow/prompts/texts/step.md",), BOTH),
+        (("proof/handoffs/CP-5.md",), BOTH),
+        (("AGENTS.md",), BOTH),
+        (("CLAUDE.md",), BOTH),
+        ((".claude/agents/mx-feature.md",), BOTH),
+        ((".agents/skills/pr-manager/SKILL.md",), BOTH),
+        # the web tests read these
+        (("DESIGN.md",), BOTH),
+        (("docs/design/design-system.md",), BOTH),
+        # unknown, and not Markdown under docs
+        (("docs/templates/context-form.html",), BOTH),
+        (("docs/audit/2026-12-20/probe.py",), BOTH),
+        (("web/package-lock.json",), BOTH),
+        (("web/vitest.config.ts",), BOTH),
+        (("something-new.txt",), BOTH),
+    ],
+)
+def test_scope_of_changed_files(paths, expected):
+    assert ci_scope.scope(modified(*paths)) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "web/src/pages/signal/slice.ts",
+        "web/src/pages/signal/logo-data.ts",
+        "web/src/pages/signal/live/snapshot.sample.json",
+        "web/src/pages/connected/api.ts",
+        "web/src/pages/connected/publishedReport.ts",
+        "web/src/pages/connected/reportView.ts",
+        "web/src/pages/connected/report/Downside.tsx",
+        "web/src/pages/connected/report/overview/stressData.ts",
+        "web/src/pages/connected/report/leads/fixtures/cp2e_tdg_replay.md",
+        "web/src/pages/connected/report/leads/fixtures/cp4c_tdg_replay.md",
+        "web/src/pages/connected/coverage/direction.ts",
+        "web/src/pages/connected/start/StartPage.tsx",
+        "web/scripts/reporting-currency-pages.mjs",
+        "web/public/data.js",
+    ],
+)
+def test_a_web_file_a_python_test_reads_runs_the_shards(path):
+    assert ci_scope.scope(modified(path)) == BOTH
+
+
+def test_the_quality_loop_anchor_files_run_the_shards():
+    """`test_quality_loop_tools.py::test_real_repository_anchors` reads each of these."""
+    sources = json.loads(
+        (ROOT / "docs/audit/2026-12-04-quality-loop/tools/anchor-sources.json").read_text()
+    )
+    anchored = [s["file"] for s in sources if s.get("file", "").startswith("web/")]
+    assert anchored
+    assert [p for p in anchored if not ci_scope.scope(modified(p))[0]] == []
+
+
+def test_the_signal_reader_bundle_runs_the_shards():
+    """`signal_reader_check` bundles slice.ts: every file it imports, however far, counts."""
+    seen: set[Path] = set()
+    queue = [ROOT / "web/src/pages/signal/slice.ts"]
+    while queue:
+        source = queue.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        # `import type` is erased by esbuild, so it brings nothing into the bundle.
+        imported = r"""(?m)^(?:import|export)\b(?!\s+type\b)[^;"']*?["'](\.[^"']+)["']"""
+        for name in re.findall(imported, source.read_text()):
+            found = [
+                candidate
+                for suffix in ("", ".ts", ".tsx")
+                if (candidate := (source.parent / f"{name}{suffix}").resolve()).is_file()
+            ]
+            assert found, f"{source}: {name}"
+            queue.append(found[0])
+    assert len(seen) > 1
+    names = [path.relative_to(ROOT).as_posix() for path in seen]
+    assert [p for p in names if not ci_scope.scope(modified(p))[0]] == []
+
+
+@pytest.mark.parametrize("status", ["R100", "R087", "C100", "T", "U", "X"])
+def test_any_status_but_add_modify_delete_runs_everything(status):
+    assert ci_scope.scope([(status, "web/src/pages/Kit.tsx")]) == BOTH
+
+
+@pytest.mark.parametrize("status", ["A", "M", "D"])
+def test_add_modify_delete_follow_the_allow_list(status):
+    assert ci_scope.scope([(status, "web/src/pages/Kit.tsx")]) == WEB_ONLY
+
+
+def _git(repo: Path, *args: str) -> str:
+    git = shutil.which("git")
+    assert git is not None
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+    return subprocess.run(  # nosec B603
+        [git, *identity, *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(repo: Path, message: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository holding the two scripts, as a checkout on the runner does."""
+    _git(tmp_path, "init", "-q")
+    for folder in ("src", "tools"):
+        (tmp_path / folder).mkdir()
+    for script in ("ci_scope.py", "ci_scope.sh"):
+        shutil.copy(ROOT / "tools" / script, tmp_path / "tools" / script)
+    (tmp_path / "src/moved.ts").write_text("export const a = 1;\n" * 20)
+    return tmp_path, _commit(tmp_path, "base")
+
+
+def _step(repo: Path, base: str) -> subprocess.CompletedProcess[str]:
+    """What the workflow's detection step runs."""
+    bash = shutil.which("bash")
+    assert bash is not None
+    return subprocess.run(  # nosec B603
+        [bash, "tools/ci_scope.sh", base], cwd=repo, check=True, capture_output=True, text=True
+    )
+
+
+EVERYTHING = "python=true\nweb=true\n"
+
+
+def _pull_request(repo: Path) -> None:
+    """Check out what the runner does: a merge commit whose first parent is the base tip and
+    whose second is the pull request's head."""
+    _git(repo, "branch", "-f", "pr", "HEAD")
+    _git(repo, "reset", "-q", "--hard", "HEAD~1")
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "pr")
+
+
+def test_a_rename_from_src_to_web_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    (repo / "web/src").mkdir(parents=True)
+    (repo / "src/moved.ts").rename(repo / "web/src/moved.ts")
+    _commit(repo, "move")
+    _pull_request(repo)
+    done = _step(repo, base)
+    assert "ci_scope: R100 'web/src/moved.ts'" in done.stderr
+    assert done.stdout == EVERYTHING
+
+
+@pytest.mark.parametrize(
+    ("path", "outputs"),
+    [
+        ("web/src/new é file.tsx", "python=false\nweb=true\n"),
+        ("VERIFICATION.md", "python=false\nweb=false\n"),
+        ("src/a.py", EVERYTHING),
+    ],
+)
+def test_the_step_outputs_for_a_pull_request(tmp_path, path, outputs):
+    repo, base = _repo(tmp_path)
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text("x\n")
+    _commit(repo, "change")
+    _pull_request(repo)
+    assert _step(repo, base).stdout == outputs
+
+
+def test_a_stale_event_base_cannot_hide_a_change(tmp_path):
+    """The base branch moved after the event's base commit, and the pull request merged it and
+    dropped its source change: against that commit only the document differs."""
+    repo, stale = _repo(tmp_path)
+    main = _git(repo, "symbolic-ref", "--short", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    (repo / "VERIFICATION.md").write_text("x\n")
+    _commit(repo, "docs")
+    _git(repo, "checkout", "-q", main)
+    (repo / "src/moved.ts").write_text("export const a = 2;\n")
+    _commit(repo, "main moves on")
+    _git(repo, "checkout", "-q", "pr")
+    _git(repo, "merge", "-q", "--no-ff", "--no-commit", main)
+    _git(repo, "checkout", stale, "--", "src/moved.ts")
+    _commit(repo, "merge main, dropping its change")
+    _git(repo, "checkout", "-q", main)
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "pr")
+    assert _step(repo, stale).stdout == EVERYTHING
+
+
+def test_an_empty_diff_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
+    _pull_request(repo)
+    assert _step(repo, base).stdout == EVERYTHING
+
+
+def _docs_commit(repo: Path) -> None:
+    (repo / "VERIFICATION.md").write_text("x\n")
+    _commit(repo, "docs")
+
+
+def test_no_base_runs_everything(tmp_path):
+    """A merge group and a manual run pass no base."""
+    repo, _ = _repo(tmp_path)
+    _docs_commit(repo)
+    _pull_request(repo)
+    done = _step(repo, "")
+    assert done.stdout == EVERYTHING
+    assert "everything runs" in done.stderr
+
+
+def test_a_head_that_is_not_a_merge_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    _docs_commit(repo)
+    done = _step(repo, base)
+    assert done.stdout == EVERYTHING
+    assert "everything runs" in done.stderr
+
+
+def test_a_merge_of_more_than_two_commits_runs_everything(tmp_path):
+    repo, base = _repo(tmp_path)
+    for name in ("one", "two"):
+        _git(repo, "checkout", "-q", "-b", name, base)
+        (repo / f"{name}.md").write_text("x\n")
+        _commit(repo, name)
+    _git(repo, "checkout", "-q", "-b", "octopus", base)
+    _git(repo, "merge", "-q", "--no-ff", "--no-edit", "one", "two")
+    assert _step(repo, base).stdout == EVERYTHING
+
+
+def test_a_shallow_clone_without_the_parent_runs_everything(tmp_path):
+    (tmp_path / "full").mkdir()
+    repo, base = _repo(tmp_path / "full")
+    _docs_commit(repo)
+    _pull_request(repo)
+    _git(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), "shallow")
+    done = _step(tmp_path / "shallow", base)
+    assert done.stdout == EVERYTHING
+    assert "everything runs" in done.stderr
+
+
+def test_the_listed_tests_exist_and_include_the_repo_rules():
+    assert "tests/test_repo_rules.py" in ci_scope.TESTS_WHEN_SKIPPED
+    assert [p for p in ci_scope.TESTS_WHEN_SKIPPED if not (ROOT / p).is_file()] == []
+
+
+def test_list_tests_prints_one_path_per_line(capsys):
+    assert ci_scope.main(["--list-tests"]) == 0
+    assert capsys.readouterr().out.splitlines() == list(ci_scope.TESTS_WHEN_SKIPPED)
+
+
+# Files that name a documentation path without reading the repository's copy.
+NAMES_ONLY = frozenset(
+    {
+        "apps/issuer-library/packaging/build.py",  # its own README.md
+        "tests/test_dev_done_gate.py",  # a fixture repository's
+        "tests/test_dev_ledger.py",  # a fixture repository's, and git history
+        "tests/test_gemini_hooks.py",  # a path in a hook payload
+        "tests/test_inbox_teams.py",  # docs/design/teams-cards/README.md
+        "tests/test_issuer_library_packaging.py",  # a fixture tree's
+        "tests/test_signal_ai_ruling.py",  # a temporary rulings folder's
+        "tools/package_react_windows.py",  # the list test_package_react_windows.py checks
+        "tools/synthetic_market_data.py",  # writes its own README.md
+        "tests/test_ci_scope.py",
+        "tools/ci_scope.py",
+    }
+)
+
+
+def test_every_file_naming_a_skippable_doc_is_listed():
+    """A Python file that names a documentation path the allow-list skips is a reader, so it
+    must be a test that still runs, or be declared above as not reading it."""
+    git = shutil.which("git")
+    assert git is not None
+    tracked = _git(ROOT, "ls-files").splitlines()
+    docs = {path: path for path in tracked if ci_scope.scope(modified(path)) == NEITHER}
+    for path in list(docs):
+        name = path.rsplit("/", 1)[-1]
+        if name.startswith("2026-"):
+            docs.setdefault(name, path)
+    unlisted = []
+    for source in tracked:
+        top = source.split("/")[0]
+        if not source.endswith(".py") or top not in (
+            "apps",
+            "proof",
+            "react_frontend",
+            "src",
+            "tests",
+            "tools",
+        ):
+            continue
+        if source in ci_scope.TESTS_WHEN_SKIPPED or source in NAMES_ONLY:
+            continue
+        for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                named = node.value.split(" § ")[0]
+                if named in docs:
+                    unlisted.append((source, docs[named]))
+    assert unlisted == []
+
+
+def test_every_web_file_a_python_file_names_runs_the_shards():
+    """A literal `web/...` path to a real file is a reader unless declared above."""
+    tracked = set(_git(ROOT, "ls-files").splitlines())
+    unlisted = []
+    for source in sorted(tracked):
+        top = source.split("/")[0]
+        if not source.endswith(".py") or top not in ("react_frontend", "src", "tests", "tools"):
+            continue
+        if source in ci_scope.TESTS_WHEN_SKIPPED or source in NAMES_ONLY:
+            continue
+        for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                named = node.value
+                if named in tracked and ci_scope.scope(modified(named)) == WEB_ONLY:
+                    unlisted.append((source, named))
+    assert unlisted == []
+
+
+def _jobs() -> dict:
+    return yaml.safe_load((ROOT / ".github/workflows/checks.yml").read_text())["jobs"]
+
+
+@pytest.mark.parametrize(
+    ("job", "output"),
+    [
+        ("web-static", "web"),
+        ("web-browser", "web"),
+        ("web-tests", "web"),
+        ("web", "web"),
+    ],
+)
+def test_each_gated_job_detects_for_itself(job, output):
+    """No job-level condition, so every check name is reported and a failed detection step fails
+    that check; only the pull request's base can lead to a skip."""
+    definition = _jobs()[job]
+    assert definition.get("if") in (None, "${{ always() }}")
+    (checkout,) = [s for s in definition["steps"] if "actions/checkout@" in s.get("uses", "")]
+    assert checkout["with"]["fetch-depth"] == 0  # HEAD^1 is compared
+    (detect,) = [s for s in definition["steps"] if s.get("id") == "scope"]
+    assert "if" not in detect and "continue-on-error" not in detect
+    assert detect["env"] == {"BASE": "${{ github.event.pull_request.base.sha }}"}
+    assert detect["run"] == 'bash tools/ci_scope.sh "$BASE" >> "$GITHUB_OUTPUT"'
+    assert any(f"steps.scope.outputs.{output}" in s.get("if", "") for s in definition["steps"])
+
+
+def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
+    job = _jobs()["web-browser"]
+    assert job["name"] == "connected browser proof (${{ matrix.browser }})"
+    assert job["timeout-minutes"] == 45
+    assert job["strategy"]["fail-fast"] is False
+    assert [leg["browser"] for leg in job["strategy"]["matrix"]["include"]] == ["chrome", "msedge"]
+    assert "continue-on-error" not in job
+    commands = ("run proof:connected", "node web/scripts/dev-dashboard-proof.mjs")
+    proofs = [s for s in job["steps"] if any(c in s.get("run", "") for c in commands)]
+    assert len(proofs) == 2  # the connected application and the development dashboard
+    for step in proofs:
+        assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
+    (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
+    assert (
+        upload["with"]["name"] == "connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}"
+    )
+
+
+def test_a_browser_job_that_does_not_succeed_fails_the_connected_application_checks():
+    """`result` is failure, cancelled or skipped for anything but success, a timeout included."""
+    jobs = _jobs()
+    checks = jobs["web-checks"]
+    assert checks["name"] == "connected application checks (lint, types, build, browser)"
+    assert checks["needs"] == ["web-static", "web-browser"]
+    assert checks["if"] == "${{ always() }}"
+    (step,) = checks["steps"]
+    assert step["env"] == {
+        "STATIC": "${{ needs.web-static.result }}",
+        "BROWSERS": "${{ needs.web-browser.result }}",
+    }
+    assert step["run"].rstrip().endswith('[[ "$STATIC" == "success" && "$BROWSERS" == "success" ]]')
+    aggregator = jobs["web"]
+    assert aggregator["name"] == "connected application (lint, types, tests, build)"
+    assert aggregator["needs"] == ["web-checks", "web-tests"]
+    assert aggregator["if"] == "${{ always() }}"
+    gate = aggregator["steps"][0]
+    assert "if" not in gate and "continue-on-error" not in gate
+    assert gate["run"].rstrip().endswith('[[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]')

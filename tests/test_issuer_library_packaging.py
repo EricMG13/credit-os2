@@ -328,7 +328,7 @@ def test_a_real_bundle_runs_the_signal_service_from_the_bundle_and_ships_no_sign
         text=True,
         check=True,
     )
-    assert (ws / "library/data.js").is_file()
+    assert (ws / "library/library.db").is_file()
     signal = engine / "src/deploy_workflow/signal"
     assert (signal / "service.py").is_file() and not (signal / "web").exists()
     assert not list((engine / "src").rglob("*.test.cjs"))
