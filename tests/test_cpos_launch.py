@@ -2050,7 +2050,8 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # relative_value: 1,117,848 to 1,122,277 (+4,429).
 # short_snapshot: 168,222 to 169,167 (+945).
 # 2026-12-15 (lead rule wording), measured against the origin/main base (924111d12): the Lead rule
-# in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do not count).
+# in READER_METADATA_RULES (copy any digit figure, no total of your own, Basis figures do not
+# count).
 # credit_screening: 366,643 to 370,723 (+4,080).
 # lite_credit_assessment: 732,545 to 740,705 (+8,160).
 # credit_snapshot: 1,690,459 to 1,705,147 (+14,688).
@@ -2060,8 +2061,8 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # portfolio_decision: 977,692 to 985,852 (+8,160).
 # relative_value: 1,122,277 to 1,132,885 (+10,608).
 # short_snapshot: 169,167 to 171,615 (+2,448).
-# 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and CP-8
-# wording and the CP-4C example (E5), with the money style said once.
+# 2026-12-15 (number style wording), measured from the lead branch tip (31c4562ef): the voice and
+# CP-8 wording and the CP-4C example (E5), with the money style said once.
 # credit_screening: 370,723 to 370,608 (-115).
 # lite_credit_assessment: 740,705 to 740,473 (-232).
 # credit_snapshot: 1,705,147 to 1,704,731 (-416).
@@ -4317,8 +4318,9 @@ def test_every_module_is_told_what_stands_for_acceptance_scripts_and_questions(t
 # CP-1's prior hash was 8b5519c469b08ccee808f4f025db5bc3320a83382e303bd9afff3047b715d34a.
 # S5 (QA root cause): scope restoration and sent heading, legal source and input corrections.
 # S5 (QA root cause): repin the sent reader headings and screening boundaries.
-# 2026-12-15 (merge of number style, 3af81c090): CP-4C d4112193... to d2d08d31... and CP-8
-# e7e94745... to 2da50d4d..., measured on the merged text (CP-4C money example, CP-8 currency).
+# 2026-12-15 (number style wording): CP-4C (skill example E5) and CP-8 (cp8.md money style)
+# repinned; runs before this are marked as answered under an earlier method for those two
+# modules. Prior: CP-4C d4112193…, CP-8 e7e94745….
 METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-0": "43c6ebde43d34b524f4db46aa08f2b9c14bab5ae77a0a565fd264a808c73030a",
     "CP-1": "9f5aea9f9459063d9628f814fecbbde50ca7e8755a5c224c5609f42047c1b4ef",
