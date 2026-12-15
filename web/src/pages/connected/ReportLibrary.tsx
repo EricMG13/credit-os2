@@ -1015,20 +1015,20 @@ async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded>
 }
 
 /**
- * The report, and with an Evidence address that opens Audit records, the run's file list too, so
- * that block draws the list in its first render. A failed list is logged and left to the block,
- * which asks again and shows that the files could not be listed.
+ * Starts loading the report and, when the address opens Audit records, kicks off preloading the
+ * run's file list in parallel without blocking the report load. A failed preload is logged and left
+ * to the block, which asks again and shows that the files could not be listed.
  */
-async function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
+function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
   const route = reportRoute(window.location.hash);
-  const files =
-    route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))
-      ? preloadArtifactList(id).catch((error: unknown) => {
-          console.error("Could not preload the run's model and calculation files", error);
-        })
-      : undefined;
-  const [loaded] = await Promise.all([loadReport(signal, id), files]);
-  return loaded;
+  if (route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))) {
+    void preloadArtifactList(id, signal).catch((error: unknown) => {
+      if (!signal.aborted) {
+        console.error("Could not preload the run's model and calculation files", error);
+      }
+    });
+  }
+  return loadReport(signal, id);
 }
 
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {

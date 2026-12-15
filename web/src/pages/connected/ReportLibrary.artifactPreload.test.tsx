@@ -2,6 +2,7 @@
 // same render as its tile, so the open block does not grow after first paint.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { preloadArtifactList, preloadedArtifactList } from "./report/artifactList";
 import { ReportReader } from "./ReportLibrary";
 import type { PublishedRun, Snapshot } from "./publishedReport";
 
@@ -127,4 +128,73 @@ it("opens the report when the preloaded list fails, and the block says the files
   } finally {
     errors.mockRestore();
   }
+});
+
+it("renders the report without blocking when artifact preloading stays pending", async () => {
+  const fetch = vi.fn((url: string) => {
+    if (url === artifactsOf("preload-nonblock")) {
+      return new Promise<Response>(() => undefined);
+    }
+    return Promise.resolve(reply("preload-nonblock", url));
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  render(<ReportReader id="preload-nonblock" mode="synthetic" />);
+  const tile = await screen.findByRole(
+    "region",
+    { name: /Model and calculation files/u },
+    { timeout: 10_000 },
+  );
+  expect(
+    within(tile).getByText("Loading the model and calculation files…"),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+});
+
+it("aborts in-flight artifact preloading when the report reader unmounts", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  let preloadSignal: AbortSignal | undefined;
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === artifactsOf("preload-abort")) {
+      preloadSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    }
+    return Promise.resolve(reply("preload-abort", url));
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/#evidence/record/files");
+  try {
+    const view = render(<ReportReader id="preload-abort" mode="synthetic" />);
+    expect(preloadSignal).toBeInstanceOf(AbortSignal);
+    expect(preloadSignal?.aborted).toBe(false);
+    view.unmount();
+    expect(preloadSignal?.aborted).toBe(true);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+it("normalizes preload cache keys and bounds cached runs to 20 entries", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(
+        Response.json({
+          files: [{ label: "HTML Model", href: `/files/${url.split("/").pop() ?? "m"}.html` }],
+        }),
+      ),
+    ),
+  );
+  await preloadArtifactList(" norm%20run ");
+  expect(preloadedArtifactList("norm run")).toEqual([
+    { label: "HTML Model", href: "/files/norm%20run.html" },
+  ]);
+
+  for (let index = 0; index < 21; index += 1) {
+    await preloadArtifactList(`lru-${String(index)}`);
+  }
+  expect(preloadedArtifactList("lru-0")).toBeUndefined();
+  expect(preloadedArtifactList("lru-1")).toBeDefined();
+  expect(preloadedArtifactList("lru-20")).toBeDefined();
 });

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
-import { fetchArtifactList, preloadedArtifactList } from "./artifactList";
+import { fetchArtifactList, preloadedArtifactList, safeArtifactHref } from "./artifactList";
 import { Tile } from "./overview/Tile";
 
 /** How long "Copied" stays after a successful copy. */
@@ -68,6 +68,10 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
   );
   const resource = useResource(load);
   const value = resource.value ?? preloaded;
+  const files = value?.flatMap((file) => {
+    const href = safeArtifactHref(file.href);
+    return href ? [{ ...file, href }] : [];
+  });
   const { error } = resource;
   return (
     <Tile
@@ -76,19 +80,22 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
       kicker="Delivered with the report"
       title="Model and calculation files"
     >
-      {!value && !error && (
+      {!files && !error && (
         <p role="status" className="text-text-secondary">
           Loading the model and calculation files…
         </p>
       )}
       {error && <p role="status">{error}</p>}
-      {value && value.length > 0 && (
+      {files && files.length > 0 && (
         <ul
           aria-label="Model and calculation file list"
           className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline"
         >
-          {value.map(({ label, href, sha256 }) => (
-            <li key={href} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
+          {files.map(({ label, href, sha256 }, index) => (
+            <li
+              key={`${href}:${String(index)}`}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2"
+            >
               <Button
                 href={href}
                 download
@@ -106,17 +113,17 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
           ))}
         </ul>
       )}
-      {value?.some((file) => file.label === "Annual model handoff") && (
+      {files?.some((file) => file.label === "Annual model handoff") && (
         <p className="text-small text-text-secondary">
           The annual model handoff is the Financial foundation handoff used as the model input.
         </p>
       )}
-      {value && !value.some((file) => file.label === "HTML Model") && (
+      {files && !files.some((file) => file.label === "HTML Model") && (
         <p className="text-small text-text-secondary">
           The original HTML Model is unavailable for this run.
         </p>
       )}
-      {value?.length === 0 && (
+      {files?.length === 0 && (
         <p className="text-small text-text-secondary">
           The original calculation files are unavailable for this run.
         </p>
