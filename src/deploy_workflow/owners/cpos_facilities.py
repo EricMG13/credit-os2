@@ -80,10 +80,6 @@ class Facility(Contract):
             )
         if self.treatment != "expires":
             return
-        if self.undrawn is None or Decimal(self.undrawn) <= 0:
-            raise ValueError(
-                f"facility {self.name} expires and must state an undrawn commitment above 0"
-            )
         if Decimal(self.balance) != 0:
             raise ValueError(
                 f"facility {self.name} expires with a drawn balance {self.balance}: "
@@ -157,7 +153,7 @@ def _maturity_year(facility: Facility, spans: Sequence[Span] | None) -> int | No
     if due < spans[0][0]:
         affected = _pre_forecast_operands(facility)
         raise ValueError(
-            f"facility {facility.name} states `{facility.treatment}` at maturity "
+            f"CP-2G: facility {facility.name} states `{facility.treatment}` at maturity "
             f"{facility.maturity}, before the first forecast year. Leave it out of `facilities`; "
             f"if {affected} still counts it, state that operand as missing, with that reason."
         )

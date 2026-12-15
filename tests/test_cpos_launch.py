@@ -2096,6 +2096,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # main's value plus 334 (arithmetic, not remeasured here):
 # credit_snapshot: 1,705,034 to 1,705,368; covenant_refinancing: 1,192,480 to 1,192,814;
 # distressed_restructuring: 1,229,635 to 1,229,969. Deep and custom retain their ceilings.
+# 2026-12-15 (QA root cause S6d, #676): its reworded CP-2G sentence is 5 characters shorter, in all
+# three (measured on this merge): credit_snapshot 1,705,363; covenant_refinancing
+# 1,192,809; distressed_restructuring 1,229,964.
 INSTRUCTION_BUDGET = {
     "credit_screening": 370_911,
     "deep_credit_assessment": 1_903_059,
@@ -2103,9 +2106,9 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 740_776,
-    "credit_snapshot": 1_705_368,
-    "covenant_refinancing": 1_192_814,
-    "distressed_restructuring": 1_229_969,
+    "credit_snapshot": 1_705_363,
+    "covenant_refinancing": 1_192_809,
+    "distressed_restructuring": 1_229_964,
     "earnings_update": 702_358,
     "portfolio_decision": 985_923,
     "relative_value": 1_132_887,
