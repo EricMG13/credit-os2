@@ -1106,7 +1106,7 @@ def _ccy(written: str) -> str | None:
     if written == "$":
         return "$"
     if written.endswith(("¥", "￥")):
-        return _YEN_PREFIX.get(written[:-1])
+        return _YEN_PREFIX.get(written[:-1].upper())
     if (
         written.endswith("$")
         and not written[:-1].isupper()
@@ -1515,7 +1515,7 @@ def _find_scale_tokens(text: str) -> set[str]:
 
 
 _PREFIX_SCALE = re.compile(
-    r"(?<![A-Za-z])(?:(?P<k>k|T)|(?P<m>M|(?i:Mio)(?:\.[ \t]*|[ \t]+)))"
+    r"(?<![A-Za-z])(?:(?P<k>[kKtT])|(?P<m>[mM]|(?i:Mio)(?:\.[ \t]*|[ \t]+)))"
     r"(?P<c>USD|EUR|GBP|CHF)(?![A-Za-z])"
 )
 
@@ -1557,7 +1557,8 @@ def _raw_cells(row: str) -> list[str]:
 
 
 _SCALE_WORDS = r"(?i:mm|bn|[mk]|(?:thousand|million|billion|trillion)s?)"
-_SCALE_AFTER = re.compile(rf"\s*(?:{_SCALE_WORDS}|\(\s*\$?\s*{_SCALE_WORDS}\s*\))")
+_SCALE_AFTER = re.compile(rf"\s*(?:{_SCALE_WORDS}|\(\s*[$¥￥]?\s*{_SCALE_WORDS}\s*\))")
+_PAIRED_SIGNS = {"$": _DOLLAR_SIGN, "¥": _YEN_SIGN}
 
 
 def _is_currency_and_scale(part: str, bare: bool) -> bool:
@@ -1575,24 +1576,24 @@ def _is_currency_and_scale(part: str, bare: bool) -> bool:
 def _declared_ccy(text: str, bare: bool = False) -> str | None:
     """The currency a column heading or unit cell states: exactly one mention, and the whole text,
     its last bracket or the part after its last comma just that currency and a scale. A listed
-    dollar code directly followed by its `$` scale (`USD ($m)`) is that code. Anything else is
-    unknown (`USD`, `Loans in USD`, `CAD-hedged debt ($m)`, `Non-USD ($m)`); a bare currency is
-    read only as a whole unit cell."""
+    dollar code directly followed by its `$` scale (`USD ($m)`), or `JPY`/`CNY` by its `¥`/`￥`
+    scale (`JPY (¥bn)`), is that code. Anything else is unknown (`USD`, `Loans in USD`,
+    `CAD-hedged debt ($m)`, `Non-USD ($m)`); a bare currency is read only as a whole unit
+    cell."""
     text = _suffix_form(CODE.sub(" ", text)).strip(" *_`")
     mentions = list(_MENTION.finditer(text))
     if not mentions or _find_unit_tokens(text):
         return None
     code = _ccy(mentions[0]["w"])
-    dollar_scale = (
-        len(mentions) == 2
-        and code in _DOLLAR_SIGN
+    sign = (_ccy(mentions[1]["w"]) or "") if len(mentions) == 2 else ""
+    paired_scale = (
+        code in _PAIRED_SIGNS.get(sign, frozenset())
         and _SCALE_AFTER.fullmatch(text[mentions[0].end() :].strip(" *_`")) is not None
-        and mentions[1]["w"] == "$"
     )
-    if code is None or (len(mentions) != 1 and not dollar_scale):
+    if code is None or (len(mentions) != 1 and not paired_scale):
         return None
     bracket = re.search(r"[(\[]([^()\[\]]*)[)\]]$", text)
-    parts = [text, text.rsplit(",", 1)[-1]] + ([bracket[1]] if bracket and not dollar_scale else [])
+    parts = [text, text.rsplit(",", 1)[-1]] + ([bracket[1]] if bracket and not paired_scale else [])
     return (
         code
         if any(_is_currency_and_scale(p, bare and i == 0) for i, p in enumerate(parts))
@@ -2406,20 +2407,33 @@ _IN_BOTH = (
 
 _SUFFIX = r"(?:mm|mn|mln|mio|bln|bn|tn|trn|[kmbt])?"
 _PREFIX = r"(?:[kmt])?"  # `kEUR`, `MEUR`, `TEUR`
-# `dollars` after the name of another dollar's country is not the US dollar
-_OTHER_DOLLARS = (
-    "canadian",
-    "australian",
-    "nz",
-    r"new\szealand",
-    "singapore",
-    r"hong\skong",
-    "taiwan",
-)
-_US_DOLLARS = "".join(rf"(?<!\b{name}[\s-])" for name in _OTHER_DOLLARS) + "dollars?"
-_USD_WORDS = ("dollars?", f"{_PREFIX}usd{_SUFFIX}", "sofr")
-_CAD_WORDS = ("dollars?", f"cad{_SUFFIX}", "canadian", "corra")
-_AUD_WORDS = ("dollars?", f"aud{_SUFFIX}", "australian", "bbsw", "bbsy")
+# `dollars` after the name of another dollar's country does not name this currency
+_DOLLAR_COUNTRIES = {
+    "USD": ("us", r"u\.s\.", "usa", "usd", r"united\sstates", "american"),
+    "CAD": ("canadian", "cad"),
+    "AUD": ("australian", "aud"),
+    "": (
+        "nz",
+        "nzd",
+        r"new\szealand",
+        "singapore",
+        "sgd",
+        r"hong\skong",
+        "hkd",
+        "taiwan",
+        "twd",
+    ),
+}
+
+
+def _dollars_for(code: str) -> str:
+    others = (name for k, names in _DOLLAR_COUNTRIES.items() if k != code for name in names)
+    return "".join(rf"(?<!\b{name}[\s-])" for name in others) + "dollars?"
+
+
+_USD_WORDS = (f"{_PREFIX}usd{_SUFFIX}", "sofr")
+_CAD_WORDS = (f"cad{_SUFFIX}", "canadian", "corra")
+_AUD_WORDS = (f"aud{_SUFFIX}", "australian", "bbsw", "bbsy")
 _OTHER_DOLLAR_WORDS = (f"(?:nzd|sgd|hkd|twd|ntd|mxn|clp|ars){_SUFFIX}", "pesos?")
 # What a handoff writes when it names a currency: signs, and whole words (no letter beside them).
 _CURRENCY_NAMES = {
@@ -2443,11 +2457,23 @@ _CURRENCY_NAMES = {
             ),
         ),
         ("CHF", "", (f"{_PREFIX}chf{_SUFFIX}", f"sfr{_SUFFIX}", "swiss", "francs?", "saron")),
-        ("JPY", "[¥￥]", (f"jpy{_SUFFIX}", "yen", "japanese", "tonar?", "tibor")),
-        ("USD", r"\$", (_US_DOLLARS, *_USD_WORDS[1:])),
-        ("CAD", r"\$", _CAD_WORDS),
-        ("AUD", r"\$", _AUD_WORDS),
-        ("$", r"\$", _USD_WORDS + _CAD_WORDS + _AUD_WORDS + _OTHER_DOLLAR_WORDS),
+        (
+            "JPY",
+            r"(?<![A-Za-z])(?:jpy?)?[¥￥]",
+            (f"jpy{_SUFFIX}", "yen", "japanese", "tonar?", "tibor"),
+        ),
+        ("USD", r"(?<![A-Za-z])(?:usd?)?\$", (_dollars_for("USD"), *_USD_WORDS)),
+        (
+            "CAD",
+            r"(?<!\bu\.s\.)(?<![A-Za-z])(?:cad?|can|cdn|c)?\$",
+            (_dollars_for("CAD"), *_CAD_WORDS),
+        ),
+        (
+            "AUD",
+            r"(?<!\bu\.s\.)(?<![A-Za-z])(?:aud?|aus|a)?\$",
+            (_dollars_for("AUD"), *_AUD_WORDS),
+        ),
+        ("$", r"\$", ("dollars?",) + _USD_WORDS + _CAD_WORDS + _AUD_WORDS + _OTHER_DOLLAR_WORDS),
     )
 }
 
