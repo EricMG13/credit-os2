@@ -155,6 +155,8 @@ def test_pre_seal_handoff_remains_a_verified_prior_after_chained_resume(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The D-PR-16 example, also exercised with a genuine pre-upgrade scheduler."""
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     legacy_scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
     legacy_scheduler.close()
     lay = layout(root)
@@ -217,6 +219,8 @@ def test_pre_seal_handoff_remains_a_verified_prior_after_chained_resume(
 def test_staged_legacy_cash_bridge_resume_digest_roundtrip(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # They test resuming a run made one module at a time.
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
     lay = layout(root)
     runs.save(lay, replace(old, signal_authority_required=False))
