@@ -64,6 +64,127 @@ body {
   fill: var(--dot);
 }
 
+.panel {
+  width: 40%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.form {
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  gap: 16px;
+}
+
+.form h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.lead {
+  margin: -6px 0 8px;
+  color: var(--soft);
+  font-size: 15px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  color: var(--ink);
+  font:
+    400 15px Geist,
+    system-ui,
+    sans-serif;
+  caret-color: var(--dot);
+}
+
+input::placeholder {
+  color: var(--soft);
+}
+
+.alert {
+  margin: 0;
+  color: var(--alert);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+.primary {
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--on-blue);
+  font-weight: 600;
+  font-size: 15px;
+  transition: background 0.15s;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+}
+
+.primary:disabled {
+  opacity: 0.7;
+}
+
+@media (max-width: 1023px) {
+  .ground {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stillmark {
+    position: static;
+    height: 56px;
+    width: 56px;
+    margin: 40px 24px 0;
+  }
+
+  .panel {
+    width: 100%;
+    flex: 1;
+    align-content: center;
+    padding: 32px 24px 48px;
+  }
+
+  .form {
+    max-width: 420px;
+  }
+}
+
 .noscript {
   position: fixed;
   inset: 0;
