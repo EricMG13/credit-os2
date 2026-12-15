@@ -195,6 +195,10 @@ def test_real_second_reading_of_a_text_page(tmp_path: Path) -> None:
         ("1,234,567.5", {"1234567.5": 1}),
         ("(1,003.0) -12 12 (see note 7)", {"-1003.0": 1, "-12": 1, "12": 1, "7": 1}),
         ("2024-2025", {"2024": 1, "2025": 1}),
+        ("EBITDA,1,003 p.12", {"1003": 1, "12": 1}),
+        ("\u221212 \u20137", {"-12": 1, "-7": 1}),  # minus sign, en dash
+        ("COVID-19 Tier-1 x(1)", {"19": 1, "1": 2}),
+        ("( 12 ) (12)", {"-12": 2}),
     ],
 )
 def test_figures_keep_every_digit_group_and_the_sign(text: str, expected: dict[str, int]) -> None:

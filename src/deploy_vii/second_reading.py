@@ -33,10 +33,16 @@ from deploy_vii.contracts import Source
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
 SCHEMA = "second-reading/1"
-# A figure: digit groups joined by "." or ",", with an optional sign: "-12" or "(12)". A comma
+# A figure: digit groups joined by "." or ",", with an optional sign: "-12", "−12" (minus
+# sign), "–12" (en dash) or "(12)". A comma
 # before exactly three digits is a thousands comma and is removed ("1,003.0" counts as "1003.0");
 # any other comma separates two figures ("2024,2025" is "2024" and "2025", as "2024, 2025" is).
-_FIGURE = re.compile(r"(?<![\d.,])(\()?(-)?(\d+(?:[.,]\d+)*)(\))?")
+_FIGURE = re.compile(
+    r"((?<!\w)\(\s?)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
+    r"((?<![\w\-\u2212\u2013])[\-\u2212\u2013])?"  # a minus, not a hyphen: "-12", not "COVID-19"
+    r"(?<!\d)(\d+(?:[.,]\d+)*)"
+    r"(\s?\))?"
+)
 _SEPARATOR = re.compile(r",(?!\d{3}(?!\d))")
 _ADDED = f"\n\n{preparation.OCR_ADDED_HEADER}\n"
 _APPENDED = f"\n\n{preparation.PLAIN_HEADER}\n"
@@ -91,13 +97,17 @@ def parser_text(source: Source, locator: str) -> str:
     return ""
 
 
+class _TimeUp(Exception):
+    """The pack's time limit was reached before a page started; not an I/O timeout."""
+
+
 def _read_page(
     path: Path, number: int, dpi: int, deadline: float, clock: Callable[[], float]
 ) -> str:
-    """OCR text of one page, or raises; `TimeoutError` when the pack's time is spent. The page
+    """OCR text of one page, or raises; `_TimeUp` when the pack's time is spent. The page
     image is removed as soon as it is read."""
     if clock() >= deadline:
-        raise TimeoutError("time limit reached")
+        raise _TimeUp
     try:
         return preparation._ocr_page(path, number, dpi)
     finally:
@@ -121,7 +131,7 @@ def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str
         return None, f"OCR failed: {dpi}"
     try:
         return future.result(), ""
-    except TimeoutError:
+    except _TimeUp:
         return None, "time limit reached"
     except preparation.OCR_ERRORS as error:
         return None, f"OCR failed: {type(error).__name__}"
