@@ -350,7 +350,13 @@ async function tabOrder(page, name, mode, expected) {
 // The whole form can be reached by scrolling, at any window height.
 async function reachable(page, name, state, lastControl) {
   const symbol = await symbolOf(page);
-  record(name, `${state}: the symbol is found, so its position can be compared`, true, symbol.found, "");
+  record(
+    name,
+    `${state}: the symbol is found, so its position can be compared`,
+    true,
+    symbol.found,
+    "",
+  );
   const seen = await page.evaluate(
     ({ selector, markRight, found }) => {
       window.scrollTo(0, 0);
