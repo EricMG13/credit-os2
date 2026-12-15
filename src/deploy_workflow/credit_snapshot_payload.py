@@ -23,7 +23,7 @@ from deploy_workflow import credit_snapshot_template as tpl
 from deploy_workflow import drawn_names as dn
 from deploy_workflow import recommendation as rec
 from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
-from deploy_workflow.credit_snapshot_model_blocks import _by_row
+from deploy_workflow.credit_snapshot_model_blocks import _by_row, _clean_label, _period_register
 from deploy_workflow.owners.cpos_cp1_check import asset_type_columns, stated_asset_type
 from deploy_workflow.prose_checks import ISO_4217, without_lead_lines
 
@@ -524,21 +524,24 @@ def _remap(value: Any, ids: Mapping[str, str]) -> Any:
 def _as_reported_table(ctx: _Context, table: axis_mod.AsReportedTable) -> dict[str, Any]:
     """A table of figures the Model grid has no period column for, each label and cell cleaned and
     traced like a grid row."""
+    col_taken: set[str] = set()
+    cols = {col: _unique(ctx.clean_label(col), col_taken) for col in table.columns}
+    row_taken: set[str] = set()
     rows = []
     for name, cells in table.rows:
-        base, tail = ctx.cleaner.label_parts(name, _row_extras(list(cells.values()), None))
+        label = _unique(ctx.clean_label(name, _row_extras(list(cells.values()), None)), row_taken)
         rows.append(
             {
-                "label": (base or _UNNAMED_ROW) + tail,
+                "label": label,
                 "cells": {
-                    ctx.clean(column): _model_cell(ctx, table.name, name, cell)
+                    cols[column]: _model_cell(ctx, table.name, name, cell)
                     for column, cell in cells.items()
                 },
             }
         )
     return {
         "title": ctx.clean(table.name),
-        "columns": [ctx.clean(column) for column in table.columns],
+        "columns": list(cols.values()),
         "rows": rows,
     }
 
@@ -649,10 +652,14 @@ def _money_display(money: _Money, cell: Mapping[str, Any] | None) -> str:
     return money.draw(cell["value"]) if cell["value"] is not None else str(cell["display"])
 
 
-def _row_money(tile: _Tile, title: str, label: str) -> _Money:
-    """The money the row's own unit names (none when the row writes none)."""
-    row = tile.row(title, label)
-    return _Money.of(None if row is None else row["unit"])
+def _row_money(tile: _Tile, title: str, label: str, *inputs: str) -> _Money:
+    """The money the row's own unit names; a computed row that writes none takes the unit of the
+    first of its `inputs` rows that writes one (none when no row writes a unit)."""
+    for name in (label, *inputs):
+        row = tile.row(title, name)
+        if row is not None and row["unit"] is not None:
+            return _Money.of(row["unit"])
+    return _Money.of(None)
 
 
 def _floor_note(score: rec.CreditScore) -> str | None:
@@ -687,9 +694,9 @@ def _ebitda_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
     value = None if cell is None else cell["value"]
     structuring = tile.value(title, "Structuring EBITDA")
     if value is None and structuring is not None:
-        drawn = _row_money(tile, title, "Structuring EBITDA").draw(structuring)
+        drawn = _row_money(tile, title, "Structuring EBITDA", "EBITDA").draw(structuring)
         subline.append(f"Structuring EBITDA {drawn}")
-    money = _row_money(tile, title, label)
+    money = _row_money(tile, title, label, "EBITDA")
     return _Card(
         value,
         _money_display(money, cell),
@@ -732,7 +739,13 @@ def _liquidity_card(ctx: _Context, tile: _Tile) -> dict[str, Any]:
         if (value := tile.value(title, row)) is not None
     ]
     subline = ["Cash only"] if label == "Cash" else [" · ".join(parts)] if parts else []
-    money = _row_money(tile, title, label)
+    undrawn = tile.row(title, "Undrawn revolver")
+    cash_unit = _row_money(tile, title, "Cash").label
+    # a computed Liquidity takes Cash's unit only where Undrawn does not state another
+    agree = (
+        undrawn is None or undrawn["unit"] is None or _Money.of(undrawn["unit"]).label == cash_unit
+    )
+    money = _row_money(tile, title, label, *(("Cash",) if agree else ()))
     return _Card(
         None if cell is None else cell["value"],
         _money_display(money, cell),
@@ -1243,20 +1256,52 @@ def _row_currency(cell: str) -> str | None:
     return _CURRENCY_NAMES.get(cleaned.casefold())
 
 
+_NOT_MONEY = re.compile(
+    r"\s*[(+-]?[\d.,]+(?:\s*[-–]\s*[\d.,]+)?\)?\s*"
+    r"(?:%|bps?\b|basis[\s-]+points?\b|percentage[\s-]+points?\b|pct\b|per ?cent\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_money(text: str) -> bool:
+    """Whether a Principal or Drawn figure is not written as a percentage or a spread."""
+    return not _NOT_MONEY.match(re.sub(r"[*_`]", "", text).strip())
+
+
 def _rows_in_currency(doc: snap._Doc, unit: str) -> bool:
-    """Whether every T4.18 row's Currency cell names `unit`'s currency; a blank cell takes the
-    declaration."""
+    """Whether every T4.18 row is money in `unit`: one Currency column naming its currency (a
+    blank cell takes the declaration), Principal and Drawn figures that are not percentages, and,
+    in a dated table, a T4.14 period unit that does not differ from the declaration."""
     parts = snap._money_unit_parts(unit)
     try:
         table = doc.register("T4.18")
     except (snap._Absent, ValueError):
         return False
-    heads = [re.sub(r"[^a-z]", "", h.casefold()) for h in table.headers]
-    if parts is None or "currency" not in heads:
+    heads = [_clean_label(h) for h in table.headers]
+    if parts is None or not table.rows or heads.count("currency") != 1:
         return False
-    at = heads.index("currency")
-    cells = (row.cells[at].strip() if at < len(row.cells) else "" for row in table.rows)
-    return all(not cell or _row_currency(cell) == parts[0] for cell in cells)
+    registered = _period_register(doc) if "periodid" in heads else None
+
+    def row_ok(cells: Sequence[str]) -> bool:
+        def at(head: str) -> str:
+            return (
+                cells[heads.index(head)].strip()
+                if head in heads and heads.index(head) < len(cells)
+                else ""
+            )
+
+        if at("currency") and _row_currency(at("currency")) != parts[0]:
+            return False
+        if not all(_is_money(at(head)) for head in ("principal", "drawn")):
+            return False
+        if registered is None:
+            return True
+        period = registered.get(at("periodid"))
+        return period is not None and (
+            period.unit is None or snap._money_unit_parts(period.unit) in (None, parts)
+        )
+
+    return all(row_ok(row.cells) for row in table.rows)
 
 
 def _heading_unit(ctx: _Context) -> str | None:
@@ -1266,7 +1311,14 @@ def _heading_unit(ctx: _Context) -> str | None:
     doc = snap._doc("CP-1", raw)
     unit = debt_heading_unit(doc)
     pinned = doc.sha256 == ctx.snapshot.handoff_sha256.get("CP-1")
-    return unit if unit is not None and pinned and _rows_in_currency(doc, unit) else None
+    drawn_money = all(
+        _is_money(cells[head].text)
+        for _, cells in ctx.rows("Capital structure")
+        for head in ("Principal", "Drawn")
+        if head in cells
+    )
+    ok = unit is not None and pinned and drawn_money and _rows_in_currency(doc, unit)
+    return unit if ok else None
 
 
 def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[str, Any]:
@@ -1470,6 +1522,14 @@ def _extra_row(
     }
 
 
+def _table_cells(ctx: _Context) -> Iterable[tuple[str, snap.SnapshotCell]]:
+    """Every figure the Model draws in an as-reported table, with its table's name."""
+    for table in ctx.model.tables:
+        for _, cells in table.rows:
+            for cell in cells.values():
+                yield table.name, cell
+
+
 def _row_bases(ctx: _Context) -> list[dict[str, str | None]]:
     """Each distinct basis or limitation a module wrote beside its figures, exactly."""
     found: dict[tuple[object, ...], dict[str, str | None]] = {}
@@ -1482,6 +1542,14 @@ def _row_bases(ctx: _Context) -> list[dict[str, str | None]]:
                     _register_row(ctx, block.sheet, block.name, cell)
                     | {"column": "Row basis", "kind": "basis", "written": cell.basis},
                 )
+    for name, cell in _table_cells(ctx):
+        if cell.basis:
+            key = (cell.row, cell.module, cell.section, cell.line, cell.basis)
+            found.setdefault(
+                key,
+                _register_row(ctx, "Model", name, cell)
+                | {"column": "Row basis", "kind": "basis", "written": cell.basis},
+            )
     return list(found.values())
 
 
@@ -1496,6 +1564,11 @@ def _register(ctx: _Context, extract: Sequence[Mapping[str, str]]) -> list[dict[
         _register_row(ctx, "Model", block.name, cell)
         for block in ctx.model.blocks
         for cell in block.cells
+        if not _is_bare_gap(cell) and cell.kind != snap.BLANK
+    ]
+    rows += [
+        _register_row(ctx, "Model", name, cell)
+        for name, cell in _table_cells(ctx)
         if not _is_bare_gap(cell) and cell.kind != snap.BLANK
     ]
     rows += _row_bases(ctx)

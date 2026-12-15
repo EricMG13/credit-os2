@@ -602,3 +602,4 @@ def test_the_axis_module_imports_no_workbook_library():
         if name
     }
     assert "credit_snapshot_workbook" not in " ".join(imported)
+    assert "credit_snapshot_formulas" not in " ".join(imported)

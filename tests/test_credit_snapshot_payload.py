@@ -1267,3 +1267,79 @@ def test_r2_a_named_series_suffix_is_kept_and_numbered_whole(tmp_path):
     )
     assert len(labels) == 2
     assert all(not snap.contains_reference(label) for label in labels)
+
+
+# --- Fix round 1 of R1: as-reported tables keep every column and row, and draw clean labels ------
+
+
+def as_reported(snapshot: snap.Snapshot, columns: tuple[str, ...], rows) -> dict:
+    ctx = payload_mod._context(snapshot, {}, cleaner())
+    table = payload_mod.axis_mod.AsReportedTable("Debt facilities", columns, tuple(rows))
+    return payload_mod._as_reported_table(ctx, table)
+
+
+def table_cell(row: str, column: str, text: str) -> snap.SnapshotCell:
+    return snap.SnapshotCell("Model", "Debt facilities", row, column, snap.COPIED, text)
+
+
+def test_r1_two_columns_cleaning_alike_both_stay_with_their_figures(snapshots):
+    a, b = "Note a.pdf", "Note b.pdf"
+    drawn = as_reported(
+        snapshots["full"],
+        (a, b),
+        [
+            (
+                "Term Loan B",
+                {a: table_cell("Term Loan B", a, "10"), b: table_cell("Term Loan B", b, "20")},
+            )
+        ],
+    )
+    assert len(set(drawn["columns"])) == len(drawn["columns"]) == 2
+    assert sorted(c["display"] for c in drawn["rows"][0]["cells"].values()) == ["10", "20"]
+
+
+def test_r1_two_rows_cleaning_alike_get_distinct_labels(snapshots):
+    col = "Amount"
+    rows = [("Term Loan B", {col: table_cell("Term Loan B", col, "1")}) for _ in range(2)]
+    drawn = as_reported(snapshots["full"], (col,), rows)
+    assert [r["label"] for r in drawn["rows"]] == ["Term Loan B", "Term Loan B (2)"]
+
+
+def test_r1_a_code_closing_a_column_name_is_left_off_before_its_unit(snapshots):
+    col = "Security / BL4793859 (USD m)"
+    drawn = as_reported(
+        snapshots["full"], (col,), [("Term Loan B", {col: table_cell("Term Loan B", col, "5")})]
+    )
+    assert drawn["columns"] == ["Security (USD m)"]
+
+
+# --- Fix round 1 of R1: a computed tile takes the unit of the EBITDA row it is computed from -----
+
+
+def interim_tile(tmp_path: Path, unit: str) -> dict:
+    """The interim run's Adj. EBITDA tile with the stated EBITDA row's unit set."""
+    snapshot = gathered(tmp_path, cs.MODEL_CASES["interim"])
+
+    def edit(c: snap.SnapshotCell) -> snap.SnapshotCell:
+        if c.block != "Financials" or c.row != "EBITDA (Reported)":
+            return c
+        return replace(c, text=unit) if c.column == "Unit" else c
+
+    blocks = tuple(replace(b, cells=tuple(edit(c) for c in b.cells)) for b in snapshot.blocks)
+    return payload_mod.build_payload(replace(snapshot, blocks=blocks))["kpis"]["ltmAdjEbitda"]
+
+
+def test_r1_a_computed_adj_ebitda_tile_keeps_the_ebitda_rows_unit(tmp_path):
+    tile = interim_tile(tmp_path, "GBP millions")
+    assert (tile["display"], tile["unit"]) == ("£308.0m", "£m")
+
+
+def test_r1_a_thousands_ebitda_row_gives_a_thousands_tile(tmp_path):
+    tile = interim_tile(tmp_path, "GBP thousands")
+    assert (tile["display"], tile["unit"]) == ("£308.0k", "£k")
+
+
+def test_r1_an_ebitda_row_with_no_unit_gives_no_invented_money(tmp_path):
+    tile = interim_tile(tmp_path, "")
+    assert tile["unit"] is None
+    assert "£" not in tile["display"] and not tile["display"].endswith("m")

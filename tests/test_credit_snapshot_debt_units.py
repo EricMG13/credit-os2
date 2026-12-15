@@ -271,3 +271,89 @@ def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
         return text.replace(row, "| First lien | Senior secured |  |", 1)
 
     assert capital_unit(full_case(tmp_path, edit)) == "GBP thousands"
+
+
+# --- Fix round 1 of R1: the heading unit is withheld for rows that are not plain money -----------
+
+GBP_THOUSANDS = "All money columns below are GBP thousands."
+TERM_LOAN_FIGURES = "| 588.0 | 600.0 | 600.0 |"
+
+
+@pytest.mark.parametrize("figure", ["100%", "350 bps", "**1.0%**", "100 basis points"])
+@pytest.mark.parametrize("column", ["principal", "drawn"])
+def test_r1_a_percentage_or_spread_in_principal_or_drawn_withholds_the_unit(
+    tmp_path, figure, column
+):
+    one, two = (figure, "600.0") if column == "principal" else ("600.0", figure)
+
+    def edit(text):
+        text = one_currency(GBP_THOUSANDS, "GBP")(text)
+        assert TERM_LOAN_FIGURES in text
+        return text.replace(TERM_LOAN_FIGURES, f"| 588.0 | {one} | {two} |", 1)
+
+    assert capital_unit(full_case(tmp_path, edit)) is None
+
+
+def test_r1_two_currency_columns_withhold_the_unit(tmp_path):
+    def edit(text):
+        text = one_currency(GBP_THOUSANDS, "GBP")(text)
+        head, tail = text.split("### T4.18 Debt instruments\n", 1)
+        table, rest = tail.split("### T4.9", 1)
+        lines = [
+            line
+            + (
+                " Currency |"
+                if "Instrument |" in line
+                else " --- |"
+                if "---|" in line
+                else " GBP |"
+            )
+            if line.startswith("|")
+            else line
+            for line in table.split("\n")
+        ]
+        return head + "### T4.18 Debt instruments\n" + "\n".join(lines) + "### T4.9" + rest
+
+    assert capital_unit(full_case(tmp_path, edit)) is None
+
+
+def dated_edit(registered_unit):
+    """The T4.18 declaring GBP thousands, with a period_id column and a T4.14 registering
+    `registered_unit` for that period."""
+
+    def edit(text):
+        text = one_currency(GBP_THOUSANDS, "GBP")(text)
+        head, tail = text.split("### T4.18 Debt instruments\n", 1)
+        table, rest = tail.split("### T4.9", 1)
+        lines = [
+            line
+            + (
+                " period_id |"
+                if "Instrument |" in line
+                else " --- |"
+                if "---|" in line
+                else " FY2025 |"
+            )
+            if line.startswith("|")
+            else line
+            for line in table.split("\n")
+        ]
+        register = (
+            "\n### T4.14 Model Period Register\n\n"
+            "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date "
+            "| currency | unit |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+            f"| FY2025 | 2025 | 4 | year | 2025-01-01 | 2025-12-31 | GBP | {registered_unit} |\n"
+        )
+        return (
+            head + "### T4.18 Debt instruments\n" + "\n".join(lines) + "### T4.9" + rest + register
+        )
+
+    return edit
+
+
+def test_r1_a_dated_table_whose_period_unit_differs_withholds_the_unit(tmp_path):
+    for name in ("same", "differs"):
+        (tmp_path / name).mkdir()
+    same = full_case(tmp_path / "same", dated_edit("thousands"))
+    assert capital_unit(same) == "GBP thousands"
+    assert capital_unit(full_case(tmp_path / "differs", dated_edit("millions"))) is None

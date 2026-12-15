@@ -29,6 +29,7 @@ import csv
 import json
 import re
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -549,20 +550,64 @@ class Opened:
         return [r for r in self.rows if all(r[k] == v for k, v in wanted.items())]
 
     def text_in(self, row: dict) -> str:
-        """The text a register row's cell holds: a Snapshot, Inputs or Matrix cell's own text (a
-        scorecard level or module name keeps the handoff's written text on the row); a Model row's
-        written text."""
+        """The text the report DRAWS for a register row's cell, read from the drawn payload
+        section that carries its block (`DRAWN_BY`), never from the gathered cells or the
+        register's own text: the row's written text when the section draws it, else a marker
+        that matches nothing. A Model row is found in the drawn section or as-reported table of
+        its title; a block with no reader surface (Inputs, Sources) is the register's own text."""
+        written = row["Handoff text"] or ""
+        if (
+            row["Kind"] in FACE_ONLY
+            or (row["Block"], row["Column"]) in UNDRAWN
+            # earlier years of the EBITDA measures and the card's key findings stay on Sources
+            or (row["Block"] == "EBITDA measures" and row["Column"] in EARLIER_YEARS)
+            or (row["Block"] == HISTORY_CARD and row["Row"].startswith("Key findings"))
+        ):
+            return written  # the report draws no text for it; the register holds it
         if row["Sheet"] == "Model":
-            return row["Handoff text"]
-        key = (row["Sheet"], row["Block"], row["Row"], row["Column"], row["Kind"])
-        cells = [
-            c
-            for c in self.snapshot.cells()
-            if (c.sheet, c.block, c.row, c.column, c.kind) == key
-            and (c.written or c.text) == row["Handoff text"]
-        ]
-        assert len(cells) == 1, (row, cells)
-        return cells[0].text
+            return self.model_text(row, written)
+        sections = DRAWN_BY.get((row["Sheet"], row["Block"]))
+        if (row["Block"], row["Row"]) in (
+            ("Header", "Run date"),
+            ("Header", "Run kind"),
+            ("Header", "Pathway"),
+        ):
+            sections = ("meta",)  # the run's own date and kind are the report's meta
+        if sections is None:
+            raise AssertionError(f"no drawn section is named for {row['Sheet']}/{row['Block']}")
+        if not sections:  # no reader surface: the register is the only place the cell is held
+            return written
+        drawn = {text for name in sections for text in scalars(self.payload[name])}
+        if is_marker(written):  # a marker is drawn as the dash on the section's own figure
+            return written if any(self.payload[name] for name in sections) else NOT_DRAWN
+        if written == NOT_SCORED:  # a factor with no level
+            levels = [f["level"] for f in self.payload["scorecard"]["factors"]]
+            return written if None in levels else NOT_DRAWN
+        if row["Block"] == "Strengths and weaknesses":  # drawn as `Label: Mechanism`
+            drawn |= {part for text in drawn for part in text.split(": ", 1)}
+        return written if holds_any(drawn, written) else NOT_DRAWN
+
+    def model_text(self, row: dict, written: str) -> str:
+        """A Model cell as the report draws it: the row's drawn cell at the period, else (a row
+        label the report numbers or cleans) any figure of the block's section or table."""
+        model, title = self.payload["model"], row["Block"]
+        period = row["Column"].split(" / ")[0]
+        ids = [p["id"] for p in model["periods"] if p["id"].split(" / ")[0] == period]
+        sections = [s for s in model["sections"] if s["title"] == title]
+        for section in sections:
+            for drawn_row in section["rows"]:
+                for at in ids:
+                    cell = drawn_row["cells"].get(at)
+                    if drawn_row["label"] != row["Row"] or cell is None:
+                        continue
+                    # a computed cell's text is its workings; its figure is the value
+                    figure = row["Kind"] == "computed" and cell["value"] is not None
+                    if figure or holds_any({cell["display"], cell["value"]}, written):
+                        return written
+        tables = [t for t in model["asReportedTables"] if t["title"] == title]
+        periods = model["periods"] if title == "Period dates" else []
+        drawn = {text for part in (*sections, *tables, periods) for text in scalars(part)}
+        return written if holds_any(drawn, written) else NOT_DRAWN
 
     def value_of(self, entry: dict) -> tuple[str, dict | None]:
         """The text the key's entry resolves to and the register row holding its provenance."""
@@ -659,6 +704,91 @@ def holds(text: str, expected: str) -> bool:
     if not cs.is_plain_decimal(expected) or not cs.is_plain_decimal(text):
         return False
     return Decimal(text.replace(",", "")) == Decimal(expected.replace(",", ""))
+
+
+NOT_DRAWN = "<<not drawn>>"
+# A gap is drawn as its dash (its reason is on the trace) and an analyst cell as an empty slot:
+# neither has drawn text of its own to compare.
+FACE_ONLY = ("gap", "analyst")
+# Cells the report draws no text for: the card's fixed row identity, an instrument's type, a
+# period's status, a trigger's impact, the unit of a ratio, the file column a median came from.
+# They stay on Sources, held by the register and checked there.
+EARLIER_YEARS = ("FY2023", "FY2024")
+UNDRAWN = {
+    ("Corporate ratings", "As of"),
+    ("Capital structure", "Type"),
+    ("Capital structure totals", "Unit"),
+    ("EBITDA bridge", "Step"),
+    ("Near-term events", "Status"),
+    ("Monitoring triggers", "Why It Matters"),
+    ("Monitoring triggers", "Credit Impact"),
+    ("Reference medians", "File column"),
+    ("Reference medians", "Note"),
+    ("Capital structure", "Ranking"),  # drawn only inside the maturity wall's composite label
+    ("Limits not read", "Count"),  # the report draws the limits themselves
+}
+# The payload sections that draw each register block; an empty tuple is a block with no reader
+# surface (the analyst's inputs and the Sources register hold it).
+_NARRATIVE = ("narrative",)
+DRAWN_BY: dict[tuple[str, str], tuple[str, ...]] = {
+    **{("Snapshot", b): ("header",) for b in ("Header", "Shareholders", "Corporate ratings")},
+    **{
+        ("Snapshot", b): _NARRATIVE
+        for b in (
+            *("Business description", "Strengths and weaknesses", "Historical performance"),
+            *("Near-term events", "Monitoring triggers", "Investment thesis"),
+        )
+    },
+    ("Snapshot", "Scorecard"): ("scorecard",),
+    ("Snapshot", "Recommendation"): ("recommendations",),
+    ("Snapshot", "Capital structure"): ("capitalStructure",),
+    ("Snapshot", "Capital structure totals"): ("capitalStructure", "model"),
+    ("Snapshot", "EBITDA bridge"): ("ebitdaBridge",),
+    ("Snapshot", "EBITDA measures"): ("ebitdaBridge", "kpis"),
+    ("Snapshot", "Key figures"): ("kpis",),
+    ("Snapshot", "Transaction summary"): ("transaction",),
+    ("Snapshot", "New issue"): ("transaction",),
+    ("Snapshot", "Peers"): ("relativeValue",),
+    ("Snapshot", "Peers and relative value"): ("relativeValue",),
+    ("Snapshot", "Financials"): (),  # resolved on the Model (`Opened.mirror_origin`)
+    ("Matrix", "Reference status"): ("recommendations",),
+    ("Matrix", "Reference medians"): ("recommendations",),
+    ("Matrix", "Issuer weight"): ("recommendations",),
+    ("Matrix", "Breached sector limits"): ("recommendations",),
+    ("Matrix", "Limits not read"): ("recommendations",),
+    ("Matrix", "Rating limits"): ("recommendations",),
+    ("Matrix", "Price floors"): ("recommendations",),
+    **{
+        ("Inputs", b): ()
+        for b in (
+            *("Market identifiers", "Quotes as entered", "Instruments", "Operating model"),
+            *("Reference medians", "Equity value", "Assessments", "Credit Score"),
+        )
+    },
+}
+
+
+def scalars(value: object) -> Iterator[str]:
+    """Every string, and every number as text, a drawn payload part holds."""
+    if isinstance(value, bool) or value is None:
+        return
+    if isinstance(value, str | int | float):
+        yield str(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from scalars(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from scalars(item)
+
+
+def holds_any(drawn: set[str | None], written: str) -> bool:
+    """The drawn parts show `written`: as written (alone or as a line of a drawn passage), or as
+    the same plain decimal (thousands commas aside)."""
+    if "\n" in written:  # a cell of lines the report draws line by line
+        return all(holds_any(drawn, line) for line in written.split("\n"))
+    lines = {line for d in drawn if d is not None for line in (d, *d.split("\n"))}
+    return written in lines or any(holds(d, written) for d in lines)
 
 
 def test_the_report_has_every_section_and_the_html_carries_it(built, tmp_path):
@@ -1707,6 +1837,15 @@ def test_every_non_empty_cell_has_a_sources_row(built, tmp_path):
                     == ("Model", section["title"], row["label"], label)
                 ]
                 assert found, (section["title"], row["label"], label)
+    # the as-reported tables are drawn from register rows too: every figure one draws holds a
+    # register row of its table that writes it, and every trace it names is held
+    for table in opened.payload["model"]["asReportedTables"]:
+        written = {r["Handoff text"] for r in opened.rows if r["Block"] == table["title"]}
+        for row in table["rows"]:
+            for column, cell in row["cells"].items():
+                assert cell["traceId"] is None or cell["traceId"] in held, (table["title"], row)
+                if cell["value"] is not None:
+                    assert holds_any(written, cell["value"]), (table["title"], row["label"], column)
 
 
 def test_every_methodology_constant_is_carried_by_the_report(built, tmp_path):
