@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from pydantic import SerializerFunctionWrapHandler, ValidationError, model_serializer
 
+from deploy_vii import second_reading
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import Contract, PathwayId, Run
 from deploy_vii.preparation import (
@@ -1012,6 +1013,7 @@ def _run_prepare(args: argparse.Namespace) -> int:
         prepare(request, root, Path(args.destination))
     except (ValueError, FileExistsError) as error:
         raise ContextRefused([f"prepare: {error}"]) from None
+    second_reading.write(Path(args.destination))  # a record beside the pack; never fails it
     print(args.destination)
     return 0
 
