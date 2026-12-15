@@ -51,7 +51,11 @@ class EmailUnusable(store.StoreError):
 
 @dataclass(frozen=True)
 class Invite:
-    """A new invite: the printed code, shown once, and when it stops working."""
+    """A new invite: the printed code, shown once, and when it stops working.
+
+    `expires_at` is a `datetime`; the account list's `invite_expires_at` is the stored text of the
+    same moment.
+    """
 
     code: str = field(repr=False)
     expires_at: datetime
@@ -72,7 +76,10 @@ class _NewInvite:
 class PendingInvite:
     """What `begin` read: the account (None when there is nothing to check), the invite's hash and
     salt (the dummy ones then) and the receipt for taking this attempt's count back. `judge` sets
-    `matched`; `finish` refuses without it."""
+    `matched`; `finish` refuses without it.
+
+    `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
+    """
 
     account_id: int | None
     code_hash: bytes = field(repr=False)

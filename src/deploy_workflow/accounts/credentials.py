@@ -175,7 +175,10 @@ _NOT_A_PASSCODE = "!" * (MIN_LENGTH - 1)  # one short of the rule, so no real pa
 class PendingSignIn:
     """What `begin_sign_in` read: the account (None when there is nothing to check), the stored
     hash and salt (the dummy ones then) and the receipt for taking this attempt's count back.
-    `judge_sign_in` sets `matched`; `finish_sign_in` refuses without it."""
+    `judge_sign_in` sets `matched`; `finish_sign_in` refuses without it.
+
+    `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
+    """
 
     account_id: int | None
     passcode_hash: bytes = field(repr=False)
