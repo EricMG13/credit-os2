@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "../api";
 import type { OutputEntry, PublishedRun } from "../publishedReport";
@@ -61,13 +61,20 @@ function response(value: unknown = record) {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(value))));
 }
 
+// D646: Open the disclosure via its button and read the panel it controls.
+function openLiquidityRecord() {
+  const trigger = screen.getByRole("button", { name: /^Liquidity(?: |$)/u });
+  const panel = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing module record");
+  fireEvent.click(trigger);
+  return panel;
+}
+
 it("uses the run's own execution rather than the service mode and names empty call fields", async () => {
   response();
   render(<ReportRecord run={run} entries={[]} mode="synthetic" />, { wrapper: AdminCosts });
   expect(await screen.findByText("Live provider")).toBeVisible();
-  const module = screen.getByText("Liquidity", { exact: true }).closest("details");
-  if (!module) throw new Error("Missing module record");
-  module.open = true;
+  const module = openLiquidityRecord();
   expect(within(module).getByRole("heading", { name: "Model calls" })).toBeVisible();
   expect(within(module).getAllByLabelText("Not recorded for this call")).toHaveLength(2);
   expect(within(module).queryByLabelText("Left blank")).toBeNull();
@@ -81,9 +88,7 @@ it.each([null, undefined])(
     await screen.findByText("Original execution provenance is not recorded in this run record.");
     expect(screen.getByText("Run type").parentElement).toHaveTextContent("Unavailable");
     expect(screen.queryByText("Synthetic test")).toBeNull();
-    const module = screen.getByText("Liquidity", { exact: true }).closest("details");
-    if (!module) throw new Error("Missing module record");
-    module.open = true;
+    const module = openLiquidityRecord();
     expect(within(module).getByRole("heading", { name: "Recorded responses" })).toBeVisible();
     expect(within(module).getByRole("columnheader", { name: "Recorded status" })).toBeVisible();
     expect(within(module).queryByText("Model calls")).toBeNull();
@@ -101,9 +106,7 @@ it.each([
     response({ ...record, execution });
     render(<ReportRecord run={run} entries={[]} mode="live" />, { wrapper: AdminCosts });
     expect(await screen.findByText(label)).toBeVisible();
-    const module = screen.getByText("Liquidity", { exact: true }).closest("details");
-    if (!module) throw new Error("Missing module record");
-    module.open = true;
+    const module = openLiquidityRecord();
     expect(within(module).getByRole("heading", { name: title })).toBeVisible();
     expect(within(module).getByRole("columnheader", { name: status })).toBeVisible();
     expect(within(module).getByText("5.10")).toBeVisible();
@@ -138,9 +141,15 @@ it("names handoff issues by the module and removes nested record borders", async
     wrapper: AdminCosts,
   });
   await screen.findByText("Live provider");
-  const title = screen.getByRole("heading", { name: "Liquidity · Handoff issues", hidden: true });
+  const panel = openLiquidityRecord();
+  const title = within(panel).getByRole("heading", { name: "Liquidity · Handoff issues" });
   expect(title).not.toHaveTextContent("CP-2D");
-  expect(container.querySelector("section details.rounded-ds-md.border")).toBeNull();
+  const trigger = screen.getByRole("button", { name: /^Liquidity(?: |$)/u });
+  const moduleRecords = within(container)
+    .getByRole("heading", { name: "Module records" })
+    .closest("section");
+  expect(moduleRecords).toContainElement(trigger);
+  expect(trigger.closest(".rounded-ds-md.border")).toBeNull();
 });
 
 it("states missing library admission and original execution rather than inferring either", async () => {

@@ -4,8 +4,8 @@ import errno
 import hashlib
 import json
 import re
-import sys
-import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,8 +24,9 @@ from library_fixtures import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from deploy_workflow import http_base, update_library
+from deploy_workflow import update_library
 from deploy_workflow.changes_check import cp8_issues
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.handoff_delivery import MarkdownLayout, MarkdownRoute
 from deploy_workflow.library_index import Refused
@@ -49,10 +50,75 @@ def tree(folder: Path) -> dict[str, bytes]:
     }
 
 
+def _db_payload_run(row: dict, payload: dict) -> dict:
+    summary = json.loads(row["run_summary_json"])
+    run = payload["run"]
+    if "issuerKey" in summary and summary["issuerKey"] != row["folder"]:
+        run["issuerKey"] = summary["issuerKey"]
+    for field in ("issuerHeading", "issuerTerms", "revisions"):
+        if field in summary:
+            run[field] = summary[field]
+    return run
+
+
+def _db_snapshot_of(library_dir: Path) -> dict:
+    with closing(library_store.open_db(library_dir, read_only=True)) as db:
+        db.execute("BEGIN")
+        meta = library_store.read_meta(db)
+        rows = library_store.list_runs(db)
+        if run_order := json.loads(meta.get("run_order_json", "[]")):
+            order_map = {key: i for i, key in enumerate(run_order)}
+            rows.sort(key=lambda row: order_map.get(row["run_key"], len(order_map)))
+        catalogue = list(json.loads(meta.get("unshown_catalogue_json", "[]")))
+        payloads, records = [], {}
+        for row in rows:
+            payload = library_store.get_run_payload(db, row["folder"])
+            assert payload is not None
+            catalogue.append(json.loads(row["catalogue_json"]))
+            records[row["run_key"]] = _db_payload_run(row, payload)
+            payloads.append(payload)
+    catalogue.sort(key=lambda entry: entry["id"])
+    catalogue.sort(key=lambda entry: entry.get("date") or "", reverse=True)
+    catalogue.sort(key=lambda entry: entry.get("name") or "")
+    issues = json.loads(meta["issues_json"])
+    catalogue_meta = json.loads(meta.get("catalogue_meta_json", meta.get("catalogue_json", "{}")))
+    if (built_at := meta.get("catalogue_built_at")) is not None:
+        catalogue_meta.setdefault("built_at", built_at)
+    snapshot = {
+        "catalogue": {
+            "illustrative": [],
+            "issues": [],
+            "live": False,
+            "policy_locked": False,
+            **catalogue_meta,
+            "real": catalogue,
+            "sources": json.loads(meta["catalogue_sources_json"]),
+        },
+        "workspace": {
+            "runs": records,
+            "outputs": {k: v for item in payloads for k, v in item["outputs"].items()},
+            "handoffs": {k: v for item in payloads for k, v in item["handoffs"].items()},
+            "inputs": {k: v for item in payloads for k, v in item["inputs"].items()},
+            "pins": json.loads(meta["pins_json"]),
+            "models": json.loads(meta["models_json"]),
+            "visuals": json.loads(meta["visuals_json"]),
+            "issues": json.loads(meta.get("workspace_issues_json", meta["issues_json"])),
+        },
+        "activity": {"excluded": json.loads(meta["excluded_json"]), "issues": issues},
+        "chips": {k: v for item in payloads for k, v in item["chips"].items()},
+    }
+    if (preview := json.loads(meta["preview_json"])) is not None:
+        snapshot["preview"] = preview
+    return snapshot
+
+
 def data_of(workspace: Path) -> dict:
-    text = (workspace / "library/data.js").read_text(encoding="utf-8")
-    assert text.startswith(PREFIX) and text.rstrip().endswith(";")
-    return json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
+    legacy = workspace / "library/data.js"
+    if legacy.is_file():
+        text = legacy.read_text(encoding="utf-8")
+        assert text.startswith(PREFIX) and text.rstrip().endswith(";")
+        return json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
+    return _db_snapshot_of(workspace / "library")
 
 
 def strings(value):
@@ -69,13 +135,13 @@ def strings(value):
 def test_writes_static_library(tmp_path):
     make_run(tmp_path, "run-a")
     before = tree(tmp_path)
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     after = tree(tmp_path)
     assert [r["id"] for r in library.runs] == ["run-a"]
     # Only library/ is written; nothing else in the workspace changes, no temporary folder is left.
     assert {k: v for k, v in after.items() if not k.startswith("library/")} == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
-    for name in ("data.js",):
+    for name in ("library.db", "data.js"):
         assert (tmp_path / "library" / name).is_file()
     assert not [k for k in after if k.endswith(".test.cjs")]
     # The delivered report is retired (decision 1): no copy of it, no adapter, no reports list.
@@ -139,12 +205,13 @@ def test_a_symlinked_delivered_handoff_is_not_copied(tmp_path):
 def test_empty_workspace(tmp_path):
     library = update_library.update_library(tmp_path)
     assert library.runs == [] and library.excluded == []
-    assert data_of(tmp_path)["catalogue"]["real"] == []
+    with closing(library_store.open_db(tmp_path / "library", immutable=True)) as db:
+        assert library_store.list_run_folders(db) == []
     assert sorted(
         p.relative_to(tmp_path / "library").as_posix()
         for p in (tmp_path / "library").rglob("*")
         if p.is_file()
-    ) == ["data.js"]
+    ) == ["library.db"]
 
 
 def test_unlisted_run_contributes_nothing(tmp_path):
@@ -152,7 +219,7 @@ def test_unlisted_run_contributes_nothing(tmp_path):
     half = make_run(tmp_path, "run-half", issuer_id="zzz", issuer_name="Zeta Synthetic")
     next(half.glob("completed-*.json")).unlink()  # Not complete, so library_index does not list it.
     (tmp_path / "runs/legacy").mkdir()
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert [r["id"] for r in library.runs] == ["run-a"]
     assert {name for name, _ in library.excluded} == {"run-half", "legacy"}
     data = data_of(tmp_path)
@@ -165,29 +232,32 @@ def test_unlisted_run_contributes_nothing(tmp_path):
 
 def test_hostile_run_text_cannot_leave_the_data_file(tmp_path):
     make_run(tmp_path, "run-a", issuer_name=HOSTILE)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     text = (tmp_path / "library/data.js").read_text(encoding="utf-8")
     assert "</script" not in text and "<!--" not in text
     assert data_of(tmp_path)["catalogue"]["real"][0]["name"] == HOSTILE
 
 
-def test_a_rebuild_replaces_the_library_whole(tmp_path):
+def test_a_rebuild_cleans_stale_files_and_keeps_the_database_inode(tmp_path):
     make_run(tmp_path, "run-a")
     update_library.update_library(tmp_path)
+    db_path = tmp_path / "library/library.db"
+    inode = db_path.stat().st_ino
     (tmp_path / "library/stale.txt").write_text("old")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, rebuild=True)
     assert not (tmp_path / "library/stale.txt").exists()
+    assert db_path.stat().st_ino == inode
     assert sorted(
         p.relative_to(tmp_path / "library").as_posix()
         for p in (tmp_path / "library").rglob("*")
         if p.is_file()
     ) == [
-        "data.js",
         "downloads/run-a/CP-0.md",
         "downloads/run-a/CP-1.md",
         "downloads/run-a/handoffs.zip",
         "downloads/run-a/instructions/CP-0.md",
         "downloads/run-a/instructions/CP-1.md",
+        "library.db",
     ]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
 
@@ -227,14 +297,20 @@ def test_a_failed_build_recovers_the_previous_library_after_an_interrupted_swap(
     assert not previous.exists()
 
 
-def test_the_command_reports_what_it_listed_and_why_others_are_not_shown(tmp_path, capsys):
+@pytest.mark.parametrize("legacy_flag", [[], ["--legacy-data-js"], ["--no-legacy-data-js"]])
+def test_the_command_reports_what_it_listed_and_why_others_are_not_shown(
+    tmp_path, capsys, legacy_flag
+):
     make_run(tmp_path, "run-a")
     (tmp_path / "runs/legacy").mkdir()
-    assert update_library.main(["--workspace", str(tmp_path)]) == 0
+    assert update_library.main(["--workspace", str(tmp_path), *legacy_flag]) == 0
     out = capsys.readouterr().out
     assert "Listed 1 run(s)." in out
     assert "  legacy: not a CP-OS launcher run (no workflow.json)" in out
-    assert str(tmp_path.resolve() / "library/data.js") in out
+    assert str(tmp_path.resolve() / "library/library.db") in out
+    legacy = legacy_flag == ["--legacy-data-js"]
+    assert (str(tmp_path.resolve() / "library/data.js") in out) is legacy
+    assert (tmp_path / "library/data.js").exists() is legacy
 
 
 def test_a_missing_workspace_is_refused(tmp_path):
@@ -254,7 +330,7 @@ def test_a_run_with_no_delivered_report_page_is_listed_with_every_page_and_an_ea
     make_run(tmp_path, "run-old", issuer_id="old", issuer_name="Old Synthetic", report_page=True)
     new = make_run(tmp_path, "run-new", report_page=False)
     assert not list(new.glob("deliveries/*/report.html"))
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert sorted(r["id"] for r in library.runs) == ["run-new", "run-old"]
     assert library.excluded == []
     assert not [p for p in tree(tmp_path) if p.startswith("library/reports")]
@@ -277,7 +353,7 @@ def test_data_js_carries_excluded_runs(tmp_path):
     make_run(tmp_path, "run-a")
     half = make_run(tmp_path, "run-half", issuer_id="zzz", issuer_name="Zeta Synthetic")
     next(half.glob("completed-*.json")).unlink()
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     activity = data_of(tmp_path)["activity"]
     assert activity["excluded"] == [[name, reason] for name, reason in library.excluded]
     assert [name for name, _ in activity["excluded"]] == ["run-half"]
@@ -289,7 +365,7 @@ def test_data_js_carries_the_method_changes_of_each_listed_run(tmp_path, monkeyp
     make_run(tmp_path, "run-a", version="")
     make_run(tmp_path, "run-b", version=" Amended.", issuer_id="zzz", issuer_name="Zeta Synthetic")
     monkeypatch.setattr("deploy_workflow.library_index.current_method", lambda: method(" Amended."))
-    library = update_library.update_library(tmp_path)
+    library = update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert library.excluded == []
     changes = {
         r["folder"]: r["methodChanges"] for r in data_of(tmp_path)["workspace"]["runs"].values()
@@ -309,7 +385,7 @@ def test_a_store_run_that_is_not_a_listed_run_is_refused_not_shown_as_current():
 
 def test_data_js_carries_state_placement_and_words(tmp_path):
     make_run(tmp_path, "run-a")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     workspace = data_of(tmp_path)["workspace"]
     (output,) = [o for o in workspace["outputs"].values() if o["module"] == "CP-1"]
     assert output["state"] == {"established": True, "declared": None}
@@ -398,7 +474,7 @@ EVENTS = [
 ]
 
 
-def test_a_run_record_has_the_recorded_event_order_with_its_times(tmp_path):
+def test_a_run_record_has_the_plan_order_of_the_started_modules_with_their_times(tmp_path):
     record, issues = record_of(tmp_path, EVENTS)
     assert issues == []
     assert "edges" not in record
@@ -407,7 +483,38 @@ def test_a_run_record_has_the_recorded_event_order_with_its_times(tmp_path):
         {"module": "CP-0", "started": started, "accepted": "2026-01-01T10:05:00Z"},
         {"module": "CP-1A", "started": "2026-01-01T10:06:00Z", "accepted": None},
         {"module": "CP-1", "started": None, "accepted": None},
-    ], "recorded start order first, then the modules never started, in plan order; no time invented"
+    ], "started modules in plan order, then those never started; no time invented"
+
+
+def test_started_modules_are_in_plan_order_whatever_order_they_started(tmp_path):
+    events = [
+        {"at": "2026-01-01T10:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-01-01T10:01:00Z", "event": "module_started", "module": "CP-1D"},
+        {"at": "2026-01-01T10:02:00Z", "event": "module_started", "module": "CP-1C"},
+    ]
+    record, issues = record_of(tmp_path, events, requested=("CP-0", "CP-1C", "CP-1D"))
+    assert issues == []
+    modules = [s["module"] for s in record["steps"]]
+    assert modules[:3] == ["CP-0", "CP-1C", "CP-1D"], modules
+    assert [s["started"] for s in record["steps"][:3]] == [
+        "2026-01-01T10:00:00Z",
+        "2026-01-01T10:02:00Z",
+        "2026-01-01T10:01:00Z",
+    ], "each module keeps its own start time"
+
+
+def test_a_started_module_outside_the_plan_follows_the_planned_ones_once(tmp_path):
+    events = [
+        {"at": "2026-01-01T10:00:00Z", "event": "module_started", "module": "CP-0"},
+        {"at": "2026-01-01T10:01:00Z", "event": "module_started", "module": "CP-1D"},
+        {"at": "2026-01-01T10:02:00Z", "event": "module_started", "module": "CP-1"},
+        {"at": "2026-01-01T10:03:00Z", "event": "module_started", "module": "CP-1D"},
+    ]
+    record, issues = record_of(tmp_path, events, requested=("CP-0", "CP-1"))
+    assert issues == []
+    steps = record["steps"]
+    assert [s["module"] for s in steps] == ["CP-0", "CP-1", "CP-1D"], steps
+    assert steps[2] == {"module": "CP-1D", "started": "2026-01-01T10:01:00Z", "accepted": None}
 
 
 def test_a_run_without_an_event_log_has_the_plan_order_and_no_times(tmp_path):
@@ -452,7 +559,7 @@ def test_handoffs_zip_holds_the_delivered_markdown_byte_for_byte(tmp_path):
     import zipfile
 
     run_dir = make_run(tmp_path, "run-a")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     delivered = next((run_dir / "deliveries").iterdir())
     with zipfile.ZipFile(tmp_path / "library/downloads/run-a/handoffs.zip") as archive:
         assert archive.namelist() == ["CP-0.md", "CP-1.md"]
@@ -464,7 +571,7 @@ def test_handoffs_zip_holds_the_delivered_markdown_byte_for_byte(tmp_path):
 
 def test_each_handoff_and_instruction_is_a_library_file_the_evidence_links_to(tmp_path):
     run_dir = make_run(tmp_path, "run-a")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     delivered = next((run_dir / "deliveries").iterdir())
     library = tmp_path / "library"
     evidence = data_of(tmp_path)["workspace"]["runs"]["run-a"]["evidence"]
@@ -525,7 +632,7 @@ def current_run(workspace: Path, folder: str, **spec) -> Path:
 
 def test_a_run_that_records_no_comparison_is_not_a_first_run(tmp_path):
     current_run(tmp_path, "old")
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "old") == {
         "lead": "CP-2",
         "first_run": False,
@@ -538,7 +645,7 @@ def test_a_run_that_records_no_comparison_is_not_a_first_run(tmp_path):
 
 def test_a_first_run_is_the_run_that_records_it(tmp_path):
     with_changes(current_run(tmp_path, "first"), first=True)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "first") == {
         "lead": "CP-2",
         "first_run": True,
@@ -559,7 +666,7 @@ def test_a_first_run_is_the_run_that_records_it(tmp_path):
 )
 def test_a_reason_the_run_records_for_no_comparison_reaches_the_library_verbatim(tmp_path, line):
     with_changes(current_run(tmp_path, "reasoned"), line=line)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "reasoned") == {
         "lead": "CP-2",
         "first_run": False,
@@ -581,7 +688,7 @@ def test_a_reason_the_run_records_for_no_comparison_reaches_the_library_verbatim
 )
 def test_the_lead_module_of_the_pathway_travels_with_the_run(tmp_path, pathway, lead):
     current_run(tmp_path, "r", pathway=pathway)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "r")["lead"] == lead
 
 
@@ -600,7 +707,7 @@ def test_the_lead_module_of_a_custom_run_is_cp2_else_the_last_planned_it_deliver
 ):
     """Synthetic custom run as the launcher records it (`make_custom_run`)."""
     without_report(make_custom_run(tmp_path, "c", modules))
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "c")["lead"] == lead
 
 
@@ -621,7 +728,7 @@ def test_the_changes_lead_of_a_custom_run_is_the_first_usable_module_as_overview
 ):
     run = make_custom_run(tmp_path, "c", modules, answers={blocked: _not_assessable(blocked)})
     without_report(run)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "c")["lead"] == lead
 
 
@@ -664,7 +771,7 @@ def test_a_bottom_line_that_is_not_the_first_h3_leads_as_the_overview_reads_it(
         tmp_path, "c", modules, answers={"CP-2": _bottom_line_second("CP-2", confidence)}
     )
     without_report(run)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "c")["lead"] == lead
 
 
@@ -676,7 +783,7 @@ def test_a_pack_of_the_newer_schema_is_carried_unchanged(tmp_path):
         "current": {"as_of": "2025-03-31", "selection": "preset"},
     }
     with_changes(current_run(tmp_path, "later"), pack=json.dumps(pack).encode())
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     got = changes_of(tmp_path, "later")
     assert got["pack"] == pack
     assert got["problem"] is None
@@ -684,7 +791,7 @@ def test_a_pack_of_the_newer_schema_is_carried_unchanged(tmp_path):
 
 def test_the_published_pack_is_carried_unchanged(tmp_path):
     with_changes(current_run(tmp_path, "later"), pack=json.dumps(PACK).encode())
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     got = changes_of(tmp_path, "later")
     assert got["pack"] == PACK
     assert got["note"] is None
@@ -693,7 +800,7 @@ def test_the_published_pack_is_carried_unchanged(tmp_path):
 
 def test_a_cp8_that_was_not_produced_carries_its_recorded_reason(tmp_path):
     with_changes(current_run(tmp_path, "later"), note=NOTE)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     got = changes_of(tmp_path, "later")
     assert got["note"] == NOTE
     assert got["pack"] is None
@@ -709,7 +816,7 @@ def test_a_cp8_that_was_not_produced_carries_its_recorded_reason(tmp_path):
 )
 def test_a_pack_that_cannot_be_read_is_said_so_and_is_never_a_first_run(tmp_path, raw, why):
     with_changes(current_run(tmp_path, "later"), pack=raw)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     got = changes_of(tmp_path, "later")
     assert got["pack"] is None
     assert why in got["problem"]
@@ -753,7 +860,7 @@ def publish_synthetic_direction(workspace: Path, text: str, pack: bytes) -> tupl
         answers={"CP-2": direction.SYNTHETIC_CURRENT_CP2.decode()},
     )
     with_changes(run, pack=pack)
-    update_library.update_library(workspace)
+    update_library.update_library(workspace, write_legacy_data_js=True)
     data = data_of(workspace)
     assert data["activity"]["excluded"] == []
     store = data["workspace"]
@@ -926,7 +1033,7 @@ def test_synthetic_direction_absent_pack_key_has_no_published_record_or_issue(tm
 def test_the_library_carries_the_verdict_of_every_seam_case_the_fixture_states(tmp_path, case):
     text = seam._seam_text(case)
     run_with_cp8(tmp_path, text)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     verdicts = changes_of(tmp_path, "later")["verdicts"]
     assert verdicts["measures"][case["measure"]]["kind"] == case["page"]
     assert (cp8_issues(text, SEAM_PACK) == ()) is case["accepted"]
@@ -934,7 +1041,7 @@ def test_the_library_carries_the_verdict_of_every_seam_case_the_fixture_states(t
 
 def test_the_library_carries_the_modules_and_the_ledger_counts_of_the_handoff(tmp_path):
     run_with_cp8(tmp_path, seam.REGISTERS)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     verdicts = changes_of(tmp_path, "later")["verdicts"]
     assert verdicts["modules"]["CP-2"] == {
         "status": "Strengthened",
@@ -964,19 +1071,21 @@ def test_the_library_carries_no_verdicts_without_a_pack_and_a_handoff(tmp_path, 
         with_changes(run, pack=json.dumps(SEAM_PACK).encode())
     else:
         with_changes(run, note=NOTE if kind == "a note" else None)
-    update_library.update_library(tmp_path)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     assert changes_of(tmp_path, "later")["verdicts"] is None
 
 
 def test_a_cp8_output_that_is_not_utf8_is_a_stated_problem_not_a_silent_null(tmp_path, monkeypatch):
     run_with_cp8(tmp_path, seam.REGISTERS)
-    real = update_library.checked_bytes
-    monkeypatch.setattr(
-        update_library,
-        "checked_bytes",
-        lambda path, digest, label: b"\xff\xfe" if "CP-8" in label else real(path, digest, label),
-    )
-    update_library.update_library(tmp_path)
+    verdicts = update_library.cp8_verdicts
+
+    def unreadable_for_changes(*args):
+        with monkeypatch.context() as read:
+            read.setattr(update_library, "checked_bytes", lambda *_: b"\xff\xfe")
+            return verdicts(*args)
+
+    monkeypatch.setattr(update_library, "cp8_verdicts", unreadable_for_changes)
+    update_library.update_library(tmp_path, write_legacy_data_js=True)
     got = changes_of(tmp_path, "later")
     assert got["verdicts"] is None
     assert "CP-8" in got["problem"] and "not valid UTF-8" in got["problem"]
@@ -1026,7 +1135,7 @@ def write_record(run_dir: Path, module: str, fingerprint: str, attempt: int, out
 
 
 def script_checks(workspace: Path, folder: str = "run-a") -> list[dict]:
-    update_library.update_library(workspace)
+    update_library.update_library(workspace, write_legacy_data_js=True)
     return data_of(workspace)["workspace"]["runs"][folder]["evidence"]["scriptChecks"]
 
 
@@ -1162,102 +1271,45 @@ def test_an_instruction_file_deleted_during_the_build_is_refused_not_a_traceback
         update_library.update_library(tmp_path)
 
 
-def _read_data_js_status(data_js: Path) -> str:
-    raw = http_base.read_regular(data_js)
-    if raw is None:
-        return "missing"
-    try:
-        text = raw.decode("utf-8")
-        if not text.startswith(PREFIX) or not text.rstrip().endswith(";"):
-            return "parse_error"
-        json.loads(text.removeprefix(PREFIX).rstrip().removesuffix(";"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return "parse_error"
-    return "ok"
-
-
-def _supports_atomic_exchange(tmp_path: Path) -> bool:
-    if sys.platform == "darwin":
-        return True
-    if not sys.platform.startswith("linux"):
-        return False
-    probe_a, probe_b = tmp_path / ".probe-a", tmp_path / ".probe-b"
-    probe_a.mkdir()
-    probe_b.mkdir()
-    try:
-        return update_library._exchange_directories(probe_a, probe_b)
-    finally:
-        probe_a.rmdir()
-        probe_b.rmdir()
-
-
-def test_publish_swap_never_exposes_missing_library_to_concurrent_readers(tmp_path):
-    if not _supports_atomic_exchange(tmp_path):
-        pytest.skip("atomic directory exchange is not supported on this platform/filesystem")
-
+def test_publication_updates_in_place_while_a_reader_holds_a_wal_snapshot(tmp_path):
     make_run(tmp_path, "run-a")
     update_library.update_library(tmp_path)
-    data_js = tmp_path / "library" / "data.js"
+    target = tmp_path / "library"
+    inode = library_store.db_path(target).stat().st_ino
 
-    stop = threading.Event()
-    ready = threading.Barrier(5)
-    lock = threading.Lock()
-    stats = {"ok": 0, "missing": 0, "parse_error": 0}
-
-    def reader() -> None:
-        local = {"ok": 0, "missing": 0, "parse_error": 0}
-        ready.wait(timeout=5)
-        for _ in range(1000):
-            if stop.is_set():
-                break
-            local[_read_data_js_status(data_js)] += 1
-        with lock:
-            for key, count in local.items():
-                stats[key] += count
-
-    threads = [threading.Thread(target=reader) for _ in range(4)]
-    for thread in threads:
-        thread.start()
-    ready.wait(timeout=5)
-    try:
-        for _ in range(15):
-            update_library.publish(tmp_path)
-    finally:
-        stop.set()
-        for thread in threads:
-            thread.join(timeout=10)
-
-    assert stats["ok"] > 0
-    assert stats["missing"] == 0
-    assert stats["parse_error"] == 0
-    assert not (tmp_path / "library").is_symlink()
-    assert (tmp_path / "library").is_dir()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
+    with closing(library_store.open_db(target, read_only=True)) as reader:
+        reader.execute("BEGIN")
+        assert library_store.list_run_folders(reader) == ["run-a"]
+        make_run(tmp_path, "run-b", as_of="2025-06-30")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            published = pool.submit(update_library.publish, tmp_path).result(timeout=10)
+        assert {run["id"] for run in published.runs} == {"run-a", "run-b"}
+        assert library_store.list_run_folders(reader) == ["run-a"]
+        reader.execute("COMMIT")
+        assert library_store.list_run_folders(reader) == ["run-b", "run-a"]
+    assert library_store.db_path(target).stat().st_ino == inode
 
 
-def test_publish_falls_back_when_atomic_exchange_is_unsupported(tmp_path, monkeypatch):
+def test_publish_rolls_back_when_installing_a_staged_download_fails(tmp_path, monkeypatch):
     make_run(tmp_path, "run-a")
     update_library.update_library(tmp_path)
-    monkeypatch.setattr(update_library, "_exchange_directories", lambda _staging, _target: False)
+    target = tmp_path / "library"
+    original = tree(target / "downloads")
+    make_run(tmp_path, "run-b", as_of="2025-06-30")
+    real_replace = update_library.os.replace
 
-    update_library.publish(tmp_path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
-    assert data_of(tmp_path)["catalogue"]["real"][0]["id"] == "run-a"
+    def fail_staged_download(source: Path, destination: Path) -> None:
+        if destination == target / "downloads/run-b/CP-1.md":
+            raise OSError(errno.EIO, "simulated staged download failure")
+        real_replace(source, destination)
 
-    before = tree(tmp_path / "library")
-    workspace = tmp_path.resolve()
-    real_rename = Path.rename
-
-    def fail_staging_rename(self: Path, dest: Path) -> Path:
-        if self.name.startswith(".library-new-") and dest == workspace / "library":
-            raise OSError(errno.EIO, "simulated staging rename failure")
-        return real_rename(self, dest)
-
-    monkeypatch.setattr(Path, "rename", fail_staging_rename)
-    with pytest.raises(OSError, match="simulated staging rename failure"):
+    monkeypatch.setattr(update_library.os, "replace", fail_staged_download)
+    with pytest.raises(OSError, match="simulated staged download failure"):
         update_library.publish(tmp_path)
-    assert tree(tmp_path / "library") == before
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["library", "runs"]
+    with closing(library_store.open_db(target, immutable=True)) as db:
+        assert library_store.list_run_folders(db) == ["run-a"]
+    assert tree(target / "downloads") == original
+    assert not list(target.glob(".downloads-stage-*"))
 
 
 def test_exchange_directories_propagates_unexpected_os_error(tmp_path, monkeypatch):
@@ -1340,7 +1392,7 @@ def test_update_library_cleans_symlinked_library_old_without_touching_target(tmp
     library = update_library.update_library(tmp_path)
 
     assert [r["id"] for r in library.runs] == ["run-a"]
-    assert (tmp_path / "library/data.js").is_file()
+    assert (tmp_path / "library/library.db").is_file()
     assert not old.is_symlink()
     if not broken:
         assert (external / "keep.txt").read_text(encoding="utf-8") == "safe"
@@ -1398,17 +1450,17 @@ def test_update_library_preserves_prior_refusal_when_staging_cleanup_fails(
 ):
     make_run(tmp_path, "run-a")
 
-    def failing_build_into(folder: Path, workspace: Path, library: object) -> None:
-        raise Refused("original refusal from build_into")
+    def failing_stage_downloads(folder: Path, workspace: Path, publication: object) -> None:
+        raise Refused("original staging refusal")
 
     def failing_remove_folder(folder: Path) -> None:
         raise OSError(f"cannot remove {folder}")
 
-    monkeypatch.setattr(update_library, "build_into", failing_build_into)
+    monkeypatch.setattr(update_library, "_stage_downloads", failing_stage_downloads)
     monkeypatch.setattr(update_library, "remove_folder", failing_remove_folder)
     with (
         caplog.at_level("WARNING", logger=update_library.__name__),
-        pytest.raises(Refused, match="original refusal from build_into"),
+        pytest.raises(Refused, match="original staging refusal"),
     ):
         update_library.update_library(tmp_path)
     assert "Could not remove staging" in caplog.text

@@ -307,12 +307,14 @@ export function PublishedSource({
   href,
   name,
   linkLabel,
+  labelWithState,
   children,
   context,
 }: {
   href: string;
   name: string;
   linkLabel?: string;
+  labelWithState?: boolean;
   children: string;
   context?: PublishedTraceContext;
 }) {
@@ -323,7 +325,7 @@ export function PublishedSource({
   return selection ? (
     <TraceButton
       label={`Show sources for ${name}`}
-      labelWithState={Boolean(context?.notes)}
+      labelWithState={labelWithState ?? Boolean(context?.notes)}
       status={selection.status}
       expanded={opener === openerId}
       open={() => {
@@ -334,6 +336,7 @@ export function PublishedSource({
     <LocalTrace
       trace={readerTrace(addContext(localTrace(context.heading, {}), context))}
       evidenceHref={href}
+      label={labelWithState === false ? `Show sources for ${name}` : undefined}
     />
   ) : (
     <a

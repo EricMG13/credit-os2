@@ -1,5 +1,6 @@
-import { ChevronDown } from "@untitledui/icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
 import { readParagraph, type Table } from "../../publishedReport";
 import { PortfolioLimitsVisual } from "../../visuals/LimitsVisual";
@@ -45,22 +46,52 @@ function More({
   className?: string;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const content = contentRef.current;
+    if (!root || !content) return;
+
+    // A redundant match on this open panel must not reach React Aria's toggle.
+    const guardOpenMatch = (event: Event) => {
+      if (open && event.target instanceof Node && event.target.contains(content)) {
+        event.stopPropagation();
+      }
+    };
+
+    // React Aria reveals the inner panel synchronously. Chromium can then stop its
+    // ancestor walk, so reveal this panel in the same event and bypass its toggle.
+    const revealAncestor = (event: Event) => {
+      event.stopPropagation();
+      if (!open) {
+        flushSync(() => {
+          setOpen(true);
+        });
+      }
+    };
+
+    root.addEventListener("beforematch", guardOpenMatch, true);
+    content.addEventListener("beforematch", revealAncestor);
+    return () => {
+      root.removeEventListener("beforematch", guardOpenMatch, true);
+      content.removeEventListener("beforematch", revealAncestor);
+    };
+  }, [open]);
+
   return (
-    <details className={cx("group min-w-0", className)}>
-      <summary
-        className={cx(
-          TARGET,
-          "flex w-fit cursor-pointer list-none items-center gap-1 rounded-ds-xs text-caption font-medium text-text-link [&::-webkit-details-marker]:hidden",
-        )}
+    <div ref={rootRef} className={cx("min-w-0", className)}>
+      <Expanding
+        summary={label}
+        triggerClassName={cx(TARGET, "text-caption")}
+        open={open}
+        onOpenChange={setOpen}
       >
-        {label}
-        <ChevronDown
-          aria-hidden="true"
-          className="size-4 transition-transform group-open:rotate-180"
-        />
-      </summary>
-      {children}
-    </details>
+        <div ref={contentRef}>{children}</div>
+      </Expanding>
+    </div>
   );
 }
 
@@ -106,7 +137,7 @@ function ClampedText({
         {words}
       </p>
       {long && (
-        <More label="Show more" className="text-caption text-text-secondary">
+        <More label="Show more" className="text-caption text-text-small-strong">
           <p className="text-pretty wrap-anywhere">{words}</p>
         </More>
       )}
@@ -119,7 +150,7 @@ function SaidText({ value, lines, className }: { value: Said; lines: 1 | 2; clas
   if (value.kind === "gap") return <GapChip reason={saidText(value)} />;
   if (value.kind === "empty") return <GapChip reason="This page could not read this." />;
   if (value.kind === "evidence")
-    return <p className="text-small text-text-secondary">{IN_EVIDENCE}</p>;
+    return <p className="text-small text-text-small-strong">{IN_EVIDENCE}</p>;
   return <ClampedText words={value.text} lines={lines} className={className} />;
 }
 
@@ -136,7 +167,7 @@ function ConditionList({ conditions }: { conditions: Conditions }) {
           <p
             key={`${String(at)}-${saidText(value)}`}
             data-condition
-            className="text-small text-text-secondary text-pretty wrap-anywhere"
+            className="text-small text-text-small-strong text-pretty wrap-anywhere"
           >
             {value.kind === "text" ? value.text : IN_EVIDENCE}
           </p>
@@ -189,7 +220,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
             {stated.word}
           </p>
           {stated.confidence ? (
-            <p className="flex min-w-0 flex-wrap items-center gap-2 text-small text-text-secondary">
+            <p className="flex min-w-0 flex-wrap items-center gap-2 text-small text-text-small-strong">
               <span data-confidence-word>{`Confidence ${stated.confidence}`}</span>
             </p>
           ) : (
@@ -210,7 +241,7 @@ function StanceTile({ props, found }: { props: LeadProps; found: ReturnType<type
   );
 }
 
-const LABEL = "text-caption font-medium text-text-tertiary";
+const LABEL = "text-caption font-medium text-text-small-strong";
 const CHALLENGE_CAPTION = "Cross-examination, one row per challenged point";
 const CHALLENGE_COLUMNS = [
   "Challenged point",
@@ -270,7 +301,9 @@ function LedgerTile({
         className="self-start"
         trace={<Trace href={leadHref(props)(line)} name="the cross-examination" />}
       >
-        <TableOrCards label="Challenged points" table={written} cardsOnly />
+        <div className="[&_dl]:gap-y-2 [&_dt]:font-medium [&_dt]:text-text-small-strong [&_dd]:mb-0 sm:[&_dl]:grid-cols-[minmax(8rem,18%)_minmax(0,1fr)]">
+          <TableOrCards label="Challenged points" table={written} cardsOnly />
+        </div>
       </LeadTile>
     );
   const rows = found.state === "rows" ? found.rows : [];
@@ -336,7 +369,6 @@ function LedgerTile({
         {rest.length > 0 && (
           <More
             label={`Show ${String(rest.length)} more ${rest.length === 1 ? "point" : "points"}`}
-            className="motion-none"
           >
             <ol
               start={VISIBLE_ROWS + 1}
@@ -579,19 +611,19 @@ function watchSlot(props: LeadProps): ModuleSlotContent | null {
 const SLOTS: readonly ModuleSlot[] = [
   {
     id: "committee-stance",
-    size: "prose",
+    size: "table",
     label: "Committee stance",
     title: "Committee stance",
     read: stanceSlot,
   },
   {
     id: "challenged-points",
-    size: "list",
+    size: "table",
     label: "Challenged points",
     title: "Challenged points",
     read: challengeSlot,
   },
-  { id: "portfolio-limits", size: "table", label: LIMITS, title: LIMITS, read: portfolioSlot },
+  { id: "portfolio-limits", size: "list", label: LIMITS, title: LIMITS, read: portfolioSlot },
   { id: "decision-watch", size: "list", label: WATCH, title: WATCH, read: watchSlot },
 ];
 
@@ -599,12 +631,12 @@ const SLOTS: readonly ModuleSlot[] = [
 function Committee(props: LeadProps) {
   return (
     <LeadFrame props={props}>
-      <div className="min-w-0 self-start lg:col-span-5">
+      <div className="min-w-0 self-start lg:col-span-12">
         {stanceSlot(props)?.content ?? (
           <StanceTile props={props} found={{ state: "gap", reason: null }} />
         )}
       </div>
-      <div className="min-w-0 self-start lg:col-span-7">
+      <div className="min-w-0 self-start lg:col-span-12">
         {challengeSlot(props)?.content ?? (
           <LedgerTile props={props} found={{ state: "absent" }} written={undefined} />
         )}

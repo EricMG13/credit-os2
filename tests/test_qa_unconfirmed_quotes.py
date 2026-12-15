@@ -25,6 +25,10 @@ SOURCES_ISSUE = "List each issuer source relied on with its exact name and sha25
 LOAN = "Synthetic term loan"
 LOAN_FIGURES = "Bid 99.25 points; YTM 6.08%; 3Y DM 260 bp"
 LOAN_REASON = "The quoted currency and margin agree with no instrument in the filed debt."
+RATING_REASON = (
+    "The rating is relayed only on a dealer's quote line for the loan, not in an agency "
+    "publication or a filing, and that quote is not confirmed as a filed instrument."
+)
 
 
 @pytest.fixture(scope="module")
@@ -64,8 +68,12 @@ def test_the_rule_names_what_went_wrong():
     )
     assert (
         "Confirmed quotes stay, and so do the peers', indices' and benchmarks' own quotes, "
-        "audited fair values, contractual terms, and ratings sourced from an agency or a "
-        "filing." in flat
+        "audited fair values, contractual terms, and ratings an agency or a filing states, "
+        "however they reach you" in flat
+    )
+    assert (
+        "(a rating printed only with an unconfirmed quote in another source does not count)."
+        in flat
     )
     assert "—" not in flat
     assert not re.search(r"\bCP-\w+", flat)
@@ -288,7 +296,7 @@ def _cp2h(text: str) -> str:
         text, "### Coverage data", lambda r: None if loan in r["Field"] else r
     )
     assert all(n > 0 for n in reached.values()), reached
-    return _add_table(text, (("Term Loan B rating", "B1", LOAN_REASON),), "###")
+    return _add_table(text, (("Term Loan B rating", "B1", RATING_REASON),), "###")
 
 
 def test_cp_2h_instrument_rating_from_an_unconfirmed_quote_is_left_out_and_listed(widest):

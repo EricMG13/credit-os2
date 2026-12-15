@@ -70,7 +70,7 @@ from deploy_vii.live.submission import (
 from deploy_vii.live.tools import ToolRules, cited_locators
 from deploy_vii.model.history import OUTFLOW_METRICS
 from deploy_vii.narrative import NarrativeReview
-from deploy_vii.preparation import OCR_MARK, PreparedPack
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, PreparedPack
 from deploy_vii.quality import QualityReview, assess_quality
 from deploy_vii.readiness import ReadinessReview
 from deploy_vii.source_context import SourceContextReview
@@ -1318,14 +1318,15 @@ def _header_columns(
 
 def _ocr_pages(pack: Any, financial_ids: Collection[str]) -> frozenset[tuple[str, str]]:
     """The `(source_id, locator)` of each page of a financial source whose text was read by OCR
-    (its coverage limitation starts with `OCR_MARK`, CP1H-R23.23). A unit on such a page composes
+    (its coverage limitation starts with `OCR_MARK`, or `OCR_ADDED_MARK` where OCR text was added
+    after the page's own, CP1H-R23.23). A unit on such a page composes
     only when its arithmetic check passed."""
     return frozenset(
         (source.source_id, item.locator)
         for source in pack.sources
         if source.source_id in financial_ids
         for item in source.coverage
-        if (item.limitation or "").startswith(OCR_MARK)
+        if (item.limitation or "").startswith((OCR_MARK, OCR_ADDED_MARK))
     )
 
 

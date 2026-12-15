@@ -7,7 +7,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { proofBrowsers } from "./proof-browsers.mjs";
 
+const browsers = proofBrowsers();
+const viewports = { chrome: { width: 1440, height: 920 }, msedge: { width: 390, height: 844 } };
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const fixture = mkdtempSync(join(tmpdir(), "credit-os2-dev-dashboard-"));
 const database = join(fixture, "fixture.sqlite");
@@ -219,8 +222,7 @@ try {
   });
   const url = await ready(server);
   const results = [];
-  results.push(await prove("chrome", url, { width: 1440, height: 920 }));
-  results.push(await prove("msedge", url, { width: 390, height: 844 }));
+  for (const channel of browsers) results.push(await prove(channel, url, viewports[channel]));
   assert.equal(ledger("status", "coverage-delivery"), before);
   const gitCommit = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,

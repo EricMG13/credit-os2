@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote_plus
 
 import signal_ai_fakes as fakes
+from account_fixtures import account as value_account
 from test_cpdr_websearch import BRAVE_KEY
 from test_weblookup import FakeNet, FakeTime
 from test_weblookup import ok as net_ok
@@ -47,7 +48,16 @@ STAMP, CAP, CFG = NOW.isoformat(), Decimal(25), fakes.CONFIG
 
 
 def _acct(aid: int, role: str, name: str, *, disabled: bool = False) -> Account:
-    return Account(aid, "t1", f"oid-{aid}", name, f"{name}@x.com", name, None, role, NOW, disabled)
+    return value_account(
+        aid,
+        name,
+        f"{name}@x.com",
+        role,
+        tenant_id="t1",
+        given_name=name,
+        created_at=NOW,
+        disabled=disabled,
+    )
 
 
 def _principal(acct: Account) -> briefings.ScopePrincipal:

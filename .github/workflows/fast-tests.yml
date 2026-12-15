@@ -1,0 +1,74 @@
+name: fast tests
+
+# On demand only: the fast tests are not in checks.yml (docs/rulings/2026-12-15-fast-tests-outside-ci.md).
+# Run: gh workflow run fast-tests.yml -f sha=<40-character head SHA of the PR>
+run-name: fast tests ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    name: fast tests shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - name: require a full commit SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: require single-shard support in tools/fast_tests.sh
+        run: |
+          grep -qF '${PYTEST_SHARD_INDEX:-}' tools/fast_tests.sh || { echo "this head's tools/fast_tests.sh has no single-shard mode; merge main into the branch first" >&2; exit 1; }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.12.5"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
+      - run: npm --prefix web ci
+      - name: tools/fast_tests.sh (sets CI=true, deselects known failures, syncs with uv)
+        env:
+          PYTEST_SHARD_INDEX: ${{ matrix.shard }}
+          PYTEST_SHARD_TOTAL: 10
+        run: bash tools/fast_tests.sh
+
+  fast-tests:
+    name: fast tests passed
+    needs: [shard]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: require a full commit SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+      - name: every shard passed
+        env:
+          SHA: ${{ inputs.sha }}
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          echo "shard: $SHARDS"
+          [[ "$SHARDS" == "success" ]] || exit 1
+          echo "fast tests passed at $SHA"

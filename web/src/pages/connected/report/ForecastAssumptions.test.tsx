@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { AssumptionsByCase } from "./ForecastAssumptions";
 
@@ -128,26 +128,29 @@ it("renders the trace control once per row", () => {
   expect(seen).toContain("Downside EBITDA decline assumptions|downside_shock.ebitda_decline");
 });
 
-it("closes the recorded drivers disclosure by default, with a chevron and a focus-ringed 32px summary", () => {
+// D646: The shared disclosure keeps the closed state, target size and stateful chevron.
+it("closes the recorded drivers disclosure by default, with a chevron and a focus-ringed 32px button", () => {
   render(<AssumptionsByCase document={document} />);
-  const summary = screen
-    .getByText("Recorded drivers, rationale and limitations")
-    .closest("summary");
-  expect(summary?.closest("details")).not.toHaveAttribute("open");
-  expect(summary).toHaveClass("min-h-8", "max-[480px]:min-h-11", "focus-visible:outline-2");
-  const chevron = summary?.querySelector("svg");
+  const trigger = screen.getByRole("button", {
+    name: "Recorded drivers, rationale and limitations",
+  });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveClass("min-h-8", "max-[480px]:min-h-11", "focus-visible:outline-2");
+  const chevron = trigger.querySelector("svg");
   expect(chevron).toHaveAttribute("aria-hidden", "true");
-  expect(chevron).toHaveClass("group-open:rotate-90");
-  expect(summary?.closest("details")).toHaveClass("group");
+  expect(chevron).toHaveClass("group-aria-expanded/disclosure:rotate-90");
+  expect(trigger).toHaveClass("group/disclosure");
 });
 
 it("draws the recorded block in the table look, with h4 headings and a named scrollable region", () => {
   render(<AssumptionsByCase document={document} />);
-  const details = screen
-    .getByText("Recorded drivers, rationale and limitations")
-    .closest("details");
-  details?.setAttribute("open", "");
-  const inner = within(details as HTMLElement);
+  const trigger = screen.getByRole("button", {
+    name: "Recorded drivers, rationale and limitations",
+  });
+  const panel = window.document.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  if (!panel) throw new Error("Missing recorded drivers panel");
+  fireEvent.click(trigger);
+  const inner = within(panel);
   for (const name of [
     "Recorded forecast drivers",
     "Recorded downside shock",

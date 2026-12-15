@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.derived import derived
+from deploy_workflow.module_display_names import MODULE_NAMES, PATHWAY_MODULE_NAMES
 
 EXCERPT = 600
 NOT_SUPPLIED = "Not supplied"
@@ -53,6 +54,8 @@ _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
 BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
 BASIS_CALCULATION = re.compile(r"calculation \S+")
+# Beside a page citation: the page's text was read by OCR (the CP-OS checker asks for it).
+BASIS_OCR = "read by OCR"
 # CP-8's two extra items, read only in a CP-8 handoff: the comparison pack (exactly the words) and
 # an earlier run's handoff (a plain name, no digits or file names, and a registered module code).
 # Neither names a page or a handoff of this run, so there is nothing to open.
@@ -62,44 +65,6 @@ BASIS_TRAJECTORY = re.compile(
     r"(?:, entry (?P<n>[1-9][0-9]*) of (?P<m>[1-9][0-9]*))?"
 )
 BASIS_EARLIER_RUN = re.compile(r"[A-Za-z][A-Za-z ,'&/-]* \((?P<code>CP-[0-9A-Z]+)\), earlier run")
-# Display names of the modules, matching `MODULE_NAMES` in web/src/pages/connected/api.ts
-# (a test compares them). Decision 11 of 2026-11-12: a module is named in prose by this
-# name, never by its code, and the launcher sends the list so the model does not invent names.
-MODULE_NAMES = {
-    "CP-0": "Source readiness",
-    "CP-1A": "Business & governance",
-    "CP-DR": "Research questions",
-    "CP-NEWS": "Issuer news",
-    "CP-1": "Financial foundation",
-    "CP-1B": "Earnings changes",
-    "CP-L10": "Short credit snapshot",
-    "CP-1D": "Earnings quality",
-    "CP-1C": "Peer benchmark",
-    "CP-2D": "Liquidity",
-    "CP-3C": "Refinancing & LME",
-    "CP-2": "Fundamental credit",
-    "CP-2A": "Downside",
-    "CP-2G": "Forward credit model",
-    "CP-2E": "Rates, FX & hedging",
-    "CP-2H": "Ratings & triggers",
-    "CP-4": "Legal & covenants",
-    "CP-4A": "Covenant capacity",
-    "CP-4B": "Structural priority",
-    "CP-4D": "Intercreditor control",
-    "CP-4C": "Recovery & fulcrum",
-    "CP-3": "Security selection",
-    "CP-3D": "Market-implied risk",
-    "CP-6": "Committee decision",
-    "CP-5": "Evidence validation",
-    "CP-8": "Changes since the last run",
-}
-
-# The reader name of a module in one pathway where it differs (owner, 2026-11-25, ruling R12):
-# CP-L10 writes the five screens of the credit screening, not a short snapshot. Every other
-# pathway, and the pinned list above, keep MODULE_NAMES.
-PATHWAY_MODULE_NAMES: dict[str, dict[str, str]] = {
-    "credit_screening": {"CP-L10": "Credit screening"},
-}
 
 
 def module_names(pathway: str | None = None) -> dict[str, str]:
@@ -232,13 +197,19 @@ def key_index(keys: tuple[str, ...], alternates: frozenset[str] = frozenset()) -
     return KeyIndex(pattern, exact, {k: tuple(v) for k, v in prefixes.items()}, alternates)
 
 
-def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
-    """One locator per page or range the citation lists; a plural marker may list several."""
-    items = [(match["a"], match["b"])]
+def cited_spans(match: re.Match[str]) -> list[tuple[str, str]]:
+    """The (first, last) page texts of a ``MARKER`` + ``NUMBERS`` match, ``last`` empty for one
+    page: a singular marker reads its first page or range only, a plural one the list."""
+    items = [(match["a"], match["b"] or "")]
     if match["marker"].lower() in ("pages", "pp."):
         items += ITEM.findall(match["more"])
+    return items
+
+
+def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
+    """One locator per page or range the citation lists; a plural marker may list several."""
     result = []
-    for first_text, last_text in items:
+    for first_text, last_text in cited_spans(match):
         if max(len(first_text), len(last_text or "")) > MAX_PAGE_DIGITS:
             label = f"p.{first_text[:12]}… · not a page number"
             result.append(locator("gap", label=label, note="the cited number is not a page"))
@@ -336,6 +307,8 @@ def basis_locators(
     for item in (i.strip() for i in line.removeprefix(BASIS).removesuffix(".").split("; ")):
         if BASIS_CALCULATION.fullmatch(item):
             continue  # the library reads calculations from ## Calculations
+        if item == BASIS_OCR:
+            continue  # marks the page citations of its line; the page itself is cited beside it
         if writer == "CP-8" and _cp8_item(item):
             continue  # the comparison pack or an earlier run's handoff: nothing to quote
         if module := BASIS_MODULE.fullmatch(item):
