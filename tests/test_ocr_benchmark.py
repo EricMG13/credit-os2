@@ -1328,6 +1328,9 @@ def test_ocr_relevant_text_arm_filtering_golden_and_option1_parity(
     assert res.source_page_count == 9
     assert res.kept_pages == (1, 2, 3, 4, 5)
     assert res.char_reduction_pct > 0.0
+    # The converter's fake tools end here: the launch below reads PDFs through the OCR fallback,
+    # which must see the real `which` and `subprocess.run`, not a fake that prints text.
+    monkeypatch.undo()
 
     # Option-1 read_documents vs prepare parity
     pack = tmp_path / "pack"
