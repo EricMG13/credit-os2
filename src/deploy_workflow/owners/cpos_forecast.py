@@ -1099,7 +1099,9 @@ def _coupon_terms(cell: str) -> tuple[Decimal | None, Decimal | None, Decimal | 
 
 def _signed_or_none(cell: str) -> Decimal | None:
     try:
-        return _signed(cell)
+        with localcontext(cp2g._EXACT):
+            value = _signed(cell)
+            return None if value is None else +value
     except Inexact:
         return None
 
@@ -1118,11 +1120,8 @@ def _bps(cell: str) -> Decimal | None:
 def _bps_terms(row: dict[str, str], *, ignore_zero: bool) -> tuple[Decimal | None, Decimal | None]:
     spread_bps = _bps(row.get("Spread (bps)", ""))
     floor_bps = _bps(row.get("Floor (bps)", ""))
-    if ignore_zero:
-        return (
-            None if spread_bps == 0 else spread_bps,
-            None if floor_bps == 0 else floor_bps,
-        )
+    if ignore_zero and not spread_bps and not floor_bps:
+        return None, None
     return spread_bps, floor_bps
 
 
@@ -1257,7 +1256,7 @@ def _rate_kind_issue(
                 f"{fixed}% and the other rate fields as null"
             )
         return (
-            "has a floating rate but its CP-1 debt row is fixed: write fixed_rate_pct and the "
+            "has a floating rate but its CP-1 debt row is fixed: write fixed_rate_pct with the "
             "other rate fields as null, or leave the facility out"
         )
     if kind == "floating" and facility.fixed_rate_pct is not None:

@@ -245,7 +245,7 @@ def _published_at(cases: Cases, case: str, index: int, key: str) -> Decimal | No
 
 def _head_index(text: str, start: int) -> int:
     end = len(text)
-    while start < end and text[start] in " \t\r\n*_`":
+    while start < end and (text[start].isspace() or text[start] in "*_`"):
         start += 1
     return start
 

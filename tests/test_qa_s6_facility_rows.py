@@ -960,15 +960,22 @@ def test_s6e_declined_v2_does_not_publish_a_forecast():
 
 def test_inexact_commitment_or_drawn_cell_does_not_crash(tmp_path):
     huge = "1" + "0" * 38 + "1"
-    cp1_comm = _cp1(extra=(30,)) + _register(
-        f"| {NAME} | USD | 90 | 20 | {huge} | 4.00% | - | - |"
-    )
+    assert cpos_forecast._signed_or_none(huge) is None
+    assert cpos_forecast._signed_or_none(f"-{huge}") is None
+
+    cp1_comm = _cp1(extra=(30,)) + _register(f"| {NAME} | USD | 90 | 20 | {huge} | 4.00% | - | - |")
     text = _answer(undrawn=30)
     assert cpos_forecast.parse(text, cp1_comm).facilities is not None
     task = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1_comm.encode()})
     assert _forecast_issues(task, text) == ()
     (gap,) = _row_limits(_exact(text, cp1_comm))
     assert "gives no figure for its undrawn amount" in gap
+
+    cp1_pos_drawn = _cp1(extra=(30,)) + _register(
+        f"| {NAME} | USD | 20 | {huge} | 50 | 4.00% | - | - |"
+    )
+    assert cpos_forecast.parse(text, cp1_pos_drawn).facilities is not None
+    assert "gives no figure for its undrawn amount" in _row_limits(_exact(text, cp1_pos_drawn))[0]
 
     cp1_neg = _cp1(extra=(30,)) + _register(
         f"| {NAME} | USD | 20 | -{huge} | 50 | 4.00% | -{huge} | -{huge} |"
@@ -995,22 +1002,39 @@ def test_zero_bps_on_fixed_coupon_classifies_as_fixed_and_checks_rate():
     assert _row_limits(_exact(_floating("0", None), cp1_flt)) == []
 
 
+def test_zero_floor_bps_alongside_nonzero_spread_bps_keeps_zero_floor():
+    cp1 = _cp1(extra=(30,)) + _register(f"| {NAME} | USD | 90 | 20 | 50 | 4.00% | 400 | 0 |")
+    assert _row_limits(_exact(_floating("4.00", "0"), cp1)) == []
+    with pytest.raises(ValueError) as refused:
+        _files(_floating("4.00", "0.50"), cp1)
+    expected = "floor_pct 0.50% disagrees with its CP-1 debt row: write floor_pct as 0.00%"
+    assert expected in str(refused.value)
+
+
 def test_rate_kind_refuses_mismatch_even_when_row_rate_is_absent(tmp_path):
     fixed_row = f"| {NAME} | USD | 90 | 20 | 50 | Not supplied | - | - |"
     cp1_fixed = _cp1(extra=(30,)) + _typed_register(fixed_row, "Fixed")
-    with pytest.raises(ValueError, match="CP-1 debt row is fixed"):
+    expected_fixed = (
+        "CP-1 debt row is fixed: write fixed_rate_pct with the other rate fields as null, "
+        "or leave the facility out"
+    )
+    with pytest.raises(ValueError, match=expected_fixed):
         _files(_floating("3.25", None), cp1_fixed)
     task_fixed = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1_fixed.encode()})
     fixed_issues = _forecast_issues(task_fixed, _floating("3.25", None))
-    assert any("CP-1 debt row is fixed" in issue for issue in fixed_issues)
+    assert any(expected_fixed in issue for issue in fixed_issues)
 
     flt_row = f"| {NAME} | USD | 90 | 20 | 50 | Not supplied | - | - |"
     cp1_flt = _cp1(extra=(30,)) + _typed_register(flt_row, "Floating")
-    with pytest.raises(ValueError, match="CP-1 debt row is floating"):
+    expected_flt = (
+        "CP-1 debt row is floating: write spread_pct with reference_rate and fixed_rate_pct as "
+        "null, or leave the facility out"
+    )
+    with pytest.raises(ValueError, match=expected_flt):
         _files(_answer(rate="7.00"), cp1_flt)
     task_flt = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1_flt.encode()})
     flt_issues = _forecast_issues(task_flt, _answer(rate="7.00"))
-    assert any("CP-1 debt row is floating" in issue for issue in flt_issues)
+    assert any(expected_flt in issue for issue in flt_issues)
 
 
 def test_calculated_cases_enforces_undrawn_and_sequence_bounds():
@@ -1018,7 +1042,7 @@ def test_calculated_cases_enforces_undrawn_and_sequence_bounds():
     with pytest.raises(ValueError, match="more than base undrawn 50"):
         cpos_forecast.calculated_cases(over_undrawn)
 
-    operands = cp2g.Operands(**{k: cp2g.Val(Decimal("100")) for k in cp2g.OPERAND_METRIC})
+    operands = cp2g.Operands(**{k: cp2g.Val(Decimal(100)) for k in cp2g.OPERAND_METRIC})
     triple = (Decimal("0.1"), Decimal("0.1"), Decimal("0.1"))
     drivers = cp2g.Drivers(
         revenue_growth=(Decimal(0),) * 3,

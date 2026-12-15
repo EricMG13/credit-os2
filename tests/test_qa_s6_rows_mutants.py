@@ -485,7 +485,7 @@ def test_money_amount_rejects_multiple_suffix(suffix: str) -> None:
     cell = f"315{suffix}"
     assert figure(cell) is None
     assert figure(cell, amount=True) is None
-    assert figure(cell, amount=False) == (Decimal("315"), 0)
+    assert figure(cell, amount=False) == (Decimal(315), 0)
     text = TABLES.replace("| 100 |", f"| {cell} |")
     assert row_findings(text, (2025,), _published(), USD) == (
         [],
