@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from account_fixtures import make_account
+
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -21,17 +23,17 @@ def _make_accounts(accounts_dir: Path) -> tuple[store.Account, store.Account]:
     try:
         out: list[store.Account] = []
         for oid, name in (("oid-a", "Analyst A"), ("oid-b", "Analyst B")):
-            acct = store.register_reader(
+            acct = make_account(
                 db,
+                name,
+                f"{oid}@example.org",
+                "analyst",
+                now=now,
                 tenant_id="t-1",
                 object_id=oid,
-                name=name,
-                email=f"{oid}@example.org",
                 given_name=name.split()[0],
                 family_name=name.split()[1],
-                now=now,
             )
-            store.set_profile_type(db, acct.id, "analyst")
             fresh = store.account_by_id(db, acct.id)
             assert fresh is not None
             out.append(fresh)
