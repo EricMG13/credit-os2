@@ -43,6 +43,7 @@ const market = {
   history: [{ read_at: readAt, row_count: 1, error: null }],
   tabs: [],
   header_changes: [],
+  notices: [],
   mapping: [],
   bics: {},
   aliases: [],

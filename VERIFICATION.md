@@ -103,6 +103,15 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - task=RV-PR.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y (two outdated Coverage expectations; the R10 test)
 - **Not verified:** the desk's own workbook; a live model run over an RV workbook; the slow and live suites. CI results are on the PR.
 
+## 2026-12-14 — RV book notices on the Market file section
+
+- **Scope:** `MarketFileSettings.tsx` lists the RV book reader's notices under `Header changes`, as sent. No reader or service change.
+- **Fidelity:** in a browser at 1440 and 1920 px, the three notices of an invented book matched the service's reply word for word, with no console error. Answer key: the RV-N tests, written first; three of the four failed before the change (the fourth checks that an empty list draws nothing).
+- **Reviews:** Gemini `gemini-4-neon-xhigh`, task review and combined pass 2 in one: approved; its one Low was already covered by the file's `afterEach`. Task review A and combined pass 1 (Codex): no usage left.
+- **Gates:** lint, typecheck, quality gate (no Python changed) and `tests/test_repo_rules.py` exit 0. Named web tests: 91 of 92 passed. `ql-F-WCV-040` ran out of time waiting for a page in the parallel run, as it does on `main` `20f9173ad`; alone it passed twice (5 of 5).
+- **Ledger:** task=RV-N agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
+- **Not verified:** the desk's real workbook; the full web suite (CI).
+
 ## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
 
 - **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).
