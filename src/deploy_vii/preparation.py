@@ -33,6 +33,7 @@ from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     has_usable_page_text,
     is_pypdf_encryption_error,
+    lines_to_markdown,
     ocr_numeric_warnings,
     raise_pypdf_error,
 )
@@ -444,6 +445,42 @@ def pdf_content(raw: bytes) -> Extraction:
     ocr = _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
+
+
+def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
+    """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
+    handoffs, which have no coverage records: a page with no text gets its OCR text under a
+    bracketed note, and a page that is mostly an image beside a little text gets its OCR text,
+    or a note that none was added, after its own text. A page with no text that OCR cannot read
+    stays empty, so a file with no readable text is still refused. A file with no empty or
+    near-empty page is returned as it is, without being read again."""
+    if all(sum(not char.isspace() for char in text) >= OCR_TEXT_LIMIT for text in pages):
+        return pages
+    try:
+        objects = PdfReader(io.BytesIO(raw)).pages
+        if len(objects) != len(pages):
+            raise ValueError(f"{len(objects)} pages, {len(pages)} read")
+    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+        LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
+        return pages
+    ocr = _Ocr(raw)
+    with closing(ocr):
+        return [
+            _ocr_text(ocr, index, text, page)
+            for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1)
+        ]
+
+
+def _ocr_text(ocr: _Ocr, index: int, text: str, page: PageObject) -> str:
+    locator = f"page:{index}"
+    if not text.strip():
+        kept, note = ocr.page(locator, index, page)
+        return text if kept is None else f"[{note}]\n{lines_to_markdown(kept, max_chars=None)}"
+    if not _mostly_image(text, page):
+        return text
+    added, note = ocr.image_page(locator, index, page)
+    tail = "" if added is None else f"\n{lines_to_markdown(added, max_chars=None)}"
+    return f"{text}\n\n[{note}]{tail}"
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
