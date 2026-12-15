@@ -217,18 +217,21 @@ def test_a_failed_liveness_read_adds_no_cookie_and_logs_once(
 def test_an_error_reply_never_renews_again(
     server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    real: Callable[..., Any] = sessions.session_account
     calls: list[int] = []
 
-    def broken(*_: object, **__: object) -> bool:
+    def flaky(*args: Any, **kwargs: Any) -> Any:
         calls.append(1)
-        raise ValueError
+        if len(calls) == 2:  # the gate's read passes; the one before the cookie raises
+            raise ValueError
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(auth_gate, "still_live", broken)
+    monkeypatch.setattr(sessions, "session_account", flaky)
     monkeypatch.setattr(server.RequestHandlerClass, "_get", _returns)
     status, headers, _ = ask(server, stale(accounts), "/anything")
     assert status == 500
     assert session_cookies(headers) == []
-    assert calls == [1]
+    assert calls == [1, 1]  # the 500 does not re-enter the renewal
 
 
 def test_the_liveness_read_creates_no_store(tmp_path: Path) -> None:
@@ -255,8 +258,10 @@ def test_the_second_request_on_one_connection_inherits_neither_renewal_nor_accou
     monkeypatch.setattr(handler, "protocol_version", "HTTP/1.1")
     real = handler.send_reply
     accounts_seen: list[object] = []
+    handlers_seen: list[object] = []
 
     def watched(self: Any, reply: http_base.Reply) -> None:
+        handlers_seen.append(self)
         accounts_seen.append(self.account)
         real(self, reply)
 
@@ -276,6 +281,7 @@ def test_the_second_request_on_one_connection_inherits_neither_renewal_nor_accou
             answers.append(answer)
     finally:
         connection.close()
+    assert len(handlers_seen) == 2 and handlers_seen[0] is handlers_seen[1]  # kept alive
     assert [a.status for a in answers] == [200, 403]
     assert [len(session_cookies(a.msg.items())) for a in answers] == [1, 0]
     assert accounts_seen[0] is not None
