@@ -4210,7 +4210,9 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
         if not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         _refuse_host_options(args)
-        width = module_width(args.parallel_modules, os.environ) or 1
+        width = module_width(args.parallel_modules, os.environ)
+        if width is None:
+            raise LaunchRefused("host mode needs a bounded module width")
         context = load_context(Path(args.context).expanduser().read_bytes())
         refuse_deactivated(context.run.pathway)
         prepared = prepare(

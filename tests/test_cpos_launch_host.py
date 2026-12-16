@@ -789,6 +789,17 @@ def test_s3_invalid_width_is_refused_before_writing(tmp_path, capsys, monkeypatc
     assert snapshot(tmp_path) == before
 
 
+def test_s3_unbounded_default_width_is_refused_before_writing(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cpos_launch, "MODULE_WIDTH", None)
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2")
+
+    step = launch(argv, capsys)
+
+    assert step.code == 2, step.err
+    assert step.err.strip() == "host mode needs a bounded module width"
+    assert not (tmp_path / "out").exists()
+
+
 def test_s3_second_block_render_failure_prints_no_blocks(tmp_path, capsys, monkeypatch):
     out = tmp_path / "out"
     argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
