@@ -129,11 +129,15 @@ it("honors explicit grid and cell roles", () => {
   expect(screen.getByRole("gridcell", { name: "Alder" })).toBeInTheDocument();
 });
 
-it("uses minHeight on Screener body rows so wrapped rating.rank badges cannot overflow", () => {
-  const r = (agency: string, symbol: string) => ({ agency, symbol, watch: null, date: null });
+it("uses minHeight on Screener body rows for wrapped rating.rank badges", () => {
+  function rating(agency: string, symbol: string) {
+    return { agency, symbol, watch: null, date: null };
+  }
+  const ratings = [rating("S&P", "BB-"), rating("Moody's", "Ba3")];
+  const rows = [{ key: "alder", name: "Alder", ratings }];
   render(
     <ScreenerLens
-      rows={[{ key: "alder", name: "Alder", ratings: [r("S&P", "BB-"), r("Moody's", "Ba3")] }]}
+      rows={rows}
       totalCount={1}
       columns={["issuer.name", "rating.rank"]}
       mode="issuers"
@@ -153,7 +157,9 @@ it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcel
     <DivGrid className="cs-cov-div-grid" columns="auto" role="grid">
       <GridGroup className="cs-cov-div-grid-body">
         <GridRow>
-          <GridCell role="gridcell" className="bg-pastel-green-fill">Alder</GridCell>
+          <GridCell role="gridcell" className="bg-pastel-green-fill">
+            Alder
+          </GridCell>
         </GridRow>
       </GridGroup>
     </DivGrid>,
@@ -168,7 +174,8 @@ it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcel
   }
 
   const margin = /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/;
+  const printColor = /print-color-adjust:\s*exact/;
   expect(hasRule("@layer components", margin)).toBe(true);
   expect(hasRule("@layer components", /whitespace-nowrap/, /tabular-nums/)).toBe(true);
-  expect(hasRule("@layer components > @media print", /print-color-adjust:\s*exact/)).toBe(true);
+  expect(hasRule("@layer components > @media print", printColor)).toBe(true);
 });
