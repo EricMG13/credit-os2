@@ -697,3 +697,87 @@ def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str 
     assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.request.json")} == started
     assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.review.json")} == accepted
     return parked
+
+
+def _gate_future(
+    monkeypatch: pytest.MonkeyPatch, module: str
+) -> tuple[Callable[[HandoffTask, bytes], tuple[str, ...]], Callable[[], None]]:
+    released = Event()
+    held: Future[tuple[bytes, str]] | None = None
+    submit = cpos._Threads.submit
+
+    def capture(pool, work, board, task):
+        nonlocal held
+        future = submit(pool, work, board, task)
+        if task.module_id == module:
+            held = future
+        return future
+
+    def check(task: HandoffTask, response: bytes) -> tuple[str, ...]:
+        if task.module_id == module:
+            assert released.wait(WAIT), f"{module}'s check was never released"
+        return _check(task, response)
+
+    def finish() -> None:
+        assert held is not None and not held.done(), f"{module} was not held in flight"
+        released.set()
+        held.result(timeout=WAIT)
+
+    monkeypatch.setattr(cpos._Threads, "submit", capture)
+    return check, finish
+
+
+def test_host_accepts_just_finished_answer_before_reusing_its_slot(
+    host_run: HostRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for path in _through_third_launch(host_run).values():
+        _answer(path)
+    check, finish = _gate_future(monkeypatch, "CP-1A")
+
+    def on_accept(module: str) -> None:
+        if module == "CP-DR":
+            # _land has passed CP-1A. Finish it before the next dispatch pass.
+            assert "CP-1A" not in host_run.accepted
+            finish()
+
+    expected = BATCHES[2][3]
+    host_run.waiting(*((module, 1) for module in expected), check=check, on_accept=on_accept)
+
+
+def test_i1_non_host_reuses_just_finished_slots_before_acceptance(
+    graph_base: cpos.HandoffPlan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    late, trigger, occupying, reuses_slot = ("TEST-0", "TEST-1", "TEST-2", "TEST-3")
+    ordered = (late, trigger, occupying, reuses_slot)
+    late_accepted = Event()
+    answer = (
+        b"## Request\n\n## Sources\n\n## Findings\n\n"
+        b"## Calculations\n\n## Gaps\n\n## Next module\n"
+    )
+    check, finish = _gate_future(monkeypatch, late)
+
+    def execute(task: HandoffTask) -> bytes:
+        if task.module_id == occupying:
+            assert late_accepted.wait(WAIT), f"{late} was never accepted"
+        return answer
+
+    def on_accept(task: HandoffTask, _response: bytes) -> None:
+        if task.module_id == trigger:
+            finish()
+        if task.module_id == late:
+            late_accepted.set()
+
+    loop = _failure_loop(graph_base, tmp_path, ordered, execute, execution="synthetic")
+    loop.producers = {late: set(), trigger: set(), occupying: {trigger}, reuses_slot: {trigger}}
+    loop.check = check
+    loop.on_handoff = on_accept
+    dispatch = loop._dispatch
+
+    def observe_start(module, upstream, proceed):
+        if module == reuses_slot:
+            assert not late_accepted.is_set(), f"{module} waited for {late} to be accepted"
+        return dispatch(module, upstream, proceed)
+
+    monkeypatch.setattr(loop, "_dispatch", observe_start)
+    loop.run(2)
+    assert loop.handoffs.keys() == set(ordered)
