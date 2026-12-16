@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChartWithTable } from "@/components/chart/ChartWithTable";
@@ -11,7 +12,6 @@ import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import type { CoverageEnvelope, IssuerDetail, QueryRow } from "./workbenchTypes";
 
 afterEach(cleanup);
-
 const ratioCell = {
   metric: "net_debt_to_ebitda",
   period_label: "FY24",
@@ -121,7 +121,7 @@ describe("AK-DG20 provenance, rounded edges, and expand details", () => {
   });
 
   it("uses rounded active edges and expands Downside, Recovery, and ChartFrame", () => {
-    const css = readFileSync(new URL("../../../styles/clean-sheet.css", import.meta.url), "utf8");
+    const css = readFileSync(join(import.meta.dirname, "../../../styles/clean-sheet.css"), "utf8");
     const railRule = css.match(/^\.cs-rail-item\[aria-current="page"\][^{]*\{([^}]+)\}/m)?.[1];
     expect(railRule).toContain("forced-colors:border forced-colors:border-[Highlight]");
     expect(railRule).toContain("print:border print:border-[var(--cs-ink)]");
