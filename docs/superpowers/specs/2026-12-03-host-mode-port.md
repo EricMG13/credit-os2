@@ -82,7 +82,11 @@ Rules:
    refuses the same settings when called with `config="host"`, so no caller can pass them.
 5. Also refused: a custom pathway (the existing "choose GPT" refusal), a deactivated pathway, and
    host mode from the embedded Windows launcher (`main(..., allow_live=False)`).
-6. One module at a time. `CREDIT_OS_PARALLEL_MODULES` is not read.
+6. One module at a time. `CREDIT_OS_PARALLEL_MODULES` is not read. Amended 2026-12-16 (D1173,
+   `docs/rulings/2026-12-16-host-mode-parallel.md`), from the merge SHA of the host launcher
+   change recorded there: one module at a time by default, and up to `MAX_MODULE_WIDTH` with
+   `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`; `--parallel-modules` leaves rule 4's
+   refused options.
 7. The manifest records `execution: "host-session"`, `max_attempts: 3`, `provider_cap_usd: 0`.
    The run id ends `-host`. The scope sentence reads "using a host session, with no provider
    call, on the selected issuer folder". Readiness prints

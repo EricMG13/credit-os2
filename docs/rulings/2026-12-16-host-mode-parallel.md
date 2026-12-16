@@ -1,0 +1,70 @@
+# Host mode may keep more than one module request waiting
+
+by: user
+date: 2026-12-16
+
+This is a decision record. It lifts no pause: the paid-run pause stands, it carries no `lifts:` or
+`configs:` line, and it does not satisfy the D1046 hold, which needs a paid Copilot trial. The
+engine calls no provider in any part of this work, and `MODULE_WIDTH` stays 1.
+
+**Takes effect at:** the merge SHA of the host launcher change (plan slice S3). S3 is not merged
+yet; the coordinator records the SHA on this line when it merges, and this record is not merged
+before then. Until that SHA host mode on `main` is one module at a time.
+
+Spec: [`docs/superpowers/specs/2026-12-16-parallel-host-driver.md`](../superpowers/specs/2026-12-16-parallel-host-driver.md).
+Plan: [`docs/superpowers/plans/2026-12-16-parallel-host-driver.md`](../superpowers/plans/2026-12-16-parallel-host-driver.md).
+
+## The owner's choice (D1173)
+
+The owner chose to test CP-OS's start-when-ready scheduler
+([`2026-12-14-start-when-ready.md`](2026-12-14-start-when-ready.md)) with subscription Codex CLI
+and no paid provider. Host mode may keep more than one module request waiting at once,
+`tools/host_codex_driver.py` answers the waiting requests concurrently, and Codex CLI pathway
+runs are made at width 1 and at width 2 or more and compared.
+
+## Rules
+
+- P1 R8 of `2026-12-14-start-when-ready.md` now reads: CP-8 runs last and alone; retained plans
+  run one at a time; host mode runs one at a time by default and up to `MAX_MODULE_WIDTH` (4)
+  with `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`.
+- P2 Rule 6 of `docs/superpowers/specs/2026-12-03-host-mode-port.md` ("One module at a time.
+  `CREDIT_OS_PARALLEL_MODULES` is not read.") is amended to P1, and `--parallel-modules` leaves
+  that spec's list of refused options (its rule 4). Every other refusal there stands, as do three
+  attempts, the unchanged checker, exit 3 with a request block and no provider call.
+- P3 Behaviour change. A shell that already exports `CREDIT_OS_PARALLEL_MODULES` now affects host
+  mode, and an invalid value (anything outside 1 to `MAX_MODULE_WIDTH`) is refused with exit 2
+  before anything is written, where it was ignored before.
+- P4 At width 1, and for a plan with retained handoffs or CP-5 hybrid audits, host mode's output,
+  exit codes and files are unchanged. Every non-host execution (paid, replay, synthetic) is
+  unchanged.
+- P5 R1 to R7 and R9 of `2026-12-14-start-when-ready.md` are not changed. A module waiting for a
+  host answer is neither a failure nor accepted: it keeps its slot and blocks only the modules
+  that read from it.
+
+## What a host run at width above 1 does not prove
+
+R4 (cap and holds); R6 (interrupt, observer stop, budget stop, revocation); R7's ledger
+precedence; R9 Resume (a host relaunch rechecks every answer; it is not the live Resume); and
+`HandoffExecutor`'s concurrent provider sessions and shared budget. "More than one module at a
+time has not been confirmed live" in `2026-12-14-start-when-ready.md` still holds for provider
+runs.
+
+## Decisions
+
+The owner's words for these were not given to the author of this record; each is recorded as the
+coordinator relayed it.
+
+| ID | Decision |
+| :--- | :--- |
+| D1173 | Direction, above. |
+| D1182 | The spec and plan (Rev 3) are approved. |
+| D1181 | The plan's recommended answers to Q3, Q4 and Q5 are taken. Q3: host mode reads `CREDIT_OS_PARALLEL_MODULES` (P3). Q4: the live set is Caesars `earnings_update` at widths 1, 2 and 4. Q5: the mutation-testing gap on `cpos.py` is accepted while Codespaces are blocked, named in the PR body, and run when a Codespace starts. |
+| D1177 | A scoped exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md): the three live host runs of the plan's slice S5 may run on the owner's Mac, as one launcher process and at most 4 `codex exec` clients. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
+| D1178 | The live runs use the main Codex account from 2026-12-19, on `gpt-6.2-sol`, medium, ultrafast. Ceiling: 3 runs plus 1 spare, at most 108 Codex calls. |
+| D1180 | The driver's log folder (the resolved `--log-dir`) is added as a `deny` entry in Codex's permission map (spec D-2b). Nothing further is changed for the single-bundle exposure that predates this work. |
+| D1184 | Writers for this plan run on Codex `gpt-6.2-sol`, high. |
+
+Not verified: no test, gate or build was run for this record, and no run has been made with the
+change. Whether one subscription allows four concurrent `codex exec` sessions is not known; the
+plan's two-process smoke test answers it for two. How Codex on Linux resolves a nested `deny`
+under a readable root was not checked.
