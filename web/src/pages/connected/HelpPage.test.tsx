@@ -82,7 +82,6 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
 
   fireEvent.change(search, { target: { value: "spending cap" } });
   expect(screen.getByText(/No help topics match/i)).toBeVisible();
-
   fireEvent.change(search, { target: { value: "RV book" } });
   expect(screen.getByRole("region", { name: "Glossary" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();

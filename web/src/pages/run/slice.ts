@@ -14,7 +14,6 @@ const PRICE_SUFFIX =
   /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=\.?\s|\.?$)/gu;
 const PRICE_CLAUSE =
   / when the run reached its cap| at the cap| and nothing was spent|, not in the spend| or change what it spends; the cap still applies/gu;
-
 /** Hide pricing in legacy saved prose while retaining module timings and reporting currencies. */
 export function withoutRunPricing(text: string) {
   return text

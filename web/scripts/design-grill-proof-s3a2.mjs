@@ -59,13 +59,11 @@ async function checkPurposeCards(page, buffer, endpoint, theme, width, artifacts
   await page.getByText("1 document inspected, 0 ignored.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Continue to purpose", exact: true }).click();
   await page.getByRole("heading", { name: "Purpose", exact: true }).waitFor();
-
   const group = page.getByRole("radiogroup", { name: "Pathway" });
   await group.waitFor();
   await assertCleanCards(page, group, 9);
   await assertPresetMetadata(group.locator("label"));
   assert.ok(await fits(page));
-
   await page
     .getByRole("group", { name: "Run form level" })
     .getByRole("button", { name: "Advanced", exact: true })
@@ -90,14 +88,12 @@ async function checkOpsPages(page, endpoint, theme, width, artifacts, channel) {
   assert.doesNotMatch(await pathways.innerText(), /Unavailable/i);
   assert.doesNotMatch(await page.locator("main").innerText(), NO_OPS_PRICE);
   await shot(page, artifacts, channel, theme, width, "admin");
-
   await page.goto(new URL("/help", endpoint).href);
   await page.getByRole("heading", { level: 1, name: "Help", exact: true }).waitFor();
   const helpText = await page.locator("main").innerText();
   assert.match(helpText, /A live run calls the configured model provider\./u);
   assert.doesNotMatch(helpText, NO_OPS_PRICE);
   await shot(page, artifacts, channel, theme, width, "help");
-
   await page.goto(new URL("/landing", endpoint).href);
   await page.getByRole("heading", { level: 1, name: /Governed credit analysis/u }).waitFor();
   await page.locator("dd span").first().waitFor();
