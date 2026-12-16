@@ -57,7 +57,7 @@ const base = { rows, rvLoaded: true, onToggleExpand: vi.fn(), onTrace: vi.fn() }
 const scP = { ...base, groups: [g0] };
 const tbl = (name: string) => screen.getByRole("table", { name });
 const rowBy = (name: string, rx: RegExp) => within(tbl(name)).getByRole("row", { name: rx });
-const factor = (card: ReturnType<typeof within>, name: string) => {
+const factor = (card: Pick<typeof screen, "getByRole">, name: string) => {
   const row = within(card.getByRole("list")).getByText(name).closest("li");
   if (!row) throw new Error(`Missing factor row for ${name}`);
   return row;
