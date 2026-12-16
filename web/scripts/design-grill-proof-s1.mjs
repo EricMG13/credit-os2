@@ -109,6 +109,11 @@ export async function checkDesignGrillS1({ context, endpoint, artifacts, channel
       assert.equal(await page.getByTestId("paired-delta-card").count(), 0);
       assert.equal(await page.locator("[data-cohort-notes]").count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const controls = page
+        .locator(".cs-cov-card")
+        .filter({ has: page.getByRole("heading", { name: "Controls", exact: true }) });
+      const overflow = await controls.evaluate((card) => card.scrollWidth - card.clientWidth);
+      assert.ok(overflow <= 0, `Controls overflow at ${theme}/${width} by ${overflow}px`);
       await shot(`${theme}-${width}`);
       await page.getByTestId("hit-column-1").hover();
       assert.doesNotMatch(await page.getByTestId("trend-tooltip").innerText(), /computed/i);

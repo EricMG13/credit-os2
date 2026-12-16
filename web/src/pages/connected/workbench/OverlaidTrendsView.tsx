@@ -83,7 +83,7 @@ const single = (label: string, value: string, options: Options, set: (v: string)
   const items = options.map(([key, text]) => h("option", { key, value: key }, text));
   return h(
     "label",
-    { className: "grid gap-1 text-small text-text-small-strong" },
+    { className: "grid grid-cols-1 gap-1 text-small text-text-small-strong" },
     label,
     h("select", { className: field, value, onChange }, items),
   );
@@ -212,7 +212,7 @@ function MultiSelectPicker({
     "inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-ds-xs px-2 font-medium hover:bg-surface-subtle disabled:cursor-not-allowed disabled:text-text-disabled outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2";
   const capNote = max !== undefined ? ` (max ${String(max)})` : "";
   return (
-    <div className="grid gap-1.5">
+    <div className="grid grid-cols-1 gap-1.5">
       <span id={labelId} className="text-small text-text-small-strong">
         {label}
       </span>
@@ -680,7 +680,7 @@ export function OverlaidTrendsView(p: Props) {
     className: `size-4 accent-[var(--color-action)] ${focusRing}`,
   });
   const grid = "cs-cov-card col-span-12 grid min-w-0 gap-3";
-  const rails = { disabled: revisionPending, className: "grid gap-3" };
+  const rails = { disabled: revisionPending, className: "grid min-w-0 grid-cols-1 gap-3" };
   const issuerControl = combo
     ? single("Issuer", entities[0] ?? "", [...names], (v) => {
         setPicked(v ? [v] : []);
@@ -790,7 +790,7 @@ export function OverlaidTrendsView(p: Props) {
   return (
     <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       {controls && (
-        <div className={`${grid} @4xl:col-span-3`}>
+        <div className={`${grid} @4xl:col-span-3 @4xl:@max-5xl:col-span-4`}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-small font-semibold text-text-primary">Controls</h3>
             {toggleBtn}
@@ -798,7 +798,7 @@ export function OverlaidTrendsView(p: Props) {
           {h("fieldset", rails, ...inputs)}
         </div>
       )}
-      <section className={`${grid} ${controls ? "@4xl:col-span-9" : ""}`}>
+      <section className={`${grid} ${controls ? "@4xl:col-span-9 @4xl:@max-5xl:col-span-8" : ""}`}>
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {!controls && toggleBtn}
