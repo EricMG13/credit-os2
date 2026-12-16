@@ -47,7 +47,7 @@ it("S6-022 uses the spacing ladder for the document pictogram and context field"
 it("S6-022 uses a full spacing step between the Submit dialog's heading and text", () => {
   showFixture("/run/start/start");
   fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
-  expect(screen.getByRole("heading", { name: "Start a paid run?" }).parentElement).toHaveClass(
+  expect(screen.getByRole("heading", { name: "Start this run?" }).parentElement).toHaveClass(
     "gap-1",
   );
 });

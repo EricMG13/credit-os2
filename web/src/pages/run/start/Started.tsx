@@ -1,18 +1,13 @@
 import { useEffect, useRef } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { TextLink } from "../TextLink";
-import type { StartDraft } from "../slice";
+import { type StartDraft, withoutRunPricing } from "../slice";
 
 type Step = Extract<StartDraft, { step: "started" }>;
 
-/** The Run started panel: the info alert holds the saved-example line and the two links (the kit
- *  Alert's action slot takes any node), and a line on closing the page in a live run. Nothing
- *  animates. Confirming Submit unmounts the Submit button, which had focus, so the panel takes it on
- *  mount: the alert's title (the kit Alert's one `strong`), made focusable by script only, so a
- *  screen reader says what happened and Tab goes on to the first link. */
+/** Focus the alert's title on mount so a screen reader announces it and Tab reaches its links. */
 export function Started({ issuer, draft }: { issuer: string; draft: Step }) {
   const panel = useRef<HTMLDivElement>(null);
-  const summaryText = draft.text.replace(/\s*Spending stops at USD \d[\d,]*(?:\.\d+)?\.?/, "");
   useEffect(() => {
     const title = panel.current?.querySelector("strong");
     if (title == null) return;
@@ -25,15 +20,17 @@ export function Started({ issuer, draft }: { issuer: string; draft: Step }) {
         tone="info"
         title={draft.title}
         action={
-          <div className="flex flex-wrap gap-3">
-            <TextLink href={`#/run/activity/${draft.activity}`}>Watch run activity</TextLink>
-            <TextLink href="#/" grey>
-              Back to the library
-            </TextLink>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-3">
+              <TextLink href={`#/run/activity/${draft.activity}`}>Watch run activity</TextLink>
+              <TextLink href="#/" grey>
+                Back to the library
+              </TextLink>
+            </div>
           </div>
         }
       >
-        {summaryText}
+        {withoutRunPricing(draft.text)}
         <span className="mt-1 block">This page shows a saved example, so no run was started.</span>
       </Alert>
       <p className="text-sm text-text-tertiary">

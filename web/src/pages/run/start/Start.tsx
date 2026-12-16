@@ -40,8 +40,8 @@ export function Submit({
     <SubmitConfirmation
       label="Submit run"
       confirm={{
-        title: confirm.title,
-        text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
+        title: "Start this run?",
+        text: "Review the approved summary.",
         action: "Start run",
       }}
       note={SAVED_EXAMPLE_SUBMIT}
@@ -72,7 +72,7 @@ export function SubmitConfirmation({
   isDisabled: boolean;
   describedBy?: string;
   className?: string;
-  /** A confirmation for a no-cost test: a calm mark, not a warning. */
+  /** A confirmation that spends nothing (a synthetic test): a calm mark, not a warning. */
   noCost?: boolean;
   /** What is being started, restated where it is confirmed. */
   facts?: readonly (readonly [term: string, value: string])[];
@@ -149,8 +149,8 @@ export function SubmitConfirmation({
 }
 
 /**
- * The dialog's Cancel, which takes the focus when the dialog opens: the default choice is the least
- * destructive action (per the WAI-ARIA alert dialog pattern).
+ * The dialog's Cancel, which takes the focus when the dialog opens: the default choice is the one
+ * that spends nothing (the WAI-ARIA alert dialog pattern focuses the least destructive action).
  */
 function CancelButton({ onPress }: { onPress: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);

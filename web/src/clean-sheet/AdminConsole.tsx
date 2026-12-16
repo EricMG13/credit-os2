@@ -218,10 +218,7 @@ export function AdminConsole({
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <section aria-label="Configured pathways" className="cs-ops-card lg:col-span-7">
-          <h2
-            id="configured-pathways-title"
-            className="mb-3 text-h4 font-semibold text-text-primary"
-          >
+          <h2 id="pathways-title" className="mb-3 text-h4 font-semibold text-text-primary">
             Configured pathways
           </h2>
           {loading && !data ? (
@@ -229,13 +226,13 @@ export function AdminConsole({
           ) : (
             <div className="overflow-x-auto">
               <table
-                aria-labelledby="configured-pathways-title"
+                aria-labelledby="pathways-title"
                 className="w-full border-collapse text-left text-small"
               >
                 <thead>
                   <tr className="border-b border-[var(--cs-border)] text-caption text-text-small-strong">
                     <th className="py-2 pr-3 font-medium">Pathway</th>
-                    <th className="py-2 pl-3 text-right font-medium">Base modules</th>
+                    <th className="px-3 py-2 text-right font-medium">Base modules</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--cs-border)]">
@@ -246,7 +243,7 @@ export function AdminConsole({
                         <td className="py-2.5 pr-3 font-medium text-text-primary">
                           {pathway.label}
                         </td>
-                        <td className="py-2.5 pl-3 text-right tabular-nums text-text-primary">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-text-primary">
                           {id === "custom" ? "Analyst selection" : String(moduleCount)}
                         </td>
                       </tr>

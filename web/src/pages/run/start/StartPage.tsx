@@ -3,7 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../../source";
 import { TextLink } from "../TextLink";
-import { readSlice, type StartDraft } from "../slice";
+import { readSlice, type StartDraft, withoutRunPricing } from "../slice";
 import { Confirm } from "./Confirm";
 import { Context } from "./Context";
 import { Documents } from "./Documents";
@@ -31,7 +31,7 @@ function Actions({ draft }: { draft: StartDraft }) {
       <div className="flex flex-wrap items-center gap-3">
         {nextBlocked === null ? null : (
           <span id={reasonId} className="text-sm text-text-secondary">
-            {nextBlocked}
+            {withoutRunPricing(nextBlocked) || "This draft cannot continue."}
           </span>
         )}
         {draft.step === "start" ? (

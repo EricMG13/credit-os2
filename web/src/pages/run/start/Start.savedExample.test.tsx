@@ -14,10 +14,10 @@ describe("the static Submit dialog", () => {
   it("names the saved example and says confirming starts no run, after the dialog text", () => {
     showFixture("/run/start/start");
     fireEvent.click(screen.getByRole("button", { name: SUBMIT }));
-    const dialog = screen.getByRole("dialog", { name: "Start a paid run?" });
+    const dialog = screen.getByRole("dialog", { name: "Start this run?" });
     const text = within(dialog).getByText(/saved example/i);
     expect(text).toHaveTextContent("This page shows a saved example: confirming starts no run.");
-    expect(dialog).toHaveTextContent("what it has spent cannot be taken back");
+    expect(dialog).toHaveTextContent("Review the approved summary.");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 });
@@ -27,11 +27,7 @@ describe("the connected Submit dialog", () => {
     render(
       <SubmitConfirmation
         label="Submit"
-        confirm={{
-          title: "Start a paid run?",
-          text: "Once it starts, it calls the configured model provider.",
-          action: "Start",
-        }}
+        confirm={{ title: "Start a paid run?", text: "It can cost up to USD 25.", action: "Start" }}
         isDisabled={false}
         onConfirm={() => undefined}
       />,

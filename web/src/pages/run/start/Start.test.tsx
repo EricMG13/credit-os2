@@ -46,12 +46,8 @@ describe("Start (frame 06)", () => {
 
   it("opens a dialog named by its title, with the text and both buttons", () => {
     fireEvent.click(screen.getByRole("button", { name: SUBMIT }));
-    const dialog = screen.getByRole("dialog", { name: "Start a paid run?" });
-    expect(
-      within(dialog).getByText(
-        "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
-      ),
-    ).toBeVisible();
+    const dialog = screen.getByRole("dialog", { name: "Start this run?" });
+    expect(within(dialog).getByText("Review the approved summary.")).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Start run" })).toBeEnabled();
   });
@@ -203,7 +199,7 @@ describe("Start with a blocked draft", () => {
     show("/run/start/start", slice);
     const submit = screen.getByRole("button", { name: SUBMIT });
     expect(submit).toBeDisabled();
-    const reason = screen.getByText("The spending cap is used up.");
+    const reason = screen.getByText("This draft cannot continue.");
     expect(submit.getAttribute("aria-describedby")).toBe(reason.id);
     fireEvent.click(submit);
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -1,77 +1,59 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountSettings } from "../pages/connected/AccountSettings";
 import { HelpPage } from "../pages/connected/HelpPage";
 import { Workspace } from "../pages/connected/Workspace";
-import { showFixture } from "../pages/run/test-helpers";
+import type { StartDraft } from "../pages/run/slice-start";
+import { runFixture, show, showFixture } from "../pages/run/test-helpers";
 import { AdminConsole } from "./AdminConsole";
 import { LandingPage } from "./LandingPage";
 
-const FORBIDDEN_COPY = new RegExp(
-  [
-    "USD",
-    "Spending cap",
-    "Pathway USD caps",
-    "pathway caps",
-    "View AI spend",
-    "cost-capped",
-    "up to the reviewed cap",
-    "monthly AI cap",
-    "per-run spending cap",
-    "spends money",
-    "spends nothing",
-    "nothing was spent",
-  ].join("|"),
-  "i",
-);
+const FORBIDDEN_COPY = /USD|Spend(?:s|ing)?|spent|\b(?:caps?|prices?)\b|cost-capped/i;
+const STATIC_PRICE = /USD|\p{Sc}\s*\d|\b(?:caps?|spend\w*|spent|costs?|price\w*|paid|budget)\b/iu;
+
+function stubReads(responses: Record<string, unknown>, missing = 404) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+      const body = Object.hasOwn(responses, url) ? responses[url] : undefined;
+      return Promise.resolve(
+        body === undefined ? new Response(null, { status: missing }) : Response.json(body),
+      );
+    }),
+  );
+}
 
 afterEach(() => {
   cleanup();
-  window.location.hash = "";
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price or cap UI", () => {
   it("AdminConsole shows Configured pathways without caps even when context has caps", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
-        if (url === "/auth/me") {
-          return Promise.resolve(
-            Response.json({ account: { id: 1, display_name: "Ada", profile_type: "admin" } }),
-          );
-        }
-        if (url === "/connected/context") {
-          return Promise.resolve(
-            Response.json({
-              run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
-              identity: { issuer_name: "", issuer_id: "" },
-              copilot_models: { gpt: ["balanced"] },
-              submission_caps_usd: {
-                lite_credit_assessment: "20",
-                credit_snapshot: "30",
-                deep_credit_assessment: "50",
-                credit_screening: "10",
-                custom: "50",
-              },
-              run_access: { can_prepare: true, analyst_name: "Ada" },
-            }),
-          );
-        }
-        return Promise.resolve(new Response(null, { status: 404 }));
-      }),
-    );
-
+    stubReads({
+      "/auth/me": { account: { id: 1, display_name: "Ada", profile_type: "admin" } },
+      "/connected/context": {
+        run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+        identity: { issuer_name: "", issuer_id: "" },
+        copilot_models: { gpt: ["balanced"] },
+        submission_caps_usd: {
+          lite_credit_assessment: "20",
+          credit_snapshot: "30",
+          deep_credit_assessment: "50",
+          credit_screening: "10",
+          custom: "50",
+        },
+        run_access: { can_prepare: true, analyst_name: "Ada" },
+      },
+    });
     const { container } = render(<AdminConsole mode="live" readOnly={false} signIn signal />);
-    const region = await screen.findByRole("region", { name: "Configured pathways" });
-    expect(
-      within(region).getByRole("heading", { level: 2, name: "Configured pathways" }),
-    ).toBeVisible();
-    const headerCells = await within(region).findAllByRole("columnheader");
-    const headers = headerCells.map((cell) => cell.textContent.trim());
-    expect(headers).toEqual(["Pathway", "Base modules"]);
+    const name = "Configured pathways";
+    const region = await screen.findByRole("region", { name });
+    expect(within(region).getByRole("heading", { level: 2, name })).toBeVisible();
+    const headers = await within(region).findAllByRole("columnheader");
+    expect(headers.map((cell) => cell.textContent.trim())).toEqual(["Pathway", "Base modules"]);
     expect(await screen.findByRole("link", { name: "RV book settings" })).toBeVisible();
     expect(
       screen.getByText("Review run access, configured pathways, and model routing."),
@@ -85,23 +67,13 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
   it.each(["admin", "analyst"] as const)(
     "AccountSettings omits spend and cap wording for %s",
     async (profile) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn((input: RequestInfo | URL) => {
-          const url =
-            typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
-          if (url === "/auth/me") {
-            return Promise.resolve(
-              Response.json({ account: { id: 2, display_name: "Casey", profile_type: profile } }),
-            );
-          }
-          if (url === "/signal/api/admin/sources/pending-count") {
-            return Promise.resolve(Response.json({ pending: 1 }));
-          }
-          return Promise.resolve(new Response(null, { status: 503 }));
-        }),
+      stubReads(
+        {
+          "/auth/me": { account: { id: 2, display_name: "Casey", profile_type: profile } },
+          "/signal/api/admin/sources/pending-count": { pending: 1 },
+        },
+        503,
       );
-
       const { container } = render(
         <AccountSettings signIn readOnly={false} signal profileRevision={0} />,
       );
@@ -125,28 +97,16 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     ).toBeVisible();
     expect(help.container).not.toHaveTextContent(FORBIDDEN_COPY);
     cleanup();
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
-        if (url === "/connected/library") {
-          return Promise.resolve(Response.json({ catalogue: { real: [] } }));
-        }
-        if (url === "/connected/activity") {
-          return Promise.resolve(
-            Response.json({
-              updated: "2026-11-28T10:00:00Z",
-              held: "",
-              ended_total: 0,
-              runs: [],
-              ended: [],
-            }),
-          );
-        }
-        return Promise.resolve(new Response(null, { status: 404 }));
-      }),
-    );
+    stubReads({
+      "/connected/library": { catalogue: { real: [] } },
+      "/connected/activity": {
+        updated: "2026-11-28T10:00:00Z",
+        held: "",
+        ended_total: 0,
+        runs: [],
+        ended: [],
+      },
+    });
     const landing = render(<LandingPage readOnly={false} signal />);
     expect(await screen.findByText(/^Activity updated /)).toBeVisible();
     expect(
@@ -154,7 +114,6 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     ).toBeVisible();
     expect(landing.container).not.toHaveTextContent(FORBIDDEN_COPY);
     cleanup();
-
     const workspace = render(<Workspace signal admin />);
     expect(await screen.findByText(/^Updated /)).toBeVisible();
     expect(
@@ -165,30 +124,49 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     expect(workspace.container).not.toHaveTextContent(FORBIDDEN_COPY);
   });
 
-  it("static /run/start/start and /run/start/started omit cap bars and run-price copy", () => {
+  it("static Confirm keeps the issuer currency as the only USD text", () => {
+    const { slice } = runFixture() as { slice: { drafts: StartDraft[] } };
+    const rows = slice.drafts.find((draft) => draft.step === "confirm")?.groups.at(0)?.rows;
+    if (!rows) throw new Error("Missing Confirm fixture rows");
+    rows.push({ label: "Spending cap", value: "USD 30.00" });
+    show("/run/start/confirm", slice);
+    const main = screen.getByRole("main");
+    expect(within(main).getByText("Reporting currency").parentElement).toHaveTextContent(/USD$/u);
+    expect(main.textContent.replace("USD", "")).not.toMatch(STATIC_PRICE);
+    expect(within(main).queryByRole("progressbar")).toBeNull();
+  });
+
+  it.each([
+    ["running", "5", "13"],
+    ["capped", "9", "13"],
+  ])("static activity %s keeps only the module progress bar", (id, value, max) => {
+    showFixture(`/run/activity/${id}`);
+    const main = screen.getByRole("main");
+    expect(main).not.toHaveTextContent(STATIC_PRICE);
+    const bar = within(main).getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", value);
+    expect(bar).toHaveAttribute("aria-valuemax", max);
+  });
+
+  it("static Start, its confirmation dialog and Started omit cap bars and run-price copy", () => {
     showFixture("/run/start/start");
-    const startCard = screen.getByRole("heading", { level: 2, name: "Start" }).closest(".shadow-1");
-    if (!(startCard instanceof HTMLElement)) throw new Error("missing start card");
-    const readiness = screen.getByRole("complementary", { name: "Readiness" });
+    const main = screen.getByRole("main");
+    const recap = "Everything is ready. Review the recap below before starting the run.";
+    expect(within(main).getByText(recap)).toBeVisible();
+    expect(within(main).queryByRole("progressbar")).toBeNull();
+    expect(main).not.toHaveTextContent(STATIC_PRICE);
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent(STATIC_PRICE);
+    expect(within(dialog).queryByRole("progressbar")).toBeNull();
+    cleanup();
+    showFixture("/run/start/started");
     expect(
-      within(startCard).getByText(
-        "Everything is ready. Review the recap below before starting the run.",
+      within(screen.getByRole("status")).getByText(
+        "This page shows a saved example, so no run was started.",
       ),
     ).toBeVisible();
-    expect(within(readiness).queryByRole("progressbar")).toBeNull();
-    expect(startCard).not.toHaveTextContent(FORBIDDEN_COPY);
-    expect(readiness).not.toHaveTextContent(FORBIDDEN_COPY);
-    cleanup();
-
-    showFixture("/run/start/started");
-    const status = screen.getByRole("status");
-    const startedReadiness = screen.getByRole("complementary", { name: "Readiness" });
-    expect(
-      within(status).getByText("This page shows a saved example, so no run was started."),
-    ).toBeVisible();
-    expect(within(status).queryByRole("progressbar")).toBeNull();
-    expect(within(startedReadiness).queryByRole("progressbar")).toBeNull();
-    expect(status).not.toHaveTextContent(FORBIDDEN_COPY);
-    expect(startedReadiness).not.toHaveTextContent(FORBIDDEN_COPY);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("main")).not.toHaveTextContent(STATIC_PRICE);
   });
 });
