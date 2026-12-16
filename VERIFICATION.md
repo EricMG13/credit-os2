@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Coverage trend controls at narrow desktop widths
+
+- Scope is Coverage → Charts & compare → Overlaid Trends, with the controls open. The browser proof measures horizontal overflow on the controls card independently of page overflow.
+- Chrome on NVIDIA L4 measured 61 px of controls overflow at 1024 px in Light on #824's merge candidate `a839ca8c2`. [Baseline run](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-vplsd?project=credit-os2-ci-gpu-261216)
+- Chrome and Edge on NVIDIA L4 passed the same measurement on `863fee9e6` at 1024, 1280 and 1440 px in Light, Dim and Dark. The chart, controls toggle, issuer picker, and in-card trace cases in the existing browser proof also passed. [Candidate run and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-6hnvl?project=credit-os2-ci-gpu-261216)
+- **Not verified:** Browser widths below 1024 px and browsers outside the Chrome/Edge CI matrix.
+
 ## 2026-12-15 — CI-FP: front page browser proof in CI (#791, merged `88756ad1f`)
 
 - **Scope:** `web/scripts/front-proof.mjs` now runs in the `web-browser` job of CI in Chrome and Edge. The first CI run failed the sweep check (the fake clock ran exactly 1.1 s and frames land on 16 ms steps); `d73e8117b` runs the clock to 1.2 s.
