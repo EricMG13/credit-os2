@@ -10,6 +10,7 @@ import pytest
 from test_cpos_launch_host import canned, launch, printed, waiting_blocks
 from test_qa_host_codex_driver import FIXTURES
 from test_qa_host_codex_driver import case as driver_case
+from test_qa_host_codex_driver import jsonl
 
 from deploy_workflow.owners import cpos
 from tools import host_codex_driver as driver
@@ -150,8 +151,8 @@ def test_answers_each_block_in_printed_order_and_logs_each_launch(case, launcher
         assert answer.read_bytes() == reply.encode("utf-8")
         previous_answers.add(str(answer.relative_to(case.run)))
 
-    rows = case.records
-    first, last = [row for row in rows if row.get("kind") == "launch"]
+    first, last = jsonl(case.logs / "driver-launches.jsonl")
+    assert first["kind"] == last["kind"] == "launch"
     launches = [
         (row["batch"], row["exit"], row["blocks"], set(row["accepted"])) for row in (first, last)
     ]
@@ -159,7 +160,8 @@ def test_answers_each_block_in_printed_order_and_logs_each_launch(case, launcher
         (1, 3, list(modules), set()),
         (2, 0, [], set(modules)),
     ]
-    calls = [row for row in rows if row.get("kind") != "launch"]
+    calls = case.records
+    assert all(row.get("kind") != "launch" for row in calls)
     assert [(row["batch"], row["module"]) for row in calls] == [(1, module) for module in modules]
     assert 0 <= first["at_seconds"] <= last["at_seconds"] <= elapsed
     previous_end = first["at_seconds"]
