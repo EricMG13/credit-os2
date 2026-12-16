@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import re
-import sqlite3
 import stat
 import urllib.parse
 from dataclasses import dataclass, field
@@ -218,7 +217,9 @@ def _actor_refusal(error: store.StoreError) -> http_base.Reply:
     """The Admin was changed between the gate and the store: today's words."""
     if isinstance(error, store.ActorDisabled):
         return _refused(401, "sign in first")
-    return _refused(403, "only an Admin can do this")
+    if isinstance(error, store.NotAdmin):
+        return _refused(403, "only an Admin can do this")
+    raise error
 
 
 def _create_refusal(error: store.StoreError) -> http_base.Reply:
@@ -246,20 +247,21 @@ def _reset_refusal(error: store.StoreError) -> http_base.Reply:
 
 
 def _admin_reply(
-    db: sqlite3.Connection, status: int, account_id: int, invite: invites.Invite
+    status: int, summary: dict[str, object], invite: invites.Invite
 ) -> http_base.Reply:
-    """The account as an Admin sees it, at the routes' clock, and the code, shown once."""
-    summary = store.account_summary(db, account_id, states_at=utc_now())
-    if summary is None:
-        return _refused(404, "account not found")
+    """The account as an Admin sees it, at the mutation clock, and the code, shown once."""
     shown = {"code": invite.code, "expires_at": store.utc_text(invite.expires_at)}
     return _say(status, {"account": summary, "invite": shown})
 
 
 def _empty_body(handler: http_base.Handler) -> bool:
-    """Whether the request carries no body (an absent or zero ``Content-Length``)."""
+    """Whether the request carries no body (no ``Transfer-Encoding`` and absent/zero length)."""
+    if handler.headers.get_all("Transfer-Encoding"):
+        return False
+    if not handler.headers.get_all("Content-Length"):
+        return True
     try:
-        return not handler.headers.get_all("Content-Length") or handler.content_length() == 0
+        return handler.content_length() == 0
     except http_base.Reply:
         return False
 
@@ -367,6 +369,8 @@ class PasscodeRoutes:
 
     def _sign_out(self, handler: http_base.Handler) -> http_base.Reply:
         """End the request's session and clear its cookie, sent in ``cookies`` as the spec says."""
+        if not _empty_body(handler):
+            return _refused(400, "invalid sign-out request")
         name = auth_gate.session_cookie_name(handler)
         token = auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=name)
         if token is not None:
@@ -492,11 +496,16 @@ class PasscodeRoutes:
             return _refused(400, "invalid account request")
         db = store.open_db(self.accounts, create=False)
         try:
-            viewer = store.account_by_id(db, account.id)  # the gate's read may be stale by now
-            if viewer is None or viewer.disabled:
-                return _refused(401, "sign in first")
-            states = utc_now() if viewer.profile_type == "admin" else None
-            return _say(200, {"accounts": store.account_directory(db, states_at=states)})
+            db.execute("BEGIN")
+            try:
+                # The gate's read may be stale by now.
+                viewer = store.account_by_id(db, account.id)
+                if viewer is None or viewer.disabled:
+                    return _refused(401, "sign in first")
+                states = utc_now() if viewer.profile_type == "admin" else None
+                return _say(200, {"accounts": store.account_directory(db, states_at=states)})
+            finally:
+                db.rollback()
         finally:
             db.close()
 
@@ -517,7 +526,7 @@ class PasscodeRoutes:
         db = store.open_db(self.accounts, create=False)
         try:
             try:
-                made, invite = invites.create_account_as_admin(
+                summary, invite = invites.create_account_summary_as_admin(
                     db,
                     actor.id,
                     name=fields["name"],
@@ -534,7 +543,7 @@ class PasscodeRoutes:
                 invites.EmailInUse,
             ) as error:
                 return _create_refusal(error)
-            return _admin_reply(db, 201, made.id, invite)
+            return _admin_reply(201, summary, invite)
         finally:
             db.close()
 
@@ -553,7 +562,9 @@ class PasscodeRoutes:
         db = store.open_db(self.accounts, create=False)
         try:
             try:
-                reset, invite = invites.reset_as_admin(db, actor.id, target, now=utc_now())
+                summary, invite = invites.reset_summary_as_admin(
+                    db, actor.id, target, now=utc_now()
+                )
             except (
                 store.ActorDisabled,
                 store.NotAdmin,
@@ -563,6 +574,6 @@ class PasscodeRoutes:
                 invites.EmailUnusable,
             ) as error:
                 return _reset_refusal(error)
-            return _admin_reply(db, 200, reset.id, invite)
+            return _admin_reply(200, summary, invite)
         finally:
             db.close()

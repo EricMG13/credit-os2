@@ -181,11 +181,14 @@ class PendingSignIn:
     `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
     """
 
-    account_id: int | None
+    account_id: int | None = field(repr=False)
     passcode_hash: bytes = field(repr=False)
     passcode_salt: bytes = field(repr=False)
     receipt: attempts.Receipt = field(repr=False)
     matched: bool | None = field(default=None, init=False, repr=False)
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
 
 def knows_browser(db: sqlite3.Connection, email_key: str, device: str) -> bool:
@@ -228,15 +231,16 @@ def judge_sign_in(pending: PendingSignIn, typed: str) -> bool:
     `pending` is judged once: StoreError for a second judge. It is set to not matched before
     anything that can raise, so a judge that raises leaves it unable to finish.
     """
-    if pending.matched is not None:
-        raise StoreError("this sign-in was already judged")
-    pending.matched = False
-    in_rule = MIN_LENGTH <= len(typed) <= MAX_LENGTH and is_text(typed)
-    digest = hash_passcode(typed if in_rule else _NOT_A_PASSCODE, pending.passcode_salt)
-    same = hmac.compare_digest(digest, pending.passcode_hash)
-    verdict = same and in_rule and pending.account_id is not None
-    pending.matched = verdict
-    return verdict
+    with pending._lock:
+        if pending.matched is not None:
+            raise StoreError("this sign-in was already judged")
+        pending.matched = False
+        in_rule = MIN_LENGTH <= len(typed) <= MAX_LENGTH and is_text(typed)
+        digest = hash_passcode(typed if in_rule else _NOT_A_PASSCODE, pending.passcode_salt)
+        same = hmac.compare_digest(digest, pending.passcode_hash)
+        verdict = same and in_rule and pending.account_id is not None
+        pending.matched = verdict
+        return verdict
 
 
 def finish_sign_in(
@@ -258,16 +262,25 @@ def finish_sign_in(
     `pending`, or when it has already finished.
     """
     utc_text(now)  # a clock without a zone is refused before anything is read or written
-    if pending.matched is not True or pending.account_id is None:
-        raise StoreError("a sign-in needs a passcode that matched")
-    with write_transaction(db):
-        signed = None
-        if _still_signable(db, pending, pending.account_id):
-            attempts.take_back_in(db, pending.receipt)
-            signed = start_session_in(
-                db, pending.account_id, now=now, old_session=old_session, device=device
-            )
-    pending.matched = False  # reached only when the transaction completed, even with None
+    with pending._lock:
+        if pending.matched is not True or pending.account_id is None:
+            raise StoreError("a sign-in needs a passcode that matched")
+        account_id = pending.account_id
+        pending.matched = False
+    committed = False
+    try:
+        with write_transaction(db):
+            signed: SignedIn | None = None
+            if _still_signable(db, pending, account_id):
+                attempts.take_back_in(db, pending.receipt)
+                signed = start_session_in(
+                    db, account_id, now=now, old_session=old_session, device=device
+                )
+        committed = True
+    finally:
+        if not committed:
+            with pending._lock:
+                pending.matched = True
     return signed
 
 
