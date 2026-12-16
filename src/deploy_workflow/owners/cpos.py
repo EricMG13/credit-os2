@@ -1620,12 +1620,16 @@ class _ModuleLoop:
             self._start(board, pool, width)
 
     def _has_slot(self, width: int | None) -> bool:
-        """Room for one more module, counting unfinished and parked modules with the board held.
-        None means no limit. Each call reserves under the cost cap on its own."""
+        """Room for one more module with the board held. In host mode a successful check
+        occupies its slot until landing makes its consumers ready. None means no limit.
+        Each call reserves under the cost cap on its own."""
         if width is None:
             return True
+        host = self.request.execution == "host-session"
         occupied = sum(
-            module_id in self.parked or not future.done()
+            module_id in self.parked
+            or not future.done()
+            or (host and module_id not in self.handoffs and module_id not in self.failures)
             for module_id, (_, future) in self.flights.items()
         )
         return occupied < width
