@@ -118,8 +118,8 @@ it("keeps the preview reason visible and offers no Start run on a read-only prev
   snapshot.preview = { reason: "Retained test record." };
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(snapshot)));
   render(<ReportLibrary readOnly />);
-  // G-19: the state is a chip in the Report cell; the figure labels and Liquidity left with the shelf.
-  const row = within(await screen.findByRole("row", { name: /Acme/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+  const row = within(screen.getByRole("row", { name: /Acme/ }));
   expect(row.getByText("Test preview")).toBeVisible();
   expect(screen.queryByRole("link", { name: /^Start (?:a )?run$/ })).toBeNull();
   expect(screen.getByText("Retained test record.")).toBeVisible();

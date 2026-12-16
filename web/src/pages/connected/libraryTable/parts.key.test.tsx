@@ -37,13 +37,15 @@ function makeRender() {
     delta,
     state: () => <span>state chip</span>,
     expand: () => <button type="button">expand</button>,
-    open: () => <a href="/open">Open link</a>,
   };
   return { render, delta };
 }
 
 function columnOf(render: LibraryCellRender, key: string) {
-  const found = libraryColumns(render).find((c) => c.key === key);
+  const found = [
+    ...libraryColumns(render, "metrics"),
+    ...libraryColumns(render, "status"),
+  ].find((c) => c.key === key);
   if (!found) throw new Error(`column ${key} missing`);
   return found;
 }
@@ -59,43 +61,36 @@ describe("S5 key 3: library parts and columns", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  it("2: eleven columns in order, sortable except Open, numeric only for the figures", () => {
-    // O-18 revised 2026-12-02
-    const columns = libraryColumns(makeRender().render);
-    expect(columns.map((c) => c.header)).toEqual([
+  it("2: metrics and status columns in order, numeric only for the figures", () => {
+    // O-18 revised 2026-12-02; DG2-F2 two-view split 2026-12-16
+    const metrics = libraryColumns(makeRender().render, "metrics");
+    expect(metrics.map((c) => c.header)).toEqual([
       "Issuer",
-      "Sector L1",
-      "Sector L2",
-      "Report",
       "Total lev",
-      "Secured lev", // O-18 revised 2026-12-02
+      "Secured lev",
       "Net lev",
       "Int cover",
       "Rating",
-      "Next event",
-      "Open",
     ]);
-    expect(columns.map((c) => c.key)).toEqual([
-      "issuer",
-      "sectorL1",
-      "sectorL2",
-      "report",
-      "totalLev",
-      "securedLev", // O-18 revised 2026-12-02
-      "netLev",
-      "intCover",
-      "rating",
-      "nextEvent",
-      "open",
-    ]);
-    expect(columns.map((c) => c.header)).not.toContain("Senior lev");
-    expect(columns.map((c) => c.header)).not.toContain("Liquidity");
-    expect(columns.filter((c) => c.sortable !== true).map((c) => c.header)).toEqual(["Open"]);
-    expect(columns.filter((c) => c.numeric === true).map((c) => c.header)).toEqual([
+    expect(metrics.filter((c) => c.numeric === true).map((c) => c.header)).toEqual([
       "Total lev",
-      "Secured lev", // O-18 revised 2026-12-02
+      "Secured lev",
       "Net lev",
       "Int cover",
+    ]);
+    const status = libraryColumns(
+      { ...makeRender().render, completeness: () => <span>chips</span> },
+      "status",
+    );
+    expect(status.map((c) => c.header)).toEqual([
+      "Issuer",
+      "Latest run",
+      "Completeness",
+      "Rating",
+      "Next event",
+    ]);
+    expect(status.filter((c) => c.sortable !== true).map((c) => c.header)).toEqual([
+      "Completeness",
     ]);
   });
 

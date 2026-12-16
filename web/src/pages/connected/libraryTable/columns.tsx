@@ -9,6 +9,8 @@ import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
 import { IssuerNameLink } from "../IssuerNameLink";
 import { qualifierSentences } from "./qualifiers";
 
+export type LibraryView = "metrics" | "status";
+
 export type LibraryCellRender = {
   /** The figure's YoY badge. Called only when the figure has `change` and `prior`. */
   delta: (figure: FigureCell) => ReactNode;
@@ -21,8 +23,6 @@ export type LibraryCellRender = {
   pin?: (row: LibraryTableRow) => ReactNode;
   /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
   reportFolder?: (row: LibraryTableRow) => string | null;
-  /** The Open link and "View in Coverage" link. */
-  open: (row: LibraryTableRow) => ReactNode;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
   gap?: (row: LibraryTableRow, field: string, reason: string, withValue?: boolean) => ReactNode;
   /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
@@ -78,26 +78,19 @@ function missing(render: LibraryCellRender, row: LibraryTableRow, field: string)
   return reason === undefined ? null : (render.gap?.(row, field, reason) ?? null);
 }
 
-/** A desk-read text value (Sector L1, Sector L2, Rating), with §6.2's stale mark when the book is a last good read. */
+/** A desk-read text value (Rating), with §6.2's stale mark when the book is a last good read. */
 function textCell(
   render: LibraryCellRender,
   field: string,
   read: (row: LibraryTableRow) => string | null,
 ) {
-  const sector = field === "sectorL1" || field === "sectorL2";
   return issuerCell(({ row }) => {
     const value = read(row);
     if (value === null) return missing(render, row, field);
     const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
     return (
-      <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
-        {sector ? (
-          <span title={value} className="max-w-[10rem] truncate">
-            {value}
-          </span>
-        ) : (
-          <span>{value}</span>
-        )}
+      <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+        <span>{value}</span>
         {row.stale ? <StaleMark /> : null}
         {note ? render.gap?.(row, field, note.reason, true) : null}
       </span>
@@ -134,24 +127,29 @@ function nextEventWords(render: LibraryCellRender, row: LibraryTableRow): ReactN
   return render.unreadable?.(row) ?? null;
 }
 
-/**
- * The eleven library columns in G-19's order. O-18 revised (lead coordinator, 2026-12-02): the
- * Senior lev column is drawn, headed "Secured lev", reading Financial foundation's "secured leverage".
- */
-export function libraryColumns(render: LibraryCellRender): DataTableColumn<LibraryDisplayRow>[] {
-  return [
+const VIEW_KEYS: Readonly<Record<LibraryView, ReadonlySet<string>>> = {
+  metrics: new Set(["issuer", "totalLev", "securedLev", "netLev", "intCover", "rating"]),
+  status: new Set(["issuer", "report", "completeness", "rating", "nextEvent"]),
+};
+
+/** Two focused 5-6 column Library views (`metrics` | `status`) avoiding sideways scroll. */
+export function libraryColumns(
+  render: LibraryCellRender,
+  view: LibraryView = "metrics",
+): DataTableColumn<LibraryDisplayRow>[] {
+  const columns: DataTableColumn<LibraryDisplayRow>[] = [
     {
       key: "issuer",
       header: "Issuer",
       sortable: true,
       pinned: true,
       cell: issuerCell((display) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap xl:gap-2 [&_[data-text]]:max-w-[9.5rem] xl:[&_[data-text]]:max-w-[14rem]">
           {render.expand(display)}
           {render.reportFolder ? (
             <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
           ) : (
-            <span title={display.row.issuer} className="max-w-[14rem] truncate">
+            <span title={display.row.issuer} className="max-w-[9.5rem] truncate xl:max-w-[14rem]">
               {display.row.issuer}
             </span>
           )}
@@ -160,26 +158,14 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
       )),
     },
     {
-      key: "sectorL1",
-      header: "Sector L1",
-      sortable: true,
-      cell: textCell(render, "sectorL1", (r) => r.sectorL1),
-    },
-    {
-      key: "sectorL2",
-      header: "Sector L2",
-      sortable: true,
-      cell: textCell(render, "sectorL2", (r) => r.sectorL2),
-    },
-    {
       key: "report",
-      header: "Report",
+      header: "Latest run",
       sortable: true,
       cell: issuerCell((display) => {
         const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
         return (
-          <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
-            <span className="max-w-[11rem] truncate" title={report}>
+          <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap xl:gap-2">
+            <span className="max-w-[6.5rem] truncate xl:max-w-[11rem]" title={report}>
               {report}
             </span>
             {render.state(display.row)}
@@ -240,9 +226,9 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
         !row.nextEvent ? (
           nextEventWords(render, row)
         ) : (
-          <span className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap">
+          <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap xl:gap-2">
             <span>{asOfDate(row.nextEvent.date)}</span>
-            <span title={row.nextEvent.label} className="max-w-[10rem] truncate">
+            <span title={row.nextEvent.label} className="max-w-[5rem] truncate xl:max-w-[10rem]">
               {row.nextEvent.label}
             </span>
             {qualified(render, row)}
@@ -251,10 +237,6 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
         ),
       ),
     },
-    {
-      key: "open",
-      header: "Open",
-      cell: issuerCell((display) => render.open(display.row)),
-    },
   ];
+  return columns.filter((column) => VIEW_KEYS[view].has(column.key));
 }

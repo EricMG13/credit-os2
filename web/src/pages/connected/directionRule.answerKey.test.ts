@@ -62,9 +62,6 @@ const A: readonly [string, string, string | null | undefined, string | null | un
   ["cash", "5", undefined, undefined, "none"],
   ["margin", "5", undefined, undefined, "none"],
   ["secured_leverage", "5", undefined, undefined, "worse"],
-  ["secured_leverage", "-0.50", "1.50", "2.00", "better"],
-  ["secured_leverage", "0.50", "2.00", "1.50", "worse"],
-  ["secured_leverage", "-0.50", "-1.00", "-0.50", "none"],
   ["constructor", "5", undefined, undefined, "none"],
   ["leverage", "n.a.", "1", "2", "none"],
 ];

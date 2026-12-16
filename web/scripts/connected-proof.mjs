@@ -30,6 +30,7 @@ import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-pr
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -2033,19 +2034,17 @@ async function checkLibrarySearch(context, endpoint) {
   library.setDefaultTimeout(15000);
   try {
     await library.goto(endpoint);
-    // G-19: the Library is a table; the search box is named "Search the library" and each row's link "Open <issuer>".
+    // G-19: Library search is "Search the library"; rows link their issuer name.
     const search = library.getByRole("searchbox", { name: "Search the library" });
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("Northbridge");
-    await library.getByRole("link", { name: /^Open Northbridge/ }).waitFor();
+    const grid = library.getByRole("grid", { name: "Library" });
+    await grid.getByRole("link", { name: /^Northbridge/ }).waitFor();
     await search.fill("zz again");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("");
-    await library
-      .getByRole("link", { name: /^Open / })
-      .first()
-      .waitFor();
+    await grid.getByRole("rowheader").first().waitFor();
   } finally {
     await library.close();
   }
@@ -3298,6 +3297,7 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS4({ context, endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),

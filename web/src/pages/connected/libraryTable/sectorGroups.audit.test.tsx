@@ -87,35 +87,27 @@ const mixed = () =>
   );
 
 describe("S1.1 E-LB-01: sector groups, unknown and unclassified last", () => {
-  it.each([
-    ["ascending", ["Energy", "Technology", "Sector not known", "Unclassified"]],
-    ["descending", ["Technology", "Energy", "Sector not known", "Unclassified"]],
-  ])("%s: named sectors, then Sector not known, then Unclassified", async (direction, order) => {
+  it("ascending: named sectors, then Sector not known, then Unclassified", async () => {
     await open(mixed());
-    const heading = screen.getByRole("columnheader", { name: /Sector L1/ });
-    fireEvent.click(heading);
-    if (direction === "descending") fireEvent.click(heading);
     const groups = screen
       .getAllByRole("button", { name: /\(\d+\)$/ })
       .map((button) =>
         (button.getAttribute("aria-label") ?? button.textContent).replace(/ \(\d+\)$/, ""),
       );
-    expect(groups).toEqual(order);
+    expect(groups).toEqual(["Energy", "Technology", "Sector not known", "Unclassified"]);
   });
 });
 
-describe("S1.1 E-LB-02: a Sector L2 reason sits on Sector L2 only", () => {
-  it("L2 missing with a stated reason: dash and a Sector L2 note; Sector L1 holds its value, no note", async () => {
+describe("S1.1 E-LB-02: sector columns removed; group bar names L1 sector", () => {
+  it("renders Charlie under its L1 group bar without Sector L1/L2 columns", async () => {
     await open(
       reply([run("c", "Charlie", true)], {
         c: { sectorL1: "Tech", sectorReason: "book gives no L2" },
       }),
     );
+    expect(screen.getByRole("button", { name: "Tech (1)" })).toBeVisible();
     const row = rowOf("Charlie");
-    expect(within(row).getByRole("button", { name: "Charlie Sector L2: gap" })).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Charlie Sector L1: gap" })).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Charlie Sector L2: gap" }));
-    expect(screen.getByText("book gives no L2")).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: /Sector L[12]: gap/ })).toBeNull();
   });
 
   it("L2 holds a value: no reason is attached to it", async () => {
@@ -130,16 +122,11 @@ describe("S1.1 E-LB-02: a Sector L2 reason sits on Sector L2 only", () => {
 });
 
 describe("S1.1 E-LB-03: no published run record", () => {
-  it("reads Sector not known with a Sector L1 note saying why, not Unclassified", async () => {
+  it("groups under Sector not known, never Unclassified, with no Sector L1 note", async () => {
     await open(mixed());
-    const row = rowOf("India NoPub");
-    expect(within(row).getByText("Sector not known")).toBeTruthy();
-    expect(within(row).queryByText("Unclassified")).toBeNull();
-    const note = within(row).getByRole("button", { name: "India NoPub Sector L1: gap" });
-    fireEvent.click(note);
-    expect(
-      screen.getByText("This issuer has no published run record to look up in the RV book."),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sector not known (1)" })).toBeVisible();
+    expect(rowOf("India NoPub")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Sector L1: gap/ })).toBeNull();
   });
 
   it("no desk configured: no such note", async () => {
