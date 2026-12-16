@@ -15,10 +15,10 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from http.client import HTTPConnection, HTTPMessage
-from http.cookies import BaseCookie, SimpleCookie
+from http.client import HTTPConnection, HTTPException, HTTPMessage
+from http.cookies import BaseCookie, CookieError, Morsel, SimpleCookie
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn, cast
+from typing import Any, NamedTuple, NoReturn
 from urllib.parse import urlsplit
 
 import pytest
@@ -51,22 +51,55 @@ class Paths(NamedTuple):
     accounts: Path
 
 
+@dataclass(frozen=True, repr=False)
+class _Secret[T]:
+    value: T
+
+    def __repr__(self) -> str:
+        return "<redacted>"
+
+
 @dataclass(frozen=True)
 class Reply:
     status: int
     headers: HTTPMessage = field(repr=False)
     body: bytes = field(repr=False)
 
-    @property
-    def json(self) -> dict[str, Any]:
-        return cast("dict[str, Any]", json.loads(self.body))
+    def _json(self) -> _Secret[Any]:
+        try:
+            return _Secret[Any](json.loads(self.body))
+        except ValueError:
+            pytest.fail("HTTP fixture response was not valid JSON", pytrace=False)
+
+    def json_field(self, *keys: str) -> Any:
+        field = self._json()
+        for key in keys:
+            field = _Secret[Any](field.value[key])
+        return field.value
+
+    def has_error(self, message: str) -> bool:
+        payload: object = self._json().value
+        return payload == {"error": message}
 
     @property
-    def cookies(self) -> BaseCookie[str]:
-        parsed = SimpleCookie()
-        for header in self.headers.get_all("Set-Cookie", []):
-            parsed.load(header)
+    def cookie_count(self) -> int:
+        return len(self.headers.get_all("Set-Cookie", []))
+
+    @property
+    def cookies(self) -> _Secret[BaseCookie[str]]:
+        parsed: _Secret[BaseCookie[str]] = _Secret(SimpleCookie())
+        try:
+            for header in map(_Secret[str], self.headers.get_all("Set-Cookie", [])):
+                parsed.value.load(header.value)
+        except CookieError:
+            pytest.fail("HTTP fixture response had a malformed cookie", pytrace=False)
         return parsed
+
+    def cookie(self, name: str) -> _Secret[Morsel[str]]:
+        return _Secret(self.cookies.value[name])
+
+    def session_token(self) -> _Secret[str]:
+        return _Secret(self.cookie(SESSION).value.value)
 
 
 @dataclass(frozen=True)
@@ -78,18 +111,24 @@ class Client:
         self,
         method: str,
         path: str,
-        body: dict[str, str] | None = None,
-        headers: dict[str, str] | None = None,
+        body: _Secret[dict[str, str]] | None = None,
+        headers: _Secret[dict[str, str]] | None = None,
     ) -> Reply:
         origin = self.origin or f"http://localhost:{self.port}"
-        defaults = {"Host": urlsplit(origin).netloc, "Origin": origin}
-        data = None if body is None else json.dumps(body).encode()
-        if data is not None:
+        defaults = {"Host": urlsplit(origin).netloc}
+        if method != "GET":
+            defaults["Origin"] = origin
+        if body is not None:
             defaults["Content-Type"] = "application/json"
-        with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as connection:
-            connection.request(method, path, data, defaults | (headers or {}))
-            with connection.getresponse() as reply:
-                return Reply(reply.status, reply.msg, reply.read())
+        data = _Secret(None if body is None else json.dumps(body.value).encode())
+        wire_headers = _Secret(defaults | ({} if headers is None else headers.value))
+        try:
+            with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as connection:
+                connection.request(method, path, data.value, wire_headers.value)
+                with connection.getresponse() as reply:
+                    return Reply(reply.status, reply.msg, reply.read())
+        except (HTTPException, OSError, ValueError) as error:
+            pytest.fail(f"HTTP fixture request failed: {type(error).__name__}", pytrace=False)
 
 
 @contextmanager
@@ -109,7 +148,7 @@ def paths(tmp_path: Path) -> Paths:
     root.mkdir()
     web.mkdir()
     (web / "index.html").write_text(
-        "<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'none'\">"
+        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
         "</head><body>Workspace</body></html>",
         encoding="utf-8",
     )
@@ -139,7 +178,11 @@ def start_cli(
     flags: list[str],
     inspect: Callable[[Client, str], None],
 ) -> None:
+    calls = 0
+
     def inspect_started_service(_scheduler: object) -> NoReturn:
+        nonlocal calls
+        calls += 1
         output = capsys.readouterr()
         port = urlsplit(output.out.strip()).port
         assert port is not None
@@ -151,22 +194,25 @@ def start_cli(
     monkeypatch.setattr(launcher, "serve", partial(react_frontend.serve, web=paths.web))
     monkeypatch.setattr(service, "_loop", inspect_started_service)
     launcher.main()
+    assert calls == 1
 
 
 def forbid_start(*_args: object, **_kwargs: object) -> NoReturn:
     pytest.fail("a refused start reached the scheduler, store or models request", pytrace=False)
 
 
-def session_header(token: str) -> dict[str, str]:
-    return {"Cookie": f"{SESSION}={token}"}
+def session_header(token: _Secret[str]) -> _Secret[dict[str, str]]:
+    return _Secret({"Cookie": f"{SESSION}={token.value}"})
 
 
-def session_key(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+def session_key(token: _Secret[str]) -> str:
+    return hashlib.sha256(token.value.encode()).hexdigest()
 
 
 def schema_version(db: sqlite3.Connection) -> int:
-    return int(db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0])
+    row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 def version_three(folder: Path, monkeypatch: pytest.MonkeyPatch) -> sqlite3.Connection:
@@ -233,13 +279,16 @@ def test_k42_migration_ends_v3_session(paths: Paths, monkeypatch: pytest.MonkeyP
     with closing(version_three(paths.accounts, monkeypatch)) as db:
         assert schema_version(db) == 3
         account = make_account(db, "Migration Reader", "migration@example.org", now=now)
-        token = sessions.mint_session(db, account.id, now=now)
-        assert sessions.session_account(db, token, now=now) == account
+        token = _Secret(sessions.mint_session(db, account.id, now=now))
+        current = sessions.session_account(db, token.value, now=now)
+        assert current == account
         original = db.execute("SELECT created_at, last_used_at FROM sessions").fetchone()
+        assert original is not None
 
     with closing(store.open_db(paths.accounts)) as db:
         assert schema_version(db) == 4
-        assert sessions.session_account(db, token, now=now) is None
+        current = sessions.session_account(db, token.value, now=now)
+        assert current is None
         assert store.account_by_id(db, account.id) == account
         kept = db.execute(
             "SELECT created_at, last_used_at, expires_at FROM sessions WHERE token_hash=?",
@@ -251,6 +300,17 @@ def test_k42_migration_ends_v3_session(paths: Paths, monkeypatch: pytest.MonkeyP
             "AND name IN ('passcodes', 'registration_attempts')"
         ).fetchall()
         assert removed == []
+
+
+def assert_cookie(cookie: _Secret[Morsel[str]], *, max_age: str, secure: bool) -> None:
+    actual: tuple[object, ...] = (
+        cookie.value["httponly"],
+        cookie.value["samesite"],
+        cookie.value["path"],
+        cookie.value["max-age"],
+        cookie.value["secure"],
+    )
+    assert actual == (True, "Lax", "/", max_age, True if secure else "")
 
 
 def test_k43_office_origin_and_cookies(paths: Paths) -> None:
@@ -265,21 +325,29 @@ def test_k43_office_origin_and_cookies(paths: Paths) -> None:
         email = "office@example.org"
         with closing(store.open_db(paths.accounts)) as db:
             make_account(db, "Office Reader", email, now=now)
-        payload = {"email": email, "passcode": PASSCODE}
+        payload = _Secret({"email": email, "passcode": PASSCODE})
         path = "/auth/sign-in"
         wrong_origin = client.request(
-            "POST", path, payload, {"Origin": "https://other.example.org"}
+            "POST", path, payload, _Secret({"Origin": "https://other.example.org"})
         )
         assert wrong_origin.status == 403
         for host in ("other.example.org", f"127.0.0.1:{client.port}"):
-            assert client.request("GET", "/sign-in", headers={"Host": host}).status == 403
+            assert client.request("GET", "/sign-in", headers=_Secret({"Host": host})).status == 403
+        assert client.request("GET", "/sign-in").status == 200
         reply = client.request("POST", path, payload)
 
     assert reply.status == 200
-    assert len(reply.headers.get_all("Set-Cookie", [])) == 2
-    cookies = reply.cookies
-    assert set(cookies) == {"__Host-credit_os_session", "__Host-credit_os_device"}
-    assert all(morsel["secure"] and morsel["path"] == "/" for morsel in cookies.values())
+    assert reply.cookie_count == 2
+    cookie_names = set(reply.cookies.value)
+    assert cookie_names == {"__Host-credit_os_session", "__Host-credit_os_device"}
+    assert_cookie(reply.cookie("__Host-credit_os_session"), max_age="2592000", secure=True)
+    assert_cookie(reply.cookie("__Host-credit_os_device"), max_age="34560000", secure=True)
+    has_domain = any(
+        part.strip().partition("=")[0].lower() == "domain"
+        for header in reply.headers.get_all("Set-Cookie", [])
+        for part in header.split(";")[1:]
+    )
+    assert not has_domain
 
 
 def test_k44_session_renews_then_expires(paths: Paths) -> None:
@@ -292,21 +360,23 @@ def test_k44_session_renews_then_expires(paths: Paths) -> None:
     ):
         now = datetime.now(UTC)
         account = make_account(db, "Session Reader", "session@example.org", now=now)
-        token = sessions.mint_session(db, account.id, now=now - timedelta(minutes=61))
+        token = _Secret(sessions.mint_session(db, account.id, now=now - timedelta(minutes=61)))
         headers = session_header(token)
         reply = client.request("GET", "/auth/me", headers=headers)
         assert reply.status == 200
-        assert len(reply.headers.get_all("Set-Cookie", [])) == 1
-        refreshed = reply.cookies[SESSION]
-        same_token = secrets.compare_digest(refreshed.value, token)
+        assert reply.cookie_count == 1
+        refreshed = reply.cookie(SESSION)
+        same_token = secrets.compare_digest(refreshed.value.value, token.value)
         assert same_token
-        assert refreshed["max-age"] == "2592000"
+        assert_cookie(refreshed, max_age="2592000", secure=False)
         assert reply.headers["Cache-Control"] == "no-store"
         assert sessions.SESSION_LENGTH == DAY_30
         key = session_key(token)
-        last, expiry = db.execute(
+        row = db.execute(
             "SELECT last_used_at, expires_at FROM sessions WHERE token_hash=?", (key,)
         ).fetchone()
+        assert row is not None
+        last, expiry = row
         assert datetime.fromisoformat(last) >= now
         assert datetime.fromisoformat(expiry) - datetime.fromisoformat(last) == DAY_30
 
@@ -323,10 +393,9 @@ def test_k44_session_renews_then_expires(paths: Paths) -> None:
 
 
 def test_k45_removed_cli_is_a_usage_error(paths: Paths) -> None:
-    env = os.environ | {ACCOUNTS: str(paths.accounts)}
     result = subprocess.run(
         [sys.executable, "-m", "deploy_workflow.accounts", "passcode", "set", "admin"],
-        env=env,
+        env=os.environ | {ACCOUNTS: str(paths.accounts)},
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

@@ -14,8 +14,10 @@ const removedRoutes = /^\/auth\/(start|callback|passcode)(?:[/?#]|$)/u;
 const retiredCopy = /\bEntra\b|Access passcode|Use passcode|Analyst code|apply an Admin passcode/i;
 let transport: Server | undefined;
 
-// JSDOM has no same-origin HTTP server. Resolve relative addresses to this loopback fixture,
-// then let fetch perform the real request and the components read the wire response.
+// These tests assert component behavior against fixture responses. Backend sign-out
+// and session invalidation are exercised against the application HTTP server in
+// tests/test_passcode_cutover_routes.py (K4.8 and K4.12).
+// JSDOM resolves relative requests against this loopback fixture.
 async function serveAccount(account: Account) {
   const requests: string[] = [];
   const server = createServer((request, response) => {
@@ -104,7 +106,9 @@ it("keeps identity and sign-out in the Account menu", async () => {
   expect(region).not.toHaveTextContent(retiredCopy);
   noRemovedLinks(region);
   fireEvent.click(menu.getByRole("button", { name: "Sign out" }));
-  await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("/sign-in"));
+  await waitFor(() => {
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/sign-in");
+  });
   expect(requests).toEqual(["GET /auth/me", "POST /auth/sign-out"]);
 });
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, opendirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -11,10 +11,23 @@ test("dist contains no removed auth routes", () => {
 
   const removedRoute = /\/auth\/(start|callback|passcode)/u;
   const violations = [];
-  for (const entry of readdirSync(dist, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const file = path.join(entry.parentPath, entry.name);
-    if (removedRoute.test(readFileSync(file, "utf8"))) violations.push(path.relative(dist, file));
+  const folders = [dist];
+  let count = 0;
+  for (const folder of folders) {
+    const entries = opendirSync(folder);
+    try {
+      for (let entry = entries.readSync(); entry !== null; entry = entries.readSync()) {
+        count += 1;
+        assert.ok(count <= 1000, "The dist scan exceeded 1000 entries.");
+        const file = path.join(folder, entry.name);
+        if (entry.isDirectory()) folders.push(file);
+        if (entry.isFile() && removedRoute.test(readFileSync(file, "utf8"))) {
+          violations.push(path.relative(dist, file));
+        }
+      }
+    } finally {
+      entries.closeSync();
+    }
   }
   assert.deepEqual(violations.sort(), []);
 });
