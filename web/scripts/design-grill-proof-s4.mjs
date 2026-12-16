@@ -77,7 +77,6 @@ function portalError({ selector, mode }) {
 const assertPortalled = async (page, selector, mode) =>
   assert.equal(await page.evaluate(portalError, { selector, mode }), null);
 export async function checkDesignGrillS4({ context, endpoint, artifacts, channel }) {
-  const url = new URL("/connected/library", endpoint).href;
   for (const [theme, width] of CASES) {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -86,7 +85,7 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
     try {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((v) => localStorage.setItem("credit-os:theme", v), theme);
-      await page.route(url, (route) => route.fulfill({ json: FIXTURE }));
+      await page.route(`${endpoint}connected/library`, (route) => route.fulfill({ json: FIXTURE }));
       await page.goto(endpoint);
       await page.getByText("Metric changes are YoY").waitFor();
       const grid = page.getByRole("grid", { name: "Library" });
@@ -134,6 +133,7 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       await page.screenshot({ path: shot("s") });
       await page.keyboard.press("Escape");
       await tip.waitFor({ state: "detached" });
+      await sw.hover(); // Restore pointer modality before entering the tooltip trigger.
       await bRow.getByRole("button", { name: /Report: Partial/ }).hover();
       await tip.getByText("Report: Partial", { exact: true }).waitFor();
       await assertPortalled(page, '[role="tooltip"]', "tooltip");
