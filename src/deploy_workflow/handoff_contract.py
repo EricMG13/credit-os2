@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, astuple, dataclass, field
 from types import MappingProxyType
 
@@ -198,6 +199,14 @@ class HandoffTask:
     signal_authority_verifier: SignalAuthorityVerifier | None = field(
         default=None, repr=False, compare=False
     )
+    persistence: Callable[[], AbstractContextManager[None]] = field(
+        default=nullcontext, repr=False, compare=False
+    )
+
+    def retain[T, **P](self, write: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+        """Run one artifact write under the launch's revocation barrier."""
+        with self.persistence():
+            return write(*args, **kwargs)
 
     def signal_verifier(
         self, fallback: SignalAuthorityVerifier | None

@@ -2967,7 +2967,121 @@ def test_compaction_turn_every_usage_booked_by_compaction_records_bills_nothing(
 
 
 def _cunits(rid: str, nano: int, **kw: Any) -> Emit:
-    return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+    return usage(apiCallId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
+
+
+def _timeout_script(scenario: str) -> list[Step]:
+    from tests.model._compaction import START_CP8
+
+    start = Emit(wire("session.compaction_start", START_CP8))
+    summary = _cunits("summary", 5_000_000, inputTokens=100, outputTokens=10)
+    generation = _cunits("generation", 20_000_000, inputTokens=7, outputTokens=2)
+    complete = _compaction_done(5_000_000)
+    booked: list[Step] = [
+        start,
+        summary,
+        said(""),
+        _cunits("tools", 3_000_000, finishReason="tool_calls", numToolCalls=1),
+        Invoke("c1", "read_pages", {"source_id": "S1.txt", "first": 1, "last": 1}),
+        Await(),
+    ]
+    scripts: dict[str, list[Step]] = {
+        "resumed": [start, summary, complete, said("partial"), generation],
+        "compaction_only": [start, summary, complete],
+        "booked": [*booked, complete, said("partial"), generation],
+        "booked_replay": [*booked, summary, complete],
+        "repeated_start": [start, summary, start, complete, generation],
+        "resumed_tools": [
+            start,
+            summary,
+            complete,
+            _cunits("generation", 20_000_000, finishReason="tool_calls", numToolCalls=1),
+        ],
+        "ordinary": [summary, generation],
+        "unreadable": [start, usage(apiCallId="summary"), generation],
+        "mismatch": [start, summary, _compaction_done(6_000_000), generation],
+        "duplicate": [start, summary, complete, _cunits("summary", 20_000_000)],
+        "incomplete_credits": [
+            start,
+            _cunits("summary", 5_000_000, aiCreditsStatus="unavailable"),
+            complete,
+        ],
+    }
+    return scripts[scenario]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("resumed", ("0.0002", "0.00025", (7, 2))),
+        ("compaction_only", ("0", "0.00005", (None, None))),
+        ("booked", ("0.0002", "0.00028", (7, 2))),
+        ("booked_replay", (None, None, (None, None))),
+        ("repeated_start", (None, None, (None, None))),
+        ("resumed_tools", (None, None, (None, None))),
+        ("ordinary", ("0.00025", "0.00025", (107, 12))),
+        ("unreadable", (None, None, (None, None))),
+        ("mismatch", (None, None, (None, None))),
+        ("duplicate", (None, None, (None, None))),
+        ("incomplete_credits", (None, None, (None, None))),
+    ],
+)
+def test_timeout_compaction_reconciles_the_reply_and_ledger(
+    rig: Rig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    expected: tuple[str | None, str | None, tuple[int | None, int | None]],
+) -> None:
+    from deploy_workflow.model.budget import read_reservation_snapshot
+    from deploy_workflow.model.turn import Usage
+
+    billed, spent, counts = expected
+    adapter = rig.make(_timeout_script(scenario), idle_s=0.2, overall_s=30.0)
+    if scenario == "ordinary":
+        # The ordinary collector stops as soon as it sees the second usage. Exercise the
+        # defensive timeout path with both events already collected.
+        collect = adapter._collect
+
+        async def deadline(*args: Any) -> tuple[list[dict[str, Any]], str]:
+            records, _ = await collect(*args)
+            return records, "IdleTimeout"
+
+        monkeypatch.setattr(adapter, "_collect", deadline)
+    send, replies = adapter.complete, []
+
+    def capture(*args: Any, **kwargs: Any) -> AdapterReply:
+        reply = send(*args, **kwargs)
+        replies.append(reply)
+        return reply
+
+    monkeypatch.setattr(adapter, "complete", capture)
+    run = tmp_path / "run"
+    executor = HandoffExecutor(run, adapter=adapter, cap_usd=Decimal(10), check=check)
+    kind = "sent_unknown" if billed is None else "sent_usage"
+    with pytest.raises(RuntimeError, match=rf"cpos_live_stopped: {kind}"):
+        executor(task())
+
+    reply = replies[-1]
+    assert (reply.kind, reply.error_class) == (kind, "IdleTimeout")
+    assert reply.billed_usd == (None if billed is None else Decimal(billed))
+    inputs, outputs = counts
+    usage_counts = None if billed is None else Usage(input_tokens=inputs, output_tokens=outputs)
+    assert reply.usage == usage_counts
+    record = CallLog(run, Redactor()).records()[-1]
+    assert (record["input_tokens"], record["output_tokens"]) == counts
+    markers = read_reservation_snapshot(run)
+    if spent is None:
+        (marker,) = [m for m in markers if m.status == "unknown"]
+        assert record["settled_usd"] is None and marker.settled_usd == marker.usd
+        prior = Decimal("0.00008") if scenario == "booked_replay" else Decimal(0)
+        assert executor.budget.spent == prior + marker.usd
+    else:
+        assert all(marker.status == "settled" for marker in markers)
+        assert executor.budget.spent == Decimal(spent)
+    if scenario in {"booked", "booked_replay"}:
+        assert len(replies) == 2 and replies[0].billed_usd == Decimal("0.00008")
+        assert [c.usd for c in reply.compactions if c.kind == "complete"] == [Decimal(0)]
 
 
 def test_compaction_recovery_key_reflected_message_never_carries_the_body(rig: Rig) -> None:

@@ -6,7 +6,9 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from dataclasses import replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import handoff_contract, run_events
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.model import adapter, handoff, turn
+from deploy_workflow.model.run_lock import RunDirBusy
 from deploy_workflow.owners import cpos
 
 hc, hm, tr = handoff_contract, handoff, turn
@@ -132,6 +135,213 @@ def _snapshot(folder: Path) -> dict[str, str]:
         for p in sorted(folder.rglob("*"))
         if p.is_file()
     }
+
+
+def _revocation_executor(
+    tmp_path: Path, handler: Any, modules: tuple[str, ...] = ("CP-1",)
+) -> tuple[hm.HandoffExecutor, Any]:
+    db, ids, store_id = _seed(tmp_path / "sig")
+    item = hc.AdmittedSignalItem(ids["n_ok"], "news", "https://ft.com/rss", False, 1, 1)
+    admitted = hc.AdmittedSignalSet(store_id, (item,))
+    executor = hm.HandoffExecutor(
+        tmp_path / "run" / "live",
+        adapter=_Ad(handler),
+        cap_usd=Decimal(25),
+        check=lambda _t, _r: (),
+        admitted_signal=dict.fromkeys(modules, admitted),
+        signal_authority_verifier=cpos.make_signal_authority_verifier(tmp_path / "sig"),
+    )
+    return executor, partial(_upd, db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
+
+
+def _run_revocation_case(tmp_path: Path, out: Path, executor: hm.HandoffExecutor) -> None:
+    cpos.run_handoffs(
+        _manifest(tmp_path / "in", ("CP-0", "CP-1", "CP-1A")),
+        out,
+        execute=executor,
+        check=executor.check,
+        signal_authority_verifier=executor.signal_authority_verifier,
+        width=2,
+    )
+
+
+@pytest.mark.parametrize("sink", ["stub", "call_record", "compaction_record", "build"])
+def test_revocation_halts_peer_before_writing_failure_evidence(
+    tmp_path: Path, monkeypatch: Any, sink: str
+) -> None:
+    peer_ready, writing, peer_checked = (threading.Event() for _ in range(3))
+    out = tmp_path / "run"
+
+    def reply(req: tr.TurnRequest, index: int, _rid: str) -> adapter.AdapterReply:
+        module = json.loads(req.messages[1].text)["module_id"]
+        if module == "CP-1":
+            if index == 0:
+                return _ok(tr.ToolCall("read", "list_sources", {}), raw=b"{}")
+            assert peer_ready.wait(5)
+            (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).write_text("unpublished model view")
+            revoke()
+        response = _ok(tr.ToolCall("write", "write_handoff", {"markdown": _md().decode()}))
+        return replace(response, compactions=(tr.Compaction("start"),))
+
+    executor, revoke = _revocation_executor(tmp_path, reply)
+    original_run = executor._run_module
+
+    def check_peer(task: hc.HandoffTask) -> bytes:
+        if task.module_id == "CP-1A":
+            peer_ready.set()
+            assert writing.wait(5)
+            with pytest.raises(cpos.ModuleHalted) as halted:
+                task.proceed()
+            peer_checked.set()
+            raise halted.value
+        return original_run(task)
+
+    owner, name, is_revoked = {
+        "stub": (hm, "_put", lambda a, _k: b"revoked_after_dispatch" in a[1]),
+        "call_record": (executor.log, "append", lambda a, _k: a[0].error_class == revoked),
+        "compaction_record": (hm, "_compaction_record", lambda _a, k: k["redact_attempt_id"]),
+        "build": (hm.CallRecord, "build", lambda _a, k: k["error_class"] == revoked),
+    }[sink]
+    revoked = "signal_authority_revoked"
+    original = getattr(owner, name)
+
+    def fail_revoked(*args: Any, **kw: Any) -> Any:
+        if is_revoked(args, kw):
+            writing.set()
+            assert peer_checked.wait(5)
+            raise OSError("private storage diagnostic")
+        return original(*args, **kw)
+
+    monkeypatch.setattr(owner, name, fail_revoked)
+    monkeypatch.setattr(executor, "_run_module", check_peer)
+    with pytest.raises(hc.SignalAuthorityRevoked) as raised:
+        _run_revocation_case(tmp_path, out, executor)
+    assert any(note.endswith("OSError") for note in raised.value.__notes__)
+    assert all("private storage" not in note for note in raised.value.__notes__)
+    assert list(out.glob("requests/CP-0/*/1.response.md"))
+    assert not list(out.glob("requests/CP-1/*/1.request.json"))
+    assert not list(out.glob("live/modules/*/1.request.json"))
+    assert not list(out.glob("live/raw/*.json"))
+    assert not (out / "inputs" / cpos.NEWS_PACK_VIEW_NAME).exists()
+    assert not list(out.glob("delivery-*.json"))
+    assert not list(out.glob("pending-deliveries/*"))
+    assert not list(out.glob("deliveries/*"))
+
+
+def _run_join_peer(run: Any, resume: threading.Event, twice: bool, task: hc.HandoffTask) -> bytes:
+    if task.module_id == "CP-1A" and not twice:
+        assert resume.wait(5)
+        raise SystemExit("peer worker interrupted")
+    return run(task)
+
+
+@pytest.mark.parametrize(
+    "shutdown", ["interrupt", "second_interrupt", "purge_failure", "stalled_write"]
+)
+def test_interrupt_purges_revocation_reported_during_join(
+    tmp_path: Path, monkeypatch: Any, shutdown: str
+) -> None:
+    out = tmp_path / "run"
+    stalled = shutdown == "stalled_write"
+    twice = stalled or shutdown == "second_interrupt"
+    in_flight, returning = threading.Event(), threading.Event()
+    before_write, resume = threading.Event(), threading.Event()
+    peers: list[threading.Thread] = []
+    purge_calls = []
+    interrupt = KeyboardInterrupt("first interrupt")
+    second = KeyboardInterrupt("second interrupt")
+
+    def reply(req: tr.TurnRequest, _index: int, _rid: str) -> adapter.AdapterReply:
+        module = json.loads(req.messages[1].text)["module_id"]
+        if module == "CP-1":
+            in_flight.set()
+            assert returning.wait(5)
+            revoke()
+        return _ok(
+            tr.ToolCall("write", "write_handoff", {"markdown": _md().decode()}),
+            raw=b"{}" if module == "CP-1A" else None,
+        )
+
+    executor, revoke = _revocation_executor(tmp_path, reply, ("CP-1", "CP-1A"))
+    take_off = cpos._ModuleLoop._take_off
+    join, purge = cpos._Threads.join, cpos._purge_unpublished_on_revocation
+    append, write_raw = executor.log.append, executor.log.write_raw
+
+    def peer_write(*args: Any, **kwargs: Any) -> Path | None:
+        if not stalled:
+            append(*args, **kwargs)
+            if args[0].module_id != "CP-1A":
+                return None
+        peers.append(threading.current_thread())
+        before_write.set()
+        assert resume.wait(10)
+        return write_raw(*args, **kwargs) if stalled else None
+
+    def interrupt_launch(loop: Any, board: Any, pool: Any, width: int) -> None:
+        take_off(loop, board, pool, width)
+        if {"CP-1", "CP-1A"} <= loop.flights.keys():
+            assert in_flight.wait(5)
+            assert not twice or before_write.wait(5)
+            raise interrupt
+
+    def releasing_join(pool: Any) -> None:
+        returning.set()
+        if twice:
+            revoker = next(t for t in pool._threads if t.name == "cpos-module-CP-1")
+            revoker.join(5)
+            assert not revoker.is_alive() and peers[0].is_alive()
+            raise second
+        join(pool)
+
+    def purge_locked(loop: Any, *args: Any) -> None:
+        with pytest.raises(RunDirBusy), cpos._single_writer(out):
+            pytest.fail("purge ran without holding the run's single-writer lock")
+        purge_calls.append(loop.directory)
+        purge(loop, *args)
+        if shutdown == "purge_failure":
+            raise OSError("private purge diagnostic")
+
+    monkeypatch.setattr(
+        executor, "_run_module", partial(_run_join_peer, executor._run_module, returning, twice)
+    )
+    monkeypatch.setattr(executor.log, "write_raw" if stalled else "append", peer_write)
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", interrupt_launch)
+    monkeypatch.setattr(cpos._Threads, "join", releasing_join)
+    monkeypatch.setattr(cpos, "_purge_unpublished_on_revocation", purge_locked)
+    try:
+        with pytest.raises(KeyboardInterrupt) as raised:
+            _run_revocation_case(tmp_path, out, executor)
+    finally:
+        resume.set()
+        for peer in peers:
+            peer.join(5)
+            assert not peer.is_alive()
+    assert raised.value is (second if twice else interrupt)
+    assert purge_calls == [out]
+    if stalled:
+        _assert_incomplete_purge(out, raised.value)
+        return
+    assert not list(out.glob("requests/CP-1/*/1.request.json"))
+    assert not list(out.glob("requests/CP-1A/*/1.response.md"))
+    assert not list(out.glob("live/raw/*.json"))
+    assert len(list(out.glob("live/modules/*/0.response.json"))) == 2  # CP-0 and revoked stub
+    (clean_invocation,) = out.glob("live/modules/*/invocation.json")
+    assert cpos._invocation_module_id(clean_invocation) == "CP-0"
+    if shutdown == "purge_failure":
+        [note] = raised.value.__notes__
+        assert "OSError" in note and "private purge" not in note
+
+
+def _assert_incomplete_purge(out: Path, interrupt: KeyboardInterrupt) -> None:
+    assert interrupt.__notes__ == [
+        "module join incomplete: interrupted during shutdown",
+        "revocation purge incomplete: artifact writes did not drain",
+    ]
+    (raw,) = out.glob("live/raw/*-0.json")
+    assert json.loads(raw.read_text()) == {}
+    peer = out / "live" / "modules" / raw.stem.removesuffix("-0")
+    assert (peer / "invocation.json").exists() and not (peer / "0.response.json").exists()
+    assert not list(out.glob("requests/CP-1A/*/1.response.md"))
 
 
 def test_unconditional_provenance_and_delivery_manifest(tmp_path: Path, monkeypatch: Any) -> None:

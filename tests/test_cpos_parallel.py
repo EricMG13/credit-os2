@@ -2490,6 +2490,57 @@ def test_a_halt_reported_while_the_ledger_check_waits_for_its_lock_stops_the_cal
     _released_unsent(executor, tmp_path / "live", "halt")
 
 
+@pytest.mark.parametrize("own_revoked", [False, True])
+def test_peer_halt_during_dispatch_authority_check(tmp_path, monkeypatch, own_revoked):
+    from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+
+    entered, halted = threading.Event(), threading.Event()
+    admitted = AdmittedSignalSet(
+        "store", (AdmittedSignalItem(1, "news", "https://n.test/story", False, 1, 1),)
+    )
+
+    def verify(found):
+        if own_revoked and halted.is_set() and found == admitted:
+            raise cpos.SignalAuthorityRevoked("signal_ai_revoked")
+
+    executor = HandoffExecutor(
+        tmp_path,
+        adapter=_NeverCalled(),
+        check=lambda _task, _raw: (),
+        cap_usd=Decimal(20),
+        events=tmp_path,
+        admitted_signal=admitted,
+        signal_authority_verifier=verify,
+    )
+    board = cpos._Board(("CP-1", "CP-1A"), {})
+    task = _task("CP-1", lambda: board.proceed("CP-1"))
+    original_verify, original_release = executor._verify_signal_authority, Budget.release
+    released = []
+
+    def slow_verify(task, *args):
+        if not args:
+            entered.set()
+            assert halted.wait(WAIT)
+        original_verify(task, *args)
+
+    def release(budget, call_id):
+        released.append(call_id)
+        return original_release(budget, call_id)
+
+    monkeypatch.setattr(executor, "_verify_signal_authority", slow_verify)
+    monkeypatch.setattr(Budget, "release", release)
+    worker, result = _in_thread(lambda: executor(task))
+    assert entered.wait(WAIT)
+    board.report("CP-1A", LedgerStop("peer stopped"))
+    halted.set()
+    worker.join(WAIT)
+    (error,) = result
+    assert type(error) is (cpos.SignalAuthorityRevoked if own_revoked else ModuleHalted)
+    assert _turns(tmp_path).count(("turn_not_sent", "CP-1", 1)) == 1
+    assert len(released) == 1
+    _released_unsent(executor, tmp_path, "halt")
+
+
 class _NotSent:
     """The adapter reports the exchange was never sent (a rate limit before the request left)."""
 

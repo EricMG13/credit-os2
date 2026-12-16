@@ -2266,7 +2266,7 @@ def test_prepared_private_run_allows_context_and_html_urls_while_blocking_privat
         encoding="utf-8",
     )
 
-    prep = prepare(ctx, issuer_dir, tmp_path / "out", config="copilot-sol-medium", cap="40")
+    prep = prepare(ctx, issuer_dir, tmp_path / "out", config="copilot-sol-medium", cap="30")
     sources = {
         sid: (prep.directory / spec.path).read_bytes() for sid, spec in prep.plan.sources.items()
     }
