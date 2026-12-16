@@ -709,3 +709,52 @@ def test_run_overlay_keeps_grouping_and_current_cross_run_fields(db: sqlite3.Con
         "issuerTerms": ["t"],
         "revisions": [],
     }
+
+
+def test_refuses_ancestor_symlink_and_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked = tmp_path / "linked"
+    linked.symlink_to(outside, target_is_directory=True)
+    target = linked / "nested" / "library"
+    with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
+        store.validate_local_library_dir(target)
+    with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
+        store.open_db(target, create=True)
+    with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
+        store.open_db(target, read_only=True)
+
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    monkeypatch.setattr(Path, "is_junction", lambda path: path == parent)
+    with pytest.raises(store.LibraryStoreError, match="Invalid library publication path"):
+        store.validate_local_library_dir(parent / "library")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions")
+def test_read_only_query_avoids_immutable_on_mutable_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    with closing(store.open_db(library, create=True)) as writer:
+        store.rebuild_atomic(writer, runs=[_run("live")], meta_updates={})
+    db_file = store.db_path(library)
+    assert sorted(p.name for p in library.iterdir()) == ["library.db"]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "access", lambda *_: False)
+        assert store._read_only_query(db_file, immutable=False) == "mode=ro"
+        st_rdonly = int(getattr(os, "ST_RDONLY", 0))
+        if st_rdonly and hasattr(os, "statvfs"):
+            patch.setattr(os, "statvfs", lambda _p: SimpleNamespace(f_flag=st_rdonly))
+            assert store._read_only_query(db_file, immutable=False) == "mode=ro&immutable=1"
+
+    library.chmod(0o555)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "access", lambda *_: False)
+            assert store._read_only_query(db_file, immutable=False) == "mode=ro&immutable=1"
+    finally:
+        library.chmod(0o755)
