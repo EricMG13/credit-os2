@@ -16,17 +16,23 @@ import {
 
 const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
 
-test("disclosure print holds the sampled height across driver latency and releases on read failure", async (t) => {
-  let wall = 1000;
+function disclosurePrintFixture(heightAt, screenError) {
+  const startedAt = 1000;
+  let wall = startedAt;
   let listener;
   let frame;
   let task;
-  let restingHeight;
   const modes = [];
-  const performance = Object.create({ now: () => wall });
+  const frames = [];
+  const performance = Object.create({
+    now() {
+      assert.equal(this, performance, "the native clock keeps its receiver");
+      return wall;
+    },
+  });
   const panel = {
     getBoundingClientRect: () => ({
-      height: restingHeight ?? Math.min(100, performance.now() - 1000),
+      height: heightAt(performance.now() - startedAt, wall - startedAt),
     }),
   };
   const button = {
@@ -44,9 +50,10 @@ test("disclosure print holds the sampled height across driver latency and releas
   };
   const page = {
     isClosed: () => false,
-    emulateMedia: ({ media }) => {
+    emulateMedia: async ({ media }) => {
       modes.push(media);
       wall += 500;
+      if (media === "screen" && screenError) throw screenError;
     },
     waitForFunction: (read, hold) => ({ jsonValue: () => read(hold.sample), dispose() {} }),
   };
@@ -58,40 +65,114 @@ test("disclosure print holds the sampled height across driver latency and releas
     },
     click: () => {
       listener({ isTrusted: true });
-      // Include the click-time frame and the twelve 60 Hz steps through 200 ms.
-      for (let tick = 0; frame && tick <= 12; tick++) {
+      // One delayed frame, then 250 Hz native frames through the 200 ms deadline.
+      const firstIntervals = [0, 24];
+      for (let tick = 0; frame && tick < 60; tick++) {
+        wall += firstIntervals[tick] ?? 4;
         const run = frame;
         frame = undefined;
         run();
+        const before = performance.now();
+        const { height } = panel.getBoundingClientRect();
         const read = task;
         task = undefined;
         read();
+        frames.push({ wall, height, before, after: performance.now() });
       }
     },
   };
+  return {
+    trigger,
+    panel,
+    frames,
+    modes,
+    performance,
+    nativeNow: () => wall,
+    pending: () => [listener, frame, task],
+  };
+}
+
+test("disclosure print holds through 500 ms of driver latency and releases on read failure", async () => {
+  const fixture = disclosurePrintFixture((elapsed) => Math.min(100, elapsed));
+  const { trigger, panel, frames, modes, performance, nativeNow, pending } = fixture;
+  const readError = new Error("print read failed");
+  let heldAt;
   await assert.rejects(
-    withDisclosurePrint(trigger, 100, (elapsed) => {
-      assert.ok(elapsed > 0 && elapsed < 200);
-      assert.equal(panel.getBoundingClientRect().height, elapsed);
-      assert.equal(wall, 1500);
-      throw new Error("print read failed");
+    withDisclosurePrint(trigger, { fullHeight: 100, open: true }, (elapsed) => {
+      const [previous, held] = frames.slice(-2);
+      assert.ok(previous.height > 0.5 && held.height > previous.height && held.height < 99.5);
+      heldAt = performance.now();
+      assert.equal(heldAt, held.before);
+      assert.equal(elapsed, heldAt - 1000);
+      assert.equal(panel.getBoundingClientRect().height, held.height);
+      assert.equal(nativeNow(), held.wall + 500);
+      throw readError;
     }),
-    /print read failed/u,
+    (error) => error === readError,
+  );
+  assert.equal(frames[2].wall - frames[1].wall, 4);
+  let previousWall = 1000;
+  for (const { wall, before, after } of frames) {
+    assert.ok(after >= before && after <= wall, "the sampled clock cannot outrun native time");
+    assert.ok(after - before <= wall - previousWall, "each tick is capped by native elapsed time");
+    previousWall = wall;
+  }
+  assert.deepEqual(modes, ["print", "screen"]);
+  assert.equal(Object.hasOwn(performance, "now"), false);
+  assert.equal(performance.now(), frames.at(-1).wall + 1000);
+  assert.ok(performance.now() >= heldAt && performance.now() === nativeNow());
+  assert.deepEqual(pending(), [undefined, undefined, undefined]);
+});
+
+test("disclosure print releases a closing panel if screen media restoration rejects", async () => {
+  const screenError = new Error("screen media restoration failed");
+  const fixture = disclosurePrintFixture((elapsed) => Math.max(0, 100 - elapsed), screenError);
+  const { trigger, frames, modes, performance, nativeNow, pending } = fixture;
+  let heldAt;
+  await assert.rejects(
+    withDisclosurePrint(trigger, { fullHeight: 100, open: false }, () => {
+      const [previous, held] = frames.slice(-2);
+      assert.ok(held.height > 0.5 && held.height < previous.height && previous.height < 99.5);
+      heldAt = performance.now();
+    }),
+    (error) => error === screenError,
   );
   assert.deepEqual(modes, ["print", "screen"]);
   assert.equal(Object.hasOwn(performance, "now"), false);
-  assert.equal(performance.now(), 2000);
-  assert.deepEqual([listener, frame, task], [undefined, undefined, undefined]);
+  assert.ok(performance.now() >= heldAt && performance.now() === nativeNow());
+  assert.deepEqual(pending(), [undefined, undefined, undefined]);
+});
 
-  await t.test("a resting intermediate height cannot start a print reading", async () => {
-    restingHeight = 40;
-    modes.length = 0;
+test("disclosure print rejects a jump from 0 to 40 that holds through the deadline", async () => {
+  const { trigger, frames, modes } = disclosurePrintFixture((_, elapsed) => (elapsed > 0 ? 40 : 0));
+  await assert.rejects(
+    withDisclosurePrint(trigger, { fullHeight: 100, open: true }, () =>
+      assert.fail("Unexpected print reading"),
+    ),
+    { actual: "missed", message: /Print did not catch two consecutive intermediate heights/u },
+  );
+  assert.deepEqual(frames.slice(0, 2).map(({ height }) => height), [0, 40]);
+  assert.ok(frames.slice(1).every(({ height }) => height === 40));
+  assert.equal(frames.at(-1).wall, 1200);
+  assert.deepEqual(modes, []);
+});
+
+test("still, wrong-way and interrupted height samples cannot start a print reading", async () => {
+  const heightSamples = [
+    () => 40,
+    (_, elapsed) => Math.max(0, 100 - elapsed),
+    (_, elapsed) => (elapsed === 24 ? 40 : elapsed === 32 ? 60 : 0),
+  ];
+  for (const heightAt of heightSamples) {
+    const { trigger, modes } = disclosurePrintFixture(heightAt);
     await assert.rejects(
-      withDisclosurePrint(trigger, 100, () => assert.fail("Unexpected print reading")),
-      { actual: "missed", message: /Print did not catch an intermediate height/u },
+      withDisclosurePrint(trigger, { fullHeight: 100, open: true }, () =>
+        assert.fail("Unexpected print reading"),
+      ),
+      { actual: "missed", message: /Print did not catch two consecutive intermediate heights/u },
     );
     assert.deepEqual(modes, []);
-  });
+  }
 });
 
 test("the connected proof samples Start after its form is ready and before leaving it", async () => {

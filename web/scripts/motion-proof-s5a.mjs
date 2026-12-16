@@ -266,7 +266,7 @@ async function checkFocusRing(control) {
 async function checkPrint(scene, open, fullHeight) {
   const { trigger, panel } = scene;
   const page = trigger.page();
-  const reading = await withDisclosurePrint(trigger, fullHeight, async (elapsed) => {
+  const reading = await withDisclosurePrint(trigger, { fullHeight, open }, async (elapsed) => {
     assert.ok(elapsed <= envelopeMs, "Print must be sampled inside the height transition");
     const printed = await panel.evaluate((node) => ({
       height: node.getBoundingClientRect().height,

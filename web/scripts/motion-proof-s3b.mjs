@@ -364,7 +364,7 @@ async function checkPrint(page, trigger, panel, text, capture) {
   const screenHeight = await height();
   const id = await trigger.getAttribute("aria-controls");
   for (const open of [false, true]) {
-    await withDisclosurePrint(trigger, screenHeight, print(open, openHeight));
+    await withDisclosurePrint(trigger, { fullHeight: screenHeight, open }, print(open, openHeight));
     await page.evaluate(() =>
       window.__motionProbe.sample(document.body, undefined, { markedOnly: true }),
     );

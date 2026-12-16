@@ -1151,12 +1151,17 @@ async function proveFrames(browser, base) {
   }
   record("1920x1080", "frames: policy and script errors in the console", [], problems, "");
   const renderer = endedLive
-    ? await page.evaluate(() => {
-        const gl = document.querySelector("canvas.dotfield")?.getContext("webgl2");
-        if (!gl) return null;
-        const debug = gl.getExtension("WEBGL_debug_renderer_info");
-        return gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
-      })
+    ? await page
+        .evaluate(() => {
+          const gl = document.querySelector("canvas.dotfield")?.getContext("webgl2");
+          if (!gl) return null;
+          const debug = gl.getExtension("WEBGL_debug_renderer_info");
+          return gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+        })
+        .catch((error) => {
+          console.warn("Could not read the WebGL renderer", error);
+          return null;
+        })
     : null;
   await context.close();
   return renderer;
