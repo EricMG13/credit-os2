@@ -1,11 +1,18 @@
 // The still picture, for a window where WebGL2 is not there, a shader fails, the context is lost or has
-// been given up: the symbol's own dots at their settled light on a flat canvas.
-import { symbolDots } from "./scenes/symbol";
+// been given up: the figure's dots at their settled light on a flat canvas, the symbol's until a chapter's
+// step asks for another.
+import { DEFAULT_PICTURE, sceneLight, shownDots, type Picture } from "./scenes";
 
 const LEVELS = 8;
 
-/** Draw the symbol on `canvas` for a window of `width` x `height` CSS pixels at `ratio` canvas pixels each. */
-export function drawStill(canvas: HTMLCanvasElement, width: number, height: number, ratio: number) {
+/** Draw the figure on `canvas` for a window of `width` x `height` CSS pixels at `ratio` canvas pixels each. */
+export function drawStill(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  ratio: number,
+  picture: Picture = DEFAULT_PICTURE,
+) {
   // Rounded down, so the canvas never holds more pixels than the budget.
   canvas.width = Math.floor(width * ratio);
   canvas.height = Math.floor(height * ratio);
@@ -16,12 +23,16 @@ export function drawStill(canvas: HTMLCanvasElement, width: number, height: numb
   paint.clearRect(0, 0, width, height);
   // The dot colour is the page's own variable; the strength is the alpha.
   paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--dot").trim();
-  const dots = symbolDots(width, height);
+  const dots = shownDots(picture.scene, width, height);
+  // Beyond the step's light the dots are dim, as on the moving field.
+  const [head] = sceneLight(picture);
   const cell = height / 150;
   // Dots of near the same light share one path and one fill.
   const levels = Array.from({ length: LEVELS }, () => [] as number[]);
   for (let i = 0; i < dots.length; i += 4) {
-    const light = (dots[i + 3] ?? 0) < 0 ? (dots[i + 2] ?? 0) * 0.93 : (dots[i + 2] ?? 0);
+    const phase = dots[i + 3] ?? 0;
+    const strength = dots[i + 2] ?? 0;
+    const light = phase < 0 ? strength * 0.93 : strength * (phase > head + 0.01 ? 0.2 : 1);
     if (light >= 0.004)
       levels[Math.min(LEVELS - 1, Math.floor(light * LEVELS))]?.push(
         dots[i] ?? 0,
