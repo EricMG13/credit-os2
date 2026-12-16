@@ -171,7 +171,16 @@ function downsideDelta(base: Val, down: Val, unit?: string) {
 }
 
 function shockText(row: QueryRow, scenarioId: string) {
-  const sc = (row.downside?.scenarios ?? []).find((s) => s.scenario_id === scenarioId);
+  const scenarios = row.downside?.scenarios ?? [];
+  const key = (value: string) => value.trim().toLowerCase().replace(/\s+[—–-]\s+/u, " — ");
+  const id = key(scenarioId);
+  if (!id) return "–";
+  const exact = scenarios.find((s) => s.scenario_id === scenarioId);
+  const ids = exact ? [exact] : scenarios.filter((s) => key(s.scenario_id) === id);
+  const matches = ids.length
+    ? ids
+    : scenarios.filter((s) => key(s.name) === id || key(`${s.scenario_id} — ${s.name}`) === id);
+  const sc = matches.length === 1 ? matches[0] : undefined;
   if (!sc) return "–";
   const parts = [
     sc.ebitda_decline && `EBITDA ${sc.ebitda_decline}`,
@@ -261,6 +270,7 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
     <WorkbenchBentoCard
       {...C6}
       {...{ title, subtitle, headerActions: act }}
+      expandRevealsDetail
       expanded={expanded === id}
       onToggleExpand={tog(id)}
     >
@@ -328,8 +338,7 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
               if (!match?.classes.length) return [];
               return match.classes.map((c, idx) => {
                 const fulcrum =
-                  c.is_fulcrum ||
-                  match.fulcrum_class?.toLowerCase() === c.class_name.toLowerCase();
+                  c.is_fulcrum || match.fulcrum_class?.toLowerCase() === c.class_name.toLowerCase();
                 return (
                   <tr key={`${row.key}-${scen}-${c.class_name}-${String(idx)}`}>
                     <th scope="row">{written(row.name)}</th>

@@ -132,7 +132,7 @@ describe("ChartFrame", () => {
   const frameBody = (view: "chart" | "table") =>
     view === "chart" ? <div data-testid="plot">Plot</div> : <table aria-label="Data" />;
 
-  it("renders children('table') in a hairline panel when expanded, not in Table or print", () => {
+  it("shows both views when expanded and only the table in collapsed Table view", () => {
     render(
       <BentoCard size="chart" title="Net debt path" expandable>
         <ChartFrame title="Net debt path">{frameBody}</ChartFrame>
@@ -145,13 +145,14 @@ describe("ChartFrame", () => {
     expect(detail).toBeVisible();
     expect(detail.parentElement).toHaveClass("border-t", "border-border-hairline", "pt-3");
 
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Net debt path" }));
+    expect(screen.queryByRole("table", { name: "Data" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Table" }));
     expect(screen.queryByTestId("plot")).toBeNull();
     expect(screen.getAllByRole("table", { name: "Data" })).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Figure" }));
-    fireEvent.click(screen.getByRole("button", { name: "Collapse Net debt path" }));
-    expect(screen.queryByRole("table", { name: "Data" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Net debt path" }));
+    expect(screen.getByTestId("plot")).toBeVisible();
+    expect(screen.getAllByRole("table", { name: "Data" })).toHaveLength(1);
   });
 
   it("does not duplicate children('table') under ChartPrintContext when expanded", () => {

@@ -123,13 +123,14 @@ it("renders X-axis maturities, partial badges, covenants, G-5 suppression, and r
   expect(screen.queryByRole("region", { name: "Base → Downside" })).toBeNull();
   expect(screen.getByText("Downside stress not supplied (0 of 2 issuers)")).toBeVisible();
   const rec = reg("Recovery by scenario");
-  expect(within(rec).queryByRole("button", { name: "Expand Recovery by scenario" })).toBeNull();
   hasAll(rec, `Fulcrum: ${SUN}|100.0%|37.5%|Claim not stated`);
   expect(within(rec).getByText(/Fulcrum: Senior u/)).toHaveClass("bg-utility-yellow-50");
   fireEvent.click(btn(rec, "Downside"));
   hasAll(rec, `Fulcrum: ${SSTL}|75.0%|0.0%`);
   fireEvent.click(btn(rec, "Severe"));
   expect(within(rec).getByText("Not supplied for Severe")).toBeVisible();
+  fireEvent.click(btn(rec, "Expand Recovery by scenario"));
+  expect(within(rec).getByRole("table", { name: "Recovery scenario breakdown" })).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-\d+[A-Z]?\b/);
   fireEvent.click(btn(matCard, "Open details for Northbridge Group"));
   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();

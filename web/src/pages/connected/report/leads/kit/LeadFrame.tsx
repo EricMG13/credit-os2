@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { useBentoExpanded } from "@/components/kit/Bento";
 import { Segmented } from "@/components/kit/Segmented";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
@@ -327,6 +328,9 @@ export function FigureTile({
     });
   }, []);
   const showing = table && view === "table" ? "table" : "figure";
+  const expanded = useBentoExpanded();
+  const showFigure = expanded || showing === "figure";
+  const showTable = expanded || showing === "table";
   // The module's name over a figure on the module's own page says nothing: the header names it.
   const basis = kicker === moduleName(props.entry.output.module, props.run.pathway) ? "" : kicker;
   if (children == null && !table) return null;
@@ -351,7 +355,7 @@ export function FigureTile({
           )}
         </div>
         <div className="ml-auto flex flex-none items-center gap-2">
-          {table && (
+          {table && !expanded && (
             <Segmented
               label={`${label}: figure or table`}
               segments={[
@@ -390,12 +394,11 @@ export function FigureTile({
           )}
         </div>
       </div>
-      {/* Both views stay mounted, one of them hidden: a figure keeps its measured size, and the
-          switch never moves focus or scroll. */}
+      {/* Keep both views mounted so switching preserves measurements and focus. */}
       <div
         data-view="figure"
-        hidden={showing !== "figure"}
-        className={showing === "figure" ? "flex min-w-0 flex-col gap-4" : "hidden"}
+        hidden={!showFigure}
+        className={showFigure ? "flex min-w-0 flex-col gap-4" : "hidden"}
       >
         <FigureGaps.Provider value={inPane ? registerGap : null}>
           <FigureBody legend={legend}>{children}</FigureBody>
@@ -404,11 +407,8 @@ export function FigureTile({
       {table && (
         <div
           data-view="table"
-          hidden={showing !== "table"}
-          className={cx(
-            "w-full min-w-0 text-small text-text-secondary",
-            showing !== "table" && "hidden",
-          )}
+          hidden={!showTable}
+          className={cx("w-full min-w-0 text-small text-text-secondary", !showTable && "hidden")}
         >
           {wrapTable ? wrapTable(tableView) : tableView}
         </div>

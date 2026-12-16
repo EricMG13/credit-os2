@@ -82,6 +82,7 @@ export function ChartFrame({
                 { key: "chart", label: "Figure" },
                 { key: "table", label: "Table" },
               ]}
+              className={expanded ? "hidden" : undefined}
               current={view}
               onSelect={(key) => {
                 setView(key === "table" ? "table" : "chart");
@@ -106,14 +107,14 @@ export function ChartFrame({
           </div>
         )}
       </div>
-      {print || view === "chart" ? (
+      {print || expanded || view === "chart" ? (
         <RevealFigure played={drawnIn} onPlayed={onDrawnIn}>
           {children("chart")}
         </RevealFigure>
       ) : (
         children("table")
       )}
-      {expanded && !print && view === "chart" && (
+      {expanded && !print && (
         <div className="border-t border-border-hairline pt-3">{children("table")}</div>
       )}
       {print && note !== undefined && (

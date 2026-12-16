@@ -37,6 +37,7 @@ type Props = {
   kind: "chart" | "table" | "mixed";
   activeView?: "chart" | "table";
   defaultSpan?: 6 | 12;
+  expandRevealsDetail?: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   minPlotWidth?: number;
@@ -50,6 +51,7 @@ export function WorkbenchBentoCard({
   kind,
   activeView,
   defaultSpan = 6,
+  expandRevealsDetail,
   expanded,
   onToggleExpand,
   minPlotWidth = 460,
@@ -61,8 +63,9 @@ export function WorkbenchBentoCard({
   const [plotRef, width] = useWidth<HTMLDivElement>(520);
   const singleRow = useContext(SingleRowContext);
   const stacked = defaultSpan === 6 && width > 0 && width < minPlotWidth;
-  const canExpand =
+  const canWiden =
     kind !== "table" && activeView !== "table" && defaultSpan === 6 && !stacked && !singleRow;
+  const canExpand = expandRevealsDetail || canWiden;
   const isExpanded = expanded && canExpand;
   const Icon = isExpanded ? ArrowDownLeft : ArrowUpRight;
 
@@ -83,7 +86,7 @@ export function WorkbenchBentoCard({
   return (
     <section
       aria-labelledby={heading}
-      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || isExpanded ? "col-span-12" : "col-span-6"}`}
+      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || (isExpanded && canWiden) ? "col-span-12" : "col-span-6"}`}
     >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="mr-auto">
