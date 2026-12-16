@@ -1525,6 +1525,199 @@ describe("M2: Export CSV, Expand/Collapse all, invalid edit reset, paste status 
   });
 });
 
+describe("Pre-merge fix round 1", () => {
+  it("M1 + L-2: ScenarioPanel renders neutral negative-multiple Tornado read and omits unavailable Best-case drivers", () => {
+    const payload = makePayload();
+    const m = buildModel(false);
+    m.periods = [period("LTM", "ltm"), period("B1", "base", "Y1")];
+    m.sections = [
+      ...m.sections.map((s) =>
+        s.title === "Balance sheet"
+          ? {
+              ...s,
+              rows: [
+                row("r-cash", "Cash", figures([300], [])),
+                row("r-debt", "Total debt", figures([100], [])),
+                row("r-nd", "Net debt", figures([-200], [])),
+              ],
+            }
+          : s,
+      ),
+      {
+        id: "cm",
+        title: "Credit metrics",
+        rows: [
+          row("r-ltm-eb", "LTM Adj. EBITDA", figures([100], []), { editable: false }),
+          row(
+            "r-nl",
+            "Net leverage",
+            figures([-2.0], []),
+            { editable: false, formatKind: "multiple" },
+            (v) => `${v.toFixed(2)}x`,
+          ),
+          row(
+            "r-ic",
+            "Interest cover",
+            figures([20.0], []),
+            { editable: false, formatKind: "multiple" },
+            (v) => `${v.toFixed(2)}x`,
+          ),
+        ],
+      },
+    ];
+    m.forecastEngine.anchor_period_id = "LTM";
+    m.forecastEngine.anchor_revenue = "1000";
+    m.forecastEngine.anchor_closing_debt = null;
+    m.forecastEngine.anchor_closing_cash = "240";
+    m.forecastEngine.anchor_undrawn = "100";
+    m.forecastEngine.downside_mode = "none";
+    m.forecastEngine.downside_years = [];
+    m.forecastEngine.base_years = [
+      {
+        period_id: "B1",
+        revenue: "1000",
+        ebitda: "100",
+        interest: "5",
+        tax_wc: "15",
+        cfo: "80",
+        capex: null,
+        fcf: "80",
+        closing_debt: "100",
+        closing_cash: "300",
+        undrawn: "100",
+        liquidity: "400",
+        net_debt: "-200",
+        drivers: {},
+      },
+    ];
+    payload.model = m;
+    render(
+      <SnapshotApp payload={payload} initialAnalyst={null} pristineDocHtml="<!doctype html>" />,
+    );
+    click("Cases");
+    const panel = screen.getByRole("complementary", { name: /Scenarios/ });
+    expect(panel).toHaveTextContent(
+      "Illustrative upside: Base +2.5pp revenue growth, +1.0pp EBITDA margin.",
+    );
+    expect(panel).not.toHaveTextContent("capex");
+    expect(panel).not.toHaveTextContent("−50bps rate");
+
+    const sensitivity = within(panel).getByRole("region", { name: "1-way sensitivity" });
+    expect(sensitivity).toHaveTextContent(/exit net leverage/i);
+    expect(sensitivity).toHaveTextContent(/higher/);
+    expect(sensitivity).toHaveTextContent(/lower/);
+    expect(sensitivity.textContent).not.toMatch(/adverse|upside|skew/i);
+  });
+
+  it("L5: supports Ctrl+Y for Redo alongside Ctrl+Shift+Z and exposes updated tooltips", () => {
+    draw();
+    expect(screen.getByRole("button", { name: "Undo" })).toHaveAttribute(
+      "title",
+      "Undo (⌘Z / Ctrl+Z)",
+    );
+    expect(screen.getByRole("button", { name: "Redo" })).toHaveAttribute(
+      "title",
+      "Redo (⌘⇧Z / Ctrl+Y)",
+    );
+
+    const revAll = field("Revenue growth — all years");
+    fireEvent.change(revAll, { target: { value: "2" } });
+    expect(revAll).toHaveValue(2);
+
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(revAll).toHaveValue(0);
+
+    // Ignored while focused inside an input
+    act(() => {
+      revAll.focus();
+    });
+    fireEvent.keyDown(revAll, { key: "y", ctrlKey: true });
+    expect(revAll).toHaveValue(0);
+
+    // Works from document body
+    fireEvent.keyDown(document.body, { key: "y", ctrlKey: true });
+    expect(revAll).toHaveValue(2);
+  });
+
+  it("L6: preserves accessible Driver columnheader name when Reset button is visible", () => {
+    draw();
+    const rail = screen.getByRole("complementary", { name: "Assumptions" });
+    expect(within(rail).getByRole("columnheader", { name: "Driver" })).toBeInTheDocument();
+
+    fireEvent.change(field("Revenue growth — all years"), { target: { value: "2" } });
+    const resetBtn = screen.getByRole("button", { name: "Reset 1 base change" });
+    expect(resetBtn).toBeInTheDocument();
+    expect(within(rail).getByRole("columnheader", { name: /Driver/ })).toBeInTheDocument();
+
+    fireEvent.click(resetBtn);
+    expect(screen.getByRole("button", { name: "Confirm reset base?" })).toBeInTheDocument();
+    expect(within(rail).getByRole("columnheader", { name: /Driver/ })).toBeInTheDocument();
+  });
+
+  it("L-1: aligns yearSupplied preconditions for zero revenue and opening debt", () => {
+    draw(false, (model) => {
+      // Y1 has anchor_closing_debt: null (default in buildModel), while Y2 has B1 closing_debt = "1000".
+      // Set Y1 revenue to "0" so margin, capex, and tax_wc ratios are undefined on Y1.
+      const b1 = model.forecastEngine.base_years[0];
+      if (b1 !== undefined) b1.revenue = "0";
+    });
+
+    expect(field("Effective interest rate — Y1")).toBeDisabled();
+    expect(field("Effective interest rate — Y2")).toBeEnabled();
+    expect(field("Effective interest rate — all years")).toBeEnabled();
+
+    expect(field("Adj. EBITDA margin — Y1")).toBeDisabled();
+    expect(field("Capex % revenue — Y1")).toBeDisabled();
+    expect(field("Cash taxes & WC — Y1")).toBeDisabled();
+    expect(field("Adj. EBITDA margin — Y2")).toBeEnabled();
+    expect(field("Capex % revenue — Y2")).toBeEnabled();
+    expect(field("Cash taxes & WC — Y2")).toBeEnabled();
+  });
+
+  it("L-5: makes Saved checkpoints list keyboard-scrollable in Reader mode with clean Tab wrap", () => {
+    const initial: AnalystState = {
+      schema: "credit-snapshot-analyst/1",
+      initialMode: "reader",
+      thesis: "",
+      analystName: "",
+      reviewDate: "2026-12-01",
+      portfolios: {},
+      inputs: {},
+      evMultiple: null,
+      equityValue: null,
+      assumptions: {
+        base: DEFAULT_CASE_ASSUMPTIONS,
+        downside: DEFAULT_CASE_ASSUMPTIONS,
+      },
+      manualOverrides: {},
+      checkpoints: [
+        {
+          id: "cp-reader-1",
+          name: "Reader view",
+          at: "2026-12-16T00:00:00Z",
+          assumptions: {
+            base: DEFAULT_CASE_ASSUMPTIONS,
+            downside: DEFAULT_CASE_ASSUMPTIONS,
+          },
+          manualOverrides: {},
+        },
+      ],
+    };
+    drawFullScenarioModel({ initialAnalyst: initial });
+    click(/Checkpoints/);
+    const dialog = screen.getByRole("dialog", { name: "Model checkpoints" });
+    const list = within(dialog).getByRole("list", { name: "Saved checkpoints" });
+    expect(list).toHaveAttribute("tabindex", "0");
+
+    const closeBtn = within(dialog).getByRole("button", { name: "Close checkpoints" });
+    expect(closeBtn).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(list).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(closeBtn).toHaveFocus();
+  });
+});
+
 const modelSources = import.meta.glob<string>(
   [
     "./{ModelTab,AssumptionsScrubberRail,ScenarioPanel,ModelHistoryControls,ScrubberField,ModelSheet,FormulaBar}.tsx",

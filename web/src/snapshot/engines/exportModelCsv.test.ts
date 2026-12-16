@@ -216,7 +216,9 @@ describe("buildModelCsv", () => {
       manualOverrides: {},
     });
 
-    const lines = csv.split("\n");
+    const lines = csv.split("\r\n");
+    expect(csv).toContain("\r\n");
+    expect(csv).not.toMatch(/[^\r]\n/);
     expect(lines[0]).toBe("Issuer,'=Evil Corp");
     expect(lines[1]).toBe("As of,2026-12-01");
     expect(lines[2]).toBe("Unit,USD millions");
@@ -228,7 +230,7 @@ describe("buildModelCsv", () => {
     expect(csv).toContain("CFO,212.0m,,105,70");
     expect(csv).not.toContain("As reported");
     expect(csv).not.toContain("Raw line");
-    expect(csv).not.toMatch(/,-0(?:,|\n|$)/);
+    expect(csv).not.toMatch(/,-0(?:,|\r?\n|$)/);
     expect(csv).not.toContain("Active assumptions");
     expect(csv).not.toContain("Manual overrides");
     expect(csv).not.toMatch(/CP-\w+|20261201-101500-01/);
@@ -242,7 +244,7 @@ describe("buildModelCsv", () => {
       assumptions: DEFAULT_MODEL_ASSUMPTIONS,
       manualOverrides: {},
     });
-    expect(semiCsv.split("\n")[0]).toBe('Issuer,"Acme;=1+1"');
+    expect(semiCsv.split("\r\n")[0]).toBe('Issuer,"Acme;=1+1"');
   });
 
   it("includes active assumptions and manual overrides appendices when present", () => {
@@ -278,6 +280,53 @@ describe("buildModelCsv", () => {
     expect(csv).toContain("Base,Automatic cash sweep,On");
     expect(csv).toContain("Manual overrides");
     expect(csv).toContain("Revenue,FY26E,1250");
+  });
+
+  it("L1 + I-1: preserves 38-digit exactText verbatim, normalizes -0.00, keeps tiny negatives, and splits periodId containing colons", () => {
+    const basePayload = makePayload();
+    const model = sampleModel();
+    const colonPeriod = period("FY:26", "historic", "FY:26");
+    model.periods = [...model.periods, colonPeriod];
+    const precise = "123456789012345678901234567890.12345678";
+    const tinyNeg = "-0.000000000000000000000000000000000001";
+    const revRow = model.sections[0]?.rows[0];
+    const ebitdaRow = model.sections[0]?.rows[1];
+    if (revRow !== undefined) {
+      revRow.cells = {
+        ...revRow.cells,
+        FY25: { value: precise, display: "1.2e+29", traceId: null, reason: null },
+        LTM: { value: "-0.00", display: "0.0", traceId: null, reason: null },
+        "FY:26": { value: "500", display: "500.0", traceId: null, reason: null },
+      };
+    }
+    if (ebitdaRow !== undefined) {
+      ebitdaRow.cells = {
+        ...ebitdaRow.cells,
+        FY25: { value: tinyNeg, display: "0.0", traceId: null, reason: null },
+        "FY:26": { value: "100", display: "100.0", traceId: null, reason: null },
+      };
+    }
+    const manualOverrides = { "Income statement|Revenue:FY:26": 777 };
+    const evaluated = evaluateModel(
+      model,
+      basePayload.kpis,
+      DEFAULT_MODEL_ASSUMPTIONS,
+      manualOverrides,
+    );
+
+    const csv = buildModelCsv({
+      meta: basePayload.meta,
+      model,
+      evaluated,
+      periods: model.periods,
+      scenarioLabel: "Base + Downside",
+      assumptions: DEFAULT_MODEL_ASSUMPTIONS,
+      manualOverrides,
+    });
+
+    expect(csv).toContain(`Revenue,${precise},0,`);
+    expect(csv).toContain(`Adj. EBITDA,${tinyNeg},-42.5,`);
+    expect(csv).toContain("Revenue,FY:26,777");
   });
 });
 

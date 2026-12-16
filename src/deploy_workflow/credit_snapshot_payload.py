@@ -1227,18 +1227,22 @@ def _maturity_wall(
 ) -> tuple[list[dict[str, str]], bool]:
     """Principal by maturity year and ranking. Money of two currencies is never summed: when the
     wall holds more than one, each entry names its currency."""
-    dated = [
-        (str(day.year), ctx.clean(_text(cells.get("Ranking")) or "Ranking not stated"), item)
+    cleaned = [
+        (
+            str(day.year),
+            ctx.clean(_text(cells.get("Ranking")) or "Ranking not stated"),
+            ctx.clean(item["currency"] or "currency not stated"),
+            item["outstanding"],
+        )
         for (_, cells), item in zip(rows, instruments, strict=True)
         if item["outstanding"] is not None
         and (day := snap.read_day(item["maturity"] or "")) is not None
     ]
-    mixed = len({item["currency"] for _, _, item in dated}) > 1
+    mixed = len({currency for _, _, currency, _ in cleaned}) > 1
     found: dict[tuple[str, str, str], list[str]] = {}
-    for year, ranking, item in dated:
-        currency = ctx.clean(item["currency"] or "currency not stated")
+    for year, ranking, currency, outstanding in cleaned:
         seniority = f"{ranking} ({currency})" if mixed else ranking
-        found.setdefault((year, seniority, currency), []).append(item["outstanding"])
+        found.setdefault((year, seniority, currency), []).append(outstanding)
     buckets = [
         {
             "year": year,

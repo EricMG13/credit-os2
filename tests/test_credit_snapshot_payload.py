@@ -1618,3 +1618,53 @@ def test_ics_d1_multi_currency_maturity_wall_emits_mixed_flag_and_currency(snaps
             "currency": "EUR",
         },
     ]
+
+
+def test_gl2_maturity_wall_does_not_flag_mixed_when_raw_currencies_clean_equal(snapshots):
+    full = snapshots["full"]
+    p = build_with(
+        full,
+        "Capital structure",
+        (
+            cell("Capital structure", "Term Loan A", "Principal", "200.0"),
+            cell("Capital structure", "Term Loan A", "Maturity", "2029-06-30"),
+            cell("Capital structure", "Term Loan A", "Currency", "GBP / BL4793859"),
+            cell("Capital structure", "Term Loan A", "Ranking", "Senior secured"),
+            cell("Capital structure", "Term Loan B", "Principal", "100.0"),
+            cell("Capital structure", "Term Loan B", "Maturity", "2030-06-30"),
+            cell("Capital structure", "Term Loan B", "Currency", "GBP"),
+            cell("Capital structure", "Term Loan B", "Ranking", "Senior secured"),
+        ),
+    )
+    cap = p["capitalStructure"]
+    assert cap["maturityWallMixed"] is False
+    assert cap["maturityWall"] == [
+        {
+            "year": "2029",
+            "seniority": "Senior secured",
+            "amount": "200.0",
+            "currency": "GBP",
+        },
+        {
+            "year": "2030",
+            "seniority": "Senior secured",
+            "amount": "100.0",
+            "currency": "GBP",
+        },
+    ]
+
+    p_blank = build_with(
+        full,
+        "Capital structure",
+        (
+            cell("Capital structure", "Term Loan A", "Principal", "200.0"),
+            cell("Capital structure", "Term Loan A", "Maturity", "2029-06-30"),
+            cell("Capital structure", "Term Loan A", "Currency", ""),
+            cell("Capital structure", "Term Loan A", "Ranking", "Senior secured"),
+            cell("Capital structure", "Term Loan B", "Principal", "100.0"),
+            cell("Capital structure", "Term Loan B", "Maturity", "2030-06-30"),
+            cell("Capital structure", "Term Loan B", "Currency", "currency not stated"),
+            cell("Capital structure", "Term Loan B", "Ranking", "Senior secured"),
+        ),
+    )
+    assert p_blank["capitalStructure"]["maturityWallMixed"] is False

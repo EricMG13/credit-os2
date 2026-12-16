@@ -7,6 +7,8 @@ import { BUTTON } from "./Panel";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// A scrolling list is a named landmark the keyboard can focus to scroll it.
+const SCROLL_FOCUS = { tabIndex: 0 };
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -150,7 +152,7 @@ export function ModelHistoryControls({
         <button
           type="button"
           aria-label="Undo"
-          title="Undo (⌘Z)"
+          title="Undo (⌘Z / Ctrl+Z)"
           disabled={!canUndo || readOnly}
           className={iconBtn}
           onClick={onUndo}
@@ -160,7 +162,7 @@ export function ModelHistoryControls({
         <button
           type="button"
           aria-label="Redo"
-          title="Redo (⌘⇧Z)"
+          title="Redo (⌘⇧Z / Ctrl+Y)"
           disabled={!canRedo || readOnly}
           className={iconBtn}
           onClick={onRedo}
@@ -262,6 +264,8 @@ export function ModelHistoryControls({
             ) : (
               <ul
                 ref={listRef}
+                {...SCROLL_FOCUS}
+                aria-label="Saved checkpoints"
                 className="max-h-[45vh] divide-y divide-border-hairline overflow-y-auto border-t border-border-hairline"
               >
                 {checkpoints.map((cp, idx) => (

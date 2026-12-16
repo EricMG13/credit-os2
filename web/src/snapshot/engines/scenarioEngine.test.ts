@@ -774,5 +774,87 @@ describe("computeTornado sensitivity and edge cases", () => {
     );
     expect(cashRead).toContain("produces an unavailable figure");
     expect(cashRead).not.toContain("breaks the ratio denominator");
+    expect(cashRead).toContain("on one flank");
+    expect(cashRead).not.toContain("on the stressed flank");
+  });
+
+  it("M1: uses direction-neutral read for negative net leverage multiples (net-cash issuer)", () => {
+    const netCashModel = makeModel({
+      anchorDebt: "100",
+      baseYears: [
+        {
+          id: "B1",
+          revenue: 1000,
+          ebitda: 100,
+          interest: 5,
+          tax: 15,
+          cfo: 80,
+          capex: 20,
+          fcf: 60,
+          debt: 100,
+          cash: 300,
+        },
+      ],
+      downYears: [],
+    });
+    const lens = buildScenarioLens(netCashModel, KPIS, DEFAULT_MODEL_ASSUMPTIONS, {});
+    expect(lens).not.toBeNull();
+    if (lens === null) return;
+    expect(lens.base.netLevExit).toBeCloseTo(-2.0, 5);
+
+    const res = lens.computeTornado(1).forMetric("netLevExit");
+    const top = res.bars[0];
+    expect(top?.low).not.toBeNull();
+    expect(top?.high).not.toBeNull();
+    expect((top?.low ?? 0) < 0 && (top?.high ?? 0) < 0).toBe(true);
+    expect(res.read).toMatch(/exit net leverage/);
+    expect(res.read).toMatch(/higher/);
+    expect(res.read).toMatch(/lower/);
+    expect(res.read).not.toMatch(/adverse|upside|skew/i);
+  });
+
+  it("Claude L-2: builds dynamic bestDisclosure from actually supplied and non-clamped upside drivers", () => {
+    const fullLens = buildScenarioLens(makeModel(), KPIS, DEFAULT_MODEL_ASSUMPTIONS, {});
+    expect(fullLens?.bestDisclosure).toBe(BEST_CASE_DISCLOSURE);
+
+    const noCapexNoDebt = makeModel({
+      anchorDebt: null,
+      baseYears: [
+        {
+          id: "B1",
+          revenue: 1100,
+          ebitda: 220,
+          interest: 60,
+          tax: 55,
+          cfo: 105,
+          capex: null,
+          fcf: 105,
+          debt: 1000,
+          cash: 161,
+        },
+      ],
+      downYears: [],
+    });
+    const partialLens = buildScenarioLens(noCapexNoDebt, KPIS, DEFAULT_MODEL_ASSUMPTIONS, {});
+    expect(partialLens?.bestDisclosure).toBe(
+      "Illustrative upside: Base +2.5pp revenue growth, +1.0pp EBITDA margin.",
+    );
+    expect(partialLens?.bestDisclosure).not.toContain("capex");
+    expect(partialLens?.bestDisclosure).not.toContain("rate");
+
+    const maxedRev = {
+      ...DEFAULT_MODEL_ASSUMPTIONS,
+      base: setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 25, 3),
+    };
+    const maxedLens = buildScenarioLens(makeModel(), KPIS, maxedRev, {});
+    expect(maxedLens?.bestDisclosure).not.toContain("+2.5pp revenue growth");
+    expect(maxedLens?.bestDisclosure).toContain("+1.0pp EBITDA margin");
+
+    const nearMaxRev = {
+      ...DEFAULT_MODEL_ASSUMPTIONS,
+      base: setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 24, 3),
+    };
+    const clippedLens = buildScenarioLens(makeModel(), KPIS, nearMaxRev, {});
+    expect(clippedLens?.bestDisclosure).toContain("+1.0pp revenue growth (clipped at bound)");
   });
 });

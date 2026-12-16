@@ -159,11 +159,11 @@ describe("standalone boot", () => {
     ],
     ["non-array checkpoints", DATA, '{"schema":"credit-snapshot-analyst/1","checkpoints":{}}'],
     [
-      "oversized checkpoints list (> 50)",
+      "oversized checkpoints list (> 10)",
       DATA,
       JSON.stringify({
         schema: "credit-snapshot-analyst/1",
-        checkpoints: Array.from({ length: 51 }, (_, i) => ({
+        checkpoints: Array.from({ length: 11 }, (_, i) => ({
           id: `cp-${String(i)}`,
           name: `Checkpoint ${String(i)}`,
           at: "2026-12-15T12:00:00Z",
@@ -173,6 +173,43 @@ describe("standalone boot", () => {
           },
           manualOverrides: {},
         })),
+      }),
+    ],
+    [
+      "duplicate checkpoint ids",
+      DATA,
+      JSON.stringify({
+        schema: "credit-snapshot-analyst/1",
+        checkpoints: [
+          {
+            id: "dup-1",
+            name: "First",
+            at: "2026-12-15T12:00:00Z",
+            assumptions: {
+              base: { deltas: {}, cashSweep: false },
+              downside: { deltas: {}, cashSweep: false },
+            },
+            manualOverrides: {},
+          },
+          {
+            id: "dup-1",
+            name: "Second",
+            at: "2026-12-15T12:01:00Z",
+            assumptions: {
+              base: { deltas: {}, cashSweep: false },
+              downside: { deltas: {}, cashSweep: false },
+            },
+            manualOverrides: {},
+          },
+        ],
+      }),
+    ],
+    [
+      "invalid portfolio view literal",
+      DATA,
+      JSON.stringify({
+        schema: "credit-snapshot-analyst/1",
+        portfolios: { clo: { view: "Hold", confirmed: true } },
       }),
     ],
     [
@@ -449,6 +486,47 @@ describe("standalone boot", () => {
         ],
       },
     ],
+    [
+      "out-of-range zero-valued yearOverrides pin when deltas is undefined",
+      {
+        schema: "credit-snapshot-analyst/1",
+        assumptions: {
+          base: {
+            deltas: {},
+            yearOverrides: { revenueGrowthPp: { 5: 0 } },
+            cashSweep: false,
+          },
+          downside: { deltas: {}, cashSweep: false },
+        },
+      },
+    ],
+    [
+      "all-zero deltas array whose length mismatches yearCount",
+      {
+        schema: "credit-snapshot-analyst/1",
+        assumptions: {
+          base: {
+            deltas: { revenueGrowthPp: [0, 0] },
+            yearOverrides: { revenueGrowthPp: { 0: 0 } },
+            cashSweep: false,
+          },
+          downside: { deltas: {}, cashSweep: false },
+        },
+      },
+    ],
+    [
+      "all-zero deltas array without allDeltas/yearOverrides whose length mismatches yearCount",
+      {
+        schema: "credit-snapshot-analyst/1",
+        assumptions: {
+          base: {
+            deltas: { revenueGrowthPp: [0, 0] },
+            cashSweep: false,
+          },
+          downside: { deltas: {}, cashSweep: false },
+        },
+      },
+    ],
   ])("rejects %s", async (_, analystState) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await boot(DATA_3Y, JSON.stringify(analystState));
@@ -494,9 +572,36 @@ describe("standalone boot", () => {
             manualOverrides: {},
           },
         ],
+        portfolios: {
+          clo: { view: "Pass", confirmed: true },
+          hy: { view: null, confirmed: false },
+        },
       }),
     );
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(document.body.textContent).toContain("Exact lengths");
+  });
+
+  it("accepts up to 10 unique checkpoints on boot", async () => {
+    await boot(
+      DATA,
+      JSON.stringify({
+        schema: "credit-snapshot-analyst/1",
+        initialMode: "reader",
+        thesis: "Ten checkpoints",
+        checkpoints: Array.from({ length: 10 }, (_, i) => ({
+          id: `cp-${String(i)}`,
+          name: `Checkpoint ${String(i)}`,
+          at: "2026-12-15T12:00:00Z",
+          assumptions: {
+            base: { deltas: {}, cashSweep: false },
+            downside: { deltas: {}, cashSweep: false },
+          },
+          manualOverrides: {},
+        })),
+      }),
+    );
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).toContain("Ten checkpoints");
   });
 });

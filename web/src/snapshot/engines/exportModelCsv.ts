@@ -32,6 +32,8 @@ export interface ModelCsvInput {
 }
 
 const FORMULA_RISK = /^[\t\r\n ]*[=+\-@]|^[\t\r]/;
+const PLAIN_DECIMAL = /^-?\d+(?:\.\d+)?$/;
+const NEGATIVE_ZERO_TEXT = /^-0(?:\.0+)?$/;
 
 const GROUP_TITLE: Record<ModelPeriod["group"], string> = {
   quarterly: "Quarterly",
@@ -75,11 +77,20 @@ function plainNumber(value: number): string {
   return String(Object.is(value, -0) ? 0 : value);
 }
 
+function verbatimDecimal(text: string | null): string | null {
+  if (text === null || !PLAIN_DECIMAL.test(text)) return null;
+  return NEGATIVE_ZERO_TEXT.test(text) ? "0" : text;
+}
+
 function formatCsvCell(
   evalCell: EvaluatedCell | undefined,
   rawCell: ModelCell | undefined,
 ): string {
   if (evalCell !== undefined) {
+    if (!evalCell.isOverridden && !evalCell.isScrubbed) {
+      const exact = verbatimDecimal(evalCell.exactText);
+      if (exact !== null) return exact;
+    }
     if (evalCell.value !== null && Number.isFinite(evalCell.value)) {
       return plainNumber(evalCell.value);
     }
@@ -89,6 +100,8 @@ function formatCsvCell(
     return "";
   }
   if (rawCell === undefined) return "";
+  const exact = verbatimDecimal(rawCell.value);
+  if (exact !== null) return exact;
   const parsed = parseFigure(rawCell.value);
   if (parsed !== null) return plainNumber(parsed);
   if (rawCell.display.trim() !== "" && rawCell.display !== "–") {
@@ -205,16 +218,28 @@ export function buildModelCsv({
     lines.push("", "Manual overrides");
     for (const [key, value] of overrideEntries) {
       if (!Number.isFinite(value)) continue;
-      const splitAt = key.lastIndexOf(":");
-      const rowId = splitAt >= 0 ? key.slice(0, splitAt) : key;
-      const periodId = splitAt >= 0 ? key.slice(splitAt + 1) : "";
+      const matched =
+        model.periods.find(
+          (p) =>
+            key.endsWith(`:${p.id}`) && rowById.has(key.slice(0, key.length - p.id.length - 1)),
+        ) ?? model.periods.find((p) => key.endsWith(`:${p.id}`));
+      let rowId: string;
+      let periodId: string;
+      if (matched !== undefined) {
+        rowId = key.slice(0, key.length - matched.id.length - 1);
+        periodId = matched.id;
+      } else {
+        const splitAt = key.lastIndexOf(":");
+        rowId = splitAt >= 0 ? key.slice(0, splitAt) : key;
+        periodId = splitAt >= 0 ? key.slice(splitAt + 1) : "";
+      }
       const rowLabel = rowById.get(rowId)?.display ?? rowId;
       const periodLabel = periodById.get(periodId)?.compactLabel ?? periodId;
       lines.push([safeCsvText(rowLabel), safeCsvText(periodLabel), plainNumber(value)].join(","));
     }
   }
 
-  return lines.join("\n");
+  return lines.join("\r\n");
 }
 
 export function downloadModelCsv(input: ModelCsvInput): string {

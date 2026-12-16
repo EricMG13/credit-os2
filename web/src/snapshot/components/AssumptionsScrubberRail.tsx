@@ -10,6 +10,7 @@ import {
   DRIVER_BOUNDS,
   getAffectedCellKeys,
   materializeCase,
+  parseFigure,
   plainLabel,
   readCaseMatrix,
   resetAllDriverDelta,
@@ -35,7 +36,12 @@ interface DriverDef {
   id: DriverId;
   label: string;
   unit: "pp" | "bps" | null;
-  needs: (year: ForecastYearBaseline) => readonly (string | null)[];
+  supplied: (
+    year: ForecastYearBaseline,
+    idx: number,
+    years: readonly ForecastYearBaseline[],
+    spec: ForecastEngineSpec,
+  ) => boolean;
 }
 
 const GROUPS: readonly { title: string; drivers: readonly DriverId[] }[] = [
@@ -53,56 +59,67 @@ const EBITDA_LABEL: Record<ForecastEngineSpec["ebitda_basis"], string> = {
   reported_ebitda: "Reported EBITDA margin",
 };
 
+const hasRevenueDenominator = (y: ForecastYearBaseline): boolean => {
+  const rev = parseFigure(y.revenue);
+  return rev !== null && rev !== 0;
+};
+
 function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, DriverDef> {
-  const none = () => [];
+  const always = () => true;
   return {
     revenueGrowthPp: {
       id: "revenueGrowthPp",
       label: "Revenue growth",
       unit: "pp",
-      needs: (y) => [y.revenue],
+      supplied: (y) => parseFigure(y.revenue) !== null,
     },
     ebitdaMarginPp: {
       id: "ebitdaMarginPp",
       label: EBITDA_LABEL[basis],
       unit: "pp",
-      needs: (y) => [y.ebitda],
+      supplied: (y) => parseFigure(y.ebitda) !== null && hasRevenueDenominator(y),
     },
     capexPctRevenuePp: {
       id: "capexPctRevenuePp",
       label: "Capex % revenue",
       unit: "pp",
-      needs: (y) => [y.capex],
+      supplied: (y) => parseFigure(y.capex) !== null && hasRevenueDenominator(y),
     },
     taxWcPp: {
       id: "taxWcPp",
       label: "Cash taxes & WC",
       unit: "pp",
-      needs: (y) => [y.tax_wc],
+      supplied: (y) => parseFigure(y.tax_wc) !== null && hasRevenueDenominator(y),
     },
     interestRateBps: {
       id: "interestRateBps",
       label: "Effective interest rate",
       unit: "bps",
-      needs: (y) => [y.interest, y.closing_debt],
+      supplied: (y, idx, years, spec) => {
+        const openingDebt =
+          idx === 0
+            ? parseFigure(spec.anchor_closing_debt)
+            : parseFigure(years[idx - 1]?.closing_debt);
+        return parseFigure(y.interest) !== null && openingDebt !== null;
+      },
     },
     distributions: {
       id: "distributions",
       label: "Distributions / dividends",
       unit: null,
-      needs: none,
+      supplied: always,
     },
     acquisitions: {
       id: "acquisitions",
       label: "Acquisitions / disposals",
       unit: null,
-      needs: none,
+      supplied: always,
     },
     debtRepayment: {
       id: "debtRepayment",
       label: "Voluntary debt repayment",
       unit: null,
-      needs: none,
+      supplied: always,
     },
   };
 }
@@ -226,8 +243,8 @@ export function AssumptionsScrubberRail({
     onHighlightKeys(active ? getAffectedCellKeys(model, id, caseId, scope) : NO_KEYS);
   };
 
-  const yearSupplied = (driver: DriverDef, year: ForecastYearBaseline) =>
-    driver.needs(year).every((v) => v !== null);
+  const yearSupplied = (driver: DriverDef, year: ForecastYearBaseline, idx: number) =>
+    driver.supplied(year, idx, years, spec);
   const yearLabel = (year: ForecastYearBaseline) => {
     const raw =
       model.periods.find((period) => period.id === year.period_id)?.compactLabel ?? year.period_id;
@@ -283,33 +300,36 @@ export function AssumptionsScrubberRail({
               className="sticky top-0 z-10 min-w-[120px] border-b border-border-hairline bg-surface-card py-1 pr-2 text-left font-medium text-text-secondary"
             >
               {!reader && changedCount > 0 ? (
-                armedCase === caseId ? (
-                  <button
-                    type="button"
-                    className={`${BUTTON} border border-error-edge bg-error-fill px-2 text-xs text-error-text whitespace-nowrap`}
-                    onBlur={() => {
-                      setArmedCase(null);
-                    }}
-                    onClick={() => {
-                      setArmedCase(null);
-                      applyCase(() => DEFAULT_CASE_ASSUMPTIONS, false);
-                    }}
-                  >
-                    Confirm reset {caseId}?
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label={`Reset ${String(changedCount)} ${caseId} ${changedCount === 1 ? "change" : "changes"}`}
-                    className={`${BUTTON} border border-border-container px-2 text-xs text-text-primary hover:bg-surface-subtle whitespace-nowrap`}
-                    onClick={() => {
-                      setArmedCase(caseId);
-                    }}
-                  >
-                    <RefreshCcw01 className="h-4 w-4" aria-hidden="true" />
-                    Reset {changedCount}
-                  </button>
-                )
+                <>
+                  <span className="sr-only">Driver </span>
+                  {armedCase === caseId ? (
+                    <button
+                      type="button"
+                      className={`${BUTTON} border border-error-edge bg-error-fill px-2 text-xs text-error-text whitespace-nowrap`}
+                      onBlur={() => {
+                        setArmedCase(null);
+                      }}
+                      onClick={() => {
+                        setArmedCase(null);
+                        applyCase(() => DEFAULT_CASE_ASSUMPTIONS, false);
+                      }}
+                    >
+                      Confirm reset {caseId}?
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Reset ${String(changedCount)} ${caseId} ${changedCount === 1 ? "change" : "changes"}`}
+                      className={`${BUTTON} border border-border-container px-2 text-xs text-text-primary hover:bg-surface-subtle whitespace-nowrap`}
+                      onClick={() => {
+                        setArmedCase(caseId);
+                      }}
+                    >
+                      <RefreshCcw01 className="h-4 w-4" aria-hidden="true" />
+                      Reset {changedCount}
+                    </button>
+                  )}
+                </>
               ) : (
                 "Driver"
               )}
@@ -366,7 +386,7 @@ export function AssumptionsScrubberRail({
                   const allVal = matrix.all[id] ?? 0;
                   const pins = matrix.years[id];
                   const allSupplied =
-                    years.length > 0 && years.some((year) => yearSupplied(driver, year));
+                    years.length > 0 && years.some((year, idx) => yearSupplied(driver, year, idx));
                   const pinEntries =
                     pins === undefined
                       ? []
@@ -423,7 +443,7 @@ export function AssumptionsScrubberRail({
                           const pinVal = pins?.[idx];
                           const isPinned = pinVal !== undefined;
                           const effective = pinVal ?? allVal;
-                          const supplied = yearSupplied(driver, year);
+                          const supplied = yearSupplied(driver, year, idx);
                           return (
                             <td
                               key={year.period_id}

@@ -3,6 +3,7 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { SnapshotApp } from "./SnapshotApp";
 import { DRIVER_IDS } from "./engines/modelEngine";
+import { MAX_CHECKPOINTS } from "./engines/modelHistory";
 import type { AnalystState, SnapshotPayload } from "./types";
 import "./snapshot.css";
 
@@ -27,8 +28,15 @@ const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
 const VALID_DRIVERS = new Set<string>(DRIVER_IDS);
+const VALID_PORTFOLIO_VIEWS = new Set<string>([
+  "Strong OW",
+  "Modest OW",
+  "MW",
+  "Modest UW",
+  "Strong UW",
+  "Pass",
+]);
 const YEAR_INDEX_KEY = /^(?:0|[1-9]\d{0,2})$/;
-const MAX_CHECKPOINTS_STORED = 50;
 const MAX_CHECKPOINT_NAME = 120;
 
 function validateDriverNumbers(map: unknown, path: string): Record<string, number> | undefined {
@@ -89,6 +97,9 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
     if (!Array.isArray(list) || !list.every(isFiniteNumber)) {
       throw new Error(`The saved analyst state has invalid ${path}.deltas.${driver}`);
     }
+    if (yearCount > 0 && list.length !== yearCount) {
+      throw new Error(`The saved analyst state has inconsistent ${path}.${driver}`);
+    }
   }
   const allDeltas = validateDriverNumbers(side["allDeltas"], `${path}.allDeltas`);
   const yearOverrides = validateYearOverrides(side["yearOverrides"], `${path}.yearOverrides`);
@@ -104,6 +115,13 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
       yearOverrides !== undefined && Object.hasOwn(yearOverrides, driver)
         ? yearOverrides[driver]
         : undefined;
+    if (
+      yearCount > 0 &&
+      pins !== undefined &&
+      Object.keys(pins).some((yr) => Number(yr) >= yearCount)
+    ) {
+      throw new Error(`The saved analyst state has out-of-range ${path}.yearOverrides.${driver}`);
+    }
     if (yearCount > 0 && (hasAll || pins !== undefined)) {
       const nonZeroEffective = Array.from({ length: yearCount }, (_, i) => {
         const key = String(i);
@@ -149,17 +167,20 @@ function validateAssumptions(value: unknown, path: string, yearCounts: ForecastY
 }
 
 function validateCheckpoints(checkpoints: unknown, yearCounts: ForecastYearCounts): void {
-  if (!Array.isArray(checkpoints) || checkpoints.length > MAX_CHECKPOINTS_STORED) {
+  if (!Array.isArray(checkpoints) || checkpoints.length > MAX_CHECKPOINTS) {
     throw new Error("The saved analyst state has invalid checkpoints");
   }
+  const seenIds = new Set<string>();
   checkpoints.forEach((entry, index) => {
     const itemPath = `checkpoints[${String(index)}]`;
     if (!isPlainObject(entry)) {
       throw new Error(`The saved analyst state has invalid ${itemPath}`);
     }
-    if (typeof entry["id"] !== "string" || entry["id"].trim().length === 0) {
+    const id = entry["id"];
+    if (typeof id !== "string" || id.trim().length === 0 || seenIds.has(id)) {
       throw new Error(`The saved analyst state has invalid ${itemPath}.id`);
     }
+    seenIds.add(id);
     if (
       typeof entry["name"] !== "string" ||
       entry["name"].trim().length === 0 ||
@@ -200,7 +221,11 @@ function validateAnalystFields(
         throw new Error(`The saved analyst state has invalid portfolios.${key}`);
       }
       const view = entry["view"];
-      if (view !== undefined && view !== null && typeof view !== "string") {
+      if (
+        view !== undefined &&
+        view !== null &&
+        (typeof view !== "string" || !VALID_PORTFOLIO_VIEWS.has(view))
+      ) {
         throw new Error(`The saved analyst state has invalid portfolios.${key}.view`);
       }
     }

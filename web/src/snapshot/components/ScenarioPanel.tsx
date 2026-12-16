@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import { XClose } from "@untitledui/icons";
 import {
-  BEST_CASE_DISCLOSURE,
   buildScenarioLens,
   SCENARIO_METRICS,
   SCENARIO_PRESETS,
@@ -170,7 +169,7 @@ export function ScenarioPanel({
             {lens.ebitdaBasis !== "adj_ebitda" && (
               <p className="text-xs text-text-secondary">Ratios on {lens.basisLabel}</p>
             )}
-            <p className="text-xs text-text-secondary">{BEST_CASE_DISCLOSURE}</p>
+            <p className="text-xs text-text-secondary">{lens.bestDisclosure}</p>
             {activePreset !== null && (
               <p className="inline-flex items-center rounded-ds-xs border border-warning-edge bg-pastel-amber-fill px-2 py-0.5 text-xs font-medium text-pastel-amber-ink">
                 Lens: {activePreset.label}

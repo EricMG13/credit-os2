@@ -158,12 +158,77 @@ interface TornadoEvaluation {
 export interface ScenarioLens {
   ebitdaBasis: Basis;
   basisLabel: string;
+  bestDisclosure: string;
   years: readonly { periodId: string; label: string; compactLabel: string }[];
   best: ScenarioCaseOutcome;
   base: ScenarioCaseOutcome;
   worst: ScenarioCaseOutcome | null;
   eligibleDrivers: readonly TornadoDriverKey[];
   computeTornado: (intensity: TornadoIntensity) => TornadoEvaluation;
+}
+
+const BEST_CASE_SPECS: readonly {
+  key: TornadoDriverKey;
+  label: string;
+  unit: "pp" | "bps";
+}[] = [
+  { key: "revenueGrowthPp", label: "revenue growth", unit: "pp" },
+  { key: "ebitdaMarginPp", label: "EBITDA margin", unit: "pp" },
+  { key: "capexPctRevenuePp", label: "capex", unit: "pp" },
+  { key: "interestRateBps", label: "rate", unit: "bps" },
+];
+
+function formatBestDelta(value: number, unit: "pp" | "bps"): string {
+  const sign = value > 0 ? "+" : "−";
+  const abs = Math.abs(value);
+  if (unit === "bps") return `${sign}${String(Math.round(abs))}bps`;
+  const absStr =
+    Math.abs(abs * 10 - Math.round(abs * 10)) < 1e-9
+      ? abs.toFixed(1)
+      : String(Number(abs.toFixed(4)));
+  return `${sign}${absStr}pp`;
+}
+
+function buildBestDisclosure(
+  effectiveBase: CaseAssumptions,
+  bestApplied: { caseAssumptions: CaseAssumptions; clampedDrivers: ReadonlySet<DriverId> },
+  eligibleDrivers: readonly TornadoDriverKey[],
+  yearCount: number,
+): string {
+  const eligibleSet = new Set<TornadoDriverKey>(eligibleDrivers);
+  const parts: string[] = [];
+  let sawAllAtBound = false;
+  for (const { key, label, unit } of BEST_CASE_SPECS) {
+    if (!eligibleSet.has(key)) continue;
+    const nominal = BEST_CASE_DELTAS[key];
+    if (!bestApplied.clampedDrivers.has(key)) {
+      parts.push(`${formatBestDelta(nominal, unit)} ${label}`);
+      continue;
+    }
+    const before = effectiveBase.deltas[key];
+    const after = bestApplied.caseAssumptions.deltas[key];
+    const applied = Array.from({ length: yearCount }, (_, i) =>
+      Number(((after?.[i] ?? 0) - (before?.[i] ?? 0)).toFixed(4)),
+    );
+    if (applied.every((d) => Math.abs(d) < 1e-9)) {
+      sawAllAtBound = true;
+      continue;
+    }
+    const first = applied[0] ?? 0;
+    if (applied.every((d) => Math.abs(d - first) < 1e-9)) {
+      parts.push(`${formatBestDelta(first, unit)} ${label} (clipped at bound)`);
+    } else {
+      const widest = applied.reduce((best, d) => (Math.abs(d) > Math.abs(best) ? d : best), 0);
+      parts.push(`up to ${formatBestDelta(widest, unit)} ${label} (clipped at bound)`);
+    }
+  }
+  if (parts.length === 0) {
+    return sawAllAtBound
+      ? "Illustrative upside: Base (all supplied drivers already at driver bounds)."
+      : "Illustrative upside: Base (no supplied forecast drivers move).";
+  }
+  const joined = `Illustrative upside: Base ${parts.join(", ")}.`;
+  return joined === BEST_CASE_DISCLOSURE ? BEST_CASE_DISCLOSURE : joined;
 }
 
 const BASIS_LABEL: Record<Basis, string> = {
@@ -397,7 +462,7 @@ export function buildTornadoRead(
   if (top.low === null || top.high === null) {
     const cause =
       meta.unit === "x" ? "breaks the ratio denominator" : "produces an unavailable figure";
-    return `${top.label} is the widest lever: a ${top.swingLabel} swing ${cause} on the stressed flank, leaving that outcome undefined rather than skewed.`;
+    return `${top.label} is the widest lever: a ${top.swingLabel} swing ${cause} on one flank, leaving that outcome undefined rather than skewed.`;
   }
   const minEnd = Math.min(top.low, top.high);
   const maxEnd = Math.max(top.low, top.high);
@@ -407,11 +472,14 @@ export function buildTornadoRead(
   }
   const concentration = concentrationText(span, bars[1]);
   const isClamped = Boolean(top.clampedLow || top.clampedHigh);
-  if (!meta.directional) {
+  const neutral =
+    !meta.directional || (meta.unit === "x" && (base < 0 || minEnd < 0 || maxEnd < 0));
+  if (neutral) {
+    const subject = meta.key === "minCash" ? "minimum cash" : meta.label.toLowerCase();
     const higherDiff = Math.max(0, maxEnd - base);
     const lowerDiff = Math.max(0, base - minEnd);
     const boundNote = isClamped ? " (clipped at a driver bound)" : "";
-    return `${top.label} is the widest lever. A ${top.swingLabel} swing moves minimum cash across ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (spread ${fmtMag(meta, span)}), ${concentration}${boundNote}: ${fmtMag(meta, higherDiff)} higher vs ${fmtMag(meta, lowerDiff)} lower around the ${fmtValue(meta, base)} base.`;
+    return `${top.label} is the widest lever. A ${top.swingLabel} swing moves ${subject} across ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (spread ${fmtMag(meta, span)}), ${concentration}${boundNote}: ${fmtMag(meta, higherDiff)} higher vs ${fmtMag(meta, lowerDiff)} lower around the ${fmtValue(meta, base)} base.`;
   }
   const worseValue = meta.lowerIsBetter ? maxEnd : minEnd;
   const betterValue = meta.lowerIsBetter ? minEnd : maxEnd;
@@ -450,6 +518,13 @@ export function buildScenarioLens(
     ? applyPresetToCase(assumptions.downside, presetDeltas, downYearCount)
     : assumptions.downside;
 
+  const eligibleDrivers = eligibleTornadoDrivers(spec);
+  const eligibleBestDeltas: Partial<Record<DriverId, number>> = {};
+  for (const key of eligibleDrivers) {
+    eligibleBestDeltas[key] = BEST_CASE_DELTAS[key];
+  }
+  const bestApplied = applyPresetWithClamped(effectiveBase, eligibleBestDeltas, baseYearCount);
+
   const baseDownEval = evaluateModel(
     model,
     kpis,
@@ -460,7 +535,7 @@ export function buildScenarioLens(
     model,
     kpis,
     {
-      base: applyPresetToCase(effectiveBase, BEST_CASE_DELTAS, baseYearCount),
+      base: bestApplied.caseAssumptions,
       downside: DEFAULT_CASE_ASSUMPTIONS,
     },
     manualOverrides,
@@ -479,7 +554,12 @@ export function buildScenarioLens(
   const worstOutcome =
     downYearCount > 0 ? extractOutcome(baseDownEval, handles, downPeriodIds) : null;
 
-  const eligibleDrivers = eligibleTornadoDrivers(spec);
+  const bestDisclosure = buildBestDisclosure(
+    effectiveBase,
+    bestApplied,
+    eligibleDrivers,
+    baseYearCount,
+  );
   const tornadoCache = new Map<TornadoIntensity, TornadoEvaluation>();
 
   const computeTornado = (intensity: TornadoIntensity): TornadoEvaluation => {
@@ -555,6 +635,7 @@ export function buildScenarioLens(
   return {
     ebitdaBasis: spec.ebitda_basis,
     basisLabel: BASIS_LABEL[spec.ebitda_basis],
+    bestDisclosure,
     years: aligned.map((col) => ({
       periodId: col.period.id,
       label: plainLabel(col.period.label),

@@ -187,8 +187,11 @@ export function ModelTab({
   useEffect(() => {
     if (!editable || historyOpenModalDisabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      if (event.key.toLowerCase() !== "z") return;
+      const key = event.key.toLowerCase();
+      const isZ = (event.metaKey || event.ctrlKey) && !event.altKey && key === "z";
+      const isCtrlY =
+        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && key === "y";
+      if (!isZ && !isCtrlY) return;
       const target = event.target;
       if (target instanceof HTMLElement) {
         const tag = target.tagName;
@@ -198,7 +201,7 @@ export function ModelTab({
         if (target.closest('[role="dialog"]') !== null) return;
       }
       if (document.querySelector('[role="dialog"]') !== null) return;
-      if (event.shiftKey) {
+      if (isCtrlY || event.shiftKey) {
         if (canRedo) {
           event.preventDefault();
           onRedo();
