@@ -151,7 +151,10 @@ test("disclosure print rejects a jump from 0 to 40 that holds through the deadli
     ),
     { actual: "missed", message: /Print did not catch two consecutive intermediate heights/u },
   );
-  assert.deepEqual(frames.slice(0, 2).map(({ height }) => height), [0, 40]);
+  assert.deepEqual(
+    frames.slice(0, 2).map(({ height }) => height),
+    [0, 40],
+  );
   assert.ok(frames.slice(1).every(({ height }) => height === 40));
   assert.equal(frames.at(-1).wall, 1200);
   assert.deepEqual(modes, []);
