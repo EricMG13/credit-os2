@@ -6,38 +6,38 @@ import { MonitorScorecardCard } from "./MonitorScorecardCard";
 import type { MonitorSector, QueryPayload, QueryRow } from "./workbenchTypes";
 
 const CK = ["FY", "2025-Q4", "consolidated", "multiple", "USD"];
-const CORE = "Scale|Market position|Leverage|Free cash flow|Liquidity|Interest cover".split("|");
-const F = [...CORE, "Technology"];
+const CORE_S = "Scale|Market position|Leverage|Free cash flow|Liquidity|Interest cover";
+const F = [...CORE_S.split("|"), "Technology"];
 const rBase = { metric: "net_debt_to_ebitda", period_label: "FY2025", unit: "x" };
 const rMeta = { origin: "computed" as const, cohort_key: CK, note: null, gap_reason: null };
 const levRatio = (value: string) => ({ ...rBase, ...rMeta, value });
 const rowBase = { runState: "Delivered", runSector: "Technology" };
-const rows: QueryRow[] = (
-  [
-    ["alpha", "Alpha Corp", "6.0", 12, "BB", 2, 1, "Strong OW", [1, 2, 3, 4, 1, 4, 1]],
-    ["beta", "Beta Labs", "5.0", 13, "BB-", 2, 1, "Modest OW", [1, 2, 3, 5, 2, 5, 2]],
-    ["gamma", "Gamma Tech", "4.0", 14, "B+", 4, 3, "MW", [1, 3, 4, 4, 3, 5, 3]],
-    ["delta", "Delta Cloud", "7.0", 15, "B", 4, 3, "MW", [1, 3, 4, 5, null, 4, 2]],
-  ] as const
-).map(([key, name, val, ratingRank, composite, creditScore, valuationScore, rec, sc]) => ({
+const rawRows = [
+  ["alpha", "Alpha Corp", "6.0", 12, "BB", 2, 1, "Strong OW", [1, 2, 3, 4, 1, 4, 1]],
+  ["beta", "Beta Labs", "5.0", 13, "BB-", 2, 1, "Modest OW", [1, 2, 3, 5, 2, 5, 2]],
+  ["gamma", "Gamma Tech", "4.0", 14, "B+", 4, 3, "MW", [1, 3, 4, 4, 3, 5, 3]],
+  ["delta", "Delta Cloud", "7.0", 15, "B", 4, 3, "MW", [1, 3, 4, 5, null, 4, 2]],
+] as const;
+const rows: QueryRow[] = rawRows.map(([key, name, val, rk, comp, cs, vs, rec, sc]) => ({
   ...rowBase,
   key,
   name,
-  ratingRank,
-  composite,
-  creditScore,
-  valuationScore,
+  ratingRank: rk,
+  composite: comp,
+  creditScore: cs,
+  valuationScore: vs,
   finalRecommendation: rec,
   cp1: { ratio: { net_debt_to_ebitda: levRatio(val) } },
   factors: Object.fromEntries(F.map((l, i) => [l, sc[i] ?? null])),
 }));
-const SEC = "Scale:1:4|Market position:2.5:4|Leverage:3.5:4|Free cash flow:4.5:4";
-const secCells = `${SEC}|Liquidity:2:3|Interest cover:4.5:4|Technology:2:4`.split("|").map((s) => {
+const S1 = "Scale:1:4|Market position:2.5:4|Leverage:3.5:4|Free cash flow:4.5:4";
+const cells = `${S1}|Liquidity:2:3|Interest cover:4.5:4|Technology:2:4`.split("|").map((s) => {
   const [label, v, c] = s.split(":") as [string, string, string];
   return { label, value: Number(v).toFixed(2), count: Number(c), traceId: `tr-${label}` };
 });
 const medians = { net_lev: { value: "5.5", count: 4, traceId: "tr-lev" } };
-const sectors: MonitorSector[] = [{ sector: "Technology", total: 4, medians, factors: secCells }];
+const g0 = { sector: "Technology", total: 4, medians, factors: cells };
+const groups: MonitorSector[] = [g0];
 const band = { min: "4.0", q1: "4.0", median: "5.0", q3: "6.0", max: "7.0" };
 const cohortStats = { count: 4, ...band, cohort_key: CK, excluded: [] };
 const pt = (date: string, medianRank: number) => ({ date, medianRank });
@@ -56,7 +56,7 @@ const rowBy = (el: HTMLElement, name: RegExp) => within(el).getByRole("row", { n
 
 describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
   it("AK-DG18: draws 1–5 dot strip, header count, partial counts, and 17 expanded", () => {
-    const p = { rows, groups: sectors, onTrace: vi.fn(), rvLoaded: true, onToggleExpand: vi.fn() };
+    const p = { rows, groups, onTrace: vi.fn(), rvLoaded: true, onToggleExpand: vi.fn() };
     const { rerender } = render(<MonitorScorecardCard {...p} expanded={false} />);
     const card = within(screen.getByRole("region", { name: "Fundamental credit" }));
     expect(card.getByText("Sector means (n ≥ 3) · 1 Strong → 5 Weak")).toBeVisible();
@@ -102,7 +102,7 @@ describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
     const summary = await screen.findByRole("table", { name: "Monitor Summary Table" });
     expect(summary.querySelector("[data-temperature]")).toBeNull();
     expect(within(summary).getByText("Cohort median · n = 4")).toBeVisible();
-    for (const [l, n] of [["At", 1], ["Above", 2], ["Below", 1]] as const)
+    for (const [l, n] of Object.entries({ At: 1, Above: 2, Below: 1 }))
       expect(within(summary).getAllByLabelText(`${l} cohort median`)).toHaveLength(n);
 
     fireEvent.click(screen.getByRole("button", { name: /Recommendation reference/ }));

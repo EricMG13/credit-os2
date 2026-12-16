@@ -32,6 +32,8 @@ const isScore = (s: unknown): s is number =>
   typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 5;
 const scalePct = (v: number) => Math.max(0, Math.min(100, ((v - 1) / 4) * 100));
 const fmtRange = (a: number, b: number) => (a === b ? String(a) : `${String(a)}–${String(b)}`);
+const fmtScore = (v: unknown) => (isScore(v) ? String(v) : "–");
+const CAP_NUM = "text-caption text-text-small-strong tabular-nums";
 const partialAria = (c: number, t: number) =>
   c < t ? `${String(c)} of ${String(t)} issuers supplied` : undefined;
 function scoreBand(mean: number) {
@@ -117,9 +119,7 @@ export function MonitorScorecardCard({
             <div key={sector} className="min-w-0">
               <div className="mb-1 flex items-baseline justify-between gap-2">
                 <h3 className="text-small font-semibold">{serviceText(sector)}</h3>
-                <span className="text-caption text-text-small-strong tabular-nums">
-                  n = {total}
-                </span>
+                <span className={CAP_NUM}>n = {total}</span>
               </div>
               <FactorList
                 means={means}
@@ -145,9 +145,7 @@ function PerIssuerScores({ sector, rows }: { sector: string; rows: readonly Quer
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <h4 className="text-caption font-semibold text-text-small-strong">Per-issuer scores</h4>
         {scored.length > 20 && (
-          <span className="text-caption text-text-small-strong tabular-nums">
-            Showing 20 of {scored.length} scored issuers
-          </span>
+          <span className={CAP_NUM}>Showing 20 of {scored.length} scored issuers</span>
         )}
       </div>
       <WorkbenchTable
@@ -155,7 +153,7 @@ function PerIssuerScores({ sector, rows }: { sector: string; rows: readonly Quer
         headers={["Issuer", ...active]}
         rows={scored.slice(0, 20).map((r) => [
           serviceText(r.name || r.key),
-          ...active.map((l) => (isScore(r.factors?.[l]) ? String(r.factors[l]) : "–")),
+          ...active.map((l) => fmtScore(r.factors?.[l])),
         ])}
       />
     </div>
@@ -206,7 +204,7 @@ function FactorList({
               </span>
               {count < total && (
                 <span
-                  className="min-w-10 text-right text-caption text-text-small-strong tabular-nums"
+                  className={`min-w-10 text-right ${CAP_NUM}`}
                   aria-label={partialAria(count, total)}
                 >
                   {count} / {total}
@@ -235,19 +233,24 @@ function FactorList({
       <ul className="divide-y divide-border-hairline text-small">
         {visible.map(({ label, count, mean, min, max, traceId }) => {
           const band = mean === null ? null : scoreBand(mean);
+          const numCls = band ? band[2] : "text-text-small-strong";
+          const numText = mean === null ? "–" : mean.toFixed(2);
+          const hasRange = expanded && min !== null && max !== null;
+          const left = min === null ? undefined : `${String(scalePct(min))}%`;
+          const width =
+            min !== null && max !== null
+              ? `${String(Math.max(scalePct(max) - scalePct(min), 0))}%`
+              : undefined;
           return (
             <li key={label} className={`${cols} py-1`}>
               <span className="truncate font-medium">{label}</span>
               <span aria-hidden="true" className="relative flex h-4 items-center px-1.5">
                 <span className="relative h-1 w-full rounded-full bg-border-hairline">
-                  {expanded && min !== null && max !== null && (
+                  {hasRange && (
                     <span
                       data-score-range=""
                       className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-border-container"
-                      style={{
-                        left: `${String(scalePct(min))}%`,
-                        width: `${String(Math.max(scalePct(max) - scalePct(min), 0))}%`,
-                      }}
+                      style={{ left, width }}
                     />
                   )}
                   {mean !== null && band && (
@@ -260,27 +263,20 @@ function FactorList({
                 </span>
               </span>
               {expanded && (
-                <span className="text-right text-caption text-text-small-strong tabular-nums">
+                <span className={`text-right ${CAP_NUM}`}>
                   {min === null || max === null ? "–" : fmtRange(min, max)}
                 </span>
               )}
               <span className="inline-flex items-center justify-end gap-1 font-medium whitespace-nowrap tabular-nums">
-                {mean === null || !band ? (
-                  <span className="text-text-small-strong">–</span>
-                ) : (
-                  <span className={band[2]}>{mean.toFixed(2)}</span>
-                )}
-                {mean !== null && band ? (
+                <span className={numCls}>{numText}</span>
+                {band ? (
                   <MonitorTrace id={traceId} label={`${sector} ${label}`} onTrace={onTrace} />
                 ) : (
                   <span aria-hidden="true" className="inline-block w-8" />
                 )}
               </span>
               {hasPartial && (
-                <span
-                  className="text-right text-caption text-text-small-strong tabular-nums"
-                  aria-label={partialAria(count, total)}
-                >
+                <span className={`text-right ${CAP_NUM}`} aria-label={partialAria(count, total)}>
                   {count < total ? `${String(count)} / ${String(total)}` : ""}
                 </span>
               )}
