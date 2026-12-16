@@ -164,7 +164,12 @@ export function CapitalStructureTable({
     <td className="px-2">{cell(i, f, p, b, w)}</td>
   );
   const instrumentName = (inst: Instrument) => {
-    const field = bindField(analyst.inputs, setAnalyst, capInstrumentKey(inst.id, "name"), inst.name);
+    const field = bindField(
+      analyst.inputs,
+      setAnalyst,
+      capInstrumentKey(inst.id, "name"),
+      inst.name,
+    );
     return (
       <EditableMultiline
         label={`Instrument ${inst.name}`}

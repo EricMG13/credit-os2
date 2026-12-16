@@ -174,7 +174,9 @@ export function resolveRvQuote(
   const key = rvFieldKey(group, index, side);
   const legacy = legacyKey(side, legacyMeta);
   if (!Object.hasOwn(inputs, key) && legacy !== null && Object.hasOwn(inputs, legacy)) {
-    if (!isInertLegacyQuote(inputs[legacy], baseline)) return resolveField(inputs, legacy, baseline);
+    if (!isInertLegacyQuote(inputs[legacy], baseline)) {
+      return resolveField(inputs, legacy, baseline);
+    }
   }
   return resolveField(inputs, key, baseline);
 }
