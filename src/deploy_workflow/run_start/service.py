@@ -196,7 +196,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD
+from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.http_base import Body, Reply, refuse
@@ -445,7 +445,7 @@ class Handler(http_base.Handler):
         if self._service.scheduler.record_of_submission(sid) is not None:
             return  # already taken: a repeat Submit returns that run (the folder is released)
         self._authorize_draft(sid)
-        ruled = PATHWAY_CAP_USD.get(pathway)
+        ruled = PATHWAY_CAP_USD.get(cast(PathwayId, pathway))
         approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
         if ruled is not None and approval.digest and approval.cap != str(ruled):
             raise refuse(400, CAP_CHANGED)
