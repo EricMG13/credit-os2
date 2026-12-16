@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ENVELOPE, SPRING } from "../src/motion/tokens.ts";
 import { writeDataFile } from "./fixture-data.mjs";
-import { reducedState } from "./motion-probe.mjs";
+import { reducedState, withDisclosurePrint } from "./motion-probe.mjs";
 
 const envelopeMs = ENVELOPE.duration * 1000;
 const springMs = SPRING.duration * 1000;
@@ -438,24 +438,13 @@ async function checkAudit(page, trigger, panel, panelId, reduced) {
 async function checkAuditPrint(page, trigger, panel, panelId, height, capture) {
   for (const open of [false, true]) {
     await arm(page, { panelId, phase: String(open) });
-    await trigger.press("Space");
-    await page.waitForFunction(
-      ({ panelId, height }) => {
-        const value = document.getElementById(panelId).getBoundingClientRect().height;
-        return value > 0.5 && value < height - 0.5 && window.__s7bStarted !== undefined;
-      },
-      { panelId, height },
-      { timeout: 1000 },
-    );
-    await page.emulateMedia({ media: "print" });
-    try {
+    await withDisclosurePrint(trigger, { fullHeight: height, open }, async (elapsed) => {
       const print = await panel.evaluate((node) => ({
-        elapsed: performance.now() - window.__s7bStarted,
         height: node.getBoundingClientRect().height,
         overflow: node.scrollHeight - node.clientHeight,
         display: getComputedStyle(node).display,
       }));
-      assert.ok(print.elapsed <= envelopeMs, "Enter print media while the panel is moving");
+      assert.ok(elapsed <= envelopeMs, "Enter print media while the panel is moving");
       if (open) {
         assert.ok(
           print.height >= height - 1 && print.overflow <= 1,
@@ -466,9 +455,7 @@ async function checkAuditPrint(page, trigger, panel, panelId, height, capture) {
         assert.equal(print.height, 0);
       }
       await page.screenshot({ path: capture(open) });
-    } finally {
-      await page.emulateMedia({ media: "screen" });
-    }
+    });
     await readSample(page, false);
   }
 }
