@@ -4,15 +4,7 @@ import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, page } from "./test-helpers";
 
 const tabs = () => page().getByRole("tablist", { name: "Settings sections" });
-const NAMES = [
-  "Groups",
-  "Thread rules",
-  "Sources",
-  "Topics",
-  "Digests",
-  "Notifications",
-  "AI",
-];
+const NAMES = ["Groups", "Thread rules", "Sources", "Topics", "Digests", "Notifications", "AI"];
 
 describe("the section list", () => {
   it("lists the seven sections as links for a writer, with the current one marked", () => {
