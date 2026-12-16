@@ -405,6 +405,9 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     assert len(proofs) == 2  # the connected application and the development dashboard
     for step in proofs:
         assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
+    (front,) = [s for s in job["steps"] if "run proof:front" in s.get("run", "")]
+    assert "--channel ${{ matrix.browser }}" in front["run"]
+    assert front.get("if") == "steps.browser.outputs.connected == 'true'"
     (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
     assert (
         upload["with"]["name"] == "connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}"
