@@ -120,9 +120,7 @@ describe("Review and start", () => {
     // Where the rail sits under the form, the stages follow the limits and Submit ends the tile.
     expect(before(limits, stages)).toBe(true);
     expect(before(stages, leaves)).toBe(true);
-    expect(
-      before(stages, within(decision).getByRole("button", { name: "Submit run" })),
-    ).toBe(true);
+    expect(before(stages, within(decision).getByRole("button", { name: "Submit run" }))).toBe(true);
     expect(within(limits).getByRole("checkbox", { name: "I accept this limit" })).toBeEnabled();
     expect(within(stages).getByRole("list", { name: "Stages in this run" })).toBeInTheDocument();
     const trigger = screen.getByRole("button", {
