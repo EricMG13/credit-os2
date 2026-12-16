@@ -105,7 +105,10 @@ def test_p1_the_facility_schedule_matches_the_roll_forward(fs: list[Facility]) -
 
 
 def _forecast(
-    fs: list[Facility], remainder: Decimal, shock: tuple[Decimal, Decimal] | None
+    fs: list[Facility],
+    remainder: Decimal,
+    shock: tuple[Decimal, Decimal] | None,
+    base_undrawn: str = "50",
 ) -> cp2g.CaseForecast:
     base_debt = sum((D(f.balance) for f in fs), D(0)) + remainder
     operands = cp2g.Operands(
@@ -113,7 +116,18 @@ def _forecast(
             key: cp2g.Val(D(amount))
             for key, amount in zip(
                 cp2g.OPERAND_METRIC,
-                ("1000", "300", "36", "20", "10", "40", "194", str(base_debt), "100", "50"),
+                (
+                    "1000",
+                    "300",
+                    "36",
+                    "20",
+                    "10",
+                    "40",
+                    "194",
+                    str(base_debt),
+                    "100",
+                    base_undrawn,
+                ),
                 strict=True,
             )
         }
@@ -127,11 +141,17 @@ def _forecast(
         dividends=ZERO,
         debt_repayment=ZERO,
     )
+    plan = schedule(fs, SPANS)
     pairs = tuple(
-        (interest + remainder * REMAINDER_RATE, repaid)
-        for interest, repaid in schedule(fs, SPANS).totals()
+        (interest + remainder * REMAINDER_RATE, repaid) for interest, repaid in plan.totals()
     )
-    return cp2g.forecast(operands=operands, drivers=drivers, shock=shock, schedule=pairs)
+    return cp2g.forecast(
+        operands=operands,
+        drivers=drivers,
+        shock=shock,
+        schedule=pairs,
+        undrawn_removed=plan.removed_undrawn,
+    )
 
 
 @SETTINGS
@@ -160,3 +180,27 @@ def test_p3_a_zero_shock_adds_nothing_to_downside_interest(
     ):
         expected = sum(facility.interest for facility in facilities_in_year) + remainder_interest
         assert base.interest.amount == stressed.interest.amount == expected
+
+
+@SETTINGS
+@given(facility_sets, st.sampled_from(["0", "25.5"]), st.sampled_from(["0", "50", "5000"]))
+def test_p4_undrawn_and_liquidity_reflect_removed_undrawn(
+    fs: list[Facility], remainder: str, base_undrawn: str
+) -> None:
+    result = _forecast(fs, D(remainder), None, base_undrawn=base_undrawn)
+    removals = [
+        (date.fromisoformat(f.maturity), Fraction(f.undrawn or 0))
+        for f in fs
+        if f.treatment in ("expires", "repaid") and f.maturity is not None
+    ]
+    base = Fraction(base_undrawn)
+    prior_undrawn = base
+    for year, (_, end) in zip(result.years, SPANS, strict=True):
+        removed = sum(amount for due, amount in removals if due <= end)
+        expected_undrawn = max(base - removed, Fraction(0))
+        assert year.undrawn.amount is not None
+        assert year.undrawn.amount == expected_undrawn
+        assert D(0) <= year.undrawn.amount <= prior_undrawn
+        assert year.closing_cash.amount is not None
+        assert year.liquidity.amount == Fraction(year.closing_cash.amount) + expected_undrawn
+        prior_undrawn = expected_undrawn
