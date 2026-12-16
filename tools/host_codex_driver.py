@@ -199,6 +199,7 @@ DISABLED_FEATURES = (
     "workspace_dependencies",
 )
 SCOPE_FILE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
+_NOT_CP5_FAN_IN = frozenset({"CP-5", "CP-6", "CP-8", "CP-MEMO", "CP-MODEL", "CP-OS"})
 KNOWN_EVENTS = {
     "thread.started",
     "turn.started",
@@ -1785,6 +1786,28 @@ def _separate_logs(logs: Path, directory: Path) -> None:
         raise ValueError(f"--log-dir must be outside the run folder: {directory}")
 
 
+def _validate_manifest_tasks(
+    modules: Sequence[str], record: dict[str, object]
+) -> dict[str, object]:
+    tasks = record.get("instructions")
+    if not isinstance(tasks, dict):
+        raise TypeError("launcher manifest has no instructions object")
+    expected_audits = (
+        {
+            "CP-5Q" + m.removeprefix("CP-").replace("-", "")
+            for m in modules
+            if m not in _NOT_CP5_FAN_IN
+        }
+        if record.get("cp5_hybrid") is True and "CP-5" in modules
+        else set()
+    )
+    non_audit = {k for k in tasks if not k.startswith("CP-5Q")}
+    audit_keys = set(tasks) - non_audit
+    if non_audit != set(modules) or audit_keys != expected_audits:
+        raise ValueError("launcher manifest instructions differ from the Modules: line")
+    return tasks
+
+
 def _drive(args: argparse.Namespace) -> int:
     command = args.launcher[1:]
     if args.launcher[:1] != ["--"] or not command:
@@ -1824,11 +1847,7 @@ def _drive(args: argparse.Namespace) -> int:
         logs.mkdir(parents=True, exist_ok=True)
         if limit is None:
             record = _read_record(manifest, "Launcher manifest")
-            tasks = record.get("instructions")
-            if not isinstance(tasks, dict):
-                raise ValueError("launcher manifest has no instructions object")
-            if record.get("cp5_hybrid") is not True and tasks.keys() != set(modules):
-                raise ValueError("launcher manifest instructions differ from the Modules: line")
+            tasks = _validate_manifest_tasks(modules, record)
             limit = len(tasks) * 3
         driver.answer(_request(launch.stdout, directory), limit)
 
