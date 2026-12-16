@@ -109,13 +109,16 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
     const nativeNow = performance.now.bind(performance);
     let startedAt;
     let lastNativeTime;
+    let previousPanel;
     let previousHeight;
+    let heldDisclosure;
     let previousMarker;
     let previousTransform;
     let now;
     let frame;
     let task;
     let outcome;
+    const intermediateHeight = (height) => height > 0.5 && height < fullHeight - 0.5;
 
     function moving() {
       if (kind === "transform") {
@@ -132,14 +135,23 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
         previousTransform = displaced ? transform : undefined;
         return changed;
       }
-      const height = document.getElementById(id)?.getBoundingClientRect().height;
-      const intermediate = height > 0.5 && height < fullHeight - 0.5;
+      const panel = document.getElementById(id);
+      const height = panel?.getBoundingClientRect().height;
+      const intermediate = intermediateHeight(height);
       const changed =
         intermediate &&
+        panel === previousPanel &&
         previousHeight !== undefined &&
         (open ? height > previousHeight : height < previousHeight);
+      previousPanel = panel;
       previousHeight = intermediate ? height : undefined;
-      return changed;
+      if (!changed) return false;
+      const inlineHeight = panel.style.height;
+      if (!inlineHeight.endsWith("px") || !intermediateHeight(Number(inlineHeight.slice(0, -2)))) {
+        return false;
+      }
+      heldDisclosure = { panel, inlineHeight };
+      return true;
     }
 
     function nextFrame() {
@@ -178,7 +190,16 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
       get outcome() {
         return outcome;
       },
-      elapsed: () => now - startedAt,
+      printElapsed() {
+        // Print CSS overrides layout height, so check Motion's actual inline value.
+        if (kind === "disclosure") {
+          const { panel, inlineHeight } = heldDisclosure;
+          if (document.getElementById(id) !== panel || panel.style.height !== inlineHeight) {
+            throw new Error("Print lost the held disclosure panel or inline height");
+          }
+        }
+        return now - startedAt;
+      },
       stop() {
         button.removeEventListener("click", start, true);
         cancelAnimationFrame(frame);
@@ -199,7 +220,7 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
       await outcome.dispose();
     }
     return await withPrintMedia(page, async () =>
-      readPrint(await hold.evaluate((sample) => sample.elapsed())),
+      readPrint(await hold.evaluate((sample) => sample.printElapsed())),
     );
   } finally {
     try {

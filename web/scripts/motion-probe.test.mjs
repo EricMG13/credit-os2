@@ -23,7 +23,7 @@ function disclosurePrintFixture(heightAt, screenError) {
   return printFixture({ heightAt, screenError });
 }
 
-function printFixture({ heightAt, transformAt, screenError }) {
+function printFixture({ heightAt, transformAt, onPrint, screenError }) {
   const startedAt = 1000;
   let wall = startedAt;
   let listener;
@@ -38,14 +38,18 @@ function printFixture({ heightAt, transformAt, screenError }) {
       return wall;
     },
   });
-  const panel = {
-    getBoundingClientRect: () => ({
-      height: heightAt(performance.now() - startedAt, wall - startedAt),
-    }),
+  const document = JSDOM.fragment(
+    '<button aria-controls="panel"><span data-motion></span></button><div id="panel" data-motion></div>',
+  );
+  const button = document.firstElementChild;
+  const panel = document.getElementById("panel");
+  // JSDOM has no layout. Derive the sampled screen box from each actual inline write.
+  panel.getBoundingClientRect = () => ({ height: Number.parseFloat(panel.style.height) });
+  const paintPanel = () => {
+    if (heightAt) {
+      panel.style.height = `${heightAt(performance.now() - startedAt, wall - startedAt)}px`;
+    }
   };
-  const button = JSDOM.fragment(
-    '<button aria-controls="panel"><span data-motion></span></button>',
-  ).firstElementChild;
   const marker = button.firstElementChild;
   if (transformAt) marker.style.transform = transformAt(0);
   const paintMarker = () => {
@@ -60,7 +64,7 @@ function printFixture({ heightAt, transformAt, screenError }) {
     removeEventListener: () => (listener = undefined),
   });
   const sandbox = {
-    document: { getElementById: () => panel },
+    document,
     DOMMatrixReadOnly: function FixtureMatrix(value) {
       assert.match(value, /^matrix\(1, 0, 0, 1, \d+, 0\)$/u);
       return { isIdentity: value === identity };
@@ -78,6 +82,10 @@ function printFixture({ heightAt, transformAt, screenError }) {
       modes.push(media);
       wall += 500;
       paintMarker();
+      if (media === "print") {
+        paintPanel();
+        onPrint?.(panel);
+      }
       if (media === "screen" && screenError) throw screenError;
     },
     waitForFunction: (read, hold) => {
@@ -107,12 +115,14 @@ function printFixture({ heightAt, transformAt, screenError }) {
         run();
         const before = performance.now();
         paintMarker();
+        paintPanel();
         const height = heightAt && panel.getBoundingClientRect().height;
+        const inlineHeight = panel.style.height;
         const transform = transformAt && getComputedStyle(marker).transform;
         const read = task;
         task = undefined;
         read();
-        frames.push({ wall, height, transform, before, after: performance.now() });
+        frames.push({ wall, height, inlineHeight, transform, before, after: performance.now() });
       }
     },
   };
@@ -162,6 +172,51 @@ test("disclosure print holds through 500 ms of driver latency and releases on re
   assert.ok(performance.now() >= heldAt && performance.now() === nativeNow());
   assert.deepEqual(pending(), [undefined, undefined, undefined]);
 });
+
+for (const [label, changePanel] of [
+  ["reads the held panel", undefined],
+  ["rejects a panel that settles open", (panel) => (panel.style.height = "auto")],
+  ["rejects a panel that settles closed", (panel) => (panel.style.height = "0px")],
+  ["rejects a same-ID replacement", (panel) => panel.replaceWith(panel.cloneNode())],
+  ["rejects a missing panel", (panel) => panel.remove()],
+  ["rejects a different intermediate height", (panel) => (panel.style.height = "21px")],
+]) {
+  test(`disclosure print ${label} after 500 ms of emulation latency`, async () => {
+    const fixture = printFixture({
+      heightAt: (elapsed) => Math.min(100, Math.floor(elapsed * 2) / 2),
+      onPrint(panel) {
+        assert.equal(nativeNow(), frames.at(-1).wall + 500);
+        assert.equal(performance.now(), frames.at(-1).before);
+        assert.equal(panel.style.height, "20.5px");
+        // Print CSS exposes the full box independently of Motion's inline height.
+        panel.getBoundingClientRect = () => ({ height: 100 });
+        changePanel?.(panel);
+      },
+    });
+    const { trigger, panel, frames, modes, performance, nativeNow, pending, pendingHandles } =
+      fixture;
+    let reads = 0;
+    const reading = withDisclosurePrint(trigger, { fullHeight: 100, open: true }, () => {
+      reads++;
+      return { height: panel.getBoundingClientRect().height, inlineHeight: panel.style.height };
+    });
+    if (changePanel) {
+      await assert.rejects(reading, /Print lost the held disclosure panel or inline height/u);
+    } else {
+      assert.deepEqual(await reading, { height: 100, inlineHeight: "20.5px" });
+    }
+    assert.equal(reads, changePanel ? 0 : 1);
+    assert.deepEqual(
+      frames.map(({ inlineHeight }) => inlineHeight),
+      ["0px", "0px", "16.5px", "20.5px"],
+    );
+    assert.deepEqual(modes, ["print", "screen"]);
+    assert.equal(Object.hasOwn(performance, "now"), false);
+    assert.equal(performance.now(), frames.at(-1).wall + 1000);
+    assert.deepEqual(pending(), [undefined, undefined, undefined]);
+    assert.equal(pendingHandles(), 0);
+  });
+}
 
 test("disclosure print releases a closing panel if screen media restoration rejects", async () => {
   const screenError = new Error("screen media restoration failed");
