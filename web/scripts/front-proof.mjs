@@ -192,7 +192,10 @@ function buildFront(outDir) {
 const answers = new Map();
 // Every /auth/ address the page asked for, query included.
 const asked = [];
-const WORKSPACE = ["200", "<!doctype html><title>Landing</title><p>Landing place.</p>"];
+const WORKSPACE = [
+  "200",
+  '<!doctype html><link rel="icon" href="data:,"><title>Landing</title><p>Landing place.</p>',
+];
 
 function serve(files) {
   const server = createServer((request, response) => {
