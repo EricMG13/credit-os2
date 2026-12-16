@@ -45,31 +45,29 @@ def _section(text: str, heading: str, *, to_end: bool = False) -> list[str]:
 
 
 def _limitation_spans(handoff: str) -> list[tuple[int, list[str]]]:
-    """Each `### Limitations` section under `## Findings` (or before any `##`),
-    as ``(body_start_line_index, body_lines)``."""
-    spans: list[tuple[int, list[str]]] = []
+    """Each `### Limitations` section under `## Findings` (or before any `##`), falling back to
+    all sections when none appear there, as ``(body_start_line_index, body_lines)``."""
+    all_spans: list[tuple[int, list[str], str | None]] = []
     current_h2: str | None = None
     start: int | None = None
     body: list[str] = []
+    span_h2: str | None = None
     for idx, line in enumerate(handoff.splitlines()):
         is_h2 = line.startswith("## ")
         match = None if is_h2 else _SECTION.match(line)
         if start is not None and (is_h2 or match is not None):
-            spans.append((start, body))
+            all_spans.append((start, body, span_h2))
             start = None
         if is_h2:
             current_h2 = line[3:].strip().casefold()
-        elif (
-            match is not None
-            and match[1].casefold() == "limitations"
-            and current_h2 in (None, "findings")
-        ):
-            start, body = idx + 1, []
+        elif match is not None and match[1].casefold() == "limitations":
+            start, body, span_h2 = idx + 1, [], current_h2
         elif start is not None:
             body.append(line)
     if start is not None:
-        spans.append((start, body))
-    return spans
+        all_spans.append((start, body, span_h2))
+    findings = [(s, b) for s, b, h2 in all_spans if h2 in (None, "findings")]
+    return findings or [(s, b) for s, b, _ in all_spans]
 
 
 def _before_audit_findings(audit: str) -> bool:

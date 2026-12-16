@@ -9,6 +9,7 @@ from decimal import Decimal
 from subprocess import CompletedProcess
 
 import pytest
+from test_cpos_launch import context_file, issuer_folder
 from test_cpos_launch_host import KEYS, host_argv, launch, printed
 from test_cpos_parallel import CONFIG, RULING, workspace
 from test_custom_estimate import BALANCED, MEDIUM
@@ -415,19 +416,34 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
     live_plan["max_attempts"] = 1
     manifest = hybrid.manifest.with_name("live.json")
     manifest.write_text(json.dumps(live_plan))
+    audit_calls: list[str] = []
 
-    class HybridAdapter(Adapter):
+    class HybridAdapter(CopilotAdapter):
+        config_id = CONFIG
+        ruling = RULING
+
+        def __init__(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
         def complete(self, request, **_identity):
             ctx = json.loads(request.messages[1].text)
             mod = ctx["module_id"]
             if mod.startswith("CP-5Q"):
-                md = _audit(_row("Minor", f"# {mod[5:]}")).encode()
+                audit_calls.append(mod)
+                if mod == "CP-5Q0" and not any(m.role == "tool" for m in request.messages):
+                    md = _audit(_row("Critical", "rests on group figures only")).encode()
+                else:
+                    md = _audit(_row("Minor", f"# {mod[5:]}")).encode()
             else:
                 handoffs = {k: v for k, v in ctx["handoffs"].items() if not registry.is_audit_id(k)}
                 text = canned_handoff({**ctx, "handoffs": handoffs}, hybrid.case, gated=True)
                 limit = f"The {mod} margin view rests on group figures only, so it changes."
                 md = f"{text}\n\n### Limitations\n\n- {limit}\n".encode()
-            return turn(ToolCall("w", "write_handoff", {"markdown": md.decode()}))
+            reply = turn(ToolCall("w", "write_handoff", {"markdown": md.decode()}))
+            return replace(reply, billed_usd=Decimal("0.10"))
 
     monkeypatch.setattr(cpos, "live_adapter_for", lambda *a, **k: HybridAdapter())
     receipt = cpos.run_live_handoffs(
@@ -435,10 +451,11 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
         tmp_path / "live-run",
         ruling=RULING,
         check=hybrid.base,
-        config="sol-medium",
+        config=CONFIG,
         effort_by_module={"CP-1A": "high", "CP-5Q1A": "high"},
     )
     assert receipt.is_file()
+    assert audit_calls.count("CP-5Q0") == 2
 
 
 def test_live_binding_requires_exact_audit_check_for_cp5_hybrid(tmp_path, monkeypatch):
@@ -633,9 +650,18 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
             )
         return raw
 
+    syn_plan = json.loads(prepared.manifest.read_text())
+    syn_plan["execution"], syn_plan["provider_cap_usd"], syn_plan["max_attempts"] = (
+        "synthetic",
+        "0",
+        1,
+    )
+    syn_manifest = prepared.manifest.with_name("synthetic.json")
+    syn_manifest.write_text(json.dumps(syn_plan))
+
     with pytest.raises(RuntimeError, match="stopped before CP-6"):
         cpos.run_handoffs(
-            prepared.manifest,
+            syn_manifest,
             lay.runs / old_id,
             execute=answer_task,
             check=cpos_launch.checker(prepared.layout),
@@ -645,6 +671,7 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
     old_record = runs.Record(
         id=old_id,
         pathway="custom",
+        folder=old_id,
         issuer_name=prepared.plan.run.issuer_name,
         status="failed",
         claimed_at="2026-12-15T00:00:00Z",

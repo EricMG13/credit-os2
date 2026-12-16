@@ -953,14 +953,15 @@ ONE_WIDTH = "one_width"  # the marker of a test that cannot run a launch at two 
 
 
 def pytest_generate_tests(metafunc):
-    """Run each launcher test that uses the fake provider at the default width (1, variable unset)
-    and opted into two at once (``CREDIT_OS_PARALLEL_MODULES=2``). A test marked `one_width` makes
-    no launch that reads the width (it refuses before the module loop, or calls
-    `run_live_handoffs` itself), so it runs once."""
+    """Run each launcher test that uses the fake provider at the default width (1, variable unset),
+    explicit ``CREDIT_OS_PARALLEL_MODULES=1``, and opted into two at once
+    (``CREDIT_OS_PARALLEL_MODULES=2``). A test marked `one_width` makes no launch that reads the
+    width (it refuses before the module loop, or calls `run_live_handoffs` itself), so it runs
+    once."""
     if "provider" in metafunc.fixturenames:
         once = metafunc.definition.get_closest_marker(ONE_WIDTH) is not None
-        widths = (None,) if once else (None, 2)
-        ids = [{None: "one-at-a-time", 2: "two-at-once"}[w] for w in widths]
+        widths = (None,) if once else (None, 1, 2)
+        ids = [{None: "default-one", 1: "explicit-one", 2: "two-at-once"}[w] for w in widths]
         metafunc.parametrize("provider", widths, indirect=True, ids=ids)
 
 
@@ -990,9 +991,9 @@ def provider(monkeypatch, request, tmp_path):
     """Historical HTTP integration fake; it never creates a real transport or makes a request."""
     calls = []
     monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
-    # Each test that takes this fixture runs twice (`pytest_generate_tests`): at the default width
-    # (1, variable unset) and opted into two at once (CREDIT_OS_PARALLEL_MODULES=2). A wider case
-    # must really have launched wider, which is checked when the test ends.
+    # Each test that takes this fixture runs three times (`pytest_generate_tests`): at the default
+    # width (1, variable unset), explicit 1 (CREDIT_OS_PARALLEL_MODULES=1), and two at once
+    # (CREDIT_OS_PARALLEL_MODULES=2). A launch test checks that its width reached the launch.
     width = getattr(request, "param", None)  # another file that borrows the fixture runs it once
     if width is None:
         monkeypatch.delenv(cpos_launch.PARALLEL_VARIABLE, raising=False)
@@ -1000,9 +1001,11 @@ def provider(monkeypatch, request, tmp_path):
         monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, str(width))
     provider.width = 1 if width is None else width
     yield from _provider(monkeypatch, calls)
-    if width is not None and width > 1:
-        assert width in launched_widths(tmp_path), (
-            f"no launch of this test ran at width {width}: mark it `{ONE_WIDTH}` with the reason"
+    once = request.node.get_closest_marker(ONE_WIDTH) is not None
+    if hasattr(request, "param") and not once:
+        expected = 1 if width is None else width
+        assert expected in launched_widths(tmp_path), (
+            f"no launch of this test ran at width {expected}: mark it `{ONE_WIDTH}` with the reason"
         )
 
 
