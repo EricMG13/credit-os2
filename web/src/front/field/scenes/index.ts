@@ -20,7 +20,7 @@ const FIGURES: Record<Exclude<SceneName, "symbol">, (d: Dims) => Float32Array> =
 };
 
 /** The figure's 17,000 dots (x, y, light, phase) for a window of this size, the same every time. */
-function sceneDots(scene: SceneName, width: number, height: number): Float32Array {
+export function sceneDots(scene: SceneName, width: number, height: number): Float32Array {
   if (!(width > 0) || !(height > 0)) return new Float32Array(0);
   return scene === "symbol" ? symbolDots(width, height) : FIGURES[scene](dims(width, height));
 }
