@@ -2,7 +2,7 @@
 // with the sections laid out by stand-ins, since jsdom lays nothing out.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installDoubles } from "../field/canvasDouble";
+import { env, installDoubles } from "../field/canvasDouble";
 import type { Picture } from "../field/scenes";
 import copy from "../keys/explainer-copy.json";
 import { Explainer } from "./Explainer";
@@ -41,7 +41,8 @@ let scrolledTo = 0;
 function layOut() {
   patch(HTMLElement.prototype, "offsetHeight", {
     get(this: HTMLElement) {
-      return this.classList.contains("ai") ? AI_TITLE_HEIGHT : (LAYOUT[this.id]?.[1] ?? 0);
+      if (this.classList.contains("ai")) return AI_TITLE_HEIGHT;
+      return Number.parseFloat(this.style.height) || 0;
     },
   });
   const plain = Reflect.get(Element.prototype, "getBoundingClientRect");
@@ -111,6 +112,33 @@ describe("waiting for a scroll the page started", () => {
     moveTo(inStage(1));
     expect(marked()).toEqual([STAGES[1]]);
   });
+
+  it("ends when several small steps carry the window away from the target", async () => {
+    const start = inStage(4);
+    const pictures = await open(start);
+    fireEvent.click(stage(1)); // the target is above the window
+    moveTo(start + 3);
+    expect(marked()).toEqual([STAGES[1]]);
+    moveTo(start + 6);
+    expect(marked()).toEqual([STAGES[4]]);
+    moveTo(start + 9);
+    expect(marked()).toEqual([STAGES[4]]);
+    expect(pictures.at(-1)).toEqual({ scene: "flow", step: 4 });
+  });
+});
+
+it("reads the committed section height after a height-only resize without another scroll", async () => {
+  const pictures = await open(3235);
+  expect(marked()).toEqual([STAGES[3]]);
+  expect(pictures.at(-1)).toEqual({ scene: "flow", step: 3 });
+
+  env.height = 1000;
+  await act(async () => {
+    window.dispatchEvent(new Event("resize"));
+  });
+
+  expect(marked()).toEqual([STAGES[2]]);
+  expect(pictures.at(-1)).toEqual({ scene: "flow", step: 2 });
 });
 
 describe("the explainer's place in the page", () => {
@@ -141,14 +169,24 @@ describe("a scroll the page starts from the bar", () => {
     async (name) => {
       // Wrong: the button only waits for the scroll, so the picture and the marks stay where they were.
       const pictures = await open(inStep(4));
+      const bar = document.querySelector("header.bar");
+      const ai = screen.getByRole("button", { name: "How it uses AI" });
       expect(pictures.at(-1)).toEqual({ scene: "lanes", step: 4 });
+      expect(bar).toHaveClass("on");
+      expect(bar).not.toHaveAttribute("inert");
       fireEvent.click(screen.getByRole("button", { name }));
+      expect(bar).toHaveAttribute("inert");
+      expect(bar).not.toHaveClass("on");
       expect(pictures.at(-1)).toEqual({ scene: "symbol", step: 0 });
-      expect(screen.getByRole("button", { name: "How it uses AI" })).not.toHaveAttribute(
-        "aria-current",
-      );
-      moveTo(inStage(2));
+      expect(ai).not.toHaveAttribute("aria-current");
+      moveTo(1200);
+      expect(bar).toHaveAttribute("inert");
+      expect(bar).not.toHaveClass("on");
       expect(pictures.at(-1)).toEqual({ scene: "symbol", step: 0 });
+      moveTo(1200, "scrollend");
+      expect(bar).not.toHaveAttribute("inert");
+      expect(bar).toHaveClass("on");
+      expect(pictures.at(-1)).toEqual({ scene: "pages", step: 0 });
     },
   );
 
