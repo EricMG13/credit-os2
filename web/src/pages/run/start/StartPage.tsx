@@ -36,7 +36,6 @@ function Actions({ draft }: { draft: StartDraft }) {
         )}
         {draft.step === "start" ? (
           <Submit
-            label={draft.nextLabel}
             confirm={draft.confirm}
             blocked={nextBlocked === null ? undefined : { id: reasonId }}
           />
@@ -107,8 +106,7 @@ export function StartPage({ draft: id }: { draft: string }) {
       </nav>
       {draft.step === "started" ? null : (
         <p className="reading-copy text-body text-text-secondary">
-          Add the documents, say what the run is for, approve what was read, then start. Nothing is
-          spent before the last step.
+          Add the documents, say what the run is for, approve what was read, then start.
         </p>
       )}
       <div className="grid items-start gap-6 min-[1041px]:run-intake-columns">
@@ -120,7 +118,7 @@ export function StartPage({ draft: id }: { draft: string }) {
           ) : null}
           {draft.step === "confirm" ? <Confirm groups={draft.groups} /> : null}
           {draft.step === "context" ? <Context key={draft.id} note={draft.note} /> : null}
-          {draft.step === "start" ? <Start recap={draft.recap} paid={draft.paid} /> : null}
+          {draft.step === "start" ? <Start recap={draft.recap} /> : null}
           {draft.step === "started" ? <Started issuer={draft.issuer} draft={draft} /> : null}
           {draft.step === "started" ? null : <Actions draft={draft} />}
         </div>

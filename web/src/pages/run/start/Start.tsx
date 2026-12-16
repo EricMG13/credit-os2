@@ -9,59 +9,41 @@ import { DetailsList } from "./DetailsList";
 
 type Step = Extract<StartDraft, { step: "start" }>;
 
-/** The paid sentence with its amount in bold; text lacking the amount is drawn unchanged. */
-function PaidText({ text, amount }: Step["paid"]) {
-  const at = amount === "" ? -1 : text.indexOf(amount);
-  if (at < 0) return text;
-  return (
-    <>
-      {text.slice(0, at)}
-      <strong className="font-semibold tabular-nums">{amount}</strong>
-      {text.slice(at + amount.length)}
-    </>
-  );
-}
-
-/** The Start step: the recap and what Submit does. Submit itself is the step action. */
-export function Start({ recap, paid }: Pick<Step, "recap" | "paid">) {
+/** The Start step: the recap before Submit. Submit itself is the step action. */
+export function Start({ recap }: Pick<Step, "recap">) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
         <h2 className="font-display text-h3 text-text-primary">Start</h2>
         <p className="reading-copy text-body text-text-secondary">
-          Everything is ready. This is the only step that spends money.
+          Everything is ready. Review the recap below before starting the run.
         </p>
       </div>
       <DetailsList rows={recap} />
-      <div className="flex flex-col gap-1 border-t border-border-hairline pt-4">
-        <h3 className="text-md font-semibold text-text-primary">Submit starts a paid run</h3>
-        <p className="reading-copy text-body text-text-secondary">
-          <PaidText {...paid} />
-        </p>
-      </div>
     </div>
   );
 }
 
 /** The dialog's own line: this page shows a saved example, so confirming starts nothing. */
-const SAVED_EXAMPLE_SUBMIT =
-  "This page shows a saved example: confirming starts no run and spends nothing.";
+const SAVED_EXAMPLE_SUBMIT = "This page shows a saved example: confirming starts no run.";
 
 /** Submit and its one confirmation. Confirming only moves to the started snapshot: nothing is
- *  sent, stored or spent, because this page shows saved examples. */
+ *  sent or started, because this page shows saved examples. */
 export function Submit({
-  label,
   confirm,
   blocked,
 }: {
-  label: string;
   confirm: Step["confirm"];
   blocked?: { id: string };
 }) {
   return (
     <SubmitConfirmation
-      label={label}
-      confirm={confirm}
+      label="Submit run"
+      confirm={{
+        title: confirm.title,
+        text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
+        action: "Start run",
+      }}
       note={SAVED_EXAMPLE_SUBMIT}
       isDisabled={blocked !== undefined}
       describedBy={blocked?.id}
@@ -85,14 +67,14 @@ export function SubmitConfirmation({
 }: {
   label: string;
   confirm: Pick<Step["confirm"], "title" | "text" | "action">;
-  /** A line after the confirmation text, for a page whose Submit spends nothing. */
+  /** A line after the confirmation text, for a saved-example page. */
   note?: string;
   isDisabled: boolean;
   describedBy?: string;
   className?: string;
-  /** A confirmation that spends nothing (a synthetic test): a calm mark, not a warning. */
+  /** A confirmation for a no-cost test: a calm mark, not a warning. */
   noCost?: boolean;
-  /** What is being started, restated where it is confirmed: issuer, pathway and cap. */
+  /** What is being started, restated where it is confirmed. */
   facts?: readonly (readonly [term: string, value: string])[];
   onConfirm: () => void;
 }) {
@@ -167,8 +149,8 @@ export function SubmitConfirmation({
 }
 
 /**
- * The dialog's Cancel, which takes the focus when the dialog opens: the default choice is the one
- * that spends nothing (the WAI-ARIA alert dialog pattern focuses the least destructive action).
+ * The dialog's Cancel, which takes the focus when the dialog opens: the default choice is the least
+ * destructive action (per the WAI-ARIA alert dialog pattern).
  */
 function CancelButton({ onPress }: { onPress: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);

@@ -18,6 +18,7 @@ it.each(["running", "queued"])("S6-033 draws no unsupported Stop control on %s",
 
 it("S6-031 does not describe a future Submit step after Run started", () => {
   showFixture("/run/start/started");
+  expect(screen.queryByText(/Add the documents, say what the run is for/)).toBeNull();
   expect(screen.queryByText(/Nothing is spent before the last step/)).toBeNull();
   expect(screen.getByText("Run started")).toBeVisible();
 });
@@ -45,7 +46,7 @@ it("S6-022 uses the spacing ladder for the document pictogram and context field"
 
 it("S6-022 uses a full spacing step between the Submit dialog's heading and text", () => {
   showFixture("/run/start/start");
-  fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 25.00" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
   expect(screen.getByRole("heading", { name: "Start a paid run?" }).parentElement).toHaveClass(
     "gap-1",
   );
