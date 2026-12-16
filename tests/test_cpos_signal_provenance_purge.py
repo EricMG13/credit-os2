@@ -142,13 +142,12 @@ def _revocation_executor(
 ) -> tuple[hm.HandoffExecutor, Any]:
     db, ids, store_id = _seed(tmp_path / "sig")
     item = hc.AdmittedSignalItem(ids["n_ok"], "news", "https://ft.com/rss", False, 1, 1)
-    admitted = hc.AdmittedSignalSet(store_id, (item,))
     executor = hm.HandoffExecutor(
         tmp_path / "run" / "live",
         adapter=_Ad(handler),
         cap_usd=Decimal(25),
         check=lambda _t, _r: (),
-        admitted_signal=dict.fromkeys(modules, admitted),
+        admitted_signal=dict.fromkeys(modules, hc.AdmittedSignalSet(store_id, (item,))),
         signal_authority_verifier=cpos.make_signal_authority_verifier(tmp_path / "sig"),
     )
     return executor, partial(_upd, db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
@@ -228,28 +227,14 @@ def test_revocation_halts_peer_before_writing_failure_evidence(
     assert not list(out.glob("deliveries/*"))
 
 
-def _run_join_peer(run: Any, resume: threading.Event, twice: bool, task: hc.HandoffTask) -> bytes:
-    if task.module_id == "CP-1A" and not twice:
-        assert resume.wait(5)
-        raise SystemExit("peer worker interrupted")
-    return run(task)
-
-
-@pytest.mark.parametrize(
-    "shutdown", ["interrupt", "second_interrupt", "purge_failure", "stalled_write"]
-)
-def test_interrupt_purges_revocation_reported_during_join(
+def _prepare_interrupted_join(
     tmp_path: Path, monkeypatch: Any, shutdown: str
-) -> None:
-    out = tmp_path / "run"
+) -> tuple[hm.HandoffExecutor, KeyboardInterrupt, threading.Event, list[threading.Thread]]:
     stalled = shutdown == "stalled_write"
     twice = stalled or shutdown == "second_interrupt"
-    in_flight, returning = threading.Event(), threading.Event()
-    before_write, resume = threading.Event(), threading.Event()
+    in_flight, returning, before_write, resume = (threading.Event() for _ in range(4))
     peers: list[threading.Thread] = []
-    purge_calls = []
-    interrupt = KeyboardInterrupt("first interrupt")
-    second = KeyboardInterrupt("second interrupt")
+    interrupt, second = KeyboardInterrupt("first interrupt"), KeyboardInterrupt("second interrupt")
 
     def reply(req: tr.TurnRequest, _index: int, _rid: str) -> adapter.AdapterReply:
         module = json.loads(req.messages[1].text)["module_id"]
@@ -257,15 +242,19 @@ def test_interrupt_purges_revocation_reported_during_join(
             in_flight.set()
             assert returning.wait(5)
             revoke()
-        return _ok(
-            tr.ToolCall("write", "write_handoff", {"markdown": _md().decode()}),
-            raw=b"{}" if module == "CP-1A" else None,
-        )
+        write = tr.ToolCall("write", "write_handoff", {"markdown": _md().decode()})
+        return _ok(write, raw=b"{}" if module == "CP-1A" else None)
 
     executor, revoke = _revocation_executor(tmp_path, reply, ("CP-1", "CP-1A"))
-    take_off = cpos._ModuleLoop._take_off
-    join, purge = cpos._Threads.join, cpos._purge_unpublished_on_revocation
+    original_run = executor._run_module
+    take_off, join = cpos._ModuleLoop._take_off, cpos._Threads.join
     append, write_raw = executor.log.append, executor.log.write_raw
+
+    def run_peer(task: hc.HandoffTask) -> bytes:
+        if task.module_id == "CP-1A" and not twice:
+            assert returning.wait(5)
+            raise SystemExit("peer worker interrupted")
+        return original_run(task)
 
     def peer_write(*args: Any, **kwargs: Any) -> Path | None:
         if not stalled:
@@ -293,6 +282,23 @@ def test_interrupt_purges_revocation_reported_during_join(
             raise second
         join(pool)
 
+    monkeypatch.setattr(executor, "_run_module", run_peer)
+    monkeypatch.setattr(executor.log, "write_raw" if stalled else "append", peer_write)
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", interrupt_launch)
+    monkeypatch.setattr(cpos._Threads, "join", releasing_join)
+    return executor, second if twice else interrupt, resume, peers
+
+
+@pytest.mark.parametrize(
+    "shutdown", ["interrupt", "second_interrupt", "purge_failure", "stalled_write"]
+)
+def test_interrupt_purges_revocation_reported_during_join(
+    tmp_path: Path, monkeypatch: Any, shutdown: str
+) -> None:
+    out = tmp_path / "run"
+    executor, expected, resume, peers = _prepare_interrupted_join(tmp_path, monkeypatch, shutdown)
+    purge, purge_calls = cpos._purge_unpublished_on_revocation, []
+
     def purge_locked(loop: Any, *args: Any) -> None:
         with pytest.raises(RunDirBusy), cpos._single_writer(out):
             pytest.fail("purge ran without holding the run's single-writer lock")
@@ -301,12 +307,6 @@ def test_interrupt_purges_revocation_reported_during_join(
         if shutdown == "purge_failure":
             raise OSError("private purge diagnostic")
 
-    monkeypatch.setattr(
-        executor, "_run_module", partial(_run_join_peer, executor._run_module, returning, twice)
-    )
-    monkeypatch.setattr(executor.log, "write_raw" if stalled else "append", peer_write)
-    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", interrupt_launch)
-    monkeypatch.setattr(cpos._Threads, "join", releasing_join)
     monkeypatch.setattr(cpos, "_purge_unpublished_on_revocation", purge_locked)
     try:
         with pytest.raises(KeyboardInterrupt) as raised:
@@ -316,9 +316,9 @@ def test_interrupt_purges_revocation_reported_during_join(
         for peer in peers:
             peer.join(5)
             assert not peer.is_alive()
-    assert raised.value is (second if twice else interrupt)
+    assert raised.value is expected
     assert purge_calls == [out]
-    if stalled:
+    if shutdown == "stalled_write":
         _assert_incomplete_purge(out, raised.value)
         return
     assert not list(out.glob("requests/CP-1/*/1.request.json"))

@@ -4029,7 +4029,7 @@ class HandoffExecutor:
     ) -> None:
         try:
             self.log.append(build())
-        except Exception as failed:  # noqa: BLE001 -- the authority refusal takes precedence
+        except Exception as failed:  # A recorded authority refusal takes precedence.
             if authority_failure is None:
                 raise
             authority_failure.add_note(f"call record not appended: {type(failed).__name__}")
