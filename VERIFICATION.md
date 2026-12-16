@@ -930,3 +930,19 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
 - task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
 - Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
+
+## 2026-12-16 — Interactive Credit Snapshot ICS-10 / F-1 stack (#810, #812, #817, #823, #826, #832, #835; on #809)
+- **Scope:** `ICS-10` ruling and taste rules (F1-S0); Reader and print parity with an Edit-only trace layer, managed text-edit keys, schema guard (F1-S1); editable Tab 1 cards, Capital structure and Relative value with exact `Mid` (F1-S2a/b); Tabs 2-4 Reader purity, rubric Basis edit, print pagination (F1-S3); retained-data pytest and the `proof:snapshot` browser proof in `checks.yml` (F1-S4); review defects and rendered-pixel polish (F1-S5). Heads: #810 `73db5dede`, #812 `36155e8e1`, #817 `a657305fc`, #823 `710fd5bf4`, #826 `2f2524733`, #832 `7330a5c53`, #835 `91916fd2e`; each PR's base is the PR before it, #810 on #809 (`911d046b1`).
+- **Real-data scope:** `tests/test_credit_snapshot_retained_tdg.py` and the retained page in `proof:snapshot` assemble retained FY2024 TransDigm handoffs (`CP-0`, `CP-1`, `CP-2`, `CP-2G`) offline. This is outdated evidence, not a live run, provider cost USD 0. The synthetic Northbridge case is separate and labelled synthetic.
+- **Gates:** `checks.yml` 12 of 12 on #809, #810, #812, #817, #823 (Edge motion flake rerun), #826 and #832, including Chrome and Edge `proof:snapshot` on #832; cloud `fast-tests.yml` 11 of 11 on #809 and on the #832 tip. #835 gates pending at the time of writing.
+- **Reviews:** per-slice Gemini `mx-precise` plus Claude Opus task reviews, one fix round each (F1-S1 two); `/security-review` on the `checks.yml` and proof-script change: pass. Cumulative confidence review and sweep discovery (Gemini `mx-autonomous`): four confirmed defects, repaired in F1-S5. F1-S5 was written by Claude after the Gemini writer quota failed six times, then reviewed by Claude (1 Medium Prettier, fixed). Whole-branch review by Gemini `mx-architect`: pending at the time of writing.
+- task=f1-s0 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s1 agent=mx-feature route=gemini/pro fix-rounds=2 gates-first-pass=n
+- task=f1-s2a agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s2b agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s3 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=n
+- task=f1-s4 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s5 agent=claude-cli-writer route=claude/opus-5-5/high fix-rounds=1 gates-first-pass=n/a
+- **Named gap:** no Codex seat (owner routed Claude and Gemini only).
+- **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
+- Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
