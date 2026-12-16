@@ -377,7 +377,7 @@ export function openContextSection(page, name) {
   return page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") }).click();
 }
 
-async function approveRunInputs(page, paidPreview) {
+async function approveRunInputs(page) {
   const current = page
     .getByRole("list", { name: "Steps in this run" })
     .locator('[aria-current="step"]');
@@ -469,7 +469,7 @@ async function submit(page, channel, paidPreview = false) {
   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
   if (!paidPreview) await checkStandingNoFetch(page);
   await uploadRunDocuments(page);
-  const submitButton = await approveRunInputs(page, paidPreview);
+  const submitButton = await approveRunInputs(page);
   const consent = page.getByRole("checkbox", {
     name: "Approve: I have read this summary and want this run started",
     exact: true,
