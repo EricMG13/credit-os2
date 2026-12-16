@@ -728,7 +728,7 @@ class Scheduler:
         custom = context["run"]["pathway"] == submissions.CUSTOM
         cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
         if custom and not submissions.custom_cap_ok(approval.cap):
-            raise submissions.Refused(
+            raise submissions.CostRefused(
                 "the run's cap is not the one the summary showed; review the summary again"
             )
         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.

@@ -113,7 +113,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps \
+              proof prompts pyproject.toml uv.lock .github/workflows/checks.yml \
+              tests/credit_snapshot_case.py tests/library_fixtures.py tests/fixtures/credit_snapshot \
+              tests/fixtures/live_2026_11_15 tests/fixtures/live_2026_11_25; then
             echo "connected=true" >> "$GITHUB_OUTPUT"
           fi
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs web/scripts/proof-browsers.mjs .github/workflows/checks.yml; then

@@ -19,7 +19,7 @@ async function readInspectState(inspect) {
     const box = node.getBoundingClientRect();
     const toRgb = (varName) => {
       const hex = root.getPropertyValue(varName).trim();
-      if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Invalid hex for ${varName}: ${hex}`);
+      if (!/^#[0-9a-f]{6}$/iu.test(hex)) throw new Error(`Invalid hex for ${varName}: ${hex}`);
       const n = Number.parseInt(hex.slice(1), 16);
       return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
     };
@@ -55,9 +55,11 @@ async function waitForInspectSettled(page, disabled) {
       (b) => b.textContent?.trim() === "Inspect documents",
     );
     if (!btn || btn.disabled !== wantDisabled) return false;
-    const hex = getComputedStyle(document.documentElement)
-      .getPropertyValue(wantDisabled ? "--color-surface-subtle" : "--color-action-subtle")
-      .trim();
+    const token = wantDisabled ? "--color-surface-subtle" : "--color-action-subtle";
+    const hex = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    if (!/^#[0-9a-f]{6}$/iu.test(hex)) {
+      throw new Error(`Invalid hex for ${token}: ${hex}`);
+    }
     const n = Number.parseInt(hex.slice(1), 16);
     const wantBg = `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
     const settled = !document

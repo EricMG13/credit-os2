@@ -276,7 +276,6 @@ export function ModelSheet({
     });
   };
 
-  const span = periods.length + 2;
   const stick = editable ? "sticky z-10 bg-surface-card" : "bg-surface-card";
   const topStick = editable ? "sticky top-0 z-20 " : "";
   const subStick = editable ? "sticky top-8 z-20 " : "";
@@ -303,10 +302,9 @@ export function ModelSheet({
         >
           <thead>
             <tr>
-              <th
-                scope="col"
-                className={`${colNoHead}${editable ? " top-0 z-30" : ""} h-8 w-10 min-w-10`}
-              />
+              {editable && (
+                <th scope="col" className={`${colNoHead} top-0 z-30 h-8 w-10 min-w-10`} />
+              )}
               <th
                 scope="col"
                 className={`${colTitleHead}${editable ? " top-0 z-30" : ""} h-8 min-w-56`}
@@ -326,10 +324,9 @@ export function ModelSheet({
               ))}
             </tr>
             <tr>
-              <th
-                scope="col"
-                className={`${colNoHead}${editable ? " top-8 z-30" : ""} h-8 w-10 min-w-10`}
-              />
+              {editable && (
+                <th scope="col" className={`${colNoHead} top-8 z-30 h-8 w-10 min-w-10`} />
+              )}
               <th
                 scope="col"
                 className={
@@ -348,9 +345,11 @@ export function ModelSheet({
                     "bg-surface-card px-3 text-right"
                   }
                 >
-                  <span className="mr-2 font-mono text-xs text-text-secondary">
-                    {columnLetter(model.periods.indexOf(period) + 1)}
-                  </span>
+                  {editable && (
+                    <span className="mr-2 font-mono text-xs text-text-secondary">
+                      {columnLetter(model.periods.indexOf(period) + 1)}
+                    </span>
+                  )}
                   <span className="text-xs font-medium text-text-primary">
                     {period.compactLabel}
                   </span>
@@ -365,10 +364,10 @@ export function ModelSheet({
                   key={line.section.id}
                   className={line.section.title === AS_REPORTED ? "print:hidden" : undefined}
                 >
-                  <td className={rowHeadCls}>{line.no}</td>
+                  {editable && <td className={rowHeadCls}>{line.no}</td>}
                   <th
                     scope="rowgroup"
-                    colSpan={span - 1}
+                    colSpan={periods.length + 1}
                     className="h-8 border-b border-border-hairline bg-surface-subtle px-3 text-left text-sm font-semibold text-text-primary"
                   >
                     {line.section.title === AS_REPORTED ? (
@@ -394,7 +393,7 @@ export function ModelSheet({
                 </tr>
               ) : (
                 <tr key={line.row.id} className={line.printed ? undefined : "print:hidden"}>
-                  <td className={rowHeadCls}>{line.no}</td>
+                  {editable && <td className={rowHeadCls}>{line.no}</td>}
                   <th
                     scope="row"
                     className={
