@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -69,6 +70,103 @@ export function reducedState({ first, afterFirst, animationCount }) {
     animationCount
     ? "moved"
     : "still";
+}
+
+export async function withPrintMedia(page, readPrint) {
+  try {
+    await page.emulateMedia({ media: "print" });
+    return await readPrint();
+  } finally {
+    if (!page.isClosed()) await page.emulateMedia({ media: "screen" });
+  }
+}
+
+export async function withDisclosurePrint(trigger, fullHeight, readPrint) {
+  const page = trigger.page();
+  const limits = { fullHeight, envelopeMs: ENVELOPE.duration * 1000 };
+  const hold = await trigger.evaluateHandle((button, { fullHeight, envelopeMs }) => {
+    const id = button.getAttribute("aria-controls");
+    if (!id) throw new Error("Missing disclosure panel id for print");
+    const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
+    const readHeight = () => document.getElementById(id)?.getBoundingClientRect().height;
+    let startedAt;
+    let initialHeight;
+    let now;
+    let frame;
+    let task;
+    let ticks = 0;
+    let outcome;
+
+    function nextFrame() {
+      frame = requestAnimationFrame(() => {
+        // Read after Motion's callbacks for this frame have applied their writes.
+        task = setTimeout(() => {
+          const height = readHeight();
+          if (
+            initialHeight !== undefined &&
+            height !== initialHeight &&
+            height > 0.5 &&
+            height < fullHeight - 0.5
+          ) {
+            outcome = "held";
+            return;
+          }
+          const next = startedAt + (++ticks * 1000) / 60;
+          if (next - startedAt > envelopeMs) {
+            outcome = "missed";
+            return;
+          }
+          now = next;
+          nextFrame();
+        }, 0);
+      });
+    }
+
+    function start(event) {
+      if (!event.isTrusted || startedAt !== undefined) return;
+      // As in S1, Motion reads performance.now() on native frames. Keep the last tick
+      // fixed while the driver switches media and takes the print reading.
+      startedAt = now = performance.now();
+      initialHeight = readHeight();
+      performance.now = () => now;
+      nextFrame();
+    }
+
+    button.addEventListener("click", start, true);
+    return {
+      get outcome() {
+        return outcome;
+      },
+      elapsed: () => performance.now() - startedAt,
+      stop() {
+        button.removeEventListener("click", start, true);
+        cancelAnimationFrame(frame);
+        clearTimeout(task);
+        if (startedAt === undefined) return;
+        if (originalNow) Object.defineProperty(performance, "now", originalNow);
+        else delete performance.now;
+      },
+    };
+  }, limits);
+
+  try {
+    await trigger.click();
+    const outcome = await page.waitForFunction((sample) => sample.outcome, hold, { timeout: 1500 });
+    try {
+      assert.equal(await outcome.jsonValue(), "held", "Print did not catch an intermediate height");
+    } finally {
+      await outcome.dispose();
+    }
+    return await withPrintMedia(page, async () =>
+      readPrint(await hold.evaluate((sample) => sample.elapsed())),
+    );
+  } finally {
+    try {
+      if (!page.isClosed()) await hold.evaluate((sample) => sample.stop());
+    } finally {
+      await hold.dispose();
+    }
+  }
 }
 
 // Installed before navigation, so the observer also sees stylesheet additions during startup.

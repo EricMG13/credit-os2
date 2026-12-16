@@ -11,9 +11,88 @@ import {
   motionState,
   reducedState,
   sceneChecks,
+  withDisclosurePrint,
 } from "./motion-probe.mjs";
 
 const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
+
+test("disclosure print holds the sampled height across driver latency and releases on read failure", async (t) => {
+  let wall = 1000;
+  let listener;
+  let frame;
+  let task;
+  let restingHeight;
+  const modes = [];
+  const performance = Object.create({ now: () => wall });
+  const panel = {
+    getBoundingClientRect: () => ({
+      height: restingHeight ?? Math.min(100, performance.now() - 1000),
+    }),
+  };
+  const button = {
+    getAttribute: () => "panel",
+    addEventListener: (_, start) => (listener = start),
+    removeEventListener: () => (listener = undefined),
+  };
+  const sandbox = {
+    document: { getElementById: () => panel },
+    performance,
+    requestAnimationFrame: (next) => (frame = next),
+    cancelAnimationFrame: () => (frame = undefined),
+    setTimeout: (next) => (task = next),
+    clearTimeout: () => (task = undefined),
+  };
+  const page = {
+    isClosed: () => false,
+    emulateMedia: ({ media }) => {
+      modes.push(media);
+      wall += 500;
+    },
+    waitForFunction: (read, hold) => ({ jsonValue: () => read(hold.sample), dispose() {} }),
+  };
+  const trigger = {
+    page: () => page,
+    evaluateHandle: (setup, args) => {
+      const sample = runInNewContext(`(${setup})(button, args)`, { ...sandbox, button, args });
+      return { sample, evaluate: (read) => read(sample), dispose() {} };
+    },
+    click: () => {
+      listener({ isTrusted: true });
+      // Include the click-time frame and the twelve 60 Hz steps through 200 ms.
+      for (let tick = 0; frame && tick <= 12; tick++) {
+        const run = frame;
+        frame = undefined;
+        run();
+        const read = task;
+        task = undefined;
+        read();
+      }
+    },
+  };
+  await assert.rejects(
+    withDisclosurePrint(trigger, 100, (elapsed) => {
+      assert.ok(elapsed > 0 && elapsed < 200);
+      assert.equal(panel.getBoundingClientRect().height, elapsed);
+      assert.equal(wall, 1500);
+      throw new Error("print read failed");
+    }),
+    /print read failed/u,
+  );
+  assert.deepEqual(modes, ["print", "screen"]);
+  assert.equal(Object.hasOwn(performance, "now"), false);
+  assert.equal(performance.now(), 2000);
+  assert.deepEqual([listener, frame, task], [undefined, undefined, undefined]);
+
+  await t.test("a resting intermediate height cannot start a print reading", async () => {
+    restingHeight = 40;
+    modes.length = 0;
+    await assert.rejects(
+      withDisclosurePrint(trigger, 100, () => assert.fail("Unexpected print reading")),
+      { actual: "missed", message: /Print did not catch an intermediate height/u },
+    );
+    assert.deepEqual(modes, []);
+  });
+});
 
 test("the connected proof samples Start after its form is ready and before leaving it", async () => {
   const source = await readFile(new URL("./connected-proof.mjs", import.meta.url), "utf8");

@@ -840,10 +840,12 @@ async function proveField(browser, base, viewport) {
   });
   const resting = await shot(page, "rest");
   await page.clock.runFor(500);
+  const later = await shot(page, "after-500ms");
+  const symbol = await symbolOf(page);
   await pairs(
     "field: under reduced motion WebGL is shown, a symbol, and two frames 500 ms apart are the same",
     [true, true, true],
-    [stillWebgl, (await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
+    [stillWebgl, symbol.found, resting.equals(later)],
   );
   await page.context().close();
 
@@ -1148,7 +1150,16 @@ async function proveFrames(browser, base) {
     });
   }
   record("1920x1080", "frames: policy and script errors in the console", [], problems, "");
+  const renderer = endedLive
+    ? await page.evaluate(() => {
+        const gl = document.querySelector("canvas.dotfield")?.getContext("webgl2");
+        if (!gl) return null;
+        const debug = gl.getExtension("WEBGL_debug_renderer_info");
+        return gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+      })
+    : null;
   await context.close();
+  return renderer;
 }
 
 async function main() {
@@ -1210,7 +1221,7 @@ async function main() {
     for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
       await proveField(browser, `http://127.0.0.1:${port}`, viewport);
     await proveSweep(browser, `http://127.0.0.1:${port}`);
-    await proveFrames(browser, `http://127.0.0.1:${port}`);
+    const renderer = await proveFrames(browser, `http://127.0.0.1:${port}`);
     await proveAnswers(browser, `http://127.0.0.1:${port}`);
     summary = summarizeRecords(records);
     await writeFile(
@@ -1221,6 +1232,7 @@ async function main() {
           built,
           source: await sourceProvenance(repo),
           browser: `${channel} ${version}`,
+          renderer,
           records,
         },
         null,

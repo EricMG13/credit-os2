@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { ENVELOPE } from "../src/motion/tokens.ts";
-import { reducedState } from "./motion-probe.mjs";
+import { reducedState, withDisclosurePrint, withPrintMedia } from "./motion-probe.mjs";
 
 const envelopeMs = ENVELOPE.duration * 1000;
 
@@ -324,11 +324,9 @@ async function checkFocus(page, trigger, panel) {
 async function checkPrint(page, trigger, panel, text, capture) {
   const content = panel.getByText(text, { exact: true }).first();
   const height = () => panel.evaluate((node) => node.getBoundingClientRect().height);
-  const print = async (open, expectedHeight, startedAt) => {
-    await page.emulateMedia({ media: "print" });
-    try {
-      if (startedAt !== undefined) {
-        const elapsed = await page.evaluate((start) => performance.now() - start, startedAt);
+  function print(open, expectedHeight) {
+    return async (elapsed) => {
+      if (elapsed !== undefined) {
         assert.ok(
           elapsed <= envelopeMs,
           "Print media must be set within the running height transition",
@@ -349,55 +347,28 @@ async function checkPrint(page, trigger, panel, text, capture) {
       } else {
         assert.equal(renderedHeight, 0, "Print drew the closing panel");
       }
-      if (startedAt !== undefined) {
+      if (elapsed !== undefined) {
         // A full-page capture resizes the viewport (at times to 1x1), crossing the report's
         // width breakpoints mid-check; capture the viewport with the panel centred instead.
         await panel.evaluate((node) => node.scrollIntoView({ block: "center" }));
         await page.screenshot({ path: capture(open) });
       }
       return renderedHeight;
-    } finally {
-      await page.emulateMedia({ media: "screen" });
-    }
-  };
+    };
+  }
   if ((await trigger.getAttribute("aria-expanded")) === "false") await trigger.click();
   await page.evaluate(() =>
     window.__motionProbe.sample(document.body, undefined, { markedOnly: true }),
   );
-  const openHeight = await print(true);
+  const openHeight = await withPrintMedia(page, print(true));
   const screenHeight = await height();
   const id = await trigger.getAttribute("aria-controls");
   for (const open of [false, true]) {
-    await trigger.evaluate((button) => {
-      window.__s3bPrintStart = 0;
-      button.addEventListener(
-        "click",
-        () => {
-          window.__s3bPrintStart = performance.now();
-        },
-        { once: true },
-      );
-    });
-    await trigger.click();
-    const started = await page
-      .waitForFunction(
-        ({ id, screenHeight }) => {
-          const height = document.getElementById(id).getBoundingClientRect().height;
-          return height > 0.5 && height < screenHeight - 0.5 && window.__s3bPrintStart;
-        },
-        { id, screenHeight },
-        { timeout: 1500 },
-      )
-      .then(async (handle) => {
-        const time = await handle.jsonValue();
-        await handle.dispose();
-        return time;
-      });
-    await print(open, openHeight, started);
+    await withDisclosurePrint(trigger, screenHeight, print(open, openHeight));
     await page.evaluate(() =>
       window.__motionProbe.sample(document.body, undefined, { markedOnly: true }),
     );
-    await print(open);
+    await withPrintMedia(page, print(open));
   }
   await checkToggle(trigger, panel, id, false, false);
 }
