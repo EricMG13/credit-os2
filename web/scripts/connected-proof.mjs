@@ -2036,7 +2036,6 @@ async function checkLibrarySearch(context, endpoint) {
   library.setDefaultTimeout(15000);
   try {
     await library.goto(endpoint);
-    // G-19: Library search is "Search the library"; rows link their issuer name.
     const search = library.getByRole("searchbox", { name: "Search the library" });
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();

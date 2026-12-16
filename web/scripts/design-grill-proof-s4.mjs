@@ -60,10 +60,9 @@ const NO_SCROLL = (mode) => {
   box.style.maxWidth = "";
   return ok;
 };
-function portalError({ selector, mode }) {
-  const el = document.querySelector(selector);
+function portalError(el, mode) {
   const box = document.querySelector('[role="region"][aria-label="Library"]');
-  if (!el || !box || box.contains(el)) return "not portalled outside box";
+  if (!box || box.contains(el)) return "not portalled outside box";
   const r = el.getBoundingClientRect();
   if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
     return `clipped rect in ${innerWidth}x${innerHeight}`;
@@ -74,8 +73,10 @@ function portalError({ selector, mode }) {
   const bg = g && getComputedStyle(g).backgroundColor;
   return bg && bg !== "rgba(0, 0, 0, 0)" ? null : `missing or transparent group row: ${bg}`;
 }
-const assertPortalled = async (page, selector, mode) =>
-  assert.equal(await page.evaluate(portalError, { selector, mode }), null);
+async function assertPortalled(target, mode) {
+  await target.waitFor();
+  assert.equal(await target.evaluate(portalError, mode), null);
+}
 export async function checkDesignGrillS4({ context, endpoint, artifacts, channel }) {
   for (const [theme, width] of CASES) {
     const page = await context.newPage();
@@ -100,7 +101,7 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       assert.equal(await img(bRow).getAttribute("data-tone"), "worse");
       const gapBtn = page.getByRole("button", { name: /Gamma Regional.*Secured lev: gap/ });
       await gapBtn.click();
-      await assertPortalled(page, '[role="dialog"][aria-label^="Gamma Regional"]', "dialog");
+      await assertPortalled(page.getByRole("dialog", { name: /^Gamma Regional/ }), "dialog");
       await page.keyboard.press("Escape");
       assert.equal(await page.getByRole("dialog").count(), 0);
       assert.equal(await gapBtn.evaluate((el) => el === document.activeElement), true);
@@ -110,9 +111,7 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       const pressed = (n) => sw.getByRole("button", { name: n }).getAttribute("aria-pressed");
       assert.equal(await pressed("Credit metrics"), "true");
       assert.equal(await pressed("Status & schedule"), "false");
-      // The gap click left the pointer over the Gamma row; the view switch re-lays the row out under it,
-      // so a Status trigger there would open its own hover tooltip after the focus tooltip exits.
-      await sw.hover();
+      await sw.hover(); // Park the pointer outside the grid.
       await sw.getByRole("button", { name: "Status & schedule" }).press("Enter");
       await page.getByRole("columnheader", { name: "Latest run" }).waitFor();
       assert.equal(await pressed("Status & schedule"), "true");
@@ -130,16 +129,15 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       assert.deepEqual(labels, ["No report yet", "No report published"]);
       assert.equal(await dRow.getByRole("link").count(), 0);
       const tip = page.getByRole("tooltip");
-      await aRow.getByRole("button", { name: /Report: Delivered/ }).focus();
-      await tip.getByText("Report: Delivered", { exact: true }).waitFor();
-      await assertPortalled(page, '[role="tooltip"]', "tooltip");
+      const tipWith = (label) => tip.filter({ has: page.getByText(label, { exact: true }) });
+      await aRow.locator('td:has(button[aria-label="Report: Delivered"])').focus();
+      await assertPortalled(tipWith("Report: Delivered"), "tooltip");
       await page.screenshot({ path: shot("s") });
       await page.keyboard.press("Escape");
       await tip.waitFor({ state: "detached" });
       await sw.hover(); // Restore pointer modality before entering the tooltip trigger.
       await bRow.getByRole("button", { name: /Report: Partial/ }).hover();
-      await tip.getByText("Report: Partial", { exact: true }).waitFor();
-      await assertPortalled(page, '[role="tooltip"]', "tooltip");
+      await assertPortalled(tipWith("Report: Partial"), "tooltip");
       if (width === 1024) {
         const pin = page.getByRole("button", { name: "Pin navigation" });
         await pin.click();
