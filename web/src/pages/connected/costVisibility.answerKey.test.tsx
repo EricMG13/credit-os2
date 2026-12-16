@@ -1,13 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "./api";
-import { CostVisibility } from "./costVisibility";
 import type { PublishedRun } from "./publishedReport";
 import { ReportRecord } from "./report/Record";
 import { RunProgress } from "./RunProgress";
 
-// AK-C16 (spec 2026-12-07-last-items, 6.4): a non-admin's run page and report record draw no
-// spend block and no "Cap usage" item, decided by the account's role and not by a missing field.
+// AK-DG10: RunProgress, Resume, and ReportRecord never draw spend, cap, or settled USD figures
+// regardless of whether the reply payload carries cost fields or omits them.
 
 const RUN_ID = "20261124-210000-01";
 const FIGURES = [
@@ -117,23 +116,11 @@ it("run page draws no spend block or note when spent is null", async () => {
   for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
-it("a non-admin's report record has no Cap usage item; an Admin's keeps it", async () => {
+it("report record draws no Cap usage item even when the reply carries figures", async () => {
   stub(record);
-  const hidden = render(
-    <CostVisibility.Provider value={false}>
-      <ReportRecord run={published} entries={[]} mode="live" />
-    </CostVisibility.Provider>,
-  );
+  const { container } = render(<ReportRecord run={published} entries={[]} mode="live" />);
   await screen.findByText("Elapsed");
-  for (const text of FIGURES) expect(hidden.container.textContent).not.toContain(text);
-  cleanup();
-  stub(record);
-  render(
-    <CostVisibility.Provider value={true}>
-      <ReportRecord run={published} entries={[]} mode="live" />
-    </CostVisibility.Provider>,
-  );
-  expect(await screen.findByText("Cap usage")).toBeVisible();
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
 it("resume sheet draws no cap or hold and posts without X-Shown-Cap", async () => {
@@ -221,27 +208,13 @@ const callsRun = {
   },
 } as unknown as PublishedRun;
 
-it("a non-admin's report record draws no per-call settled USD column; an Admin's keeps it", async () => {
+it("report record draws no per-call Settled USD column", async () => {
   stub(record);
-  const hidden = render(
-    <CostVisibility.Provider value={false}>
-      <ReportRecord run={callsRun} entries={[]} mode="live" />
-    </CostVisibility.Provider>,
-  );
+  const { container } = render(<ReportRecord run={callsRun} entries={[]} mode="live" />);
   await screen.findByText("Elapsed");
-  expect(hidden.container.textContent).toContain("Attempt");
+  expect(container.textContent).toContain("Attempt");
   for (const text of ["7.31", "1.07", "8.38", "USD", "Settled USD"])
-    expect(hidden.container.textContent).not.toContain(text);
-  cleanup();
-  stub(record);
-  const shown = render(
-    <CostVisibility.Provider value={true}>
-      <ReportRecord run={callsRun} entries={[]} mode="live" />
-    </CostVisibility.Provider>,
-  );
-  await screen.findByText("Elapsed");
-  expect(shown.container.textContent).toContain("Settled USD");
-  expect(shown.container.textContent).toContain("7.31");
+    expect(container.textContent).not.toContain(text);
 });
 
 async function resumeDialog() {
