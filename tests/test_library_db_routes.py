@@ -383,12 +383,18 @@ def test_warm_cards_use_current_summary_and_model_budget(card_workspace, monkeyp
     assert body["completeness"]["renamed-key"]["F"]["state"] == "absent"
 
 
+def _runs(layout: Layout) -> dict[str, Any]:
+    # The overlaid records: index cards never carry issuerTerms, the private record does.
+    return library._sqlite_library(layout, read_only=False)[0]["workspace"]["runs"]
+
+
 def test_warm_cards_drop_cross_run_keys_the_patched_summary_lost(card_workspace):
     layout, writes, models = card_workspace
     _publish(layout, *writes, models_json=models)
     # Warm the per-run cache so the stored record still carries the cross-run keys.
-    first = library.library_index_reply(layout)
-    assert first.body["workspace"]["runs"]["case-key"]["issuerTerms"]
+    library.library_index_reply(layout)
+    assert _cache_count(layout) >= 1
+    assert _runs(layout)["case-key"]["issuerTerms"]
     row = writes[0].row
     summary = json.loads(row["run_summary_json"])
     for field in ("issuerHeading", "issuerTerms", "revisions"):
@@ -410,7 +416,7 @@ def test_warm_cards_drop_cross_run_keys_the_patched_summary_lost(card_workspace)
             meta_updates={},
             refresh_run_summaries=[patch],
         )
-    record = library.library_index_reply(layout).body["workspace"]["runs"]["case-key"]
+    record = _runs(layout)["case-key"]
     for field in ("issuerHeading", "issuerTerms", "revisions"):
         assert field not in record
 

@@ -88,7 +88,13 @@ from .library_cards import (
     lead_summary,
     not_assessable_modules,
 )
-from .passcode_routes import PasscodeRoutes, check_switch, front_assets, read_front_page
+from .passcode_routes import (
+    PasscodeRoutes,
+    check_switch,
+    front_assets,
+    read_front_page,
+    with_renewal,
+)
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -582,8 +588,13 @@ class _SignalReplies(service.Handler):
     account: account_store.Account | None = None  # who the gate found (None without a session)
     auth_config: EntraRuntimeConfig | None = None
     auth_routes: auth_routes.AuthRoutes | PasscodeRoutes | None = None
-    front: PasscodeRoutes | None = None  # set only under the test-only front page switch
     local_user_id: int | None = None
+    renewed: str | None = None  # the session token the gate extended in this request, if any
+
+    def parse_request(self) -> bool:
+        self.renewed = None  # one request's state: a kept-alive connection starts the next clean
+        self.account = None
+        return super().parse_request()
 
     def draft_actor(self) -> DraftActor | None:
         preparer = _draft_preparer(self.accounts, self.account)
@@ -607,6 +618,7 @@ class _SignalReplies(service.Handler):
             self.account = account
             return
         if self.accounts is not None:
+            front = self.auth_routes if isinstance(self.auth_routes, PasscodeRoutes) else None
             self.account = auth_gate.check(
                 self,
                 self.accounts,
@@ -614,8 +626,10 @@ class _SignalReplies(service.Handler):
                     path, signal=self.hosted is not None, sign_in=self.accounts is not None
                 ),
                 configured=self.auth_config is not None,
-                is_open=None if self.front is None else self.front.is_open,
+                is_open=None if front is None else front.is_open,
             )
+            if front is not None:
+                self.renewed = auth_gate.renew(self, self.accounts, self.account)
             if (
                 self.auth_config is not None
                 and self.command == "POST"
@@ -989,6 +1003,9 @@ def _handler(
             return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
+            renewed, self.renewed = self.renewed, None  # taken once: an error reply never renews
+            if renewed is not None and self.accounts is not None:
+                reply = with_renewal(self, reply, renewed, self.accounts)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
             else:
@@ -1557,7 +1574,6 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_config = auth_config
-        handler.front = front
         handler.auth_routes = (
             auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else front
         )

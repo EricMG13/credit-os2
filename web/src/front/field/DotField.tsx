@@ -1,6 +1,6 @@
 // The moving dot field behind the sign-in form: one WebGL2 canvas drawing the company symbol, and a flat
 // canvas of its own that shows the still picture where WebGL2, motion or the shaders are not available.
-import { type FC, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createDrawing, type Drawing } from "./drawing";
 import { canvasRatio } from "./ratio";
 import { drawStill } from "./still";
@@ -19,8 +19,16 @@ const STILL_SECONDS = 2;
 // How quickly the pulled point follows the pointer, per second (about 12% a frame at 60 frames a second).
 const FOLLOW = 7.7;
 const LONGEST_FRAME_MS = 50;
+// The sweep into the Workspace.
+const SWEEP_MS = 1100;
+// A slow machine: if this many frames in a row average over this many milliseconds, the canvas drops to
+// ratio 1; if that happens again, the field goes still.
+const SLOW_FRAMES = 90;
+const SLOW_MS = 40;
+// A timer ends a sweep that gets no frames, this long after it should have ended.
+const BACKSTOP_MS = 250;
 
-function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement) {
+function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept: () => void) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const context = moving.getContext("webgl2", {
     alpha: true,
@@ -34,33 +42,58 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement) {
   // Both start at the first frame, so the first picture is always second zero.
   let began = -1;
   let last = 0;
+  let sweeping = false;
+  let sweepFrom = -1;
+  let swept = false;
+  let ratioCap = Infinity;
+  let stepped = false;
+  // The gaps between the last 90 frames, and the frame before the latest.
+  let gaps: number[] = [];
+  let gapTotal = 0;
+  let previousFrame = -1;
+  let givenUp = false;
+  let backstop: ReturnType<typeof setTimeout> | undefined;
   let pointer = NO_POINTER;
   let target = NO_POINTER;
 
   const measure = () => {
     const [width, height] = [window.innerWidth, window.innerHeight];
-    size = { width, height, ratio: canvasRatio(width, height, window.devicePixelRatio) };
+    const ratio = Math.min(canvasRatio(width, height, window.devicePixelRatio), ratioCap);
+    size = { width, height, ratio };
   };
   const show = (movingShown: boolean) => {
     moving.hidden = !movingShown;
     flat.hidden = movingShown;
   };
+  // The one way out of a sweep, guarded so the page hears it once.
+  const finish = () => {
+    if (swept) return;
+    swept = true;
+    clearTimeout(backstop);
+    onSwept();
+  };
   const showStill = () => {
     cancel();
+    // Frames have stopped: the next one is not a gap, and what the drawing made is freed.
+    previousFrame = -1;
+    drawing?.dispose();
     drawing = null;
     drawStill(flat, size.width, size.height, size.ratio);
     show(false);
+    if (sweeping) finish();
   };
   // Size the canvas and make the drawing for this window; false when the shaders do not build.
   const build = () => {
     drawing?.dispose();
     drawing = null;
     if (!context) return false;
-    moving.width = Math.round(size.width * size.ratio);
-    moving.height = Math.round(size.height * size.ratio);
+    // Rounded down, so the canvas never holds more pixels than the budget.
+    moving.width = Math.floor(size.width * size.ratio);
+    moving.height = Math.floor(size.height * size.ratio);
     drawing = createDrawing(context, size.width, size.height);
     return drawing !== null;
   };
+  const current = () => drawing;
   const paintOnce = () => {
     drawing?.draw({ seconds: STILL_SECONDS, sweep: 0, pointer: NO_POINTER });
   };
@@ -71,19 +104,45 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement) {
   const schedule = () => {
     if (!frame && drawing && !reduced && !document.hidden) frame = requestAnimationFrame(tick);
   };
+  // Any 90 frames in a row: the last 90 gaps. Time with no frames (hidden, lost, still) is not a gap.
+  const watchSpeed = (now: number) => {
+    if (previousFrame >= 0) {
+      const gap = Math.max(0, now - previousFrame);
+      gaps.push(gap);
+      gapTotal += gap;
+      if (gaps.length > SLOW_FRAMES) gapTotal -= gaps.shift() ?? 0;
+    }
+    previousFrame = now;
+    if (gaps.length < SLOW_FRAMES || gapTotal / SLOW_FRAMES <= SLOW_MS) return;
+    gaps = [];
+    gapTotal = 0;
+    if (stepped) {
+      givenUp = true;
+      showStill();
+    } else {
+      stepped = true;
+      ratioCap = 1;
+      measure();
+      if (!build()) showStill();
+    }
+  };
   const tick = (now: number) => {
     frame = 0;
     if (!drawing || document.hidden) return;
     if (began < 0) [began, last] = [now, now];
-    const dt = Math.min(now - last, LONGEST_FRAME_MS) / 1000;
+    watchSpeed(now);
+    const dt = Math.min(Math.max(0, now - last), LONGEST_FRAME_MS) / 1000;
     last = now;
     const k = 1 - Math.exp(-dt * FOLLOW);
     pointer = [
       pointer[0] + (target[0] - pointer[0]) * k,
       pointer[1] + (target[1] - pointer[1]) * k,
     ];
-    drawing.draw({ seconds: (now - began) / 1000, sweep: 0, pointer });
-    schedule();
+    const sweep = sweepFrom < 0 ? 0 : Math.min(Math.max((now - sweepFrom) / SWEEP_MS, 0), 1);
+    // The speed check above may have changed or dropped the drawing.
+    current()?.draw({ seconds: (now - began) / 1000, sweep, pointer });
+    if (sweep >= 1) finish();
+    else schedule();
   };
   const begin = () => {
     if (reduced) paintOnce();
@@ -106,8 +165,11 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement) {
     else showStill();
   });
   on(document, "visibilitychange", () => {
-    if (document.hidden) cancel();
-    else {
+    if (document.hidden) {
+      cancel();
+      previousFrame = -1;
+      if (sweeping) finish();
+    } else {
       last = performance.now();
       schedule();
     }
@@ -124,31 +186,59 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement) {
     showStill();
   });
   on(moving, "webglcontextrestored", () => {
-    if (build()) {
+    // A field given up as slow stays still.
+    if (!givenUp && build()) {
       show(true);
       begin();
     }
   });
 
-  return () => {
-    stop.abort();
-    cancel();
-    drawing?.dispose();
+  return {
+    // The page signed a person in: run the sweep, or leave at once where there is nothing to sweep.
+    sweep() {
+      sweeping = true;
+      if (!drawing || reduced || document.hidden) finish();
+      else {
+        sweepFrom = performance.now();
+        backstop = setTimeout(finish, SWEEP_MS + BACKSTOP_MS);
+      }
+    },
+    stop() {
+      stop.abort();
+      clearTimeout(backstop);
+      cancel();
+      drawing?.dispose();
+    },
   };
 }
 
-// The sweep (the page's `sweeping` and `onSwept`) is not wired yet: this component does not read its props.
-export const DotField: FC<Props> = () => {
+export function DotField({ sweeping, onSwept }: Props) {
   const moving = useRef<HTMLCanvasElement>(null);
   const flat = useRef<HTMLCanvasElement>(null);
+  const heard = useRef(onSwept);
+  const field = useRef<ReturnType<typeof startField> | null>(null);
   useEffect(() => {
-    if (moving.current && flat.current) return startField(moving.current, flat.current);
-    return undefined;
+    heard.current = onSwept;
+  });
+  useEffect(() => {
+    if (!moving.current || !flat.current) return undefined;
+    const started = startField(moving.current, flat.current, () => {
+      heard.current();
+    });
+    field.current = started;
+    return () => {
+      field.current = null;
+      started.stop();
+    };
   }, []);
+  useEffect(() => {
+    if (sweeping) field.current?.sweep();
+  }, [sweeping]);
+  const className = sweeping ? "dotfield sweeping" : "dotfield";
   return (
     <>
-      <canvas ref={moving} className="dotfield" aria-hidden="true" />
-      <canvas ref={flat} className="dotfield" aria-hidden="true" hidden />
+      <canvas ref={moving} className={className} aria-hidden="true" />
+      <canvas ref={flat} className={className} aria-hidden="true" hidden />
     </>
   );
-};
+}
