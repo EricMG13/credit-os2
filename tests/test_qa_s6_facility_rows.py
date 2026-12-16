@@ -1012,6 +1012,8 @@ def test_zero_floor_bps_alongside_nonzero_spread_bps_keeps_zero_floor():
 
 
 def test_rate_kind_refuses_mismatch_even_when_row_rate_is_absent(tmp_path):
+    fixed_dir = tmp_path / "fixed"
+    fixed_dir.mkdir()
     fixed_row = f"| {NAME} | USD | 90 | 20 | 50 | Not supplied | - | - |"
     cp1_fixed = _cp1(extra=(30,)) + _typed_register(fixed_row, "Fixed")
     expected_fixed = (
@@ -1020,10 +1022,12 @@ def test_rate_kind_refuses_mismatch_even_when_row_rate_is_absent(tmp_path):
     )
     with pytest.raises(ValueError, match=expected_fixed):
         _files(_floating("3.25", None), cp1_fixed)
-    task_fixed = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1_fixed.encode()})
+    task_fixed = replace(_task(fixed_dir, ""), handoffs={"CP-1": cp1_fixed.encode()})
     fixed_issues = _forecast_issues(task_fixed, _floating("3.25", None))
     assert any(expected_fixed in issue for issue in fixed_issues)
 
+    flt_dir = tmp_path / "floating"
+    flt_dir.mkdir()
     flt_row = f"| {NAME} | USD | 90 | 20 | 50 | Not supplied | - | - |"
     cp1_flt = _cp1(extra=(30,)) + _typed_register(flt_row, "Floating")
     expected_flt = (
@@ -1032,7 +1036,7 @@ def test_rate_kind_refuses_mismatch_even_when_row_rate_is_absent(tmp_path):
     )
     with pytest.raises(ValueError, match=expected_flt):
         _files(_answer(rate="7.00"), cp1_flt)
-    task_flt = replace(_task(tmp_path, ""), handoffs={"CP-1": cp1_flt.encode()})
+    task_flt = replace(_task(flt_dir, ""), handoffs={"CP-1": cp1_flt.encode()})
     flt_issues = _forecast_issues(task_flt, _answer(rate="7.00"))
     assert any(expected_flt in issue for issue in flt_issues)
 
