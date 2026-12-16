@@ -44,7 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function showSpent(spent: string) {
+function showSpent(spent: string) {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ ...record, spent }))));
   return render(<ReportRecord run={run} entries={[]} mode="live" />);
 }
@@ -52,7 +52,7 @@ async function showSpent(spent: string) {
 it.each(["17.75", "25.00"])(
   "omits the cap usage meter and USD figures from the run record (%s)",
   async (spent) => {
-    const { container } = await showSpent(spent);
+    const { container } = showSpent(spent);
     await screen.findByText("Live provider");
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(container.textContent).not.toMatch(/Cap usage|At the cap|USD|17\.75|25\.00/);
