@@ -5,15 +5,12 @@ import path from "node:path";
 const WEB_DIR = path.resolve(import.meta.dirname, "..");
 const FORBIDDEN_UI_PATTERN = /\bUSD\b|\$|Monthly Signal AI|Spend in|AI and cost/iu;
 
-const MATRIX = [
-  ["on", "light", 1440],
-  ["on", "dim", 1440],
-  ["on", "dark", 1440],
-  ["on", "light", 1280],
-  ["on", "light", 1024],
-  ["capped", "light", 1440],
-  ["off", "light", 1440],
-];
+const THEMES = ["light", "dim", "dark"];
+const MATRIX = THEMES.flatMap((theme) => [
+  ...[1440, 1280, 1024].map((width) => ["on", theme, width]),
+  ["capped", theme, 1440],
+  ["off", theme, 1440],
+]);
 
 function buildAiParts(on) {
   return [
@@ -149,7 +146,9 @@ async function verifyCase(context, endpoint, artifacts, channel, snapshot, spec)
     if (ai.statusNote !== null) {
       assert.ok(contentText.includes(ai.statusNote), `Missing statusNote in ${stateName}`);
     }
-    if (ai.notice !== null) {
+    if (ai.notice === null) {
+      assert.equal(await content.locator('[role="alert"], [role="status"]').count(), 0);
+    } else {
       const banner = content.locator(stateName === "capped" ? '[role="alert"]' : '[role="status"]');
       assert.ok((await banner.count()) >= 1);
       const bannerText = await banner.first().innerText();

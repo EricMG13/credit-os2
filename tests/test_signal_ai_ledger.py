@@ -378,10 +378,12 @@ def test_an_absurd_reported_cost_leaves_the_owners_settings_readable(db, tmp_pat
     write_ruling(tmp_path / "rulings")
     held = ai_gate.status(db, NOW, environ(tmp_path), tmp_path / "rulings")
     shown = ai_view.settings_ai(held, User("Olga", "owner"), NOW)
-    assert shown["state"] == "capped"
+    assert shown["state"] == "off"
     assert shown["spend"] is None
     assert shown["statusNote"] is None
     assert "USD" not in str(shown)
+    notice = shown["notice"]
+    assert isinstance(notice, dict) and notice["title"] == "AI is off" and notice["text"]
 
 
 # Property: the cap and the day's digest calls hold together, over any sequence

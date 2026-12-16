@@ -194,23 +194,19 @@ _SWITCH_OFF_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         _OVER_HOLD_RE,
         (
-            "The pass was switched off because a prior call ended with an unexpected settlement;"
-            " only the owner can clear it (signal ai clear)."
+            "The pass was switched off because a prior call made at {when} ended with an"
+            " unexpected settlement; only the owner can clear it (signal ai clear)."
         ),
     ),
 )
+_BOUND_LEFT = r"(?<![A-Za-z])"
+_BOUND_RIGHT = r"(?![A-Za-z])"
 _MONETARY_TOKEN_RE = re.compile(
-    r"\$"
-    r"|\bUSD\b"
-    r"|\bcents?\b"
-    r"|\bdollars?\b"
-    r"|\bcap_usd\b"
-    r"|\bcost(?:s|ing)?\b"
-    r"|\bspend(?:ing)?\b"
-    r"|\bspent\b"
-    r"|\bprice(?:s|d)?\b"
-    r"|\b(?:monthly|ruled)\s+cap\b"
-    r"|\bheld\b",
+    r"[£€$]"
+    rf"|{_BOUND_LEFT}(?:"
+    r"USD|EUR|GBP|cents?|dollars?|cap_usd|costs?|costing|spend(?:ing)?|spent|prices?|priced"
+    r"|(?:monthly|ruled|spending)[\s_-]+cap|held"
+    rf"){_BOUND_RIGHT}",
     re.IGNORECASE,
 )
 _SAFE_UI_FALLBACK = "The AI pass configuration requires owner review."
@@ -226,6 +222,7 @@ def _switch_off_reason(reason: str) -> str:
 
 def _ui_reason(reason: str) -> str:
     """Rewrite monetary or USD cap wording in gate reasons for UI display (fail-closed)."""
+    # UNREADABLE is a fixed non-monetary constant pinned by test_signal_ai_service.py:174.
     if reason == ai_gate.UNREADABLE:
         return reason
     cleaned = reason
@@ -239,7 +236,13 @@ def _ui_reason(reason: str) -> str:
         )
     elif reason.startswith("The ruling ") and "cap_usd:" in reason:
         head = reason.split(":", 1)[0]
-        cleaned = f"{head}: a required header limit setting is missing or out of order."
+        if "purposes:" in reason:
+            cleaned = (
+                f"{head}: its purposes: line must sit directly below the required header"
+                " limit line, with no blank line between them."
+            )
+        else:
+            cleaned = f"{head}: a required header limit setting is missing or out of order."
     if _MONETARY_TOKEN_RE.search(cleaned) is not None:
         return _SAFE_UI_FALLBACK
     return cleaned

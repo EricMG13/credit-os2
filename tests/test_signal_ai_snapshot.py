@@ -360,8 +360,9 @@ def test_ui_reasons_redact_switch_off_stray_filenames_and_monetary_leaks(db):
         (
             over_hold,
             (
-                "The pass was switched off because a prior call ended with an unexpected"
-                " settlement; only the owner can clear it (signal ai clear)."
+                "The pass was switched off because a prior call made at 2026-11-24 12:00 UTC"
+                " ended with an unexpected settlement; only the owner can clear it"
+                " (signal ai clear)."
             ),
         ),
         (
@@ -392,6 +393,44 @@ def test_ui_reasons_redact_switch_off_stray_filenames_and_monetary_leaks(db):
         if reason != ai_gate.UNREADABLE:
             for forbidden in ("$", "USD", "cents", "cap_usd", "cost", "held"):
                 assert forbidden not in notice["text"]
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["USD50", "USD_50", "cap_usd_15", "monthly_cap", "spending-cap", "€20", "EUR 20", "£15 GBP"],
+)
+def test_ui_reason_redacts_non_boundary_and_currency_tokens(db, token):
+    ai = built(db, WRITER, status("off", missing=(f"Limit hit {token}",)))["settings"]["ai"]
+    assert ai["notice"]["title"] == "AI is off"
+    assert ai["notice"]["text"].startswith("The AI pass configuration requires owner review.")
+    assert token not in ai["notice"]["text"]
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        (ai_gate.MISPLACED_CAP, "a required header limit setting is missing or out of order."),
+        (ai_gate.NO_RULED_CAP, "a required header limit setting is missing or out of order."),
+        (
+            ai_gate.MISPLACED_PURPOSES,
+            (
+                "its purposes: line must sit directly below the required header limit line,"
+                " with no blank line between them."
+            ),
+        ),
+    ],
+)
+def test_ui_reason_distinguishes_ruling_cap_and_purposes_refusals(problem, expected):
+    from deploy_workflow.signal import ai_view
+
+    head = "The ruling 2026-11-01-signal-ai-pass.md is not accepted"
+    shown = ai_view.settings_ai(
+        status("off", missing=(f"{head}: {problem}",)),
+        WRITER,
+        datetime(2026, 11, 24, 12, 0, tzinfo=UTC),
+    )
+    text = f"{head}: {expected} {ai_view.STOPPED}"
+    assert shown["notice"] == {"title": "AI is off", "text": text}
 
 
 def test_the_signal_event_marks_a_followed_topics_strong_stories_while_its_switch_is_on(db):
