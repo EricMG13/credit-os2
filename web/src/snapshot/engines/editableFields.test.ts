@@ -50,25 +50,26 @@ describe("editableFields", () => {
     const mixed = jp(
       '{"__proto__":"x","constructor":"y","profile:company":"","assessment:M":"A",' +
         '"narrative:recentPerformance":"","catalyst:event:0:date":"Q2","transaction|0":"",' +
-        '"new-issue|1":"99","bid:tlb":"99","figi:tlb":"BBG","rating:tlb":"B1","ask:tlb":"100"}',
+        '"new-issue|1":"99","bid:tlb":"99","figi:tlb":"BBG","rating:tlb":"B1","ask:tlb":"100",' +
+        '"cap:tlb:maturity":"2030","rv:peer:0:dm3y":"400","rubric:basis:Scale":"Custom"}',
     );
-    expect(ef.countTextOverrides(mixed)).toBe(6);
+    expect(ef.countTextOverrides(mixed)).toBe(12);
     expect(ef.clearManagedTextOverrides(mixed)).toEqual({
-      "ask:tlb": "100",
-      "bid:tlb": "99",
-      "figi:tlb": "BBG",
-      "rating:tlb": "B1",
+      "rubric:basis:Scale": "Custom",
     });
     const editCases: readonly (readonly [Record<string, string>, boolean])[] = [
       [{}, false],
-      [{ "bid:tlb": "", oid: "  " }, false],
+      [{ "rubric:basis:Scale": "", oid: "  " }, false],
       [jp('{"__proto__":"x"}'), false],
       [{ "profile:company": "" }, true],
       [{ "narrative:businessDescription": "" }, true],
       [{ "catalyst:event:0:date": "" }, true],
       [{ "transaction|0": "" }, true],
       [{ "new-issue|1": "" }, true],
-      [{ "bid:tlb": "99" }, true],
+      [{ "bid:tlb": "" }, true],
+      [{ "cap:tlb:name": "" }, true],
+      [{ "rv:peer:0:bid": "" }, true],
+      [{ "rubric:basis:Scale": "Custom" }, true],
     ];
     for (const [sample, expected] of editCases) {
       expect(ef.hasEffectiveInputEdit(sample)).toBe(expected);
@@ -87,5 +88,68 @@ describe("editableFields", () => {
     expect(ef.catalystEventKey(0, "relevance")).toBe("catalyst:event:0:relevance");
     expect(ef.catalystTriggerKey(1, "trigger")).toBe("catalyst:trigger:1:trigger");
     expect(ef.catalystTriggerKey(1, "signal")).toBe("catalyst:trigger:1:signal");
+    for (const [got, want] of [
+      [ef.capInstrumentKey("tla", "figi"), "figi:tla"],
+      [ef.capInstrumentKey("tla", "rating"), "rating:tla"],
+      [ef.capInstrumentKey("tla", "bid"), "bid:tla"],
+      [ef.capInstrumentKey("tla", "ask"), "ask:tla"],
+      [ef.capInstrumentKey("tla", "name"), "cap:tla:name"],
+      [ef.capInstrumentKey("tla", "spreadBps"), "cap:tla:spreadBps"],
+      [ef.rvFieldKey("index", 0, "name"), "rv:index:0:name"],
+      [ef.rvFieldKey("peer", 2, "dm3y"), "rv:peer:2:dm3y"],
+    ] as const) {
+      expect(got).toBe(want);
+    }
+  });
+
+  it("resolves, migrates, and resets RV quotes with legacy peer index compatibility", () => {
+    const f = (v: string | null, overridden: boolean) => ({
+      value: v ?? "",
+      effective: v,
+      overridden,
+    });
+    const meta: ef.RvLegacyMeta = { name: "Peer 2", figi: "BBG2", legacyIndex: 3 };
+    const legacyOnly = { "bid:Peer 2:BBG2:3": "98.25" };
+    const emptyLegacy = { "bid:Peer 2:BBG2:3": "" };
+    const both = { ...legacyOnly, "rv:peer:1:bid": "99.5" };
+    for (const [got, want] of [
+      [ef.resolveRvQuote({}, "peer", 1, "bid", null, meta), f(null, false)],
+      [ef.resolveRvQuote(emptyLegacy, "peer", 1, "bid", null, meta), f(null, false)],
+      [ef.resolveRvQuote(emptyLegacy, "peer", 1, "bid", "99.0", meta), f(null, true)],
+      [ef.resolveRvQuote(legacyOnly, "peer", 1, "bid", null, meta), f("98.25", true)],
+      [ef.resolveRvQuote(legacyOnly, "index", 0, "bid", "99.0", null), f("99.0", false)],
+      [ef.resolveRvQuote(both, "peer", 1, "bid", null, meta), f("99.5", true)],
+    ] as const) {
+      expect(got).toEqual(want);
+    }
+    expect(ef.setRvQuoteOverride(legacyOnly, "peer", 1, "bid", "99.5", null, meta)).toEqual({
+      "rv:peer:1:bid": "99.5",
+    });
+    expect(ef.setRvQuoteOverride(legacyOnly, "peer", 1, "bid", "", null, meta)).toEqual({});
+    expect(ef.resetRvQuoteOverride(both, "peer", 1, "bid", meta)).toEqual({});
+  });
+
+  it("computes exact scaled-decimal D409 Mid matching Python Decimal", () => {
+    type Opt = string | null;
+    const cases: readonly (readonly [Opt, Opt, Opt, boolean, Opt, boolean])[] = [
+      ["99.0", null, "99.5", false, "99.5", false],
+      ["100.1", "100.2", null, true, "100.15", true],
+      ["99.25", "100.75", null, true, "100.00", true],
+      ["99", "100", null, true, "99.5", true],
+      ["99", "101", null, true, "100", true],
+      ["1,000.25", "1,001.75", null, true, "1001.00", true],
+      [".5", "1.5", null, true, "1.0", true],
+      ["100.", "101.", null, true, "100.5", true],
+      ["-1", "-2", null, true, "-1.5", true],
+      ["-1.5", "1.5", null, true, "0.0", true],
+      ["99", null, "99.5", true, null, false],
+      ["99", "N/A", "99.5", true, null, false],
+      ["99", ".", "99.5", true, null, false],
+      ["9 9", "100", "99.5", true, null, false],
+      ["99", "1,2,3.5", "99.5", true, null, false],
+    ];
+    for (const [bid, ask, base, overridden, mid, computed] of cases) {
+      expect(ef.computeEffectiveMid(bid, ask, base, overridden)).toEqual({ mid, computed });
+    }
   });
 });

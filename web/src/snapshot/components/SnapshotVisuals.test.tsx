@@ -20,6 +20,7 @@ type RechartsModule = typeof Recharts;
 const seen = vi.hoisted(() => ({
   bar: [] as unknown[][],
   line: [] as unknown[][],
+  scatter: [] as unknown[][],
   barFills: [] as string[],
   barStacks: [] as { dataKey?: unknown; stackId?: unknown }[],
   pieFills: [] as string[],
@@ -59,6 +60,14 @@ vi.mock("recharts", async (orig) => {
     BarChart: spy("bar", real.BarChart as never),
     LineChart: spy("line", real.LineChart as never),
     PieChart: pieSpy(real.PieChart as never),
+    ScatterChart: (props: { children?: ReactElement }) => {
+      for (const child of Children.toArray(props.children)) {
+        if (isValidElement<{ data?: unknown[] }>(child) && child.type === real.Scatter) {
+          if (child.props.data !== undefined) seen.scatter.push(child.props.data);
+        }
+      }
+      return createElement(real.ScatterChart as never, props);
+    },
   };
 });
 
@@ -72,6 +81,11 @@ function draw(change: (payload: SnapshotPayload) => void, mode: "edit" | "reader
       pristineDocHtml="<html></html>"
     />,
   );
+}
+
+function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Expected value");
+  return value;
 }
 
 const ANALYST = {
@@ -564,11 +578,66 @@ describe("CapitalStructureTable", () => {
     expect(field("Bid Term loan A")).toBeInTheDocument();
   });
 
-  it("is static in Reader mode", () => {
-    draw(capital, "reader");
-    expect(screen.queryByRole("textbox", { name: "FIGI Term loan A" })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "EV multiple (x)" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  it("is static in Reader mode, omits empty EV bar, and drops trailing Trace column", () => {
+    const view = draw(capital, "edit");
+    const lastCell = () =>
+      within(within(tableRegion()).getByRole("row", { name: /Total debt/ }))
+        .getAllByRole("cell")
+        .at(-1);
+    expect(within(tableRegion()).getAllByRole("columnheader")).toHaveLength(14);
+    expect(lastCell()).toHaveAttribute("colspan", "5");
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    const cap = screen.getByRole("region", { name: "Capital structure (USD millions)" });
+    expect(within(cap).queryByRole("textbox")).toBeNull();
+    expect(within(cap).queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(within(cap).queryByText(/EV multiple|Equity value/)).toBeNull();
+    expect(within(cap).queryByTestId("implied-multiple")).toBeNull();
+    expect(within(cap).getAllByRole("columnheader")).toHaveLength(13);
+    expect(lastCell()).toHaveAttribute("colspan", "4");
+    view.unmount();
+
+    const p = makePayload();
+    capital(p);
+    const readerEv = { ...ANALYST, initialMode: "reader" as const, evMultiple: 8 };
+    render(<SnapshotApp payload={p} initialAnalyst={readerEv} pristineDocHtml="<html></html>" />);
+    expect(screen.getByTestId("implied-multiple")).toHaveTextContent("8x");
+    expect(screen.getByText("EV multiple (x)")).toBeInTheDocument();
+  });
+
+  it("ICS-10: edits CapStructure terms, locks totals/%EV, and keeps proposedName", () => {
+    draw((p) => {
+      capital(p);
+      const base = must(p.capitalStructure.instruments[0]);
+      p.capitalStructure.instruments = [
+        { ...base, bid: "99.0", ask: "100.0", proposedName: "Hold", status: "" },
+      ];
+    });
+    for (const pair of (
+      "Instrument Term loan A=Term loan A|Currency Term loan A=USD|Maturity Term loan A=2029|" +
+      "Coupon / margin Term loan A=S+300|Spread (bps) Term loan A=300|Bid Term loan A=99.0|" +
+      "Facility rating Term loan A=B1|Ask Term loan A=100.0|Status Term loan A="
+    ).split("|")) {
+      const [label = "", value = ""] = pair.split("=");
+      expect(field(label)).toHaveValue(value);
+    }
+    const row = within(tableRegion()).getByRole("row", { name: /Term loan A/ });
+    const cells = within(row).getAllByRole("cell");
+    for (const i of [4, 5, 6, 7]) expect(within(must(cells[i])).queryByRole("textbox")).toBeNull();
+    expect(row).toHaveTextContent("Hold");
+    expect(row.textContent).not.toMatch(/·\s*$/u);
+    for (const [n, v] of [
+      ["Instrument Term loan A", "TL A New"],
+      ["Currency Term loan A", "EUR"],
+      ["Spread (bps) Term loan A", "350"],
+      ["Status Term loan A", "Owned"],
+    ] as const) {
+      fireEvent.change(field(n), { target: { value: v } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Reset Currency Term loan A/ }));
+    expect(field("Currency Term loan A")).toHaveValue("USD");
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    const readerRow = within(tableRegion()).getByRole("row", { name: /TL A New/ });
+    for (const text of ["USD", "350", "Hold · Owned"]) expect(readerRow).toHaveTextContent(text);
   });
 
   it("SW-5: marks Clear button with snap-no-print in Edit mode", () => {
@@ -747,12 +816,17 @@ describe("RelativeValueSection", () => {
   it("keeps valuation peers in their own table", () => {
     draw(rv);
     const peers = screen.getByRole("region", { name: "Valuation peers" });
-    expect(within(peers).getByText("Public comp")).toBeInTheDocument();
+    expect(within(peers).getByRole("textbox", { name: "Name Public comp" })).toHaveValue(
+      "Public comp",
+    );
     expect(
-      within(screen.getByRole("region", { name: "Relative value table" })).queryByText(
+      within(screen.getByRole("region", { name: "Relative value table" })).queryByDisplayValue(
         "Public comp",
       ),
     ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    const readerPeers = screen.getByRole("region", { name: "Valuation peers" });
+    expect(within(readerPeers).getByText("Public comp")).toBeInTheDocument();
   });
 
   it("is absent with no market and no gap", () => {
@@ -776,7 +850,63 @@ describe("RelativeValueSection", () => {
     });
     expect(screen.queryByRole("region", { name: "Relative value table" })).toBeNull();
     const peers = screen.getByRole("region", { name: "Valuation peers" });
-    expect(within(peers).getByText("Public comp")).toBeInTheDocument();
+    expect(within(peers).getByRole("textbox", { name: "Name Public comp" })).toHaveValue(
+      "Public comp",
+    );
+  });
+
+  it("ICS-10: edits RV terms, recomputes Mid, plots scatter, and drops Trace", () => {
+    seen.scatter.length = 0;
+    const p = makePayload();
+    rv(p);
+    p.relativeValue.issuerRows = [row("Issuer A"), row("Issuer B")];
+    p.relativeValue.peerRows = [
+      { ...row("Peer 1", "99.5", "t.kpi"), bid: "99.0", ask: "100.0" },
+      { ...row("Peer 2", null), figures: { FIGI: "F2", Maturity: "2030", "3Y DM": "400" } },
+    ];
+    p.relativeValue.totalSelectedPeers = 2;
+    const savedBid = { ...ANALYST, inputs: { "bid:Peer 2:F2:3": "98.25" } };
+    render(<SnapshotApp payload={p} initialAnalyst={savedBid} pristineDocHtml="<html></html>" />);
+    const set = (name: string, value: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+    };
+    const rvTable = screen.getByRole("region", { name: "Relative value table" });
+    const valTable = screen.getByRole("region", { name: "Valuation peers" });
+    for (const tbl of [rvTable, valTable]) {
+      expect(within(tbl).getAllByRole("columnheader")).toHaveLength(9);
+    }
+    for (const [n, v] of [
+      ["Name Index", "Index"],
+      ["Name Public comp", "Public comp"],
+      ["Bid Peer 2", "98.25"],
+    ] as const) {
+      expect(screen.getByRole("textbox", { name: n })).toHaveValue(v);
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Reset Bid Peer 2/ }));
+    expect(screen.getByRole("textbox", { name: "Bid Peer 2" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
+    const peer1Row = within(rvTable).getByRole("row", { name: /Peer 1 / });
+    expect(peer1Row).toHaveTextContent("99.5computed");
+    set("Bid Peer 1", "100.1");
+    set("Ask Peer 1", "100.2");
+    expect(peer1Row).toHaveTextContent("100.15computed");
+    set("Ask Peer 1", "");
+    expect(peer1Row).not.toHaveTextContent(/99\.5|computed/);
+    fireEvent.click(screen.getByRole("button", { name: /Reset Bid Peer 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Reset Ask Peer 1/ }));
+    expect(peer1Row).toHaveTextContent("99.5computed");
+    set("Name Issuer A", "Issuer 1L");
+    set("Maturity Issuer A", "31-Mar-35");
+    set("3Y DM Issuer A", "510");
+    expect(seen.scatter.at(-2)).toContainEqual({ x: 2035, y: 510, name: "Issuer 1L" });
+    toTable("Relative value");
+    const pts = screen.getByRole("table", { name: "3Y DM by maturity" });
+    for (const text of ["Issuer: Issuer 1L", "2035", "510"]) expect(pts).toHaveTextContent(text);
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    for (const tbl of [rvTable, valTable]) {
+      expect(within(tbl).getAllByRole("columnheader")).toHaveLength(8);
+      expect(within(tbl).queryByRole("textbox")).toBeNull();
+    }
   });
 });
 
@@ -804,8 +934,8 @@ describe("W2b fix round 1", () => {
     });
     const table = screen.getByRole("region", { name: "Relative value table" });
     const row = within(table).getByRole("row", { name: /Northbridge A/ });
-    expect(row).toHaveTextContent("425");
-    expect(row).toHaveTextContent("B+");
+    expect(within(row).getByRole("textbox", { name: "3Y DM Northbridge A" })).toHaveValue("425");
+    expect(within(row).getByRole("textbox", { name: "Ratings Northbridge A" })).toHaveValue("B+");
     toTable("Relative value");
     const pts = screen.getByRole("table", { name: "3Y DM by maturity" });
     expect(within(pts).getAllByRole("row")).toHaveLength(3);
@@ -1206,7 +1336,9 @@ describe("W2b fix round 2", () => {
     );
     expect(cells[4]).toHaveTextContent("99.5");
     expect(cells[4]).toHaveClass("px-2");
-    expect(cells[5]).toHaveTextContent("99.0");
+    expect(within(must(cells[5])).getByRole("textbox", { name: "Bid Issuer TLB" })).toHaveValue(
+      "99.0",
+    );
     expect(cells[5]).toHaveClass("px-2");
   });
 
