@@ -21,7 +21,6 @@ import credit_snapshot_case as cs
 import pytest
 from openpyxl import load_workbook
 
-from deploy_vii.contracts import PATHWAY_CAP_USD
 from deploy_workflow import (
     credit_snapshot,
     credit_snapshot_workbook,
@@ -226,7 +225,6 @@ def test_same_origin_service_and_submit_gate(hosted: _Server) -> None:
     assert json.loads(request(hosted, "/connected/context")[1]) == {
         **_form_template(),
         "copilot_models": {},
-        "submission_caps_usd": {pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()},
         "pathway_profiles": NO_RUN_PROFILES,
         "bics": BICS_SERVED,
     }
@@ -273,9 +271,10 @@ def test_activity_uses_the_pinned_cap_and_curates_native_events(hosted: _Server)
     status, raw, headers = request(hosted, "/connected/activity/activity")
     assert status == 200 and headers["Cache-Control"] == "no-store"
     record = json.loads(raw)
-    assert record["cap"] == "50.00"
+    assert "cap" not in record and "spent" not in record
     assert record["execution"] == "live-provider"
-    assert Decimal(record["spent"]) == Decimal("1.25")
+    internal = run_activity.reply(layout, "activity").body
+    assert internal["cap"] == "50.00" and Decimal(internal["spent"]) == Decimal("1.25")
     assert record["modules"] == [["CP-0", "done"], ["CP-1", "waiting"], ["Report", "waiting"]]
     assert [event["kind"] for event in record["events"]] == ["module_started", "module_accepted"]
     assert set(record["events"][0]) == {"kind", "at", "module"}
@@ -724,9 +723,6 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
                 "gpt": ["fast", "balanced", "high"],
                 "claude": ["fast", "balanced", "high"],
                 "luna": ["xhigh"],
-            }
-            expected["submission_caps_usd"] = {
-                pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()
             }
             expected["pathway_profiles"] = NO_RUN_PROFILES
             expected["bics"] = BICS_SERVED

@@ -119,12 +119,75 @@ def _report_page(path: str) -> bool:
     return _valid_report_folder(folder)
 
 
+_RUN_ACTIVITY_JS = "window.RUN_ACTIVITY="
+
+
+def _strip_call_costs(calls: Any) -> None:
+    if not isinstance(calls, list):
+        return
+    for call in calls:
+        if isinstance(call, dict):
+            call.pop("settled_usd", None)
+
+
+def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
+    for record in runs.values():
+        if not isinstance(record, dict):
+            continue
+        evidence = record.get("evidence")
+        run_record = evidence.get("record") if isinstance(evidence, dict) else None
+        if isinstance(run_record, dict):
+            run_record.pop("cap", None)
+            _strip_call_costs(run_record.get("calls"))
+
+
+def _strip_activity_js_payload(raw: bytes) -> bytes | None:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
+        return None
+    if not text.startswith(_RUN_ACTIVITY_JS):
+        return None
+    try:
+        payload, end = json.JSONDecoder().raw_decode(text, len(_RUN_ACTIVITY_JS))
+    except ValueError as error:
+        logging.getLogger(__name__).warning("activity.js JSON parse failed: %s", error)
+        return None
+    if not isinstance(payload, dict):
+        return None
+    clean = without_costs(payload)
+    if isinstance(clean.get("runs"), list):
+        clean["runs"] = [
+            without_costs(row) if isinstance(row, dict) else row for row in clean["runs"]
+        ]
+    try:
+        encoded = json.dumps(clean, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    except ValueError as error:
+        logging.getLogger(__name__).warning("activity.js JSON encode failed: %s", error)
+        return None
+    return f"{_RUN_ACTIVITY_JS}{encoded}{text[end:]}".encode()
+
+
+def _sanitized_activity_js(reply: http_base.Reply) -> http_base.Reply:
+    """Serve /activity.js with cost keys stripped, failing closed on non-standard payloads."""
+    body = _strip_activity_js_payload(reply.body) if isinstance(reply.body, bytes) else None
+    if body is None:
+        logging.getLogger(__name__).warning("non-standard activity.js sanitized fail-closed")
+        body = b'window.RUN_ACTIVITY={"runs":[]};\n'
+    return http_base.Reply(reply.status, body, reply.headers)
+
+
 def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
     return _visible_scope(layout, None)
 
 
 def _visible_scope(
-    layout: Layout, folder: str | None, desk: market.Desk | None = None
+    layout: Layout,
+    folder: str | None,
+    desk: market.Desk | None = None,
+    *,
+    show_costs: bool = False,
 ) -> tuple[bytes, dict[str, Any] | None]:
     admitted = _admitted_scope(layout, folder)
     if admitted is None:
@@ -142,6 +205,8 @@ def _visible_scope(
         record.update(_report_metadata(workspace, record, key))
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
+    if not show_costs:
+        _strip_snapshot_costs(workspace["runs"])
     visible["catalogue"] = _without_workspace(visible["catalogue"])
     visible.update(coverage.credit_bands(desk))
     return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
@@ -487,7 +552,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
-    show_costs: bool = True,
+    show_costs: bool = False,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -509,7 +574,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
-        payload, _ = _visible_scope(layout, folder, market_desk)
+        payload, _ = _visible_scope(layout, folder, market_desk, show_costs=show_costs)
         return http_base.Reply(
             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
         )
@@ -963,6 +1028,11 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         base, relative, direct = asset
         cache = _static_cache(path, relative, sign_in=handler.accounts is not None)
         raise handler._file(base, relative, direct=direct, cache_control=cache)
+    if path == "/activity.js":
+        file_reply = handler._file(handler._layout.engine, "activity.js", direct=True)
+        if may_see_costs(handler.accounts, handler.account):
+            raise file_reply
+        raise _sanitized_activity_js(file_reply)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
     if _is_browser_address(path, handler.headers.get("Accept", "")):
@@ -1057,7 +1127,7 @@ def _handler(
             _app_get(self, url, routes)
 
         def _publication(self, folder: str | None = None) -> tuple[bytes, dict[str, Any] | None]:
-            return _visible_scope(self._layout, folder)
+            return _visible_scope(self._layout, folder, show_costs=self.may_see_costs())
 
     return Handler
 

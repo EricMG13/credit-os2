@@ -264,6 +264,12 @@ _DOWNLOADS = "/library/downloads/"
 _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
 CAP_CHANGED = submissions.CAP_CHANGED
+_LIMIT_ERROR = "This run's limit configuration changed and needs review."
+_COST_REFUSAL_PATTERN = (
+    r"(?:\bUSD\s+\d|\bspending caps?\b|--cap\b|\bcap\s+(?:of\b|USD\b|['\"])"
+    r"|\b(?:has no|missing|invalid custom|the run's)\s+cap\b)"
+)
+_COST_REFUSAL = re.compile(_COST_REFUSAL_PATTERN, re.IGNORECASE)
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -428,6 +434,7 @@ class Handler(http_base.Handler):
             return
         if self._service.scheduler.record_of_submission(sid) is not None:
             return  # already taken: a repeat Submit returns that run (the folder is released)
+        self._authorize_draft(sid)
         ruled = PATHWAY_CAP_USD.get(pathway)
         approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
         if ruled is not None and approval.digest and approval.cap != str(ruled):
@@ -625,6 +632,11 @@ class Handler(http_base.Handler):
                 ),
             )
 
+    def _visible_error(self, message: str) -> str:
+        if not self.may_see_costs() and _COST_REFUSAL.search(message):
+            return _LIMIT_ERROR
+        return message
+
     def _guarded(self, action: Any) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
         standing portfolio), a standing portfolio that is busy a 409."""
@@ -640,7 +652,7 @@ class Handler(http_base.Handler):
                 _UNKNOWN_RUN,
                 standing_portfolios.UNKNOWN,
             )
-            raise refuse(404 if missing else 400, str(refusal)) from None
+            raise refuse(404 if missing else 400, self._visible_error(str(refusal))) from None
 
     def _upload(self, sid: str, name: str) -> None:
         length = self.content_length()
@@ -682,6 +694,8 @@ class Handler(http_base.Handler):
     def _summary(self, sid: str, answers: Any) -> dict[str, Any]:
         actor = self.run_actor()
         result = self._service.scheduler.issue_summary(sid, answers, actor)
+        if isinstance(result.get("error"), str) and result["error"]:
+            result["error"] = self._visible_error(result["error"])
         if result.get("digest"):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
@@ -793,7 +807,13 @@ class Handler(http_base.Handler):
         )
         if isinstance(preview.get("reason"), str):
             preview["reason"] = served_reason(self._layout, preview["reason"])
-        return preview if self.may_see_costs() else without_costs(preview)
+        if self.may_see_costs():
+            return preview
+        stripped = without_costs(preview)
+        note = stripped.get("estimate_note")
+        if isinstance(note, str) and note and not note.startswith("Delivery only:"):
+            stripped["estimate_note"] = ""
+        return stripped
 
     def _resume(self, run_id: str, body: Any) -> None:
         if not isinstance(body, dict) or body.get("approved") is not True:
