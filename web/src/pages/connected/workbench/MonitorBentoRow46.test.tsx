@@ -109,7 +109,8 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   };
   const rr = (n: RegExp, t: string) => tc(rat.getByRole("row", { name: n }), t);
   exp(sec, "Sector fundamentals");
-  tc(li(T1), /4\.00x.*computed.*n = 3/);
+  tc(li(T1), /4\.00x.*n = 3/);
+  non(sec, /computed/i);
   tc(li(E), /–.*n = 2 \(< 3\)/);
   expect(li("Frac")?.querySelector(".w-0")).not.toBeNull();
   go(sec, "button", /EBITDA/, "24.0%", "14.1%");
@@ -120,7 +121,8 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   exp(rat, "Ratings & index");
   vis(rat, "C", "SD/RD", "D", "NR");
   tc(rat.getByText("B").parentElement, "B1");
-  go(rat, "tab", "Transitions", /Portfolio-weighted rating: SD\/RD → D \(computed\)/, "No prior");
+  go(rat, "tab", "Transitions", "Portfolio-weighted rating: SD/RD → D", "No prior");
+  non(rat, /computed/i);
   exp(rat, "Ratings & index");
   expect(rat.getByRole("img", { name: "Composite rating trend" })).toBeVisible();
   go(rat, "button", "1M");
@@ -143,7 +145,8 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   tc(mov.getAllByRole("row")[1] ?? null, "SmallFirst");
   expect(mov.getByRole("button", { name: "Open details for BP" })).toHaveClass("min-w-8");
   go(mov, "button", /Published Run/, "Changes since the last run: Leverage fell.");
-  vis(mov, "computed from stored RV history", "18bps (2026-11-15)", "No RV (2026-11-10)");
+  vis(mov, "18bps (2026-11-15)", "No RV (2026-11-10)");
+  non(mov, /computed/i);
   non(mov, /\bCP-8\b/);
   go(mov, "button", /Workbook Price/);
   const t2 = mov.getByRole("button", { name: "Open details for Tech Two" });
