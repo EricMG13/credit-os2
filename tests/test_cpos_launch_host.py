@@ -24,7 +24,7 @@ from cash_bridge_helper import B, C
 from test_cpos_cash_bridge_record import answer_of, splice, workspace
 
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cpos_launch
+from deploy_workflow.owners import cpos_launch, cpos_launch_host
 from deploy_workflow.owners.cpos_launch import LaunchRefused, main, prepare
 from deploy_workflow.owners.cpos_launch_tables import cash_bridge_flags
 from proof.launcher import canned_handoff, reject_network
@@ -694,6 +694,9 @@ def waiting_blocks(step: Step, out: Path, expected: tuple[str, ...]) -> list[Ask
         assert ask.answer == ask.request_path.with_name("1.response.md")
         assert {name: digest for name, digest, _ in ask.sources} == ask.request["sources"]
         assert {name: digest for name, digest, _ in ask.handoffs} == ask.request["handoffs"]
+        for name, digest, path in (*ask.sources, *ask.handoffs):
+            assert path.is_file(), (name, path)
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, (name, path)
         assert ask.feedback == ask.request["feedback"]
         asks.append(ask)
     return asks
@@ -786,6 +789,32 @@ def test_s3_invalid_width_is_refused_before_writing(tmp_path, capsys, monkeypatc
     assert snapshot(tmp_path) == before
 
 
+def test_s3_second_block_render_failure_prints_no_blocks(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+
+    host_request = cpos_launch_host.host_request
+    rendered = []
+
+    def fail_second_block(plan, directory, manifest, path):
+        block = host_request(plan, directory, manifest, path)
+        module = path.parent.parent.name
+        rendered.append(module)
+        if module == "CP-1A":
+            raise OSError("second request cannot be rendered")
+        return block
+
+    monkeypatch.setattr(cpos_launch_host, "host_request", fail_second_block)
+    step = launch(argv, capsys)
+    assert rendered == ["CP-1", "CP-1A"]
+    assert step.code == 1, step.err
+    assert "cpos_host_state:" in step.err
+    assert not printed(step.out, "Answer needed:")
+
+
 def test_s3_extra_unanswered_request_is_refused_even_within_width(tmp_path, capsys):
     out = tmp_path / "out"
     argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "3")
@@ -798,6 +827,7 @@ def test_s3_extra_unanswered_request_is_refused_even_within_width(tmp_path, caps
     assert step.code == 1, step.err
     assert not printed(step.out, "Answer needed:")
     (diagnostic,) = [line for line in step.err.splitlines() if "cpos_host_state:" in line]
+    diagnostic = diagnostic.replace(str(out.resolve()), "")
     assert re.search(r"\b2\b", diagnostic), diagnostic
     assert re.search(r"\b3\b", diagnostic), diagnostic
     assert str(out.resolve()) in step.err
