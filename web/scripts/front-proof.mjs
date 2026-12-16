@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import { chromium, errors } from "playwright";
 import { sourceProvenance } from "./source-provenance.mjs";
 
 // The words come from the frozen copy key, never from the page being proved.
@@ -288,7 +288,7 @@ export function judgeFrames(gaps, { load = os.loadavg()[0], cores = os.cpus().le
   };
 }
 
-function trackProblems(target, problems = []) {
+export function trackProblems(target, problems = []) {
   const attach = (page) => {
     page.on("console", (message) => {
       // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
@@ -349,10 +349,26 @@ async function proveShell(page, viewport, problems) {
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
+  if (isWide(page)) {
+    const inert = await page.evaluate(
+      () => document.querySelector("#explainer header")?.inert === true,
+    );
+    record(name, "the explainer's bar is inert at the top", true, inert, shot);
+  }
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
 
-const labelled = (page, label) => page.getByLabel(label, { exact: true });
+// An init script for a page whose browser has no WebGL2.
+const WEBGL_OFF = () => {
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    return kind === "webgl2" ? null : get.call(this, kind, ...rest);
+  };
+};
+const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exact: true });
+// The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
+const formButton = (page, name) =>
+  page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
@@ -363,7 +379,7 @@ async function submitAndWait(page, button, endpoint, idleName) {
     ),
     button.click(),
   ]);
-  const idle = page.getByRole("button", { name: idleName, exact: true });
+  const idle = formButton(page, idleName);
   await idle.waitFor();
   await page.waitForFunction(() => !document.querySelector("button[type=submit]")?.disabled);
 }
@@ -414,18 +430,25 @@ async function tabOrder(page, name, mode, expected) {
   const shot = path.join(out, `${name}-${mode}-tab-end.png`);
   await page.screenshot({ path: shot });
   await page.keyboard.press("Tab");
-  // Edge leaves the page's controls for its own chrome and reports the body as the active element.
-  const leaves = await page.evaluate(() => document.activeElement === document.body);
+  // From 1024 wide the next stop is the banner that leads to the explainer. Below, Edge leaves the page's
+  // controls for its own chrome and reports the body as the active element.
+  const leaves = await page.evaluate(
+    (wide) =>
+      wide
+        ? document.activeElement?.classList.contains("banner") === true
+        : document.activeElement === document.body,
+    isWide(page),
+  );
   record(name, `${mode}: tab order`, expected, seen, shot);
+  record(name, `${mode}: focus outline on every stop`, expected.map(() => FOCUS), outlines, shot);
+  record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
   record(
     name,
-    `${mode}: focus outline on every stop`,
-    expected.map(() => FOCUS),
-    outlines,
+    `${mode}: one more Tab leaves the form (the banner, or the body below 1024)`,
+    true,
+    leaves,
     shot,
   );
-  record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
-  record(name, `${mode}: one more Tab rests the focus on document.body`, true, leaves, shot);
 }
 
 // The whole form can be reached by scrolling, at any window height.
@@ -442,7 +465,9 @@ async function reachable(page, name, state, lastControl) {
     ({ selector, markRight, markFound }) => {
       window.scrollTo(0, 0);
       const top = document.querySelector("h1").getBoundingClientRect().top;
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      // The foot of the sign-in screen, which the explainer now follows.
+      const ground = document.querySelector(".ground");
+      window.scrollTo(0, Math.max(0, ground.offsetHeight - innerHeight));
       const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
       const form = document.querySelector("form").getBoundingClientRect();
       window.scrollTo(0, 0);
@@ -478,7 +503,7 @@ async function symbolSteady(page, name) {
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
   const before = await symbolOf(side);
-  await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(side, copy.signIn.button).click();
   await side.locator('[role="alert"]').waitFor();
   const after = await symbolOf(side);
   record(
@@ -493,7 +518,7 @@ async function symbolSteady(page, name) {
 
 async function proveSignIn(page, name) {
   const words = copy.signIn;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   await page.screenshot({ path: path.join(out, `${name}-sign-in.png`) });
   await button.hover();
   record(
@@ -564,9 +589,9 @@ async function proveSignIn(page, name) {
 
 async function proveInvite(page, name) {
   const words = copy.invite;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await formButton(page, copy.signIn.switch).click();
   await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
   await email.fill("");
   await button.click();
@@ -595,7 +620,7 @@ async function proveInvite(page, name) {
     words.button,
     words.switch,
   ]);
-  const show = page.getByRole("button", { name: words.showPasscode, exact: true });
+  const show = formButton(page, words.showPasscode);
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
   const clear = await page.evaluate(() => {
@@ -626,7 +651,7 @@ async function proveInvite(page, name) {
     await outlineOf(page),
     "",
   );
-  await page.getByRole("button", { name: words.switch, exact: true }).click();
+  await formButton(page, words.switch).click();
   record(
     name,
     "back to sign in: Show passcode does not carry over",
@@ -674,7 +699,7 @@ async function proveAnswers(browser, base) {
   });
   const problems = trackProblems(context);
   const page = await context.newPage();
-  const fresh = async (state, reply) => {
+  const fresh = async (reply) => {
     answers.clear();
     answers.set("/workspace", WORKSPACE);
     for (const [route, one] of Object.entries(reply)) answers.set(route, one);
@@ -683,10 +708,10 @@ async function proveAnswers(browser, base) {
     await ready(page);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
-  const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
+  const signInButton = formButton(page, copy.signIn.button);
 
   let state = "sign-in 401";
-  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fresh({ "/auth/sign-in": ["401", '{"error":"no"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.signIn401);
@@ -700,20 +725,20 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 429 locked";
-  await fresh(state, { "/auth/sign-in": ["429", '{"error":"locked"}'] });
+  await fresh({ "/auth/sign-in": ["429", '{"error":"locked"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.locked429);
   await cleanAddress(page, name, state, base);
 
   state = "invite 401 with Show on";
-  await fresh(state, { "/auth/invite": ["401", '{"error":"no"}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["401", '{"error":"no"}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.showPasscode, exact: true }).click();
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.showPasscode).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
@@ -728,12 +753,12 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "invite 200 then no account";
-  await fresh(state, { "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.cookieNotKept);
   record(
     name,
@@ -750,7 +775,7 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 200 with an account, then Back";
-  await fresh(state, {
+  await fresh({
     "/auth/sign-in": ["200", "{}"],
     "/auth/me": ["200", '{"account":{"id":"proof"}}'],
   });
@@ -766,7 +791,9 @@ async function proveAnswers(browser, base) {
       undefined,
       { timeout: 5000 },
     )
-    .catch(() => undefined);
+    .catch((error) => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+    });
   await ready(page);
   record(
     name,
@@ -880,7 +907,7 @@ async function proveField(browser, base, viewport) {
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
     const symbol = await symbolOf(page);
-    await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+    await formButton(page, copy.signIn.button).click();
     await page.locator('[role="alert"]').filter({ hasText: copy.messages.emailEmpty }).waitFor();
     await pairs(
       `field: ${state}: a symbol and a working form`,
@@ -888,14 +915,7 @@ async function proveField(browser, base, viewport) {
       [symbol.found && near(symbol.fill, SYMBOL), true],
     );
   };
-  page = await open(moving, {
-    init: () => {
-      const get = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
-        return kind === "webgl2" ? null : get.call(this, kind, ...rest);
-      };
-    },
-  });
+  page = await open(moving, { init: WEBGL_OFF });
   await works("WebGL off");
   await page.context().close();
 
@@ -921,7 +941,7 @@ async function proveField(browser, base, viewport) {
     again = (await symbolOf(page)).found;
   }
   const stillHidden = await page.evaluate(
-    () => document.querySelectorAll("canvas.dotfield")[1].hidden,
+    () => document.querySelectorAll("canvas.dotfield")[1]?.hidden === true,
   );
   const [one, two] = [
     await page.screenshot(),
@@ -952,10 +972,10 @@ async function proveField(browser, base, viewport) {
     page.evaluate((value) => {
       window.is_hidden = value;
       document.dispatchEvent(new Event("visibilitychange"));
+      return window.frames_asked;
     }, hidden);
-  await hide(true);
-  await page.waitForTimeout(200);
-  const [before, after] = [await asked(), await page.waitForTimeout(500).then(asked)];
+  const before = await hide(true);
+  const after = await page.waitForTimeout(700).then(asked);
   await pairs("field: no frame is asked for while hidden", before, after);
   await hide(false);
   await page.waitForTimeout(300);
@@ -1029,7 +1049,7 @@ async function proveSweep(browser, base) {
     Number.parseInt(restingLayers.canvasZ, 10) < Number.parseInt(restingLayers.panelZ, 10),
     "",
   );
-  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(page, copy.signIn.button).click();
   await page.waitForSelector(".panel.leaving");
   const during = await layers();
   record(

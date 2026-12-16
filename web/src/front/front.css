@@ -290,6 +290,12 @@ button:disabled {
 
 /* "What is Credit OS?": the strip that leads to it, the bar, and the chapters under the sign-in screen. The
    canvas behind is fixed; each chapter is a tall section with a pinned window, and the scroll moves through it. */
+@media (min-width: 1024px) {
+  .ground {
+    padding-bottom: 84px;
+  }
+}
+
 .banner {
   position: absolute;
   z-index: 1;

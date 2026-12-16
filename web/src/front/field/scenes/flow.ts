@@ -8,7 +8,7 @@ import { ease } from "./symbol";
 export const FLOW_COUNTS = STAGES.map(([, rows]) => rows.length);
 
 /** A column to a stage (`cw` wide, its dots `seg` long) and a line to a row, `gap` apart, about `y0`. */
-function flowGeo(d: Dims) {
+export function flowGeo(d: Dims) {
   const share = d.width < 1200 ? 0.8 : 0.72;
   const cw = (d.width - 2 * d.margin) / (FLOW_COUNTS.length - 1 + share);
   const y0 = d.height * 0.575;

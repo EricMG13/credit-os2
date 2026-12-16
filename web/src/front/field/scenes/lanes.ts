@@ -19,7 +19,7 @@ export const STEP_COUNT = STEP_AT.length;
 const LABEL = [124, 46] as const;
 const NAME = [98, 34] as const;
 
-function laneGeo(d: Dims) {
+export function laneGeo(d: Dims) {
   const w = d.width - 2 * d.margin;
   const s = d.height * 0.6;
   const y0 = d.height * 0.315;
