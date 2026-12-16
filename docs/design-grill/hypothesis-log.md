@@ -18,21 +18,18 @@ confirmed. A problem that fits no category becomes a new row.
 
 ## Ranking
 
-Seeded with one count per standing design ruling already made by the owner, each in its main
-category only, plus the six rounds from session `2026-12-16-coverage` and the ten scored rounds
-(eleven confirmed problems; one accidental tight-crop screen skipped) from session
-`2026-12-16-design-grill-2`.
+Seeded with one count per ruling the owner had already made, each in its main category only, plus every scored round from sessions `2026-12-16-credit-snapshot`, `2026-12-16-coverage` and `2026-12-16-design-grill-2`.
 
 | Category | Confirmed | Guessed | Hit | Seed rulings |
 |---|---:|---:|---:|---|
-| Inconsistent controls (toggles, buttons, shadows) | 9 | 0 | 0 | G-10, G-18, G-27 |
-| Wrong form or unit for the data | 8 | 0 | 0 | G-7, G-9, G-14, G-19, X-axis chronological dates rule (2026-11-29) |
-| Cluttered, cramped or repetitive | 6 | 0 | 0 | G-11, G-15, Coverage Workbench Redesign (2026-12-05) |
-| Caveats and machinery on the reading page | 5 | 0 | 0 | G-8, G-31, module codes removed from UI (2026-11-25) |
-| Colour misused as decoration, or signal missing | 5 | 0 | 0 | G-3, G-12 / O-8, colour as signal direction table (2026-11-26) |
-| Space wasted: big empty cards, flat nesting | 3 | 0 | 0 | G-6, G-13 |
-| Content collapsed or hidden that should be open | 2 | 0 | 0 | G-4, Shaped Credit Narrative (2026-12-08) |
-| Empty placeholder drawn instead of nothing | 2 | 0 | 0 | G-5, OD-03 |
+| Wrong form or unit for the data | 12 | 0 | 0 | `D-1`, `D-18`, `D-28`, `D-38`, `2026-11-26-money-unit-symbols`, `2026-11-29-dates-on-x-axis`, `G-7`, `G-9`, `ICS-2` |
+| Inconsistent controls (toggles, buttons, shadows) | 11 | 0 | 0 | `G-10`, `G-18`, `G-28`, `D253` |
+| Cluttered, cramped or repetitive | 10 | 1 | 1 | `D-32`, `D-41`, `D-49`, `G-11`, `G-15`, `G-19` |
+| Colour misused as decoration, or signal missing | 9 | 0 | 0 | `2026-11-25-blue-accent`, `2026-11-26-colour-as-signal`, `D-33 / D-42`, `G-3`, `G-12`, `G-27`, `CS-2` |
+| Space wasted: big empty cards, flat nesting | 8 | 0 | 0 | `D-24`, `D-26 / D-29`, `D-47`, `G-6`, `G-13`, `G-17`, `2026-12-05-coverage-workbench` |
+| Caveats and machinery on the reading page | 6 | 0 | 0 | `2026-11-25-remove-module-ids`, `D-19 / D-20`, `G-8`, `G-31` |
+| Empty placeholder drawn instead of nothing | 4 | 0 | 0 | `OD-03`, `D-22`, `G-5`, `ICS-4` |
+| Content collapsed or hidden that should be open | 3 | 0 | 0 | `G-4`, `G-14`, `2026-12-08-shaped-credit-narrative` |
 
 ## Rounds
 
@@ -40,6 +37,8 @@ One row per round, either mode, newest last.
 
 | Session | Mode | Screen (page, element) | Hypotheses asked (ranked) | Confirmed category | Owner's problem, in design terms |
 |---|---|---|---|---|---|
+| `2026-12-16-credit-snapshot` | You say it | Credit Snapshot (Reader and Edit views), recommendations strip, issuer profile, narrative panels, capital structure table, relative value table, and chart headers | — | Inconsistent controls (toggles, buttons, shadows) | Reader mode keeps interactive workbench controls visible instead of matching a pure print document, while Edit mode locks most populated non-calculated fields and mixes inconsistent inline input chrome. |
+| `2026-12-16-credit-snapshot` | I guess | Credit Snapshot (Snapshot tab), Recommendations strip (elements 1, 3, 4, 5) | 1. Cluttered, cramped or repetitive | Cluttered, cramped or repetitive | Uneven multi-line warning prose stacks crowd portfolio columns and stagger bottom control baselines across columns (confirmed in Diagnose, later deferred by owner during Grill). |
 | `2026-12-16-coverage` | You say it | Coverage › Charts & compare › Overlaid trends card (2-period comparison and bottom trace row) | — | Wrong form or unit for the data | Form choice and containment: two-period multi-issuer comparison fell back to stacked bordered text boxes with detached bottom period trace links instead of a chronological X-axis overlay line chart with an in-card summary strip and standard trace icons (`F-1`). |
 | `2026-12-16-coverage` | You say it | Coverage › Charts & compare › Overlaid trends controls panel toggle | — | Inconsistent controls (toggles, buttons, shadows) | Affordance and proportion: show/hide controls button stretched across the full rail width with a heavy border instead of a compact 32 px card-header icon button with an active-count chip when collapsed (`F-2`). |
 | `2026-12-16-coverage` | You say it | Coverage › Charts & compare › Overlaid trends card (`% Change` / indexed mode, view switch, anchor line) | — | Wrong form or unit for the data | Form, notation, colour signal, and control consistency: `% Change` view lacked a dashed zero baseline, repeated zero-anchor prefixes, spaced `%` symbols, dropped better/worse directional colour, used separate buttons instead of a G-10 segmented switch, and rendered anchor metadata outside the card header (`F-3`). |

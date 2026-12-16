@@ -19,13 +19,13 @@ from pathlib import Path
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from test_cpos_launch import issuer_folder
 from test_credit_snapshot import LOAN_B, RV_HEADER, ids, rv_file, rv_row, where
 from test_sector_rv_refresh import _context_file
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow import rv_book
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.owners.cpos_launch import _readiness, _resume_sector_rv, prepare
@@ -216,9 +216,19 @@ def _failed_receipt(folder: Path, name: str, reason: str) -> None:
     (folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
 
 
+def _leaves(tree: object) -> list[str]:
+    """Every string leaf of a payload (or part of one), keys left out."""
+    if isinstance(tree, str):
+        return [tree]
+    if isinstance(tree, dict):
+        return [text for item in tree.values() for text in _leaves(item)]
+    if isinstance(tree, list):
+        return [text for item in tree for text in _leaves(item)]
+    return []
+
+
 def _texts(snapshot: snap.Snapshot) -> list[str]:
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+    return _leaves(payload_mod.build_payload(snapshot))
 
 
 def test_market_gap_states_failed_refresh(tmp_path: Path) -> None:
@@ -277,17 +287,15 @@ def test_mixed_valid_and_refused_rv_tabs_surface_market_withheld(tmp_path: Path)
     )
     assert withheld_cell.written == f"rv.xlsx [worksheet Industrials]: {REPEATED}"
 
-    rendered = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
-    sheets_naming_refused = {
-        ws.title
-        for ws in rendered.worksheets
-        for row in ws.values
-        for val in row
-        if val and ("rv.xlsx" in str(val) or "worksheet Industrials" in str(val))
+    payload = payload_mod.build_payload(snapshot)
+    trees_naming_refused = {
+        name
+        for name, tree in payload.items()
+        if any("rv.xlsx" in t or "worksheet Industrials" in t for t in _leaves(tree))
     }
-    assert sheets_naming_refused == {"Sources"}
-    inputs = [str(v) for row in rendered["Inputs"].values for v in row if v]
-    assert f"market data sheet supplied and not read: {REPEATED}" in inputs
+    assert trees_naming_refused == {"sources"}
+    drawn = [t for name, tree in payload.items() if name != "sources" for t in _leaves(tree)]
+    assert f"market data sheet supplied and not read: {REPEATED}" in drawn
 
 
 def test_oversized_workbook_with_repeated_header_rv_sheet_is_still_refused(

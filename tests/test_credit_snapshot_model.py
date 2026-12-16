@@ -12,8 +12,8 @@ code. The production modules do not exist yet: this file fails on import until C
 API chosen by the key author (the plan's section 3 fixes the names, not the shapes).
 
 `deploy_workflow.credit_snapshot_model.project(found, axis, named_operands, classifications)`:
-  found            the Model-sheet entries of `credit_snapshot_workbook._blocks(snapshot)` (today's
-                   readers' cells; the module does not import the writer)
+  found            the Model-sheet entries of `credit_snapshot_model_blocks._blocks(snapshot)`
+                   (today's readers' cells; the module does not import the writer)
   axis             an object with `.periods` (the chronological period labels) and `.label(column)`,
                    the writer's `_ModelAxis`
   named_operands   operand key -> (row label, period label) for each operand the handoff's forecast
@@ -83,9 +83,9 @@ import pytest
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_model as model
+from deploy_workflow import credit_snapshot_model_blocks as model_blocks
 from deploy_workflow import credit_snapshot_template as template
 from deploy_workflow import credit_snapshot_trailing as tr
-from deploy_workflow import credit_snapshot_workbook as writer
 
 MODEL = "Model"
 KEY = cs.FIXTURES / "model_template_rows.json"
@@ -175,8 +175,8 @@ class Projected:
         built = cs.build_case(tmp_path, cs.MODEL_CASES[name])
         self.name = name
         self.snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-        self.found = {k: v for k, v in writer._blocks(self.snapshot).items() if k[0] == MODEL}
-        self.axis = writer._model_periods(self.found)
+        self.found = {k: v for k, v in model_blocks._blocks(self.snapshot).items() if k[0] == MODEL}
+        self.axis = model_blocks._model_periods(self.found)
         self.blocks = self.project(self.found)
 
     def project(self, found):
@@ -664,7 +664,7 @@ def _projected(cells_by_block, periods, named):
         ("Model", name): snap.Block("Model", name, tuple(cells))
         for name, cells in cells_by_block.items()
     }
-    blocks = model.project(found, writer._ModelAxis(periods, {}), named, {})
+    blocks = model.project(found, model_blocks._ModelAxis(periods, {}), named, {})
     return {(b.name, c.row, c.column): c for b in blocks for c in b.cells}
 
 

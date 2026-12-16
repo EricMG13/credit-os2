@@ -1,0 +1,65 @@
+/* The standalone Credit Snapshot: only the classes named under src/snapshot are built. */
+@import "tailwindcss" source(".");
+@import "../styles/theme.css";
+
+.snap-display-title {
+  font-family: "Schibsted Grotesk", var(--font-display);
+  font-weight: 600;
+}
+
+@layer base {
+  html {
+    scrollbar-color: var(--color-border-control) var(--color-surface-subtle);
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: var(--color-action-subtle-hover);
+    color: var(--color-text-primary);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--color-action);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--color-surface-subtle);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border-control);
+    border-radius: 999px;
+  }
+}
+
+@media print {
+  body {
+    background-color: var(--color-white);
+    print-color-adjust: exact;
+  }
+
+  .snap-no-print {
+    display: none !important;
+  }
+
+  header {
+    position: static;
+  }
+
+  main {
+    max-width: none;
+    padding: 0;
+  }
+
+  section,
+  tr {
+    overflow: visible;
+    break-inside: avoid;
+  }
+}
