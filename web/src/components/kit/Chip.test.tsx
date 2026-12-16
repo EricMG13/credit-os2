@@ -66,6 +66,10 @@ it("keeps RemovableChips in-flow until the last exiting chip finishes", async ()
   MotionGlobalConfig.skipAnimations = false;
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(32);
 
+  function railClass(vis: boolean) {
+    return vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0";
+  }
+
   function Rail({ reduced }: { reduced: boolean }) {
     const [items, setItems] = useState(["Telecoms"]);
     const clear = () => {
@@ -75,7 +79,7 @@ it("keeps RemovableChips in-flow until the last exiting chip finishes", async ()
       <MotionConfig reducedMotion={reduced ? "always" : "user"}>
         <RemovableChips
           label="Active filters"
-          className={(vis) => (vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0")}
+          className={railClass}
           items={items.map((label) => ({ key: label, label, onRemove: clear }))}
           focusFallback={() => null}
         />

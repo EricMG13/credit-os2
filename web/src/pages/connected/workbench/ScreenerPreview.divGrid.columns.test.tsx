@@ -160,20 +160,15 @@ it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcel
   );
   const gridcell = screen.getByRole("gridcell", { name: "Alder" });
   const rules = readCoverageRules();
-  const hasRule = (scope: string, ...patterns: RegExp[]) =>
-    rules.some(
-      (r) =>
-        r.scope === scope &&
-        gridcell.matches(r.selector) &&
-        patterns.every((re) => re.test(r.declarations)),
-    );
+  function hasRule(scope: string, ...patterns: RegExp[]) {
+    return rules.some((rule) => {
+      if (rule.scope !== scope || !gridcell.matches(rule.selector)) return false;
+      return patterns.every((re) => re.test(rule.declarations));
+    });
+  }
 
-  expect(
-    hasRule(
-      "@layer components",
-      /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/,
-    ),
-  ).toBe(true);
+  const margin = /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/;
+  expect(hasRule("@layer components", margin)).toBe(true);
   expect(hasRule("@layer components", /whitespace-nowrap/, /tabular-nums/)).toBe(true);
   expect(hasRule("@layer components > @media print", /print-color-adjust:\s*exact/)).toBe(true);
 });
