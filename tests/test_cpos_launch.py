@@ -953,14 +953,15 @@ ONE_WIDTH = "one_width"  # the marker of a test that cannot run a launch at two 
 
 
 def pytest_generate_tests(metafunc):
-    """Run each launcher test that uses the fake provider at one module at a time, at two at
-    once and with no limit (the variable unset, the default). A test marked `one_width` makes no
-    launch that reads the width (it refuses before the module loop, or calls `run_live_handoffs`
-    itself, whose default is no limit), so it runs once."""
+    """Run each launcher test that uses the fake provider at the default width (1, variable unset),
+    explicit ``CREDIT_OS_PARALLEL_MODULES=1``, and opted into two at once
+    (``CREDIT_OS_PARALLEL_MODULES=2``). A test marked `one_width` makes no launch that reads the
+    width (it refuses before the module loop, or calls `run_live_handoffs` itself), so it runs
+    once."""
     if "provider" in metafunc.fixturenames:
         once = metafunc.definition.get_closest_marker(ONE_WIDTH) is not None
-        widths = (1,) if once else (1, 2, None)
-        ids = [{1: "one-at-a-time", 2: "two-at-once", None: "no-limit"}[w] for w in widths]
+        widths = (None,) if once else (None, 1, 2)
+        ids = [{None: "default-one", 1: "explicit-one", 2: "two-at-once"}[w] for w in widths]
         metafunc.parametrize("provider", widths, indirect=True, ids=ids)
 
 
@@ -990,27 +991,21 @@ def provider(monkeypatch, request, tmp_path):
     """Historical HTTP integration fake; it never creates a real transport or makes a request."""
     calls = []
     monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
-    # Each test that takes this fixture runs three times (`pytest_generate_tests`): one module at a
-    # time (the variable set to 1, since the default is no limit), two at once, and with no limit
-    # (the variable unset). The width is the launching environment's setting, so it reaches every
-    # launch the test makes through `main`. A wider case must really have launched wider, which is
-    # checked when the test ends.
-    width = getattr(request, "param", 1)  # another file that borrows the fixture runs it once
+    # Each test that takes this fixture runs three times (`pytest_generate_tests`): at the default
+    # width (1, variable unset), explicit 1 (CREDIT_OS_PARALLEL_MODULES=1), and two at once
+    # (CREDIT_OS_PARALLEL_MODULES=2). A launch test checks that its width reached the launch.
+    width = getattr(request, "param", None)  # another file that borrows the fixture runs it once
     if width is None:
         monkeypatch.delenv(cpos_launch.PARALLEL_VARIABLE, raising=False)
     else:
-        # set even to 1: unset would mean no limit
         monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, str(width))
-    provider.width = width
+    provider.width = 1 if width is None else width
     yield from _provider(monkeypatch, calls)
-    if width is None:
-        # No limit launches every module of its plan at once: more than one for any plan here.
-        assert any(w > 1 for w in launched_widths(tmp_path)), (
-            f"no launch of this test ran with no limit: mark it `{ONE_WIDTH}` with the reason"
-        )
-    elif width > 1:
-        assert width in launched_widths(tmp_path), (
-            f"no launch of this test ran at width {width}: mark it `{ONE_WIDTH}` with the reason"
+    once = request.node.get_closest_marker(ONE_WIDTH) is not None
+    if hasattr(request, "param") and not once:
+        expected = 1 if width is None else width
+        assert expected in launched_widths(tmp_path), (
+            f"no launch of this test ran at width {expected}: mark it `{ONE_WIDTH}` with the reason"
         )
 
 
@@ -1690,7 +1685,7 @@ def test_cp_l10_is_a_prose_module_sent_the_reader_passages_and_its_own_method(tm
     assert "financial change screen" not in method.lower()
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_a_short_snapshot_still_runs_end_to_end_through_the_lower_level_functions(
     tmp_path, provider, capsys
 ):
@@ -3440,7 +3435,7 @@ def test_cpdr_runs_one_method_text_the_cp_os_version_2_skill():
     assert "a gap row, which records a search that found nothing, takes `gap`" in text
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_cpdr_open_web_limit_is_conditional_on_the_web_search_rules(tmp_path, provider):
     """Named edit 2a. The skill said there is no open-web discovery in this host while the project
     offers `web_search` with WEB_SEARCH_RULES appended to the system text. The condition is named as
@@ -6683,7 +6678,7 @@ def test_h_without_the_variable_no_file_is_written(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_web_search_follows_the_ruling_and_reaches_only_the_research_module(
     tmp_path, provider, capsys
 ):

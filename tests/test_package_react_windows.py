@@ -134,6 +134,9 @@ def test_build_web_requires_connected_html(tmp_path, monkeypatch):
             dist.mkdir(parents=True, exist_ok=True)
             (dist / "index.html").write_text("<html>index</html>")
             (dist / "data.js").write_bytes(b"window.DATA = null;\n")
+            (dist / "snapshot-assets").mkdir(exist_ok=True)
+            (dist / "snapshot-assets/snapshot.js").write_text("")
+            (dist / "snapshot-assets/snapshot.css").write_text("")
 
     monkeypatch.setattr(package_react_windows.shutil, "which", lambda _name: "npm")
     monkeypatch.setattr(package_react_windows.subprocess, "run", fake_run)
@@ -144,6 +147,28 @@ def test_build_web_requires_connected_html(tmp_path, monkeypatch):
     # Succeeds once connected.html is also produced.
     (tmp_path / "web/dist/connected.html").write_text("<html>connected</html>")
     package_react_windows.build_web(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["snapshot.js", "snapshot.css"])
+def test_build_web_requires_the_snapshot_assets(tmp_path, monkeypatch, missing):
+    (tmp_path / "web/public").mkdir(parents=True)
+    (tmp_path / "web/public/data.js").write_bytes(b"window.DATA = null;\n")
+
+    def fake_run(cmd, cwd, check):
+        if cmd[-1] == "build":
+            assets = cwd / "dist/snapshot-assets"
+            assets.mkdir(parents=True, exist_ok=True)
+            for name in ("index.html", "connected.html"):
+                (cwd / "dist" / name).write_text("<html></html>")
+            (cwd / "dist/data.js").write_bytes(b"window.DATA = null;\n")
+            for name in {"snapshot.js", "snapshot.css"} - {missing}:
+                (assets / name).write_text("")
+
+    monkeypatch.setattr(package_react_windows.shutil, "which", lambda _name: "npm")
+    monkeypatch.setattr(package_react_windows.subprocess, "run", fake_run)
+
+    with pytest.raises(ValueError, match=rf"snapshot-assets/{missing}".replace(".", r"\.")):
+        package_react_windows.build_web(tmp_path)
 
 
 def test_write_bundle_rejects_post_build_case_fold_collisions(tmp_path, monkeypatch):
@@ -219,6 +244,8 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
     text = raw.decode("ascii")
     assert r"web\dist\index.html" in text
     assert r"web\dist\connected.html" in text
+    assert r"web\dist\snapshot-assets\snapshot.js" in text
+    assert r"web\dist\snapshot-assets\snapshot.css" in text
 
 
 @pytest.mark.parametrize(
