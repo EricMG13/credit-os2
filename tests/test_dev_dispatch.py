@@ -1568,7 +1568,7 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
         )
         (request,) = case.messages("thread/start")
         assert request["params"]["model"] == "gpt-6.3-astra"
-        assert "serviceTier" not in request["params"]
+        assert request["params"]["serviceTier"] == "default"
         case.compare_catalogue(False)
 
 
