@@ -63,9 +63,9 @@ export function RunsPart({
   const base = useId();
   return (
     <>
-      {(signal || coverageHref !== undefined) && (
-        <div className="flex h-8 flex-wrap items-center gap-x-4">
-          {coverageHref !== undefined && (
+      {(signal || Boolean(coverageHref)) && (
+        <div className="flex min-h-8 flex-wrap items-center gap-x-4">
+          {Boolean(coverageHref) && (
             <a href={coverageHref} className={LINK}>
               <span data-text>View in Coverage</span>
             </a>

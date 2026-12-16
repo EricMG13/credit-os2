@@ -60,7 +60,9 @@ export interface DataTableProps<Row> {
   /**
    * A row for which this returns an element is drawn as one cell across every column, and
    * `cell` is not called for it: a group header, or the open part of an expanded row. A full
-   * row is as tall as its content, not `rowHeight`.
+   * row is as tall as its content, not `rowHeight`. When the returned element carries
+   * `data-full-row="group"`, its row and spanning cell take `bg-surface-subtle` and hairline
+   * top/bottom borders.
    */
   fullRow?: (row: Row) => ReactNode;
   /**

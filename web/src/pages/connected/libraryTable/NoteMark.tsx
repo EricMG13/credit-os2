@@ -20,8 +20,8 @@ const placeDialog = (anchor: HTMLElement, panel: HTMLElement) => {
 /**
  * A trace control that carries words, not a source: a gap the reply states, a note on a figure, or
  * a Calendar that could not be read. The control is an inline toggle that reports its expanded
- * state (no popup is announced); its words show in a small panel under it, which closes on Escape
- * and on a press outside; `dash` draws the `–` of a missing value beside it.
+ * state (no popup is announced); its words portal to `document.body`, closing on Escape, Tab,
+ * focus leaving the panel, ancestor scroll, or a press outside; `dash` draws the `–` beside it.
  */
 export function NoteMark({
   label,
@@ -42,35 +42,47 @@ export function NoteMark({
     const place = () => {
       if (host.current && dialog.current) placeDialog(host.current, dialog.current);
     };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && dialog.current?.contains(event.target)) return;
+      setShown(false);
+    };
     place();
     window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [shown]);
+  }, [shown, text]);
   useEffect(() => {
     if (!shown) return;
-    // Focus moves into the dialog so its words are announced; Escape returns it to the control.
+    // Focus moves into the dialog; Escape or Tab returns it to the control.
     dialog.current?.focus();
+    const inside = (node: EventTarget | null) => {
+      if (!(node instanceof Node)) return false;
+      return Boolean(host.current?.contains(node) || dialog.current?.contains(node));
+    };
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-      const target = event.target instanceof Node ? event.target : null;
-      if (
-        event.type === "pointerdown" &&
-        target &&
-        (host.current?.contains(target) || dialog.current?.contains(target))
-      )
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape" && event.key !== "Tab") return;
+        setShown(false);
+        host.current?.querySelector("button")?.focus();
         return;
+      }
+      if (event.type === "pointerdown" && inside(event.target)) return;
       setShown(false);
-      if (event instanceof KeyboardEvent) host.current?.querySelector("button")?.focus();
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!inside(event.target) || inside(event.relatedTarget)) return;
+      setShown(false);
     };
     document.addEventListener("keydown", close);
     document.addEventListener("pointerdown", close);
+    document.addEventListener("focusout", onFocusOut);
     return () => {
       document.removeEventListener("keydown", close);
       document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusout", onFocusOut);
     };
   }, [shown]);
   const panel = shown ? (
