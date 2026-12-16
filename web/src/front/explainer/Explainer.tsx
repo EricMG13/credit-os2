@@ -266,7 +266,9 @@ export function Explainer({ onSignIn, onPicture }: Props) {
 
       <section id="explainer-flow" className="chap" style={{ height: size.height * 3.4 }}>
         <div className="pin" style={pin}>
-          <h2 className="head" style={{ left: d.margin, right: d.margin }}>{FLOW_TITLE}</h2>
+          <h2 className="head" style={{ left: d.margin, right: d.margin }}>
+            {FLOW_TITLE}
+          </h2>
           <ol className="stages">
             {STAGES.map(([name, rows, sentence], k) => (
               <li key={name} className={mark(k, view.stage)}>
@@ -329,7 +331,9 @@ export function Explainer({ onSignIn, onPicture }: Props) {
                   >
                     {name}
                   </button>
-                  <p className="stepsay" style={{ left: d.margin, right: d.margin }}>{sentence}</p>
+                  <p className="stepsay" style={{ left: d.margin, right: d.margin }}>
+                    {sentence}
+                  </p>
                 </li>
               );
             })}

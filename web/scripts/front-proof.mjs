@@ -23,10 +23,7 @@ const copy = JSON.parse(
   await readFile(path.resolve(import.meta.dirname, "../src/front/keys/panel-copy.json"), "utf8"),
 );
 const explainer = JSON.parse(
-  await readFile(
-    path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"),
-    "utf8",
-  ),
+  await readFile(path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"), "utf8"),
 );
 const FOCUS = "3px rgb(143, 189, 255)";
 const HOVER = "rgb(47, 107, 240)";
@@ -373,7 +370,8 @@ const WEBGL_OFF = () => {
 };
 const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exact: true });
 // The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
-const formButton = (page, name) => page.locator(".panel").getByRole("button", { name, exact: true });
+const formButton = (page, name) =>
+  page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
@@ -445,13 +443,7 @@ async function tabOrder(page, name, mode, expected) {
     isWide(page),
   );
   record(name, `${mode}: tab order`, expected, seen, shot);
-  record(
-    name,
-    `${mode}: focus outline on every stop`,
-    expected.map(() => FOCUS),
-    outlines,
-    shot,
-  );
+  record(name, `${mode}: focus outline on every stop`, expected.map(() => FOCUS), outlines, shot);
   record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
   record(
     name,
@@ -1202,7 +1194,12 @@ async function proveFrames(browser, base) {
     const liveBuffer = ({ shown, buffer }) => shown && buffer.every((length) => length > 0);
     const dimensions = (sample) => sample.buffer?.join("x") ?? "missing";
     const pointDraws = end.pointDraws - start.pointDraws;
-    const valid = [liveBuffer(start), liveBuffer(end), !frameResult.empty, pointDraws >= gaps.length];
+    const valid = [
+      liveBuffer(start),
+      liveBuffer(end),
+      !frameResult.empty,
+      pointDraws >= gaps.length,
+    ];
     record(
       "1920x1080",
       `frames (${place}): WebGL buffers ${dimensions(start)} → ${dimensions(end)}, ${pointDraws} point draws across ${gaps.length} gaps`,
@@ -1263,7 +1260,13 @@ async function proveChapterPicture(page, name, mode, label, shot) {
       [start, end],
       shot,
     );
-    record(name, `${label}: pixels change over 500 ms`, mode === "moving", !first.equals(second), shot);
+    record(
+      name,
+      `${label}: pixels change over 500 ms`,
+      mode === "moving",
+      !first.equals(second),
+      shot,
+    );
     return first;
   } finally {
     await wordsBack(page);
@@ -1337,7 +1340,13 @@ async function proveSteps(browser, base, viewport) {
           shot,
         );
         const picture = await proveChapterPicture(page, name, mode, label, shot);
-        record(name, `${label}: the picture differs from the previous view`, true, !picture.equals(before), shot);
+        record(
+          name,
+          `${label}: the picture differs from the previous view`,
+          true,
+          !picture.equals(before),
+          shot,
+        );
         before = picture;
       }
     record(name, `explainer ${mode}: policy and script errors in the console`, [], problems, "");

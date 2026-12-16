@@ -316,7 +316,11 @@ button:disabled {
   position: absolute;
   inset: 0 0 auto;
   height: 8px;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--dot) 55%, transparent) 1.1px, transparent 1.5px);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--dot) 55%, transparent) 1.1px,
+    transparent 1.5px
+  );
   background-size: 8px 8px;
   background-repeat: repeat-x;
 }
