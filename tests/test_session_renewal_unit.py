@@ -2,6 +2,7 @@
 
 import http.client
 import logging
+import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
@@ -26,7 +27,7 @@ TEXT = {"Content-Type": "text/plain"}
 @contextmanager
 def front_server(base: Path) -> Iterator[Server]:
     with (
-        TemporaryDirectory(dir="/tmp") as root,
+        TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
         serving(
             Path(root),
             front_folder(base / "web"),
@@ -249,6 +250,46 @@ def test_a_store_error_from_the_refresh_is_the_ordinary_500(
     status, headers, _ = ask(server, stale(accounts))
     assert status == 500
     assert session_cookies(headers) == []
+
+
+def test_an_unhandled_route_exception_sends_500_without_renewing_cookie(
+    server: Server, accounts: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real: Callable[..., Any] = sessions.session_account
+    calls: list[int] = []
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    def boom(*_: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sessions, "session_account", watched)
+    monkeypatch.setattr(react_frontend, "_app_get", boom)
+    status, headers, _ = ask(server, stale(accounts), "/anything")
+    assert status == 500
+    assert session_cookies(headers) == []
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("value", ["no-store", "public, max-age=60"])
+@pytest.mark.parametrize("stale_session", [False, True], ids=["fresh", "stale"])
+def test_a_json_reply_with_cache_control_header_emits_no_duplicate(
+    server: Server,
+    accounts: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    stale_session: bool,
+) -> None:
+    def answer(*_: object) -> None:
+        raise http_base.Reply(200, {"ok": True}, {"cache-control": value})
+
+    monkeypatch.setattr(react_frontend, "_app_get", answer)
+    token = stale(accounts) if stale_session else new_session(accounts, datetime.now(UTC))
+    status, headers, _ = ask(server, token, "/anything")
+    assert status == 200
+    assert [v for k, v in headers if k.lower() == "cache-control"] == ["no-store"]
 
 
 def test_the_second_request_on_one_connection_inherits_neither_renewal_nor_account(

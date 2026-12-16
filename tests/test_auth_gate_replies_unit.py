@@ -2,6 +2,7 @@
 ``Cache-Control: no-store``, and neither it nor a 401 carries a ``Referrer-Policy`` (a mutation
 survivor of ``auth_gate.check``). A real localhost server and account store."""
 
+import os
 import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,7 +21,7 @@ def test_the_gate_refusals_say_no_store_and_no_referrer_policy(tmp_path: Path) -
         encoding="utf-8",
     )
     with (
-        TemporaryDirectory(dir="/tmp") as root,
+        TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
         make_server(
             Path(root), web=web, environ={}, sign_in=True, accounts_dir=tmp_path / "a"
         ) as server,

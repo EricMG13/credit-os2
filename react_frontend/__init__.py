@@ -1004,7 +1004,7 @@ def _handler(
 
         def send_reply(self, reply: http_base.Reply) -> None:
             renewed, self.renewed = self.renewed, None  # taken once: an error reply never renews
-            if renewed is not None and self.accounts is not None:
+            if renewed is not None and self.accounts is not None and reply.status < 500:
                 reply = with_renewal(self, reply, renewed, self.accounts)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
@@ -1012,8 +1012,8 @@ def _handler(
                 body = json.dumps(reply.body, ensure_ascii=False).encode("utf-8")
                 headers = {
                     "Content-Type": http_base.JSON,
+                    **{k: v for k, v in reply.headers.items() if k.lower() != "cache-control"},
                     "Cache-Control": "no-store",
-                    **reply.headers,
                 }
             cookies = reply.cookies
             response = http_base.Reply(reply.status, body, headers, cookies=cookies)

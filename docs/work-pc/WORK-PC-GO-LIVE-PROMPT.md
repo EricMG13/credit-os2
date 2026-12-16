@@ -81,6 +81,8 @@ not need it.
 2. To obtain `<SOURCE>`, ask the owner for the commit that added the newest pack and download
    `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`
    ([Making a pack](README.md#making-a-pack)). Never use a later `main` or a branch ZIP.
+   Confirm that `<SOURCE>/docs/work-pc/manifest.json` `head` equals the newest pack's
+   `SYNC.json` `head` before running anything from it.
    Run `python "<SOURCE>/tools/work_pc_delta.py" check "<SOURCE>"`. Continue only if it prints
    `identical`. Otherwise, stop and ask. Record that `commit` and the verified
    `head` and `last_pack` from `<SOURCE>/docs/work-pc/manifest.json`. If you have the ZIP,

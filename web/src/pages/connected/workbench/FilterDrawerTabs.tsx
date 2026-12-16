@@ -152,8 +152,8 @@ function ChoiceField({ field, options, leaf, onChange }: Control & { options: Ch
         }}
       />
       <RemovableChips
-        className={
-          selected.length
+        className={(hasVisibleChips) =>
+          hasVisibleChips
             ? "relative gap-1.5"
             : "pointer-events-none absolute inset-x-0 top-full z-10 mt-2"
         }

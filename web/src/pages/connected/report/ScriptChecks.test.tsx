@@ -467,3 +467,20 @@ it("draws a record without outcomes as a gap, never as zero counts", () => {
   expect(screen.queryByRole("table", { name: /Outcomes by module/ })).toBeNull();
   expect(screen.getByRole("table", { name: /Checking record/ })).toBeVisible();
 });
+
+it("points every OutcomeGroup panel aria-labelledby to its real trigger button", () => {
+  const { container } = render(<ScriptChecks records={mixed} />);
+  const labelled = [...container.querySelectorAll<HTMLElement>("[aria-labelledby]")];
+  expect(labelled.length).toBeGreaterThan(0);
+  for (const node of labelled) {
+    const labelId = node.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(labelId ? document.getElementById(labelId) : null).not.toBeNull();
+  }
+  for (const status of ["disagreed", "agreed", "not checked"]) {
+    const { trigger, panel } = groupOf(status);
+    expect(panel).toHaveAttribute("role", "group");
+    expect(panel.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(trigger.id).toBeTruthy();
+  }
+});

@@ -117,7 +117,7 @@ export function ScrollableTable({
       const atRightEdge = overflow <= 1 || scrollLeft >= overflow - 1;
       // Update the decorative edge before the next paint, including under reduced motion.
       if (fade.hidden !== atRightEdge) fade.hidden = atRightEdge;
-      if (showScrollCue) setScrollable(overflow > 0);
+      if (showScrollCue) setScrollable(overflow > 1);
     };
     const frame = requestAnimationFrame(update);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
@@ -149,7 +149,7 @@ export function ScrollableTable({
           ref={edge}
           aria-hidden="true"
           hidden
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 rounded-r-xl bg-gradient-to-l from-surface-card/90 to-transparent print:hidden"
+          className={`pointer-events-none absolute ${statementSurface ? "inset-y-px right-px" : "inset-y-0 right-0"} z-10 w-6 rounded-r-xl bg-gradient-to-l from-surface-card/90 to-transparent print:hidden`}
         />
       </div>
     </>
@@ -162,7 +162,7 @@ export function ChartTable({ caption, head, rows, endHeading }: ChartTableProps)
   const hasEnd = rows.some((r) => r.end !== undefined);
   const prose = proseColumns(head, rows);
   return (
-    <ScrollableTable showScrollCue className="[&_a]:scroll-mx-2 [&_button]:scroll-mx-2">
+    <ScrollableTable showScrollCue className="[&_a]:scroll-mx-7 [&_button]:scroll-mx-7">
       <table className="w-full border-collapse text-body">
         <caption className="sr-only">{caption}</caption>
         <thead>
