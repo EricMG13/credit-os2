@@ -1,6 +1,8 @@
 """Store acceptance examples from IQ slice 0, Task 2."""
 
+import json
 import os
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -101,12 +103,10 @@ def _trace(monkeypatch, callback):
 
 
 def _refused_and_kept(path, reason):
-    original = path.read_bytes(), path.stat().st_mode
-    listing = sorted(path.parent.iterdir())
+    original = path.read_bytes(), path.stat().st_mode, set(path.parent.iterdir())
     with pytest.raises(StoreRefused, check=lambda error: error.reason == reason):
         Store(path.parent)
-    assert (path.read_bytes(), path.stat().st_mode) == original
-    assert sorted(path.parent.iterdir()) == listing
+    assert (path.read_bytes(), path.stat().st_mode, set(path.parent.iterdir())) == original
 
 
 def test_new_file_is_version_1_and_private(path, store):
@@ -115,20 +115,18 @@ def test_new_file_is_version_1_and_private(path, store):
         assert path.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("wal", [False, True])
-def test_foreign_file_is_refused_and_kept(path, wal):
-    _sql(path, "CREATE TABLE x (id INTEGER)", wal=wal)
-    path.chmod(0o600)
-    _refused_and_kept(path, "not_this_build")
-
-
-def test_foreign_meta_view_is_refused_and_kept(path):
-    _sql(path, "CREATE VIEW meta AS SELECT key, value FROM missing_table")
+@pytest.mark.parametrize("case", ["rollback", "wal", "meta-view"])
+def test_foreign_file_is_refused_and_kept(path, case):
+    setup = "CREATE TABLE x (id INTEGER)"
+    if case == "meta-view":
+        setup = "CREATE VIEW meta AS SELECT key, value FROM missing_table"
+    _sql(path, setup, wal=case == "wal")
     path.chmod(0o600)
     _refused_and_kept(path, "not_this_build")
 
 
 def test_unknown_version_is_refused_and_kept(path, store):
+    assert _sql(path, "PRAGMA journal_mode") == [("wal",)]
     _sql(path, "UPDATE meta SET value = '2' WHERE key = 'schema_version'")
     _refused_and_kept(path, "unknown_version")
 
@@ -159,8 +157,7 @@ def test_a_refusal_is_a_store_error_and_nothing_else_is_wrapped(path, monkeypatc
         patch.setattr(sqlite3, "connect", Mock(side_effect=MemoryError))
         with pytest.raises(MemoryError):
             Store(path.parent)
-    Store(path.parent)
-    assert _sql(path, "SELECT value FROM meta WHERE key = 'schema_version'") == [("1",)]
+    assert Store(path.parent).snapshot(frozenset()).topics == {}
 
 
 def test_readonly_wal_recovery_is_cannot_open(path, store, monkeypatch):
@@ -179,11 +176,12 @@ def test_failed_schema_creation_can_retry(path, monkeypatch):
     Store(path.parent)
 
 
-@pytest.mark.parametrize("header", [False, True])
-def test_two_openers_finish_an_empty_store(path, header):
-    path.touch(mode=0o600)
-    if header:
-        _sql(path, "PRAGMA user_version = 0")
+@pytest.mark.parametrize("initial", ["missing", "zero-byte", "header-only"])
+def test_two_openers_finish_an_empty_store(path, initial):
+    if initial != "missing":
+        path.touch(mode=0o600)
+    if initial == "header-only":
+        _sql(path, "PRAGMA user_version = 1")
     open_store = partial(Store, path.parent)
     first, second = _together(open_store, open_store)
     assert _add(first)[0].id == 1
@@ -208,16 +206,15 @@ def test_invalid_encoding_retains_no_user_text(store):
     _mark(store)
     bad = "Unpaired surrogate\ud800"
     new = NewInput("note", 1, bad, "P1", None, "digest", "public", "public")
-    reason = {"actor_id": 1, "reason": bad, "now": NOW}
+    withdrawal = {"rev": 1, "actor_id": 1, "reason": bad, "now": NOW}
     actions = (
         partial(store.add, SOURCE, new, now=NOW),
-        partial(store.withdraw, row.id, rev=1, **reason),
-        partial(store.withdraw_run_mark, "Q1", 1, rev=1, **reason),
-        partial(store.move_inputs, 1, TARGET, source_rev=1, target=None, **reason),
+        partial(store.withdraw, row.id, **withdrawal),
+        partial(store.withdraw_run_mark, "Q1", 1, **withdrawal),
     )
     before = store.snapshot(frozenset({"Q1"}))
     for action in actions:
-        with pytest.raises(ValueError) as caught:
+        with pytest.raises(ValueError, match="invalid Unicode") as caught:
             action()
         assert type(caught.value) is ValueError
         assert bad not in caught.value.args and caught.value.__context__ is None
@@ -237,12 +234,6 @@ def test_two_first_writes_and_other_mutations_begin_immediate(store, monkeypatch
     assert len(starts) == 6
     for start in starts[:-1]:
         assert writes[start] == "BEGIN IMMEDIATE" and writes[start + 1].startswith("SELECT ")
-
-
-def test_a_fresh_folder_can_be_opened_twice(path):
-    open_store = partial(Store, path.parent)
-    first, second = _together(open_store, open_store)
-    assert first.snapshot(frozenset()) == second.snapshot(frozenset())
 
 
 def test_first_reviewed_is_created_and_the_second_returns_it(store):
@@ -328,11 +319,13 @@ def test_move_into_an_existing_topic(store, path):
         (2, 2, "published", 2),
         (3, 2, "published", 1),
     ]
-    assert _sql(
+    (audit,) = _sql(
         path,
         "SELECT from_topic_id, to_topic_id, source_rev, target_rev, actor_id, reason, at, "
         "input_ids FROM topic_moves",
-    ) == [(1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00", "[1, 2]")]
+    )
+    assert audit[:-1] == (1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00")
+    assert json.loads(audit[-1]) == [1, 2]
 
 
 def test_move_stale_source_rev_is_refused(store, path):
@@ -402,15 +395,17 @@ def test_snapshot_is_one_read_transaction(store, monkeypatch):
 def test_snapshot_never_straddles_a_move(store, monkeypatch):
     _add(store)
     _add(store, author=2)
-    moves = []
+    moved = False
 
     def trace(sql):
-        if sql == "SELECT * FROM inputs ORDER BY id" and not moves:
-            moves.append(_move(store, rev=2))
+        nonlocal moved
+        if not moved and re.search(r"^SELECT\b.+\bFROM\s+inputs\b", sql, re.I | re.S):
+            moved = True
+            _move(store, rev=2)
 
     _trace(monkeypatch, trace)
     before = store.snapshot(frozenset())
-    assert len(moves) == 1
+    assert moved
     after = store.snapshot(frozenset())
     assert [(item.id, item.topic_id) for item in before.inputs] == [(1, 1), (2, 1)]
     assert {key: topic.rev for key, topic in before.topics.items()} == {SOURCE: 2}

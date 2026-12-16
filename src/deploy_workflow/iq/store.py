@@ -144,8 +144,11 @@ class Snapshot:
 
 def _check_private(path: Path, label: str) -> None:
     try:
-        accounts._check_private(path, label)
-        accounts._check_no_acl(path, label)
+        if accounts._IS_WINDOWS:
+            accounts._check_windows_folder(path)
+        else:
+            accounts._check_private(path, label)
+            accounts._check_no_acl(path, label)
     except accounts.StoreError as error:
         raise StoreRefused("not_private", str(error)) from error
 
@@ -153,23 +156,31 @@ def _check_private(path: Path, label: str) -> None:
 def _check_folder(folder: Path) -> None:
     if not folder.is_absolute() or folder.is_symlink():
         raise StoreRefused("not_private", f"Expected an absolute, non-symlink folder: {folder}")
-    if accounts._IS_WINDOWS:
-        try:
-            accounts._check_windows_folder(folder)
-        except accounts.StoreError as error:
-            raise StoreRefused("not_private", str(error)) from error
-    else:
-        _check_private(folder, "the account store's folder")
+    _check_private(folder, "the account store's folder")
 
 
-def _verify(db: sqlite3.Connection, path: Path) -> None:
-    columns = {row[0] for row in db.execute("SELECT name FROM pragma_table_info('meta')")}
+def _verify(db: sqlite3.Connection, path: Path) -> bool:
+    found = db.execute(
+        "SELECT max(type = 'table' AND name = 'meta' AND sql LIKE 'CREATE TABLE %')"
+        " FROM sqlite_master"
+    )
+    (has_meta,) = found.fetchone()
+    if has_meta is None:
+        return False
+    columns = {row[0] for row in db.execute("PRAGMA table_info(meta)")} if has_meta else set()
     meta = dict(db.execute("SELECT key, value FROM meta")) if {"key", "value"} <= columns else {}
     version = meta.get("schema_version")
     if version is not None and version != str(SCHEMA_VERSION):
         raise StoreRefused("unknown_version", f"The IQ store {path} has an unknown version.")
     if version is None or meta.get("schema_hash") != _SCHEMA_HASH:
         raise StoreRefused("not_this_build", f"The IQ store {path} was not made by this build.")
+    return True
+
+
+def _checked_text(text: str | None) -> str | None:
+    if text is not None and any("\ud800" <= character <= "\udfff" for character in text):
+        raise ValueError("The input contains invalid Unicode.")
+    return text
 
 
 def _input(row: sqlite3.Row) -> InputRow:
@@ -181,7 +192,7 @@ def _input(row: sqlite3.Row) -> InputRow:
 def _require_revision(row: sqlite3.Row | None, input_id: int | str, rev: int) -> None:
     if row is None:
         raise Missing("The input does not exist.")
-    if row["rev"] != rev:
+    if row["rev"] != rev or row["state"] != "published":
         raise RevisionConflict(input_id, row["rev"], row["state"])
 
 
@@ -203,27 +214,33 @@ class Store:
     def __init__(self, folder: Path) -> None:
         self._path = folder / FILE
         _check_folder(folder)
-        new = not self._path.exists() and not self._path.is_symlink()
-        if new:
+        if not self._path.exists() and not self._path.is_symlink():
             accounts._create_file(self._path)
         try:
-            # A refused WAL store must not be checkpointed by closing a writable connection.
-            if not new:
-                with self._db(mode="ro") as db:
-                    _verify(db, self._path)
-            with self._db() as db, db:
+            with self._db(mode="ro") as db:
+                made = accounts._retry_locked(lambda: _verify(db, self._path))
+            if not made:
+                self._initialize()
+            with self._db() as db:
                 accounts._enable_wal(db)
-                if new:
-                    db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
-                    db.executemany(
-                        "INSERT INTO meta (key, value) VALUES (?, ?)",
-                        (("schema_version", str(SCHEMA_VERSION)), ("schema_hash", _SCHEMA_HASH)),
-                    )
         except sqlite3.DatabaseError as error:
-            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) not in _OPEN_ERRORS:
+            code = getattr(error, "sqlite_errorcode", 0)
+            recovery = (code & 0xFFFF) == sqlite3.SQLITE_READONLY_RECOVERY
+            if (code & 0xFF) not in _OPEN_ERRORS and not recovery:
                 raise
-            msg = f"Could not open the IQ store {self._path}."
-            raise StoreRefused("cannot_open", msg) from error
+            message = f"Could not open the IQ store {self._path}."
+            raise StoreRefused("cannot_open", message) from error
+
+    def _initialize(self) -> None:
+        with self._write() as db:
+            if _verify(db, self._path):
+                return
+            for statement in _SCHEMA.strip().rstrip(";").split(";"):
+                db.execute(statement)
+            db.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                (("schema_version", str(SCHEMA_VERSION)), ("schema_hash", _SCHEMA_HASH)),
+            )
 
     @contextmanager
     def _db(self, mode: Literal["ro", "rw"] = "rw") -> Iterator[sqlite3.Connection]:
@@ -233,10 +250,26 @@ class Store:
         if not accounts._IS_WINDOWS:
             _check_private(self._path, "the IQ store")
         uri = f"{self._path.as_uri()}?mode={mode}"
+        if mode == "ro" and self._clean_wal():
+            uri += "&immutable=1"
         with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             yield db
+
+    def _clean_wal(self) -> bool:
+        # Keep locking during rollback-mode creation. A WAL reader may update an existing -shm.
+        if not self._path.is_file():
+            return False
+        try:
+            with self._path.open("rb") as file:
+                wal = file.read(20)[18:20] == b"\x02\x02"  # SQLite header write/read versions
+        except OSError:
+            # Let SQLite report the open failure with its database error code.
+            return False
+        return wal and not any(
+            self._path.with_name(FILE + suffix).exists() for suffix in ("-wal", "-shm")
+        )
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
@@ -260,6 +293,7 @@ class Store:
             return Snapshot(topics, inputs, tuple(RunMark(**dict(row)) for row in marks))
 
     def add(self, key: str, new: NewInput, *, now: datetime) -> tuple[InputRow, bool]:
+        _checked_text(new.text)
         with self._write() as db:
             if new.kind == "reviewed":
                 existing = db.execute(
@@ -291,11 +325,11 @@ class Store:
                 "UPDATE inputs SET state = 'withdrawn', rev = rev + 1,"
                 " withdrawn_by = ?, withdrawn_at = ?, withdrawn_reason = ?"
                 " WHERE id = ? RETURNING *",
-                (actor_id, accounts.utc_text(now), reason, input_id),
+                (actor_id, accounts.utc_text(now), _checked_text(reason), input_id),
             ).fetchone()
             return _input(updated)
 
-    def move_inputs(
+    def move_inputs(  # noqa: PLR0913 - signature fixed by plan Task 2
         self,
         source: int,
         target_key: str,
@@ -326,16 +360,16 @@ class Store:
                 "UPDATE inputs SET topic_id = ?, rev = rev + 1 WHERE topic_id = ?",
                 (dest.id, source),
             )
-            audit = (source, dest.id, source_rev, target[1] if target else None, actor_id, reason)
+            audit = (source, dest.id, source_rev, target[1] if target else None, actor_id)
             db.execute(
                 "INSERT INTO topic_moves (from_topic_id, to_topic_id, source_rev, target_rev,"
                 " actor_id, reason, at, input_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (*audit, accounts.utc_text(now), json.dumps(ids)),
+                (*audit, _checked_text(reason), accounts.utc_text(now), json.dumps(ids)),
             )
             db.execute("UPDATE topics SET rev = rev + 1 WHERE id IN (?, ?)", (source, dest.id))
             return Topic(dest.id, dest.key, dest.rev + 1)
 
-    def add_run_mark(
+    def add_run_mark(  # noqa: PLR0913 - signature fixed by plan Task 2
         self,
         run_id: str,
         author_id: int,
@@ -363,7 +397,7 @@ class Store:
             ).fetchone()
             return RunMark(**dict(row)), True
 
-    def withdraw_run_mark(
+    def withdraw_run_mark(  # noqa: PLR0913 - signature fixed by plan Task 2
         self, run_id: str, n: int, *, rev: int, actor_id: int, reason: str | None, now: datetime
     ) -> RunMark:
         with self._write() as db:
@@ -374,6 +408,6 @@ class Store:
             updated = db.execute(
                 "UPDATE run_marks SET state = 'withdrawn', rev = rev + 1, withdrawn_by = ?,"
                 " withdrawn_at = ?, withdrawn_reason = ? WHERE run_id = ? AND n = ? RETURNING *",
-                (actor_id, accounts.utc_text(now), reason, run_id, n),
+                (actor_id, accounts.utc_text(now), _checked_text(reason), run_id, n),
             ).fetchone()
             return RunMark(**dict(updated))
