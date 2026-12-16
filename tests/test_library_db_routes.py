@@ -984,6 +984,11 @@ def test_library_cache_readonly_corrupt_none_version_and_memory_db(
     assert _reply(repaired) == base
     assert all(f"Library: recalculating card cache for ro-0{i}" in caplog.text for i in range(3))
     assert repaired.body["workspace"]["runs"]["ro-00-key"]["lead"]["text"] == "RO Issuer view 00."
+    with closing(store.open_db(_directory(ws))) as db:
+        db.execute(
+            "UPDATE run_cache SET delivery_sha256=CAST(X'fffe' AS TEXT) WHERE folder='ro-02'"
+        )
+    assert _reply(library.library_index_reply(ws)) == _reply(repaired)
     library.clear_meta_cache()
     monkeypatch.setattr(store, "get_run_payload", _unexpected_payload)
     assert _reply(library.library_index_reply(ws)) == _reply(repaired)

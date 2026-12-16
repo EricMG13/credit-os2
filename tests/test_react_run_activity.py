@@ -1056,6 +1056,7 @@ def _ended(lay: Layout) -> dict[str, str]:
     return {r["id"]: r["issuer_name"] for r in listing(lay).body["ended"]}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_warm_listing_and_reply_open_zero_state_files(tmp_path, monkeypatch):
     recs = [_rec(f"run-{i:02d}", status="running" if i == 0 else "failed") for i in range(150)]
     layout = _ws(tmp_path, *recs)
@@ -1069,6 +1070,7 @@ def test_warm_listing_and_reply_open_zero_state_files(tmp_path, monkeypatch):
     assert listing(layout).body["ended_total"] == 149 and sum(opens.values()) == 150
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_record_cache_tracks_edits_additions_deletions_and_corrupt_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1113,6 +1115,7 @@ def test_windows_activity_reads_equal_length_edits_with_restored_mtime(tmp_path,
     assert actual == expected and actual[0][0].status == "queued"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_symlinks_and_nonregular_entries_are_never_cached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1136,6 +1139,7 @@ def test_symlinks_and_nonregular_entries_are_never_cached(
     assert [listing(layout).body["unreadable"] for _ in (1, 2)] == [1, 1] and opens["reg.json"] == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 @pytest.mark.parametrize("refusal", [None, PermissionError("busy")])
 def test_transient_open_error_is_never_cached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: PermissionError | None
@@ -1202,6 +1206,7 @@ def test_record_open_checks_the_descriptor_after_directory_swap(tmp_path, monkey
     assert _ended(layout) == {"run": "Alpha"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_directory_identity_is_checked_again_before_cache_commit(tmp_path, monkeypatch):
     layout = _ws(tmp_path / "a", _rec("run", issuer="Alpha"))
     other = _ws(tmp_path / "b", _rec("run", issuer="Beta"))
@@ -1219,6 +1224,7 @@ def test_directory_identity_is_checked_again_before_cache_commit(tmp_path, monke
     assert not ra._RECORD_CACHE
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_descriptor_modified_during_read_is_not_cached(tmp_path, monkeypatch):
     layout = _ws(tmp_path, _rec("a", issuer="First"))
     path = layout.state / "a.json"
@@ -1268,6 +1274,7 @@ def test_file_removed_after_enumeration_is_unreadable(tmp_path, monkeypatch):
     assert ra._load_readable_cached(layout) == ([], [])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_stale_scan_does_not_prune_records_committed_during_enumeration(tmp_path, monkeypatch):
     layout = _ws(tmp_path, _rec("a"))
     assert _ended(layout) == {"a": "Co"}
@@ -1287,6 +1294,7 @@ def test_stale_scan_does_not_prune_records_committed_during_enumeration(tmp_path
     assert ra._load_readable_cached(layout)[0][1].id == "b" and not opens
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_stale_load_does_not_overwrite_recreated_cache_entry(tmp_path, monkeypatch):
     layout = _ws(tmp_path / "a", _rec("a", issuer="Original"))
     other = _ws(tmp_path / "b", _rec("b"))
@@ -1310,6 +1318,7 @@ def test_stale_load_does_not_overwrite_recreated_cache_entry(tmp_path, monkeypat
     assert _ended(layout) == {"a": "Newest"} and not opens
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_cold_scan_cannot_resurrect_removed_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1366,6 +1375,7 @@ def test_deep_summary_limits_stay_readable_without_caching(tmp_path, monkeypatch
     assert opens == {"a.json": 2} and not ra._RECORD_CACHE
 
 
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
 def test_mutation_isolation_monkeypatch_and_bounded_lru(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

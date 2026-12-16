@@ -72,7 +72,7 @@ _CACHE_LOCK = threading.Lock()
 type _RowKey = tuple[bytes, str, bytes, bytes]
 type _RunMap = dict[str, dict[str, Any]]
 type _LoadedRows = tuple[_RunMap, _RunMap, list[dict[str, Any]]]
-type _CacheMap = dict[tuple[str, library_store.RunCacheKeys], bytes | None]
+type _CacheMap = dict[str, Any]
 _CACHE_MISS = object()
 
 
@@ -488,17 +488,19 @@ def _row_key(meta_digest: bytes, row: Mapping[str, Any]) -> _RowKey:
     )
 
 
-def _bulk_run_cache(db: sqlite3.Connection, version: str, folders: Sequence[str]) -> _CacheMap:
+def _bulk_run_cache(db: sqlite3.Connection, version: str, folders: Sequence[str]) -> dict[str, Any]:
     query = (
-        "SELECT folder, delivery_sha256, workflow_sha256, completion_sha256, "
-        "run_fingerprint_sha256, CASE WHEN typeof(payload_zlib) = 'blob' "
-        "THEN payload_zlib ELSE NULL END FROM run_cache "
-        "WHERE cache_kind = ? AND extractor_version = ? AND folder IN"
+        "SELECT c.folder, CASE WHEN typeof(c.payload_zlib) = 'blob' "
+        "THEN c.payload_zlib ELSE NULL END FROM run_cache c "
+        "JOIN runs r ON r.folder = c.folder AND r.delivery_sha256 = c.delivery_sha256 "
+        "AND r.workflow_sha256 = c.workflow_sha256 AND r.completion_sha256 = c.completion_sha256 "
+        "AND r.run_fingerprint_sha256 = c.run_fingerprint_sha256 "
+        "WHERE c.cache_kind = ? AND c.extractor_version = ? AND c.folder IN"
     )
     return {
-        (folder, library_store.RunCacheKeys(delivery, workflow, completion, fingerprint)): blob
+        folder: blob
         for chunk in batched(folders, 500)
-        for folder, delivery, workflow, completion, fingerprint, blob in db.execute(
+        for folder, blob in db.execute(
             f"{query} ({','.join('?' for _ in chunk)})", (_META_KIND, version, *chunk)
         )
     }
@@ -540,7 +542,7 @@ def _prepare_cache_lookups(
 ) -> tuple[list[library_store.RunCacheKeys], list[bytes | None], list[_RowKey | None], _CacheMap]:
     bulk_blobs = _bulk_run_cache(db, version, [row["folder"] for row in rows])
     keys_list = [_run_cache_keys(row) for row in rows]
-    blobs = (bulk_blobs.get((r["folder"], k)) for r, k in zip(rows, keys_list, strict=True))
+    blobs = (bulk_blobs.get(row["folder"]) for row in rows)
     digests = [hashlib.sha256(b).digest() if b is not None else None for b in blobs]
     rkeys = [None if d is None else _row_key(d, r) for d, r in zip(digests, rows, strict=True)]
     return keys_list, digests, rkeys, bulk_blobs
@@ -594,7 +596,7 @@ def _load_cached_rows(
             resolved_meta, need_put = cached_meta, False
         else:
             resolved_meta, meta_json = _resolve_meta_miss(
-                db, row, bulk_blobs.get((row["folder"], keys), _CACHE_MISS)
+                db, row, bulk_blobs.get(row["folder"], _CACHE_MISS)
             )
             need_put = meta_json is None
             if meta_json is not None and digest is not None:
