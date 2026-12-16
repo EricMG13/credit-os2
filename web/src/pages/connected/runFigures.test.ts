@@ -129,4 +129,78 @@ describe("the module the checks stopped at", () => {
       ]),
     ).toEqual(["Finished", "Interrupted", "Not assessable", "Not run"]);
   });
+
+  it("ignores an earlier recovered draft_rejected on an open sibling after relaunch", () => {
+    const steps = moduleSteps(
+      {
+        ...stopped,
+        events: [
+          { kind: "module_started", at: "2026-11-16T12:00:00Z", module: "CP-1" },
+          { kind: "draft_rejected", at: "2026-11-16T12:00:20Z", module: "CP-1" },
+          { kind: "module_accepted", at: "2026-11-16T12:00:30Z", module: "CP-1" },
+          { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+          { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
+          { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
+          { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+        ],
+      },
+      false,
+    );
+    expect(steps.map(({ state }) => state)).toEqual([
+      "Finished",
+      "Interrupted",
+      "Not assessable",
+      "Not run",
+    ]);
+    const [, sibling, stoppedAt] = steps.map((step) => (step.kind === "module" ? step : null));
+    expect(sibling?.detail).toBeNull();
+    expect(stoppedAt?.detail).toBe(
+      "The run stopped here after the checks rejected its draft once.",
+    );
+  });
+
+  it("does not attribute a module whose final state in run.modules is done", () => {
+    expect(
+      moduleSteps(
+        {
+          ...stopped,
+          modules: [
+            ["CP-0", "done"],
+            ["CP-1", "done"],
+            ["CP-1A", "stopped"],
+            ["Report", "waiting"],
+          ],
+          events: [
+            { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+            { kind: "draft_rejected", at: "2026-11-16T12:01:20Z", module: "CP-1" },
+            { kind: "module_started", at: "2026-11-16T12:01:30Z", module: "CP-1A" },
+            { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
+            { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+          ],
+        },
+        false,
+      ).map(({ state }) => state),
+    ).toEqual(["Finished", "Finished", "Not assessable", "Not run"]);
+  });
+
+  it("ignores a last module_started whose state in run.modules is done", () => {
+    expect(
+      moduleSteps(
+        {
+          ...stopped,
+          modules: [
+            ["CP-0", "done"],
+            ["CP-1", "done"],
+            ["CP-1A", "stopped"],
+            ["Report", "waiting"],
+          ],
+          events: [
+            { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+            { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+          ],
+        },
+        false,
+      ).map(({ state }) => state),
+    ).toEqual(["Finished", "Finished", "Interrupted", "Not run"]);
+  });
 });

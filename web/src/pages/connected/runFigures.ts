@@ -159,43 +159,67 @@ export function moduleWord(
   return live ? "Queued" : "Not run";
 }
 
+function lastOpenStart(events: readonly RunEvent[], code: string) {
+  let start = -1;
+  let accepted = -1;
+  events.forEach((event, index) => {
+    if (event.module !== code) return;
+    if (event.kind === "module_started") start = index;
+    if (event.kind === "module_accepted") accepted = index;
+  });
+  return start > accepted ? start : -1;
+}
+
 /** The module the checks stopped the run at, in a failed run whose recorded stop was the checks':
  * the earliest in plan order (`run.modules`: modules can run at once and the others in flight are
- * bystanders) of the open modules (started and not accepted since) whose drafts the record says
- * were rejected; where it names none, the earliest open module in plan order, then the last
- * started module. A module that ended without ever submitting a draft leaves no `draft_rejected`
- * event, so it cannot be named by its drafts; the fallbacks apply. A run that ended any other way (a model provider's call, the ruling, an
- * interruption, a launcher that exited, a failure the scheduler found after a clean exit) has
+ * bystanders) of the open modules (started and not accepted since) whose drafts were rejected since
+ * that start (so an earlier recovered rejection before acceptance is ignored); where it names none,
+ * the earliest open module in plan order, then the last started module. A module that ended
+ * without ever submitting a draft leaves no `draft_rejected` event, so it cannot be named by its
+ * drafts; the fallbacks apply. A run that ended any other way (a model provider's call, the ruling,
+ * an interruption, a launcher that exited, a failure the scheduler found after a clean exit) has
  * none. */
 function refusedModule(run: Run) {
   if (run.status !== "failed" || run.stopped_by !== "checker") return;
-  const started = new Map<string, number>();
-  const accepted = new Map<string, number>();
-  (run.events ?? []).forEach((event, index) => {
-    if (!event.module) return;
-    if (event.kind === "module_started") started.set(event.module, index);
-    if (event.kind === "module_accepted") accepted.set(event.module, index);
-  });
-  const open = (code: string) => (started.get(code) ?? -1) > (accepted.get(code) ?? -1);
-  // The first module in plan order with a rejected draft is where the run stopped: the failure
-  // reported is the earliest in plan order, and a later rejection elsewhere is a bystander's.
+  const events = run.events ?? [];
+  const openStart = new Map<string, number>();
+  for (const [code, state] of run.modules) {
+    if (code === "Report" || state === "done" || state === "waiting") continue;
+    const start = lastOpenStart(events, code);
+    if (start >= 0) openStart.set(code, start);
+  }
+  // The first module in plan order with a rejected draft in its current open attempt is where the
+  // run stopped: the failure reported is the earliest in plan order, and a later rejection
+  // elsewhere is a bystander's.
   const rejectedCodes = new Set(
-    (run.events ?? [])
-      .filter((event) => event.kind === "draft_rejected" && event.module && open(event.module))
+    events
+      .filter((event, index) => {
+        if (event.kind !== "draft_rejected" || !event.module) return false;
+        const start = openStart.get(event.module);
+        return start !== undefined && index > start;
+      })
       .map((event) => event.module),
   );
   const rejected = run.modules.map(([code]) => code).find((code) => rejectedCodes.has(code));
+  const lastStarted = events.filter((event) => event.kind === "module_started").at(-1)?.module;
+  const lastDone = run.modules.some(([code, state]) => code === lastStarted && state === "done");
   return (
     rejected ??
-    run.modules.map(([code]) => code).find((code) => code !== "Report" && open(code)) ??
-    (run.events ?? []).filter((event) => event.kind === "module_started").at(-1)?.module
+    run.modules.map(([code]) => code).find((code) => openStart.has(code)) ??
+    (lastDone ? undefined : lastStarted)
   );
 }
 
 function stoppedDetail(run: Run, code: string) {
-  const rejected = (run.events ?? []).filter(
-    (event) => event.kind === "draft_rejected" && event.module === code,
-  ).length;
+  const events = run.events ?? [];
+  const start = lastOpenStart(events, code);
+  const rejected =
+    start < 0
+      ? 0
+      : events.filter(
+          (event, index) =>
+            event.kind === "draft_rejected" && event.module === code && index > start,
+        ).length;
   if (rejected === 0) return "The run stopped here.";
   const times = rejected === 1 ? "once" : `${String(rejected)} times`;
   return `The run stopped here after the checks rejected its draft ${times}.`;
