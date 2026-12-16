@@ -46,19 +46,18 @@ function countCells(rows: Props["rows"]) {
         row.finalRecommendation &&
         proposed !== row.finalRecommendation),
     );
-    cell.issuers.push({
-      name: serviceText(row.name || row.key),
-      rec: serviceText(row.finalRecommendation || proposed || "–"),
-    });
+    const name = serviceText(row.name || row.key);
+    const rec = serviceText(row.finalRecommendation || proposed || "–");
+    cell.issuers.push({ name, rec });
     cells.set(key, cell);
   }
   return cells;
 }
 
+const byCell = (a: CellInfo, b: CellInfo) => a.credit - b.credit || a.valuation - b.valuation;
+
 function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
-  const populated = [...cells.values()].sort(
-    (a, b) => a.credit - b.credit || a.valuation - b.valuation,
-  );
+  const populated = [...cells.values()].sort(byCell);
   if (populated.length === 0) return null;
   return (
     <div className="mt-4 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
@@ -66,20 +65,29 @@ function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
       <WorkbenchTable
         label="Populated cell breakdown"
         headers={["Cell", "Issuers", "Recommendation"]}
-        rows={populated.map((c) => [
-          `C${String(c.credit)} × V${String(c.valuation)} (${String(c.count)})`,
-          <span key="n" className="wrap-anywhere whitespace-normal">
-            {c.issuers.map((i) => i.name).join(", ")}
-          </span>,
-          <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
-            <span>{Array.from(new Set(c.issuers.map((i) => i.rec))).join(", ")}</span>
-            {c.capped && <Badge size="sm" color="gray">Capped</Badge>}
-          </span>,
-        ])}
+        rows={populated.map((c) => {
+          const names = c.issuers.map((i) => i.name).join(", ");
+          const recs = Array.from(new Set(c.issuers.map((i) => i.rec))).join(", ");
+          const recEl = (
+            <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
+              <span>{recs}</span>
+              {c.capped && <Badge size="sm" color="gray">Capped</Badge>}
+            </span>
+          );
+          return [
+            `C${String(c.credit)} × V${String(c.valuation)} (${String(c.count)})`,
+            <span key="n" className="wrap-anywhere whitespace-normal">{names}</span>,
+            recEl,
+          ];
+        })}
       />
     </div>
   );
 }
+
+const gridCls = "grid items-start gap-x-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]";
+const hdr = "pb-2 text-center text-small text-text-small-strong";
+const tableCls = "grid gap-1 text-center text-small";
 
 export function MonitorHeatmapCard({
   rows,
@@ -100,30 +108,12 @@ export function MonitorHeatmapCard({
       onToggleExpand={onToggleExpand}
     >
       {showRec ? (
-        <div
-          className={
-            expanded
-              ? "grid items-start gap-x-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
-              : undefined
-          }
-        >
-          <p
-            className={
-              expanded
-                ? "pb-2 text-center text-small text-text-small-strong lg:col-start-1"
-                : "pb-2 text-center text-small text-text-small-strong"
-            }
-          >
-            Valuation score (1–5)
-          </p>
+        <div className={expanded ? gridCls : undefined}>
+          <p className={expanded ? `${hdr} lg:col-start-1` : hdr}>Valuation score (1–5)</p>
           <div
             role="table"
             aria-label={title}
-            className={
-              expanded
-                ? "grid gap-1 text-center text-small lg:col-start-1"
-                : "grid gap-1 text-center text-small"
-            }
+            className={expanded ? `${tableCls} lg:col-start-1` : tableCls}
           >
             <div role="row" className="grid grid-cols-6 items-center gap-1">
               {["Credit score", ...levels].map((head, index) => (
