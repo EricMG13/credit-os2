@@ -47,7 +47,7 @@ async function waitForRailCollapse(page) {
 // Frames are timed in page time, not wall time, so a slow runner cannot fail a correct page:
 // performance.now (Motion's clock) is stopped and moves 1/60 s per sampled frame. CSS and WAAPI
 // animations ignore that clock, so they are held and moved by the same step.
-async function arm(page, selector, scene) {
+export async function arm(page, selector, scene) {
   await page.evaluate(
     ({ selector, scene }) => {
       const root = document.querySelector(selector);
@@ -93,49 +93,107 @@ async function arm(page, selector, scene) {
       const armedAt = performance.now();
       let steps = 0;
       const pageNow = () => armedAt + steps * stepMs;
-      performance.now = pageNow;
       const held = new Map();
-      // An animation started while a frame is late would otherwise run on in real time until the
-      // next sample. Hold each one the moment it is created.
       const nativeAnimate = Element.prototype.animate;
-      Element.prototype.animate = function (...args) {
-        const animation = nativeAnimate.apply(this, args);
+      const startTimeDesc = Object.getOwnPropertyDescriptor(Animation.prototype, "startTime");
+      let done = false;
+      let released = false;
+      const holdAnimation = (animation) => {
+        if (held.has(animation)) return;
+        const endTime = animation.effect?.getComputedTiming().endTime;
+        if (!animation.effect || !Number.isFinite(endTime)) return;
         held.set(animation, steps);
         animation.pause();
+        animation.currentTime = 0;
+        if (startTimeDesc?.configurable !== false && startTimeDesc?.get && startTimeDesc?.set) {
+          Object.defineProperty(animation, "startTime", {
+            configurable: true,
+            get() {
+              return startTimeDesc.get.call(this);
+            },
+            set(value) {
+              if (released || !held.has(this)) {
+                startTimeDesc.set.call(this, value);
+                return;
+              }
+              // Keep Motion's NativeAnimationExtended from unpausing onto live document.timeline.
+              this.pause();
+              const elapsed = (steps - held.get(this)) * stepMs;
+              if (Number.isFinite(elapsed)) this.currentTime = elapsed;
+            },
+          });
+        }
+        const nativePlay = animation.play;
+        animation.play = function () {
+          if (released || !held.has(this)) return nativePlay.call(this);
+          this.pause();
+          const elapsed = (steps - held.get(this)) * stepMs;
+          if (Number.isFinite(elapsed)) this.currentTime = elapsed;
+          return undefined;
+        };
+        queueMicrotask(() => {
+          if (released || !held.has(animation)) return;
+          if (animation.playState === "running" || animation.pending) {
+            animation.pause();
+            animation.currentTime = (steps - held.get(animation)) * stepMs;
+          }
+        });
+      };
+      const release = () => {
+        if (released) return;
+        released = true;
+        Element.prototype.animate = nativeAnimate;
+        for (const animation of held.keys()) {
+          delete animation.startTime;
+          delete animation.play;
+          if (animation.playState === "paused") animation.play();
+        }
+      };
+      const before = selected();
+      const baseline = sampleFrame(armedAt, before);
+      // An animation started while a frame is late would otherwise run on in real time until the
+      // next sample. Hold each one the moment it is created.
+      Element.prototype.animate = function (...args) {
+        const animation = nativeAnimate.apply(this, args);
+        holdAnimation(animation);
         return animation;
       };
+      performance.now = pageNow;
+      window.__s13Release = release;
       const advance = () => {
         steps += 1;
         for (const animation of document.getAnimations()) {
+          if (!animation.effect) continue;
+          const endTime = animation.effect.getComputedTiming().endTime;
+          if (!Number.isFinite(endTime)) continue;
           if (!held.has(animation)) {
             if (!animation.pending && animation.playState !== "running") continue;
             held.set(animation, steps);
           }
           const elapsed = (steps - held.get(animation)) * stepMs;
-          if (elapsed >= animation.effect.getComputedTiming().endTime) animation.finish();
+          if (elapsed >= endTime) animation.finish();
           else {
             animation.pause();
             animation.currentTime = elapsed;
           }
         }
       };
-      const release = () => {
-        Element.prototype.animate = nativeAnimate;
-        for (const animation of held.keys()) if (animation.playState === "paused") animation.play();
-      };
-      const before = selected();
-      const baseline = sampleFrame(armedAt, before);
       const frames = [];
       let probe;
       let probeResolved = false;
       let probeSample;
-      let done = false;
       window.__s13Frames = new Promise((resolve, reject) => {
         const fail = (error) => {
           if (done) return;
           done = true;
           release();
           reject(error);
+        };
+        window.__s13Abort = () => {
+          if (done) return;
+          done = true;
+          release();
+          resolve(null);
         };
         const tick = () => {
           setTimeout(() => {
@@ -182,22 +240,37 @@ export function settleLimit(frames, start = 0, end = 0) {
   return (Math.round(envelopeMs * 10) + Math.round(activeGap * 20)) / 10;
 }
 
-async function measured(page, selector, scene, reduced, action, { multiStep = false } = {}) {
+export async function measured(page, selector, scene, reduced, action, { multiStep = false } = {}) {
   await page.evaluate(() => {
     window.__s13InputDone = false;
   });
+  let result;
   try {
     await arm(page, selector, scene);
-    await action();
+    try {
+      await action();
+    } finally {
+      if (!page.isClosed()) {
+        await page.evaluate(() => {
+          window.__s13InputDone = true;
+        });
+      }
+    }
+    result = await page.evaluate(() => window.__s13Frames);
   } finally {
-    await page.evaluate(() => {
-      window.__s13InputDone = true;
-    });
+    if (!page.isClosed()) {
+      await page.evaluate(() => {
+        window.__s13Abort?.();
+        window.__s13Release?.();
+        delete window.__s13Abort;
+        delete window.__s13Release;
+        delete window.__s13Frames;
+        // Drop the stopped clock so the own property stops shadowing Performance.prototype.now.
+        delete performance.now;
+      });
+    }
   }
-  const result = await page.evaluate(() => window.__s13Frames);
-  // Drop the stopped clock so the own property stops shadowing Performance.prototype.now.
-  await page.evaluate(() => delete performance.now);
-  assert.ok(result.sample.settled && !result.sample.overflow, `${scene} probe must settle`);
+  assert.ok(result?.sample?.settled && !result.sample.overflow, `${scene} probe must settle`);
   assert.deepEqual(
     result.sample.atRest,
     [],
@@ -700,7 +773,7 @@ async function evidencePrint(page, capture) {
                 if (token.cancelled || (frames += 1) > maxFrames) return;
                 const sweeps = document
                   .getAnimations()
-                  .filter((animation) => animation.effect.target?.closest("#main mark"));
+                  .filter((animation) => animation.effect?.target?.closest("#main mark"));
                 if (!sweeps.length) return hold();
                 for (const sweep of sweeps) {
                   sweep.pause();
@@ -723,8 +796,13 @@ async function evidencePrint(page, capture) {
       () =>
         [...document.querySelectorAll("#main mark [data-motion], #main mark[data-motion]")].some(
           (node) => {
-            const right = parseFloat(getComputedStyle(node).clipPath.split(" ")[1]);
-            return right > 0 && right < 100;
+            const clip = getComputedStyle(node).clipPath;
+            if (!clip || clip === "none") return false;
+            const pattern = /^inset\(0(?:px|%)? ([\d.]+(?:e[+-]?\d+)?)% 0(?:px|%)? 0(?:px|%)?\)/iu;
+            const match = pattern.exec(clip);
+            if (!match) return false;
+            const right = Number(match[1]);
+            return Number.isFinite(right) && right > 0 && right < 100;
           },
         ),
       undefined,

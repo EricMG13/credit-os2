@@ -71,12 +71,10 @@ def test_rate_at_the_ceiling_is_accepted(rates, answer):
 def test_above_ceiling_floor_needs_a_spread_to_refuse_a_fixed_answer():
     row = "| North Revolver | USD | 90 | 20 | 50 | 4.00% | - | 1100 |"
     cp1 = _cp1() + _typed_register(row, "Floating")
-    assert _row_limits(_exact(_answer(), cp1)) == [
-        (
-            "North Revolver: Financial foundation's debt table gives no figure for its fixed rate, "
-            "so it was not checked."
-        )
-    ]
+    with pytest.raises(ValueError) as kind_refused:
+        _files(_answer(), cp1)
+    assert "exceeds 10%" not in str(kind_refused.value)
+    assert "has a fixed rate but its CP-1 debt row is floating" in str(kind_refused.value)
     cp1 = _cp1() + _typed_register(row.replace("| - |", "| 325 |"), "Floating")
     with pytest.raises(ValueError) as refused:
         _files(_answer(), cp1)

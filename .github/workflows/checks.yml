@@ -149,6 +149,11 @@ jobs:
       - name: run the signed-out front page in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
         run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
+      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
+        if: steps.browser.outputs.connected == 'true'
+        env:
+          CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
+        run: npm --prefix web run proof:snapshot -- --out ../proof-artifacts/snapshot
       - name: run the development dashboard in live ${{ matrix.brand }}
         if: steps.browser.outputs.dashboard == 'true'
         env:
@@ -166,6 +171,7 @@ jobs:
             proof-artifacts/run-*/*.png
             proof-artifacts/dev-dashboard
             proof-artifacts/front
+            proof-artifacts/snapshot
           if-no-files-found: warn
           retention-days: 7
 

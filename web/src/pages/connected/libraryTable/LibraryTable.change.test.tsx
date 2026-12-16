@@ -58,6 +58,10 @@ describe("the Library's change badge", () => {
     window.history.replaceState(null, "", "/?pathway=Lite+credit+assessment");
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Alpha/ }));
-    expect(row.getByText("–0.95x YoY")).toBeVisible();
+    expect(screen.getByText("Metric changes are YoY")).toBeVisible();
+    expect(row.getByText("–0.95x")).toBeVisible();
+    expect(
+      row.getByRole("img", { name: "Net lev change, FY23 to FY24: –0.95x YoY, better" }),
+    ).toBeVisible();
   });
 });

@@ -28,8 +28,10 @@ import { checkMotionS7b } from "./motion-proof-s7b.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
 import { checkCall, writeRecord, writeVariant as writeS8aVariant } from "./qa-proof-s8a.mjs";
 import { checkMotionS13 } from "./motion-proof-s13.mjs";
+import { checkDesignGrillS2 } from "./design-grill-proof-s2.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -3190,6 +3192,7 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s5a = await checkMotionS5a({ context, endpoint: service.endpoint });
+      await checkDesignGrillS2({ context, endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s5a.json`),
@@ -3298,6 +3301,7 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS3b(context, { endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),

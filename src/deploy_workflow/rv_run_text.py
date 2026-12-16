@@ -62,7 +62,9 @@ def _column(letters: str) -> int:
 
 def shown(span: Span) -> bool:
     """Whether a page shows this span: not metadata, and holding text or a formula."""
-    return span.data_type != "metadata" and bool(span.text or span.formula)
+    return span.data_type != "metadata" and bool(
+        (span.text or "").strip() or (span.formula or "").strip()
+    )
 
 
 def _title(locator: str) -> str:
@@ -117,12 +119,23 @@ def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     )
 
 
+def _contiguous_span(cols: set[int], start: int) -> tuple[int, int]:
+    first = last = start
+    while first - 1 in cols:
+        first -= 1
+    while last + 1 in cols:
+        last += 1
+    return first, last
+
+
 def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     numbers = list(rows)
     for row in _header_rows(rows):
         if {"index", "index id"} <= {_fold(_heading(span)) for _, span in rows[row]}:
+            start = next(col for col, span in rows[row] if _fold(_heading(span)) == "index")
+            first_col, last_col = _contiguous_span({col for col, _ in rows[row]}, start)
             last = row
-            while last + 1 in rows:
+            while any(first_col <= col <= last_col for col, _ in rows.get(last + 1, ())):
                 last += 1
             below = any(number > last for number in numbers)
             return Omission(

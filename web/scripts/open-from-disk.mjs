@@ -115,7 +115,15 @@ function checkClasses(folder) {
     .map(({ ref }) => readFileSync(path.join(folder, ...ref.split("/")), "utf8"))
     .join("\n");
   const srcDir = path.resolve(import.meta.dirname, "..", "src");
-  const problems = [...classProblems(srcDir, css, NOT_CLASSES), ...focusOutlineProblems(srcDir)];
+  // The standalone snapshot's source is checked against its own stylesheet and nothing else.
+  const snapshotCss = readFileSync(path.join(folder, "snapshot-assets", "snapshot.css"), "utf8");
+  const problems = [
+    ...classProblems(srcDir, css, NOT_CLASSES).filter(
+      (problem) => !problem.startsWith(`snapshot${path.sep}`),
+    ),
+    ...classProblems(path.join(srcDir, "snapshot"), snapshotCss, NOT_CLASSES),
+    ...focusOutlineProblems(srcDir),
+  ];
   const ok = problems.length === 0;
   console.log(`${ok ? "PASS" : "FAIL"} every colour, shadow, radius and size class has a rule`);
   for (const problem of problems) console.log(`  ${problem}`);

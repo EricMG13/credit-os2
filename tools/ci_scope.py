@@ -66,6 +66,8 @@ WEB_READ_BY_PYTHON_FILES = frozenset(
         "web/src/pages/connected/reportView.ts",
         "web/src/pages/connected/report/Downside.tsx",
         "web/src/pages/connected/report/overview/stressData.ts",
+        # test_credit_snapshot_payload.py
+        "web/src/snapshot/types.ts",
         # the quality-loop anchor sources (test_quality_loop_tools.py)
         "web/src/App.tsx",
         "web/src/pages/connected/ConnectedApp.tsx",

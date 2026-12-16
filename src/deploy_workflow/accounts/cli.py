@@ -110,8 +110,8 @@ def _parser() -> argparse.ArgumentParser:
     analyst_name.add_argument("id", type=_account_id)
     analyst_name.add_argument("name", nargs="+")
     invite_admin = command(accounts, "invite-admin")
-    invite_admin.add_argument("--name", default=None)
-    invite_admin.add_argument("--email", default=None)  # a missing one is refused in order
+    invite_admin.add_argument("--name", action="append", default=None)
+    invite_admin.add_argument("--email", action="append", default=None)
     return parser
 
 
@@ -228,7 +228,7 @@ def _console(stream: TextIO) -> bool:
 
         try:
             descriptor = stream.fileno()
-        except (OSError, ValueError):
+        except (AttributeError, OSError, ValueError):
             return True
         try:
             handle = msvcrt.get_osfhandle(descriptor)
@@ -241,7 +241,13 @@ def _console(stream: TextIO) -> bool:
 
 
 def _is_terminal(stream: TextIO | None) -> bool:
-    return stream is not None and stream.isatty() and (not _WINDOWS or _console(stream))
+    if stream is None:
+        return False
+    try:
+        tty = stream.isatty()
+    except (OSError, ValueError):
+        return False
+    return tty and (not _WINDOWS or _console(stream))
 
 
 def _both_terminals() -> bool:
@@ -326,20 +332,16 @@ def _show(account: store.Account, invite: invites.Invite) -> int:
 
 def _invite_in(
     db: sqlite3.Connection, email: str, name: str | None, *, name_given: bool, email_key: str
-) -> int:
+) -> tuple[store.Account, invites.Invite] | None:
     account = _holder(db, email_key)
     if account is not None:
-        done = _recover(db, account, name_given=name_given)
-    elif name is None:
+        return _recover(db, account, name_given=name_given)
+    if name is None:
         print(_NAME_NEEDED, file=sys.stderr)
-        return 2
-    else:
-        done = invites.create_account(
-            db, name=name, email=email, profile_type="admin", now=datetime.now(UTC)
-        )
-    if done is None:
-        return 2
-    return _show(*done)  # only after the commit
+        return None
+    return invites.create_account(
+        db, name=name, email=email, profile_type="admin", now=datetime.now(UTC)
+    )
 
 
 class _Checked(NamedTuple):
@@ -356,30 +358,32 @@ def _checked(
     refusal sentence (it never echoes what was typed)."""
     if not _both_terminals():
         return _NO_TERMINAL
-    if extra:  # never repeated: it may be a code or a passcode
+    emails: Sequence[str] = args.email or ()
+    names: Sequence[str] = args.name or ()
+    if extra or len(emails) > 1 or len(names) > 1:  # never repeated: may be a secret
         return _EXTRA
-    email_key = None if args.email is None else credentials.normalise_email(args.email)
-    if email_key is None:
+    raw_email = emails[0] if emails else None
+    email_key = None if raw_email is None else credentials.normalise_email(raw_email)
+    if raw_email is None or email_key is None:
         return _BAD_EMAIL
+    raw_name = names[0] if names else None
     name = None
-    if args.name is not None:
+    if raw_name is not None:
         try:
-            name = invites._check_name(args.name)
+            name = invites._check_name(raw_name)
         except invites.InvalidName:
             return _BAD_NAME
     folder = _folder(args.accounts_dir, env)
-    if folder is None:
-        return _NO_FOLDER
-    return _Checked(args.email, email_key, name, folder)
+    return _NO_FOLDER if folder is None else _Checked(raw_email, email_key, name, folder)
 
 
-def _close(db: sqlite3.Connection, *, shown: bool) -> None:
-    """Close the store. After a shown invite a failure is only noted (the change and the invite
+def _close(db: sqlite3.Connection, *, committed: bool) -> None:
+    """Close the store. After a committed invite a failure is only noted (the change and the invite
     stand; the error text never holds the code); on any other run it is the run's error."""
     try:
         db.close()
     except sqlite3.Error as error:
-        if not shown:
+        if not committed:
             raise
         print(f"{_NOT_CLOSED} {error}", file=sys.stderr)
 
@@ -397,14 +401,21 @@ def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[s
     try:
         # only a run with a name may create the store; a relative folder is open_db's refusal
         db = store.open_db(folder, create=name is not None)
-        code = 2
+        committed = False
         try:
-            code = _invite_in(
-                db, email, name, name_given=args.name is not None, email_key=email_key
+            done = _invite_in(
+                db,
+                email,
+                name,
+                name_given=args.name is not None,
+                email_key=email_key,
             )
+            if done is None:
+                return 2
+            committed = True
+            return _show(*done)  # only after the commit
         finally:
-            _close(db, shown=code == 0)
-        return code
+            _close(db, committed=committed)
     except store.StoreError as error:
         print(f"error: {error}", file=sys.stderr)
     except (sqlite3.Error, OSError) as error:

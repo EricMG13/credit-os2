@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import closing
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event, Lock
 from time import monotonic, sleep
+from typing import Any
 from unittest.mock import Mock
 from urllib.parse import urlsplit
 
@@ -137,22 +138,126 @@ def test_outage_pins_fit_the_caller_deadline(
             target.close()
 
 
-def test_reader_never_submits_a_third_wedged_read(
+class _LoadLog:
+    """Records each submitted future and each `load()` start, and the most loads running at once."""
+
+    def __init__(
+        self, reader: sp.SignalProjectionReader, release: Event, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self.futures: list[Future[Any]] = []
+        self.lock, self.starts, self.running, self.most_running = Lock(), 0, 0, 0
+        self.two_running = Event()
+        self._release, real_submit = release, reader._executor.submit
+
+        def record(*args: Any, **kwargs: Any) -> Future[Any]:
+            self.futures.append(real_submit(*args, **kwargs))
+            return self.futures[-1]
+
+        self.submit = Mock(side_effect=record)
+        monkeypatch.setattr(reader._executor, "submit", self.submit)
+
+    def load(self, _: Path) -> None:
+        with self.lock:
+            self.starts += 1
+            self.running += 1
+            self.most_running = max(self.most_running, self.running)
+            if self.running == 2:
+                self.two_running.set()
+        try:
+            # A dead-man bound only: `finally` in each test sets `release`.
+            self._release.wait(30)
+        finally:
+            with self.lock:
+                self.running -= 1
+
+    def not_cancelled(self) -> list[Future[Any]]:
+        return [job for job in self.futures if not job.cancelled()]
+
+    def assert_two_loads_ran(self) -> None:
+        with self.lock:
+            assert self.starts == 2
+            assert self.most_running == 2
+
+    def assert_each_future_loaded_or_was_cancelled(self) -> None:
+        with self.lock:
+            assert self.most_running <= 2
+            assert len(self.not_cancelled()) == self.starts
+
+
+def _four_locked_reads(reader: sp.SignalProjectionReader, log: _LoadLog, path: Path) -> None:
+    assert reader.read(path, deadline_s=0.040, reader_fn=log.load).state == "locked"
+    assert log.submit.call_count == 0
+    for _ in range(4):
+        assert reader.read(path, deadline_s=0.1, reader_fn=log.load).state == "locked"
+
+
+def test_reader_cancels_every_queued_read_while_both_workers_are_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader, release, hold = sp.SignalProjectionReader(), Event(), Event()
+    started, drained = (Event(), Event()), Barrier(2)
+
+    def block(running: Event) -> None:
+        running.set()
+        hold.wait(30)
+
+    try:
+        # Occupy both workers through the real executor before the reads are counted.
+        blockers = [reader._executor.submit(block, running) for running in started]
+        log = _LoadLog(reader, release, monkeypatch)
+        assert all(running.wait(30) for running in started)
+        _four_locked_reads(reader, log, tmp_path)
+        # Both workers were held, so each submitted job sat in the queue and was cancelled.
+        assert len(log.futures) == 4
+        assert all(job.cancelled() for job in log.futures)
+        hold.set()
+        done, not_done = wait(blockers, timeout=30)
+        assert not not_done
+        for blocker in done:
+            blocker.result()
+        # Drain both workers: each reaches the barrier only after skipping the cancelled entries.
+        sentinels = [
+            ThreadPoolExecutor.submit(reader._executor, drained.wait, 30) for _ in range(2)
+        ]
+        done, not_done = wait(sentinels, timeout=30)
+        assert not not_done
+        for sentinel in done:
+            sentinel.result()
+        with log.lock:
+            assert log.starts == 0
+        log.assert_each_future_loaded_or_was_cancelled()
+    finally:
+        hold.set()
+        release.set()
+        drained.abort()
+        reader.close()
+
+
+def test_reader_never_runs_a_third_wedged_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reader, release = sp.SignalProjectionReader(), Event()
-    submit = Mock(wraps=reader._executor.submit)
-    monkeypatch.setattr(reader._executor, "submit", submit)
-
-    def load(_: Path) -> None:
-        release.wait(2)
-
     try:
-        assert reader.read(tmp_path, deadline_s=0.040, reader_fn=load).state == "locked"
-        assert submit.call_count == 0
-        for _ in range(4):
-            assert reader.read(tmp_path, deadline_s=0.1, reader_fn=load).state == "locked"
-        assert submit.call_count == 2
+        log = _LoadLog(reader, release, monkeypatch)
+        # Bounded reads until two loads are submitted and not cancelled.
+        for _ in range(50):
+            if len(log.not_cancelled()) == 2:
+                break
+            assert reader.read(tmp_path, deadline_s=0.1, reader_fn=log.load).state == "locked"
+        assert len(log.not_cancelled()) == 2, "two reads never stayed submitted"
+        assert log.two_running.wait(30), "two loads never ran at once"
+        submitted = len(log.futures)
+        for _ in range(3):
+            assert reader.read(tmp_path, deadline_s=0.1, reader_fn=log.load).state == "locked"
+        assert len(log.futures) == submitted
+        log.assert_two_loads_ran()
+        release.set()
+        done, not_done = wait(log.not_cancelled(), timeout=30)
+        assert not not_done
+        for job in done:
+            job.result()
+        log.assert_two_loads_ran()
+        log.assert_each_future_loaded_or_was_cancelled()
     finally:
         release.set()
         reader.close()

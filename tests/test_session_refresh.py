@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 from account_fixtures import get_or_make_account
@@ -302,3 +303,76 @@ def test_the_read_happens_inside_the_write_lock(tmp_path: Path, change: str) -> 
     assert after[1] == before[1]  # last use not moved
     assert datetime.fromisoformat(after[2]) <= datetime.fromisoformat(before[2])  # not extended
     holder.close()
+
+
+@pytest.mark.parametrize(
+    ("make", "expected"),
+    [
+        (lambda: http_base.Reply(200, b"", {"Set-Cookie": f" {OWN}"}), True),
+        (lambda: http_base.Reply(200, b"", {"set-cookie": f"\t{CLEARED}"}), True),
+        (lambda: http_base.Reply(200, b"", cookies=(f"  {OWN}",)), True),
+        (lambda: http_base.Reply(200, b"", {"Set-Cookie": f" x{OWN}"}), False),
+    ],
+)
+def test_sets_session_cookie_strips_leading_whitespace(
+    make: Callable[[], http_base.Reply], expected: bool
+) -> None:
+    assert auth_gate.sets_session_cookie(make(), NAME) is expected
+
+
+def test_refresh_due_returns_false_for_revoked_expired_or_disabled_sessions(
+    db: sqlite3.Connection,
+) -> None:
+    def trace_due(token: str, now: datetime) -> tuple[bool, list[str]]:
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        before = db.total_changes
+        try:
+            due = sessions.refresh_due(db, token, now=now)
+        finally:
+            db.set_trace_callback(None)
+        assert db.total_changes == before
+        return due, seen
+
+    revoked = new_session(db, BASE, "revoked@example.org")
+    revoked_hash = hashlib.sha256(revoked.encode()).hexdigest()
+    db.execute("UPDATE sessions SET expires_at=created_at WHERE token_hash=?", (revoked_hash,))
+    db.commit()
+    due_revoked, sql_revoked = trace_due(revoked, BASE + timedelta(minutes=61))
+    assert due_revoked is False
+    assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_revoked)
+
+    # revoked and not yet "expired" by the clock: only s.expires_at != s.created_at refuses it
+    later = utc_text(BASE + timedelta(days=10))
+    db.execute(
+        "UPDATE sessions SET created_at=?, expires_at=? WHERE token_hash=?",
+        (later, later, revoked_hash),
+    )
+    db.commit()
+    due_revoked_future, sql_revoked_future = trace_due(revoked, BASE + timedelta(minutes=61))
+    assert due_revoked_future is False
+    assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_revoked_future)
+
+    expired = new_session(db, BASE, "expired@example.org")
+    expiry = BASE + sessions.SESSION_LENGTH
+    west = timezone(timedelta(hours=-8))
+    for when in (expiry, expiry + MICRO, (expiry + MICRO).astimezone(west)):
+        due_expired, sql_expired = trace_due(expired, when)
+        assert due_expired is False
+        assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_expired)
+
+    disabled = new_session(db, BASE, "disabled@example.org")
+    db.execute("UPDATE accounts SET disabled=1 WHERE email='disabled@example.org'")
+    db.commit()
+    due_disabled, sql_disabled = trace_due(disabled, BASE + timedelta(minutes=61))
+    assert due_disabled is False
+    assert not any(s.lstrip().upper().startswith("BEGIN") for s in sql_disabled)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [OWN, OWN.encode("ascii"), bytearray(OWN.encode("ascii")), {OWN: "1"}],
+)
+def test_reply_rejects_bare_str_or_bytes_cookies(bad: Any) -> None:
+    with pytest.raises(TypeError):
+        http_base.Reply(200, b"", cookies=bad)

@@ -1,5 +1,9 @@
 # No fast-test gate before merge (owner, 2026-12-15)
 
+by: owner
+date: 2026-12-15
+status: ruled by the owner
+
 The owner removed every fast-test requirement: "remove all fast test requirements".
 
 - A PR no longer needs a fast-test run on its head SHA before it merges, and its body records none.

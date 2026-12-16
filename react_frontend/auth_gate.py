@@ -104,7 +104,7 @@ def sets_session_cookie(reply: http_base.Reply, name: str) -> bool:
     ``Set-Cookie`` header of any letter case. The renewed cookie is added only when it does not."""
     values = [*reply.cookies]
     values += [v for key, v in reply.headers.items() if key.lower() == "set-cookie"]
-    return any(value.startswith(f"{name}=") for value in values)
+    return any(value.lstrip().startswith(f"{name}=") for value in values)
 
 
 def session_account(

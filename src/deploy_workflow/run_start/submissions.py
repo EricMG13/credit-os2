@@ -29,7 +29,14 @@ from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
-from deploy_vii.registry import dependencies
+from deploy_vii.registry import (
+    audit_id,
+    audited,
+    dependencies,
+    hybrid_dependencies,
+    hybrid_order,
+    is_audit_id,
+)
 from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
@@ -2092,6 +2099,7 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
     same = (
         prepared.plan.run == old_plan.run
         and prepared.plan.publish_forecast == old_plan.publish_forecast
+        and prepared.plan.cp5_hybrid == old_plan.cp5_hybrid
         and prepared.plan.selection == old_plan.selection
         and prepared.plan.prior == old_plan.prior
         and prepared.plan.prior_runs == old_plan.prior_runs
@@ -2325,7 +2333,7 @@ def _legacy_attempt_source(
     layout: Layout, record: runs.Record, module_id: str, fingerprint: str
 ) -> tuple[str, Path] | None:
     """Trace a retained module to the approved run that originally accepted it."""
-    if module_id == "CP-NEWS":
+    if module_id == "CP-NEWS" or is_audit_id(module_id):
         return None
     seen = {record.id}
     while record.resumed_from and module_id in record.retained_modules:
@@ -2453,6 +2461,13 @@ def _module_task_sources(
     return module_sources(non_prior, module_id)
 
 
+def _task_plan(prepared: Prepared) -> tuple[tuple[str, ...], dict[str, set[str]]]:
+    producers = dependencies(prepared.ordered)
+    if not prepared.plan.cp5_hybrid:
+        return prepared.ordered, producers
+    return hybrid_order(prepared.ordered), hybrid_dependencies(producers)
+
+
 def _module_task_inputs_with_signal(
     prepared: Prepared,
     module_id: str,
@@ -2462,7 +2477,8 @@ def _module_task_inputs_with_signal(
 ) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
     sources, instructions = pinned
     accepted_bytes, producers = deps
-    supplied = {m: accepted_bytes[m] for m in prepared.ordered if m in producers[module_id]}
+    task_order = hybrid_order(prepared.ordered) if prepared.plan.cp5_hybrid else prepared.ordered
+    supplied = {m: accepted_bytes[m] for m in task_order if m in producers[module_id]}
     task_sources = _module_task_sources(prepared, module_id, sources, supplied, signal_root)
     if task_sources is None:
         return None
@@ -2509,6 +2525,92 @@ def _verify_signal_sets(
         raise Refused(str(exc)) from exc
 
 
+@dataclass(frozen=True)
+class _ReuseContext:
+    prepared: Prepared
+    task_order: tuple[str, ...]
+    producers: Mapping[str, set[str]]
+    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]]
+    req_root: Path
+    require_sealed: bool
+    check_fn: Callable[[cpos.HandoffTask, bytes], tuple[str, ...]]
+    expected_web_search: bool
+    expected_web_lookup: str
+    old_run_dir: Path
+    origin: tuple[Layout, runs.Record] | None
+
+
+def _reusable_module_handoff(
+    ctx: _ReuseContext,
+    module_id: str,
+    accepted_bytes: Mapping[str, bytes],
+) -> tuple[AcceptedHandoff, AdmittedSignalSet, bytes] | None:
+    _, instructions = ctx.pinned
+    layout_root = ctx.origin[0].root if ctx.origin else None
+    built = _module_task_inputs_with_signal(
+        ctx.prepared, module_id, ctx.pinned, (accepted_bytes, ctx.producers), layout_root
+    )
+    if built is None:
+        return None
+    task_sources, supplied, fp, expected_req = built
+    mod_dir = ctx.req_root / module_id
+    fp_dir = mod_dir / fp
+    if mod_dir.is_symlink() or fp_dir.is_symlink():
+        raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    loaded = (
+        _read_accepted_fp(
+            fp_dir, expected_req, module_id=module_id, require_sealed=ctx.require_sealed
+        )
+        if fp_dir.is_dir()
+        else None
+    )
+    if loaded is None:
+        return None
+    req_bytes, resp_bytes, review_bytes, comp_sha, chk_sha, bridge_sha, sig_sha, sig_set = loaded
+    task = cpos.HandoffTask(
+        ctx.prepared.plan.run,
+        module_id,
+        instructions[module_id],
+        MappingProxyType(task_sources),
+        MappingProxyType(supplied),
+        1,
+        (),
+        accepted=cpos.check_reads(ctx.task_order, ctx.producers, accepted_bytes, module_id),
+        prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
+    )
+    case_kind = ctx.prepared.plan.run.case_kind
+    if cpos._checked_task(
+        replace(task, feedback=request_notices(task)), resp_bytes, ctx.check_fn
+    ) or (
+        web_lookup_offered(ctx.expected_web_lookup, module_id, case_kind)
+        and not _verify_module_web_citations(
+            ctx.old_run_dir / "live",
+            module_id,
+            resp_bytes,
+            hosted_search=web_search_offered(ctx.expected_web_search, module_id, case_kind),
+        )
+    ):
+        return None
+    handoff = AcceptedHandoff(
+        module_id=module_id,
+        fingerprint=fp,
+        folder=fp_dir,
+        request_sha256=_sha256_bytes(req_bytes),
+        response_sha256=_sha256_bytes(resp_bytes),
+        review_sha256=_sha256_bytes(review_bytes),
+        compaction_sha256=comp_sha,
+        method_checks_sha256=chk_sha,
+        cash_bridge_sha256=bridge_sha,
+        signal_authority_sha256=sig_sha,
+    )
+    legacy_bad = (
+        ctx.origin is not None
+        and not sig_sha
+        and _verified_legacy_attempt(*ctx.origin, handoff) is None
+    )
+    return None if legacy_bad else (handoff, sig_set, resp_bytes)
+
+
 def _collect_reusable_accepted(
     old_run_dir: Path,
     prepared: Prepared,
@@ -2524,89 +2626,36 @@ def _collect_reusable_accepted(
     from it at any depth, and collection goes on (D1085)."""
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
-    producers = dependencies(prepared.ordered)
+    task_order, producers = _task_plan(prepared)
     check_fn = checker(prepared.layout)
     req_root = old_run_dir / "requests"
     if req_root.is_symlink():
         raise Refused("The earlier run's request artifacts contain a symbolic link.")
     layout_root = origin[0].root if origin else None
     require_sealed = origin is None and _run_requires_signal_seal(req_root)
+    ctx = _ReuseContext(
+        prepared=prepared,
+        task_order=task_order,
+        producers=producers,
+        pinned=(sources, instructions),
+        req_root=req_root,
+        require_sealed=require_sealed,
+        check_fn=check_fn,
+        expected_web_search=expected_web_search,
+        expected_web_lookup=expected_web_lookup,
+        old_run_dir=old_run_dir,
+        origin=origin,
+    )
     accepted_bytes: dict[str, bytes] = {}  # only the reused modules
     accepted_list: list[AcceptedHandoff] = []
     accepted_signal_sets: list[AdmittedSignalSet] = []
-    case_kind = prepared.plan.run.case_kind
-    for module_id in prepared.ordered:
-        if any(m in prepared.ordered and m not in accepted_bytes for m in producers[module_id]):
+    for module_id in task_order:
+        if any(m in task_order and m not in accepted_bytes for m in producers[module_id]):
             continue  # reads a module that is not reused: never built on a missing upstream
-        built = _module_task_inputs_with_signal(
-            prepared, module_id, (sources, instructions), (accepted_bytes, producers), layout_root
-        )
-        if built is None:
+        reused = _reusable_module_handoff(ctx, module_id, accepted_bytes)
+        if reused is None:
             continue
-        task_sources, supplied, fp, expected_req = built
-        mod_dir = req_root / module_id
-        fp_dir = mod_dir / fp
-        if mod_dir.is_symlink() or fp_dir.is_symlink():
-            raise Refused("The earlier run's request artifacts contain a symbolic link.")
-        if not fp_dir.is_dir():
-            continue
-        loaded = _read_accepted_fp(
-            fp_dir, expected_req, module_id=module_id, require_sealed=require_sealed
-        )
-        if loaded is None:
-            continue
-        (
-            req_bytes,
-            resp_bytes,
-            review_bytes,
-            comp_sha,
-            chk_sha,
-            bridge_sha,
-            sig_sha,
-            sig_set,
-        ) = loaded
-        task = cpos.HandoffTask(
-            prepared.plan.run,
-            module_id,
-            instructions[module_id],
-            MappingProxyType(task_sources),
-            MappingProxyType(supplied),
-            1,
-            (),
-            accepted=cpos.check_reads(prepared.ordered, producers, accepted_bytes, module_id),
-            prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
-        )
-        if cpos._checked_handoff(
-            replace(task, feedback=request_notices(task)), resp_bytes, check_fn
-        ):
-            continue
-        if web_lookup_offered(expected_web_lookup, module_id, case_kind) and not (
-            _verify_module_web_citations(
-                old_run_dir / "live",
-                module_id,
-                resp_bytes,
-                hosted_search=web_search_offered(expected_web_search, module_id, case_kind),
-            )
-        ):
-            continue
-        handoff = AcceptedHandoff(
-            module_id=module_id,
-            fingerprint=fp,
-            folder=fp_dir,
-            request_sha256=_sha256_bytes(req_bytes),
-            response_sha256=_sha256_bytes(resp_bytes),
-            review_sha256=_sha256_bytes(review_bytes),
-            compaction_sha256=comp_sha,
-            method_checks_sha256=chk_sha,
-            cash_bridge_sha256=bridge_sha,
-            signal_authority_sha256=sig_sha,
-        )
-        if (
-            origin is not None
-            and not sig_sha
-            and _verified_legacy_attempt(*origin, handoff) is None
-        ):
-            continue
+        handoff, sig_set, resp_bytes = reused
         accepted_list.append(handoff)
         accepted_signal_sets.append(sig_set)
         accepted_bytes[module_id] = resp_bytes
@@ -2619,13 +2668,35 @@ def _collect_reusable_accepted(
     return accepted_list
 
 
+def _module_estimate_usd(
+    module_id: str,
+    audit_targets: Mapping[str, str],
+    high_set: set[str],
+    fan_in: Mapping[str, set[str]],
+) -> Decimal:
+    if target := audit_targets.get(module_id):
+        figures = MODULE_ESTIMATE_USD["CP-5"]
+        figure = figures.high if target in high_set else figures.medium
+    else:
+        figures = MODULE_ESTIMATE_USD[module_id]
+        figure = figures.high if module_id in high_set else figures.medium
+        if module_id == "CP-5":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP5_MEASURED_HANDOFFS
+        elif module_id == "CP-8":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP8_MEASURED_HANDOFFS
+    return figure.quantize(cpos_custom.CENT, rounding=ROUND_HALF_UP)
+
+
 def _estimate_remaining(
     old_record: runs.Record,
     ordered: tuple[str, ...],
     remaining: tuple[str, ...],
     balanced: bool,
 ) -> Decimal | None:
-    if old_record.model != DEFAULT_MODEL or not all(m in MODULE_ESTIMATE_USD for m in remaining):
+    audit_targets = {audit_id(m): m for m in audited(ordered)}
+    if old_record.model != DEFAULT_MODEL or not all(
+        m in MODULE_ESTIMATE_USD or m in audit_targets for m in remaining
+    ):
         return None
     if not remaining:
         return Decimal("0.00")
@@ -2635,16 +2706,10 @@ def _estimate_remaining(
         else (set(BALANCED_HIGH_MODULES) if balanced else set())
     )
     fan_in = dependencies(ordered)
-    total = Decimal("0.00")
-    for module_id in remaining:
-        figures = MODULE_ESTIMATE_USD[module_id]
-        figure = figures.high if module_id in high_set else figures.medium
-        if module_id == "CP-5":
-            figure = figure * len(fan_in[module_id]) / cpos_custom.CP5_MEASURED_HANDOFFS
-        elif module_id == "CP-8":
-            figure = figure * len(fan_in[module_id]) / cpos_custom.CP8_MEASURED_HANDOFFS
-        total += figure.quantize(cpos_custom.CENT, rounding=ROUND_HALF_UP)
-    return total
+    return sum(
+        (_module_estimate_usd(m, audit_targets, high_set, fan_in) for m in remaining),
+        Decimal("0.00"),
+    )
 
 
 def _compute_resume_budget(
@@ -2857,6 +2922,34 @@ def _prepare_resume_candidate(
     return prepared, config, balanced, cap_ceiling, previous_cap
 
 
+def _collect_live_web_files(
+    old_run_dir: Path,
+    prepared: Prepared,
+    exp_lookup: str,
+    require_search_counts: bool,
+) -> tuple[tuple[str, str], ...]:
+    live_dir = old_run_dir / "live"
+    lookup_modules = web_lookup_modules(prepared.ordered, exp_lookup, prepared.plan.run.case_kind)
+    has_web_module = any(module in WEB_LOOKUP_MODULES for module in prepared.ordered)
+    if not (
+        require_search_counts
+        or lookup_modules
+        or (has_web_module and os.path.lexists(live_dir / "web"))
+    ):
+        return ()
+    verified = _verify_live_web_folder(
+        live_dir,
+        require_search_counts=require_search_counts,
+        required_modules=tuple(m for m in prepared.ordered if m in WEB_LOOKUP_MODULES),
+    )
+    if verified is None:
+        raise Refused(
+            "The earlier run's web lookup artifacts are missing or invalid; "
+            "start a new run from these files instead."
+        )
+    return verified
+
+
 def _build_resume_plan(
     layout: Layout,
     old_record: runs.Record,
@@ -2879,30 +2972,12 @@ def _build_resume_plan(
         expected_web_lookup=exp_lookup,
         origin=(layout, old_record),
     )
-    live_web_files: tuple[tuple[str, str], ...] = ()
-    live_dir = old_run_dir / "live"
-    lookup_modules = web_lookup_modules(prepared.ordered, exp_lookup, prepared.plan.run.case_kind)
-    if (
-        require_search_counts
-        or lookup_modules
-        or (
-            any(module in WEB_LOOKUP_MODULES for module in prepared.ordered)
-            and os.path.lexists(live_dir / "web")
-        )
-    ):
-        verified = _verify_live_web_folder(
-            live_dir,
-            require_search_counts=require_search_counts,
-            required_modules=tuple(m for m in prepared.ordered if m in WEB_LOOKUP_MODULES),
-        )
-        if verified is None:
-            raise Refused(
-                "The earlier run's web lookup artifacts are missing or invalid; "
-                "start a new run from these files instead."
-            )
-        live_web_files = verified
+    live_web_files = _collect_live_web_files(
+        old_run_dir, prepared, exp_lookup, require_search_counts
+    )
     reused = {h.module_id for h in accepted_list}
-    remaining = tuple(m for m in prepared.ordered if m not in reused)
+    task_order, _ = _task_plan(prepared)
+    remaining = tuple(m for m in task_order if m not in reused)
     est_rem, fresh_cap, est_note = _compute_resume_budget(
         old_record, prepared, remaining, balanced, cap_ceiling
     )

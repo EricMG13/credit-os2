@@ -116,13 +116,15 @@ describe.each([
 });
 
 describe("what stays read-only on a service", () => {
-  it("AI and cost: every part's switch is disabled, with its reason", async () => {
+  it("AI: every part's switch is disabled, with its reason and zero spend bar", async () => {
     serve(read({ scenes: [fixture.slice.scenes[0]] }));
     showLive("#/signal/main/settings/ai");
     await screen.findByRole("heading", { level: 1, name: "Settings" });
     const parts = screen.getAllByRole("switch");
     expect(parts).toHaveLength(3);
     for (const part of parts) expect(part).toBeDisabled();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/USD|\$|Monthly Signal AI/)).toBeNull();
     expect(screen.queryByRole("button", { name: /cap|approve|pause/i })).toBeNull();
   });
 

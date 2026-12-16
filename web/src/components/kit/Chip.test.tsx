@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MotionConfig, MotionGlobalConfig } from "motion/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ChipGroup, RemovableChip } from "./Chip";
+import { ChipGroup, RemovableChip, RemovableChips } from "./Chip";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  MotionGlobalConfig.skipAnimations = true;
+  vi.restoreAllMocks();
+});
 
 it("draws All and each choice as pressed-state buttons in one labelled group", () => {
   const onChange = vi.fn();
@@ -54,4 +60,61 @@ it("wraps a long filter chip inside its column and keeps the remove mark in view
   expect(chip).toHaveClass("max-w-full", "break-words");
   expect(chip).toHaveAttribute("title", long);
   expect(chip.querySelector("svg")).toHaveClass("flex-none");
+});
+
+it("keeps RemovableChips in-flow until the last exiting chip finishes", async () => {
+  MotionGlobalConfig.skipAnimations = false;
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(32);
+
+  function railClass(vis: boolean) {
+    return vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0";
+  }
+
+  function Rail({ reduced }: { reduced: boolean }) {
+    const [items, setItems] = useState(["Telecoms"]);
+    const clear = () => {
+      setItems([]);
+    };
+    return (
+      <MotionConfig reducedMotion={reduced ? "always" : "user"}>
+        <RemovableChips
+          label="Active filters"
+          className={railClass}
+          items={items.map((label) => ({ key: label, label, onRemove: clear }))}
+          focusFallback={() => null}
+        />
+      </MotionConfig>
+    );
+  }
+
+  const mountRail = () => {
+    const view = render(<Rail reduced={false} />);
+    const chip = screen.getByRole("button", { name: "Remove filter Telecoms" });
+    const rail = chip.closest("div");
+    if (!rail) throw new Error("Expected RemovableChips rail div");
+    return { ...view, chip, rail };
+  };
+
+  const a = mountRail();
+  expect(a.rail).toHaveClass("relative");
+  fireEvent.click(a.chip);
+  expect(a.rail).toHaveClass("relative");
+  expect(a.rail).not.toHaveClass("absolute");
+  expect(a.rail.style.minHeight).toBe("32px");
+  expect(a.container.querySelector('[data-motion="leaving"]')).not.toBeNull();
+  await waitFor(() => {
+    expect(a.container.querySelector('[data-motion="leaving"]')).toBeNull();
+    expect(a.rail).toHaveClass("absolute");
+    expect(a.rail.style.minHeight).toBe("");
+  });
+
+  cleanup();
+  const b = mountRail();
+  fireEvent.click(b.chip);
+  expect(b.rail).toHaveClass("relative");
+  expect(b.rail.style.minHeight).toBe("32px");
+  b.rerender(<Rail reduced />);
+  expect(b.container.querySelector('[data-motion="leaving"]')).toBeNull();
+  expect(b.rail).toHaveClass("absolute");
+  expect(b.rail.style.minHeight).toBe("");
 });

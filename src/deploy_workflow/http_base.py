@@ -213,6 +213,11 @@ class Reply(Exception):  # control flow: it carries the response, not a failure
         cookies: tuple[str, ...] = (),
     ) -> None:
         super().__init__(status)
+        if isinstance(cookies, (str, bytes, bytearray, Mapping)):
+            raise TypeError(
+                "cookies must be a sequence of Set-Cookie strings, not str, bytes, bytearray, "
+                "or Mapping"
+            )
         self.status, self.body, self.headers = status, body, headers or {}
         self.cookies = tuple(cookies)
 

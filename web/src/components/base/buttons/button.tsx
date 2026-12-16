@@ -9,12 +9,20 @@ import { cx, sortCx } from "@/utils/cx";
 import type { IconProps } from "@/utils/is-react-component";
 import { isReactComponent } from "@/utils/is-react-component";
 
+const SURFACE_DISABLED = [
+  "disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled",
+  "disabled:before:inset-0 disabled:before:rounded-lg disabled:before:border disabled:before:border-border-subtle disabled:before:mask-none disabled:before:pointer-events-none",
+].join(" ");
+
+const LINK_DISABLED =
+  "disabled:text-text-disabled disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled disabled:hover:*:data-text:decoration-transparent";
+
 export const styles = sortCx({
   common: {
     root: [
       "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2",
       // Disabled styles
-      "disabled:cursor-not-allowed disabled:opacity-50",
+      "disabled:cursor-not-allowed",
       // Same as `icon` but for SSR icons that cannot be passed to the client as functions.
       "*:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all",
     ].join(" "),
@@ -47,6 +55,7 @@ export const styles = sortCx({
         "before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0%",
         // Icon styles
         "*:data-icon:text-white/60 hover:*:data-icon:text-white/70",
+        SURFACE_DISABLED,
       ].join(" "),
     },
     secondary: {
@@ -56,6 +65,7 @@ export const styles = sortCx({
         "before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none",
         // Icon styles
         "*:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
+        SURFACE_DISABLED,
       ].join(" "),
     },
     tertiary: {
@@ -63,6 +73,17 @@ export const styles = sortCx({
         "text-tertiary hover:bg-primary_hover hover:text-tertiary_hover data-loading:bg-primary_hover",
         // Icon styles
         "*:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
+        SURFACE_DISABLED,
+      ].join(" "),
+    },
+    "action-subtle": {
+      root: [
+        "bg-action-subtle text-pastel-blue-ink hover:bg-action-subtle-hover data-loading:bg-action-subtle-hover",
+        // G-18: the 1 px theme-aware edge is drawn on the before layer, so there is no shadow, ring or layout change.
+        "before:inset-0 before:rounded-lg before:border before:border-success-edge before:pointer-events-none",
+        // Icon styles
+        "*:data-icon:text-pastel-blue-ink",
+        SURFACE_DISABLED,
       ].join(" "),
     },
     "link-color": {
@@ -72,6 +93,7 @@ export const styles = sortCx({
         "*:data-text:underline *:data-text:decoration-transparent hover:*:data-text:decoration-fg-brand-secondary_alt",
         // Icon styles
         "*:data-icon:text-fg-brand-secondary_alt hover:*:data-icon:text-fg-brand-secondary_hover",
+        LINK_DISABLED,
       ].join(" "),
     },
     "link-gray": {
@@ -81,6 +103,7 @@ export const styles = sortCx({
         "*:data-text:underline *:data-text:decoration-transparent *:data-text:underline-offset-2 hover:*:data-text:decoration-current",
         // Icon styles
         "*:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
+        LINK_DISABLED,
       ].join(" "),
     },
     "link-destructive": {
@@ -90,6 +113,7 @@ export const styles = sortCx({
         "*:data-text:underline *:data-text:decoration-transparent *:data-text:underline-offset-2 hover:*:data-text:decoration-current",
         // Icon styles
         "*:data-icon:text-fg-error-secondary hover:*:data-icon:text-fg-error-primary",
+        LINK_DISABLED,
       ].join(" "),
     },
     "primary-destructive": {
@@ -99,6 +123,7 @@ export const styles = sortCx({
         "before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0%",
         // Icon styles
         "*:data-icon:text-white/60 hover:*:data-icon:text-white/70",
+        SURFACE_DISABLED,
       ].join(" "),
     },
   },

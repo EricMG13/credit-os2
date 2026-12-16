@@ -488,6 +488,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
     show_costs: bool = True,
+    snapshot_assets_dir: Path | None = None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -516,18 +517,33 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     if path.startswith(sources.PREFIX):
         return _source_reply(layout, url)
     return _connected_report_reply(
-        layout, path, url, market_desk=market_desk, signal_root=signal_root
+        layout,
+        url,
+        market_desk=market_desk,
+        signal_root=signal_root,
+        snapshot_assets_dir=snapshot_assets_dir,
     )
+
+
+def _deliverable_reply(
+    match: re.Match[str], layout: Layout, query: str, assets_dir: Path | None
+) -> http_base.Reply:
+    snapshot = _run_publication(layout, match[1])
+    if match.re is deliverables.REVIEW:
+        return deliverables.review_reply(match, layout, REPORT_FOLDER, snapshot)
+    serving = deliverables.Serving(query=query, assets_dir=assets_dir)
+    return deliverables.reply(match, layout, REPORT_FOLDER, snapshot, serving)
 
 
 def _connected_report_reply(
     layout: Layout,
-    path: str,
     url: SplitResult,
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
+    snapshot_assets_dir: Path | None = None,
 ) -> http_base.Reply | None:
+    path = url.path
     if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
         body = coverage.coverage_for_layout(layout, desk=market_desk, signal_root=signal_root)
         return http_base.Reply(200, body, {"Cache-Control": "no-store"})
@@ -535,9 +551,7 @@ def _connected_report_reply(
         snapshot = _run_publication(layout, match[1])
         return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
     if match := deliverables.SNAPSHOT.fullmatch(path) or deliverables.REVIEW.fullmatch(path):
-        snapshot = _run_publication(layout, match[1])
-        serve = deliverables.review_reply if match.re is deliverables.REVIEW else deliverables.reply
-        return serve(match, layout, REPORT_FOLDER, snapshot)
+        return _deliverable_reply(match, layout, url.query, snapshot_assets_dir)
     if match := portfolio.PORTFOLIO.fullmatch(path):
         snapshot = _run_publication(layout, match[1], missing=None)
         basis = portfolio.attested(layout.runs, match[1], snapshot)
@@ -956,6 +970,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         market_desk=routes.market_desk,
         signal_root=routes.signal.loop.root if routes.signal is not None else None,
         show_costs=may_see_costs(handler.accounts, handler.account),
+        snapshot_assets_dir=routes.dist / "snapshot-assets",
     )
     if reply is not None:
         raise reply
@@ -989,7 +1004,7 @@ def _handler(
 
         def send_reply(self, reply: http_base.Reply) -> None:
             renewed, self.renewed = self.renewed, None  # taken once: an error reply never renews
-            if renewed is not None and self.accounts is not None:
+            if renewed is not None and self.accounts is not None and reply.status < 500:
                 reply = with_renewal(self, reply, renewed, self.accounts)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
@@ -997,8 +1012,8 @@ def _handler(
                 body = json.dumps(reply.body, ensure_ascii=False).encode("utf-8")
                 headers = {
                     "Content-Type": http_base.JSON,
+                    **{k: v for k, v in reply.headers.items() if k.lower() != "cache-control"},
                     "Cache-Control": "no-store",
-                    **reply.headers,
                 }
             cookies = reply.cookies
             response = http_base.Reply(reply.status, body, headers, cookies=cookies)
