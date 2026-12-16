@@ -33,10 +33,11 @@ import {
 import { isEligibleRun, seriesWithRevisionRecovery } from "./workbenchApi";
 import type { LocalTrace, QueryRow, SeriesRequest, TraceOperand } from "./workbenchTypes";
 
+const DEFAULT_TEMPLATE = "Leverage Path";
 const COMBO = "Revenue Bars + Margin Line";
 const FORECAST = "Trailing vs Forecast Leverage";
 const PRESETS: Record<string, string[]> = {
-  "Leverage Path": ["net_debt_to_ebitda"],
+  [DEFAULT_TEMPLATE]: ["net_debt_to_ebitda"],
   "Gross & EBITDA Margin Progression": ["gross_margin", "ebitda_margin"],
   "FCF & Cash Conversion": ["fcf", "fcf_conversion"],
   [FORECAST]: ["net_debt_to_ebitda"],
@@ -95,6 +96,7 @@ function MultiSelectPicker({
   onChange,
   showChips = false,
   allowClear = false,
+  max,
 }: {
   label: string;
   value: string[];
@@ -102,12 +104,14 @@ function MultiSelectPicker({
   onChange: (next: string[]) => void;
   showChips?: boolean;
   allowClear?: boolean;
+  max?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const focusFirstRef = useRef(false);
   const labelId = useId();
   const panelId = useId();
@@ -115,19 +119,22 @@ function MultiSelectPicker({
     setOpen(false);
     setQuery("");
   };
+  const onBlur = ({ currentTarget, relatedTarget }: React.FocusEvent<HTMLDivElement>) => {
+    if (open && relatedTarget instanceof Node && !currentTarget.contains(relatedTarget)) close();
+  };
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       if (!(event.target instanceof Node && rootRef.current?.contains(event.target))) close();
     };
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      triggerRef.current?.focus();
+    };
     const onPanelKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        triggerRef.current?.focus();
-        return;
-      }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const panel = panelRef.current;
       if (!panel) return;
@@ -139,12 +146,8 @@ function MultiSelectPicker({
       const active = document.activeElement;
       const current = active instanceof HTMLInputElement ? inputs.indexOf(active) : -1;
       const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next =
-        current < 0
-          ? delta > 0
-            ? 0
-            : inputs.length - 1
-          : (current + delta + inputs.length) % inputs.length;
+      const fb = delta > 0 ? 0 : inputs.length - 1;
+      const next = current < 0 ? fb : (current + delta + inputs.length) % inputs.length;
       inputs[next]?.focus();
     };
     const panel = panelRef.current;
@@ -153,18 +156,24 @@ function MultiSelectPicker({
       panel.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')?.focus();
     }
     document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onDocKeyDown);
     panel?.addEventListener("keydown", onPanelKeyDown);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onDocKeyDown);
       panel?.removeEventListener("keydown", onPanelKeyDown);
     };
   }, [open]);
 
+  const atCap = max !== undefined && value.length >= max;
   const toggleOption = (key: string) => {
-    const next = value.includes(key)
-      ? value.filter((item) => item !== key)
-      : options.map(([k]) => k).filter((k) => value.includes(k) || k === key);
-    onChange(next);
+    if (value.includes(key)) {
+      onChange(value.filter((item) => item !== key));
+      return;
+    }
+    if (atCap) return;
+    const next = options.map(([k]) => k).filter((k) => value.includes(k) || k === key);
+    onChange(max !== undefined ? next.slice(0, max) : next);
   };
 
   const trimmed = query.trim().toLowerCase();
@@ -182,7 +191,7 @@ function MultiSelectPicker({
   const triggerText = showChips
     ? selectedLabels.length
       ? `${String(selectedLabels.length)} selected`
-      : "Select issuers"
+      : `Select ${label.toLowerCase()}`
     : summary;
   const chipItems: RemovableChipItem[] = showChips
     ? selOpts.map(([key, text]) => ({
@@ -194,63 +203,33 @@ function MultiSelectPicker({
       }))
     : [];
   const selectAll = () => {
-    const keys = new Set(filtered.map(([k]) => k));
-    const all = options.map(([k]) => k);
-    onChange(trimmed ? all.filter((k) => value.includes(k) || keys.has(k)) : all);
+    const picks = filtered.map(([k]) => k).filter((k) => !value.includes(k));
+    const combined = value.concat(picks);
+    const keep = new Set(max !== undefined ? combined.slice(0, max) : combined);
+    onChange(options.map(([k]) => k).filter((k) => keep.has(k)));
   };
-  const triggerCls = [
-    "inline-flex min-h-8 w-fit max-w-full cursor-pointer items-center justify-between gap-2",
-    "rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-left text-small",
-    "text-text-primary",
-    focusRing,
-  ].join(" ");
-  const searchCls = [
-    "min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2.5",
-    "text-small text-text-primary placeholder:text-text-small-strong",
-    focusRing,
-  ].join(" ");
-  const actCls = [
-    "cursor-pointer rounded-ds-xs px-1.5 py-0.5 font-medium hover:bg-surface-subtle",
-    focusRing,
-  ].join(" ");
-  const clearCls = [
-    actCls,
-    "text-text-small-strong disabled:cursor-not-allowed disabled:text-text-disabled",
-  ].join(" ");
-  const chevCls = [
-    "size-4 shrink-0 text-text-secondary transition-transform duration-150",
-    open ? "rotate-180" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const actCls =
+    "inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-ds-xs px-2 font-medium hover:bg-surface-subtle disabled:cursor-not-allowed disabled:text-text-disabled outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2";
+  const capNote = max !== undefined ? ` (max ${String(max)})` : "";
   return (
-    <div
-      ref={rootRef}
-      className="relative grid gap-1.5"
-      onBlur={(event) => {
-        const next = event.relatedTarget;
-        if (open && next instanceof Node && !rootRef.current?.contains(next)) close();
-      }}
-    >
+    <div className="grid gap-1.5">
       <span id={labelId} className="text-small text-text-small-strong">
         {label}
       </span>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-label={`${label}: ${summary}`}
-        className={triggerCls}
-        onClick={() => {
-          if (open) close();
-          else setOpen(true);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.preventDefault();
-            close();
-          } else if (event.key === "ArrowDown") {
+      <div ref={rootRef} className="relative" onBlur={onBlur}>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-label={`${label}: ${summary}`}
+          className="inline-flex min-h-8 w-fit max-w-full cursor-pointer items-center justify-between gap-2 rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-left text-small text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+          onClick={() => {
+            if (open) close();
+            else setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown") return;
             event.preventDefault();
             if (open) {
               panelRef.current
@@ -260,84 +239,106 @@ function MultiSelectPicker({
               focusFirstRef.current = true;
               setOpen(true);
             }
-          }
-        }}
-      >
-        <span className="truncate">{triggerText}</span>
-        <ChevronDown aria-hidden="true" className={chevCls} />
-      </button>
-      {showChips && chipItems.length > 0 && (
+          }}
+        >
+          <span className="truncate" title={triggerText}>
+            {triggerText}
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            className={
+              open
+                ? "size-4 shrink-0 rotate-180 text-text-secondary transition-transform duration-150"
+                : "size-4 shrink-0 text-text-secondary transition-transform duration-150"
+            }
+          />
+        </button>
+        {open && (
+          <div
+            ref={panelRef}
+            id={panelId}
+            role="group"
+            aria-labelledby={labelId}
+            className="absolute top-full left-0 z-40 mt-1 grid w-[300px] min-w-[280px] max-w-[340px] gap-2 rounded-ds-md border border-border-subtle bg-surface-card p-2.5 shadow-2"
+          >
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+              }}
+              placeholder={`Search ${label.toLowerCase()}`}
+              aria-label={`Search ${label}`}
+              className={`${field} w-full px-2.5 placeholder:text-text-small-strong`}
+            />
+            <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-1.5 text-caption">
+              <span className="text-text-small-strong tabular-nums">
+                {`${String(value.length)} of ${String(options.length)}${capNote}`}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={atCap}
+                  className={`${actCls} text-text-link`}
+                  onClick={selectAll}
+                >
+                  Select all
+                </button>
+                {allowClear && (
+                  <button
+                    type="button"
+                    disabled={value.length === 0}
+                    className={`${actCls} text-text-small-strong`}
+                    onClick={() => {
+                      searchRef.current?.focus();
+                      onChange([]);
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid max-h-56 gap-0.5 overflow-y-auto">
+              {!filtered.length && (
+                <p className="px-2 py-2 text-caption text-text-small-strong">
+                  {`No matching ${label.toLowerCase()}.`}
+                </p>
+              )}
+              {filtered.map(([key, text]) => {
+                const checked = value.includes(key);
+                return (
+                  <label
+                    key={key}
+                    className="flex min-h-8 cursor-pointer items-center gap-2 rounded-ds-sm px-2 py-1 text-small text-text-primary hover:bg-surface-subtle has-[:disabled]:cursor-not-allowed has-[:disabled]:text-text-disabled"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!checked && atCap}
+                      onChange={() => {
+                        toggleOption(key);
+                      }}
+                      className={`size-4 accent-[var(--color-action)] ${focusRing}`}
+                    />
+                    <span className="truncate" title={text}>
+                      {text}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+      {showChips && (
         <RemovableChips
           label={`Selected ${label}`}
           items={chipItems}
           focusFallback={() => triggerRef.current}
-          className="gap-1.5"
+          className={(has) => (has ? "gap-1.5" : "pointer-events-none -mt-1.5 h-0 overflow-hidden")}
         />
-      )}
-      {open && (
-        <div
-          ref={panelRef}
-          id={panelId}
-          role="group"
-          aria-labelledby={labelId}
-          className="absolute top-full left-0 z-20 mt-1 grid w-[300px] min-w-[280px] max-w-[340px] gap-2 rounded-ds-md border border-border-subtle bg-surface-card p-2.5 shadow-2"
-        >
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-            }}
-            placeholder={`Search ${label.toLowerCase()}`}
-            aria-label={`Search ${label}`}
-            className={searchCls}
-          />
-          <div className="flex items-center justify-between gap-2 border-b border-border-hairline pb-1.5 text-caption">
-            <span className="text-text-small-strong tabular-nums">
-              {`${String(value.length)} of ${String(options.length)}`}
-            </span>
-            <div className="flex items-center gap-2">
-              <button type="button" className={`${actCls} text-text-link`} onClick={selectAll}>
-                Select all
-              </button>
-              {allowClear && (
-                <button
-                  type="button"
-                  disabled={value.length === 0}
-                  className={clearCls}
-                  onClick={() => {
-                    onChange([]);
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="grid max-h-56 gap-0.5 overflow-y-auto">
-            {!filtered.length && (
-              <p className="px-2 py-2 text-caption text-text-small-strong">
-                {`No matching ${label.toLowerCase()}.`}
-              </p>
-            )}
-            {filtered.map(([key, text]) => (
-              <label
-                key={key}
-                className="flex cursor-pointer items-center gap-2 rounded-ds-sm px-2 py-1 text-small text-text-primary hover:bg-surface-subtle"
-              >
-                <input
-                  type="checkbox"
-                  checked={value.includes(key)}
-                  onChange={() => {
-                    toggleOption(key);
-                  }}
-                  className={`size-4 accent-[var(--color-action)] ${focusRing}`}
-                />
-                <span className="truncate">{text}</span>
-              </label>
-            ))}
-          </div>
-        </div>
       )}
     </div>
   );
@@ -350,7 +351,10 @@ const TONE_KEY: Record<string, string> = {
   ebitda: "adjusted_ebitda",
 };
 const ARROW = <span aria-hidden="true" className="text-caption text-text-small-strong">→</span>;
-const MODES = [{ key: "chart", label: "Chart" }, { key: "table", label: "Data Table" }];
+const MODES = [
+  { key: "chart", label: "Chart" },
+  { key: "table", label: "Data Table" },
+];
 
 function formatSummaryDelta(rawDelta: string | null, unit: string | null | undefined, tx: string) {
   if (rawDelta == null) return "–";
@@ -370,7 +374,7 @@ const id = (line: { entity: string; metric: string }) => JSON.stringify([line.en
 
 export function OverlaidTrendsView(p: Props) {
   const { snapshotRevision, cohortRevision, getRevision, reloadRevision } = p;
-  const [template, setTemplate] = useState("Leverage Path");
+  const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
   const [custom, setMetrics] = useState<string[]>();
   const [periodKind, setPeriodKind] = useState("");
   const [controls, setControls] = useState(true);
@@ -701,9 +705,12 @@ export function OverlaidTrendsView(p: Props) {
         label: "Issuers",
         value: entities,
         options: [...names],
-        onChange: setPicked,
+        onChange: (next: string[]) => {
+          setPicked(next.slice(0, 10));
+        },
         showChips: true,
         allowClear: true,
+        max: 10,
       });
   const inputs = [
     single("Chart template", template, choices(Object.keys(PRESETS)), choose),
@@ -715,6 +722,7 @@ export function OverlaidTrendsView(p: Props) {
         value: metrics,
         options: Object.entries(labels),
         onChange: pickMetrics,
+        max: 6,
       }),
     single(
       "Period kind",
@@ -754,17 +762,25 @@ export function OverlaidTrendsView(p: Props) {
     className: table ? "cs-cov-table-wrap grid gap-4" : "grid min-w-0 gap-6",
   };
   const retry = setAttempt.bind(null, attempt + 1);
-  const onClick = setControls.bind(null, !controls);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocusRef = useRef(false);
+  useEffect(() => {
+    if (!restoreToggleFocusRef.current) return;
+    restoreToggleFocusRef.current = false;
+    toggleRef.current?.focus();
+  }, [controls]);
+  const onClick = () => {
+    restoreToggleFocusRef.current = true;
+    setControls((was) => !was);
+  };
   const close = setTrace.bind(null, undefined);
   const detail = data && trace?.snapshotRevision === cohortRevision ? trace : null;
   const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(detail);
   const diffList = (a: readonly string[], b: readonly string[]) =>
     a.length !== b.length || a.some((v) => !b.includes(v));
-  const customTemplate =
-    template !== "Leverage Path" ||
-    (custom !== undefined && diffList(custom, PRESETS["Leverage Path"] ?? []));
   const activeCount = [
-    customTemplate,
+    template !== DEFAULT_TEMPLATE ||
+      (custom !== undefined && diffList(custom, PRESETS[DEFAULT_TEMPLATE] ?? [])),
     picked !== undefined && diffList(entities, defaults.slice(0, combo ? 1 : 10)),
     periodKind !== "",
     transform !== "raw",
@@ -776,19 +792,14 @@ export function OverlaidTrendsView(p: Props) {
   const anchorSub = anchorPeriod
     ? `Base: ${compactPeriodLabel(anchorPeriod, allPeriods)} = ${percent ? "0.0%" : "100"}`
     : null;
-  const toggleCls = [
-    "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm",
-    "border border-border-hairline bg-surface-card text-text-secondary shadow-none",
-    "transition-colors hover:bg-surface-subtle hover:text-text-primary",
-    focusRing,
-  ].join(" ");
   const toggleBtn = (
     <button
+      ref={toggleRef}
       type="button"
       aria-expanded={controls}
       aria-label={controls ? "Hide controls" : "Show controls"}
       title={controls ? "Hide controls" : "Show controls"}
-      className={toggleCls}
+      className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border border-border-hairline bg-surface-card text-text-secondary shadow-none transition-colors hover:bg-surface-subtle hover:text-text-primary outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2"
       onClick={onClick}
     >
       <Sliders04 aria-hidden="true" className="size-4" />
