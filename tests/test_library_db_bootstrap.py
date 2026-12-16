@@ -587,3 +587,73 @@ def test_signal_run_changes_reads_from_sqlite_without_data_js(
     assert data_js_opens == 0
     assert len(body["runChanges"]) == 1
     assert body == expected
+
+
+def test_live_restart_reconciles_offline_added_and_removed_runs(
+    workspace: tuple[Layout, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, web = workspace
+    retained_run(layout)
+    calls = _record_publishes(monkeypatch)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+    assert update_library.published_by_current_inputs(layout.engine)
+
+    make_run(layout.engine, "offline-run", issuer_id="off", issuer_name="Offline Issuer")
+    assert not update_library.published_by_current_inputs(layout.engine)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine, layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert {run["id"] for run in cards["catalogue"]["real"]} == {FOLDER, "offline-run"}
+    assert update_library.published_by_current_inputs(layout.engine)
+
+    with serving(layout, web):
+        assert calls == [layout.engine, layout.engine]
+
+    shutil.rmtree(layout.runs / "offline-run")
+    assert not update_library.published_by_current_inputs(layout.engine)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine, layout.engine, layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+
+
+def test_publish_after_discover_toctou_detects_added_run(
+    workspace: tuple[Layout, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, web = workspace
+    retained_run(layout)
+    calls = _record_publishes(monkeypatch)
+    real_new_publication = update_library._new_publication
+    added = False
+
+    def add_run_before_commit(
+        engine: Path,
+        discovered: update_library.Discovered,
+        old: update_library.PriorPublication,
+        build: update_library.BuildOptions,
+    ) -> update_library.Publication:
+        nonlocal added
+        if not added:
+            added = True
+            make_run(engine, "late-run", issuer_id="late", issuer_name="Late Issuer")
+        return real_new_publication(engine, discovered, old, build)
+
+    monkeypatch.setattr(update_library, "_new_publication", add_run_before_commit)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert [run["id"] for run in cards["catalogue"]["real"]] == [FOLDER]
+    assert not update_library.published_by_current_inputs(layout.engine)
+
+    with serving(layout, web) as server:
+        assert calls == [layout.engine, layout.engine]
+        cards = get(_Client(server), "/connected/library")
+        assert {run["id"] for run in cards["catalogue"]["real"]} == {FOLDER, "late-run"}
+    assert update_library.published_by_current_inputs(layout.engine)

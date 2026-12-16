@@ -753,16 +753,58 @@ def _build_digests(
     }
 
 
+def _shown_name(name: str) -> str:
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _workspace_run_entries(workspace: Path) -> dict[str, Path | None]:
+    root = workspace / "runs"
+    if not root.is_dir():
+        return {}
+    entries: dict[str, Path | None] = {}
+    for folder in sorted(root.iterdir(), key=lambda path: path.name):
+        name = folder.name
+        if name.startswith("."):
+            continue
+        shown = _shown_name(name)
+        if folder.is_symlink() or folder.is_junction():
+            entries[shown] = None
+        elif folder.is_dir():
+            entries[shown] = folder
+    return entries
+
+
+def _excluded_marker(workspace: Path, path: Path | None) -> str:
+    if path is None:
+        return "link"
+    try:
+        return _run_fingerprint(workspace, path)
+    except OSError as error:
+        return f"oserror:{type(error).__name__}"
+
+
+def _runs_digest_from_markers(markers: list[tuple[str, str]]) -> str:
+    return _digest([[name, marker] for name, marker in markers])
+
+
+def _runs_digest(workspace: Path) -> str:
+    entries = _workspace_run_entries(workspace)
+    return _runs_digest_from_markers(
+        [(name, _excluded_marker(workspace, path)) for name, path in entries.items()]
+    )
+
+
 def published_by_current_inputs(workspace: Path) -> bool:
-    """False when ``library.db`` was built from other publisher, method or visual inputs, or its
-    record of them cannot be read (logged; the next publish rebuilds or refuses it)."""
+    """False when ``library.db`` was built from other publisher, method, visual or run inputs,
+    or its record of them cannot be read (logged; the next publish rebuilds or refuses it)."""
     try:
         with closing(library_store.open_db(workspace / "library", read_only=True)) as db:
             meta = library_store.read_meta(db)
-    except (LibraryStoreError, sqlite3.DatabaseError) as error:
+        runs_digest = _runs_digest(workspace)
+    except (LibraryStoreError, sqlite3.DatabaseError, OSError) as error:
         logging.getLogger(__name__).warning("Could not check the library publication: %s", error)
         return False
-    digests = _build_digests(_method_inputs(), visual_catalogue())
+    digests = {**_build_digests(_method_inputs(), visual_catalogue()), "runs_digest": runs_digest}
     return all(meta.get(key) == value for key, value in digests.items())
 
 
@@ -832,10 +874,11 @@ def _run_fingerprint(workspace: Path, run: Path) -> str:
 
 class Discovered:
     def __init__(self) -> None:
-        self.library = Library()
+        self.library: Library = Library()
         self.fingerprints: dict[str, str] = {}
         self.kept: PublicationParts = {}
         self.reused: set[str] = set()
+        self.runs_digest: str = ""
 
 
 def _admit_folder(
@@ -868,25 +911,32 @@ def _discover(
     old: PriorPublication,
 ) -> Discovered:
     result = Discovered()
-    root = workspace / "runs"
-    for folder in sorted(root.iterdir(), key=lambda path: path.name) if root.is_dir() else ():
-        name = folder.name
-        shown = name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-        if name.startswith("."):
-            continue
-        if folder.is_symlink() or folder.is_junction():
+    markers: list[tuple[str, str]] = []
+    for shown, folder in _workspace_run_entries(workspace).items():
+        if folder is None:
             result.library.excluded.append((shown, "a link to another folder; not followed"))
-        elif folder.is_dir():
-            _download_directory(workspace / "library" / "downloads" / name)
-            try:
-                record = _admit_folder(workspace, folder, method, old, result)
-                result.library.runs.append(record)
-            except Refused as error:
-                result.library.excluded.append((shown, str(error)))
-            except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
-                result.library.excluded.append(
-                    (shown, f"unreadable run record ({type(error).__name__})")
-                )
+            markers.append((shown, "link"))
+            continue
+        _download_directory(workspace / "library" / "downloads" / folder.name)
+        marker: str | None = None
+        try:
+            record = _admit_folder(workspace, folder, method, old, result)
+            result.library.runs.append(record)
+        except Refused as error:
+            result.library.excluded.append((shown, str(error)))
+        except OSError as error:
+            marker = result.fingerprints.get(folder.name) or f"oserror:{type(error).__name__}"
+            result.library.excluded.append(
+                (shown, f"unreadable run record ({type(error).__name__})")
+            )
+        except (ValueError, TypeError, KeyError, RecursionError) as error:
+            result.library.excluded.append(
+                (shown, f"unreadable run record ({type(error).__name__})")
+            )
+        if marker is None:
+            marker = result.fingerprints.get(folder.name) or _excluded_marker(workspace, folder)
+        markers.append((shown, marker))
+    result.runs_digest = _runs_digest_from_markers(markers)
     runs = result.library.runs
     library_index.mark_latest(runs)
     runs.sort(key=lambda run: run["id"])
@@ -1102,6 +1152,7 @@ def _run_row(part: dict[str, Any], old: Mapping[str, Any], listing: dict[str, An
         "publishedAt",
         "executionMode",
         "forecastWithheld",
+        "revisions",
     )
     summary = {name: run[name] for name in fields if name in run}
     summary.update(
@@ -1465,6 +1516,7 @@ def _new_publication(
         **build.digests,
         **{f"{key}_json": _compact(value) for key, value in values.items()},
         "catalogue_built_at": cat["built_at"],
+        "runs_digest": discovered.runs_digest,
     }
     result = Publication(discovered, [], [], set(), meta, data)
     for key, part in parts.items():

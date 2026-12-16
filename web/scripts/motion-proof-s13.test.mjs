@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import browserLauncher from "../../docs/design/preview/test-browser.cjs";
 import * as proof from "./motion-proof-s13.mjs";
 
-const { settleLimit, clippedRight, waitForPaletteMediaAtRest } = proof;
+const { settleLimit, clippedRight, waitForPaletteMediaAtRest, arm, measured } = proof;
 
 function framesFrom(times) {
   return times.map((time) => ({ time }));
@@ -114,3 +115,131 @@ test(
     }
   },
 );
+
+function makeS13Sandbox() {
+  const rafQueue = [];
+  const animations = [];
+  class FakeAnimation {
+    constructor(endTime) {
+      this._startTime = null;
+      this.playState = "running";
+      this.pending = true;
+      this.currentTime = 0;
+      this.effect = endTime === null ? null : { getComputedTiming: () => ({ endTime }) };
+    }
+    pause() {
+      this.playState = "paused";
+      this.pending = false;
+    }
+    play() {
+      this.playState = "running";
+      this.pending = false;
+    }
+    finish() {
+      this.playState = "finished";
+      this.pending = false;
+      this.currentTime = this.effect.getComputedTiming().endTime;
+    }
+  }
+  Object.defineProperty(FakeAnimation.prototype, "startTime", {
+    configurable: true,
+    get() {
+      return this._startTime;
+    },
+    set(value) {
+      this._startTime = value;
+      this.playState = "running";
+      this.pending = false;
+    },
+  });
+  const rect = () => ({ top: 0, left: 0, width: 10, height: 10 });
+  const host = { id: "opt-0", getBoundingClientRect: rect };
+  const marker = {
+    parentElement: host,
+    matches: (sel) => sel === "[data-motion]",
+    getAttribute: (name) => (name === "aria-hidden" ? "true" : null),
+    getBoundingClientRect: rect,
+  };
+  const root = {
+    querySelectorAll: () => [marker],
+    querySelector: () => ({ getAttribute: () => "opt-0" }),
+  };
+  const originalAnimate = function () {
+    const anim = new FakeAnimation(200);
+    animations.push(anim);
+    return anim;
+  };
+  const sandbox = {
+    Animation: FakeAnimation,
+    Element: { prototype: { animate: originalAnimate } },
+    DOMMatrixReadOnly: class {
+      isIdentity = true;
+    },
+    performance: Object.create({ now: () => 1000 }),
+    document: {
+      querySelector: () => root,
+      getAnimations: () => animations,
+    },
+    getComputedStyle: () => ({ opacity: "1", transform: "none", clipPath: "none" }),
+    requestAnimationFrame: (callback) => {
+      rafQueue.push(callback);
+      return rafQueue.length;
+    },
+    setTimeout,
+    queueMicrotask,
+    __motionProbe: {
+      sample: async () => ({ settled: true, overflow: false, atRest: [], frames: 1 }),
+    },
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  const page = {
+    isClosed: () => false,
+    evaluate: (fn, arg) => {
+      if (arg === undefined) return vm.runInContext(`(${fn.toString()})()`, context);
+      sandbox.__arg = arg;
+      return vm.runInContext(`(${fn.toString()})(window.__arg)`, context);
+    },
+  };
+  return { sandbox, page, rafQueue, animations, FakeAnimation, originalAnimate };
+}
+
+test("arm holds WAAPI animations across startTime and skips invalid effects", async () => {
+  const { sandbox, page, rafQueue, animations, FakeAnimation, originalAnimate } = makeS13Sandbox();
+  animations.push(new FakeAnimation(null), new FakeAnimation(Infinity));
+
+  await arm(page, ".cs-dialog", "palette");
+  const heldAnim = sandbox.Element.prototype.animate.call({});
+  heldAnim.startTime = 1000;
+  heldAnim.play();
+  await Promise.resolve();
+
+  assert.equal(heldAnim.playState, "paused");
+  assert.equal(heldAnim.currentTime, 0);
+
+  rafQueue.shift()();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(heldAnim.playState, "paused");
+  assert.ok(Math.abs(heldAnim.currentTime - 1000 / 60) < 1e-6);
+
+  sandbox.__s13Abort();
+  delete sandbox.performance.now;
+  assert.equal(heldAnim.playState, "running");
+  assert.equal(sandbox.Element.prototype.animate, originalAnimate);
+});
+
+test("measured restores performance.now and animate prototype when action throws", async () => {
+  const { sandbox, page, originalAnimate } = makeS13Sandbox();
+
+  await assert.rejects(
+    () =>
+      measured(page, ".cs-dialog", "palette", false, async () => {
+        sandbox.Element.prototype.animate.call({});
+        throw new Error("action failed");
+      }),
+    /action failed/u,
+  );
+  assert.equal(Object.hasOwn(sandbox.performance, "now"), false);
+  assert.equal(sandbox.performance.now(), 1000);
+  assert.equal(sandbox.Element.prototype.animate, originalAnimate);
+});

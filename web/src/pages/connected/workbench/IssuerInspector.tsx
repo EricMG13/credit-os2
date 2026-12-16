@@ -60,7 +60,9 @@ const tName = (r: Tranche) => {
 const figure = (v: string | number | null | undefined, unit: string) => {
   const written = s(v).trim();
   if (!written) return "–";
-  const shown = displayNumber(written, unit, "grid").replace(/(?:bps|%)(?=\)?$)/, "");
+  const raw = displayNumber(written, unit, "grid");
+  const suffix = unit === "bps" ? /bps(?=\)?$)/ : unit === "%" ? /%(?=\)?$)/ : null;
+  const shown = suffix ? raw.replace(suffix, "") : raw;
   return <span title={written}>{shown}</span>;
 };
 const cols: DataTableColumn<Tranche>[] = [

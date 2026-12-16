@@ -600,3 +600,45 @@ def test_the_quoting_function_alone_reads_back_as_the_sentences_figure(
     (own,) = (f for f in _figures(sentence, passage=True) if f.ccy)
     (back,) = _figures(f"It was {_written_amount(own)}.", passage=True)
     assert key_of(back) == key_of(own)
+
+
+@pytest.mark.parametrize(
+    ("form", "want_neg", "want_bracketed", "want_ccy"),
+    [
+        ("-JP¥500 million", True, False, "JPY"),
+        ("(JP¥500 million)", True, True, "JPY"),
+        ("-CN¥500 million", True, False, "CNY"),
+        ("-￥500 million", True, False, "¥"),
+        ("-RMB¥500 million", True, False, "CNY"),
+    ],
+)
+def test_negative_and_bracketed_yen_forms_preserve_sign_brackets_and_quote(
+    form: str, want_neg: bool, want_bracketed: bool, want_ccy: str
+) -> None:
+    from deploy_workflow.prose_checks import _figures, _written_amount
+
+    (fig,) = _figures(f"Outflow was {form}.", passage=True)
+    assert fig.negative is want_neg
+    assert fig.bracketed is want_bracketed
+    assert fig.ccy == want_ccy
+    assert _written_amount(fig) == form
+    (issue,) = refusals(f"Outflow was {form}.", column("Value", "-USD 500 million"))
+    assert f'"{form}" does not match' in issue
+    if want_bracketed:
+        (bracket_issue,) = issues(f"Outflow was {form}.", column("Value", "JP¥500 million"))
+        assert "alone in brackets" in bracket_issue
+    else:
+        assert len(issues(f"Outflow was {form}.", column("Value", "JP¥500 million"))) == 1
+
+
+def test_non_usd_row_does_not_tag_table_row_as_usd() -> None:
+    tbl = "| Category | USD millions |\n| --- | --- |\n| Non-USD debt | 486 |"
+    assert issues("Debt was EUR 486 million.", tbl) == ()
+
+
+@pytest.mark.parametrize("acronym", ["SCR", "Group SAR", "IDR", "ILS"])
+def test_non_listed_iso_acronym_in_row_does_not_wipe_column_currency(acronym: str) -> None:
+    tbl = f"| Metric | EUR millions |\n| --- | --- |\n| {acronym} | 486 |"
+    assert issues("Metric was EUR 486 million.", tbl) == ()
+    (issue,) = issues("Metric was USD 486 million.", tbl)
+    assert "it holds that amount in EUR." in issue

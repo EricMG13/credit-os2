@@ -210,6 +210,11 @@ it("draws 3Y DM and YTM as the Screener rounds them, without the unit", async ()
   const legC = await draw(neg);
   expect(legC.dm).toHaveTextContent(/^\(120\)$/);
   expect(titled(legC.dm)).toEqual(["-120.4"]);
+  const pctInBps = await draw({ mid_ytm: "340bps", mid_3y_dm: "3.40%" });
+  expect(pctInBps.dm).toHaveTextContent(/^3\.40%$/);
+  expect(titled(pctInBps.dm)).toEqual(["3.40%"]);
+  expect(pctInBps.ytm).toHaveTextContent(/^340bps$/);
+  expect(titled(pctInBps.ytm)).toEqual(["340bps"]);
 });
 
 it.each([

@@ -402,3 +402,90 @@ def test_the_cell_a_held_only_message_offers_clears_the_issue(
     (issue,) = figure_issues(handoff(passage, held), exact=exact)
     (cell,) = re.findall(r"table cell of its own, without brackets, for example `([^`]*)`", issue)
     assert figure_issues(handoff(passage, held, cell), exact=exact) == ()
+
+
+@pytest.mark.parametrize("passage", ["Revenue was $1,534mm.", "Free cash flow was -$1,534mm."])
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "100 USDm (EUR 1,534 million)",
+        "100 USDm (EUR -1,534 million)",
+        "100 USDm, EUR 1,534 million",
+    ],
+)
+def test_cross_currency_note_does_not_back_usd_passage(passage: str, cell: str) -> None:
+    (issue,) = figure_issues(handoff(passage, cell))
+    assert "only in a note" not in issue
+    assert "it holds that amount in EUR" in issue or "does not match" in issue
+
+
+def test_bn_rounded_prose_matches_held_only_in_brackets_or_note_when_not_exact() -> None:
+    (bracket_issue,) = figure_issues(handoff("Revenue was $1.53bn.", "(1,534) USD million"))
+    assert "only in brackets, as (1,534) USD million" in bracket_issue
+    (note_issue,) = figure_issues(
+        handoff("Revenue was $1.53bn.", "100 USDm (USD 1,534 million of it)")
+    )
+    assert "only in a note beside a different table value" in note_issue
+    exact_issue = figure_issues(handoff("Revenue was $1.53bn.", "(1,534) USD million"), exact=True)
+    assert len(exact_issue) == 1
+
+
+def test_cp8_exact_examples_prefers_millions_over_bn_match() -> None:
+    text = handoff("Net debt (USD 6,261 million) rose.", "$6.261bn", "6,261 US$m")
+    (issue,) = figure_issues(text, exact=True)
+    assert "for example `$6,261mm`" in issue
+    assert "bn`" not in issue
+
+
+@pytest.mark.parametrize(
+    ("passage", "cells", "expected"),
+    [
+        ("Net debt (USD 6,260 million) rose.", ("$6.26bn", "6,260 US$m"), "$6,260mm"),
+        ("Net debt (USD 6,261 million) rose.", ("$6.26bn", "6,261 US$m"), "$6,261mm"),
+        ("Net debt (USD 1,000 million) rose.", ("$1bn", "1,000 US$m"), "$1,000mm"),
+        ("Net debt USD 6,260 million rose.", ("($6.26bn)", "(6,260) US$m"), "$6,260mm"),
+        (
+            "Net debt USD 6,260 million rose.",
+            ("100 US$m ($6.26bn of it)", "200 US$m (6,260 US$m of it)"),
+            "$6,260mm",
+        ),
+    ],
+)
+def test_cp8_exact_examples_never_offer_bn_even_when_bn_is_held(
+    passage: str, cells: tuple[str, ...], expected: str
+) -> None:
+    (issue,) = figure_issues(handoff(passage, *cells), exact=True)
+    assert f"for example `{expected}`" in issue
+    assert "bn`" not in issue
+
+
+@pytest.mark.parametrize(
+    ("cell", "want_ccys"),
+    [
+        ("100 USDm (EUR 1,534 million)", ["USD", "EUR"]),
+        ("100 USDm (EUR -1,534 million)", ["USD", "EUR"]),
+        ("100 USDm, EUR 1,534 million", ["USD", "EUR"]),
+        ("100 USDm (USD 1,534 million)", ["USD", "USD"]),
+        ("100 USDm (Can$1,534 million)", ["USD", None]),
+        ("100 USDm (EUR / USD 1,534 million)", ["USD", None]),
+        ("100 USDm (non-EUR 1,534 million)", ["USD", None]),
+    ],
+)
+def test_second_figure_after_unit_suffix_keeps_own_ccy_and_preserves_ambiguous_forms(
+    cell: str, want_ccys: list[str | None]
+) -> None:
+    assert [f.ccy for f in _figures(cell)] == want_ccys
+
+
+@pytest.mark.parametrize(("text", "want"), [("100 jpy million", "JPY"), ("100 cny million", "CNY")])
+def test_lowercase_jpy_and_cny_with_scale_match_ccy_consistently(text: str, want: str) -> None:
+    (fig,) = _figures(text)
+    assert fig.currency == want
+    assert fig.ccy == want
+
+
+def test_yen_symbol_bracket_suggestion_uses_no_space_after_sign() -> None:
+    (issue,) = figure_issues(handoff("Debt was (¥1,534mm).", "¥1,534mm"))
+    assert "for example `¥1.53bn`" in issue
+    (cp8_issue,) = figure_issues(handoff("Debt was (¥1,534mm).", "JPY 1,534 million"), exact=True)
+    assert "for example `¥1,534mm`" in cp8_issue

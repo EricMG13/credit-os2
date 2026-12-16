@@ -179,6 +179,8 @@ def schedule(facilities: Sequence[Facility], spans: Sequence[Span] | None = None
 
     `spans` places the maturity of repaid and expiring facilities, including undrawn removal.
     """
+    if spans is not None and len(spans) != 3:
+        raise ValueError("the schedule needs three forecast year spans")
     rows = []
     removed = [Decimal(0)] * 3
     with localcontext(cp2g._EXACT):

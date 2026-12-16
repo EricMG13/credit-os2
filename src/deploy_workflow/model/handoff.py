@@ -55,8 +55,10 @@ from deploy_vii.preparation import (
     NS,
     REL,
     WorkbookBudget,
+    last_ocr_had_failure,
     ocr_pdf_pages,
     pdf_page_text,
+    reset_last_ocr_failure,
     xlsx_content,
     xml_part,
 )
@@ -784,9 +786,20 @@ def _workbook_pages(raw: bytes) -> list[str]:
 # report opened (about 9.6 s for a 250-page PDF each time; VERIFICATION.md 2026-11-18). The least
 # recently read go once the kept text passes the limit. Kept in memory only: text kept on disk
 # would be read back unchecked.
-_PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = OrderedDict()
+class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
+    """In-memory page-text LRU; clearing it also resets transient OCR retry counters."""
+
+    def clear(self) -> None:
+        super().clear()
+        _OCR_TRANSIENT_FAILURES.clear()
+
+
+_PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = _PageTextCache()
 _PAGE_TEXT_LOCK = threading.Lock()
 _PAGE_TEXT_CHARS = 50_000_000
+_OCR_TRANSIENT_FAILURES: dict[tuple[str, bool, bool], int] = {}
+_MAX_TRANSIENT_OCR_RETRIES = 2
+_MAX_TRANSIENT_TRACKED = 256
 
 
 def _search_words(text: str) -> Iterator[str]:
@@ -835,20 +848,49 @@ def _all_words_search(pages: Sequence[str], query: str) -> str:
     return "\n".join(["no phrase match; pages with all words:", *hits])
 
 
+def _transient_ocr_failure(raw: bytes, pages: Sequence[str], *, ocr_failed: bool = False) -> bool:
+    return raw.startswith(b"%PDF") and (ocr_failed or any("OCR failed:" in page for page in pages))
+
+
+def _record_page_cache(
+    key: tuple[str, bool, bool], pages: tuple[str, ...], *, transient_failure: bool
+) -> None:
+    cache = not transient_failure
+    if transient_failure:
+        retries = _OCR_TRANSIENT_FAILURES.get(key, 0)
+        if retries >= _MAX_TRANSIENT_OCR_RETRIES:
+            _OCR_TRANSIENT_FAILURES.pop(key, None)
+            cache = True
+        else:
+            if key not in _OCR_TRANSIENT_FAILURES and (
+                len(_OCR_TRANSIENT_FAILURES) >= _MAX_TRANSIENT_TRACKED
+            ):
+                _OCR_TRANSIENT_FAILURES.pop(next(iter(_OCR_TRANSIENT_FAILURES)))
+            _OCR_TRANSIENT_FAILURES[key] = retries + 1
+    else:
+        _OCR_TRANSIENT_FAILURES.pop(key, None)
+    if cache:
+        _PAGE_TEXT[key] = pages
+        chars = sum(len(page) for texts in _PAGE_TEXT.values() for page in texts)
+        while chars > _PAGE_TEXT_CHARS and len(_PAGE_TEXT) > 1:
+            chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
+
+
 def _pages(name: str, raw: bytes) -> list[str]:
-    """The pages of a source, read once for the same bytes; a failure to read is not kept."""
+    """The pages of a source, read once for the same bytes; transient OCR errors retry briefly."""
     key = (hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv"))
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:
             _PAGE_TEXT.move_to_end(key)
             return list(kept)
+    reset_last_ocr_failure()
     pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
+    transient_failure = _transient_ocr_failure(
+        raw, pages, ocr_failed=raw.startswith(b"%PDF") and last_ocr_had_failure()
+    )
     with _PAGE_TEXT_LOCK:
-        _PAGE_TEXT[key] = pages
-        chars = sum(len(page) for texts in _PAGE_TEXT.values() for page in texts)
-        while chars > _PAGE_TEXT_CHARS and len(_PAGE_TEXT) > 1:
-            chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
+        _record_page_cache(key, pages, transient_failure=transient_failure)
     return list(pages)
 
 

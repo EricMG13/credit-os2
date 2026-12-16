@@ -42,6 +42,9 @@ export function EvidenceAuditDetails({
       className="min-w-0 lg:col-span-12"
       triggerClassName="w-full rounded-ds-lg! border border-border-subtle bg-surface-card px-5 py-3 text-h4 text-text-primary focus-visible:outline-focus"
     >
+      {/* Defer mounting until first open so closed Audit records do not render Script checks or
+          trigger eager getRun / artifact-list / unused-handoff fetches; once opened, keep mounted in
+          Expanding's hidden="until-found" panel so closing and beforematch reveal work. */}
       {opened && (
         <div className="mt-4 grid min-w-0 gap-4">
           {children}
