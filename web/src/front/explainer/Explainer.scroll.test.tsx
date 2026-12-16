@@ -113,6 +113,25 @@ describe("waiting for a scroll the page started", () => {
     expect(marked()).toEqual([STAGES[1]]);
   });
 
+  it("keeps the selected still when a previous scroll ends before the new scroll moves", async () => {
+    const start = inStage(4);
+    const pictures = await open(start);
+    fireEvent.click(stage(0));
+    moveTo(start, "scrollend");
+
+    expect(marked()).toEqual([STAGES[0]]);
+    expect(pictures).toEqual([
+      { scene: "flow", step: 4 },
+      { scene: "flow", step: 0 },
+    ]);
+
+    moveTo(inStage(2));
+    expect(pictures.at(-1)).toEqual({ scene: "flow", step: 0 });
+    moveTo(inStage(0), "scrollend");
+    moveTo(inStage(1));
+    expect(pictures.at(-1)).toEqual({ scene: "flow", step: 1 });
+  });
+
   it("ends when several small steps carry the window away from the target", async () => {
     const start = inStage(4);
     const pictures = await open(start);
