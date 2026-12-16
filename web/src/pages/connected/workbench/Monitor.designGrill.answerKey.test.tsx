@@ -191,7 +191,7 @@ it.each([
   [3, "4.001", "Technology3–4.00x–"],
   [5, "5.5", "Technology5–5.50x–"],
 ] as const)("H-2: sector count %i and exact median %s", (count, value, expected) => {
-  const records = [
+  const records: Partial<QueryRow>[] = [
     { "cp1.ratio.net_lev": lev("3.10") },
     { cp1: { ratio: { net_lev: lev("4.00") } } },
     { cp1: { ratio: { net_leverage: lev("5.00") } } },
