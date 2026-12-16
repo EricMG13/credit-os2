@@ -11,10 +11,13 @@ export const orDash = (value: string | null): string =>
 
 export const SELECTED = "bg-surface-selected ring-1 ring-inset ring-action";
 
-export const FIELD_BASE =
-  "min-h-8 rounded-ds-sm border border-border-hairline bg-transparent px-2 py-1 text-sm " +
-  "text-text-primary transition-colors duration-150 motion-reduce:transition-none " +
-  `hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card ${FOCUS_RING}`;
+// The quiet editable surface every Snapshot field shares; callers add size, padding and border.
+export const QUIET_SURFACE =
+  "rounded-ds-sm bg-transparent text-sm text-text-primary transition-colors duration-150 " +
+  "motion-reduce:transition-none hover:bg-surface-subtle focus:border-border-control " +
+  `focus:bg-surface-card ${FOCUS_RING}`;
+
+export const FIELD_BASE = `min-h-8 border border-border-hairline px-2 py-1 ${QUIET_SURFACE}`;
 
 export const FIELD = `${FIELD_BASE} w-full`;
 

@@ -193,13 +193,15 @@ export function SnapshotApp({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onBefore = () => {
+      cancelPrintFrames();
       flushSync(() => {
         setOpenTrace(null);
         setPrinting(true);
       });
     };
     const onAfter = () => {
-      setPrinting(false);
+      cancelPrintFrames();
+      if (!isPrintMedia()) setPrinting(false);
     };
     const onMedia = (event: MediaQueryListEvent) => {
       flushSync(() => {
@@ -216,7 +218,7 @@ export function SnapshotApp({
       window.removeEventListener("afterprint", onAfter);
       media?.removeEventListener("change", onMedia);
     };
-  }, []);
+  }, [cancelPrintFrames]);
   const handlePrint = useCallback(() => {
     cancelPrintFrames();
     setOpenTrace(null);
@@ -260,7 +262,6 @@ export function SnapshotApp({
   const edited = editedModelCount ?? evaluated.overrideCount + modelChangeCount;
   const textEditCount = countTextOverrides(analyst.inputs);
   const hasAnyAnalystEdit =
-    textEditCount > 0 ||
     hasEffectiveInputEdit(analyst.inputs) ||
     edited > 0 ||
     analyst.thesis.trim() !== "" ||
@@ -349,7 +350,11 @@ export function SnapshotApp({
             </div>
           </>
         )}
-        <RiskRubricStrip factors={payload.scorecard.factors} mode={effectiveMode} />
+        <RiskRubricStrip
+          factors={payload.scorecard.factors}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+        />
         <CreditSummaryCard
           narrative={payload.narrative}
           mode={effectiveMode}

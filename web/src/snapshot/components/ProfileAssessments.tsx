@@ -1,15 +1,8 @@
 // The issuer's profile as written, and the four qualitative assessments.
 import type { Dispatch, SetStateAction } from "react";
-import {
-  assessmentKey,
-  profileKey,
-  resetFieldOverride,
-  resolveField,
-  setFieldOverride,
-  shareholderKey,
-} from "../engines/editableFields";
+import { assessmentKey, profileKey, shareholderKey } from "../engines/editableFields";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
-import { EditableText } from "./EditableField";
+import { bindField, EditableText } from "./EditableField";
 import { Panel } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
@@ -30,7 +23,6 @@ function Term({
   inputs: Readonly<Record<string, string>>;
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
 }) {
-  const field = resolveField(inputs, inputKey, value);
   return (
     <div className="flex items-start justify-between gap-2 border-t border-border-hairline py-1">
       <div className="min-w-0 flex-1">
@@ -38,20 +30,8 @@ function Term({
         <dd className="text-sm text-text-primary">
           <EditableText
             label={term}
-            field={field}
             mode={mode}
-            onChange={(next) => {
-              setAnalyst((state) => ({
-                ...state,
-                inputs: setFieldOverride(state.inputs, inputKey, next, value),
-              }));
-            }}
-            onReset={() => {
-              setAnalyst((state) => ({
-                ...state,
-                inputs: resetFieldOverride(state.inputs, inputKey),
-              }));
-            }}
+            {...bindField(inputs, setAnalyst, inputKey, value)}
           />
         </dd>
       </div>

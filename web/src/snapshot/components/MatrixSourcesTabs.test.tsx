@@ -461,3 +461,33 @@ describe("F1-S3: Tabs 3 & 4 Reader purity, rubric Basis edit, and cross-tab sync
     expect(screen.queryByText(/Showing first 100 of/)).toBeNull();
   });
 });
+
+describe("F1-S5: Tab 1 rubric strip follows Tab 3 and Tab 3 table spacing", () => {
+  it("SW-ICS10-01: shows Tab 3 Basis edits in the Tab 1 risk rubric strip", async () => {
+    draw("#valuation");
+    const rubric = region("Risk rubric factors");
+    fireEvent.change(within(rubric).getByRole("textbox", { name: "Basis Scale factor" }), {
+      target: { value: "Updated scale basis" },
+    });
+    fireEvent.change(within(rubric).getByRole("textbox", { name: "Basis Position factor" }), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("link", { name: /^Snapshot/ }));
+    const strip = await screen.findByRole("region", { name: "Risk rubric" });
+    click("Scale factor: level 1");
+    click("Close");
+    expect(strip).toHaveTextContent("Scale factor. Updated scale basis");
+    expect(strip).not.toHaveTextContent("Scale rationale");
+    click("Position factor: level 2");
+    click("Close");
+    expect(strip).toHaveTextContent("Position factor. –");
+    expect(strip).not.toHaveTextContent("Position rationale");
+  });
+
+  it("P2: separates the Assessments table from the rubric factors in Edit and Reader", () => {
+    draw("#valuation");
+    expect(screen.getByTestId("rubric-assessments")).toHaveClass("mt-4");
+    click("Reader");
+    expect(screen.getByTestId("rubric-assessments")).toHaveClass("mt-4");
+  });
+});
