@@ -26,7 +26,7 @@ const mkRun = ([k, , , , , lev, scope]: (typeof rows)[number]) => {
   const extra = k === "alpha" ? { lead, assessmentScope: "standard" } : { assessmentScope: scope };
   return [k, { ...rec, ...extra, securedLeverage, publicationVerified: k !== "gamma" }] as const;
 };
-const rvOf = ([k, , l1, r]: (typeof rows)[number]) => [k, { sectorL1: l1, indexRating: r }];
+const rvOf = ([k, , s, r]: (typeof rows)[number]) => [k, { sectorL1: s, indexRating: r }] as const;
 const REPLY = {
   catalogue: { real },
   workspace: { runs: Object.fromEntries(rows.map(mkRun)) },
