@@ -160,8 +160,8 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       cell: issuerCell((display) => {
         const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
         return (
-          <span className="inline-flex flex-col items-start whitespace-nowrap max-xl:[&>[data-role]]:h-auto max-xl:[&>[data-role]]:max-w-28 max-xl:[&>[data-role]]:py-0.5 max-xl:[&>[data-role]]:leading-4 max-xl:[&>[data-role]]:whitespace-normal xl:max-2xl:[&>[data-role]]:h-5 2xl:flex-row 2xl:items-center 2xl:gap-2">
-            <span className="max-w-28 truncate leading-4 xl:max-w-32 2xl:max-w-44" title={report}>
+          <span className="inline-flex flex-col items-start whitespace-nowrap max-2xl:[&>[data-role]]:h-auto max-2xl:[&>[data-role]]:max-w-28 max-2xl:[&>[data-role]]:py-0.5 max-2xl:[&>[data-role]]:leading-4 max-2xl:[&>[data-role]]:whitespace-normal 2xl:flex-row 2xl:items-center 2xl:gap-2">
+            <span className="max-w-28 truncate leading-4 2xl:max-w-44" title={report}>
               {report}
             </span>
             {render.state(display.row)}
@@ -220,7 +220,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
         !row.nextEvent ? (
           nextEventWords(render, row)
         ) : (
-          <span className="inline-grid items-center gap-x-1 whitespace-nowrap leading-4 max-xl:grid-cols-[auto_1fr] max-xl:[&>:nth-child(-n+2)]:col-span-full max-xl:[&>:nth-child(2)]:max-w-28 xl:grid-flow-col xl:grid-rows-[1rem_1rem] xl:[&>:nth-child(n+3)]:row-span-2 2xl:inline-flex 2xl:gap-2">
+          <span className="inline-grid items-center gap-x-1 whitespace-nowrap leading-4 max-2xl:grid-cols-[auto_1fr] max-2xl:[&>:nth-child(-n+2)]:col-span-full max-2xl:[&>:nth-child(2)]:max-w-28 2xl:inline-flex 2xl:gap-2">
             <span>{asOfDate(row.nextEvent.date)}</span>
             <span title={row.nextEvent.label} className="max-w-32 truncate 2xl:max-w-40">
               {row.nextEvent.label}
