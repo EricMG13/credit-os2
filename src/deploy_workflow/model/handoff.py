@@ -3065,9 +3065,11 @@ class HandoffExecutor:
             raise ValueError(f"web_hosts must be bare host names, not {bad}")
 
     def _validate_efforts(self, effort_by_module: Mapping[str, str] | None) -> dict[str, str]:
+        from deploy_vii.registry import LAYER_AUDIT_IDS
+
         efforts = dict(effort_by_module or {})
         all_modules = tuple(m.module_id for m in modules())
-        known = set(all_modules) | {audit_id(m) for m in audited(all_modules)}
+        known = set(all_modules) | {audit_id(m) for m in audited(all_modules)} | LAYER_AUDIT_IDS
         allowed = MODEL_EFFORTS[self.config.model]
         if bad := sorted(set(efforts) - known) or sorted(
             f"{k}={v}" for k, v in efforts.items() if v not in allowed

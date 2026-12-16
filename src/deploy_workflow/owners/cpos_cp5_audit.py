@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
-from deploy_workflow.handoff_contract import AUDIT_MARKER, HandoffTask, is_audit_task
+from deploy_workflow.handoff_contract import (
+    AUDIT_MARKER,
+    HandoffTask,
+    is_audit_task,
+    is_layer_audit_task,
+)
 
 MARKER = AUDIT_MARKER
 
@@ -25,6 +31,8 @@ _EDGE = re.compile(r"^(?:[ ,;:!?]|\.(?!\d))+|[ .,;:!?]+$")  # `.5x` keeps its po
 _CELL = re.compile(r"(?<!\\)\|")
 _DIVIDER = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 _RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){4}")
+_LAYER_HEADER = "| # | Module | Severity | Finding | Quoted text |"
+_LAYER_RULE = re.compile(r"\|(?:\s*:?-+:?\s*\|){5}")
 
 
 def is_audit(task: HandoffTask) -> bool:
@@ -86,10 +94,28 @@ def _flat(text: str) -> str:
     return _LONE.sub(" ", text).casefold()
 
 
-def _stands(part: str, text: str) -> bool:
-    """Whether the passage stands in the text as whole words and figures, signs and units too."""
+def _passage_pattern(part: str) -> re.Pattern[str]:
+    """Match a passage as whole words and figures, signs and units too."""
     before = r"(?<![^\s\0(\[])" if part[0].isalpha() else r"(?<![^\s\0])"
-    return bool(re.search(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))", text))
+    return re.compile(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))")
+
+
+def _stands(part: str, text: str) -> bool:
+    return _passage_pattern(part).search(text) is not None
+
+
+def _parts_in_order(parts: list[str], text: str) -> bool:
+    start = 0
+    for part in parts:
+        match = _passage_pattern(part).search(text, start)
+        if match is None:
+            return False
+        start = match.end()
+        # An ellipsis must omit some source text beyond the separating whitespace.
+        while start < len(text) and text[start].isspace():
+            start += 1
+        start += 1
+    return True
 
 
 def _parts(quote: str) -> list[str]:
@@ -232,12 +258,82 @@ def _limit_quoted(parts: list[str], declared: list[tuple[str, str]], outside: st
     )
 
 
+def _layer_quote_issue(handoff: str, grade: str, quote: str) -> str | None:
+    parts = _parts(quote)
+    if not parts:
+        return "Quoted text must copy a nonempty passage from the named module's handoff."
+    source = _flat(handoff)
+    if missing := next((part for part in parts if not _stands(part, source)), ""):
+        return (
+            "Quoted text is not in the named module's handoff word for word. Copy whole words "
+            f"and figures, and use `...` for gaps. Not found: `{missing[:80]}`."
+        )
+    if grade.casefold() in FAULTS:
+        declared = [(item, _EDGE.sub("", _flat(item))) for item in limitations(handoff)]
+        source = _outside(handoff)
+        if limit := _limit_quoted(parts, declared, source):
+            return (
+                f"Severity `{grade}` quotes a declared limitation ({limit[:120]}). "
+                "Grade it Minor or drop it."
+            )
+        if any(not _stands(part, source) for part in parts):
+            return f"Severity `{grade}` quotes a declared limitation. Grade it Minor or drop it."
+    if len(parts) > 1 and not _parts_in_order(parts, source):
+        return "Quoted text fragments must follow source order, with `...` marking omitted text."
+    return None
+
+
+def _layer_row_issues(cells: list[str], handoffs: Mapping[str, str]) -> list[str]:
+    number, module, grade, finding, quote = cells
+    issues: list[str] = []
+    if grade.casefold() not in GRADES:
+        issues.append(f"Finding {number}: severity `{grade}` is not Critical, Major or Minor.")
+    if not finding:
+        issues.append(f"Finding {number}: Finding cell must not be empty.")
+    if not module or module not in handoffs:
+        issues.append(f"Finding {number}: Module `{module}` must name a supplied handoff.")
+    elif issue := _layer_quote_issue(handoffs[module], grade, quote):
+        issues.append(f"Finding {number} ({module}): {issue}")
+    return issues
+
+
+def layer_audit_issues(handoffs: Mapping[str, str], audit: str) -> tuple[str, ...]:
+    """Validate a five-column layer audit against the handoff named on each row."""
+    lines = [line for line in audit.splitlines() if line.strip()]
+    if not lines or lines[0].rstrip() != "### Audit findings":
+        return ("Start with `### Audit findings`, with no front matter, headings or preamble.",)
+    if (
+        len(lines) < 3
+        or lines[1].strip() != _LAYER_HEADER
+        or not _LAYER_RULE.fullmatch(lines[2].strip())
+    ):
+        return (
+            f"Use the header `{_LAYER_HEADER}` and a five-column divider "
+            "`| --- | --- | --- | --- | --- |`, both with their outer pipes.",
+        )
+    issues: list[str] = []
+    for row in lines[3:]:
+        if len(cells := _cells(row.strip())) != 5:
+            issues.append(
+                f"Audit finding row `{row[:60]}` needs five cells. Escape a literal pipe as "
+                "`\\|` and write only table rows after the divider."
+            )
+        else:
+            issues.extend(_layer_row_issues(cells, handoffs))
+    return tuple(issues)
+
+
 def judged(task: HandoffTask, response: bytes) -> tuple[str, ...]:
-    """Check the response against the task's one audited handoff."""
+    """Check the response against the handoffs under the task's audit contract."""
     try:
         text = response.decode("utf-8")
     except UnicodeDecodeError:
         return ("The response must be UTF-8 Markdown.",)
+    if is_layer_audit_task(task.module_id, task.instructions):
+        if not task.handoffs:
+            raise ValueError(f"cpos_audit: {task.module_id} must be sent at least one handoff")
+        decoded = {module: handoff.decode("utf-8") for module, handoff in task.handoffs.items()}
+        return layer_audit_issues(decoded, text)
     if len(task.handoffs) != 1:
         raise ValueError(f"cpos_audit: {task.module_id} must be sent exactly one handoff")
     (handoff,) = task.handoffs.values()

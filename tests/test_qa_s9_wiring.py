@@ -11,7 +11,7 @@ from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthority
 from deploy_workflow.library_index import assessment_scope, verified_delivery
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos import run_handoffs
-from deploy_workflow.owners.cpos_cp5_audit import audit_issues
+from deploy_workflow.owners.cpos_cp5_audit import audit_issues, layer_audit_issues
 from deploy_workflow.owners.cpos_launch_prompts import UPSTREAM_SCOPE_NOTE
 from deploy_workflow.run_events import ResponseRefused
 from deploy_workflow.update_library import run_record
@@ -231,6 +231,17 @@ def test_one_message_names_every_quote_that_is_not_word_for_word():
 def test_audit_requires_one_table(audit):
     assert audit_issues(AUDITED, audit)
     assert not audit_issues(AUDITED, _audit())
+
+
+def test_layer_audit_requires_the_module_column_header() -> None:
+    handoffs = {"CP-0": "Ready."}
+    audit = (
+        "### Audit findings\n"
+        "| # | Module | Severity | Finding | Quoted text |\n"
+        "| --- | --- | --- | --- | --- |\n"
+    )
+    assert layer_audit_issues(handoffs, audit) == ()
+    assert layer_audit_issues(handoffs, audit.replace("| Module |", "| Producer |"))
 
 
 def test_audit_cannot_have_a_legacy_signal_origin(tmp_path, monkeypatch):
