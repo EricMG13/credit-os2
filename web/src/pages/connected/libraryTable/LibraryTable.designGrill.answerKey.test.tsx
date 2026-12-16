@@ -74,19 +74,20 @@ describe("AK-DG14 & AK-DG15: Library Table two-view redesign", () => {
   it("AK-DG14: draws 6 metric cols, YoY note, zero trace icons, Secured lev tones", async () => {
     render(<ReportLibrary />);
     const grid = await screen.findByRole("grid", { name: "Library" });
-    const cols = within(grid).getAllByRole("columnheader").map((c) => c.textContent.trim());
-    expect(cols).toEqual(["Issuer", "Total lev", "Secured lev", "Net lev", "Int cover", "Rating"]);
+    const heads = within(grid).getAllByRole("columnheader");
+    const metricCols = ["Issuer", "Total lev", "Secured lev", "Net lev", "Int cover", "Rating"];
+    expect(heads.map((c) => c.textContent.trim())).toEqual(metricCols);
     expect(screen.getByText("Metric changes are YoY")).toBeVisible();
     expect(within(grid).queryByText(/\bYoY\b/)).toBeNull();
     expect(within(grid).queryByRole("button", { name: /Show sources for/ })).toBeNull();
-    const tone = (p: RegExp, l: RegExp | string) =>
-      within(screen.getByRole("row", { name: p })).getByRole("img", { name: l });
-    expect(tone(/Alpha/, /Secured lev.*better$/)).toHaveAttribute("data-tone", "better");
-    expect(tone(/Beta/, /Secured lev.*worse$/)).toHaveAttribute("data-tone", "worse");
-    expect(tone(/Gamma/, "Secured lev change, FY23 to FY24: –1.50x YoY")).toHaveAttribute(
-      "data-tone",
-      "none",
-    );
+    const img = (p: RegExp, l: RegExp | string) => {
+      const row = screen.getByRole("row", { name: p });
+      return within(row).getByRole("img", { name: l });
+    };
+    expect(img(/Alpha/, /Secured lev.*better$/)).toHaveAttribute("data-tone", "better");
+    expect(img(/Beta/, /Secured lev.*worse$/)).toHaveAttribute("data-tone", "worse");
+    const gamma = img(/Gamma/, "Secured lev change, FY23 to FY24: –1.50x YoY");
+    expect(gamma).toHaveAttribute("data-tone", "none");
     const omega = within(screen.getByRole("row", { name: /Omega/ }));
     expect(omega.getByRole("button", { name: "Omega Co Secured lev: gap" })).toBeVisible();
   });
@@ -110,10 +111,8 @@ describe("AK-DG14 & AK-DG15: Library Table two-view redesign", () => {
     expect(grp?.closest("tr")).toHaveClass("bg-surface-subtle");
     expect(grp?.querySelector("button")).toHaveClass("sticky", "left-0");
     fireEvent.click(screen.getByRole("button", { name: "Show runs of Alpha Co" }));
-    expect(screen.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
-      "href",
-      "/coverage?issuer=alpha",
-    );
+    const cov = screen.getByRole("link", { name: "View in Coverage" });
+    expect(cov).toHaveAttribute("href", "/coverage?issuer=alpha");
     cleanup();
     render(
       <div data-testid="clip" style={{ overflow: "hidden" }}>
