@@ -28,7 +28,6 @@ import time
 import zipfile
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import cache
 from pathlib import Path
@@ -873,13 +872,13 @@ def _run_fingerprint(workspace: Path, run: Path) -> str:
     return _digest([list(_tree_stamps(run)), list(_resume_stamps(workspace, run)), external])
 
 
-@dataclass
 class Discovered:
-    library: Library = field(default_factory=Library)
-    fingerprints: dict[str, str] = field(default_factory=dict)
-    kept: PublicationParts = field(default_factory=dict)
-    reused: set[str] = field(default_factory=set)
-    runs_digest: str = ""
+    def __init__(self) -> None:
+        self.library: Library = Library()
+        self.fingerprints: dict[str, str] = {}
+        self.kept: PublicationParts = {}
+        self.reused: set[str] = set()
+        self.runs_digest: str = ""
 
 
 def _admit_folder(
