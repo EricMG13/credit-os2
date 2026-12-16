@@ -89,7 +89,6 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
     analystName: "",
     reviewDate: asOf,
     portfolios: {},
-    inputs: {},
     evMultiple: null,
     equityValue: null,
     assumptions: {
