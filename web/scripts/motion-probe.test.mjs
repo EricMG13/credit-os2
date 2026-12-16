@@ -61,11 +61,9 @@ function printFixture({ heightAt, transformAt, screenError }) {
   });
   const sandbox = {
     document: { getElementById: () => panel },
-    DOMMatrixReadOnly: class {
-      constructor(value) {
-        assert.match(value, /^matrix\(1, 0, 0, 1, \d+, 0\)$/u);
-        this.isIdentity = value === identity;
-      }
+    DOMMatrixReadOnly: function FixtureMatrix(value) {
+      assert.match(value, /^matrix\(1, 0, 0, 1, \d+, 0\)$/u);
+      return { isIdentity: value === identity };
     },
     getComputedStyle,
     performance,
