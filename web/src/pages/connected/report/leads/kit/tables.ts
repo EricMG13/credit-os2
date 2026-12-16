@@ -230,3 +230,10 @@ export function tableName(heading: string) {
   const name = heading.replace(/^T[A-Z]*\d+[A-Z]?\.\d+\s+/, "").replace(/^Chart data:\s*/, "");
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
+
+/** The chart title the store publishes for a `Chart data:` heading ("Add-back share"), or null. */
+export function chartTitleOf(heading: string) {
+  if (!heading.startsWith("Chart data: ")) return null;
+  const name = heading.slice("Chart data: ".length).trim();
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
