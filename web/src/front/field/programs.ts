@@ -76,31 +76,42 @@ void main(){
   float d = max(max(-p.x, p.x - 1.), 0.); float away = smoothstep(0., 1.7, d);
   float S = smoothstep(0., 1., clamp(p.x, 0., 1.));
   vec3 bg = vec3(.016,.027,.075);
-  vec3 col = bg; float lum = 0.;
+  float loose = away + u_settle*.9;
+  float w = .0695*(1. + loose*2.1); w *= 1. + u_sweep*u_sweep*5.;
+  float front = smoothstep(0., .22, u_sweep*(r.x/r.y + .5) - abs(uv.x - (u_box.x + s*.5))*.9);
+  float aa = 1.5/(r.y*s*w);
+  vec2 m = (u_mouse - u_box.xy)/s; float dx = (p.x - m.x)*1.7; float g = exp(-(dx*dx));
+  float e = 2./(r.y*s); float ins = smoothstep(-e, e, p.x)*(1. - smoothstep(1. - e, 1. + e, p.x));
+  float outside = mix(.42, .3, away)*(1. - smoothstep(r.x/r.y*.50, r.x/r.y*.66, uv.x)*.85);
+  float tint = mix(outside, 1., max(ins, 0.));
+  vec2 cc = fract(fc/cell) - .5; float dd = length(cc);
+  float spread = 1. + u_sweep*.6;
+  // Below this light, the fragment is outside even the softened edge of the dot.
+  float edge = max(0., dd - .07)*2./spread;
+  float minLight = max(.02, edge*edge);
+  float lum = 0.;
   for(int i = 0; i < 3; i++){
     float fi = float(i);
     float c = i == 0 ? mix(.289,.070,S) : i == 1 ? .498 : mix(.927,.707,S);
-    float loose = away + u_settle*.9;
     c += loose*(.20*sin(p.x*1.15 - t*.42 + fi*1.1) + .13*sin(p.x*2.3 + t*.31 + fi*2.2));
-    vec2 m = (u_mouse - u_box.xy)/s; float dx = (p.x - m.x)*1.7; float g = exp(-(dx*dx)); c += away*g*(m.y - c)*.22;
-    float w = .0695*(1. + loose*2.1); w *= 1. + u_sweep*u_sweep*5.;
-    float front = smoothstep(0., .22, u_sweep*(r.x/r.y + .5) - abs(uv.x - (u_box.x + s*.5))*.9);
-    float v = (p.y - c)/w; float aa = 1.5/(r.y*s*w);
+    c += away*g*(m.y - c)*.22;
+    float v = (p.y - c)/w;
     float body = 1. - smoothstep(1. - aa - away*.45, 1. + aa, abs(v));
+    // Filament and sheen can only reduce the band. Skip both noise calls when
+    // even the brightest possible band could not change the fragment.
+    float limit = mix(body*tint, body, front);
+    if (limit < minLight || limit <= lum) continue;
     float flow = n(vec2(p.x*1.5 - t*.55, v*1.6 + fi*7.));
     float fil = .5 + .5*sin(v*(9. + 3.*fi) + flow*5. + p.x*.7);
     float a = body*mix(1., mix(.16, 1., pow(max(fil, 0.), 2.2)), clamp(loose*1.25, 0., 1.));
-    float e = 2./(r.y*s); float ins = smoothstep(-e, e, p.x)*(1. - smoothstep(1. - e, 1. + e, p.x));
-    float outside = mix(.42, .3, away)*(1. - smoothstep(r.x/r.y*.50, r.x/r.y*.66, uv.x)*.85); a *= mix(outside, 1., max(ins, 0.));
-    vec3 deep = vec3(.07,.20,.78), lite = vec3(.50,.74,1.);
+    a = mix(a*tint, body, front);
+    if (a < minLight || a <= lum) continue;
     float sheen = smoothstep(.35, .95, n(vec2(p.x*.9 - t*.5 + fi*3., v*.35)));
-    vec3 k = mix(deep, lite, sheen*.85); k = mix(k, mix(vec3(.20,.45,1.), vec3(.78,.89,1.), sheen), ins);
-    a = mix(a, body, front); k = mix(k, vec3(.961,.969,.984), smoothstep(.45, 1., u_sweep)); col = mix(col, k, a);
     lum = max(lum, a*mix(.45 + .55*sheen, .72 + .28*sheen, ins));
   }
-  vec2 cc = fract(fc/cell) - .5; float rad = .5*sqrt(clamp(lum, 0., 1.))*(1. + u_sweep*.6); float dd = length(cc);
+  float rad = .5*sqrt(clamp(lum, 0., 1.))*spread;
   float b = 1. - smoothstep(rad - .07, rad + .07, dd); float idle = 1. - smoothstep(.05, .12, dd);
-  col = mix(bg, vec3(.45,.68,1.), max(b*step(.02, lum), idle*.16));
+  vec3 col = mix(bg, vec3(.45,.68,1.), max(b*step(.02, lum), idle*.16));
   col = mix(col, vec3(.961,.969,.984), smoothstep(.72, 1., u_sweep));
   col += (h(ivec2(fc)) - .5)*.012; o = vec4(col, 1.)*u_hero;
 }`;
