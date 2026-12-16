@@ -208,6 +208,7 @@ function ModuleRecord({
           <h4 className="font-semibold">{callsTitle}</h4>
           <PublishedTable
             evidence
+            region
             heading={`${name}: ${callsTitle}`}
             emptyLabel="Not recorded for this call"
             pathway={pathway}
