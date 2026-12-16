@@ -101,7 +101,6 @@ export type Review = {
   id: string;
   answers: Answers;
   summary: Summary;
-  cap: string;
   attachmentNames: Partial<Record<Attachment, string>>;
   edited?: EditedSections;
 };
@@ -255,9 +254,6 @@ export type IntakeView = {
   turns: string;
   model: string;
   effort: string;
-  caps: Record<string, string>;
-  /** False for an account that may not see costs: the page draws and sends no cap. */
-  showCosts?: boolean;
   /** Typical run time and depth of each pathway; the card says which when it has them. */
   profiles?: Record<string, PathwayProfile>;
   synthetic: boolean;
@@ -408,10 +404,6 @@ export function readinessRows(
 /** What the analyst reads or hears for a control, to tell whether it is still the same one. */
 export function accessibleText(node: HTMLElement) {
   return node.getAttribute("aria-label") ?? node.textContent.trim();
-}
-
-export function shownCapText(cap: number | null) {
-  return cap === null || !Number.isFinite(cap) ? null : `USD ${cap.toFixed(2)}`;
 }
 
 export function intakeRunDetails({

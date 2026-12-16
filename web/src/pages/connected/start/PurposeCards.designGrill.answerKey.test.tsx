@@ -11,19 +11,6 @@ import type { IntakeView } from "./intake";
 
 afterEach(cleanup);
 
-const CAPS: Record<string, string> = {
-  lite_credit_assessment: "20",
-  credit_snapshot: "30",
-  deep_credit_assessment: "50",
-  earnings_update: "20",
-  relative_value: "20",
-  covenant_refinancing: "20",
-  distressed_restructuring: "20",
-  portfolio_decision: "20",
-  credit_screening: "10",
-  custom: "50",
-};
-
 const POPULATED_PROFILES = {
   lite_credit_assessment: { typical_minutes: 25, depth: 2 },
   credit_snapshot: { typical_minutes: 85, depth: 4 },
@@ -32,7 +19,6 @@ const POPULATED_PROFILES = {
 
 function makeView(over: Partial<IntakeView> = {}): IntakeView {
   return {
-    caps: CAPS,
     modules: ["CP-0", "CP-1"],
     run: { pathway: "credit_snapshot", run_type: "research", case_kind: "public" },
     synthetic: false,
