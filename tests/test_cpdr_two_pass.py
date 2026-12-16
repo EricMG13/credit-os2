@@ -970,7 +970,7 @@ def test_require_peers_uses_pre_method_mark_header_only(tmp_path: Path) -> None:
     scr_data["run"]["pathway"] = "credit_screening"
     scr_data["valuation"]["peer_source"] = "none"
     scr_ctx.write_text(json.dumps(scr_data), encoding="utf-8")
-    prep_scr = prepare(scr_ctx, issuer, tmp_path / "out_scr", config="copilot-sol-medium", cap="20")
+    prep_scr = prepare(scr_ctx, issuer, tmp_path / "out_scr", config="copilot-sol-medium", cap="10")
     assert "CP-1C" not in prep_scr.ordered
     scr_instr = (tmp_path / "out_scr" / prep_scr.plan.instructions["CP-DR"].path).read_bytes()
     assert b"TDR.6" in scr_instr  # present in SKILL.md after METHOD_MARK
@@ -1748,7 +1748,7 @@ def test_depth_tracker_calculations_bypass_rejected_with_real_checker(tmp_path: 
     ctx_data["identity"].update(issuer_name="Northbridge Holdings", issuer_id="nbh")
     ctx_data["valuation"].update(peer_source="none", peers=[])
     ctx_path.write_text(json.dumps(ctx_data), encoding="utf-8")
-    prep = prepare(ctx_path, issuer, tmp_path / "prep_m2", config="copilot-sol-medium", cap="20")
+    prep = prepare(ctx_path, issuer, tmp_path / "prep_m2", config="copilot-sol-medium", cap="10")
     cpdr_instr = (tmp_path / "prep_m2" / prep.plan.instructions["CP-DR"].path).read_bytes()
     calc_with_memo = _stuffed_evidence_handoff(
         id_read,
@@ -1904,7 +1904,7 @@ def _run_real_checker_bypass_probe(tmp_path: Path, extra_section: str, *, slug: 
     ctx_data["valuation"].update(peer_source="none", peers=[])
     ctx_path.write_text(json.dumps(ctx_data), encoding="utf-8")
     prep = prepare(
-        ctx_path, issuer, tmp_path / f"prep_{slug}", config="copilot-sol-medium", cap="20"
+        ctx_path, issuer, tmp_path / f"prep_{slug}", config="copilot-sol-medium", cap="10"
     )
     cpdr_instr = (tmp_path / f"prep_{slug}" / prep.plan.instructions["CP-DR"].path).read_bytes()
     bypass_md = _stuffed_evidence_handoff(
