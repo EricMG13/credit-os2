@@ -654,7 +654,10 @@ export function pipelineStages(
 
 /** Where the run stopped, as the record marks it: the module the checks stopped it at (alone, the
  * others in flight being bystanders) or, for a run that was lost, the modules it was running. */
-export function stoppedAt(steps: readonly ModuleStep[], checkerStop: boolean): {
+export function stoppedAt(
+  steps: readonly ModuleStep[],
+  checkerStop: boolean,
+): {
   names: string[];
   detail: string | null;
 } {

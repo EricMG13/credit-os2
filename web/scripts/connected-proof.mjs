@@ -731,7 +731,6 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   assert.equal(await pipeline.locator("[data-node]").count(), 6);
   await page.getByText("Assessments: 5 delivered.", { exact: true }).waitFor();
   await page.screenshot({ path: path.join(artifacts, `${channel}-run-hybrid-accepted.png`) });
-
   await writeParallelOutcome(workspace, "hybrid", "CP-5QL2");
   assert.deepEqual((await activity()).module_outputs, [
     ...outputs.slice(0, -1),
@@ -743,7 +742,7 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   const stopped = await activity();
   assert.equal(stopped.stopped_module, "CP-1");
   const drafts = stopped.events.filter(({ kind }) => kind === "draft_rejected");
-  assert.deepEqual(drafts.map(({ module }) => module), ["CP-1A", "CP-1A"]);
+  assert.deepEqual(drafts.map((event) => event.module), ["CP-1A", "CP-1A"]);
   const cause = row("Financial foundation");
   const bystander = row("Business & governance");
   await cause.getByText("The run stopped here.", { exact: true }).waitFor({ state: "attached" });
@@ -754,13 +753,12 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   const alert = page.getByRole("alert");
   await alert.getByText("Where it stopped: Financial foundation. The run stopped here.").waitFor();
   await page.screenshot({ path: path.join(artifacts, `${channel}-run-causal-stop.png`) });
-
   await writeParallelOutcome(workspace, "legacy-cutoff");
   const legacy = await activity();
   assert.equal(Object.hasOwn(legacy, "stopped_module"), false);
   assert.equal(legacy.events.length, 80);
   const starts = legacy.events.filter(({ kind }) => kind === "module_started");
-  assert.deepEqual(starts.map(({ module }) => module), ["CP-1A"]);
+  assert.deepEqual(starts.map((event) => event.module), ["CP-1A"]);
   await alert.getByText("Where it stopped: the run record does not say.").waitFor();
   assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
 }

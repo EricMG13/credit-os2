@@ -263,8 +263,7 @@ function refusedModule(run: Run) {
   }
   // An interrupted module without a feed entry may have started before the retained feed.
   const [only, other] = modules.filter(
-    ([code, state]) =>
-      (state === "stopped" || state === "running") && started.get(code) !== false,
+    ([code, state]) => (state === "stopped" || state === "running") && started.get(code) !== false,
   );
   return only && !other && started.get(only[0]) === true ? only[0] : undefined;
 }

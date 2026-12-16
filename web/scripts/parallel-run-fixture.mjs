@@ -182,7 +182,6 @@ export async function writeParallelOutcome(workspace, outcome, damaged) {
       { event: "module_started", module: "CP-1A" },
       { event: "draft_rejected", module: "CP-1A" },
       { event: "draft_rejected", module: "CP-1A" },
-      // Harmless milestones fill the displayed feed while the underlying starts stay on disk.
       ...(outcome === "legacy-cutoff"
         ? Array.from({ length: 76 }, () => ({ event: "changes_not_produced" }))
         : []),
