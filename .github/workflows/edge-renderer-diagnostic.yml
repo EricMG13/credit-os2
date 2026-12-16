@@ -11,7 +11,7 @@ permissions:
 jobs:
   front:
     name: Signed-out Edge proof on standard macOS
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -28,6 +28,19 @@ jobs:
       - name: Install branded Edge with pinned Playwright
         working-directory: web
         run: ./node_modules/.bin/playwright install msedge
+      - name: Let runner setup finish before starting the proof
+        run: |
+          node --input-type=module <<'JS'
+          import { availableParallelism, loadavg } from "node:os";
+          import { setTimeout } from "node:timers/promises";
+          const cores = availableParallelism();
+          for (let sample = 0; sample < 24; sample++) {
+            const load = loadavg()[0];
+            console.log(`Preflight one-minute load: ${load.toFixed(2)} on ${cores} cores`);
+            if (load < cores) break;
+            await setTimeout(5000);
+          }
+          JS
       - run: npm --prefix web run proof:front -- --channel msedge --out ../proof-artifacts/front
       - name: Report the actual Edge renderer and frame result
         if: always()
