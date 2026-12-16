@@ -22,7 +22,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.handoff import HandoffExecutor, ModuleTools, _module_system
-from deploy_workflow.model.turn import ToolCall
+from deploy_workflow.model.turn import Compaction, ToolCall
 from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_launch
 from deploy_workflow.owners.cpos import HandoffTask, _checked_task
 from deploy_workflow.owners.cpos_cp5_audit import audit_issues, is_audit, limitations
@@ -408,6 +408,37 @@ def test_module_system_and_module_tools_handle_audit_without_six_heading_catch22
     assert "The exact H2 headings are ## Request" not in adapter.requests[0].messages[0].text
 
 
+class _OfflineCopilot(CopilotAdapter):
+    def __init__(self) -> None:
+        pass
+
+    @property
+    def auth(self) -> str:
+        return "token"
+
+    def close(self) -> None:
+        pass
+
+    def release(self, invocation_digest: str) -> None:
+        del invocation_digest
+
+    def drain_compactions(self, invocation_digest: str) -> tuple[Compaction, ...]:
+        del invocation_digest
+        return ()
+
+    def long_tier_in_force(self, invocation_digest: str) -> bool:
+        del invocation_digest
+        return False
+
+    def long_tier_budget(self, invocation_digest: str) -> int | None:
+        del invocation_digest
+        return None
+
+    def prompt_admits(self, invocation_digest: str) -> int | None:
+        del invocation_digest
+        return None
+
+
 def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypatch):
     hybrid = Hybrid(tmp_path, monkeypatch)
     live_plan = json.loads(hybrid.manifest.read_text())
@@ -418,15 +449,9 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
     manifest.write_text(json.dumps(live_plan))
     audit_calls: list[str] = []
 
-    class HybridAdapter(CopilotAdapter):
+    class HybridAdapter(_OfflineCopilot):
         config_id = CONFIG
         ruling = RULING
-
-        def __init__(self) -> None:
-            pass
-
-        def close(self) -> None:
-            pass
 
         def complete(self, request, **_identity):
             ctx = json.loads(request.messages[1].text)
@@ -436,7 +461,7 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
                 if mod == "CP-5Q0" and not any(m.role == "tool" for m in request.messages):
                     md = _audit(_row("Critical", "rests on group figures only")).encode()
                 else:
-                    md = _audit(_row("Minor", f"# {mod[5:]}")).encode()
+                    md = _audit(_row("Minor", f"# CP-{mod[5:]}")).encode()
             else:
                 handoffs = {k: v for k, v in ctx["handoffs"].items() if not registry.is_audit_id(k)}
                 text = canned_handoff({**ctx, "handoffs": handoffs}, hybrid.case, gated=True)
@@ -459,12 +484,9 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
 
 
 def test_live_binding_requires_exact_audit_check_for_cp5_hybrid(tmp_path, monkeypatch):
-    class _FakeCopilot(CopilotAdapter):
+    class _FakeCopilot(_OfflineCopilot):
         config_id = "copilot-sol-medium"
         ruling = None
-
-        def __init__(self) -> None:
-            pass
 
     hybrid = Hybrid(tmp_path, monkeypatch)
     live_plan = json.loads(hybrid.manifest.read_text())
@@ -642,7 +664,7 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
 
     def answer_task(task: HandoffTask) -> bytes:
         if task.module_id.startswith("CP-5Q"):
-            return _audit(_row("Minor", f"# {task.module_id[5:]}")).encode()
+            return _audit(_row("Minor", f"# CP-{task.module_id[5:]}")).encode()
         raw = hybrid.answer(task)
         if task.module_id == "CP-5":
             return b"".join(
@@ -702,6 +724,10 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
         "CP-5Q1",
         "CP-1A",
         "CP-5Q1A",
+        "CP-2",
+        "CP-5Q2",
+        "CP-3",
+        "CP-5Q3",
         "CP-5",
     ]
     assert preview["remaining_modules"] == ["CP-6"]
@@ -712,6 +738,7 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
     resumed = replace(
         old_record,
         id=new_id,
+        folder=new_id,
         status="queued",
         submission="",
         digest=plan.digest,
@@ -727,7 +754,17 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
     shutil.rmtree(lay.runs / old_id / "requests" / "CP-5")
     shutil.rmtree(lay.runs / old_id / "requests" / "CP-5Q1A")
     partial = submissions.resume_preview(lay, old_id)
-    assert partial["accepted_modules"] == ["CP-0", "CP-5Q0", "CP-1", "CP-5Q1", "CP-1A"]
+    assert partial["accepted_modules"] == [
+        "CP-0",
+        "CP-5Q0",
+        "CP-1",
+        "CP-5Q1",
+        "CP-1A",
+        "CP-2",
+        "CP-5Q2",
+        "CP-3",
+        "CP-5Q3",
+    ]
     assert partial["remaining_modules"] == ["CP-5Q1A", "CP-5", "CP-6"]
     assert partial["estimated_remaining"] is not None
     assert Decimal(partial["estimated_remaining"]) > MODULE_ESTIMATE_USD["CP-5"].high
