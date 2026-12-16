@@ -265,9 +265,23 @@ export function DataTable<Row>({
           const open = fullRow?.(row);
           const id = rowId(row);
           if (isValidElement(open)) {
+            const props = open.props as { "data-full-row"?: unknown } | null;
+            const isGroup = props?.["data-full-row"] === "group";
             return (
-              <Table.Row key={id} id={id} className="h-auto" render={rowRender(rowIndex?.(row))}>
-                <Table.Cell colSpan={columns.length}>{open}</Table.Cell>
+              <Table.Row
+                key={id}
+                id={id}
+                className={cx("h-auto", isGroup && "bg-surface-subtle hover:bg-surface-subtle")}
+                render={rowRender(rowIndex?.(row))}
+              >
+                <Table.Cell
+                  colSpan={columns.length}
+                  className={
+                    isGroup ? "border-y border-border-hairline bg-surface-subtle" : undefined
+                  }
+                >
+                  {open}
+                </Table.Cell>
               </Table.Row>
             );
           }

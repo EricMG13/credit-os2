@@ -10,7 +10,7 @@
 //     keys: string[]; // every tone() key of the row
 //     fields: string[]; // every Coverage field id of the row (module ids and typed ids), [] for none
 //   }
-//   export const DIRECTION_RULES: readonly DirectionRule[]; // the 15 rows of section 1.9.2, in any order
+//   export const DIRECTION_RULES: readonly DirectionRule[]; // the 16 rows of section 1.9.2, in any order
 import { describe, expect, it } from "vitest";
 import { changeTrend, DIRECTION, TYPED_DIRECTION } from "./coverage/direction";
 import { DIRECTION_RULES, slug } from "./directionRule";
@@ -22,6 +22,9 @@ type Tone = "better" | "worse" | "flat" | "none";
 const A: readonly [string, string, string | null | undefined, string | null | undefined, Tone][] = [
   ["net_leverage", "-0.75", "2.25", "3.00", "better"],
   ["net_leverage", "0.50", "0.50", "0.00", "worse"],
+  ["secured_leverage", "-0.50", "1.50", "2.00", "better"],
+  ["secured_leverage", "0.50", "2.00", "1.50", "worse"],
+  ["secured_leverage", "-0.50", "-1.00", "-0.50", "none"],
   ["leverage", "-0.50", "0.00", "0.50", "better"],
   ["leverage", "0.00", "0.00", "0.00", "flat"],
   ["net_leverage", "-0.86", "-1.36", "-0.50", "none"],
@@ -58,7 +61,10 @@ const A: readonly [string, string, string | null | undefined, string | null | un
   ["ebitda_margin", "-1.2", undefined, undefined, "worse"],
   ["cash", "5", undefined, undefined, "none"],
   ["margin", "5", undefined, undefined, "none"],
-  ["secured_leverage", "5", undefined, undefined, "none"],
+  ["secured_leverage", "5", undefined, undefined, "worse"],
+  ["secured_leverage", "-0.50", "1.50", "2.00", "better"],
+  ["secured_leverage", "0.50", "2.00", "1.50", "worse"],
+  ["secured_leverage", "-0.50", "-1.00", "-0.50", "none"],
   ["constructor", "5", undefined, undefined, "none"],
   ["leverage", "n.a.", "1", "2", "none"],
 ];
@@ -176,7 +182,7 @@ describe("C: every ruled field and every endpoint pair, the badge and Trend agre
   });
 });
 
-// D. The table, pinned as literals: [direction, endpointRule, keys, fields] for the 15 rows of section 1.9.2.
+// D. The table, pinned as literals: [direction, endpointRule, keys, fields] for the 16 rows of section 1.9.2.
 // Row 7 also holds reported_ebitda (C-D6-4).
 const D: readonly {
   direction: "lower" | "higher";
@@ -196,6 +202,7 @@ const D: readonly {
     keys: ["net_leverage"],
     fields: ["cp-1/leverage/net-debt-ebitda", "cp-1/coverage-data/net-leverage"],
   },
+  { direction: "lower", endpointRule: true, keys: ["secured_leverage"], fields: [] },
   {
     direction: "higher",
     endpointRule: true,
@@ -259,9 +266,9 @@ const canonical = (rows: readonly (typeof D)[number][]) =>
     .map((row) => ({ ...row, keys: [...row.keys].sort(), fields: [...row.fields].sort() }))
     .sort((a, b) => (a.keys[0] ?? "").localeCompare(b.keys[0] ?? ""));
 
-describe("D: the one table holds the 15 rows of section 1.9.2", () => {
+describe("D: the one table holds the 16 rows of section 1.9.2", () => {
   it("equals the pinned literals, rows and cells in any order", () => {
-    expect(D).toHaveLength(15);
+    expect(D).toHaveLength(16);
     expect(canonical(DIRECTION_RULES)).toEqual(canonical(D));
   });
 });
@@ -269,6 +276,9 @@ describe("D: the one table holds the 15 rows of section 1.9.2", () => {
 // E. movedColour(metric, change, current, prior).tone
 const E: readonly [string, string, string | undefined, string | undefined, Tone][] = [
   ["net_leverage", "0.50", "0.50", "0.00", "worse"],
+  ["secured_leverage", "-0.50", "1.50", "2.00", "better"],
+  ["secured_leverage", "0.50", "2.00", "1.50", "worse"],
+  ["secured_leverage", "-0.50", "-1.00", "-0.50", "none"],
   ["leverage", "-0.50", "0.00", "0.50", "better"],
   ["leverage", "-0.50", "-1.20", "-0.70", "none"],
   ["leverage", "-0.50", undefined, undefined, "none"],

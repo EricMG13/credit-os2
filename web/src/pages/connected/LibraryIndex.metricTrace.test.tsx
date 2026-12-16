@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
 import { HeadlineFigures } from "./HeadlineFigures";
@@ -95,11 +95,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function serve(
-  snapshot: Snapshot,
-  source: () => Response | Promise<Response>,
-  runExtra: object = {},
-) {
+function serve(snapshot: Snapshot, runExtra: object = {}) {
   const index = {
     catalogue: structuredClone(snapshot.catalogue),
     workspace: {
@@ -111,17 +107,10 @@ function serve(
   const fetch = vi.fn((url: string) =>
     url === "/connected/library"
       ? Promise.resolve(Response.json(index))
-      : Promise.resolve().then(source),
+      : Promise.reject(new Error(`Unexpected request ${url}`)),
   );
   vi.stubGlobal("fetch", fetch);
   return fetch;
-}
-
-async function openRevenueTrace(snapshot: Snapshot, source: () => Response | Promise<Response>) {
-  serve(snapshot, source);
-  render(<ReportLibrary />);
-  await screen.findByRole("rowheader", { name: /Acme/ }); // G-19: a table row
-  fireEvent.click(screen.getByRole("button", { name: "Show sources for Net lev, Acme" }));
 }
 
 it("keeps the preview reason visible and offers no Start run on a read-only preview", async () => {
@@ -136,69 +125,24 @@ it("keeps the preview reason visible and offers no Start run on a read-only prev
   expect(screen.getByText("Retained test record.")).toBeVisible();
 });
 
-it("J4-001 loads a scoped snapshot only when a figure is traced, reads it once, and opens its exact row", async () => {
-  const snapshot = fixture();
-  const fetch = serve(snapshot, () => Response.json(snapshot));
+it("DG2-F1: Library numeric cells omit traces while HeadlineFigures keeps them", async () => {
+  const fetch = serve(fixture(), {
+    securedLeverage: {
+      key: "secured_leverage",
+      period: "FY2025",
+      unit: "x",
+      value: "1.75",
+      line: 22,
+      source: { output: "current/foundation", sha256: SHA },
+    },
+  });
   render(<ReportLibrary />);
   await screen.findByRole("rowheader", { name: /Acme/ });
-  // G-19: opening a row reads no report; only a trace asks for one.
   fireEvent.click(screen.getByRole("button", { name: "Show runs of Acme" }));
+  expect(screen.getByText("2.25x")).toBeVisible();
+  expect(screen.getByText("1.75x")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Show sources for/ })).toBeNull();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/connected/library"]);
-  const trace = screen.getByRole("button", { name: "Show sources for Net lev, Acme" });
-  // A real press: the table takes the pointer-down as its focused row before the button is focused.
-  fireEvent.pointerDown(trace, { pointerType: "mouse", button: 0, isPrimary: true });
-  fireEvent.mouseDown(trace, { button: 0 });
-  trace.focus();
-  fireEvent.pointerUp(trace, { pointerType: "mouse", button: 0, isPrimary: true });
-  fireEvent.mouseUp(trace, { button: 0 });
-  fireEvent.click(trace);
-  const drawer = await screen.findByRole("dialog", { name: "Sources for Chart data: leverage" });
-  expect(within(drawer).getByRole("heading", { level: 2, name: "Net lev" })).toBeVisible();
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    "/connected/library",
-    "/connected/snapshot?run=current",
-  ]);
-  expect(drawer).toHaveTextContent("Original filing page 2");
-  expect(drawer).toHaveTextContent("Source table row 22");
-  expect(drawer).not.toHaveTextContent(/Handoff line/i);
-  expect(within(drawer).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-    "href",
-    `/report/current#evidence/current%2Ffoundation~${SHA}-22`,
-  );
-  fireEvent.keyDown(drawer, { key: "Escape" });
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-  await waitFor(() => {
-    expect(screen.getByRole("button", { name: "Show sources for Net lev, Acme" })).toHaveFocus();
-  });
-});
-
-it("J4-001 states a missing source instead of linking a same-valued figure in another currency", async () => {
-  const snapshot = fixture();
-  await openRevenueTrace(snapshot, () => {
-    const metric = snapshot.catalogue.real[0]?.metrics.net_leverage;
-    if (!metric) throw new Error("Missing exact net leverage fixture");
-    metric.unit = "%";
-    return Response.json(snapshot);
-  });
-  expect(
-    await screen.findByText(
-      "The original source row for this figure is not available in this run’s published record.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByText("2.25x")).toBeVisible(); // the drawn figure is the library's; the lookup stays exact.
-});
-
-it("J4-001 offers an honest source-load failure without drawing a trace", async () => {
-  await openRevenueTrace(fixture(), () => Promise.reject(new TypeError("Failed to fetch")));
-  expect(
-    await screen.findByText(
-      "Sources for this figure could not be loaded. Try its source control again.",
-    ),
-  ).toBeVisible();
-  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("J4-001 ignores a completed source lookup after its displayed figure changes", async () => {
@@ -242,31 +186,4 @@ it("J4-001 ignores a completed source lookup after its displayed figure changes"
   });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("$1,300.00m")).toBeVisible();
-});
-
-it("N1: a Secured lev value that carries its line and source opens the drawer at that row", async () => {
-  const snapshot = fixture();
-  serve(snapshot, () => Response.json(snapshot), {
-    securedLeverage: {
-      key: "secured_leverage",
-      period: "FY2025",
-      unit: "x",
-      value: "1.75",
-      line: 22,
-      source: { output: "current/foundation", sha256: SHA },
-    },
-  });
-  render(<ReportLibrary />);
-  await screen.findByRole("rowheader", { name: /Acme/ });
-  const trace = screen.getByRole("button", { name: "Show sources for Secured lev, Acme" });
-  expect(trace).toHaveAttribute("data-trace-state", "source");
-  fireEvent.pointerDown(trace, { pointerType: "mouse", button: 0, isPrimary: true });
-  fireEvent.mouseDown(trace, { button: 0 });
-  trace.focus();
-  fireEvent.click(trace);
-  const drawer = await screen.findByRole("dialog", { name: "Sources for Chart data: leverage" });
-  expect(within(drawer).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-    "href",
-    `/report/current#evidence/current%2Ffoundation~${SHA}-22`,
-  );
 });

@@ -26,6 +26,7 @@ export const DIRECTION_RULES: readonly DirectionRule[] = [
     keys: ["net_leverage"],
     fields: ["cp-1/leverage/net-debt-ebitda", "cp-1/coverage-data/net-leverage"],
   },
+  { direction: "lower", endpointRule: true, keys: ["secured_leverage"], fields: [] },
   {
     direction: "higher",
     endpointRule: true,

@@ -82,6 +82,7 @@ function endpointSign(value: string | number | null | undefined) {
 /** The keys `movedColour` judges: the approved table's measures that a mark is drawn for. */
 const MOVED_KEYS = new Set([
   "leverage",
+  "secured_leverage",
   "net_leverage",
   "coverage",
   "interestCover",

@@ -17,7 +17,7 @@ export function GroupHeader({ l1, count, collapsed, onToggle }: GroupHeaderProps
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-medium"
+      className="sticky left-0 inline-flex min-h-8 cursor-pointer items-center gap-2 bg-surface-subtle font-medium"
     >
       <svg
         aria-hidden="true"
@@ -44,6 +44,7 @@ type RunsPartProps = {
   runSector?: string;
   /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
   signal?: { issuer: string; href: string };
+  coverageHref?: string;
   /** The sentences qualifying the issuer's next event, each on its own line, and the report's Calendar address. */
   qualifiers?: { sentences: readonly string[]; calendarHref: string };
 };
@@ -52,16 +53,29 @@ type RunsPartProps = {
 export const RUN_LINE_HEIGHT = 32;
 
 /** The full-row list of an expanded issuer's runs, each with its Changes and Deliverables links. */
-export function RunsPart({ runs, runSector, signal, qualifiers }: RunsPartProps): ReactElement {
+export function RunsPart({
+  runs,
+  runSector,
+  signal,
+  coverageHref,
+  qualifiers,
+}: RunsPartProps): ReactElement {
   const base = useId();
   return (
     <>
-      {signal && (
-        <div className="flex h-8 items-center">
-          <a href={signal.href} className={LINK}>
-            <span data-text>Discuss in Signal</span>{" "}
-            <span className="sr-only">{`for ${signal.issuer}`}</span>
-          </a>
+      {(signal || coverageHref !== undefined) && (
+        <div className="flex h-8 flex-wrap items-center gap-x-4">
+          {coverageHref !== undefined && (
+            <a href={coverageHref} className={LINK}>
+              <span data-text>View in Coverage</span>
+            </a>
+          )}
+          {signal && (
+            <a href={signal.href} className={LINK}>
+              <span data-text>Discuss in Signal</span>{" "}
+              <span className="sr-only">{`for ${signal.issuer}`}</span>
+            </a>
+          )}
         </div>
       )}
       {qualifiers?.sentences.map((sentence) => (
