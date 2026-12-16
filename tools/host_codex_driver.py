@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fcntl
 import hashlib
 import json
 import math
@@ -29,8 +30,10 @@ OUTPUT_BYTES = 9728
 VISIBLE_BYTES = 4096
 MIN_COVER = 32
 MAX_CANDIDATES = 1000
+MAX_BLOCKS = 4
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
+REQUEST_CLOSING = "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
@@ -431,6 +434,26 @@ def _request(output: str, directory: Path) -> Request:
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
     )
+
+
+def _requests(lines: list[str], directory: Path) -> list[Request]:
+    starts = [index for index, line in enumerate(lines) if line.startswith("Answer needed:")]
+    if not 1 <= len(starts) <= MAX_BLOCKS:
+        raise ValueError(f"expected 1 to {MAX_BLOCKS} Answer needed: blocks, got {len(starts)}")
+
+    requests = []
+    for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True):
+        try:
+            end = lines.index(REQUEST_CLOSING, start + 1, stop)
+        except ValueError:
+            raise ValueError(f"missing request closing line for {lines[start]}") from None
+        requests.append(_request("\n".join(lines[start:end]), directory))
+
+    if len({request.module for request in requests}) != len(requests):
+        raise ValueError("duplicate module in launcher request blocks")
+    if len({request.answer for request in requests}) != len(requests):
+        raise ValueError("duplicate Answer: path in launcher request blocks")
+    return requests
 
 
 def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
@@ -1568,17 +1591,25 @@ def _read_answer(path: Path, correction_bundle: Path | None) -> tuple[bytes, str
     return data, source
 
 
-def _save_answer(path: Path, answer: bytes) -> None:
-    # Exclusive creation prevents an overlapping writer from replacing a retained response.
+def _save_answer(path: Path, data: bytes) -> None:
     if path.resolve() != path:
         raise ValueError(f"launcher Answer: path changed during the Codex call: {path}")
-    stream = path.open("xb")
+    attempt = path.name.removesuffix(".response.md")
+    temporary = path.with_name(f".{attempt}.answer.partial")
+    # Protect the fixed temporary name from another driver writing the same request.
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        with stream:
-            stream.write(answer)
-    except OSError:
-        path.unlink()
-        raise
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        temporary.unlink(missing_ok=True)
+        stream = temporary.open("xb")
+        try:
+            with stream:
+                stream.write(data)
+            os.link(temporary, path)
+        finally:
+            temporary.unlink()
+    finally:
+        os.close(directory)
 
 
 def _log_record(path: Path, record: dict[str, object]) -> None:
@@ -1673,14 +1704,39 @@ class Driver:
     calls: int = 0
     writer: str | None = None
     sources_folder: Path | None = None
+    started: float = field(default_factory=time.monotonic, init=False)
 
-    def call(self, request: Request, *, retry: bool) -> None:
+    def log_launch(self, batch: int, exit_code: int, lines: Sequence[str]) -> None:
+        at_seconds = time.monotonic() - self.started
+        for line in lines:
+            if line.startswith("Manifest:"):
+                manifest = _absolute(line.removeprefix("Manifest:").strip())
+                _separate_logs(self.logs, manifest.parent.resolve())
+        self.logs.mkdir(parents=True, exist_ok=True)
+        _log_record(
+            self.logs / "driver-launches.jsonl",
+            {
+                "kind": "launch",
+                "batch": batch,
+                "exit": exit_code,
+                "blocks": [match[1] for line in lines if (match := HEADER.fullmatch(line))],
+                "accepted": [
+                    line.removeprefix("Accepted:").strip()
+                    for line in lines
+                    if line.startswith("Accepted:")
+                ],
+                "at_seconds": at_seconds,
+            },
+        )
+
+    def call(self, request: Request, *, retry: bool, batch: int = 1) -> None:
         name = f"{request.module}-{request.attempt}"
         if retry:
             name += ".retry"
         record: dict[str, object] = {
             "module": request.module,
             "attempt": request.attempt,
+            "batch": batch,
             "retry": retry,
             "truncated_unresolved": False,
             "requested_model": self.route.model,
@@ -1712,6 +1768,7 @@ class Driver:
             record["error"] = str(error)
             raise
         finally:
+            end = time.monotonic()
             route_source = (
                 "codex events" if result.observed else "unknown: codex exec events carry no route"
             )
@@ -1728,7 +1785,9 @@ class Driver:
                 unaudited_commands=result.unaudited_commands,
                 unaudited_count=len(result.unaudited_commands),
                 exit=result.exit_code,
-                wall_seconds=time.monotonic() - start,
+                wall_seconds=end - start,
+                started_at_seconds=start - self.started,
+                ended_at_seconds=end - self.started,
                 events_file=result.events_file,
                 answer_source=result.answer_source,
                 observed_route_source=route_source,
@@ -1739,13 +1798,13 @@ class Driver:
             )
             _log_record(self.logs / "driver-log.jsonl", record)
 
-    def answer(self, request: Request, limit: int) -> None:
+    def answer(self, request: Request, limit: int, *, batch: int = 1) -> None:
         try:
             self._within_cap(limit)
-            self.call(request, retry=False)
+            self.call(request, retry=False, batch=batch)
         except TruncatedRead:
             self._within_cap(limit)
-            self.call(request, retry=True)
+            self.call(request, retry=True, batch=batch)
 
     def _within_cap(self, limit: int) -> None:
         if self.calls >= limit:
@@ -1841,15 +1900,18 @@ def _drive(args: argparse.Namespace) -> int:
         scope = _restore_scope(Path(options.out).expanduser().resolve())
         command.extend(["--register-scope", str(scope)])
     limit = args.max_calls
+    batch = 0
     while True:
+        batch += 1
         launch = subprocess.run(
             command, capture_output=True, text=True, encoding="utf-8", check=False
         )
         print(launch.stderr, end="", file=sys.stderr)
+        lines = launch.stdout.splitlines()
+        driver.log_launch(batch, launch.returncode, lines)
         if launch.returncode != 3:
             print(launch.stdout, end="")
             return launch.returncode
-        lines = launch.stdout.splitlines()
         modules = _one(lines, "Modules:").split(", ")
         if "CP-8" in modules:
             raise ValueError(CP8_REFUSAL)
@@ -1857,13 +1919,12 @@ def _drive(args: argparse.Namespace) -> int:
             raise ValueError("invalid launcher Modules: line")
         manifest = _absolute(_one(lines, "Manifest:"))
         directory = manifest.parent.resolve()
-        _separate_logs(logs, directory)
-        logs.mkdir(parents=True, exist_ok=True)
         if limit is None:
             record = _read_record(manifest, "Launcher manifest")
             tasks = _validate_manifest_tasks(modules, record)
             limit = len(tasks) * 3
-        driver.answer(_request(launch.stdout, directory), limit)
+        for request in _requests(lines, directory):
+            driver.answer(request, limit, batch=batch)
 
 
 def _parser() -> argparse.ArgumentParser:
