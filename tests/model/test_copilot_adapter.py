@@ -3039,8 +3039,7 @@ def test_timeout_compaction_reconciles_the_reply_and_ledger(
     billed, spent, counts = expected
     adapter = rig.make(_timeout_script(scenario), idle_s=0.2, overall_s=30.0)
     if scenario == "ordinary":
-        # The ordinary collector stops as soon as it sees the second usage. Exercise the
-        # defensive timeout path with both events already collected.
+        # The collector normally stops on the second usage; test a timeout with both present.
         collect = adapter._collect
 
         async def deadline(*args: Any) -> tuple[list[dict[str, Any]], str]:

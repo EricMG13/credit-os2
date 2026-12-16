@@ -141,8 +141,7 @@ def test_live_plan_enforces_the_lite_ceiling(case, tmp_path, entry, model):
     allowed = model.model_validate_json(json.dumps(plan))
     assert allowed.provider_cap_usd == Decimal(15)
 
-    # A preconstructed plan can bypass Pydantic validation. Bind an executor whose cap
-    # matches the over-ceiling plan so the existing cap-equality check cannot catch it.
+    # A preconstructed plan and equal executor cap must still hit the pathway ceiling.
     over_cap = allowed.model_copy(update={"provider_cap_usd": Decimal(25)})
     execute = HandoffExecutor(
         tmp_path / "live", adapter=_FakeCopilot(), cap_usd=Decimal(25), check=case.check
