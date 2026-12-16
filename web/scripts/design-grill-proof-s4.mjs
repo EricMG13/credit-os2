@@ -110,6 +110,9 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       const pressed = (n) => sw.getByRole("button", { name: n }).getAttribute("aria-pressed");
       assert.equal(await pressed("Credit metrics"), "true");
       assert.equal(await pressed("Status & schedule"), "false");
+      // The gap click left the pointer over the Gamma row; the view switch re-lays the row out under it,
+      // so a Status trigger there would open its own hover tooltip after the focus tooltip exits.
+      await sw.hover();
       await sw.getByRole("button", { name: "Status & schedule" }).press("Enter");
       await page.getByRole("columnheader", { name: "Latest run" }).waitFor();
       assert.equal(await pressed("Status & schedule"), "true");
