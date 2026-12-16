@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -69,6 +70,144 @@ export function reducedState({ first, afterFirst, animationCount }) {
     animationCount
     ? "moved"
     : "still";
+}
+
+export async function withPrintMedia(page, readPrint) {
+  try {
+    await page.emulateMedia({ media: "print" });
+    return await readPrint();
+  } finally {
+    if (!page.isClosed()) await page.emulateMedia({ media: "screen" });
+  }
+}
+
+export function withDisclosurePrint(trigger, { fullHeight, open }, readPrint) {
+  return withMotionPrint(
+    trigger,
+    { kind: "disclosure", fullHeight, open, envelopeMs: ENVELOPE.duration * 1000 },
+    "Print did not catch two consecutive intermediate heights in the requested direction",
+    readPrint,
+  );
+}
+
+export function withTransformPrint(trigger, { selector, springMs }, readPrint) {
+  return withMotionPrint(
+    trigger,
+    { kind: "transform", selector, envelopeMs: springMs },
+    "Print did not catch two consecutive moving marker transforms",
+    readPrint,
+  );
+}
+
+async function withMotionPrint(trigger, target, missed, readPrint) {
+  const page = trigger.page();
+  const hold = await trigger.evaluateHandle((button, options) => {
+    const { kind, fullHeight, open, selector, envelopeMs } = options;
+    const id = kind === "disclosure" && button.getAttribute("aria-controls");
+    if (kind === "disclosure" && !id) throw new Error("Missing disclosure panel id for print");
+    const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
+    const nativeNow = performance.now.bind(performance);
+    let startedAt;
+    let lastNativeTime;
+    let previousHeight;
+    let previousMarker;
+    let previousTransform;
+    let now;
+    let frame;
+    let task;
+    let outcome;
+
+    function moving() {
+      if (kind === "transform") {
+        const marker = button.querySelector(selector);
+        const transform = marker && getComputedStyle(marker).transform;
+        const displaced =
+          transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity;
+        const changed =
+          displaced &&
+          marker === previousMarker &&
+          previousTransform !== undefined &&
+          transform !== previousTransform;
+        previousMarker = marker;
+        previousTransform = displaced ? transform : undefined;
+        return changed;
+      }
+      const height = document.getElementById(id)?.getBoundingClientRect().height;
+      const intermediate = height > 0.5 && height < fullHeight - 0.5;
+      const changed =
+        intermediate &&
+        previousHeight !== undefined &&
+        (open ? height > previousHeight : height < previousHeight);
+      previousHeight = intermediate ? height : undefined;
+      return changed;
+    }
+
+    function nextFrame() {
+      frame = requestAnimationFrame(() => {
+        // Read after Motion's callbacks for this frame have applied their writes.
+        task = setTimeout(() => {
+          const changed = moving();
+          const nativeTime = nativeNow();
+          if (nativeTime - startedAt >= envelopeMs) {
+            outcome = "missed";
+            return;
+          }
+          if (changed) {
+            outcome = "held";
+            return;
+          }
+          const step = Math.min(1000 / 60, nativeTime - lastNativeTime);
+          now = Math.min(now + step, nativeTime);
+          lastNativeTime = nativeTime;
+          nextFrame();
+        }, 0);
+      });
+    }
+
+    function start(event) {
+      if (!event.isTrusted || startedAt !== undefined) return;
+      // As in S1, Motion reads performance.now() on native frames. Keep the last tick
+      // fixed while the driver switches media and takes the print reading.
+      startedAt = lastNativeTime = now = nativeNow();
+      performance.now = () => now;
+      nextFrame();
+    }
+
+    button.addEventListener("click", start, true);
+    return {
+      get outcome() {
+        return outcome;
+      },
+      elapsed: () => now - startedAt,
+      stop() {
+        button.removeEventListener("click", start, true);
+        cancelAnimationFrame(frame);
+        clearTimeout(task);
+        if (startedAt === undefined) return;
+        if (originalNow) Object.defineProperty(performance, "now", originalNow);
+        else delete performance.now;
+      },
+    };
+  }, target);
+
+  try {
+    await trigger.click();
+    const outcome = await page.waitForFunction((sample) => sample.outcome, hold, { timeout: 1500 });
+    try {
+      assert.equal(await outcome.jsonValue(), "held", missed);
+    } finally {
+      await outcome.dispose();
+    }
+    return await withPrintMedia(page, async () =>
+      readPrint(await hold.evaluate((sample) => sample.elapsed())),
+    );
+  } finally {
+    try {
+      if (!page.isClosed()) await hold.evaluate((sample) => sample.stop());
+    } finally {
+      await hold.dispose();
+    }
+  }
 }
 
 // Installed before navigation, so the observer also sees stylesheet additions during startup.

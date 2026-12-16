@@ -43,19 +43,21 @@ function renderChooser(onToggleCol: (id: string) => void = vi.fn(), extra?: Reac
         activeIds={["issuer.name"]}
         onMode={vi.fn()}
         onToggleCol={onToggleCol}
+        displayOptions={[{ id: "spark", label: "Sparklines", checked: false, onToggle: vi.fn() }]}
       />
       {extra}
     </MotionConfig>
   );
   const view = render(ui());
-  const trigger = screen.getByRole("button", { name: "Columns (1)" });
-  const getPanel = () => {
-    const id = trigger.getAttribute("aria-controls");
+  const trigger = screen.getByRole("button", { name: "Columns 1" });
+  const display = screen.getByRole("button", { name: "Display" });
+  const getPanel = (btn: HTMLElement = trigger) => {
+    const id = btn.getAttribute("aria-controls");
     const panel = id ? document.getElementById(id) : null;
-    if (!panel) throw new Error("Missing ColumnChooser panel");
+    if (!panel) throw new Error("Missing popover panel");
     return panel;
   };
-  return { ...view, trigger, getPanel, ui };
+  return { ...view, trigger, display, getPanel, ui };
 }
 
 it("closes ColumnChooser on outside blur while keeping internal focus open", () => {
@@ -106,6 +108,30 @@ it("settles ColumnChooser to closed if reducedMotion flips on while closing", ()
   expect(panel).toHaveAttribute("hidden");
   expect(panel).toHaveAttribute("data-motion", "");
   rerender(ui(false));
+  expect(panel).toHaveAttribute("hidden");
+  expect(panel).toHaveAttribute("data-motion", "");
+});
+
+it("closes Display on outside blur and settles if reducedMotion flips while closing", () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const { rerender, display, getPanel, ui } = renderChooser(
+    vi.fn(),
+    <button type="button">Outside control</button>,
+  );
+  const outside = screen.getByRole("button", { name: "Outside control" });
+  display.focus();
+  fireEvent.click(display);
+  expect(display).toHaveAttribute("aria-expanded", "true");
+  const panel = getPanel(display);
+  const spark = within(panel).getByRole("switch", { name: "Sparklines" });
+  fireEvent.blur(display, { relatedTarget: spark });
+  expect(display).toHaveAttribute("aria-expanded", "true");
+  fireEvent.blur(spark, { relatedTarget: null });
+  expect(display).toHaveAttribute("aria-expanded", "true");
+  fireEvent.blur(spark, { relatedTarget: outside });
+  expect(display).toHaveAttribute("aria-expanded", "false");
+  expect(panel).toHaveAttribute("data-motion", "leaving");
+  rerender(ui(true));
   expect(panel).toHaveAttribute("hidden");
   expect(panel).toHaveAttribute("data-motion", "");
 });

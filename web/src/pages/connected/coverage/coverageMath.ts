@@ -339,7 +339,7 @@ const TENOR_SHORT: Readonly<Record<string, string>> = {
 };
 
 /**
- * `+62bps vs median of 7 (1L · 3–5y · B), computed`. `distance` is in the measure's unit; a percent
+ * `+62bps vs median of 7 (1L · 3–5y · B)`. `distance` is in the measure's unit; a percent
  * measure is times 100. Rounded half away from zero to whole bps; a non-zero distance that rounds to
  * nothing is `<1bps` (as `displayNumber` draws it), a true zero stays `0bps`. A negative distance uses the
  * minus `displayNumber` draws inline.
@@ -361,5 +361,5 @@ export function marketTooltip(
   const shown =
     sign > 0 ? `+${magnitude}bps` : sign < 0 ? displayMinus(`${magnitude}bps`, "inline") : "0bps";
   const short = (Object.hasOwn(TENOR_SHORT, tenor) ? TENOR_SHORT[tenor] : undefined) ?? tenor;
-  return `${shown} vs median of ${String(count)} (${seniorityGroup ?? seniority} · ${short} · ${bucket}), computed`;
+  return `${shown} vs median of ${String(count)} (${seniorityGroup ?? seniority} · ${short} · ${bucket})`;
 }

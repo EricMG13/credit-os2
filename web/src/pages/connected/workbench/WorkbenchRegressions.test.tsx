@@ -88,8 +88,10 @@ it("shows each sector's own score and sample count in Fundamental credit", () =>
     </MonitorLens>,
   );
   const card = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  expect(card.getByText("n = 3")).toBeVisible();
+  expect(card.getByText("n = 2")).toBeVisible();
   const values = card.getAllByText("Scale").map((label) => label.closest("li")?.textContent);
-  expect(values).toEqual(expect.arrayContaining(["Scale2.00 computed3 / 3", "Scale–2 / 2"]));
+  expect(values).toEqual(expect.arrayContaining(["Scale2.00", "Scale–"]));
 });
 
 it("excludes an unstated reporting grain from the latest leverage median", () => {
@@ -123,7 +125,8 @@ it("excludes an unstated reporting grain from the latest leverage median", () =>
     />,
   );
   const sector = screen.getByText("Technology").closest("li");
-  expect(sector).toHaveTextContent(/4\.00x.*computed.*n = 3/);
+  expect(sector).toHaveTextContent(/4\.00x.*n = 3/);
+  expect(sector).not.toHaveTextContent(/computed/i);
 });
 
 it("keeps a plain workbook Size on its written scale in the Screener", () => {
