@@ -120,6 +120,22 @@ def _report_page(path: str) -> bool:
 
 
 _RUN_ACTIVITY_JS = "window.RUN_ACTIVITY="
+_ACTIVITY_SUFFIXES = frozenset({";window.onRunActivity&&window.onRunActivity();", ";", ""})
+_SAFE_ACTIVITY_REASONS = frozenset({run_activity._CAPPED, *run_activity._STOPS.values()})
+
+
+def _reject_json_constant(constant: str) -> Any:
+    raise ValueError(f"invalid JSON constant {constant}")
+
+
+def _sanitize_activity_row(row: Any) -> Any:
+    if not isinstance(row, dict):
+        return row
+    clean = without_costs(row)
+    reason = clean.get("reason")
+    if isinstance(reason, str) and reason not in _SAFE_ACTIVITY_REASONS:
+        clean["reason"] = service.visible_cost_error(reason)
+    return clean
 
 
 def _strip_call_costs(calls: Any) -> None:
@@ -150,23 +166,26 @@ def _strip_activity_js_payload(raw: bytes) -> bytes | None:
     if not text.startswith(_RUN_ACTIVITY_JS):
         return None
     try:
-        payload, end = json.JSONDecoder().raw_decode(text, len(_RUN_ACTIVITY_JS))
-    except ValueError as error:
+        payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
+            text, len(_RUN_ACTIVITY_JS)
+        )
+    except (ValueError, RecursionError) as error:
         logging.getLogger(__name__).warning("activity.js JSON parse failed: %s", error)
         return None
-    if not isinstance(payload, dict):
+    suffix = text[end:]
+    if not isinstance(payload, dict) or suffix.rstrip() not in _ACTIVITY_SUFFIXES:
         return None
     clean = without_costs(payload)
+    if isinstance(payload.get("held"), str):
+        clean["held"] = payload["held"]
     if isinstance(clean.get("runs"), list):
-        clean["runs"] = [
-            without_costs(row) if isinstance(row, dict) else row for row in clean["runs"]
-        ]
+        clean["runs"] = [_sanitize_activity_row(row) for row in clean["runs"]]
     try:
         encoded = json.dumps(clean, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         logging.getLogger(__name__).warning("activity.js JSON encode failed: %s", error)
         return None
-    return f"{_RUN_ACTIVITY_JS}{encoded}{text[end:]}".encode()
+    return f"{_RUN_ACTIVITY_JS}{encoded}{suffix}".encode()
 
 
 def _sanitized_activity_js(reply: http_base.Reply) -> http_base.Reply:
@@ -534,13 +553,21 @@ def _require_writable(read_only: bool) -> None:
 
 
 def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
-    """One run by its ID, or the runs in progress; a non-Admin's one-run reply has no figure."""
+    """One run by its ID, or the runs in progress; replies strip cost figures and cap reasons."""
     if not run_id:
-        return run_activity.listing(layout)
+        listed = run_activity.listing(layout)
+        if show_costs or not isinstance(listed.body, dict):
+            return listed
+        body = {
+            **listed.body,
+            "runs": [_sanitize_activity_row(row) for row in listed.body.get("runs", ())],
+            "ended": [_sanitize_activity_row(row) for row in listed.body.get("ended", ())],
+        }
+        return http_base.Reply(listed.status, body, listed.headers)
     one = run_activity.reply(layout, run_id)
     if show_costs:
         return one
-    return http_base.Reply(one.status, without_costs(one.body), one.headers)
+    return http_base.Reply(one.status, _sanitize_activity_row(one.body), one.headers)
 
 
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
