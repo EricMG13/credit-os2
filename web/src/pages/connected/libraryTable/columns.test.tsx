@@ -199,17 +199,14 @@ describe("libraryColumns cells", () => {
     ).toBeNull();
   });
 
-  it("draws the figure's trace control inside its cell when the caller supplies one", () => {
-    const trace = vi.fn<NonNullable<LibraryCellRender["trace"]>>(() => <i>T</i>);
+  it("renders a figure cell cleanly without a per-cell trace control", () => {
     const columns = libraryColumns({
       delta: () => null,
       state: () => null,
       expand: () => null,
       open: () => null,
-      trace,
     });
-    expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00xT");
-    expect(trace).toHaveBeenCalledWith(full.intCover, full);
+    expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00x");
   });
 
   it("draws the stale mark after a desk-read value only when the row is stale", () => {
