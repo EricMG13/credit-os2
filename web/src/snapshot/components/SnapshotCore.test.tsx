@@ -651,9 +651,18 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
     expect(region("Issuer profile").querySelector("input")).toBeNull();
   });
 
-  it("scopes text reset to managed keys, preserves bid:tlb, and shows disclosure", () => {
+  it("scopes text reset to managed keys, preserves unmanaged keys, and shows disclosure", () => {
     vi.useFakeTimers();
-    draw((p) => {
+    const download = vi.spyOn(save, "downloadFinalizedHtml").mockReturnValue("x.html");
+    const base = saved({
+      initialMode: "edit",
+      thesis: "",
+      analystName: "",
+      reviewDate: "2026-12-01",
+      portfolios: {},
+      inputs: { "rubric:basis:Scale": "Keep basis" },
+    });
+    const withTlb = (p: SnapshotPayload) => {
       p.capitalStructure.instruments = [
         JSON.parse(
           '{"id":"tlb","name":"Term Loan B","currency":"USD","couponMargin":"S+450",' +
@@ -663,31 +672,36 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
             '"evShareComparable":false,"traceId":"t.profile"}',
         ) as SnapshotPayload["capitalStructure"]["instruments"][number],
       ];
-    });
-    click("Reader");
-    expect(screen.queryByTestId("reader-edits-disclosure")).toBeNull();
-    click("Edit");
+    };
+    draw(withTlb, { initialAnalyst: base });
+    expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
     const box = (n: string) => within(region("Issuer profile")).getByRole("textbox", { name: n });
     const bid = () => screen.getByLabelText("Bid Term Loan B");
     fireEvent.change(bid(), { target: { value: "99.5" } });
-    expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
     fireEvent.change(box("Company"), { target: { value: "Edited Co" } });
     fireEvent.change(thesisBox(), { target: { value: "Keep thesis" } });
     click("Confirm CLO");
-    const resetBtn = screen.getByRole("button", { name: "Reset text edits (1)" });
+    const resetBtn = screen.getByRole("button", { name: "Reset text edits (2)" });
     expect(resetBtn).toHaveClass("snap-no-print");
     fireEvent.click(resetBtn);
     expect(screen.getByRole("button", { name: "Confirm reset?" })).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    click("Reset text edits (1)");
+    click("Reset text edits (2)");
     click("Confirm reset?");
     expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
     expect(box("Company")).toHaveValue("Northbridge Energy plc");
-    expect(bid()).toHaveValue("99.5");
+    expect(bid()).toHaveValue("");
     expect(thesisBox()).toHaveValue("Keep thesis");
     expect(screen.getByTestId("status-clo")).toHaveTextContent("Confirmed");
+    click(/^Save HTML/);
+    expect(download).toHaveBeenCalledWith(
+      PRISTINE,
+      expect.objectContaining({ inputs: { "rubric:basis:Scale": "Keep basis" } }),
+      "northbridge-energy",
+      "2026-12-01",
+    );
     click("Reader");
     const disclosure = screen.getByTestId("reader-edits-disclosure");
     expect(disclosure).toHaveTextContent(
@@ -699,7 +713,10 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
   it("gates Reader disclosure on effective edits only", () => {
     const clean = saved({ thesis: "", analystName: "", reviewDate: "2026-12-01", portfolios: {} });
     for (const [patch, expected] of [
-      [{ inputs: { "bid:tlb": "" } }, false],
+      [{ inputs: {} }, false],
+      [{ inputs: { "rubric:basis:Scale": "" } }, false],
+      [{ inputs: { "rubric:basis:Scale": "Custom" } }, true],
+      [{ inputs: { "bid:tlb": "" } }, true],
       [{ inputs: { "bid:tlb": "99.5" } }, true],
       [{ analystName: "A. Analyst" }, true],
       [{ reviewDate: "2026-12-09" }, true],
