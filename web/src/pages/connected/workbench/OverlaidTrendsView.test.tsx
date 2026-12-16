@@ -80,11 +80,9 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
     const rawValues = dated.length === 3 ? ["0", "5", "10"] : ["5", "10"];
     const scaled = indexed ? ["0.00", "100.00", "200.00"] : rawValues;
     const transformedValues = excluded ? [null, null, null] : scaled;
-    const sample = (rawValues: (string | null)[], values = rawValues) => ({
-      rawValues,
-      transformedValues: values,
-      displayValues: values,
-    });
+    const sample = (rawValues: (string | null)[], values = rawValues) => {
+      return { rawValues, transformedValues: values, displayValues: values };
+    };
     const sept = sample([null, "120", "125", "150"], [null, "-4", "0", "20"]);
     const dec = sample([null, null, "100", "102.549"], [null, null, "0", "2.55"]);
     const flat = sample([null, "100000", "100001"], [null, "100.0", "100.0"]);
@@ -142,8 +140,8 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   click("Close");
   click("Data Table");
   expect(screen.getByRole("columnheader", { name: "FY24" })).toBeVisible();
-  const earlyBand = /Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7.*Trace FY24/;
-  expect(screen.getByRole("cell", { name: earlyBand })).toBeVisible();
+  const earlyCell = screen.getByRole("button", { name: "Trace FY24" }).closest("td");
+  expect(earlyCell).toHaveTextContent(/^Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7$/);
   expect(screen.getAllByText("5.00x")).toHaveLength(2);
   click("Chart");
   fireEvent.click(screen.getByRole("button", { name: /^Issuers:/ }));
