@@ -237,7 +237,8 @@ const TONE_KEY: Record<string, string> = {
   fcf: "free_cash_flow",
   ebitda: "adjusted_ebitda",
 };
-const ARROW = <span aria-hidden="true" className="text-caption text-text-small-strong">→</span>;
+const CAPTION_CLASS = "text-caption text-text-small-strong";
+const ARROW = h("span", { "aria-hidden": "true", className: CAPTION_CLASS }, "→");
 const MODES = [
   { key: "chart", label: "Chart" },
   { key: "table", label: "Data Table" },
@@ -364,8 +365,7 @@ export function OverlaidTrendsView(p: Props) {
   });
   const [firstActive, lastActive] = [active.indexOf(true), active.lastIndexOf(true)];
   const domain = rawDomain.filter(
-    (period, i) =>
-      (i >= firstActive && i <= lastActive) || periodKind !== "" || period.startsWith("FY:"),
+    (key, i) => (i >= firstActive && i <= lastActive) || periodKind !== "" || key.startsWith("FY:"),
   );
   const offsets = domain.map((key) => periods.indexOf(key));
   const transformUnit = percent ? "%" : "Index";
@@ -425,7 +425,7 @@ export function OverlaidTrendsView(p: Props) {
     const hasPoints = lineIndices.length > 0 || bands.size > 0;
     const singlePoint = lineIndices.length === 1;
     const pt = (label: string, val: string | null | undefined, unit?: string | null) => {
-      const date = h("span", { className: "text-caption text-text-small-strong" }, label);
+      const date = h("span", { className: CAPTION_CLASS }, label);
       const value = val == null ? "–" : formatTrendValue(val, unit, transform, "inline");
       const figure = h("span", { className: "font-medium" }, value);
       return h("span", { className: "inline-flex items-baseline gap-1.5" }, date, figure);
