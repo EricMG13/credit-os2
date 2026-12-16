@@ -7,10 +7,12 @@ from contextlib import closing
 from datetime import UTC, datetime
 from functools import partial
 from threading import Barrier
+from unittest.mock import Mock
 
 import pytest
 
 from deploy_workflow.accounts.store import StoreError
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.store import (
     Missing,
     NewInput,
@@ -38,8 +40,10 @@ def store(path):
     return Store(path.parent)
 
 
-def _sql(path, statement):
+def _sql(path, statement, *, wal=False):
     with closing(sqlite3.connect(path)) as db, db:
+        if wal:
+            assert db.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
         return db.execute(statement).fetchall()
 
 
@@ -98,9 +102,11 @@ def _trace(monkeypatch, callback):
 
 def _refused_and_kept(path, reason):
     original = path.read_bytes(), path.stat().st_mode
+    listing = sorted(path.parent.iterdir())
     with pytest.raises(StoreRefused, check=lambda error: error.reason == reason):
         Store(path.parent)
     assert (path.read_bytes(), path.stat().st_mode) == original
+    assert sorted(path.parent.iterdir()) == listing
 
 
 def test_new_file_is_version_1_and_private(path, store):
@@ -109,8 +115,15 @@ def test_new_file_is_version_1_and_private(path, store):
         assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_foreign_file_is_refused_and_kept(path):
-    _sql(path, "CREATE TABLE x (id INTEGER)")
+@pytest.mark.parametrize("wal", [False, True])
+def test_foreign_file_is_refused_and_kept(path, wal):
+    _sql(path, "CREATE TABLE x (id INTEGER)", wal=wal)
+    path.chmod(0o600)
+    _refused_and_kept(path, "not_this_build")
+
+
+def test_foreign_meta_view_is_refused_and_kept(path):
+    _sql(path, "CREATE VIEW meta AS SELECT key, value FROM missing_table")
     path.chmod(0o600)
     _refused_and_kept(path, "not_this_build")
 
@@ -142,13 +155,94 @@ def test_file_that_is_not_a_database_is_refused_and_kept(path):
 
 def test_a_refusal_is_a_store_error_and_nothing_else_is_wrapped(path, monkeypatch):
     assert issubclass(StoreRefused, StoreError)
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", Mock(side_effect=MemoryError))
+        with pytest.raises(MemoryError):
+            Store(path.parent)
+    Store(path.parent)
+    assert _sql(path, "SELECT value FROM meta WHERE key = 'schema_version'") == [("1",)]
 
-    def fail(*_args, **_kwargs):
-        raise MemoryError("simulated allocation failure")
 
-    monkeypatch.setattr(sqlite3, "connect", fail)
-    with pytest.raises(MemoryError, match="simulated allocation failure"):
-        Store(path.parent)
+def test_readonly_wal_recovery_is_cannot_open(path, store, monkeypatch):
+    error = sqlite3.OperationalError("WAL recovery requires write access")
+    error.sqlite_errorcode = sqlite3.SQLITE_READONLY_RECOVERY
+    monkeypatch.setattr(sqlite3, "connect", Mock(side_effect=error))
+    _refused_and_kept(path, "cannot_open")
+
+
+def test_failed_schema_creation_can_retry(path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(iq_store, "_SCHEMA", iq_store._SCHEMA + "\nBROKEN SQL;")
+        with pytest.raises(sqlite3.OperationalError, match='near "BROKEN"'):
+            Store(path.parent)
+    assert _sql(path, "SELECT name FROM sqlite_master") == []
+    Store(path.parent)
+
+
+@pytest.mark.parametrize("header", [False, True])
+def test_two_openers_finish_an_empty_store(path, header):
+    path.touch(mode=0o600)
+    if header:
+        _sql(path, "PRAGMA user_version = 0")
+    open_store = partial(Store, path.parent)
+    first, second = _together(open_store, open_store)
+    assert _add(first)[0].id == 1
+    assert second.snapshot(frozenset()) == first.snapshot(frozenset())
+
+
+def test_withdrawn_is_terminal(store):
+    row, _ = _add(store)
+    _mark(store)
+    withdrawals = ((1, partial(_withdraw, store, row)), ("r1", partial(_withdraw_mark, store)))
+    first = tuple(withdraw() for _, withdraw in withdrawals)
+    for input_id, withdraw in withdrawals:
+        with pytest.raises(RevisionConflict) as caught:
+            withdraw(rev=2)
+        assert vars(caught.value) == {"input_id": input_id, "rev": 2, "state": "withdrawn"}
+    snap = store.snapshot(frozenset({"Q1"}))
+    assert (*snap.inputs, *snap.run_marks) == first
+
+
+def test_invalid_encoding_retains_no_user_text(store):
+    row, _ = _add(store)
+    _mark(store)
+    bad = "Unpaired surrogate\ud800"
+    new = NewInput("note", 1, bad, "P1", None, "digest", "public", "public")
+    reason = {"actor_id": 1, "reason": bad, "now": NOW}
+    actions = (
+        partial(store.add, SOURCE, new, now=NOW),
+        partial(store.withdraw, row.id, rev=1, **reason),
+        partial(store.withdraw_run_mark, "Q1", 1, rev=1, **reason),
+        partial(store.move_inputs, 1, TARGET, source_rev=1, target=None, **reason),
+    )
+    before = store.snapshot(frozenset({"Q1"}))
+    for action in actions:
+        with pytest.raises(ValueError) as caught:
+            action()
+        assert type(caught.value) is ValueError
+        assert bad not in caught.value.args and caught.value.__context__ is None
+    assert store.snapshot(frozenset({"Q1"})) == before
+
+
+def test_two_first_writes_and_other_mutations_begin_immediate(store, monkeypatch):
+    statements = []
+    _trace(monkeypatch, statements.append)
+    row, _ = _add(store)
+    _withdraw(store, row)
+    _move(store)
+    _mark(store)
+    _withdraw_mark(store)
+    writes = [sql for sql in statements if not sql.startswith("PRAGMA ")]
+    starts = [0, *(i + 1 for i, sql in enumerate(writes) if sql == "COMMIT")]
+    assert len(starts) == 6
+    for start in starts[:-1]:
+        assert writes[start] == "BEGIN IMMEDIATE" and writes[start + 1].startswith("SELECT ")
+
+
+def test_a_fresh_folder_can_be_opened_twice(path):
+    open_store = partial(Store, path.parent)
+    first, second = _together(open_store, open_store)
+    assert first.snapshot(frozenset()) == second.snapshot(frozenset())
 
 
 def test_first_reviewed_is_created_and_the_second_returns_it(store):
