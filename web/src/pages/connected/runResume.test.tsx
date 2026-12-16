@@ -139,7 +139,9 @@ describe("RunProgress fault-tolerant resume", () => {
     const restart = within(alert).getByRole("link", { name: "Use this run's inputs" });
     expect(restart).toHaveAttribute("href", `/start?from=${RUN_ID}`);
     expect(restart.closest("p")).toBeNull();
-    expect(restart.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+    expect(restart.parentElement).toHaveTextContent(
+      "Review the inputs in a new draft before starting a fresh run.",
+    );
   });
 
   it("omits Resume stopped run when the stopped run is not resumable", async () => {

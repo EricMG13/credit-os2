@@ -376,9 +376,7 @@ function deriveRunView(
 
 function RestartNote() {
   return (
-    <span id="run-restart-note">
-      Review the inputs in a new draft before starting a fresh run.
-    </span>
+    <span id="run-restart-note">Review the inputs in a new draft before starting a fresh run.</span>
   );
 }
 
