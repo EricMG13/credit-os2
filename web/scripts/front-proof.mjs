@@ -2,7 +2,7 @@
 // fixed list (never from the request path), opens /front.html in a real browser and checks what is
 // drawn. Captures go to proof-artifacts/front/<commit SHA>/. Exit status is non-zero when a check fails.
 //
-//   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>]
+//   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>] [--mock <file>]
 //
 // There is no service behind the page. A path the proof has not set gets a 404, which the page
 // words as "could not be reached"; proveAnswers sets /auth/... replies to drive every other ending.
@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import { chromium, errors } from "playwright";
 import { sourceProvenance } from "./source-provenance.mjs";
 
 // The words come from the frozen copy key, never from the page being proved.
@@ -371,7 +371,7 @@ const WEBGL_OFF = () => {
     return kind === "webgl2" ? null : get.call(this, kind, ...rest);
   };
 };
-const labelled = (page, label) => page.getByLabel(label, { exact: true });
+const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exact: true });
 // The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
 const formButton = (page, name) => page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
@@ -600,9 +600,9 @@ async function proveSignIn(page, name) {
 
 async function proveInvite(page, name) {
   const words = copy.invite;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await formButton(page, copy.signIn.switch).click();
   await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
   await email.fill("");
   await button.click();
@@ -631,7 +631,7 @@ async function proveInvite(page, name) {
     words.button,
     words.switch,
   ]);
-  const show = page.getByRole("button", { name: words.showPasscode, exact: true });
+  const show = formButton(page, words.showPasscode);
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
   const clear = await page.evaluate(() => {
@@ -662,7 +662,7 @@ async function proveInvite(page, name) {
     await outlineOf(page),
     "",
   );
-  await page.getByRole("button", { name: words.switch, exact: true }).click();
+  await formButton(page, words.switch).click();
   record(
     name,
     "back to sign in: Show passcode does not carry over",
@@ -710,7 +710,7 @@ async function proveAnswers(browser, base) {
   });
   const problems = trackProblems(context);
   const page = await context.newPage();
-  const fresh = async (state, reply) => {
+  const fresh = async (reply) => {
     answers.clear();
     answers.set("/workspace", WORKSPACE);
     for (const [route, one] of Object.entries(reply)) answers.set(route, one);
@@ -722,7 +722,7 @@ async function proveAnswers(browser, base) {
   const signInButton = formButton(page, copy.signIn.button);
 
   let state = "sign-in 401";
-  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fresh({ "/auth/sign-in": ["401", '{"error":"no"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.signIn401);
@@ -736,20 +736,20 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 429 locked";
-  await fresh(state, { "/auth/sign-in": ["429", '{"error":"locked"}'] });
+  await fresh({ "/auth/sign-in": ["429", '{"error":"locked"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.locked429);
   await cleanAddress(page, name, state, base);
 
   state = "invite 401 with Show on";
-  await fresh(state, { "/auth/invite": ["401", '{"error":"no"}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["401", '{"error":"no"}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.showPasscode, exact: true }).click();
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.showPasscode).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
@@ -764,12 +764,12 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "invite 200 then no account";
-  await fresh(state, { "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.cookieNotKept);
   record(
     name,
@@ -786,7 +786,7 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 200 with an account, then Back";
-  await fresh(state, {
+  await fresh({
     "/auth/sign-in": ["200", "{}"],
     "/auth/me": ["200", '{"account":{"id":"proof"}}'],
   });
@@ -802,7 +802,9 @@ async function proveAnswers(browser, base) {
       undefined,
       { timeout: 5000 },
     )
-    .catch(() => undefined);
+    .catch((error) => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+    });
   await ready(page);
   record(
     name,
@@ -950,7 +952,7 @@ async function proveField(browser, base, viewport) {
     again = (await symbolOf(page)).found;
   }
   const stillHidden = await page.evaluate(
-    () => document.querySelectorAll("canvas.dotfield")[1].hidden,
+    () => document.querySelectorAll("canvas.dotfield")[1]?.hidden === true,
   );
   const [one, two] = [
     await page.screenshot(),
@@ -981,10 +983,10 @@ async function proveField(browser, base, viewport) {
     page.evaluate((value) => {
       window.is_hidden = value;
       document.dispatchEvent(new Event("visibilitychange"));
+      return window.frames_asked;
     }, hidden);
-  await hide(true);
-  // Read at once: a frame asked for before the page was hidden has run, and asks for no other.
-  const [before, after] = [await asked(), await page.waitForTimeout(700).then(asked)];
+  const before = await hide(true);
+  const after = await page.waitForTimeout(700).then(asked);
   await pairs("field: no frame is asked for while hidden", before, after);
   await hide(false);
   await page.waitForTimeout(300);
@@ -1129,11 +1131,16 @@ async function proveSweep(browser, base) {
   await context.close();
 }
 
-// Where each chapter of the page begins, as a script run in the page: the middle of its pinned window.
+// Move the page to the middle of a pinned chapter, or to the sign-in screen.
 const placeIn = (id) => {
+  if (!id) {
+    window.scrollTo(0, 0);
+    return;
+  }
   const section = document.getElementById(id);
-  const top = section ? section.getBoundingClientRect().top + window.scrollY : 0;
-  window.scrollTo(0, section ? top + (section.offsetHeight - innerHeight) / 2 : 0);
+  if (!section) throw new Error(`Missing chapter: ${id}`);
+  const top = section.getBoundingClientRect().top + window.scrollY;
+  window.scrollTo(0, top + (section.offsetHeight - innerHeight) / 2);
 };
 
 // Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
@@ -1146,22 +1153,16 @@ async function proveFrames(browser, base) {
   });
   const problems = trackProblems(context);
   await context.addInitScript(() => {
-    window.drawn = 0;
+    window.pointDraws = 0;
     const draw = WebGL2RenderingContext.prototype.drawArrays;
-    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
-      window.drawn += 1;
-      return draw.apply(this, args);
+    WebGL2RenderingContext.prototype.drawArrays = function (mode, first, count) {
+      if (mode === this.POINTS) window.pointDraws += 1;
+      return draw.call(this, mode, first, count);
     };
   });
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
-  // The WebGL canvas, not the still, must be the one shown at both ends of the five seconds.
-  const live = () =>
-    page.evaluate(() => {
-      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
-      return Boolean(moving && flat && !moving.hidden && flat.hidden);
-    });
   for (const [place, id] of [
     ["sign-in", ""],
     ["introduction", "explainer-intro"],
@@ -1170,37 +1171,46 @@ async function proveFrames(browser, base) {
   ]) {
     await page.evaluate(placeIn, id);
     await page.waitForTimeout(1500);
-    const startedLive = await live();
-    const drawnBefore = await page.evaluate(() => window.drawn);
-    const gaps = await page.evaluate(
+    const { start, end, gaps } = await page.evaluate(
       () =>
         new Promise((resolve) => {
-          const found = [];
-          let last = 0;
-          const end = performance.now() + 5000;
+          const sample = () => {
+            const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+            return {
+              shown: Boolean(moving && flat && !moving.hidden && flat.hidden),
+              buffer: moving ? [moving.width, moving.height] : null,
+              pointDraws: window.pointDraws,
+            };
+          };
+          const gaps = [];
+          let start;
+          let last;
+          let until;
           const next = (now) => {
-            if (last) found.push(now - last);
+            if (last === undefined) {
+              start = sample();
+              until = now + 5000;
+            } else gaps.push(now - last);
             last = now;
-            if (now < end) requestAnimationFrame(next);
-            else resolve(found);
+            if (now < until) requestAnimationFrame(next);
+            else resolve({ start, end: sample(), gaps });
           };
           requestAnimationFrame(next);
         }),
     );
-    const drew = (await page.evaluate(() => window.drawn)) - drawnBefore;
-    const endedLive = await live();
     const frameResult = judgeFrames(gaps);
-    const state = `frames (${place})`;
-    if (frameResult.empty || !startedLive || !endedLive || drew < gaps.length) {
-      record(
-        "1920x1080",
-        `${state}: the WebGL canvas shown at both ends, with a draw for every frame`,
-        [true, true, true],
-        [startedLive && endedLive, !frameResult.empty, drew >= gaps.length],
-        "",
-      );
-      continue;
-    }
+    const liveBuffer = ({ shown, buffer }) => shown && buffer.every((length) => length > 0);
+    const dimensions = (sample) => sample.buffer?.join("x") ?? "missing";
+    const pointDraws = end.pointDraws - start.pointDraws;
+    const valid = [liveBuffer(start), liveBuffer(end), !frameResult.empty, pointDraws >= gaps.length];
+    record(
+      "1920x1080",
+      `frames (${place}): WebGL buffers ${dimensions(start)} → ${dimensions(end)}, ${pointDraws} point draws across ${gaps.length} gaps`,
+      [true, true, true, true],
+      valid,
+      "",
+    );
+    if (!valid.every(Boolean)) continue;
     record("1920x1080", `${place}: ${frameResult.words}`, true, frameResult.pass, "", {
       judged: frameResult.judged,
     });
@@ -1226,6 +1236,40 @@ const wordsBack = (page) =>
       document.querySelector(selector).style.visibility = "";
   });
 
+async function proveChapterPicture(page, name, mode, label, shot) {
+  const visibility = () =>
+    page.evaluate(() => {
+      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+      if (!moving || !flat) return null;
+      const shown = (canvas) => {
+        const style = getComputedStyle(canvas);
+        return !canvas.hidden && style.display !== "none" && style.visibility === "visible";
+      };
+      return [shown(moving), shown(flat)];
+    });
+  const expected = mode === "no-webgl" ? [false, true] : [true, false];
+  const canvas = page.locator("canvas.dotfield:visible").first();
+  await pictureOnly(page);
+  try {
+    const start = await visibility();
+    const first = await canvas.screenshot();
+    await page.waitForTimeout(500);
+    const second = await canvas.screenshot();
+    const end = await visibility();
+    record(
+      name,
+      `${label}: canvas visibility at both captures`,
+      [expected, expected],
+      [start, end],
+      shot,
+    );
+    record(name, `${label}: pixels change over 500 ms`, mode === "moving", !first.equals(second), shot);
+    return first;
+  } finally {
+    await wordsBack(page);
+  }
+}
+
 // Each chapter at each step, moving, under reduced motion and without WebGL2: the step is marked, its sentence
 // is in the window, the picture changed, and the sentence animates only where motion is allowed.
 async function proveSteps(browser, base, viewport) {
@@ -1233,7 +1277,7 @@ async function proveSteps(browser, base, viewport) {
   const modes = [
     ["moving", { reducedMotion: "no-preference" }, undefined],
     ["reduced", { reducedMotion: "reduce" }, undefined],
-    ["WebGL off", { reducedMotion: "no-preference" }, WEBGL_OFF],
+    ["no-webgl", { reducedMotion: "no-preference" }, WEBGL_OFF],
   ];
   for (const [mode, options, init] of modes) {
     const context = await browser.newContext({ viewport, ...options });
@@ -1243,12 +1287,17 @@ async function proveSteps(browser, base, viewport) {
     await page.goto(`${base}/front.html`);
     await ready(page);
     await page.evaluate(() => document.fonts.ready);
-    let before = null;
+    const settle = () => page.waitForTimeout(mode === "moving" ? 1600 : 200);
+    await page.evaluate(placeIn, "explainer-intro");
+    await settle();
+    const intro = path.join(out, `${name}-explainer-${mode}-intro.png`);
+    await page.screenshot({ path: intro });
+    let before = await proveChapterPicture(page, name, mode, `explainer ${mode}: intro`, intro);
     for (const [key, names, sentences] of CHAPTERS)
       for (const [i, step] of names.entries()) {
         const label = `explainer ${mode}: ${key} step ${i + 1}`;
         await page.getByRole("button", { name: step, exact: true }).click();
-        await page.waitForTimeout(mode === "moving" ? 1600 : 200);
+        await settle();
         const seen = await page.evaluate(
           ({ names: all, sentence, chapter }) => {
             // The chapter's own sentences: the other chapter's current one would answer for this one.
@@ -1287,14 +1336,8 @@ async function proveSteps(browser, base, viewport) {
           seen.animation,
           shot,
         );
-        if (mode === "moving") continue;
-        await pictureOnly(page);
-        const picture = await page.screenshot();
-        await wordsBack(page);
-        if (before) {
-          const changed = !picture.equals(before);
-          record(name, `${label}: the picture differs from the step before`, true, changed, shot);
-        }
+        const picture = await proveChapterPicture(page, name, mode, label, shot);
+        record(name, `${label}: the picture differs from the previous view`, true, !picture.equals(before), shot);
         before = picture;
       }
     record(name, `explainer ${mode}: policy and script errors in the console`, [], problems, "");

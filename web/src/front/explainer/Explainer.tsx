@@ -1,7 +1,7 @@
 // "What is Credit OS?" below the sign-in screen: a bar that appears once the page has scrolled past it, an
 // introduction, and two chapters whose steps change the picture the dot field draws. Every sentence is real
 // text and stays in the page (the ones not current are clipped, not removed); every step is a button.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Mark } from "../Mark";
 import { viewportSize } from "../field/ratio";
 import type { Picture } from "../field/scenes";
@@ -110,37 +110,32 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   const [view, setView] = useState<View>({ nav: "", stage: 0, step: 0 });
   const [usable, setUsable] = useState(false);
   const feed = useRef<Feed>({ send: onPicture, last: "" });
-  // Where a scroll the page started is going, and how far it still had to go: until it arrives or turns away,
-  // the steps it passes are not marked.
-  const arriving = useRef<{ top: number; distance: number } | null>(null);
+  // Keep the selected view until the scroll arrives or moves away from its closest point.
+  const arriving = useRef<{ top: number; best: number } | null>(null);
   const aiTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     feed.current.send = onPicture;
   });
+  const update = useCallback(() => {
+    const going = arriving.current;
+    if (going !== null) {
+      const distance = Math.abs(window.scrollY - going.top);
+      if (distance > ARRIVED && distance <= going.best + ARRIVED) {
+        going.best = Math.min(going.best, distance);
+        return;
+      }
+      arriving.current = null;
+    }
+    setUsable(window.scrollY > window.innerHeight * BAR_AFTER);
+    apply(readScroll(), setView, feed.current);
+  }, []);
   useEffect(() => {
     const stop = new AbortController();
     const listen = (type: string, handler: () => void) => {
       window.addEventListener(type, handler, { signal: stop.signal, passive: true });
     };
-    const update = () => {
-      setUsable(window.scrollY > window.innerHeight * BAR_AFTER);
-      const going = arriving.current;
-      if (going !== null) {
-        const distance = Math.abs(window.scrollY - going.top);
-        // Still on its way: nearer the target, or no further from it than where the wait began.
-        if (distance > ARRIVED && distance <= going.distance + ARRIVED) {
-          going.distance = distance;
-          return;
-        }
-        arriving.current = null;
-      }
-      apply(readScroll(), setView, feed.current);
-    };
     listen("scroll", update);
-    listen("resize", () => {
-      setSize(viewportSize());
-      update();
-    });
+    listen("resize", () => setSize(viewportSize()));
     // A scroll that ends short, or a person who takes over, ends the wait.
     listen("scrollend", () => {
       arriving.current = null;
@@ -149,13 +144,10 @@ export function Explainer({ onSignIn, onPicture }: Props) {
     // A person who takes over (a wheel, a touch, a key, or a press on the scroll bar) ends the wait.
     for (const type of ["wheel", "touchstart", "keydown", "pointerdown"])
       listen(type, () => {
+        if (arriving.current === null) return;
         arriving.current = null;
+        update();
       });
-    // The page may open part way down (a reload, a link to a chapter, a window widened again): read where
-    // it is once it is up. Not in the effect itself, which must not set state at once.
-    queueMicrotask(() => {
-      if (!stop.signal.aborted) update();
-    });
     // The step sentences of "How it uses AI" begin under its heading, whatever lines the heading takes.
     const title = aiTitle.current;
     const section = sectionOf("ai");
@@ -171,7 +163,17 @@ export function Explainer({ onSignIn, onPicture }: Props) {
       watch?.disconnect();
       stop.abort();
     };
-  }, []);
+  }, [update]);
+  useEffect(() => {
+    // Read the section heights after React commits the initial or resized layout.
+    let current = true;
+    queueMicrotask(() => {
+      if (current) update();
+    });
+    return () => {
+      current = false;
+    };
+  }, [size, update]);
 
   const d = dims(size.width, size.height);
   const [flow, lanes] = [flowGeo(d), laneGeo(d)];
@@ -181,10 +183,11 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   // scrollend, so nothing would end the wait.
   const hold = (top: number) => {
     const distance = Math.abs(window.scrollY - top);
-    arriving.current = distance > ARRIVED ? { top, distance } : null;
+    arriving.current = distance > ARRIVED ? { top, best: distance } : null;
   };
   // A scroll the page starts shows its destination at once, then waits for it.
   const arrive = (top: number) => {
+    setUsable(top > window.innerHeight * BAR_AFTER);
     apply(readScroll(top), setView, feed.current);
     hold(top);
   };
