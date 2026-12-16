@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ConnectedRun } from "../api";
 import type { PublishedRun, Snapshot } from "../publishedReport";
 import { ReportEvidence } from "./Evidence";
 
@@ -9,10 +10,33 @@ afterEach(() => {
 });
 
 it("defers fetches while closed, then keeps children findable via beforematch after open", async () => {
-  const fetchSpy = vi.fn(() => Promise.resolve(Response.json({ files: [] })));
+  const connectedRun: ConnectedRun = {
+    id: "audit-beforematch",
+    status: "finished",
+    reason: "",
+    issuer_name: "Test Issuer",
+    as_of: "2026-11-17",
+    pathway: "lite_credit_assessment",
+    modules: [],
+    observed_at: "2026-11-17T07:00:00Z",
+    cap: null,
+    spent: null,
+    events: [],
+  };
+  const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const body = url.includes("/connected/artifacts/") ? { files: [] } : connectedRun;
+    return Promise.resolve(Response.json(body));
+  });
   vi.stubGlobal("fetch", fetchSpy);
-  const run = {
+  const run: PublishedRun = {
     folder: "audit-beforematch",
+    issuer: "Test Issuer",
+    title: "Test Report",
+    period: "2026 Q3",
+    asOf: "2026-11-17",
+    pathway: "lite_credit_assessment",
+    modules: {},
     evidence: {
       sources: [],
       unused: [],
@@ -23,11 +47,12 @@ it("defers fetches while closed, then keeps children findable via beforematch af
       downloads: [],
       record: { hashes: [], instructions: [], calls: [], cap: null },
     },
-  } as unknown as PublishedRun;
-  const snapshot = {
+  };
+  const snapshot: Snapshot = {
+    catalogue: { real: [] },
     chips: {},
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
-  } as unknown as Snapshot;
+  };
   render(
     <ReportEvidence target="audit" mode="synthetic" run={run} snapshot={snapshot} entries={[]} />,
   );
