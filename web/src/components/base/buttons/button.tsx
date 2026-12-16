@@ -10,7 +10,7 @@ import type { IconProps } from "@/utils/is-react-component";
 import { isReactComponent } from "@/utils/is-react-component";
 
 const SURFACE_DISABLED = [
-  "disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled",
+  "disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:data-loading:bg-surface-subtle disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled",
   "disabled:before:inset-0 disabled:before:rounded-lg disabled:before:border disabled:before:border-border-subtle disabled:before:mask-none disabled:before:pointer-events-none",
 ].join(" ");
 

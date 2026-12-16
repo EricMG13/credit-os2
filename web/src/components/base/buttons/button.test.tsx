@@ -169,10 +169,10 @@ describe("Button", () => {
 
 // G-18 (owner: remove the Navy shadow on the button): no variant draws a box-shadow (no shadow-xs-skeuomorphic,
 // no ring); the secondary edge is a 1 px border-control border on the before layer, so the box is unchanged.
-// Class lists a Button without href rendered at origin/main (taken from that revision's
-// button.tsx), frozen here: the link branch must not add classes to the plain button.
+// Plain button class lists locked for the href branch: adding or changing link
+// support in button.tsx must not alter what a Button without href renders.
 const SURFACE_DISABLED =
-  "disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled disabled:before:inset-0 disabled:before:rounded-lg disabled:before:border disabled:before:border-border-subtle disabled:before:mask-none disabled:before:pointer-events-none";
+  "disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:data-loading:bg-surface-subtle disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled disabled:before:inset-0 disabled:before:rounded-lg disabled:before:border disabled:before:border-border-subtle disabled:before:mask-none disabled:before:pointer-events-none";
 
 const LINK_DISABLED =
   "disabled:text-text-disabled disabled:hover:text-text-disabled disabled:*:data-icon:text-text-disabled disabled:hover:*:data-icon:text-text-disabled disabled:hover:*:data-text:decoration-transparent";
@@ -234,7 +234,19 @@ function plainButton(key: string) {
   );
 }
 
-describe("Button without href keeps its origin/main classes", () => {
+const SHADOW_OR_RING = /(^|:)(shadow|ring)(-|$)/;
+const BORDER_ON_BOX = /(^|:)border(-|$)/;
+const BEFORE_BORDER = /(^|:)before:border(-|$)/;
+
+function shadowOrRingTokens(className: string): string[] {
+  return className.split(/\s+/).filter((token) => SHADOW_OR_RING.test(token));
+}
+
+function isBoxBorder(token: string): boolean {
+  return BORDER_ON_BOX.test(token) && !BEFORE_BORDER.test(token);
+}
+
+describe("Button without href keeps its plain button classes", () => {
   it.each(PLAIN_BUTTON_CLASSES)("%s", (key, expected) => {
     render(plainButton(key));
     expect(screen.getByRole("button").className).toBe(expected);
@@ -247,7 +259,7 @@ describe("Button shadow (G-18)", () => {
     (color) => {
       render(<Button color={color}>Go</Button>);
       const classes = screen.getByRole("button", { name: "Go" }).className;
-      expect(classes).not.toMatch(/(^|\s)(shadow|ring)(-|\s|$)/);
+      expect(shadowOrRingTokens(classes)).toEqual([]);
     },
   );
 
@@ -298,6 +310,7 @@ describe("Disabled button tokens (AK-DG7)", () => {
         "disabled:bg-surface-subtle",
         "disabled:text-text-disabled",
         "disabled:hover:bg-surface-subtle",
+        "disabled:data-loading:bg-surface-subtle",
         "disabled:hover:text-text-disabled",
         "disabled:*:data-icon:text-text-disabled",
         "disabled:before:inset-0",
@@ -307,7 +320,42 @@ describe("Disabled button tokens (AK-DG7)", () => {
         "disabled:before:mask-none",
         "disabled:before:pointer-events-none",
       );
-      expect(button.className).not.toMatch(/(^|\s)(shadow|ring)(-|\s|$)/);
+      expect(shadowOrRingTokens(button.className)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["primary", "data-loading:bg-brand-solid_hover"],
+    ["primary-destructive", "data-loading:bg-error-solid_hover"],
+    ["action-subtle", "data-loading:bg-action-subtle-hover"],
+  ] as const)(
+    "keeps %s on surface-subtle when both isLoading and isDisabled are set",
+    (color, loadingBg) => {
+      const { rerender } = render(
+        <Button color={color} isLoading isDisabled>
+          Saving
+        </Button>,
+      );
+      const both = screen.getByRole("button", { name: "Saving" });
+      expect(both).toBeDisabled();
+      expect(both).toHaveAttribute("data-disabled", "true");
+      expect(both).toHaveAttribute("data-loading", "true");
+      expect(both).toHaveClass(
+        "disabled:bg-surface-subtle",
+        "disabled:data-loading:bg-surface-subtle",
+        loadingBg,
+      );
+
+      rerender(
+        <Button color={color} isLoading>
+          Saving
+        </Button>,
+      );
+      const loadingOnly = screen.getByRole("button", { name: "Saving" });
+      expect(loadingOnly).not.toHaveAttribute("disabled");
+      expect(loadingOnly).not.toHaveAttribute("data-disabled");
+      expect(loadingOnly).toHaveAttribute("data-loading", "true");
+      expect(loadingOnly).toHaveClass(loadingBg);
     },
   );
 
@@ -331,6 +379,8 @@ describe("Disabled button tokens (AK-DG7)", () => {
       "disabled:before:border-border-subtle",
       "disabled:before:pointer-events-none",
     );
-    expect(button.className).not.toMatch(/(^|\s)(border|shadow|ring)(-|\s|$)/);
+    const tokens = button.className.split(/\s+/);
+    const offenders = tokens.filter((t) => SHADOW_OR_RING.test(t) || isBoxBorder(t));
+    expect(offenders).toEqual([]);
   });
 });

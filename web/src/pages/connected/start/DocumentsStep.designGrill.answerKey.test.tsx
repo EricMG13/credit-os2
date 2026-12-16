@@ -119,7 +119,7 @@ describe("AK-DG7: Shared Button & ButtonUtility disabled tokens across Light/Dim
       "disabled:before:border-border-subtle",
       "disabled:before:mask-none",
     );
-    expect(primary.className).not.toMatch(/(^|\s)(shadow|ring)(-|\s|$)|opacity-50/);
+    expect(disallowedTokens(primary)).toEqual([]);
 
     const link = screen.getByRole("button", { name: "Link disabled" });
     expect(link).toHaveClass("disabled:text-text-disabled");
@@ -136,11 +136,24 @@ describe("AK-DG7: Shared Button & ButtonUtility disabled tokens across Light/Dim
       "disabled:before:border",
       "disabled:before:border-border-subtle",
     );
-    expect(utility.className).not.toMatch(/(^|\s)(border|shadow|ring)(-|\s|$)|opacity-50/);
+    expect(disallowedTokens(utility, true)).toEqual([]);
   });
 });
 
-const LEGACY_INSPECT_CLASS = /opacity-50|border-brand-200|(^|\s)(shadow|ring)(-|\s|$)/;
+const SHADOW_OR_RING = /(^|:)(shadow|ring)(-|$)/;
+const BORDER_ON_BOX = /(^|:)border(-|$)/;
+const BEFORE_BORDER = /(^|:)before:border(-|$)/;
+const LEGACY_TOKEN = /(^|:)(opacity-50|border-brand-\d+)$/;
+
+function disallowedTokens(el: HTMLElement, checkBoxBorder = false): string[] {
+  const tokens = el.className.split(/\s+/);
+  return tokens.filter(
+    (token) =>
+      SHADOW_OR_RING.test(token) ||
+      LEGACY_TOKEN.test(token) ||
+      (checkBoxBorder && BORDER_ON_BOX.test(token) && !BEFORE_BORDER.test(token)),
+  );
+}
 
 describe("AK-DG8: Inspect documents ready state with FileSearch02 & action-subtle", () => {
   it.each([
@@ -177,7 +190,7 @@ describe("AK-DG8: Inspect documents ready state with FileSearch02 & action-subtl
       "disabled:*:data-icon:text-text-disabled",
       "disabled:before:border-border-subtle",
     );
-    expect(before.className).not.toMatch(LEGACY_INSPECT_CLASS);
+    expect(disallowedTokens(before)).toEqual([]);
 
     rerender(
       <DocumentFields
@@ -208,7 +221,7 @@ describe("AK-DG8: Inspect documents ready state with FileSearch02 & action-subtl
       "px-3.5",
       "py-2.5",
     );
-    expect(after.className).not.toMatch(LEGACY_INSPECT_CLASS);
+    expect(disallowedTokens(after)).toEqual([]);
 
     const busyView = makeView({ canRead: true, busy: "documents" });
     rerender(<DocumentFields view={busyView} folderInput={folder} />);
