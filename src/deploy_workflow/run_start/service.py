@@ -265,10 +265,11 @@ _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Star
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
 CAP_CHANGED = submissions.CAP_CHANGED
 _LIMIT_ERROR = "This run's limit configuration changed and needs review."
-_COST_REFUSAL_PATTERN = (
-    r"(?:\bUSD\s+\d|\bspending caps?\b|--cap\b|\bcap\s+(?:of\b|USD\b|['\"])"
-    r"|\b(?:has no|missing|invalid custom|the run's)\s+cap\b)"
-)
+# Text that did not come from a typed ``submissions.CostRefused`` (launcher refusals, stored stop
+# reasons) is classed by the shape of a cost figure only: a money amount ("USD 25", "USD 1,250.50")
+# that is not a unit-suffixed name such as "USD 500m Notes.pdf", the launcher's "--cap" flag leading
+# a message, or a bare "cap 20.00". A phrase such as "cap of" or "spending cap" proves nothing.
+_COST_REFUSAL_PATTERN = r"(?:\bUSD\s+\d[\d,]*(?:\.\d+)?(?!\w|\.\d)|^--cap\b|\bcap\s+\d)"
 _COST_REFUSAL = re.compile(_COST_REFUSAL_PATTERN, re.IGNORECASE)
 
 
@@ -643,6 +644,12 @@ class Handler(http_base.Handler):
                 ),
             )
 
+    def _visible_refusal(self, refusal: submissions.Refused) -> str:
+        """A refusal's text for this account: a typed cost refusal shows its figure-free text."""
+        if isinstance(refusal, submissions.CostRefused) and not self.may_see_costs():
+            return refusal.public or _LIMIT_ERROR
+        return self._visible_error(str(refusal))
+
     def _visible_error(self, message: str) -> str:
         return message if self.may_see_costs() else visible_cost_error(message)
 
@@ -661,7 +668,7 @@ class Handler(http_base.Handler):
                 _UNKNOWN_RUN,
                 standing_portfolios.UNKNOWN,
             )
-            message = self._visible_error(str(refusal)) if hide_cost_error else str(refusal)
+            message = self._visible_refusal(refusal) if hide_cost_error else str(refusal)
             raise refuse(404 if missing else 400, message) from None
 
     def _upload(self, sid: str, name: str) -> None:
