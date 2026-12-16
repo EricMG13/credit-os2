@@ -296,7 +296,11 @@ export function ScreenerLens(
         onSelectionChange={(key) => {
           const next = P.SCREENER_PACKS.find((k) => k.id === key);
           if (!next) return;
-          sync(null, P.packColumns(next.id, p.mode).map((c) => c.id), next.id);
+          sync(
+            null,
+            P.packColumns(next.id, p.mode).map((c) => c.id),
+            next.id,
+          );
         }}
       >
         <TabList
