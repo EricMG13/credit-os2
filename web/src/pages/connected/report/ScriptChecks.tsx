@@ -40,6 +40,7 @@ function OutcomeGroup({
 }) {
   const [expanded, setExpanded] = useState(defaultOpen);
   const panelId = useId();
+  const triggerId = `${panelId}-trigger`;
   const hintId = status === "not checked" ? `${panelId}-hint` : undefined;
   const held = modules.flatMap(([id, outcomes]) => {
     const own = outcomes.filter((outcome) => outcome.status === status);
@@ -50,6 +51,7 @@ function OutcomeGroup({
       <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
         <h4 className="w-full">
           <button
+            id={triggerId}
             type="button"
             aria-expanded={expanded}
             aria-controls={panelId}
@@ -78,7 +80,12 @@ function OutcomeGroup({
           </p>
         )}
       </div>
-      <ExpandingPanel id={panelId} open={expanded} onOpenChange={setExpanded}>
+      <ExpandingPanel
+        id={panelId}
+        open={expanded}
+        onOpenChange={setExpanded}
+        labelledBy={triggerId}
+      >
         <div className="grid gap-5 px-4 pb-4">
           {held.map(([id, own]) => (
             <div className="grid min-w-0 gap-1" key={id}>

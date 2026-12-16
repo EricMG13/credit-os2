@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { RecordBlock } from "../slice";
 import { RunContext } from "./RunContext";
 import { StatementBlock } from "./StatementBlock";
+
+afterEach(cleanup);
 
 type Statement = Extract<RecordBlock, { kind: "statement" }>;
 
@@ -111,4 +113,23 @@ it("without traceForRow, the static Capital structure table shows the table-leve
   expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
     "Show sources for this table: no source recorded",
   ]);
+});
+
+it("adds scroll-mx-7 to interactive controls and insets the edge fade inside the border", () => {
+  render(
+    <RunContext.Provider value={{ traces: { "net-debt": { title: "t" } as never }, open: vi.fn() }}>
+      <StatementBlock block={statement(null, true)} traceForRow={rowTrace} />
+    </RunContext.Provider>,
+  );
+  const scroller = screen.getByRole("table").parentElement;
+  if (!scroller?.parentElement) throw new Error("Expected StatementBlock scroll wrapper");
+  expect(scroller).toHaveClass(
+    "rounded-xl",
+    "border",
+    "[&_a]:scroll-mx-7",
+    "[&_button]:scroll-mx-7",
+  );
+  const fade = scroller.parentElement.querySelector('[aria-hidden="true"].pointer-events-none');
+  if (!fade) throw new Error("Expected StatementBlock right-edge fade");
+  expect(fade).toHaveClass("inset-y-px", "right-px", "rounded-r-xl");
 });

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_invites import (
@@ -508,4 +511,189 @@ def test_an_invite_taken_by_another_pending_makes_finish_answer_none_not_raise(
     assert invites.judge(first, invite.code) and invites.judge(second, invite.code)
     assert invites.finish(db, first, prepared()[1], now=NOW) is not None
     assert invites.finish(db, second, prepared()[1], now=NOW) is None
+    assert rows_of(db, "sessions", ben.id) == 1
+
+
+def test_pending_repr_hides_account_id(tmp_path: Path) -> None:
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    ben, _ = invite_ben(db)
+    known_sign_in = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    unknown_sign_in = credentials.begin_sign_in(db, "nobody@example.org", now=NOW)
+    assert known_sign_in is not None and unknown_sign_in is not None
+    assert repr(known_sign_in) == repr(unknown_sign_in)
+    assert "account_id" not in repr(known_sign_in)
+    assert str(ann.id) not in repr(known_sign_in)
+
+    known_invite = invites.begin(db, "ben@example.org", now=NOW)
+    unknown_invite = invites.begin(db, "nobody@example.org", now=NOW)
+    assert known_invite is not None and unknown_invite is not None
+    assert repr(known_invite) == repr(unknown_invite)
+    assert "account_id" not in repr(known_invite)
+    assert str(ben.id) not in repr(known_invite)
+
+
+def _assert_concurrent_finish_runs_once(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    finish_call: Callable[[sqlite3.Connection], credentials.SignedIn | None],
+) -> None:
+    db = store.open_db(folder)
+    try:
+        entered = threading.Event()
+        proceed = threading.Event()
+        real_take_back = attempts.take_back_in
+        take_back_calls: list[int] = []
+
+        def paused_take_back(conn: sqlite3.Connection, receipt: attempts.Receipt) -> None:
+            take_back_calls.append(1)
+            if len(take_back_calls) == 1:
+                entered.set()
+                assert proceed.wait(10)
+            real_take_back(conn, receipt)
+
+        monkeypatch.setattr(attempts, "take_back_in", paused_take_back)
+        first_result: list[credentials.SignedIn | None] = []
+
+        def run_first() -> None:
+            other = store.open_db(folder)
+            try:
+                first_result.append(finish_call(other))
+            finally:
+                other.close()
+
+        worker = threading.Thread(target=run_first)
+        worker.start()
+        try:
+            assert entered.wait(10)
+            with pytest.raises(store.StoreError, match="match"):
+                finish_call(db)
+        finally:
+            proceed.set()
+            worker.join(10)
+        assert len(first_result) == 1 and isinstance(first_result[0], credentials.SignedIn)
+        assert take_back_calls == [1]
+    finally:
+        db.close()
+
+
+def test_concurrent_finish_sign_in_on_shared_pending_mints_one_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "s"
+    db = store.open_db(folder)
+    try:
+        ann = make_active(db, "Ann Example", EMAIL)
+        pending = _judged_sign_in(db)
+    finally:
+        db.close()
+    _assert_concurrent_finish_runs_once(
+        folder, monkeypatch, lambda conn: credentials.finish_sign_in(conn, pending, now=NOW)
+    )
+    check = store.open_db(folder)
+    try:
+        assert rows_of(check, "sessions", ann.id) == 1
+    finally:
+        check.close()
+
+
+def test_concurrent_finish_invite_on_shared_pending_mints_one_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "s"
+    db = store.open_db(folder)
+    try:
+        ben, pending = _judged_ben(db)
+    finally:
+        db.close()
+    _assert_concurrent_finish_runs_once(
+        folder, monkeypatch, lambda conn: invites.finish(conn, pending, prepared()[1], now=NOW)
+    )
+    check = store.open_db(folder)
+    try:
+        assert rows_of(check, "sessions", ben.id) == 1
+    finally:
+        check.close()
+
+
+def _assert_concurrent_judge_runs_once(
+    monkeypatch: pytest.MonkeyPatch,
+    judge_fn: Callable[[Any, str], bool],
+    pending: Any,
+    secret: str,
+) -> None:
+    real_hash = credentials.hash_passcode
+    entered = threading.Event()
+    proceed = threading.Event()
+    hash_calls: list[int] = []
+
+    def paused_hash(text: str, salt: bytes) -> bytes:
+        hash_calls.append(1)
+        if len(hash_calls) == 1:
+            entered.set()
+            assert proceed.wait(10)
+        return real_hash(text, salt)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(credentials, "hash_passcode", paused_hash)
+        outcomes: list[object] = []
+
+        def run_judge() -> None:
+            try:
+                outcomes.append(judge_fn(pending, secret))
+            except store.StoreError as error:
+                outcomes.append(error)
+
+        first = threading.Thread(target=run_judge)
+        second = threading.Thread(target=run_judge)
+        first.start()
+        try:
+            assert entered.wait(10)
+            second.start()
+        finally:
+            proceed.set()
+            first.join(10)
+            second.join(10)
+    assert hash_calls == [1]
+    assert sum(outcome is True for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, store.StoreError) for outcome in outcomes) == 1
+
+
+def test_concurrent_judge_on_shared_pending_hashes_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = open_store(tmp_path / "s")
+    make_active(db, "Ann Example", EMAIL)
+    _, invite = invite_ben(db)
+    sign_in_pending = credentials.begin_sign_in(db, EMAIL, now=NOW)
+    invite_pending = invites.begin(db, "ben@example.org", now=NOW)
+    assert sign_in_pending is not None and invite_pending is not None
+
+    _assert_concurrent_judge_runs_once(
+        monkeypatch, credentials.judge_sign_in, sign_in_pending, prepared()[0]
+    )
+    _assert_concurrent_judge_runs_once(monkeypatch, invites.judge, invite_pending, invite.code)
+
+
+def test_finish_restores_matched_on_pre_commit_failure_so_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = open_store(tmp_path / "s")
+    ann = make_active(db, "Ann Example", EMAIL)
+    sign_in_pending = _judged_sign_in(db)
+    ben, invite_pending = _judged_ben(db)
+
+    def fail_take_back(_conn: sqlite3.Connection, _receipt: attempts.Receipt) -> None:
+        raise sqlite3.OperationalError("transient write failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(attempts, "take_back_in", fail_take_back)
+        with pytest.raises(sqlite3.OperationalError):
+            credentials.finish_sign_in(db, sign_in_pending, now=NOW)
+        with pytest.raises(sqlite3.OperationalError):
+            invites.finish(db, invite_pending, prepared()[1], now=NOW)
+
+    assert credentials.finish_sign_in(db, sign_in_pending, now=NOW) is not None
+    assert invites.finish(db, invite_pending, prepared()[1], now=NOW) is not None
+    assert rows_of(db, "sessions", ann.id) == 1
     assert rows_of(db, "sessions", ben.id) == 1

@@ -567,6 +567,8 @@ def forecast(
     (expired commitments); a missing base undrawn stays missing with its reason."""
     if schedule is not None and len(schedule) != 3:
         raise ValueError("a schedule states exactly three (interest, repayment) pairs")
+    if undrawn_removed is not None and len(undrawn_removed) != 3:
+        raise ValueError("undrawn_removed states exactly three amounts")
     opening = (operands.revenue, operands.debt, operands.cash, operands.undrawn)
     years: list[Year] = []
     with _exact_digits("the base case forecast" if shock is None else "the downside case forecast"):

@@ -154,7 +154,7 @@ async function checkTravel(control, from, to, attr, reduced, otherControl) {
   return { frames: sample.frames, settleMs };
 }
 
-async function startPrint(page, target) {
+export async function startPrint(page, target) {
   const selected = target.and(page.locator('[aria-current="page"]'));
   await Promise.all([
     selected.waitFor({ state: "attached" }),
@@ -162,25 +162,32 @@ async function startPrint(page, target) {
       async (item, { marker, printSettleLimitMs }) => {
         // Motion reads performance.now() in every batch, so a stopped clock holds the glide while
         // animation frames, polling and screenshots keep working. The caller restores it.
+        window.__s1PrintActive = true;
         let now = performance.now();
         performance.now = () => now;
-        item.click();
-        let firstFrame;
-        let previous;
-        while (true) {
-          now += 1000 / 60;
-          await new Promise(requestAnimationFrame);
-          if (firstFrame !== undefined && now - firstFrame >= printSettleLimitMs) break;
-          if (item.getAttribute("aria-current") !== "page") continue;
-          firstFrame ??= now;
-          const transform = item.querySelector(marker)?.style.transform;
-          const moving =
-            transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity;
-          // The marker has moved between two frames, so it is mid-glide rather than a one-frame flash.
-          if (moving && previous && transform !== previous) return;
-          previous = moving ? transform : undefined;
+        try {
+          item.click();
+          let firstFrame;
+          let previous;
+          while (window.__s1PrintActive) {
+            now += 1000 / 60;
+            await new Promise(requestAnimationFrame);
+            if (!window.__s1PrintActive) return;
+            if (firstFrame !== undefined && now - firstFrame >= printSettleLimitMs) break;
+            if (item.getAttribute("aria-current") !== "page") continue;
+            firstFrame ??= now;
+            const transform = item.querySelector(marker)?.style.transform;
+            const moving =
+              transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity;
+            // The marker has moved between two frames, so it is mid-glide rather than a one-frame flash.
+            if (moving && previous && transform !== previous) return;
+            previous = moving ? transform : undefined;
+          }
+          throw new Error("Print proof did not catch a marker in flight");
+        } catch (error) {
+          delete performance.now;
+          throw error;
         }
-        throw new Error("Print proof did not catch a marker in flight");
       },
       { marker, printSettleLimitMs },
     ),
@@ -262,14 +269,22 @@ async function waitForMediaSettle(page, selection, unselected) {
   await settled.dispose();
 }
 
-async function captureMedia(page, item, neighbour, name, artifacts, printPair) {
-  for (const media of ["forced-colours", "print"]) {
+export async function captureMedia(
+  page,
+  item,
+  neighbour,
+  name,
+  artifacts,
+  printPair,
+  mediaList = ["forced-colours", "print"],
+) {
+  for (const media of mediaList) {
     const printing = media === "print";
     const [selection, unselected] = printing && printPair ? printPair : [item, neighbour];
     const glide = Boolean(printing && printPair);
-    if (glide) await startPrint(page, selection);
-    await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
     try {
+      if (glide) await startPrint(page, selection);
+      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
       const state = await selection.locator(marker).evaluate(
         (node, { glide, printing }) => {
           const style = getComputedStyle(node);
@@ -344,9 +359,16 @@ async function captureMedia(page, item, neighbour, name, artifacts, printPair) {
         );
       }
     } finally {
-      await page.emulateMedia({ media: "screen", forcedColors: "none" });
-      // Drop the stopped clock so the own property stops shadowing Performance.prototype.now.
-      if (glide) await page.evaluate(() => delete performance.now);
+      if (!page.isClosed()) {
+        await page.emulateMedia({ media: "screen", forcedColors: "none" });
+        // Drop the stopped clock so the own property stops shadowing Performance.prototype.now.
+        if (glide) {
+          await page.evaluate(() => {
+            window.__s1PrintActive = false;
+            delete performance.now;
+          });
+        }
+      }
     }
   }
 }

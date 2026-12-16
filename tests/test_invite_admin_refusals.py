@@ -5,10 +5,14 @@ those of `test_invite_admin_cli`."""
 
 from __future__ import annotations
 
+import io
 import secrets
+import sqlite3
 import subprocess
 import sys
 import unicodedata
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from test_invite_admin_cli import (
@@ -21,6 +25,8 @@ from test_invite_admin_cli import (
     PIPE,
     QUESTION,
     TYPED,
+    Term,
+    by_email,
     invite_admin,
     loaded_reader,
     open_store,
@@ -29,6 +35,8 @@ from test_invite_admin_cli import (
     snapshot_rows,
     text_of,
 )
+
+from deploy_workflow.accounts import cli, store
 
 TTYS = [(False, True), (True, False), (False, False)]
 REFUSED = [  # (email, name): each breaks one rule only
@@ -161,3 +169,87 @@ def test_an_unreadable_answer_changes_nothing_and_shows_no_traceback(tmp_path, m
     ran = refused_after_the_question(tmp_path, monkeypatch, fail=fail)
     for bad in ("\\xff", "0xff", "invalid start byte"):
         assert bad not in ran.out + ran.err
+
+
+def test_a_store_that_fails_to_close_after_failed_show_reports_not_closed_and_not_shown(
+    tmp_path, monkeypatch
+):
+    folder = tmp_path.resolve() / "store"
+    real = sqlite3.connect
+
+    class Failing(sqlite3.Connection):
+        def close(self) -> None:
+            super().close()
+            raise sqlite3.OperationalError("disk I/O error")
+
+    class InterruptedStdout(Term):
+        def write(self, text: str) -> int:
+            if text.startswith("Code: "):
+                raise KeyboardInterrupt
+            return super().write(text)
+
+    out, err = InterruptedStdout(True), Term(False)
+    monkeypatch.setattr(sys, "stdin", Term(True))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda *a, **k: real(*a, factory=Failing, **k))
+        argv = ["--accounts-dir", str(folder), "accounts", "invite-admin", "--name", NAME]
+        code = cli.main([*argv, "--email", EMAIL], environ={})
+    stderr = err.getvalue()
+    assert code == 2
+    assert cli._NOT_SHOWN in stderr
+    assert "could not be closed cleanly" in stderr
+    assert "disk I/O error" in stderr
+    assert "cannot be used" not in stderr
+    db = store.open_db(folder, create=False)
+    try:
+        assert by_email(db, EMAIL).profile_type == "admin"
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("which", ["stdin", "stdout"])
+def test_a_closed_text_wrapper_is_refused_as_not_a_terminal(tmp_path, monkeypatch, which):
+    folder = tmp_path / "store"
+    closed = io.TextIOWrapper(io.BytesIO())
+    closed.close()
+    err = Term(False)
+    monkeypatch.setattr(sys, "stdin", closed if which == "stdin" else Term(True))
+    monkeypatch.setattr(sys, "stdout", closed if which == "stdout" else Term(True))
+    monkeypatch.setattr(sys, "stderr", err)
+    argv = ["--accounts-dir", str(folder), "accounts", "invite-admin", "--name", NAME]
+    code = cli.main([*argv, "--email", EMAIL], environ={})
+    assert (code, err.getvalue()) == (2, PIPE)
+    assert not folder.exists()
+
+
+def test_console_handles_stream_without_fileno_on_windows(monkeypatch):
+    class NoDescriptor:
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace())
+    monkeypatch.setattr(cli, "_WINDOWS", True)
+    stream: Any = NoDescriptor()
+    assert cli._console(stream) is True
+    assert cli._is_terminal(stream) is True
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--email", EMAIL, "--email", OTHER],
+        ["--email", EMAIL, "--email", EMAIL],
+        ["--email", EMAIL, "--name", NAME, "--name", "Other"],
+    ],
+)
+def test_repeated_email_or_name_flags_are_refused_cleanly(tmp_path, monkeypatch, flags):
+    folder = tmp_path / "store"
+    argv = ["--accounts-dir", str(folder), "accounts", "invite-admin", *flags]
+    ran = run_cli(monkeypatch, argv)
+    assert (ran.code, ran.out, ran.err) == (2, "", cli._EXTRA + "\n")
+    assert not folder.exists()
+    piped = run_cli(monkeypatch, argv, tty=(False, True))
+    assert (piped.code, piped.out, piped.err) == (2, "", PIPE)

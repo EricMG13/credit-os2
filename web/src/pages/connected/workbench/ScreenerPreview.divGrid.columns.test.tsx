@@ -128,3 +128,54 @@ it("honors explicit grid and cell roles", () => {
   expect(screen.getByRole("columnheader", { name: "Issuer" })).toBeInTheDocument();
   expect(screen.getByRole("gridcell", { name: "Alder" })).toBeInTheDocument();
 });
+
+it("uses minHeight on Screener body rows for wrapped rating.rank badges", () => {
+  function rating(agency: string, symbol: string) {
+    return { agency, symbol, watch: null, date: null };
+  }
+  const ratings = [rating("S&P", "BB-"), rating("Moody's", "Ba3")];
+  const rows = [{ key: "alder", name: "Alder", ratings }];
+  render(
+    <ScreenerLens
+      rows={rows}
+      totalCount={1}
+      columns={["issuer.name", "rating.rank"]}
+      mode="issuers"
+      sort={[]}
+      onModeChange={vi.fn()}
+      onViewStateChange={vi.fn()}
+      onIssuer={vi.fn()}
+    />,
+  );
+  const bodyRow = screen.getByRole("row", { name: /Alder/ });
+  expect(bodyRow.style.minHeight).toBe("46px");
+  expect(bodyRow.style.height).toBe("");
+});
+
+it("applies cs-cov-div-grid body, scroll-margin, and print rules to role=gridcell", () => {
+  render(
+    <DivGrid className="cs-cov-div-grid" columns="auto" role="grid">
+      <GridGroup className="cs-cov-div-grid-body">
+        <GridRow>
+          <GridCell role="gridcell" className="bg-pastel-green-fill">
+            Alder
+          </GridCell>
+        </GridRow>
+      </GridGroup>
+    </DivGrid>,
+  );
+  const gridcell = screen.getByRole("gridcell", { name: "Alder" });
+  const rules = readCoverageRules();
+  function hasRule(scope: string, ...patterns: RegExp[]) {
+    return rules.some((rule) => {
+      if (rule.scope !== scope || !gridcell.matches(rule.selector)) return false;
+      return patterns.every((re) => re.test(rule.declarations));
+    });
+  }
+
+  const margin = /scroll-margin-top:\s*calc\(var\(--cs-topbar-h\)\s*\+\s*var\(--cs-row-h\)\)/;
+  const printColor = /print-color-adjust:\s*exact/;
+  expect(hasRule("@layer components", margin)).toBe(true);
+  expect(hasRule("@layer components", /whitespace-nowrap/, /tabular-nums/)).toBe(true);
+  expect(hasRule("@layer components > @media print", printColor)).toBe(true);
+});

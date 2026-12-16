@@ -3,7 +3,8 @@
 `tools/quality_gate.py` holds new and changed Python code to a readability,
 maintainability, complexity and typing standard without requiring a rewrite of the
 existing code. It runs on pull requests (`.github/workflows/checks.yml`), by hand
-("Run workflow": off a PR it checks the last commit, `HEAD~1`) and locally:
+("Run workflow": off a PR it checks the last commit, `HEAD~1`), and in a cloud sub-session or
+Codespace (never on the owner's Mac; [ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)):
 
 ```bash
 uv run python tools/quality_gate.py            # compares with origin/main
@@ -168,9 +169,9 @@ Exit 1 while findings remain, 2 when the gate itself could not run (unknown base
 tool missing). A `# noqa` or `# type: ignore[...]` with a reason is the escape hatch, and
 the reviewer sees it in the diff.
 
-## Targeted tests while working, fast tests before merge
+## Targeted tests while working, and CI checks
 
-While working, run the targeted tests for what changed, each run within a few minutes
+While working in a cloud sub-session or Codespace, run the targeted tests for what changed, each run within a few minutes
 (`timeout 300`), for example:
 
 ```bash
@@ -178,14 +179,7 @@ uv run pytest tests/test_library_index.py tests/test_update_library.py tests/tes
 npm --prefix web test
 ```
 
-- `checks.yml` does not run the fast tests (`docs/rulings/2026-12-15-fast-tests-outside-ci.md`). Before a code PR
-  merges, the fast tests pass on its head SHA in the cloud, never on the owner's Mac ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)): the `fast-tests.yml` workflow
-  (`gh workflow run fast-tests.yml -f sha=<head sha>`, on demand) is the default, or a cloud worker running
-  `tools/fast_tests.sh`. The PR body records the run link (or command), the SHA and the pass. They are the tests
-  marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with
-  `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and
-  Signal's included. It runs them in 10 parallel shards, as CI did
-  (`FAST_TESTS_SHARDS` overrides). It needs `npm --prefix web ci` first.
+- `checks.yml` does not run the fast tests ([ruling](rulings/2026-12-15-fast-tests-outside-ci.md)), and the owner removed every pre-merge fast-test requirement ([no fast-test gate](rulings/2026-12-15-no-fast-test-gate.md)): a PR no longer needs a fast-test run on its head SHA before it merges, and its body records none. The on-demand `fast-tests.yml` workflow (`gh workflow run fast-tests.yml -f sha=<head sha>`, workflow_dispatch only, no secrets) and `tools/fast_tests.sh` stay available for on-demand cloud or Codespace runs. They run the tests marked `not live and not browser and not slow` over `tests proof/test_launcher.py`, with `tests/known-failures.txt` deselected, the connected server's, the synthetic end-to-end run and Signal's included, in 10 parallel shards by default (`FAST_TESTS_SHARDS` overrides), needing `npm --prefix web ci` first.
 - `checks.yml`, on every pull request and by hand: the changed-code gate and the import
   direction above. The connected
   application's gates from `web/package.json` run in `web-static` (lint, format, types, unused code,
@@ -197,7 +191,7 @@ npm --prefix web test
   the Coverage source is in its file list before running `dead-code --root web`.
   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the
-  `security` job (see Security); the browser file check stays local (`npm --prefix web run gates`).
+  `security` job (see Security); the browser file check runs in a cloud sub-session or Codespace (`npm --prefix web run gates`).
 - On a pull request, `tools/ci_scope.py` skips the web suite when every changed file is documentation; anything else or a rename runs it, as does the merge group or a manual run.
 - On the owner's Mac nothing here runs ([ruling](rulings/2026-12-15-nothing-heavy-runs-locally.md)); every command in this file is for a cloud sub-session or Codespace.
 - Recommended skips: once the `web` job has passed on your latest commit, do not repeat its

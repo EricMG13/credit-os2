@@ -276,7 +276,9 @@ export function ScopeBar({
         <RemovableChips
           label="Active filters"
           items={chips}
-          className={`mt-4 items-center gap-2 ${chips.length ? "relative" : "pointer-events-none absolute inset-x-0 top-full z-10"}`}
+          className={(hasVisibleChips) =>
+            `mt-4 items-center gap-2 ${hasVisibleChips ? "relative" : "pointer-events-none absolute inset-x-0 top-full z-10"}`
+          }
           focusFallback={() => filtersTrigger.current}
           action={
             <Button

@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MotionGlobalConfig } from "motion/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { FilterDrawer, NO_FILTERS } from "./FilterDrawer";
+import { FilterDrawerTabs, type FilterSet } from "./FilterDrawerTabs";
+import { DEFAULT_SELECTION, ScopeBar, type Selection } from "./ScopeBar";
 import type { MetaPayload, QuerySpec } from "./workbenchTypes";
 
 const sector = { op: "in", field: "run.sector", values: ["Industrials"] };
@@ -54,6 +59,7 @@ function renderWorkbench(rvLoaded = false) {
 
 afterEach(() => {
   cleanup();
+  MotionGlobalConfig.skipAnimations = true;
   vi.unstubAllGlobals();
 });
 
@@ -157,4 +163,58 @@ it("preserves exact decimal bounds, removes a chip and clears remaining predicat
   fireEvent.click(within(dialog).getByRole("button", { name: "Clear all" }));
   await expectFilter(queries, null);
   expect(within(dialog).queryByRole("group", { name: "Applied filters" })).not.toBeInTheDocument();
+});
+
+async function assertRailHoldsDuringExit(
+  chipName: string,
+  extraInFlow: string[] = [],
+  extraCollapsed: string[] = [],
+) {
+  const chip = screen.getByRole("button", { name: chipName });
+  const rail = chip.closest("div");
+  if (!rail) throw new Error(`Expected rail for ${chipName}`);
+  fireEvent.click(chip);
+  expect(rail).toHaveClass("relative", ...extraInFlow);
+  expect(rail).not.toHaveClass("absolute", ...extraCollapsed);
+  expect(rail.querySelector('[data-motion="leaving"]')).not.toBeNull();
+  await waitFor(() => {
+    expect(rail.querySelector('[data-motion="leaving"]')).toBeNull();
+    expect(rail).toHaveClass("absolute", ...extraCollapsed);
+  });
+}
+
+it("keeps ScopeBar, FilterDrawer, and FilterDrawerTabs rails in-flow during exit", async () => {
+  MotionGlobalConfig.skipAnimations = false;
+  function ScopeScene() {
+    const [sel, setSel] = useState<Selection>({
+      ...DEFAULT_SELECTION,
+      period: { label: "Q4 2025 · FY", selector: { kind: "group", key: "FY:2025-Q4" } },
+    });
+    return <ScopeBar meta={meta} selection={sel} onChange={setSel} />;
+  }
+  function FilterScene({ drawer }: { drawer?: boolean }) {
+    const [filters, setFilters] = useState<FilterSet>({
+      ...NO_FILTERS,
+      leaves: [
+        drawer
+          ? { op: "eq", field: "completeness.forecast", value: true }
+          : { op: "in", field: "run.sector", values: ["Industrials"] },
+      ],
+    });
+    return drawer ? (
+      <FilterDrawer meta={meta} filters={filters} onApply={setFilters} />
+    ) : (
+      <FilterDrawerTabs meta={meta} filters={filters} onChange={setFilters} />
+    );
+  }
+  render(<ScopeScene />);
+  await assertRailHoldsDuringExit("Remove filter Q4 2025 · FY");
+  cleanup();
+  render(<FilterScene drawer />);
+  fireEvent.click(screen.getByRole("button", { name: "Filters 1" }));
+  await screen.findByRole("dialog", { name: "Filters" });
+  await assertRailHoldsDuringExit("Remove filter Has Forecast", ["overflow-y-auto"], ["bottom-3"]);
+  cleanup();
+  render(<FilterScene />);
+  await assertRailHoldsDuringExit("Remove filter Industrials");
 });
