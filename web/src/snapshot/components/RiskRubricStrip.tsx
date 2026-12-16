@@ -1,5 +1,6 @@
 // The 17 rubric factors as one heat strip. A cell is its own trace control.
 import { useContext, useState } from "react";
+import { resolveField, rubricBasisKey } from "../engines/editableFields";
 import type { SnapshotPayload, ViewMode } from "../types";
 import { FOCUS_RING, orDash, Panel } from "./Panel";
 import { TraceContext } from "./TraceButton";
@@ -20,13 +21,19 @@ const PRESS = "aria-pressed:outline-2 aria-pressed:outline-focus aria-pressed:ou
 export function RiskRubricStrip({
   factors,
   mode = "edit",
+  inputs = {},
 }: {
   factors: SnapshotPayload["scorecard"]["factors"];
   mode?: ViewMode;
+  inputs?: Readonly<Record<string, string>>;
 }) {
   const { onTrace } = useContext(TraceContext);
   const [selected, setSelected] = useState<string | null>(null);
   const chosen = factors.find((item) => item.factor === selected);
+  const basis =
+    chosen === undefined
+      ? null
+      : resolveField(inputs, rubricBasisKey(chosen.factor), chosen.basis).effective;
   return (
     <Panel title="Risk rubric">
       <div
@@ -75,7 +82,7 @@ export function RiskRubricStrip({
       </div>
       {mode === "edit" && chosen !== undefined && (
         <p className="pt-2 text-sm text-text-primary">
-          <span className="font-medium">{chosen.factor}.</span> {orDash(chosen.basis)}
+          <span className="font-medium">{chosen.factor}.</span> {orDash(basis)}
         </p>
       )}
     </Panel>

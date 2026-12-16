@@ -5,6 +5,7 @@ import * as save from "../engines/saveFinalizedHtml";
 import { SnapshotApp, type SnapshotAppProps } from "../SnapshotApp";
 import type { AnalystState, SnapshotPayload } from "../types";
 import { ChartPanel } from "./ChartPrimitives";
+import { EditableMultiline } from "./EditableField";
 import { makePayload } from "./payload.fixture";
 
 const PRISTINE = "<!doctype html><html></html>";
@@ -728,5 +729,106 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
       expect(screen.queryByTestId("reader-edits-disclosure") !== null).toBe(expected);
       view.unmount();
     }
+  });
+});
+
+describe("F1-S5 print lifecycle, textarea height and empty summary lists", () => {
+  const readerOnly = () => {
+    expect(region("Issuer profile").querySelectorAll("input")).toHaveLength(0);
+    expect(region("Credit summary").querySelectorAll("textarea")).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^Trace / })).toHaveLength(0);
+  };
+
+  it("SW-ICS10-02: stays in Reader on afterprint while print media still matches", () => {
+    const fireMedia = installPrintMedia(false);
+    draw();
+    act(() => {
+      fireMedia(true);
+    });
+    readerOnly();
+    act(() => {
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    readerOnly();
+  });
+
+  it("SW-ICS10-02: the browser's print lifecycle cancels a queued Print frame", () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      last += 1;
+      frames.set(last, cb);
+      return last;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    const flush = () => {
+      for (const [id, cb] of [...frames]) {
+        frames.delete(id);
+        cb(0);
+      }
+    };
+    // No charts, so every queued frame is one of Print's two.
+    draw(undefined, { renderVisuals: () => <p>Visuals</p> });
+    frames.clear();
+    click("Print");
+    act(flush);
+    expect(frames.size).toBe(1);
+    expect(print).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    act(flush);
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("SW-ICS10-04: re-reads the textarea height on resize and disconnects on unmount", () => {
+    let onResize: (() => void) | undefined;
+    const stop = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          onResize = cb;
+        }
+        observe = vi.fn();
+        disconnect = stop;
+      },
+    );
+    let scroll = 64;
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => scroll);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(64);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(66);
+    const view = render(
+      <EditableMultiline
+        label="Note"
+        mode="edit"
+        field={{ value: "Text", effective: "Text", overridden: false }}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+    const box = screen.getByRole("textbox", { name: "Note" });
+    expect(box.style.height).toBe("66px");
+    scroll = 112;
+    act(() => {
+      onResize?.();
+    });
+    expect(box.style.height).toBe("114px");
+    view.unmount();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("P3: draws a dash under an empty Strengths or Weaknesses list in Reader", () => {
+    draw((p) => {
+      p.narrative.creditSummary.strengths = [];
+      p.narrative.creditSummary.weaknesses = [];
+    });
+    expect(region("Credit summary")).toHaveTextContent(/^Credit summaryStrengthsWeaknesses/);
+    click("Reader");
+    expect(region("Credit summary")).toHaveTextContent(
+      /^Credit summaryStrengths–Weaknesses–Recent performance/,
+    );
   });
 });

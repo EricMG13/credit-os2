@@ -400,9 +400,13 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     assert job["strategy"]["fail-fast"] is False
     assert [leg["browser"] for leg in job["strategy"]["matrix"]["include"]] == ["chrome", "msedge"]
     assert "continue-on-error" not in job
-    commands = ("run proof:connected", "node web/scripts/dev-dashboard-proof.mjs")
+    commands = (
+        "run proof:connected",
+        "run proof:snapshot",
+        "node web/scripts/dev-dashboard-proof.mjs",
+    )
     proofs = [s for s in job["steps"] if any(c in s.get("run", "") for c in commands)]
-    assert len(proofs) == 2  # the connected application and the development dashboard
+    assert len(proofs) == 3  # connected application, Credit Snapshot and development dashboard
     for step in proofs:
         assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
     (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]

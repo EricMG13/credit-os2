@@ -3,13 +3,10 @@ import type { Dispatch, SetStateAction } from "react";
 import { catalystEventKey, catalystTriggerKey } from "../engines/editableFields";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import { bindField, EditableText } from "./EditableField";
-import { FOCUS_RING, Panel } from "./Panel";
+import { Panel, QUIET_SURFACE } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
-const THESIS_BOX =
-  "w-full rounded-ds-sm border border-border-hairline bg-transparent p-2 text-sm " +
-  "text-text-primary transition-colors duration-150 motion-reduce:transition-none " +
-  `hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card ${FOCUS_RING}`;
+const THESIS_BOX = `w-full border border-border-hairline p-2 ${QUIET_SURFACE}`;
 const TITLE = "block text-sm text-text-primary";
 const DETAIL = "block text-xs text-text-secondary";
 

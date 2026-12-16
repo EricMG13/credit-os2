@@ -8,7 +8,6 @@ import type {
   SnapshotPayload,
   ViewMode,
 } from "../types";
-import { QUIET_SELECT_CLASS } from "./EditableField";
 import { BUTTON, FIELD, orDash, Panel, portfolioNotes } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
@@ -75,7 +74,7 @@ function Portfolio({
         <div className="flex items-end gap-2 pt-1">
           <select
             aria-label={`Analyst view for ${name}`}
-            className={QUIET_SELECT_CLASS}
+            className={FIELD}
             value={override.view ?? ""}
             onChange={(event) => {
               const chosen = VIEWS.find((item) => item === event.target.value) ?? null;
