@@ -71,6 +71,15 @@ section holds.
   `execution` whatever `execute` raises.
 - C2 The spec's header "Status: draft, awaiting the plan review and owner approval with the plan"
   is superseded: the plan review approved Rev 3 and the owner approved the plan (D1182).
+- C3 (S-3's last bullet and H-5) On a host relaunch at width above 1, every module with an answer
+  on disk starts before any module without one, and a module with no request on disk starts only
+  if it leaves one slot free for each request that was unanswered at launch and has not yet
+  started. This narrows "ready modules keep starting, in plan order, while a slot is free" and
+  H-5's "freed slots start ready modules". I-3 is unchanged. Reason: otherwise a waiting module
+  could take a slot ahead of a recheck, and an earlier answer would go unchecked on that launch,
+  which spec 7.1 forbids (every launch rechecks every earlier answer). Source: the root-cause
+  plan of PR #866's root-cause round (`mx-autonomous`), written after the Codex Astra review and
+  `mx-invariants` both found that fix round 1 left a recheck unadmitted.
 
 ## Decisions
 
