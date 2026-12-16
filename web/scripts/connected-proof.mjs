@@ -19,6 +19,7 @@ import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
+import { checkDesignGrillS6a } from "./design-grill-proof-s6a.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
@@ -3298,6 +3299,7 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS6a(context, { endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),

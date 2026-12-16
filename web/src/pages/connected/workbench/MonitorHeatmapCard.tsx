@@ -1,4 +1,6 @@
 import { Badge } from "@/components/base/badges/badges";
+import { serviceText } from "../api";
+import { WorkbenchTable } from "./MonitorSectorChartCard";
 import { isEligibleRun } from "./workbenchApi";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
 import type { HeatmapCell, QueryRow } from "./workbenchTypes";
@@ -19,12 +21,22 @@ type Props = {
 export const hasScorePair = ({ creditScore, valuationScore }: QueryRow) =>
   levels.includes(creditScore ?? 0) && levels.includes(valuationScore ?? 0);
 
+type CellInfo = {
+  credit: number;
+  valuation: number;
+  count: number;
+  capped: boolean;
+  issuers: { name: string; rec: string }[];
+};
+
 function countCells(rows: Props["rows"]) {
-  const cells = new Map<string, { count: number; capped: boolean }>();
+  const cells = new Map<string, CellInfo>();
   for (const row of rows) {
     if (!isEligibleRun(row) || !hasScorePair(row)) continue;
-    const key = `${String(row.creditScore)}:${String(row.valuationScore)}`;
-    const cell = cells.get(key) ?? { count: 0, capped: false };
+    const credit = row.creditScore as number;
+    const valuation = row.valuationScore as number;
+    const key = `${String(credit)}:${String(valuation)}`;
+    const cell = cells.get(key) ?? { credit, valuation, count: 0, capped: false, issuers: [] };
     const proposed = row.proposedRecommendation ?? row.rawCellRecommendation;
     cell.count += 1;
     cell.capped ||= Boolean(
@@ -34,9 +46,39 @@ function countCells(rows: Props["rows"]) {
         row.finalRecommendation &&
         proposed !== row.finalRecommendation),
     );
+    cell.issuers.push({
+      name: serviceText(row.name || row.key),
+      rec: serviceText(row.finalRecommendation || proposed || "–"),
+    });
     cells.set(key, cell);
   }
   return cells;
+}
+
+function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
+  const populated = [...cells.values()].sort(
+    (a, b) => a.credit - b.credit || a.valuation - b.valuation,
+  );
+  if (populated.length === 0) return null;
+  return (
+    <div className="mt-4 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
+      <h3 className="mb-2 text-small font-semibold text-text-primary">Populated cells</h3>
+      <WorkbenchTable
+        label="Populated cell breakdown"
+        headers={["Cell", "Issuers", "Recommendation"]}
+        rows={populated.map((c) => [
+          `C${String(c.credit)} × V${String(c.valuation)} (${String(c.count)})`,
+          <span key="n" className="wrap-anywhere whitespace-normal">
+            {c.issuers.map((i) => i.name).join(", ")}
+          </span>,
+          <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
+            <span>{Array.from(new Set(c.issuers.map((i) => i.rec))).join(", ")}</span>
+            {c.capped && <Badge size="sm" color="gray">Capped</Badge>}
+          </span>,
+        ])}
+      />
+    </div>
+  );
 }
 
 export function MonitorHeatmapCard({
@@ -58,11 +100,31 @@ export function MonitorHeatmapCard({
       onToggleExpand={onToggleExpand}
     >
       {showRec ? (
-        <>
-          <p className="pb-2 text-center text-small text-text-small-strong">
+        <div
+          className={
+            expanded
+              ? "grid items-start gap-x-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
+              : undefined
+          }
+        >
+          <p
+            className={
+              expanded
+                ? "pb-2 text-center text-small text-text-small-strong lg:col-start-1"
+                : "pb-2 text-center text-small text-text-small-strong"
+            }
+          >
             Valuation score (1–5)
           </p>
-          <div role="table" aria-label={title} className="grid gap-1 text-center text-small">
+          <div
+            role="table"
+            aria-label={title}
+            className={
+              expanded
+                ? "grid gap-1 text-center text-small lg:col-start-1"
+                : "grid gap-1 text-center text-small"
+            }
+          >
             <div role="row" className="grid grid-cols-6 items-center gap-1">
               {["Credit score", ...levels].map((head, index) => (
                 <div
@@ -130,7 +192,8 @@ export function MonitorHeatmapCard({
               </div>
             ))}
           </div>
-        </>
+          {expanded && <HeatmapBreakdown cells={cells} />}
+        </div>
       ) : (
         <p className="text-small text-text-small-strong">
           Select a recommendation reference to plot Credit Score × Valuation

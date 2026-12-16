@@ -223,11 +223,9 @@ describe("ql F-WCV-040", () => {
     mockCoverageBands("3.50");
     render(<Coverage readOnly />);
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
+    expect(within(monitorRow).getByText("3.50x")).toBeVisible();
+    expect(monitorRow.querySelector("[data-temperature]")).toBeNull();
     const band = { name: "warm: 3.0x to 4.0x band" };
-    expect(within(monitorRow).getByRole("button", band)).toHaveAttribute(
-      "data-band",
-      "3.0x–4.0x warm band",
-    );
 
     fireEvent.click(screen.getByRole("button", { name: "Screener" }));
     const screener = await screen.findByRole("table", { name: "Screener table" });
@@ -242,10 +240,8 @@ describe("ql F-WCV-040", () => {
     const fetcher = mockCoverageBands("6.0");
     render(<Coverage readOnly />);
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
-    expect(within(monitorRow).getByRole("button", { name: /^hot:/ })).toHaveAttribute(
-      "data-band",
-      "4.0x and above: hot band",
-    );
+    expect(within(monitorRow).getByText("6.00x")).toBeVisible();
+    expect(monitorRow.querySelector("[data-temperature]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Screener" }));
     const screener = within(await screen.findByRole("table", { name: "Screener table" }));
     const hot = await screener.findByRole("button", { name: /^hot:/ });
@@ -289,7 +285,8 @@ describe("ql F-WCV-040", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Monitor" }));
     const monitor = await screen.findByRole("row", { name: /Acme/ });
-    expect(within(monitor).getByRole("button", { name: "warm: 5.5x to 7.0x band" })).toBeVisible();
+    expect(within(monitor).getByText("6.00x")).toBeVisible();
+    expect(monitor.querySelector("[data-temperature]")).toBeNull();
   });
 
   it("marks the forecast grid by the open report's bands", () => {

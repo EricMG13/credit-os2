@@ -97,7 +97,8 @@ export function WorkbenchBentoCard({
           <Button
             ref={trigger}
             size="sm"
-            color="secondary"
+            color="tertiary"
+            className="min-h-8 py-1.5"
             aria-expanded={isExpanded}
             aria-label={`${isExpanded ? "Collapse" : "Expand"} ${serviceText(title)}`}
             iconTrailing={Icon}

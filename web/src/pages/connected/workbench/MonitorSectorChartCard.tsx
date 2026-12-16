@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Badge } from "@/components/base/badges/badges";
 import { Chip } from "@/components/kit/Chip";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import { dec, median } from "../coverage/coverageMath";
+import { dec, stats } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
@@ -53,8 +52,14 @@ export function cohortMedian(xs: readonly Item[], u: string) {
   const ks = xs.flatMap((x) => (x.k ? [x.k] : []));
   const mixK = new Set(ks).size > 1 || (ks.length > 0 && ks.length < xs.length);
   const bad = xs.length < 3 || uq((x) => x.u) || uq((x) => x.c) || mixK || xs.some((x) => !x.v);
-  const m = bad ? null : median(xs.flatMap((x) => (x.v ? [x.v] : [])));
-  return { count: xs.length, median: m, display: m ? displayNumber(m, u, "grid") : "–" };
+  const s = bad ? null : stats(xs.flatMap((x) => (x.v ? [x.v] : [])));
+  return {
+    count: xs.length,
+    median: s?.median ?? null,
+    display: s ? displayNumber(s.median, u, "grid") : "–",
+    minDisplay: s ? displayNumber(s.min, u, "grid") : "–",
+    maxDisplay: s ? displayNumber(s.max, u, "grid") : "–",
+  };
 }
 export function historyAvailability(
   history?: { historyRetained?: boolean | null; snapshotCount?: number | null } | null,
@@ -152,7 +157,7 @@ export function MonitorSectorChartCard(
   const eligible = p.rows.filter(isEligibleRun);
   const g = new Map<string, Item[]>();
   const groups = p.monitor?.sectors;
-  for (const r of groups ? [] : eligible) {
+  for (const r of eligible) {
     const k = monitorSector(r, p.rvLoaded);
     const it = readItem(r, p.periodKey, active);
     g.set(k, [...(g.get(k) ?? []), ...(it ? [it] : [])]);
@@ -161,11 +166,14 @@ export function MonitorSectorChartCard(
     groups
       ? groups.map(({ sector, medians }) => {
           const cell = medians[active];
+          const rowStats = cohortMedian(g.get(sector) ?? [], unit);
           return {
             sector,
             count: cell?.count ?? 0,
             median: cell?.value == null ? null : String(cell.value),
             display: fmtGrid(cell?.value, unit),
+            minDisplay: rowStats.minDisplay,
+            maxDisplay: rowStats.maxDisplay,
             traceId: cell?.traceId,
           };
         })
@@ -199,7 +207,6 @@ export function MonitorSectorChartCard(
       </span>
       <span className={`flex items-center justify-end gap-1.5 text-right ${mid ? "" : M}`}>
         {mid ? serviceText(display) : "–"}
-        {mid && <Badge size="sm">computed</Badge>}
         {mid && <MonitorTrace id={traceId} label={`${sector} ${label}`} onTrace={p.onTrace} />}
       </span>
       <span className={`min-w-14 text-right text-caption ${M}`}>
@@ -210,7 +217,7 @@ export function MonitorSectorChartCard(
   return (
     <WorkbenchBentoCard
       title="Sector fundamentals"
-      subtitle={`${label} · n ≥ 3 computed`}
+      subtitle={`${label} · n ≥ 3`}
       kind="chart"
       expanded={p.expanded}
       onToggleExpand={p.onToggleExpand}
@@ -221,6 +228,32 @@ export function MonitorSectorChartCard(
         <div ref={plotRef} data-plot-width={plotWidth}>
           <ul className="divide-y divide-border-hairline text-small tabular-nums">{lis}</ul>
         </div>
+        {p.expanded && (
+          <div className="border-t border-border-hairline pt-3">
+            <WorkbenchTable
+              label="Sector dispersion"
+              headers={["Sector", "n", "Min", "Median", "Max"]}
+              rows={items.map((item) => [
+                serviceText(item.sector),
+                String(item.count),
+                item.median ? serviceText(item.minDisplay) : "–",
+                item.median ? (
+                  <span key="med" className="inline-flex items-center gap-1">
+                    {serviceText(item.display)}
+                    <MonitorTrace
+                      id={item.traceId}
+                      label={`${item.sector} ${label}`}
+                      onTrace={p.onTrace}
+                    />
+                  </span>
+                ) : (
+                  "–"
+                ),
+                item.median ? serviceText(item.maxDisplay) : "–",
+              ])}
+            />
+          </div>
+        )}
       </div>
     </WorkbenchBentoCard>
   );

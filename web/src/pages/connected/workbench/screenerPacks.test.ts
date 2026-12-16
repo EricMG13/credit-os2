@@ -455,7 +455,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(tr).toHaveAttribute("aria-current", "true");
     expect(tr.className).toContain("bg-surface-selected");
     expect(within(tr).getAllByText("computed")).toHaveLength(2);
-    expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
+    expect(screen.queryByLabelText("Above cohort median")).toBeNull();
     fireEvent.click(chooserButton());
     const instrumentChooser = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!instrumentChooser) throw new Error("missing instrument chooser");
@@ -498,7 +498,7 @@ describe("useVirtualRows & Screener live lens", () => {
     await settle("Issuers");
     for (const text of ["30 Sep 2024", "Proposed", "Moody's"])
       expect(screen.getByText(text)).toBeVisible();
-    expect(screen.getByLabelText("Above cohort median, computed")).toBeVisible();
+    expect(screen.getByLabelText("Above cohort median")).toBeVisible();
     expect(container.querySelector('[data-temperature="warm"]')).toHaveAttribute(
       "data-band",
       "5.5x–7.0x warm band",
