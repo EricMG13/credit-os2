@@ -207,6 +207,7 @@ KNOWN_EVENTS = {
     "item.completed",
     "turn.completed",
 }
+RECONNECT_NOTICE = re.compile(r"^Reconnecting\.\.\. \d+/\d+")
 KNOWN_ITEMS = {"agent_message", "command_execution", "error", "reasoning"}
 TIERS = {"ultrafast": "ultrafast", "fast": "priority"}
 CODEX_ENV = (
@@ -264,6 +265,7 @@ class Telemetry:
     tokens_out: int | None = None
     cached_tokens_in: int | None = None
     compacted: bool = False
+    reconnects: int = 0
     observed: dict[str, str] = field(default_factory=dict)
     exit_code: int | None = None
     truncated_outputs: list[TruncatedOutput] = field(default_factory=list)
@@ -1391,6 +1393,10 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
             if "compact" in kind.lower():
                 result.compacted = True
             elif kind not in KNOWN_EVENTS:
+                message = event.get("message")
+                if kind == "error" and isinstance(message, str) and RECONNECT_NOTICE.match(message):
+                    result.reconnects += 1
+                    continue
                 raise ValueError(f"unknown Codex event type: {kind}")
             if kind == "turn.completed":
                 _usage(event, result)
@@ -1709,6 +1715,7 @@ class Driver:
                 tokens_out=result.tokens_out,
                 cached_tokens_in=result.cached_tokens_in,
                 compacted=result.compacted,
+                reconnects=result.reconnects,
                 blocked_read=result.blocked_read,
                 outside_path_suspects=result.outside_path_suspects,
                 unaudited_commands=result.unaudited_commands,

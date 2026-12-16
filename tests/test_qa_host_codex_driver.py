@@ -251,6 +251,51 @@ def test_ak54_compaction_is_recorded_and_unknown_events_fail_closed(case, kind):
         assert not case.answers
 
 
+def test_reconnect_notice_allows_a_completed_codex_call(case):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(
+        2,
+        {
+            "type": "error",
+            "message": "Reconnecting... 1/5 (Selected model is at capacity. "
+            "Please try a different model.)",
+        },
+    )
+    result = case.drive("--max-calls", "1", replies=[{"events": events}])
+
+    # The cap stops the next call after the launcher accepts CP-0's answer.
+    assert "max calls (1) reached" in result.stderr, output(result)
+    assert len(case.calls) == 1
+    (answer,) = case.answers
+    assert answer.parent.parent.name == "CP-0"
+    (record,) = case.records
+    assert record["reconnects"] == 1
+    assert "error" not in record
+
+
+@pytest.mark.parametrize("message", ["Model unavailable", None, "Failed: Reconnecting... 1/5"])
+def test_other_codex_error_events_still_fail_closed(case, message):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(2, {"type": "error", "message": message})
+    result = case.drive("--max-calls", "1", replies=[{"events": events}])
+
+    assert result.returncode == 2, output(result)
+    assert "unknown Codex event type: error" in result.stderr
+    assert not case.answers
+
+
+def test_reconnect_notice_without_completed_turn_leaves_answer_unwritten(case):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")[:-1]
+    events.insert(2, {"type": "error", "message": "Reconnecting... 1/5"})
+    result = case.drive("--max-calls", "1", replies=[{"events": events}])
+
+    assert result.returncode == 2, output(result)
+    assert "Codex events have no completed turn usage" in result.stderr
+    (record,) = case.records
+    assert record["reconnects"] == 1
+    assert not case.answers
+
+
 @pytest.mark.parametrize("live", [False, True], ids=["host-override", "live-refusal"])
 def test_ak55_no_cut_scope_is_run_local_and_host_only(case, live):
     original = SCOPE.read_bytes()
