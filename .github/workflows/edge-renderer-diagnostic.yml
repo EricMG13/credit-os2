@@ -1,0 +1,44 @@
+name: Edge renderer diagnostic
+
+on:
+  push:
+    branches:
+      - sweep/edge-macos-renderer-diagnostic
+
+permissions:
+  contents: read
+
+jobs:
+  front:
+    name: Signed-out Edge proof on standard macOS
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 62e5c9a82e678511aa81cb9a77cac0d9e576b5d8
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify the runner's graphics device
+        run: system_profiler SPDisplaysDataType
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm --prefix web ci
+      - name: Install branded Edge with pinned Playwright
+        working-directory: web
+        run: ./node_modules/.bin/playwright install msedge
+      - run: npm --prefix web run proof:front -- --channel msedge --out ../proof-artifacts/front
+      - name: Report the actual Edge renderer and frame result
+        if: always()
+        run: |
+          if [ -f proof-artifacts/front/record.json ]; then
+            jq '{source: .source.git_commit, browser, renderer, frame: [.records[] | select(.state | startswith("1920x1080 frames:")) | {state, judged: (.judged != false), ok}]}' proof-artifacts/front/record.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: edge-macos-front-record
+          path: proof-artifacts/front/record.json
+          if-no-files-found: warn
+          retention-days: 7
