@@ -111,7 +111,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   const [usable, setUsable] = useState(false);
   const feed = useRef<Feed>({ send: onPicture, last: "" });
   // Keep the selected view until the scroll arrives or moves away from its closest point.
-  const arriving = useRef<{ top: number; best: number } | null>(null);
+  const arriving = useRef<{ top: number; start: number; best: number } | null>(null);
   const aiTitle = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     feed.current.send = onPicture;
@@ -140,6 +140,15 @@ export function Explainer({ onSignIn, onPicture }: Props) {
     });
     // A scroll that ends short, or a person who takes over, ends the wait.
     listen("scrollend", () => {
+      const going = arriving.current;
+      // An earlier scroll can finish after a chapter button starts a new one.
+      if (
+        going &&
+        going.start === window.scrollY &&
+        going.best === Math.abs(going.top - going.start)
+      ) {
+        return;
+      }
       arriving.current = null;
       update();
     });
@@ -184,8 +193,9 @@ export function Explainer({ onSignIn, onPicture }: Props) {
   // Wait for a scroll to `top`, if it will scroll at all: a page already there gets no scroll and no
   // scrollend, so nothing would end the wait.
   const hold = (top: number) => {
-    const distance = Math.abs(window.scrollY - top);
-    arriving.current = distance > ARRIVED ? { top, best: distance } : null;
+    const start = window.scrollY;
+    const distance = Math.abs(start - top);
+    arriving.current = distance > ARRIVED ? { top, start, best: distance } : null;
   };
   // A scroll the page starts shows its destination at once, then waits for it.
   const arrive = (top: number) => {
