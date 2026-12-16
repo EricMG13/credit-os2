@@ -27,6 +27,7 @@ from deploy_vii.context import load_context
 from deploy_vii.inputs import portfolio_export as pe
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
+from deploy_workflow import credit_snapshot_payload as pay
 from deploy_workflow import library_index
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
@@ -1807,11 +1808,23 @@ def test_two_sources_that_together_make_a_date_ambiguous_join_nothing(tmp_path):
 # --- Fix round 1 of Task 4: one parse per workbook, control characters, Run kind ----------------
 
 
-def test_a_workbook_source_is_parsed_once_inside_the_markets_reading_scope(monkeypatch):
-    # The product's own four-sheet workbook stands for a multi-sheet source.
-    from deploy_workflow import credit_snapshot_workbook as wb
+def four_sheets() -> bytes:
+    """A source of four sheets, none with the RV headers. Test-only spreadsheet writing."""
+    from io import BytesIO
 
-    raw = wb.workbook_bytes(snap.gather(run_of(full())))
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.append(["a", "b"])
+    for title in ("Two", "Three", "Four"):
+        book.create_sheet(title).append(["x", "y"])
+    out = BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_a_workbook_source_is_parsed_once_inside_the_markets_reading_scope(monkeypatch):
+    raw = four_sheets()
     calls = []
     real = pe.xlsx_content
     monkeypatch.setattr(pe, "xlsx_content", lambda data: calls.append(1) or real(data))
@@ -1824,9 +1837,7 @@ def test_a_workbook_source_is_parsed_once_inside_the_markets_reading_scope(monke
 
 
 def test_market_sheets_reads_the_whole_run_inside_one_reading_scope(tmp_path, monkeypatch):
-    from deploy_workflow import credit_snapshot_workbook as wb
-
-    raw = wb.workbook_bytes(snap.gather(run_of(full())))
+    raw = four_sheets()
     digest = cs.sha256(raw)
     (tmp_path / "inputs").mkdir()
     (tmp_path / "inputs" / digest).write_bytes(raw)
@@ -1891,12 +1902,6 @@ def test_a_csv_over_the_row_cap_is_refused_while_it_is_read(monkeypatch):
 )
 def test_an_oversized_rv_tab_keeps_the_later_valid_rv_tab(tmp_path, caplog, monkeypatch, names):
     """Synthetic Northbridge Holdings plc, 2026-03-31, tiny cap and pinned fake worksheet bytes."""
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from deploy_workflow import credit_snapshot_workbook as wb
-
     headers = [pe.Cell(header) for header in RV_HEADER]
     row = rv_row("SYN1", "ABCDEFGHIJK1")
     values = [pe.Cell(row.get(header, "")) for header in RV_HEADER]
@@ -1920,16 +1925,18 @@ def test_an_oversized_rv_tab_keeps_the_later_valid_rv_tab(tmp_path, caplog, monk
     assert (sheet.sha256, quote.line, quote.cells["FIGI"]) == (digest, 2, "ABCDEFGHIJK1")
     assert names[0] in caplog.text and "more than 3 rows" in caplog.text
     snapshot = snap.gather(replace(run_of(full()), market=found))
-    book = load_workbook(BytesIO(wb.workbook_bytes(snapshot)))
     sources = [
-        raw
-        for raw in book["Sources"].values
-        if (raw[0], raw[3], raw[4]) == ("Inputs", "Instruments", "Term Loan B")
-        and raw[5] in {"FIGI", "Bloomberg ID"}
+        row
+        for row in pay.build_payload(snapshot)["sources"]["register"]
+        if (row["sheet"], row["block"], row["row"]) == ("Inputs", "Instruments", "Term Loan B")
+        and row["column"] in {"FIGI", "Bloomberg ID"}
     ]
-    assert {raw[5]: raw[9] for raw in sources} == {"FIGI": "ABCDEFGHIJK1", "Bloomberg ID": "SYN1"}
-    assert {(raw[7], raw[8], raw[10]) for raw in sources} == {
-        (f"rv.xlsx [worksheet {names[1]}]", 2, digest)
+    assert {row["column"]: row["written"] for row in sources} == {
+        "FIGI": "ABCDEFGHIJK1",
+        "Bloomberg ID": "SYN1",
+    }
+    assert {(row["section"], row["line"], row["sha256"]) for row in sources} == {
+        (f"rv.xlsx [worksheet {names[1]}]", "2", digest)
     }
 
 
@@ -1999,33 +2006,12 @@ def test_the_illegal_character_pattern_covers_excel_controls_and_xml_exclusions(
     assert not snap.ILLEGAL.search("Crédit ¥ \ufffd \U0001f30d")
 
 
-def test_a_matrix_rule_caption_can_change_without_changing_its_formula_reference(monkeypatch):
-    """Synthetic Northbridge Holdings plc, 2026-03-31, only a rule caption is changed."""
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from deploy_workflow import credit_snapshot_formulas as fx
-    from deploy_workflow import credit_snapshot_workbook as wb
-
-    caption = "Minimum factors for a score"
-    monkeypatch.setitem(fx.RULE_CAPTIONS, ("Credit Score rules", "minimum_scored_factors"), caption)
-    book = load_workbook(BytesIO(wb.workbook_bytes(snap.gather(run_of(full())))))
-    sources = list(book["Sources"].values)
-
-    def address(sheet, block, row, column):
-        [found] = [
-            entry[1]
-            for entry in sources
-            if (entry[0], entry[3], entry[4], entry[5]) == (sheet, block, row, column)
-        ]
-        return found
-
-    rule = book["Matrix"][address("Matrix", "Credit Score rules", caption, "Value")]
-    label = book["Matrix"][address("Matrix", "Credit Score rules", caption, "Row label")]
-    score = book["Inputs"][address("Inputs", "Credit Score from factors", "Credit Score", "Value")]
-    assert (rule.value, label.value) == (12, caption)
-    assert f"Matrix!${rule.column_letter}${rule.row}" in score.value
+def test_the_payload_carries_the_matrix_rules_the_matrix_sheet_held():
+    """Methodology sections 3, 5 and 6: the figures the browser proposes from."""
+    rules = pay.build_payload(snap.gather(run_of(full())))["recommendations"]["matrixRules"]
+    assert (rules["minScored"], rules["floorLevel"]) == (12, 4)
+    assert rules["bandEdges"] == [100, 40, -40, -100]
+    assert len(rules["table"]) == 5 and all(len(row) == 5 for row in rules["table"])
 
 
 @pytest.mark.parametrize(
@@ -2039,16 +2025,10 @@ def test_a_matrix_rule_caption_can_change_without_changing_its_formula_reference
         ("\uffff", "Term\uffff Loan B"),
     ],
 )
-def test_a_control_character_in_a_row_label_is_a_gap_and_the_workbook_still_writes(
+def test_a_control_character_in_a_row_label_is_a_gap_and_the_payload_still_builds(
     control, bad_loan
 ):
     """Synthetic Northbridge Holdings plc, 2026-03-31, two unreadable instrument names."""
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from deploy_workflow import credit_snapshot_workbook as wb
-
     text = (
         FIXTURE["CP-1"]
         .replace("| Term Loan B |", f"| {bad_loan} |")
@@ -2066,7 +2046,11 @@ def test_a_control_character_in_a_row_label_is_a_gap_and_the_workbook_still_writ
     assert len({c.row for c in bad}) == 2
     assert all((c.kind, c.text) == ("gap", snap.CONTROL_CHARACTER) for c in bad)
     assert all(c.row != "Instrument 1 (name unavailable)" for c in bad)
-    book = load_workbook(BytesIO(wb.workbook_bytes(snapshot)))
+    payload = pay.build_payload(snapshot)
+    instruments = payload["capitalStructure"]["instruments"]
+    found = {i["outstanding"]: i for i in instruments if i["outstanding"] in {"600.0", "350.0"}}
+    assert len({i["name"] for i in found.values()}) == len({i["id"] for i in found.values()}) == 2
+    assert not any(control in i["name"] for i in instruments)
     # RC6: the Model's facility balances are Balance-sheet facility rows, one figure column
     # for an undated table; the Principal column is the Snapshot's Capital structure
     for sheet, block, column in (
@@ -2074,24 +2058,18 @@ def test_a_control_character_in_a_row_label_is_a_gap_and_the_workbook_still_writ
         ("Model", "Balance sheet", None),
     ):
         rows = set()
-        for written, line, amount in (("600.0", loan_line, 600), ("350.0", notes_line, 350)):
+        for written, line in (("600.0", loan_line), ("350.0", notes_line)):
             [source] = [
-                raw
-                for raw in book["Sources"].values
-                if (raw[0], raw[3], raw[8]) == (sheet, block, line)
-                and (column is None or raw[5] == column)
-                and str(raw[7]).startswith("T4.18")
-                and raw[2] == "copied"
+                row
+                for row in payload["sources"]["register"]
+                if (row["sheet"], row["block"], row["line"]) == (sheet, block, str(line))
+                and (column is None or row["column"] == column)
+                and str(row["section"]).startswith("T4.18")
+                and row["kind"] == "copied"
             ]
-            assert (source[2], source[9], source[10]) == (
-                "copied",
-                written,
-                cs.sha256(text.encode()),
-            )
-            cell = book[sheet][source[1]]
-            assert cell.value == amount
-            rows.add((source[4], cell.row))
-        assert len({label for label, _ in rows}) == len({row for _, row in rows}) == 2
+            assert (source["written"], source["sha256"]) == (written, cs.sha256(text.encode()))
+            rows.add(source["row"])
+        assert len(rows) == 2
 
 
 # --- Mutation testing of the figure path (PR 4, Task 6) ------------------------------------------
@@ -2331,8 +2309,6 @@ def test_market_join_uses_only_the_ruled_t418_asset_type(
 
 
 def test_a_t418_with_a_column_before_instrument_downloads_and_labels_its_inputs_like_capital():
-    from deploy_workflow import credit_snapshot_workbook as wb
-
     lines = FIXTURE["CP-1"].splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("### T4.18"))
     out, seen = [], 0
@@ -2348,37 +2324,24 @@ def test_a_t418_with_a_column_before_instrument_downloads_and_labels_its_inputs_
     inputs = list(dict.fromkeys(c.row for c in snapshot.cells() if c.block == "Instruments"))
     capital = list(dict.fromkeys(c.row for c in snapshot.cells() if c.block == "Capital structure"))
     assert inputs and inputs == capital
-    assert wb.workbook_bytes(snapshot)
+    drawn = pay.build_payload(snapshot)["capitalStructure"]["instruments"]
+    assert len(drawn) == len(capital) and drawn[0]["name"] == "Term Loan B"
 
 
-def test_a_custom_portfolio_named_like_a_standing_one_gets_its_own_matrix_and_snapshot_cells(
+def test_a_custom_portfolio_named_like_a_standing_one_gets_its_own_recommendation(
     tmp_path,
 ):
-    import io
-
-    from openpyxl import load_workbook
-
-    from deploy_workflow import credit_snapshot_workbook as wb
-
     built = cs.build_case(tmp_path, cs.CASES["full"])
     own = replace(cs.lvln_portfolio(), key="custom", name="CLO portfolio", kind="custom")
     built.stores.run.save(own)
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(io.BytesIO(wb.workbook_bytes(snapshot)))
-    rows = list(book["Sources"].iter_rows(min_row=2, values_only=True))
-
-    def formulas(sheet, block, column):
-        return [
-            book[r[0]][r[1]].value
-            for r in rows
-            if (r[0], r[3], r[5]) == (sheet, block, column)
-            and r[4] in ("CLO portfolio", "CLO portfolio (2)")
-        ]
-
-    proposed = formulas("Snapshot", "Recommendation", "Proposed")
-    results = formulas("Matrix", "Portfolio result", "Result")
-    assert len(proposed) == len(results) == 2
-    assert proposed[0] != proposed[1] and results[0] != results[1]
+    portfolios = pay.build_payload(snapshot)["recommendations"]["portfolios"]
+    found = {portfolio["name"]: portfolio for portfolio in portfolios}
+    assert len(found) == len(portfolios)
+    standing, custom = found["CLO portfolio"], found["CLO portfolio (2)"]
+    assert (standing["key"], custom["key"]) == ("clo", "custom")
+    assert standing["traceId"] != custom["traceId"]
+    assert standing["medians"] != custom["medians"]
 
 
 def test_a_formula_in_an_rv_workbook_is_its_stored_value_or_an_absent_identifier(tmp_path, caplog):
@@ -2638,46 +2601,37 @@ def test_ambiguous_pro_forma_date_does_not_erase_the_written_figures():
 
 def test_saved_pro_forma_figures_keep_their_date_and_exact_sources_basis():
     """Synthetic Northbridge Holdings plc, 2026-03-31, one reported-basis qualification."""
-    from io import BytesIO
-
-    from openpyxl import load_workbook
-
-    from deploy_workflow import credit_snapshot_workbook as writer
-
     basis = "Reported EBITDA; refinancing close only (source report, page 3)."
     reported = REPORTED.replace("Reported EBITDA; the press release.", basis)
     snapshot = snap.gather(run_of(with_pro_forma(reported)))
-    book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
-    # CS-R15 (G2): the Snapshot draws no `Capital structure totals`. The saved pro forma figures
-    # sit in the Model's `PF LTM` column (interest on the Cash flow `Cash interest` row, the cover
-    # under `As reported`, workings 13.x item 21), copied from the saved table's line, with the
-    # basis on Sources.
-    assert not [
-        r
-        for r in book["Sources"].values
-        if (r[0], r[3]) == ("Snapshot", "Capital structure totals")
-    ]
-    model = {
-        (r[3], r[4]): r
-        for r in book["Sources"].values
-        if r[0] == "Model" and r[5] == "PF LTM" and r[2] == "copied"
-    }
+    payload = pay.build_payload(snapshot)
+    # CS-R15 (G2): the saved pro forma figures sit in the Model's `PF LTM` column (interest on the
+    # Cash flow `Cash interest` row, the cover under `As reported`, workings 13.x item 21), copied
+    # from the saved table's line, with the basis on Sources.
+    rows = {r["id"]: r for s in payload["model"]["sections"] for r in s["rows"]}
+    register = payload["sources"]["register"]
     lines = set()
-    for key, label, expected in (
-        (("Cash flow", "Cash interest"), "Pro forma interest", 70),
-        (("As reported", "Pro forma interest cover"), "Pro forma interest cover", 5.02),
+    for row_id, label, expected in (
+        ("Cash flow|Cash interest", "Pro forma interest", "70.0"),
+        ("As reported|Pro forma interest cover", "Pro forma interest cover", "5.02"),
     ):
-        cell = model[key]
+        cell = rows[row_id]["cells"]["PF LTM"]
+        assert cell["value"] == expected
+        entry = payload["sources"]["traceById"][cell["traceId"]]
         line = pro_forma_cells(snapshot, label)["Value"].line
-        assert book["Model"][cell[1]].value == expected
-        assert (cell[6], cell[7], cell[8]) == ("CP-1", "Pro forma interest and cover", line)
+        assert (entry["kind"], entry["section"], entry["line"]) == (
+            "copied",
+            "Pro forma interest and cover",
+            line,
+        )
         lines.add(line)
     # the qualification the table wrote about the figures ("refinancing close only") is a
-    # limitation: it must survive on Sources, exactly as written, on the line it came from (the
-    # Snapshot block that carried it is gone; which Sources block holds it is not ruled)
-    kept = [r for r in book["Sources"].values if r[0] == "Sources" and r[9] == basis]
-    assert kept and {r[8] for r in kept} == lines
-    assert all((r[6], r[7]) == ("CP-1", "Pro forma interest and cover") for r in kept)
+    # limitation: it must survive on Sources, exactly as written, on the line it came from
+    kept = [r for r in register if r["written"] == basis]
+    assert kept and {r["line"] for r in kept} == {str(line) for line in lines}
+    assert all(
+        (r["module"], r["section"]) == ("CP-1", "Pro forma interest and cover") for r in kept
+    )
 
 
 @pytest.mark.parametrize("reverse", [False, True])

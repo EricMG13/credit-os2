@@ -1,13 +1,12 @@
 """E-DL-08: a run that made no provider call is never labelled as a model-provider run.
 
 The proof adapter's calls say ``synthetic`` while the run's files still record ``live-provider``.
-The app, the Library index and the workbook decide from the same function
+The app, the Library index and the payload decide from the same function
 (`deploy_workflow.library_index.synthetic_run`); the recorded value is never rewritten.
 """
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 from pathlib import Path
@@ -15,10 +14,9 @@ from pathlib import Path
 import credit_snapshot_case as cs
 import pytest
 from library_fixtures import make_run, method, model_call, rewrite_completion
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow.library_index import Refused, build_library, synthetic_run
 
 STAMP = "2026-11-01T10:00:00Z"
@@ -98,14 +96,9 @@ def test_a_missing_log_is_not_synthetic(tmp_path):
 
 
 def run_kind_cells(folder: Path, stores) -> tuple[str, str]:
-    shot = snap.gather(snap.load_run(folder, stores))
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
-    (row,) = [
-        r
-        for r in book["Sources"].iter_rows(values_only=True)
-        if r and "Run kind" in r and "Value" in r
-    ]
-    return str(book[row[0]][row[1]].value), " | ".join(str(c) for c in row if c is not None)
+    payload = payload_mod.build_payload(snap.gather(snap.load_run(folder, stores)))
+    (row,) = [r for r in payload["sources"]["register"] if r["row"] == "Run kind"]
+    return payload["meta"]["runKind"], " | ".join(str(c) for c in row.values() if c is not None)
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +106,7 @@ def built(tmp_path_factory):
     return cs.build_case(tmp_path_factory.mktemp("kind"), cs.CASES["full"])
 
 
-def test_the_workbook_reads_a_synthetic_run_as_a_synthetic_test(built):
+def test_the_payload_reads_a_synthetic_run_as_a_synthetic_test(built):
     original = (built.folder / "live" / "calls.jsonl").read_bytes()
     try:
         synthetic_calls(built.folder)
@@ -125,13 +118,13 @@ def test_the_workbook_reads_a_synthetic_run_as_a_synthetic_test(built):
     assert "Synthetic test" in source
 
 
-def test_the_workbook_still_reads_real_provider_calls_as_model_provider(built):
+def test_the_payload_still_reads_real_provider_calls_as_model_provider(built):
     value, source = run_kind_cells(built.folder, built.stores.both())
     assert value == "Model provider"
     assert "Model provider" in source
 
 
-def test_the_workbook_reads_real_calls_from_a_valid_log_not_the_fail_open(built, caplog):
+def test_the_payload_reads_real_calls_from_a_valid_log_not_the_fail_open(built, caplog):
     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
         run_kind_cells(built.folder, built.stores.both())
     assert [r for r in caplog.records if r.name == "deploy_workflow.library_index"] == []
