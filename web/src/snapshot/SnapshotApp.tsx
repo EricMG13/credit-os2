@@ -314,6 +314,7 @@ export function SnapshotApp({
           catalysts={payload.narrative.catalysts}
           mode={effectiveMode}
           thesis={analyst.thesis}
+          inputs={analyst.inputs}
           setAnalyst={setAnalyst}
         />
         {renderVisuals?.(slot) ?? (
@@ -335,7 +336,12 @@ export function SnapshotApp({
             </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="lg:col-span-5">
-                <BusinessMixCard narrative={payload.narrative} />
+                <BusinessMixCard
+                  narrative={payload.narrative}
+                  mode={effectiveMode}
+                  inputs={analyst.inputs}
+                  setAnalyst={setAnalyst}
+                />
               </div>
               <div className="lg:col-span-7">
                 <MaturityWallChart capital={payload.capitalStructure} />
@@ -343,8 +349,13 @@ export function SnapshotApp({
             </div>
           </>
         )}
-        <RiskRubricStrip factors={payload.scorecard.factors} />
-        <CreditSummaryCard narrative={payload.narrative} />
+        <RiskRubricStrip factors={payload.scorecard.factors} mode={effectiveMode} />
+        <CreditSummaryCard
+          narrative={payload.narrative}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
         <TransactionSummaryCard
           transaction={payload.transaction}
           mode={effectiveMode}

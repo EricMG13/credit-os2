@@ -1,16 +1,23 @@
 // Quiet low-chrome editable controls for the Credit Snapshot, adapted to DESIGN.md tokens.
+import { useLayoutEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { RefreshCcw01 } from "@untitledui/icons";
-import type { ResolvedField } from "../engines/editableFields";
-import type { ViewMode } from "../types";
-import { FOCUS_RING } from "./Panel";
+import {
+  resetFieldOverride,
+  resolveField,
+  setFieldOverride,
+  type ResolvedField,
+} from "../engines/editableFields";
+import type { AnalystState, ViewMode } from "../types";
+import { FOCUS_RING, orDash } from "./Panel";
 
 const QUIET_SURFACE =
   "min-h-8 rounded-ds-sm bg-transparent px-2 py-1 text-sm text-text-primary " +
   "transition-colors duration-150 motion-reduce:transition-none " +
   "hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card";
 
-export const QUIET_SELECT_CLASS =
-  "w-full border border-border-hairline " + `${QUIET_SURFACE} ${FOCUS_RING}`;
+const BASE = `${QUIET_SURFACE} ${FOCUS_RING}`;
+
+export const QUIET_SELECT_CLASS = `w-full border border-border-hairline ${BASE}`;
 
 const RESET_BTN =
   "inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs " +
@@ -22,6 +29,18 @@ function restingBorder(field: ResolvedField): string {
   return "border border-transparent bg-transparent";
 }
 
+const resetBtn = (label: string, onReset: () => void) => (
+  <button
+    type="button"
+    aria-label={`Reset ${label} to run value`}
+    title="Reset to run value"
+    onClick={onReset}
+    className={RESET_BTN}
+  >
+    <RefreshCcw01 className="h-3.5 w-3.5" aria-hidden="true" />
+  </button>
+);
+
 interface EditableTextProps {
   label: string;
   field: ResolvedField;
@@ -30,6 +49,23 @@ interface EditableTextProps {
   onReset: () => void;
   inputClassName?: string;
   displayClassName?: string;
+}
+
+export function bindField(
+  inputs: Readonly<Record<string, string>>,
+  setAnalyst: Dispatch<SetStateAction<AnalystState>> | undefined,
+  key: string,
+  baseline: string | null,
+): Pick<EditableTextProps, "field" | "onChange" | "onReset"> {
+  return {
+    field: resolveField(inputs, key, baseline),
+    onChange: (next) => {
+      setAnalyst?.((s) => ({ ...s, inputs: setFieldOverride(s.inputs, key, next, baseline) }));
+    },
+    onReset: () => {
+      setAnalyst?.((s) => ({ ...s, inputs: resetFieldOverride(s.inputs, key) }));
+    },
+  };
 }
 
 export function EditableText({
@@ -42,15 +78,14 @@ export function EditableText({
   displayClassName = "",
 }: EditableTextProps) {
   if (mode === "reader") {
-    const blank = field.effective === null || field.effective.trim() === "";
     return (
       <span className={displayClassName === "" ? undefined : displayClassName}>
-        {blank ? "–" : field.effective}
+        {orDash(field.effective)}
       </span>
     );
   }
   return (
-    <span className="inline-flex w-full items-center gap-1">
+    <span className="inline-flex w-full min-w-0 items-center gap-1">
       <input
         type="text"
         aria-label={label}
@@ -58,19 +93,46 @@ export function EditableText({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${QUIET_SURFACE} ${restingBorder(field)} ${FOCUS_RING} ${inputClassName}`}
+        className={`${BASE} ${restingBorder(field)} ${inputClassName}`}
       />
-      {field.overridden && (
-        <button
-          type="button"
-          aria-label={`Reset ${label} to run value`}
-          title="Reset to run value"
-          onClick={onReset}
-          className={RESET_BTN}
-        >
-          <RefreshCcw01 className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      )}
+      {field.overridden && resetBtn(label, onReset)}
     </span>
+  );
+}
+
+export function EditableMultiline({
+  label,
+  field,
+  mode,
+  onChange,
+  onReset,
+  rows = 2,
+  displayClassName = "text-sm text-text-primary",
+}: Omit<EditableTextProps, "inputClassName"> & { rows?: number }) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (mode !== "edit" || el === null || el.scrollHeight <= 0) return;
+    el.style.height = "auto";
+    const border = el.offsetHeight - el.clientHeight;
+    el.style.height = `${String(el.scrollHeight + border)}px`;
+  }, [field.value, mode]);
+  if (mode === "reader") {
+    return <p className={`whitespace-pre-wrap ${displayClassName}`}>{orDash(field.effective)}</p>;
+  }
+  return (
+    <div className="flex w-full min-w-0 items-start gap-1">
+      <textarea
+        ref={ref}
+        aria-label={label}
+        rows={rows}
+        value={field.value}
+        onChange={(event) => {
+          onChange(event.currentTarget.value);
+        }}
+        className={`${BASE} ${restingBorder(field)} w-full resize-none overflow-hidden`}
+      />
+      {field.overridden && resetBtn(label, onReset)}
+    </div>
   );
 }

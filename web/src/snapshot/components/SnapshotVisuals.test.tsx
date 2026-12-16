@@ -249,7 +249,7 @@ describe("EbitdaBridgeChart", () => {
 
 describe("BusinessMixCard", () => {
   const long = "A".repeat(300);
-  it("expands long prose and draws the mix with a toggle when both exist", () => {
+  it("edits full prose without clamping and toggles mix in Edit mode", () => {
     draw((p) => {
       p.narrative = {
         ...p.narrative,
@@ -261,11 +261,23 @@ describe("BusinessMixCard", () => {
         geoMix: [{ label: "UK", value: "100", traceId: "t.profile" }],
       };
     });
-    fireEvent.click(screen.getByRole("button", { name: "More" }));
-    expect(screen.getByRole("button", { name: "Less" })).toBeInTheDocument();
-    expect(screen.getByText("Fixed")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Geography" }));
-    expect(screen.getByText("UK")).toBeInTheDocument();
+    const w = within(screen.getByRole("region", { name: "Business and revenue mix" }));
+    expect(w.queryByRole("button", { name: /More|Less/ })).toBeNull();
+    const box = w.getByRole("textbox", { name: "Business description" });
+    expect(box).toHaveValue(long);
+    fireEvent.change(box, { target: { value: "Updated description" } });
+    expect(box).toHaveValue("Updated description");
+    fireEvent.click(w.getByRole("button", { name: "Reset Business description to run value" }));
+    expect(box).toHaveValue(long);
+    expect(w.getByText("Fixed")).toBeInTheDocument();
+    fireEvent.click(w.getByRole("button", { name: "Geography" }));
+    expect(w.getByText("UK")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(w.queryByRole("textbox")).toBeNull();
+    expect(w.queryAllByRole("button")).toHaveLength(0);
+    for (const t of [long, "By segment", "By geography", "Fixed", "UK"]) {
+      expect(w.getByText(t)).toBeInTheDocument();
+    }
   });
 
   it("draws no donut when there is no mix", () => {
@@ -997,14 +1009,15 @@ describe("W2b fix round 1", () => {
 const sources = import.meta.glob<string>(
   [
     "./{Leverage,EbitdaBridge,MaturityWall}Chart.tsx",
-    "./{BusinessMixCard,CapitalStructureTable,RelativeValueSection,ChartPrimitives}.tsx",
+    "./{BusinessMixCard,CapitalStructureTable,RelativeValueSection}.tsx",
+    "./{ChartPrimitives,EditableField}.tsx",
   ],
   { query: "?raw", import: "default", eager: true },
 );
 
 describe("colours", () => {
   it("writes no colour literal, colour function or bold weight under snapshot", () => {
-    expect(Object.keys(sources)).toHaveLength(7);
+    expect(Object.keys(sources)).toHaveLength(8);
     for (const text of Object.values(sources)) {
       expect(text).not.toMatch(
         /#[0-9a-fA-F]{3,8}\b|\b(rgb|rgba|hsl|hsla|oklch)\s*\(|\bfont-bold\b/u,

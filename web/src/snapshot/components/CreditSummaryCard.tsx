@@ -1,7 +1,10 @@
-// Strengths beside weaknesses, then recent performance, each passage as the module wrote it.
+// Strengths beside weaknesses, then recent performance, editable in Edit mode.
+import type { Dispatch, SetStateAction } from "react";
 import { MinusCircle, PlusCircle } from "@untitledui/icons";
-import type { SnapshotPayload } from "../types";
-import { orDash, Panel } from "./Panel";
+import { narrativeItemKey, narrativeKey } from "../engines/editableFields";
+import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
+import { bindField, EditableMultiline } from "./EditableField";
+import { Panel } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const SIDES = [
@@ -9,24 +12,36 @@ const SIDES = [
   { key: "weaknesses", title: "Weaknesses", Icon: MinusCircle, tone: "text-pastel-red-ink" },
 ] as const;
 
-function Passage({
-  value,
-  traceId,
-  label,
+export function CreditSummaryCard({
+  narrative,
+  mode = "edit",
+  inputs = {},
+  setAnalyst,
 }: {
-  value: string | null;
-  traceId: string;
-  label: string;
+  narrative: SnapshotPayload["narrative"];
+  mode?: ViewMode;
+  inputs?: Readonly<Record<string, string>>;
+  setAnalyst?: Dispatch<SetStateAction<AnalystState>>;
 }) {
-  return (
-    <div className="flex items-start justify-between gap-2 border-t border-border-hairline py-2">
-      <p className="text-sm text-text-primary">{orDash(value)}</p>
-      <TraceButton traceId={traceId} label={label} />
+  const passage = (
+    item: { value: string | null; traceId: string },
+    label: string,
+    inputKey: string,
+  ) => (
+    <div
+      key={inputKey}
+      className="flex items-start justify-between gap-2 border-t border-border-hairline py-2"
+    >
+      <div className="min-w-0 flex-1">
+        <EditableMultiline
+          label={label}
+          mode={mode}
+          {...bindField(inputs, setAnalyst, inputKey, item.value)}
+        />
+      </div>
+      <TraceButton traceId={item.traceId} label={label} />
     </div>
   );
-}
-
-export function CreditSummaryCard({ narrative }: { narrative: SnapshotPayload["narrative"] }) {
   return (
     <Panel title="Credit summary">
       <div className="grid gap-x-6 md:grid-cols-2">
@@ -36,19 +51,22 @@ export function CreditSummaryCard({ narrative }: { narrative: SnapshotPayload["n
               <Icon className="h-4 w-4" aria-hidden="true" />
               {title}
             </h3>
-            {narrative.creditSummary[key].map((item, index) => (
-              <Passage
-                key={index}
-                value={item.value}
-                traceId={item.traceId}
-                label={`${title} ${String(index + 1)}`}
-              />
-            ))}
+            {narrative.creditSummary[key].map((item, i) =>
+              passage(
+                item,
+                `${title} ${String(i + 1)}`,
+                narrativeItemKey(key === "strengths" ? "strength" : "weakness", i),
+              ),
+            )}
           </div>
         ))}
       </div>
       <h3 className="pt-3 pb-1 text-sm font-medium text-text-primary">Recent performance</h3>
-      <Passage {...narrative.recentPerformance} label="Recent performance" />
+      {passage(
+        narrative.recentPerformance,
+        "Recent performance",
+        narrativeKey("recentPerformance"),
+      )}
     </Panel>
   );
 }
