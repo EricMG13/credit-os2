@@ -177,7 +177,9 @@ async function assertRailHoldsDuringExit(
   expect(rail).toHaveClass("relative", ...extraInFlow);
   expect(rail).not.toHaveClass("absolute", ...extraCollapsed);
   expect(rail.querySelector('[data-motion="leaving"]')).not.toBeNull();
-  await waitFor(() => expect(rail.querySelector('[data-motion="leaving"]')).toBeNull());
+  await waitFor(() => {
+    expect(rail.querySelector('[data-motion="leaving"]')).toBeNull();
+  });
   expect(rail).toHaveClass("absolute", ...extraCollapsed);
 }
 
