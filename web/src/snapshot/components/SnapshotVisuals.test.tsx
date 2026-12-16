@@ -927,7 +927,11 @@ describe("RelativeValueSection", () => {
     expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
     const peer1Row = within(rvTable).getByRole("row", { name: /Peer 1 / });
     expect(peer1Row).toHaveTextContent("99.5computed");
+    set("Ask Peer 1", "100.2");
+    expect(peer1Row).toHaveTextContent("99.6computed from run bid and analyst ask");
+    fireEvent.click(screen.getByRole("button", { name: /Reset Ask Peer 1/ }));
     set("Bid Peer 1", "100.1");
+    expect(peer1Row).toHaveTextContent("100.05computed from analyst bid and run ask");
     set("Ask Peer 1", "100.2");
     expect(peer1Row).toHaveTextContent("100.15computed from analyst quotes");
     expect(

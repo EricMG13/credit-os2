@@ -217,9 +217,7 @@ async function verifyInstrumentNamesFit(page, ctx) {
     await waitPaint(page);
     const clipped = await names.evaluateAll((fields) =>
       fields
-        .filter(
-          (f) => f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1,
-        )
+        .filter((f) => f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1)
         .map((f) => f.getAttribute("aria-label")),
     );
     check(clipped.length === 0, `${spec.slug} Edit @${width}: clipped ${clipped.join(", ")}`);
@@ -243,6 +241,8 @@ async function applyEditsAndVerify(page, ctx) {
     check(n === spec.instrumentCount, `Instrument count ${n} !== ${spec.instrumentCount}`);
   }
   const instBox = box(cap, inst.firstInstrumentLabel);
+  await instBox.fill(`${inst.firstInstrumentOriginal} — senior secured notes, second tranche`);
+  await verifyInstrumentNamesFit(page, ctx);
   await instBox.fill(inst.firstInstrumentEdited);
   const instRow = instBox.locator("xpath=ancestor::tr");
   const outCell = instRow.locator("td").nth(4);
@@ -296,13 +296,24 @@ async function checkModelCell(page, modelEdit, check, msg) {
 }
 
 async function verifyPrintParity(page, ctx) {
-  const { snap, prefix, spec, check } = ctx;
+  const { snap, prefix, spec, isSynth, check } = ctx;
   const checkOff = async (tag) => {
     await waitNoControls(page);
     await assertPositiveChartSvgs(page, `${spec.slug} ${tag}`, check);
   };
   await page.emulateMedia({ media: "print" });
   await checkOff("@media print");
+  if (isSynth) {
+    const { peerName, expectedMid } = spec.a3.relativeValue;
+    const peer = region(page, "Valuation peers").getByRole("row", {
+      name: new RegExp(escapeRe(peerName)),
+    });
+    const displayed = await peer.innerText();
+    check(
+      displayed.includes(expectedMid) && displayed.includes("computed from analyst quotes"),
+      `Print lost analyst Mid provenance: ${displayed}`,
+    );
+  }
   await snap(`${prefix}-print-tab1-1440.png`);
   await page.emulateMedia({ media: "screen" });
   await waitEditInputs(page);
