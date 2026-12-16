@@ -741,8 +741,11 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
         folder=new_id,
         status="queued",
         submission="",
+        config=plan.config,
         digest=plan.digest,
+        prior=plan.prior_choice,
         cap=str(plan.cap),
+        approved_summary_limits=plan.approved_summary_limits,
         resumed_from=old_id,
         retained_modules=tuple(h.module_id for h in plan.accepted),
     )
