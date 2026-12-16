@@ -527,7 +527,6 @@ export function OverlaidTrendsView(p: Props) {
         ? h(
             "div",
             {
-              "data-cohort-notes": "",
               className:
                 "flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-hairline pt-2.5 text-caption text-text-small-strong",
             },
@@ -620,7 +619,8 @@ export function OverlaidTrendsView(p: Props) {
         ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
         : null;
     const props = { key: metric, className: "grid min-w-0 gap-3" };
-    return h("div", props, mixedNote, chart, summaryList, notes);
+    const footer = (summaryList || notes) && h("footer", null, summaryList, notes);
+    return h("div", props, mixedNote, chart, footer);
   };
   const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];
   const head = columns.map((key, i) => h("th", { key: i, scope: "col" }, key));

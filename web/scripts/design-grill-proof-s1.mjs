@@ -142,6 +142,7 @@ export async function checkDesignGrillS1({ context, endpoint, artifacts, channel
       await btn("Chart", true).click();
       await page.getByLabel("Transform").selectOption("indexed_100");
       await page.getByText("Base: FY24 = 100").waitFor();
+      await page.locator('section.cs-cov-card footer [aria-label="Trace FY24"]').waitFor();
       const rmChip = btn("Remove filter Alpha Credit");
       await rmChip.click();
       await rmChip.waitFor({ state: "detached" });
