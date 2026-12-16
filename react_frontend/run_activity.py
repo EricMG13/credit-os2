@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from deploy_workflow import http_base
@@ -38,7 +38,6 @@ from .admission import _is_link
 from .admission import _open_regular_reader as _open_record_file
 from .run_metadata import execution, library_admission, module_outputs
 
-_DEFAULT_MODULE_OUTPUTS = module_outputs
 _DEFAULT_LOAD_READABLE = runs.load_readable
 _DEFAULT_RUN_LOAD = runs._load
 
@@ -76,10 +75,7 @@ def clear_record_cache() -> None:
 
 def _stat_token(i: os.stat_result) -> _StatToken:
     base = (i.st_dev, i.st_ino, i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns)
-    if os.name != "nt":
-        return base
-    birth = getattr(i, "st_birthtime_ns", None)
-    return (*base, birth if isinstance(birth, int) else None)
+    return base
 
 
 def _clone_record(record: runs.Record) -> runs.Record | None:
@@ -96,7 +92,7 @@ def _clone_record(record: runs.Record) -> runs.Record | None:
 def _is_record_name(name: str) -> bool:
     if name == runs._REGISTRY or name.startswith("."):
         return False
-    return PureWindowsPath(name).match("*.json") if os.name == "nt" else name.endswith(".json")
+    return name.endswith(".json")
 
 
 def _scan_state_entries(state: Path) -> list[_Candidate]:
@@ -107,9 +103,7 @@ def _scan_state_entries(state: Path) -> list[_Candidate]:
             if not _is_record_name(name):
                 continue
             try:
-                info = (
-                    (state / name).lstat() if os.name == "nt" else entry.stat(follow_symlinks=False)
-                )
+                info = entry.stat(follow_symlinks=False)
             except OSError:
                 candidates.append((name, None))
                 continue
@@ -149,9 +143,6 @@ def _scan_plain_state(state: Path) -> tuple[_DirKey, _CacheVersion, list[_Candid
 
 def _same_record(info: os.stat_result, opened: os.stat_result) -> bool:
     expected, actual = _stat_token(info), _stat_token(opened)
-    if os.name == "nt":
-        # Windows lstat can report creation time where fstat reports change time.
-        return expected[:5] == actual[:5] and expected[-1] == actual[-1]
     return expected == actual
 
 
@@ -241,6 +232,9 @@ def _update_dir_cache(
 
 def _load_readable_cached(layout: Layout) -> tuple[list[runs.Record], list[str]]:
     """Stat-validated per-workspace cache preserving runs.load_readable(layout) semantics."""
+    # Windows file ctime is creation time and cannot detect an in-place edit with restored mtime.
+    if os.name == "nt":
+        return runs.load_readable(layout)
     if runs.load_readable is not _DEFAULT_LOAD_READABLE or runs._load is not _DEFAULT_RUN_LOAD:
         return runs.load_readable(layout)
     state = layout.state.absolute()
@@ -806,9 +800,7 @@ def _module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str 
         reader: run_metadata._Reads, workflow: dict[str, Any]
     ) -> list[dict[str, str | None]] | None:
         if not _needs_module_source_resolution(workflow):
-            if module_outputs is not _DEFAULT_MODULE_OUTPUTS:
-                return module_outputs(directory, record)
-            return run_metadata._resolve_module_outputs(reader, workflow)
+            return module_outputs(directory, record)
         return run_metadata._resolve_module_outputs(reader, workflow, _SOURCE_RESOLUTION_OPTIONS)
 
     return run_metadata._module_outputs_with_policy(directory, record, resolve, log=_LOG)

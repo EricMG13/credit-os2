@@ -653,12 +653,7 @@ export function readLeverage(entry: OutputEntry): Leverage {
   };
 }
 
-/** The chart title the store publishes for a `Chart data:` heading ("Add-back share"), or null. */
-export function chartTitleOf(heading: string) {
-  if (!heading.startsWith("Chart data: ")) return null;
-  const name = heading.slice("Chart data: ".length).trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
+export { chartTitleOf } from "./kit/tables";
 
 /** Remove internal AB-<n> references and polish [Insufficient Information] markers on reader surfaces. */
 export function polishQualityLabel(text: string): string {

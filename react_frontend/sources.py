@@ -726,7 +726,11 @@ def _copy_run_for_enrich(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def enrich(snapshot: dict[str, Any], root: Path) -> dict[str, Any]:
-    """Rebuild native citation chips against originals, without editing retained artifacts."""
+    """Rebuild native citation chips against originals, without editing retained artifacts.
+
+    Callers must treat catalogue, activity, preview, handoffs, outputs, inputs, models,
+    visuals and record["modules"] as read-only references shared with snapshot.
+    """
     result = dict(snapshot)
     workspace = dict(snapshot["workspace"])
     result["workspace"] = workspace

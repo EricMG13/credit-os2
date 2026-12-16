@@ -12,10 +12,12 @@ import sys
 import threading
 import zlib
 from collections import OrderedDict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from itertools import batched
 from pathlib import Path
+from stat import S_ISREG
 from time import monotonic
 from types import ModuleType
 from typing import Any
@@ -70,15 +72,28 @@ _CACHE_LOCK = threading.Lock()
 type _RowKey = tuple[bytes, str, bytes, bytes]
 type _RunMap = dict[str, dict[str, Any]]
 type _LoadedRows = tuple[_RunMap, _RunMap, list[dict[str, Any]]]
-type _CacheMap = dict[tuple[str, library_store.RunCacheKeys], Any]
-type _PersistItem = tuple[tuple[object, ...], bytes, str, _RowKey, str]
-type _CacheBatch = tuple[
-    str,
-    tuple[int, int] | None,
-    list[tuple[bytes, str]],
-    list[tuple[_RowKey, str]],
-    list[_PersistItem],
-]
+type _CacheMap = dict[tuple[str, library_store.RunCacheKeys], bytes | None]
+_CACHE_MISS = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _PersistItem:
+    params: tuple[object, ...]
+    digest: bytes
+    meta_json: str
+    row_key: _RowKey
+    row_json: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CacheBatch:
+    db_file: str
+    pre_inode: tuple[int, int] | None
+    pending_meta: list[tuple[bytes, str]]
+    pending_rows: list[tuple[_RowKey, str]]
+    to_persist: list[_PersistItem]
+
+
 _META_CACHE: OrderedDict[bytes, str] = OrderedDict()
 _ROW_CACHE: OrderedDict[_RowKey, str] = OrderedDict()
 _PERSIST_SQL = (
@@ -409,10 +424,11 @@ def _validate_run_cache(cached: object) -> dict[str, Any]:
     raise library_store.LibraryStoreError("Invalid Library card cache entry")
 
 
-def _unpack_run_cache(folder: str, payload: object) -> dict[str, Any] | None:
+def _unpack_run_cache(folder: str, payload: object) -> tuple[dict[str, Any], str] | None:
     try:
-        return _validate_run_cache(library_store._unpack(payload))
-    except library_store.LibraryStoreError as error:
+        cached = _validate_run_cache(library_store._unpack(payload))
+        return cached, _dump_json(cached)
+    except (library_store.LibraryStoreError, ValueError, TypeError) as error:
         _LOG.warning("Library: recalculating card cache for %s (%s)", folder, error)
         return None
 
@@ -441,10 +457,18 @@ def _run_cache_keys(row: Mapping[str, Any]) -> library_store.RunCacheKeys:
 
 def _file_inode(path: Path | str) -> tuple[int, int] | None:
     try:
-        st = os.stat(Path(path).resolve())
-        return (st.st_dev, st.st_ino)
-    except (OSError, RuntimeError):
+        st = os.lstat(path)
+    except OSError:
         return None
+    return (st.st_dev, st.st_ino) if S_ISREG(st.st_mode) and not admission._is_link(st) else None
+
+
+def _pre_open_inode(layout: Layout) -> tuple[int, int] | None:
+    try:
+        directory = library_store.validate_local_library_dir(layout.engine / "library")
+    except library_store.LibraryStoreError:
+        return None
+    return _file_inode(library_store.db_path(directory))
 
 
 def _db_file(db: sqlite3.Connection) -> str | None:
@@ -464,35 +488,30 @@ def _row_key(meta_digest: bytes, row: Mapping[str, Any]) -> _RowKey:
     )
 
 
-def _bulk_run_cache(db: sqlite3.Connection, version: str) -> _CacheMap:
-    rows = db.execute(
+def _bulk_run_cache(db: sqlite3.Connection, version: str, folders: Sequence[str]) -> _CacheMap:
+    query = (
         "SELECT folder, delivery_sha256, workflow_sha256, completion_sha256, "
-        "run_fingerprint_sha256, payload_zlib FROM run_cache "
-        "WHERE cache_kind = ? AND extractor_version = ?",
-        (_META_KIND, version),
+        "run_fingerprint_sha256, CASE WHEN typeof(payload_zlib) = 'blob' "
+        "THEN payload_zlib ELSE NULL END FROM run_cache "
+        "WHERE cache_kind = ? AND extractor_version = ? AND folder IN"
     )
     return {
         (folder, library_store.RunCacheKeys(delivery, workflow, completion, fingerprint)): blob
-        for folder, delivery, workflow, completion, fingerprint, blob in rows
+        for chunk in batched(folders, 500)
+        for folder, delivery, workflow, completion, fingerprint, blob in db.execute(
+            f"{query} ({','.join('?' for _ in chunk)})", (_META_KIND, version, *chunk)
+        )
     }
 
 
 def _lookup_in_memory(
     meta_digests: list[bytes | None], row_keys: list[_RowKey | None]
-) -> tuple[list[dict[str, Any] | None], list[tuple[dict[str, Any], dict[str, Any]] | None]]:
+) -> tuple[list[dict[str, Any] | None], list[list[dict[str, Any]] | None]]:
     with _CACHE_LOCK:
         m_raw = [None if d is None else _lru_get(_META_CACHE, d) for d in meta_digests]
         r_raw = [None if k is None else _lru_get(_ROW_CACHE, k) for k in row_keys]
-    m_hits = [(i, s) for i, s in enumerate(m_raw) if s is not None]
-    r_hits = [(i, s) for i, s in enumerate(r_raw) if s is not None]
-    meta_hits: list[dict[str, Any] | None] = [None] * len(meta_digests)
-    row_hits: list[tuple[dict[str, Any], dict[str, Any]] | None] = [None] * len(row_keys)
-    if m_hits or r_hits:
-        decoded: list[Any] = json.loads(f"[{','.join(s for _, s in m_hits + r_hits)}]")
-        for (idx, _), val in zip(m_hits, decoded[: len(m_hits)], strict=True):
-            meta_hits[idx] = val
-        for (idx, _), val in zip(r_hits, decoded[len(m_hits) :], strict=True):
-            row_hits[idx] = (val[0], val[1])
+    meta_hits = [None if raw is None else json.loads(raw) for raw in m_raw]
+    row_hits = [None if raw is None else json.loads(raw) for raw in r_raw]
     return meta_hits, row_hits
 
 
@@ -510,23 +529,19 @@ def _store_in_memory(
 
 def _resolve_meta_miss(
     db: sqlite3.Connection, row: Mapping[str, Any], cached_blob: object
-) -> tuple[dict[str, Any], bool]:
+) -> tuple[dict[str, Any], str | None]:
     folder = row["folder"]
-    if cached_blob is not None and (decoded := _unpack_run_cache(folder, cached_blob)) is not None:
-        return decoded, False
-    return _run_library_meta(db, folder, row["run_key"]), True
+    decoded = None if cached_blob is _CACHE_MISS else _unpack_run_cache(folder, cached_blob)
+    return decoded if decoded is not None else (_run_library_meta(db, folder, row["run_key"]), None)
 
 
 def _prepare_cache_lookups(
     db: sqlite3.Connection, rows: list[dict[str, Any]], version: str
 ) -> tuple[list[library_store.RunCacheKeys], list[bytes | None], list[_RowKey | None], _CacheMap]:
-    bulk_blobs = _bulk_run_cache(db, version)
+    bulk_blobs = _bulk_run_cache(db, version, [row["folder"] for row in rows])
     keys_list = [_run_cache_keys(row) for row in rows]
-    blobs = [bulk_blobs.get((r["folder"], k)) for r, k in zip(rows, keys_list, strict=True)]
-    digests = [
-        hashlib.sha256(bytes(b)).digest() if isinstance(b, (bytes, bytearray, memoryview)) else None
-        for b in blobs
-    ]
+    blobs = (bulk_blobs.get((r["folder"], k)) for r, k in zip(rows, keys_list, strict=True))
+    digests = [hashlib.sha256(b).digest() if b is not None else None for b in blobs]
     rkeys = [None if d is None else _row_key(d, r) for d, r in zip(digests, rows, strict=True)]
     return keys_list, digests, rkeys, bulk_blobs
 
@@ -548,7 +563,8 @@ def _build_persist_item(
     packed = zlib.compress(meta_json.encode("utf-8"))
     digest = hashlib.sha256(packed).digest()
     params = (_META_KIND, version, packed, folder, row["run_key"], *keys, bytes(raw[0]))
-    item = (params, digest, meta_json, _row_key(digest, row), _dump_json([overlaid, entry]))
+    row_json = _dump_json([overlaid, entry])
+    item = _PersistItem(params, digest, meta_json, _row_key(digest, row), row_json)
     return overlaid, entry, item
 
 
@@ -577,11 +593,12 @@ def _load_cached_rows(
         if cached_meta is not None:
             resolved_meta, need_put = cached_meta, False
         else:
-            resolved_meta, need_put = _resolve_meta_miss(
-                db, row, bulk_blobs.get((row["folder"], keys))
+            resolved_meta, meta_json = _resolve_meta_miss(
+                db, row, bulk_blobs.get((row["folder"], keys), _CACHE_MISS)
             )
-            if not need_put and digest is not None:
-                pending_meta.append((digest, _dump_json(resolved_meta)))
+            need_put = meta_json is None
+            if meta_json is not None and digest is not None:
+                pending_meta.append((digest, meta_json))
         if need_put:
             overlaid, entry, item = _build_persist_item(db, row, keys, version, resolved_meta)
             if item is not None:
@@ -596,7 +613,7 @@ def _load_cached_rows(
         key = row["run_key"]
         records[key], run_meta[key] = overlaid, resolved_meta
         listed.append(entry)
-    batch: _CacheBatch = (db_file, pre_inode, pending_meta, pending_rows, to_persist)
+    batch = _CacheBatch(db_file, pre_inode, pending_meta, pending_rows, to_persist)
     return records, run_meta, listed, batch
 
 
@@ -609,7 +626,7 @@ def _persist_run_cache(db_dir: Path, items: list[_PersistItem]) -> list[_Persist
             db.execute("BEGIN IMMEDIATE")
             try:
                 for item in items:
-                    if db.execute(_PERSIST_SQL, item[0]).rowcount == 1:
+                    if db.execute(_PERSIST_SQL, item.params).rowcount == 1:
                         written.append(item)
                 db.execute("COMMIT")
             except BaseException:
@@ -627,14 +644,12 @@ def _persist_run_cache(db_dir: Path, items: list[_PersistItem]) -> list[_Persist
 
 
 def _persist_and_cache(batch: _CacheBatch) -> None:
-    db_file, pre_inode, pending_meta, pending_rows, to_persist = batch
-    if to_persist and pre_inode is not None and _file_inode(db_file) == pre_inode:
-        for _, digest, meta_json, rkey, row_json in _persist_run_cache(
-            Path(db_file).parent, to_persist
-        ):
-            pending_meta.append((digest, meta_json))
-            pending_rows.append((rkey, row_json))
-    _store_in_memory(pending_meta, pending_rows)
+    path = Path(batch.db_file)
+    if batch.to_persist and batch.pre_inode is not None and _file_inode(path) == batch.pre_inode:
+        for item in _persist_run_cache(path.parent, batch.to_persist):
+            batch.pending_meta.append((item.digest, item.meta_json))
+            batch.pending_rows.append((item.row_key, item.row_json))
+    _store_in_memory(batch.pending_meta, batch.pending_rows)
 
 
 def _load_uncached_rows(db: sqlite3.Connection, rows: list[dict[str, Any]]) -> _LoadedRows:
@@ -691,8 +706,7 @@ def _sqlite_library(
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     flt = admission.admitted_filter(layout)
     version = LIBRARY_META_VERSION
-    lib_db = layout.engine / "library" / "library.db"
-    pre_inode = None if read_only or version is None else _file_inode(lib_db)
+    pre_inode = None if read_only or version is None else _pre_open_inode(layout)
     with closing(admission.open_library_ro(layout)) as db:
         # Keep models, summaries and cache misses on the same publication revision.
         db.execute("BEGIN")

@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -880,7 +881,7 @@ def test_news_pack_and_retained_run_emits_no_spurious_unknown_warnings(
     assert standard_calls == 1
 
 
-def test_standard_module_outputs_reuses_loaded_workflow_without_reread(
+def test_standard_module_outputs_delegates_and_matches_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from typing import Any
@@ -946,18 +947,12 @@ def test_standard_module_outputs_reuses_loaded_workflow_without_reread(
     append_event(directory, "module_started", module="CP-0")
     append_event(directory, "module_accepted", module="CP-0")
 
-    workflow_reads = 0
-    original_object = run_metadata._Reads.object
-
-    def count_workflow_reads(reader: run_metadata._Reads, relative: str) -> dict[str, Any]:
-        nonlocal workflow_reads
-        if relative == "workflow.json":
-            workflow_reads += 1
-        return original_object(reader, relative)
-
-    monkeypatch.setattr(run_metadata._Reads, "object", count_workflow_reads)
+    policy = Mock(wraps=run_metadata._module_outputs_with_policy)
+    monkeypatch.setattr(run_metadata, "_module_outputs_with_policy", policy)
     activity_outputs = ra._module_outputs(directory, record)
-    assert workflow_reads == 1
+    resolve_standard = run_metadata._resolve_module_outputs
+    standard_calls = sum(c.args[2] is resolve_standard for c in policy.call_args_list)
+    assert standard_calls == 1
     assert activity_outputs == [
         {
             "module": "CP-0",
@@ -1101,6 +1096,21 @@ def test_record_cache_tracks_edits_additions_deletions_and_corrupt_files(
     opens.clear()
     assert listing(layout).body["unreadable"] == 0 and _take(opens) == {"c.json": 1}
     assert listing(layout).body["unreadable"] == 0 and opens == {}
+
+
+def test_windows_activity_reads_equal_length_edits_with_restored_mtime(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a"))
+    path = layout.state / "a.json"
+    original = path.stat()
+    # Model a Windows token whose creation time stays fixed through an in-place edit.
+    monkeypatch.setattr(ra, "_stat_token", lambda st: (st.st_ino, st.st_size, st.st_mtime_ns))
+    assert ra._load_readable_cached(layout)[0][0].status == "failed"
+    path.write_bytes(path.read_bytes().replace(b'"failed"', b'"queued"'))
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    with monkeypatch.context() as mp:
+        mp.setattr(ra.os, "name", "nt")
+        actual, expected = ra._load_readable_cached(layout), runs.load_readable(layout)
+    assert actual == expected and actual[0][0].status == "queued"
 
 
 def test_symlinks_and_nonregular_entries_are_never_cached(

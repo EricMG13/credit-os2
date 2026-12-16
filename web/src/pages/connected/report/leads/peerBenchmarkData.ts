@@ -491,4 +491,4 @@ export function withUnit(text: string, unit: string) {
 }
 
 /** The chart title the store publishes for a `Chart data:` heading ("Peer range — multiples"), or null. */
-export { chartTitleOf } from "./earningsQualityData";
+export { chartTitleOf } from "./kit/tables";
