@@ -128,14 +128,25 @@ def _reject_json_constant(constant: str) -> Any:
     raise ValueError(f"invalid JSON constant {constant}")
 
 
-def _sanitize_activity_row(row: Any) -> Any:
+def _sanitize_activity_row(row: Any) -> dict[str, Any] | None:
+    """The row without cost keys and cap reasons; ``None`` for a row that is not an object, which
+    fails closed (the caller drops it) because nothing in it can be checked."""
     if not isinstance(row, dict):
-        return row
+        logging.getLogger(__name__).warning("non-object activity row dropped fail-closed")
+        return None
     clean = without_costs(row)
     reason = clean.get("reason")
     if isinstance(reason, str) and reason not in _SAFE_ACTIVITY_REASONS:
         clean["reason"] = service.visible_cost_error(reason)
     return clean
+
+
+def _sanitized_rows(rows: Any) -> list[dict[str, Any]]:
+    """The rows, cleaned; anything but a list gives none, and non-object rows are dropped."""
+    if not isinstance(rows, list):
+        logging.getLogger(__name__).warning("non-list activity rows dropped fail-closed")
+        return []
+    return [row for row in map(_sanitize_activity_row, rows) if row is not None]
 
 
 def _strip_call_costs(calls: Any) -> None:
@@ -178,8 +189,12 @@ def _strip_activity_js_payload(raw: bytes) -> bytes | None:
     clean = without_costs(payload)
     if isinstance(payload.get("held"), str):
         clean["held"] = payload["held"]
-    if isinstance(clean.get("runs"), list):
-        clean["runs"] = [_sanitize_activity_row(row) for row in clean["runs"]]
+    if "runs" in clean:
+        rows = clean["runs"]
+        if not isinstance(rows, list):
+            logging.getLogger(__name__).warning("non-list activity.js runs emptied fail-closed")
+            rows = []
+        clean["runs"] = [row for row in map(_sanitize_activity_row, rows) if row is not None]
     try:
         encoded = json.dumps(clean, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
     except (ValueError, RecursionError) as error:
@@ -556,18 +571,21 @@ def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> htt
     """One run by its ID, or the runs in progress; replies strip cost figures and cap reasons."""
     if not run_id:
         listed = run_activity.listing(layout)
-        if show_costs or not isinstance(listed.body, dict):
+        if show_costs:
             return listed
+        if not isinstance(listed.body, dict):
+            logging.getLogger(__name__).warning("non-object activity listing emptied fail-closed")
+            return http_base.Reply(listed.status, {"runs": [], "ended": []}, listed.headers)
         body = {
             **listed.body,
-            "runs": [_sanitize_activity_row(row) for row in listed.body.get("runs", ())],
-            "ended": [_sanitize_activity_row(row) for row in listed.body.get("ended", ())],
+            "runs": _sanitized_rows(listed.body.get("runs", [])),
+            "ended": _sanitized_rows(listed.body.get("ended", [])),
         }
         return http_base.Reply(listed.status, body, listed.headers)
     one = run_activity.reply(layout, run_id)
     if show_costs:
         return one
-    return http_base.Reply(one.status, _sanitize_activity_row(one.body), one.headers)
+    return http_base.Reply(one.status, _sanitize_activity_row(one.body) or {}, one.headers)
 
 
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
