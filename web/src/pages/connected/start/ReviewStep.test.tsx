@@ -41,7 +41,7 @@ const summary: Summary = {
   effort: "balanced",
 };
 
-const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNames: {} };
+const review: Review = { id: "sub-1", answers, summary, attachmentNames: {} };
 
 function show({
   synthetic = false,

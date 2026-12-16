@@ -7,14 +7,17 @@ afterEach(() => {
   cleanup();
 });
 
-const cards = (cap: (id: string) => string | undefined) =>
-  Object.entries(PATHWAYS).map(([id, p]) => ({
-    id,
-    title: p.label,
-    description: PATHWAY_QUESTIONS[id] ?? "",
-    modules: "3 base modules",
-    cap: cap(id),
-  }));
+const cards = (time?: (id: string) => string | undefined) =>
+  Object.entries(PATHWAYS).map(([id, p]) => {
+    const duration = time?.(id);
+    return {
+      id,
+      title: p.label,
+      description: PATHWAY_QUESTIONS[id] ?? "",
+      modules: id === "custom" ? "Your own modules" : "3 base modules",
+      ...(duration ? { time: duration } : {}),
+    };
+  });
 
 function draw(items: Parameters<typeof PurposeCards>[0]["purposes"], value: string | null = null) {
   render(
@@ -24,7 +27,7 @@ function draw(items: Parameters<typeof PurposeCards>[0]["purposes"], value: stri
 
 describe("pathway cards", () => {
   it("asks the pathway's question on every card, in the PATHWAYS order", () => {
-    draw(cards(() => "Cap USD 25.00"));
+    draw(cards(() => "~25 min"));
     const radios = within(screen.getByRole("radiogroup", { name: "Pathway" })).getAllByRole(
       "radio",
     );
@@ -44,88 +47,54 @@ describe("pathway cards", () => {
     expect(Object.values(PATHWAY_QUESTIONS).join(" ")).not.toMatch(/CP-/);
   });
 
-  it("shows the module count chip and the cap in mono, or Cap unavailable", () => {
-    draw(cards((id) => (id === "credit_snapshot" ? "Cap unavailable" : "Cap USD 25.00")));
+  it("shows the leading Clock icon, explicit duration, and plain labelled module count", () => {
+    draw(
+      cards((id) =>
+        id === "credit_snapshot" ? "Not yet timed" : id === "custom" ? "Time varies" : "~25 min",
+      ),
+    );
     const full = screen.getByRole("radio", { name: "Full credit assessment" }).closest("label");
-    expect(within(full as HTMLElement).getByText("Cap unavailable")).toHaveClass(
-      "font-mono",
+    const notTimed = within(full as HTMLElement).getByText("Not yet timed");
+    expect(notTimed).toHaveClass("font-medium", "text-text-small-strong", "tabular-nums");
+    expect(notTimed.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
+    const modules = within(lite as HTMLElement).getByText("3 base modules");
+    expect(modules).toBeVisible();
+    expect(modules).toHaveClass("text-text-small-strong", "tabular-nums");
+    expect(modules).not.toHaveClass("font-mono", "border");
+    const timed = within(lite as HTMLElement).getByText("~25 min");
+    expect(timed).toHaveClass("font-medium", "text-text-small-strong", "tabular-nums");
+    expect(timed.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+    const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
+    expect(within(custom as HTMLElement).getByText("Time varies")).toBeVisible();
+    expect(within(custom as HTMLElement).getByText("Your own modules")).toHaveClass(
+      "text-text-small-strong",
       "tabular-nums",
     );
-    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
-    expect(within(lite as HTMLElement).getByText("3 base modules")).toBeVisible();
-    expect(within(lite as HTMLElement).getByText("Cap USD 25.00")).toHaveClass("font-mono");
   });
 
   it("marks the selected card with the filled mark as well as colour", () => {
-    draw(
-      cards(() => "Cap USD 25.00"),
-      "relative_value",
-    );
-    const mark = (name: string) =>
-      screen.getByRole("radio", { name }).closest("label")?.querySelectorAll("svg").length;
+    draw(cards(() => "~25 min"), "relative_value");
+    const labelFor = (name: string) => screen.getByRole("radio", { name }).closest("label");
     const selected = screen.getByRole("radio", { name: PATHWAYS.relative_value?.label });
+    const rvLabel = labelFor(PATHWAYS.relative_value?.label ?? "");
+    const euLabel = labelFor(PATHWAYS.earnings_update?.label ?? "");
     expect(selected).toBeChecked();
-    expect(mark(PATHWAYS.relative_value?.label ?? "")).toBe(1);
-    expect(mark(PATHWAYS.earnings_update?.label ?? "")).toBe(0);
+    expect(rvLabel?.querySelectorAll('[data-part="selected-mark"]').length).toBe(1);
+    expect(euLabel?.querySelectorAll('[data-part="selected-mark"]').length).toBe(0);
+    expect(rvLabel?.querySelectorAll("svg").length).toBe(2);
+    expect(euLabel?.querySelectorAll("svg").length).toBe(1);
     expect(selected.closest("label")).toHaveClass("border-action", "bg-surface-selected");
   });
 
-  it("draws no cap when none is passed", () => {
-    draw(cards(() => undefined));
-    expect(screen.queryByText(/^Cap /)).toBeNull();
-  });
-
-  it("draws the cap as a bar against the largest cap shown, with one legend", () => {
-    const four = [10, 20, 30, 50].map((amount, i) => ({
-      id: `p${String(i)}`,
-      title: `Pathway ${String(i)}`,
-      description: "d",
-      modules: "3 base modules",
-      cap: `Cap USD ${String(amount)}`,
-      capAmount: amount,
-    }));
-    const none = {
-      id: "pn",
-      title: "No cap",
-      description: "d",
-      modules: "1 base modules",
-      cap: "Cap unavailable",
-    };
-    draw([...four, none]);
-    const fill = (title: string) =>
-      screen
-        .getByRole("radio", { name: title })
-        .closest("label")
-        ?.querySelector<HTMLElement>("[data-part=cap-fill]");
-    const expected = [
-      ["20%", "var(--color-scale-amount-2)"],
-      ["40%", "var(--color-scale-amount-3)"],
-      ["60%", "var(--color-scale-amount-4)"],
-      ["100%", "var(--color-scale-amount-5)"],
-    ];
-    expected.forEach(([width, background], i) => {
-      const bar = fill(`Pathway ${String(i)}`);
-      expect(bar?.style.width).toBe(width);
-      expect(bar?.style.background).toBe(background);
-    });
-    expect(fill("No cap")).toBeNull();
+  it("renders zero cap bars, cap legends, or depth dot bars", () => {
+    draw(cards(() => "~25 min"));
     expect(
-      screen.getAllByText("Bar length and shade: the cap against the largest cap shown"),
-    ).toHaveLength(1);
-  });
-
-  it("draws empty tracks and no step when every cap is zero", () => {
-    draw([
-      { id: "z", title: "Zero", description: "d", modules: "m", cap: "Cap USD 0", capAmount: 0 },
-    ]);
-    const label = screen.getByRole("radio", { name: "Zero" }).closest("label");
-    expect(label?.querySelector("[data-part=cap-fill]")).toBeNull();
-    expect(label?.querySelector("[data-part=cap-track]")).not.toBeNull();
-  });
-
-  it("draws no bar and no legend when no card has a capAmount", () => {
-    draw(cards(() => "Cap USD 25.00"));
+      document.querySelectorAll("[data-part=cap-track], [data-part=cap-fill], [data-part=depth]"),
+    ).toHaveLength(0);
     expect(screen.queryByText(/the cap against the largest cap shown/)).toBeNull();
-    expect(document.querySelector("[data-part=cap-fill]")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\bCap\b|USD|Depth \d of 5/);
   });
 });
