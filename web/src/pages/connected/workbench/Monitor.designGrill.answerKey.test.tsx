@@ -89,7 +89,7 @@ describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
     const col = card.getByRole("button", { name: "Collapse Fundamental credit" });
     expect(col).toHaveAttribute("aria-expanded", "true");
     expect(card.getAllByRole("listitem")).toHaveLength(17);
-    const liq = card.getByText("Liquidity").closest("li");
+    const liq = within(card.getByRole("list")).getByText("Liquidity").closest("li");
     if (!liq) throw new Error("Missing Liquidity row");
     expect(within(liq).getByText("1–3")).toBeVisible();
     const tbl = within(card.getByRole("table", { name: "Technology per-issuer factor scores" }));
@@ -107,9 +107,9 @@ describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Recommendation reference/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Standing · CLO" }));
+    const btn = await screen.findByRole("button", { name: "Expand Credit Score × Valuation" });
+    fireEvent.click(btn);
     expect(screen.queryByText(/\bcomputed\b/i)).toBeNull();
-
-    click("Expand Credit Score × Valuation");
     const heat = within(screen.getByRole("table", { name: "Populated cell breakdown" }));
     expect(heat.getByText(/Alpha Corp.*Beta Labs/)).toBeVisible();
     expect(heat.getByText(/Strong OW.*Modest OW/)).toBeVisible();
