@@ -32,12 +32,18 @@ async function assertNoPrices(scope) {
 async function checkAccount(page, role) {
   const profile = role === "admin" ? "Admin" : "Analyst";
   const { display_name: name } = ACCOUNTS[role];
-  await page.getByRole("button", { name: "Account menu", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "Account menu", exact: true });
+  await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Account menu", exact: true });
   await dialog.getByRole("button", { name: `${name} · ${profile}`, exact: true }).waitFor();
   await assertNoPrices(dialog);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  // Escape restores focus to the trigger inside the rail.
+  await trigger.and(page.locator(":focus")).waitFor();
+  await trigger.blur();
+  await page.mouse.move(720, 40);
+  await page.locator('nav[aria-label="Areas"][data-expanded="false"]').waitFor();
 }
 
 async function mockSignedIn(page, endpoint, run, role) {
