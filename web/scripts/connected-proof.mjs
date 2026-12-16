@@ -3288,11 +3288,8 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
-<<<<<<< HEAD
       await checkDesignGrillS5(context, { endpoint: service.endpoint, artifacts, channel });
-=======
       await checkDesignGrillS3b(context, { endpoint: service.endpoint, artifacts, channel });
->>>>>>> origin/main
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),
