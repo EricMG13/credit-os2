@@ -2,7 +2,7 @@
 // fixed list (never from the request path), opens /front.html in a real browser and checks what is
 // drawn. Captures go to proof-artifacts/front/<commit SHA>/. Exit status is non-zero when a check fails.
 //
-//   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>] [--mock <file>]
+//   node web/scripts/front-proof.mjs [--channel msedge] [--mode full|functional|frames] [--dist <folder>] [--out <folder>] [--mock <file>]
 //
 // There is no service behind the page. A path the proof has not set gets a 404, which the page
 // words as "could not be reached"; proveAnswers sets /auth/... replies to drive every other ending.
@@ -77,6 +77,14 @@ export function parseChannel(argv = process.argv) {
   const chosen = option("channel", "msedge", argv);
   if (!CHANNELS.includes(chosen)) {
     throw new Error(`--channel must be chrome or msedge, not ${JSON.stringify(chosen)}`);
+  }
+  return chosen;
+}
+
+export function parseProofMode(argv = process.argv) {
+  const chosen = option("mode", "full", argv);
+  if (!["full", "functional", "frames"].includes(chosen)) {
+    throw new Error(`Unknown front-page proof mode: ${JSON.stringify(chosen)}`);
   }
   return chosen;
 }
@@ -1147,7 +1155,7 @@ const placeIn = (id) => {
 // Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
 // the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
 // cannot pass by keeping its canvas visible.
-async function proveFrames(browser, base) {
+async function proveFrames(browser, base, requireMetal) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
     reducedMotion: "no-preference",
@@ -1164,6 +1172,24 @@ async function proveFrames(browser, base) {
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
+  if (requireMetal) {
+    const renderer = await page
+      .locator("canvas.dotfield")
+      .first()
+      .evaluate((canvas) => {
+        const gl = canvas.getContext("webgl2");
+        const info = gl?.getExtension("WEBGL_debug_renderer_info");
+        return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+      });
+    console.log("Front proof WebGL renderer:", renderer);
+    record(
+      "1920x1080",
+      "frame sampling uses the Apple Metal GPU",
+      true,
+      typeof renderer === "string" && /ANGLE.*Metal.*Apple/iu.test(renderer),
+      "",
+    );
+  }
   for (const [place, id] of [
     ["sign-in", ""],
     ["introduction", "explainer-intro"],
@@ -1217,6 +1243,10 @@ async function proveFrames(browser, base) {
       "",
     );
     if (!valid.every(Boolean)) continue;
+    if (requireMetal) {
+      console.log(frameResult.words, `(${place})`);
+      record("1920x1080", `${place}: Metal timing sample is judged`, true, frameResult.judged, "");
+    }
     record("1920x1080", `${place}: ${frameResult.words}`, true, frameResult.pass, "", {
       judged: frameResult.judged,
     });
@@ -1520,8 +1550,43 @@ async function proveBesideMock(browser, base, mockFile) {
   await Promise.all([mine, mock].map((page) => page.context().close()));
 }
 
+async function provePages(browser, base, mockFile) {
+  for (const viewport of VIEWPORTS) {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    const problems = trackProblems(context);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await ready(page);
+    await page.evaluate(() => document.fonts.ready);
+    await proveShell(page, viewport, problems);
+    await proveSignIn(page, viewport.name);
+    await proveInvite(page, viewport.name);
+    record(
+      viewport.name,
+      "no sideways scroll after the states",
+      false,
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      ),
+      "",
+    );
+    record(viewport.name, "script errors after the states", [], problems.splice(0), "");
+    await context.close();
+  }
+  for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
+    await proveField(browser, base, viewport);
+  for (const viewport of VIEWPORTS.slice(0, 2)) {
+    await proveSteps(browser, base, viewport);
+    await proveKeyboard(browser, base, viewport);
+  }
+  await proveWidths(browser, base);
+  await proveBesideMock(browser, base, mockFile);
+  await proveSweep(browser, base);
+}
+
 async function main() {
   const channel = parseChannel();
+  const mode = parseProofMode();
   const mockFile = option("mock", undefined);
   const givenDist = option("dist", undefined);
   const sha = spawnSync("git", ["rev-parse", "HEAD"], {
@@ -1553,42 +1618,13 @@ async function main() {
     browser = await chromium.launch({
       channel,
       ignoreDefaultArgs: ["--disable-back-forward-cache"],
+      args: mode === "frames" ? ["--enable-gpu", "--use-angle=metal"] : [],
     });
     const version = browser.version();
-    for (const viewport of VIEWPORTS) {
-      const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
-      const problems = trackProblems(context);
-      const page = await context.newPage();
-      await page.goto(`http://127.0.0.1:${port}/front.html`);
-      await ready(page);
-      await page.evaluate(() => document.fonts.ready);
-      await proveShell(page, viewport, problems);
-      await proveSignIn(page, viewport.name);
-      await proveInvite(page, viewport.name);
-      record(
-        viewport.name,
-        "no sideways scroll after the states",
-        false,
-        await page.evaluate(
-          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        ),
-        "",
-      );
-      record(viewport.name, "script errors after the states", [], problems.splice(0), "");
-      await context.close();
-    }
     const base = `http://127.0.0.1:${port}`;
-    for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
-      await proveField(browser, base, viewport);
-    for (const viewport of VIEWPORTS.slice(0, 2)) {
-      await proveSteps(browser, base, viewport);
-      await proveKeyboard(browser, base, viewport);
-    }
-    await proveWidths(browser, base);
-    await proveBesideMock(browser, base, mockFile);
-    await proveSweep(browser, base);
-    await proveFrames(browser, base);
-    await proveAnswers(browser, base);
+    if (mode !== "frames") await provePages(browser, base, mockFile);
+    if (mode !== "functional") await proveFrames(browser, base, mode === "frames");
+    if (mode !== "frames") await proveAnswers(browser, base);
     summary = summarizeRecords(records);
     await writeFile(
       path.join(out, "record.json"),
@@ -1596,6 +1632,7 @@ async function main() {
         {
           commit: sha,
           built,
+          mode,
           source: await sourceProvenance(repo),
           browser: `${channel} ${version}`,
           records,

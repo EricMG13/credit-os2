@@ -11,6 +11,10 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Scope the disposable macOS timing runners to the selected revision of the integration draft.
+  CREDIT_OS_W3_LOCAL_FRAMES: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_MAC_HEAD && vars.CREDIT_OS_W3_MAC_LABEL != '' }}
+
 jobs:
   changed-code:
     name: changed code passes ruff, format, complexity and mypy
@@ -151,7 +155,10 @@ jobs:
         run: npm --prefix web run proof:connected
       - name: run the signed-out front page in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
-        run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
+        run: |
+          mode=full
+          if [[ "$CREDIT_OS_W3_LOCAL_FRAMES" == "true" ]]; then mode=functional; fi
+          npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --mode "$mode" --out ../proof-artifacts/front
       - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
         env:
@@ -178,9 +185,38 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  web-front-frames:
+    name: signed-out frame timing (${{ matrix.browser }})
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_MAC_HEAD && vars.CREDIT_OS_W3_MAC_LABEL != '' }}
+    runs-on: ${{ format('{0}-{1}', vars.CREDIT_OS_W3_MAC_LABEL, matrix.browser) }}
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, msedge]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm --prefix web ci
+      - name: Measure the signed-out page with live WebGL on Metal
+        run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --mode frames --out ../proof-artifacts/front
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: signed-out-frame-timing-${{ matrix.browser }}-${{ github.sha }}
+          path: proof-artifacts/front
+          if-no-files-found: error
+          retention-days: 7
+
   web-checks:
     name: connected application checks (lint, types, build, browser)
-    needs: [web-static, web-browser]
+    needs: [web-static, web-browser, web-front-frames]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -189,9 +225,15 @@ jobs:
         env:
           STATIC: ${{ needs.web-static.result }}
           BROWSERS: ${{ needs.web-browser.result }}
+          FRAMES: ${{ needs.web-front-frames.result }}
         run: |
-          echo "web-static: $STATIC, web-browser: $BROWSERS"
+          echo "web-static: $STATIC, web-browser: $BROWSERS, web-front-frames: $FRAMES"
           [[ "$STATIC" == "success" && "$BROWSERS" == "success" ]]
+          if [[ "$CREDIT_OS_W3_LOCAL_FRAMES" == "true" ]]; then
+            [[ "$FRAMES" == "success" ]]
+          else
+            [[ "$FRAMES" == "skipped" ]]
+          fi
 
   web-tests:
     name: web tests shard ${{ matrix.shard }}
