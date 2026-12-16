@@ -508,8 +508,7 @@ def _start_thread(
             },
         },
     }
-    if request.service_tier is not None:
-        params["serviceTier"] = request.service_tier
+    params["serviceTier"] = request.service_tier or "default"
     rpc_send(process, {"id": 2, "method": "thread/start", "params": params}, deadline)
     return rpc_response(process, 2, deadline, buffer)
 
