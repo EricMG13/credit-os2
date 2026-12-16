@@ -18,7 +18,7 @@ import type { IssuerGroup } from "../libraryRows/group";
 import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
-import { libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
+import { inView, libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
 import { CompletenessChips } from "./CompletenessChips";
 import type { CompletenessRecord } from "./adapter";
 import { FigureTrace } from "./FigureTrace";
@@ -78,8 +78,6 @@ const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
 
 const SORT_COLUMNS: readonly LibrarySortColumn[] = [
   "issuer",
-  "sectorL1",
-  "sectorL2",
   "report",
   "totalLev",
   "securedLev",
@@ -351,13 +349,7 @@ export function LibraryTable({
 
   const fullDisplay = useMemo(
     () =>
-      libraryDisplayRows(
-        groupLibraryRows(
-          sortLibraryRows(rows, sort),
-          sort?.column === "sectorL1" ? sort.direction : "ascending",
-        ),
-        { collapsed, expanded },
-      ),
+      libraryDisplayRows(groupLibraryRows(sortLibraryRows(rows, sort)), { collapsed, expanded }),
     [rows, sort, collapsed, expanded],
   );
   // The window refuses more than MAX_WINDOW_ROWS (deliberate); the page draws the first rows and says so.
@@ -517,7 +509,9 @@ export function LibraryTable({
           label="Library table view"
           current={view}
           onSelect={(next) => {
-            if (next === "metrics" || next === "status") setView(next);
+            if (next !== "metrics" && next !== "status") return;
+            setView(next);
+            if (sort && !inView(next, sort.column)) setSort(null);
           }}
           segments={[
             { key: "metrics", label: "Credit metrics" },

@@ -188,7 +188,7 @@ describe("a library address", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
     const row = within(screen.getByRole("row", { name: /Alpha Foods/ }));
     expect(row.getByText("No report published")).toBeVisible();
-    expect(row.queryByRole("link", { name: /^Open / })).toBeNull();
+    expect(row.queryByRole("link")).toBeNull();
   });
 
   it("keeps the preview reason on screen above its rows", async () => {

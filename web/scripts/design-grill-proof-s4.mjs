@@ -1,91 +1,84 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-
-const m = (value, prior, change) => ({
-  value,
-  unit: "x",
-  period: "FY24",
-  ...(change ? { prior: { value: prior, period: "FY23" }, change } : {}),
-});
+const m = (value, extra) => ({ value, unit: "x", period: "FY24", ...extra });
+const d = (c, v = "2", p = "2.5") => m(v, { prior: { value: p, period: "FY23" }, change: c });
 const ok = { available: true, state: "available" };
+const S = "a".repeat(64);
+const HD = "Event date|Date precision|Published|Event|Status|Source|Credit relevance".split("|");
+const RW = "2025-09-30|day|2025-01-15|Notes Refinancing|Scheduled|Filing p.1|Wall".split("|");
+const rows = [RW, ["mid-2027", "mid", ...RW.slice(2)]].map((cells, i) => ({ line: 22 + i, cells }));
+const ev = { type: "table", line: 20, headers: HD, rows };
+const out = { id: "c", module: "CP-2D", sha256: S, events: [{ table: 20, lane: "Wall" }] };
+const sec = [{ heading: "Events: Wall", level: 3, line: 19, blocks: [ev] }];
+const calBase = { folder: "r-alpha", asOf: "2025-03-31", pathway: "credit_snapshot" };
+const mod = { "CP-2D": { outputs: ["c"], default: "c" } };
+const cal = { ...calBase, modules: mod, outputs: { c: out }, handoffs: { [S]: sec } };
+const gap = { period: null, unit: null, gap: "Gap" };
 const specs = [
-  ["alpha", "Alpha Co", "Tech", "BB+", m("2.25", "3.00", "-0.75"), m("1.50", "2.00", "-0.50")],
-  ["beta", "Beta Co", "Tech", "BB", m("2.80"), m("2.00", "1.50", "0.50"), "partial"],
-  ["gamma", "Gamma Co", "Utilities", "BBB-", m("1.80"), { period: null, unit: null, gap: "Gap" }],
+  ["alpha", "Northbridge Synthetic Holdings", "Tech", "Caa1 / CCC+", d("-0.50"), d("-0.50")],
+  ["beta", "Alder Fabrication Holdings", "Tech", "BB", m("2.80"), d("0.50", "2", "1.5")],
+  ["gamma", "Gamma Regional Utilities Corp", "Utilities", "BBB-", m("1.80"), gap],
 ];
+const rBase = { title: "Full credit assessment", date: "2025-03-31", period: "FY24" };
+const bM = { leverage: m("3.50"), coverage: m("5.00") };
+const aM = { leverage: d("-0.60", "3.5", "4.1"), coverage: d("0.80", "5", "4.2") };
+const mkReal = ([k, name, sector, , net]) => {
+  const metrics = { ...(k === "alpha" ? aM : bM), net_leverage: net };
+  return { ...rBase, id: `r-${k}`, name, issuer: name, sector, metrics };
+};
+const runBase = { pathway: "credit_snapshot", publishedAt: "2025-04-01T00:00:00Z" };
+const lead = { module: "CP-2", output: "r-alpha/CP-2.md", sha256: S, line: 1, text: "Stable." };
+const mkRun = ([k, , , , , lev]) => {
+  const run = { ...runBase, folder: `r-${k}`, issuerKey: k, publicationVerified: k !== "gamma" };
+  const assessmentScope = { alpha: "standard", beta: "partial", gamma: "unverified" }[k];
+  const alpha = k === "alpha" ? { lead, calendar: cal } : {};
+  const securedLeverage = { key: "secured_leverage", ...lev };
+  return [k, { ...run, assessmentScope, securedLeverage, ...alpha }];
+};
+const rvOf = ([k, , sectorL1, indexRating]) => [k, { sectorL1, indexRating }];
 const FIXTURE = {
-  catalogue: {
-    real: specs.map(([k, name, sector, , net]) => ({
-      id: `r-${k}`,
-      name,
-      issuer: name,
-      title: "Full credit assessment",
-      date: "2025-03-31",
-      sector,
-      period: "FY24",
-      metrics: { leverage: m("3.50"), net_leverage: net, coverage: m("5.00") },
-    })),
-  },
-  workspace: {
-    runs: Object.fromEntries(
-      specs.map(([k, , , , , sec, scope]) => [
-        k,
-        {
-          folder: `r-${k}`,
-          issuerKey: k,
-          pathway: "full_credit_assessment",
-          publicationVerified: true,
-          ...(scope ? { assessmentScope: scope } : {}),
-          publishedAt: "2025-04-01T00:00:00Z",
-          securedLeverage: { key: "secured_leverage", ...sec },
-        },
-      ]),
-    ),
-  },
-  rv: {
-    desk: "configured",
-    issuers: Object.fromEntries(
-      specs.map(([k, , sectorL1, indexRating]) => [k, { sectorL1, indexRating }]),
-    ),
-  },
+  catalogue: { real: [...specs, ["delta", "Delta International Holdings", "Tech"]].map(mkReal) },
+  workspace: { runs: Object.fromEntries(specs.map(mkRun)) },
+  rv: { desk: "last good", issuers: Object.fromEntries(specs.map(rvOf)) },
   completeness: {
     alpha: { R: { ...ok, state: "Delivered" }, F: ok, C: ok, M: ok, S: { ...ok, count7d: 2 } },
     beta: { R: { ...ok, state: "Partial" }, F: ok, C: ok, M: ok, S: ok },
+    gamma: { R: { ...ok, state: "Unverified" }, F: ok, C: ok, M: ok, S: ok },
   },
   signalState: "ok",
 };
-const NO_SCROLL = () => {
-  const okBox = (n) => Boolean(n) && n.scrollWidth <= n.clientWidth + 1;
+const CASES = ["light", "dim", "dark"].flatMap((t) => [1440, 1280, 1024].map((w) => [t, w]));
+const NO_SCROLL = (mode) => {
   const box = document.querySelector('[role="region"][aria-label="Library"]');
-  return okBox(box) && okBox(document.documentElement);
+  const railWidth = document.querySelector('.cs-rail[data-pinned="true"]')?.offsetWidth;
+  if (!box || (mode === "pinned" && (railWidth !== 240 || box.offsetWidth !== 752))) return false;
+  const fits = () => [box, document.documentElement].every((n) => n.scrollWidth <= n.clientWidth);
+  const naturalFits = fits();
+  if (mode !== "capped" || !naturalFits) return naturalFits;
+  box.style.maxWidth = "920px";
+  const ok = fits();
+  box.style.maxWidth = "";
+  return ok;
 };
-
-function checkPortalInPage({ s, mode }) {
-  const el = document.querySelector(s);
+function portalError({ selector, mode }) {
+  const el = document.querySelector(selector);
   const box = document.querySelector('[role="region"][aria-label="Library"]');
-  const r = el?.getBoundingClientRect();
-  if (!el || !box || box.contains(el) || !r) return false;
-  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return false;
+  if (!el || !box || box.contains(el)) return "not portalled outside box";
+  const r = el.getBoundingClientRect();
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
+    return `clipped rect in ${innerWidth}x${innerHeight}`;
   const host = mode === "dialog" ? el : el.firstElementChild;
-  if (!host?.classList.contains("shadow-2")) return false;
-  if (mode === "dialog") return true;
+  if (!host?.classList.contains("shadow-2")) return "missing shadow-2";
+  if (mode === "dialog") return null;
   const g = document.querySelector('[data-full-row="group"]')?.closest("tr");
-  return Boolean(g && getComputedStyle(g).backgroundColor !== "rgba(0, 0, 0, 0)");
+  const bg = g && getComputedStyle(g).backgroundColor;
+  return bg && bg !== "rgba(0, 0, 0, 0)" ? null : `missing or transparent group row: ${bg}`;
 }
-
-async function assertPortalled(page, s, mode, message) {
-  assert.ok(await page.evaluate(checkPortalInPage, { s, mode }), message);
-}
-
+const assertPortalled = async (page, selector, mode) =>
+  assert.equal(await page.evaluate(portalError, { selector, mode }), null);
 export async function checkDesignGrillS4({ context, endpoint, artifacts, channel }) {
   const url = new URL("/connected/library", endpoint).href;
-  for (const [theme, width] of [
-    ["light", 1440],
-    ["dim", 1440],
-    ["dark", 1440],
-    ["light", 1280],
-    ["light", 1024],
-  ]) {
+  for (const [theme, width] of CASES) {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const errors = [];
@@ -101,29 +94,55 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       assert.equal(await grid.getByText(/\bYoY\b/).count(), 0);
       assert.equal(await grid.getByRole("button", { name: /Show sources for/ }).count(), 0);
       assert.equal(await page.getByRole("button", { name: /Scroll columns/ }).count(), 0);
-      const aRow = page.getByRole("row", { name: /Alpha/ });
-      const bRow = page.getByRole("row", { name: /Beta/ });
+      const names = [/Northbridge/, /Alder/, /Gamma Regional/, /Delta/];
+      const [aRow, bRow, gRow, dRow] = names.map((name) => grid.getByRole("row", { name }));
       const img = (r) => r.getByRole("img", { name: /^Secured lev/ });
       assert.equal(await img(aRow).getAttribute("data-tone"), "better");
       assert.equal(await img(bRow).getAttribute("data-tone"), "worse");
-      await page.getByRole("button", { name: "Gamma Co Secured lev: gap" }).click();
-      const dlgSel = '[role="dialog"][aria-label^="Gamma Co"]';
-      const dlgMsg = "NoteMark dialog must portal outside scroll box within viewport";
-      await assertPortalled(page, dlgSel, "dialog", dlgMsg);
+      const gapBtn = page.getByRole("button", { name: /Gamma Regional.*Secured lev: gap/ });
+      await gapBtn.click();
+      await assertPortalled(page, '[role="dialog"][aria-label^="Gamma Regional"]', "dialog");
       await page.keyboard.press("Escape");
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      assert.equal(await gapBtn.evaluate((el) => el === document.activeElement), true);
       const shot = (k) => path.join(artifacts, `${channel}-dg-s4-${theme}-${width}-${k}.png`);
       await page.screenshot({ path: shot("m") });
       const sw = page.getByRole("group", { name: "Library table view" });
-      await sw.getByRole("button", { name: "Status & schedule" }).click();
+      const pressed = (n) => sw.getByRole("button", { name: n }).getAttribute("aria-pressed");
+      assert.equal(await pressed("Credit metrics"), "true");
+      assert.equal(await pressed("Status & schedule"), "false");
+      await sw.getByRole("button", { name: "Status & schedule" }).press("Enter");
       await page.getByRole("columnheader", { name: "Latest run" }).waitFor();
-      assert.ok(await page.evaluate(NO_SCROLL), "Status view fits horizontally");
-      assert.equal(await aRow.getByText("Delivered").count(), 0);
+      assert.equal(await pressed("Status & schedule"), "true");
+      assert.equal(await pressed("Credit metrics"), "false");
+      assert.ok(await page.evaluate(NO_SCROLL, width <= 1280 ? "capped" : ""), "Status view fits");
+      assert.equal(await aRow.getByText("30 September 2025").count(), 1);
+      await aRow.getByTitle("Last good read of the RV book").waitFor();
+      await aRow.getByRole("button", { name: /^Date qualified,/ }).waitFor();
+      await aRow.getByRole("button", { name: /^Show source for the next event/ }).waitFor();
+      assert.equal(await aRow.getByText(/^(Delivered|Partial|Unverified)$/).count(), 0);
       assert.equal(await bRow.getByText("Partial").count(), 1);
-      await aRow.getByRole("button", { name: /Report: Delivered/ }).hover();
-      await page.getByRole("tooltip").waitFor();
-      const tipMsg = "Tooltip must portal inside viewport and group row must be tinted";
-      await assertPortalled(page, '[role="tooltip"]', "tooltip", tipMsg);
+      await gRow.getByRole("link", { name: /Gamma Regional/ }).waitFor();
+      await gRow.getByText("Unverified", { exact: true }).waitFor();
+      const labels = await dRow.getByText(/^No report /).allTextContents();
+      assert.deepEqual(labels, ["No report yet", "No report published"]);
+      assert.equal(await dRow.getByRole("link").count(), 0);
+      const tip = page.getByRole("tooltip");
+      await aRow.getByRole("button", { name: /Report: Delivered/ }).focus();
+      await tip.getByText("Report: Delivered", { exact: true }).waitFor();
+      await assertPortalled(page, '[role="tooltip"]', "tooltip");
       await page.screenshot({ path: shot("s") });
+      await page.keyboard.press("Escape");
+      await tip.waitFor({ state: "detached" });
+      await bRow.getByRole("button", { name: /Report: Partial/ }).hover();
+      await tip.getByText("Report: Partial", { exact: true }).waitFor();
+      await assertPortalled(page, '[role="tooltip"]', "tooltip");
+      if (width === 1024) {
+        const pin = page.getByRole("button", { name: "Pin navigation" });
+        await pin.click();
+        assert.ok(await page.evaluate(NO_SCROLL, "pinned"), "Status fits the pinned 752px");
+        await pin.click();
+      }
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

@@ -10,7 +10,6 @@ import { IssuerNameLink } from "../IssuerNameLink";
 import { qualifierSentences } from "./qualifiers";
 
 export type LibraryView = "metrics" | "status";
-
 export type LibraryCellRender = {
   /** The figure's YoY badge. Called only when the figure has `change` and `prior`. */
   delta: (figure: FigureCell) => ReactNode;
@@ -89,8 +88,8 @@ function textCell(
     if (value === null) return missing(render, row, field);
     const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
     return (
-      <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-        <span>{value}</span>
+      <span className="inline-flex min-w-0 flex-col items-start xl:flex-row xl:items-center xl:gap-2 xl:whitespace-nowrap">
+        <span className="max-xl:max-w-20 max-xl:wrap-anywhere">{value}</span>
         {row.stale ? <StaleMark /> : null}
         {note ? render.gap?.(row, field, note.reason, true) : null}
       </span>
@@ -107,7 +106,7 @@ function figureCell(
     const figure = read(row);
     if (!figure || !readDecimal(figure.value)) return missing(render, row, field);
     return (
-      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap xl:gap-2">
         <span>{displayNumber(figure.value, figure.unit, "table")}</span>
         {figure.change !== undefined && figure.prior !== undefined ? render.delta(figure) : null}
       </span>
@@ -131,12 +130,9 @@ const VIEW_KEYS: Readonly<Record<LibraryView, ReadonlySet<string>>> = {
   metrics: new Set(["issuer", "totalLev", "securedLev", "netLev", "intCover", "rating"]),
   status: new Set(["issuer", "report", "completeness", "rating", "nextEvent"]),
 };
+export const inView = (view: LibraryView, key: string): boolean => VIEW_KEYS[view].has(key);
 
-/** Two focused 5-6 column Library views (`metrics` | `status`) avoiding sideways scroll. */
-export function libraryColumns(
-  render: LibraryCellRender,
-  view: LibraryView = "metrics",
-): DataTableColumn<LibraryDisplayRow>[] {
+export function libraryColumns(render: LibraryCellRender, view: LibraryView = "metrics") {
   const columns: DataTableColumn<LibraryDisplayRow>[] = [
     {
       key: "issuer",
@@ -144,12 +140,12 @@ export function libraryColumns(
       sortable: true,
       pinned: true,
       cell: issuerCell((display) => (
-        <span className="inline-flex items-center gap-1.5 whitespace-nowrap xl:gap-2 [&_[data-text]]:max-w-[9.5rem] xl:[&_[data-text]]:max-w-[14rem]">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-24 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
           {render.expand(display)}
           {render.reportFolder ? (
             <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
           ) : (
-            <span title={display.row.issuer} className="max-w-[9.5rem] truncate xl:max-w-[14rem]">
+            <span data-text title={display.row.issuer} className="truncate">
               {display.row.issuer}
             </span>
           )}
@@ -164,8 +160,8 @@ export function libraryColumns(
       cell: issuerCell((display) => {
         const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
         return (
-          <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap xl:gap-2">
-            <span className="max-w-[6.5rem] truncate xl:max-w-[11rem]" title={report}>
+          <span className="inline-flex flex-col items-start whitespace-nowrap max-xl:[&>[data-role]]:h-auto max-xl:[&>[data-role]]:max-w-28 max-xl:[&>[data-role]]:py-0.5 max-xl:[&>[data-role]]:leading-4 max-xl:[&>[data-role]]:whitespace-normal xl:max-2xl:[&>[data-role]]:h-5 2xl:flex-row 2xl:items-center 2xl:gap-2">
+            <span className="max-w-28 truncate leading-4 xl:max-w-32 2xl:max-w-44" title={report}>
               {report}
             </span>
             {render.state(display.row)}
@@ -178,9 +174,7 @@ export function libraryColumns(
           {
             key: "completeness",
             header: "Completeness",
-            cell: issuerCell(
-              (display: IssuerDisplay) => render.completeness?.(display.row) ?? null,
-            ),
+            cell: issuerCell(({ row }) => render.completeness?.(row) ?? null),
           },
         ]
       : []),
@@ -226,9 +220,9 @@ export function libraryColumns(
         !row.nextEvent ? (
           nextEventWords(render, row)
         ) : (
-          <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap xl:gap-2">
+          <span className="inline-grid items-center gap-x-1 whitespace-nowrap leading-4 max-xl:grid-cols-[auto_1fr] max-xl:[&>:nth-child(-n+2)]:col-span-full max-xl:[&>:nth-child(2)]:max-w-28 xl:grid-flow-col xl:grid-rows-[1rem_1rem] xl:[&>:nth-child(n+3)]:row-span-2 2xl:inline-flex 2xl:gap-2">
             <span>{asOfDate(row.nextEvent.date)}</span>
-            <span title={row.nextEvent.label} className="max-w-[5rem] truncate xl:max-w-[10rem]">
+            <span title={row.nextEvent.label} className="max-w-32 truncate 2xl:max-w-40">
               {row.nextEvent.label}
             </span>
             {qualified(render, row)}
@@ -238,5 +232,5 @@ export function libraryColumns(
       ),
     },
   ];
-  return columns.filter((column) => VIEW_KEYS[view].has(column.key));
+  return columns.filter((column) => inView(view, column.key));
 }
