@@ -198,6 +198,8 @@ it("embeds ScopedSignalStrip and ResourcesRail on Overview, gates preview, and c
   const rail = within(screen.getByRole("navigation", { name: "Resources & downloads" }));
   const cs = rail.getByRole("link", { name: /Credit Snapshot/ });
   expect(cs).toHaveAttribute("href", "#deliverables");
+  expect(cs).toHaveTextContent("HTML");
+  expect(cs).not.toHaveTextContent("XLSX");
   fireEvent.click(rail.getByRole("link", { name: /Open Deliverables/ }));
   expect((h.state as Record<string, unknown>).reportDeliverableFocusId).toBeUndefined();
   cleanup();

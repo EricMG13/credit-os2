@@ -9,10 +9,17 @@ from dataclasses import asdict, astuple, dataclass, field
 from types import MappingProxyType
 
 from deploy_vii.contracts import Contract, Hash, Identifier, Run
+from deploy_vii.registry import is_audit_id
 
 HEADINGS = ("Request", "Sources", "Findings", "Calculations", "Gaps", "Next module")
+AUDIT_MARKER = "CP-5 per-module audit contract v1"
 SIGNAL_AUTHORITY_NOTE = ".signal_authority.json"
 LEGACY_RESUME_ORIGINS_VARIABLE = "DEPLOY_WORKFLOW_LEGACY_RESUME_ORIGINS"
+
+
+def is_audit_task(module_id: str, instructions: bytes) -> bool:
+    """Whether the task has both a CP-5 audit id and the audit contract marker."""
+    return is_audit_id(module_id) and AUDIT_MARKER in instructions.decode("utf-8", errors="replace")
 
 
 class LegacySignalOrigin(Contract):
