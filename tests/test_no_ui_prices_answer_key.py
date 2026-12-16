@@ -322,3 +322,64 @@ def test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text(monkeypatch) 
             state_file.write_text(json.dumps(raw), encoding="utf-8")
             st_err, err = _call(server, "GET", f"/api/runs/{old.id}/resume")
             assert (st_err, err) == (400, {"error": _LIMIT_ERR})
+
+
+_FILE_REFUSALS = (
+    "--sources: USD 500m Notes.pdf has no extractable text (scanned image?)",
+    "Filed after the as-of date 2026-06-30: USD 750m Notes OM.pdf (filed 2026-07-02).",
+    "--sources: Interest Rate Cap of 5% Confirmation.pdf changed while it was read; try again",
+)
+
+
+def test_ak_dg9_summary_refusal_naming_a_file_keeps_its_own_text(app, monkeypatch) -> None:
+    """A figure-free refusal that only names a file ("USD 500m Notes.pdf") is shown as written;
+    one that states the cap or a cost figure is shown as the limit text, never the figure."""
+    server, accounts = app
+    _role(accounts, "analyst")
+    sid = _draft(server)
+    for message in _FILE_REFUSALS:
+        monkeypatch.setattr(server.scheduler, "issue_summary", lambda *_a, m=message: {"error": m})
+        st, body = _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for())
+        assert (st, body["error"]) == (200, message)
+    for message in (
+        "--cap 5: one sol-high call holds up to USD 6.00",
+        "the run's cap is now USD 25, not the one the summary showed",
+    ):
+        monkeypatch.setattr(server.scheduler, "issue_summary", lambda *_a, m=message: {"error": m})
+        st, body = _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for())
+        assert (st, body["error"]) == (200, _LIMIT_ERR)
+
+
+def test_ak_dg9_resume_cap_refusal_keeps_its_instruction_without_a_figure(app, monkeypatch) -> None:
+    server, accounts = app
+    refusal = submissions.CostRefused(
+        "The custom selection's spending cap now exceeds the earlier run's cap; "
+        "start a new run from these files instead.",
+        "This run's limit configuration changed and needs review. "
+        "Start a new run from these files instead.",
+    )
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise refusal
+
+    monkeypatch.setattr(server.scheduler, "issue_resume_preview", refuse)
+    for role in ("analyst", "reader"):
+        _role(accounts, role)
+        st, body = _call(server, "GET", "/api/runs/any-run/resume")
+        assert st == 400
+        assert "start a new run from these files instead" in body["error"].lower()
+        assert "USD" not in body["error"] and "spending cap" not in body["error"]
+    _role(accounts, "admin")
+    assert _call(server, "GET", "/api/runs/any-run/resume") == (400, {"error": str(refusal)})
+
+
+@pytest.mark.parametrize(
+    "runs_value",
+    [["spent USD 1.25 of USD 30"], {"r": {"cap": "30"}}, "USD 30", [["cap", "USD 30"]]],
+)
+def test_ak_dg9_activity_js_non_object_rows_fail_closed_to_empty_listing(runs_value) -> None:
+    raw = f"window.RUN_ACTIVITY={json.dumps({'runs': runs_value})};\n".encode()
+    cleaned = react_frontend._strip_activity_js_payload(raw)
+    assert cleaned is not None and b"USD" not in cleaned and b'"30"' not in cleaned
+    payload, _ = json.JSONDecoder().raw_decode(cleaned.decode(), len("window.RUN_ACTIVITY="))
+    assert payload["runs"] == []
