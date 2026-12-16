@@ -1,13 +1,12 @@
 /**
- * Launcher run time and depth, page half (docs/superpowers/specs/2026-12-07-last-items.md 6.1A,
- * 6.4: AK-C17, C18, C19). The card still carries today's cost text; the gate is not in yet.
- * Expected values are the spec's.
+ * Launcher run time, page half (docs/superpowers/specs/2026-12-07-last-items.md 6.1A,
+ * 6.4: AK-C17, C18, and 2026-12-16-design-grill-fixes.md AK-DG11).
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import { PurposeFields } from "./PurposeStep";
-import { depthLevel, typicalTime } from "./pathwayProfile";
+import { typicalTime } from "./pathwayProfile";
 import type { IntakeView } from "./intake";
 import {
   issuerReads,
@@ -81,25 +80,23 @@ async function reachPurpose(log: readonly Recorded[]) {
 }
 
 describe("the pathway cards of the launcher", { timeout: 30000 }, () => {
-  it("AK-C17: a pathway card reads its typical time, and every card has a depth bar", async () => {
+  it("AK-C17: cards read typical time with Clock and omit depth and cap bars", async () => {
     const log = service();
     render(<ConnectedApp path="/start" mode="live" navigate={vi.fn()} />);
     await reachPurpose(log);
-    const card = (name: string) => screen.getByRole("radio", { name }).closest("label");
-    expect(card("Lite credit assessment")).toHaveTextContent("~25 min");
+    const card = (name: string) =>
+      screen.getByRole("radio", { name }).closest("label") as HTMLElement;
+    const liteTime = within(card("Lite credit assessment")).getByText("~25 min");
+    expect(liteTime).toBeVisible();
+    expect(liteTime.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(card("Full credit assessment")).toHaveTextContent("~1 h 25 min");
-    expect(card("Lite credit assessment")).toHaveTextContent(/\d+ base modules/);
-    expect(
-      within(card("Lite credit assessment") as HTMLElement).getByRole("img", {
-        name: "Depth 2 of 5",
-      }),
-    ).toBeInTheDocument();
-    expect(within(card("Deep credit assessment") as HTMLElement).queryByText(/~/)).toBeNull();
-    expect(
-      within(card("Deep credit assessment") as HTMLElement).getByRole("img", {
-        name: "Depth 5 of 5",
-      }),
-    ).toBeInTheDocument();
+    expect(within(card("Lite credit assessment")).getByText(/\d+ base modules/)).toHaveClass(
+      "text-text-small-strong",
+      "tabular-nums",
+    );
+    expect(within(card("Deep credit assessment")).queryByText(/~/)).toBeNull();
+    expect(within(card("Deep credit assessment")).getByText("Not yet timed")).toBeVisible();
+    expect(document.querySelectorAll("[data-part=depth], [data-part=cap-track]")).toHaveLength(0);
   });
 });
 
@@ -121,7 +118,7 @@ function viewOf(over: Partial<IntakeView>) {
 }
 
 describe("the pathway cards", () => {
-  it("AK-C18: below five finished runs a card shows no time, only its module count", () => {
+  it("AK-C18: below five finished runs a card shows Not yet timed and its module count", () => {
     render(
       <PurposeFields
         view={viewOf({
@@ -131,38 +128,38 @@ describe("the pathway cards", () => {
     );
     const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
     expect(lite).toHaveTextContent(/\d+ base modules/);
+    expect(lite).toHaveTextContent("Not yet timed");
     expect(lite).not.toHaveTextContent("~");
   });
 
-  it("the Custom card reads 'time varies' and no time, with a depth bar, and keeps today's cap text", () => {
+  it("Custom card reads 'Time varies' with Clock, Your own modules, and no depth or cap", () => {
     render(<PurposeFields view={viewOf({ profiles: PROFILES })} />);
-    const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
-    expect(custom).toHaveTextContent("time varies");
+    const custom = screen
+      .getByRole("radio", { name: "Custom selection" })
+      .closest("label") as HTMLElement;
+    const duration = within(custom).getByText("Time varies");
+    expect(duration).toBeVisible();
+    expect(duration.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(custom).toHaveTextContent("Your own modules");
     expect(custom).not.toHaveTextContent("~");
     expect(
-      within(custom as HTMLElement).getByRole("img", { name: /^Depth \d of 5$/ }),
-    ).toBeVisible();
+      custom.querySelector("[data-part=depth], [data-part=cap-track], [data-part=cap-fill]"),
+    ).toBeNull();
   });
 
-  it("every card carries the USD figure as well as the time and depth", () => {
+  it("cards omit USD figures even when caps are populated, while keeping typical time", () => {
     render(
       <PurposeFields
         view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
       />,
     );
     const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
-    expect(lite).toHaveTextContent("USD 20.00");
+    expect(lite).not.toHaveTextContent(/USD|Cap/i);
     expect(lite).toHaveTextContent("~25 min");
   });
 });
 
-describe("time and depth", () => {
-  it("AK-C19: depth levels 1, 2, 2, 4, 5 for 4, 9, 9, 20, 24 modules; Custom with 12 is level 4", () => {
-    const counts = [4, 9, 9, 20, 24];
-    expect(counts.map((count) => depthLevel(count, counts))).toEqual([1, 2, 2, 4, 5]);
-    expect(depthLevel(12, counts)).toBe(4);
-  });
-
+describe("typicalTime", () => {
   it("writes minutes under 60 as '~N min' and from 60 as '~H h M min'", () => {
     expect(typicalTime(25)).toBe("~25 min");
     expect(typicalTime(59)).toBe("~59 min");
