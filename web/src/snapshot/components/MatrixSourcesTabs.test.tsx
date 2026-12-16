@@ -201,9 +201,12 @@ describe("Valuation tab details", () => {
       p.recommendations.portfolios = [{ ...first, notReadLimits: ["CCC cap"] }];
     });
     const rubric = region("Risk rubric factors");
-    for (const text of ["Business risk", "Aggressive", "Liquidity view"]) {
+    for (const text of ["Business risk", "Liquidity view"]) {
       expect(rubric).toHaveTextContent(text);
     }
+    expect(within(rubric).getByRole("textbox", { name: "Financial risk" })).toHaveValue(
+      "Aggressive",
+    );
     expect(region("Portfolio reference limits")).toHaveTextContent("Limits not read: CCC cap");
     const matrix = region("Recommendation matrix");
     const valuation = Number(makePayload().kpis.valuation.value);
@@ -298,6 +301,10 @@ describe("Save HTML, polish and print", () => {
     expect(css).toContain("@media print");
     expect(css).toContain(".snap-no-print");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    const printBlock = css.slice(css.indexOf("@media print"));
+    expect(printBlock).toMatch(/section\s*\{[^}]*overflow:\s*visible;/);
+    expect(printBlock).not.toMatch(/section\s*\{[^}]*break-inside:\s*avoid/);
+    expect(printBlock).toMatch(/tr\s*\{[^}]*break-inside:\s*avoid;/);
   });
 
   it("SW-6: disambiguates duplicate contradictions and limitations without React key warnings", () => {
@@ -316,5 +323,141 @@ describe("Save HTML, polish and print", () => {
     const logged = err.mock.calls.map((c) => String(c[0]));
     err.mockRestore();
     expect(logged.filter((m) => /same key/u.test(m))).toEqual([]);
+  });
+});
+
+describe("F1-S3: Tabs 3 & 4 Reader purity, rubric Basis edit, and cross-tab sync", () => {
+  it("renders Tab 3 Reader mode with 0 buttons/inputs, active cell, and no Trace cols", () => {
+    draw("#valuation");
+    const matrix = region("Recommendation matrix");
+    fireEvent.click(
+      within(matrix).getByRole("button", { name: "Weak, valuation 5: 5 · Strong UW" }),
+    );
+    expect(matrix).toHaveTextContent("Preview:");
+    expect(screen.getByRole("button", { name: "Reset preview" })).toBeInTheDocument();
+
+    click("Reader");
+    const main = screen.getByRole("main");
+    expect(main.querySelectorAll("button, input")).toHaveLength(0);
+    expect(within(matrix).queryByRole("button")).toBeNull();
+    expect(matrix.querySelector("[aria-pressed]")).toBeNull();
+    expect(matrix).not.toHaveTextContent("Preview:");
+    expect(matrix).not.toHaveTextContent("Reset preview");
+
+    const fairRow = within(matrix).getByText("Fair").closest("tr");
+    if (fairRow === null) throw new Error("Missing Fair row");
+    expect(fairRow).toHaveClass("bg-surface-selected");
+    const rowCells = within(fairRow).getAllByRole("cell");
+    expect(rowCells[1]).toHaveClass(
+      "bg-surface-selected",
+      "ring-1",
+      "ring-inset",
+      "ring-action",
+      "text-action",
+      "font-medium",
+    );
+    expect(rowCells[2]).not.toHaveClass("bg-surface-selected", "ring-action");
+    expect(within(matrix).getByText("Valuation 2")).toHaveClass("bg-surface-subtle");
+
+    const rubric = region("Risk rubric factors");
+    expect(within(rubric).getAllByRole("columnheader")).toHaveLength(5);
+    expect(rubric).toHaveTextContent("Scale rationale");
+    expect(rubric).toHaveTextContent("Aggressive");
+  });
+
+  it("edits Rubric Basis with Level locked and syncs Assessments across Tabs 1 & 3", async () => {
+    draw("#snapshot", (p) => {
+      p.scorecard.assessments = [
+        { label: "Management", value: "Adequate", traceId: "t.profile" },
+        ...p.scorecard.assessments,
+      ];
+    });
+    const tab1Mgmt = within(region("Issuer profile")).getByRole("textbox", { name: "Management" });
+    fireEvent.change(tab1Mgmt, { target: { value: "Strong" } });
+
+    fireEvent.click(screen.getByRole("link", { name: /Valuation and matrix/ }));
+    const rubric = await screen.findByRole("region", { name: "Risk rubric factors" });
+    expect(within(rubric).queryByRole("textbox", { name: /Level/i })).toBeNull();
+    const scaleRow = within(rubric).getByText("Scale factor").closest("tr");
+    if (scaleRow === null) throw new Error("Missing Scale factor row");
+    expect(within(scaleRow).getAllByRole("textbox")).toHaveLength(1);
+
+    const tab3Mgmt = within(rubric).getByRole("textbox", { name: "Management" });
+    expect(tab3Mgmt).toHaveValue("Strong");
+    fireEvent.change(tab3Mgmt, { target: { value: "Weak" } });
+
+    const scaleBasis = within(rubric).getByRole("textbox", { name: "Basis Scale factor" });
+    expect(scaleBasis).toHaveValue("Scale rationale");
+    fireEvent.change(scaleBasis, { target: { value: "Updated scale basis" } });
+    fireEvent.change(within(rubric).getByRole("textbox", { name: "Basis Position factor" }), {
+      target: { value: "" },
+    });
+    expect(screen.getByRole("button", { name: "Reset text edits (3)" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: /^Snapshot/ }));
+    const profile = await screen.findByRole("region", { name: "Issuer profile" });
+    expect(within(profile).getByRole("textbox", { name: "Management" })).toHaveValue("Weak");
+
+    fireEvent.click(screen.getByRole("link", { name: /Valuation and matrix/ }));
+    const rubric2 = await screen.findByRole("region", { name: "Risk rubric factors" });
+    click("Reader");
+    expect(rubric2).toHaveTextContent("Updated scale basis");
+    const posRow = within(rubric2).getByText("Position factor").closest("tr");
+    if (posRow === null) throw new Error("Missing Position factor row");
+    expect(posRow).toHaveTextContent("Position factor2–");
+    expect(posRow).not.toHaveTextContent("Position rationale");
+    expect(rubric2).toHaveTextContent("ManagementWeak");
+  });
+
+  it("renders Tab 4 Reader mode with 0 buttons/inputs, unfiltered, capped at 100", async () => {
+    draw("#valuation", (p) => {
+      const filler = Array.from({ length: 120 }, (_, i) => ({
+        kind: "copied",
+        module: `Filler ${String(i)}`,
+        section: "S",
+        written: `w${String(i)}`,
+      }));
+      p.sources.register = [...p.sources.register, ...filler];
+    });
+    const traceBtn = screen.getAllByRole("button", { name: /Trace Scale factor/ })[0];
+    if (traceBtn === undefined) throw new Error("Missing trace button");
+    fireEvent.click(traceBtn);
+    click(/View in Sources/);
+    expect(await screen.findByRole("region", { name: "Selected trace" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Show all 128 rows$/ })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the register" }), {
+      target: { value: "BETA" },
+    });
+    click("computed");
+    const register = region("Provenance register");
+    expect(register).not.toHaveTextContent("Alpha text");
+
+    click("Reader");
+    const main = screen.getByRole("main");
+    expect(main.querySelectorAll("button, input")).toHaveLength(0);
+    expect(screen.queryByRole("searchbox", { name: "Search the register" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Selected trace" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear highlight" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+    expect(within(register).getAllByRole("row")).toHaveLength(101);
+    expect(register).toHaveTextContent("Alpha text");
+    for (const row of within(register).getAllByRole("row")) {
+      expect(row).not.toHaveClass("bg-surface-selected");
+    }
+    const note = within(register).getByText(
+      "Showing first 100 of 128 provenance rows. Switch to Edit mode to search or view all rows.",
+    );
+    expect(note).toHaveClass("text-xs", "text-text-secondary");
+
+    click("Edit");
+    expect(screen.getByRole("searchbox", { name: "Search the register" })).toHaveValue("BETA");
+    expect(screen.getByRole("region", { name: "Selected trace" })).toBeInTheDocument();
+  });
+
+  it("omits Tab 4 row-cap disclosure when total provenance rows <= 100", () => {
+    draw("#sources");
+    click("Reader");
+    expect(screen.queryByText(/Showing first 100 of/)).toBeNull();
   });
 });

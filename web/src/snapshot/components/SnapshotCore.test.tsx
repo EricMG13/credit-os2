@@ -660,7 +660,7 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
       analystName: "",
       reviewDate: "2026-12-01",
       portfolios: {},
-      inputs: { "rubric:basis:Scale": "Keep basis" },
+      inputs: { "custom:unmanaged": "Keep unmanaged" },
     });
     const withTlb = (p: SnapshotPayload) => {
       p.capitalStructure.instruments = [
@@ -698,7 +698,7 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
     click(/^Save HTML/);
     expect(download).toHaveBeenCalledWith(
       PRISTINE,
-      expect.objectContaining({ inputs: { "rubric:basis:Scale": "Keep basis" } }),
+      expect.objectContaining({ inputs: { "custom:unmanaged": "Keep unmanaged" } }),
       "northbridge-energy",
       "2026-12-01",
     );
@@ -714,7 +714,9 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
     const clean = saved({ thesis: "", analystName: "", reviewDate: "2026-12-01", portfolios: {} });
     for (const [patch, expected] of [
       [{ inputs: {} }, false],
-      [{ inputs: { "rubric:basis:Scale": "" } }, false],
+      [{ inputs: { "custom:unmanaged": "" } }, false],
+      [{ inputs: { "custom:unmanaged": "Custom" } }, true],
+      [{ inputs: { "rubric:basis:Scale": "" } }, true],
       [{ inputs: { "rubric:basis:Scale": "Custom" } }, true],
       [{ inputs: { "bid:tlb": "" } }, true],
       [{ inputs: { "bid:tlb": "99.5" } }, true],

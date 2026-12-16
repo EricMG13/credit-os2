@@ -33,6 +33,12 @@ const GROUP_STYLE: Record<ModelPeriod["group"], { title: string; tone: string }>
 };
 
 const AS_REPORTED = "As reported";
+const EMPTY_FOLDED: ReadonlySet<string> = new Set();
+const GRID_FRAME = "rounded-ds-sm border border-border-container bg-surface-card";
+const EDIT_WRAPPER = `relative z-0 isolate max-h-[70vh] overflow-auto ${GRID_FRAME}`;
+const READER_WRAPPER = `overflow-x-auto print:overflow-visible ${GRID_FRAME}`;
+const CELL_BASE =
+  "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums";
 
 // A scrolling grid is a named region the keyboard can focus to scroll it.
 const SCROLL_FOCUS = { tabIndex: 0 };
@@ -47,6 +53,7 @@ function layout(
   model: Model,
   folded: ReadonlySet<string>,
   asReportedOpen: boolean,
+  editable: boolean,
 ): { lines: Line[]; rows: ModelRow[] } {
   const byId = new Map(model.sections.flatMap((s) => s.rows).map((row) => [row.id, row]));
   const parents = new Set(model.sections.flatMap((s) => s.rows).map((row) => row.groupParentId));
@@ -71,17 +78,18 @@ function layout(
   let no = 1;
   for (const section of model.sections) {
     no += 1;
-    lines.push({ kind: "section", section, no });
+    const isAsReported = section.title === AS_REPORTED;
+    if (editable || !isAsReported) lines.push({ kind: "section", section, no });
     for (const row of section.rows) {
       no += 1;
-      if ((section.title === AS_REPORTED && !asReportedOpen) || hidden(row)) continue;
+      if ((isAsReported && (!editable || !asReportedOpen)) || hidden(row)) continue;
       lines.push({
         kind: "row",
         row,
         no,
         depth: depthOf(row),
         parent: parents.has(row.id),
-        printed: section.title !== AS_REPORTED,
+        printed: !isAsReported,
       });
       rows.push(row);
     }
@@ -133,14 +141,15 @@ export function ModelSheet({
   onPasteStatus?: (message: string) => void;
 }) {
   const [internalFolded, setInternalFolded] = useState<ReadonlySet<string>>(new Set());
-  const folded = controlledFolded ?? internalFolded;
+  const folded = editable ? (controlledFolded ?? internalFolded) : EMPTY_FOLDED;
   const [asReportedOpen, setAsReportedOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const activeEditing = editable ? editing : null;
   const [status, setStatus] = useState("");
   const table = useRef<HTMLTableElement>(null);
   const { lines, rows } = useMemo(
-    () => layout(model, folded, asReportedOpen),
-    [model, folded, asReportedOpen],
+    () => layout(model, folded, asReportedOpen, editable),
+    [model, folded, asReportedOpen, editable],
   );
   const selectedKey = selected === null ? null : keyOf(selected.rowId, selected.periodId);
   const visible =
@@ -155,22 +164,22 @@ export function ModelSheet({
 
   // A selection that a toggle or a fold has hidden is dropped.
   useEffect(() => {
-    if (selected !== null && !visible) onSelect(null);
-  }, [selected, visible, onSelect]);
+    if (editable && selected !== null && !visible) onSelect(null);
+  }, [editable, selected, visible, onSelect]);
 
   // Keyboard moves follow the selection: focus the cell it lands on, when focus is in the grid or
   // an inline edit has just closed and left it on the page body.
   useEffect(() => {
     const grid = table.current;
-    const closed = wasEditing.current && editing === null;
-    wasEditing.current = editing !== null;
-    if (selectedKey === null || editing !== null || grid === null) return;
+    const closed = wasEditing.current && activeEditing === null;
+    wasEditing.current = activeEditing !== null;
+    if (!editable || selectedKey === null || activeEditing !== null || grid === null) return;
     const active = grid.ownerDocument.activeElement;
     if (!grid.contains(active) && !(closed && active === grid.ownerDocument.body)) return;
     for (const cell of grid.querySelectorAll<HTMLElement>("[data-cell]")) {
       if (cell.dataset.cell === selectedKey) cell.focus();
     }
-  }, [selectedKey, editing]);
+  }, [editable, selectedKey, activeEditing]);
 
   const move = (rowStep: number, colStep: number) => {
     if (selected === null) return false;
@@ -194,7 +203,7 @@ export function ModelSheet({
   };
 
   const onKey = (event: KeyboardEvent, cell: CellRef, row: ModelRow) => {
-    if (editing !== null) return;
+    if (activeEditing !== null) return;
     const moved: Record<string, () => boolean> = {
       ArrowUp: () => move(-1, 0),
       ArrowDown: () => move(1, 0),
@@ -220,7 +229,7 @@ export function ModelSheet({
   };
 
   const paste = (event: ClipboardEvent) => {
-    if (!editable || selected === null || editing !== null) return;
+    if (!editable || selected === null || activeEditing !== null) return;
     const grid = parseTsvPaste(event.clipboardData.getData("text/plain"));
     const r0 = rows.findIndex((row) => row.id === selected.rowId);
     const c0 = periods.findIndex((period) => period.id === selected.periodId);
@@ -268,43 +277,65 @@ export function ModelSheet({
   };
 
   const span = periods.length + 2;
-  const stick = "sticky z-10 bg-surface-card";
+  const stick = editable ? "sticky z-10 bg-surface-card" : "bg-surface-card";
+  const topStick = editable ? "sticky top-0 z-20 " : "";
+  const subStick = editable ? "sticky top-8 z-20 " : "";
+  const colNoHead = editable ? `${stick} left-0` : stick;
+  const colTitleHead = editable ? `${stick} left-10` : stick;
+  const rowHeadCls =
+    `${colNoHead} h-8 w-10 border-b border-border-hairline px-2 text-right ` +
+    "font-mono text-xs text-text-secondary";
 
   return (
     <div className="space-y-1">
       <div
-        {...SCROLL_FOCUS}
+        {...(editable ? SCROLL_FOCUS : {})}
         role="region"
         aria-label="Model grid"
-        className="relative z-0 isolate max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card"
+        className={editable ? EDIT_WRAPPER : READER_WRAPPER}
       >
         <table
           ref={table}
-          role="grid"
+          role={editable ? "grid" : undefined}
           aria-label="Model"
           className="min-w-full border-separate border-spacing-0 text-sm"
-          onPaste={paste}
+          onPaste={editable ? paste : undefined}
         >
           <thead>
             <tr>
-              <th scope="col" className={`${stick} left-0 top-0 z-30 h-8 w-10 min-w-10`} />
-              <th scope="col" className={`${stick} left-10 top-0 z-30 h-8 min-w-56`} />
+              <th
+                scope="col"
+                className={`${colNoHead}${editable ? " top-0 z-30" : ""} h-8 w-10 min-w-10`}
+              />
+              <th
+                scope="col"
+                className={`${colTitleHead}${editable ? " top-0 z-30" : ""} h-8 min-w-56`}
+              />
               {bands(periods).map((band, index) => (
                 <th
                   key={`${band.group}${String(index)}`}
                   scope="colgroup"
                   colSpan={band.span}
-                  className={`sticky top-0 z-20 h-8 border-l border-border-hairline px-3 text-xs font-medium ${GROUP_STYLE[band.group].tone}`}
+                  className={
+                    `${topStick}h-8 border-l border-border-hairline px-3 text-xs font-medium ` +
+                    GROUP_STYLE[band.group].tone
+                  }
                 >
                   {GROUP_STYLE[band.group].title}
                 </th>
               ))}
             </tr>
             <tr>
-              <th scope="col" className={`${stick} left-0 top-8 z-30 h-8 w-10 min-w-10`} />
               <th
                 scope="col"
-                className={`${stick} left-10 top-8 z-30 h-8 min-w-56 border-b border-border-container px-3 text-left text-xs font-medium text-text-secondary`}
+                className={`${colNoHead}${editable ? " top-8 z-30" : ""} h-8 w-10 min-w-10`}
+              />
+              <th
+                scope="col"
+                className={
+                  `${colTitleHead}${editable ? " top-8 z-30" : ""} h-8 min-w-56 border-b ` +
+                  "border-border-container px-3 text-left text-xs font-medium text-text-secondary"
+                }
               >
                 Line item
               </th>
@@ -312,7 +343,10 @@ export function ModelSheet({
                 <th
                   key={period.id}
                   scope="col"
-                  className="sticky top-8 z-20 h-8 min-w-24 border-b border-l border-border-container bg-surface-card px-3 text-right"
+                  className={
+                    `${subStick}h-8 min-w-24 border-b border-l border-border-container ` +
+                    "bg-surface-card px-3 text-right"
+                  }
                 >
                   <span className="mr-2 font-mono text-xs text-text-secondary">
                     {columnLetter(model.periods.indexOf(period) + 1)}
@@ -331,11 +365,7 @@ export function ModelSheet({
                   key={line.section.id}
                   className={line.section.title === AS_REPORTED ? "print:hidden" : undefined}
                 >
-                  <td
-                    className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
-                  >
-                    {line.no}
-                  </td>
+                  <td className={rowHeadCls}>{line.no}</td>
                   <th
                     scope="rowgroup"
                     colSpan={span - 1}
@@ -364,23 +394,27 @@ export function ModelSheet({
                 </tr>
               ) : (
                 <tr key={line.row.id} className={line.printed ? undefined : "print:hidden"}>
-                  <td
-                    className={`${stick} left-0 h-8 w-10 border-b border-border-hairline px-2 text-right font-mono text-xs text-text-secondary`}
-                  >
-                    {line.no}
-                  </td>
+                  <td className={rowHeadCls}>{line.no}</td>
                   <th
                     scope="row"
-                    className={`${stick} left-10 h-8 min-w-56 whitespace-nowrap border-b border-border-hairline px-3 text-left text-sm ${isSubtotal(line.row) ? "border-t border-t-border-container font-medium text-text-primary" : "font-normal text-text-primary"}`}
+                    className={
+                      `${colTitleHead} h-8 min-w-56 whitespace-nowrap border-b ` +
+                      "border-border-hairline px-3 text-left text-sm " +
+                      (isSubtotal(line.row)
+                        ? "border-t border-t-border-container font-medium text-text-primary"
+                        : "font-normal text-text-primary")
+                    }
                     style={{
                       paddingLeft: `${String(0.75 + line.depth + (line.row.style === "indent" ? 1 : 0))}rem`,
                     }}
                   >
-                    {line.parent ? (
+                    {editable && line.parent ? (
                       <button
                         type="button"
                         aria-expanded={!folded.has(line.row.id)}
-                        aria-label={`${folded.has(line.row.id) ? "Expand" : "Collapse"} ${line.row.label}`}
+                        aria-label={
+                          `${folded.has(line.row.id) ? "Expand" : "Collapse"} ` + line.row.label
+                        }
                         className="inline-flex min-h-8 items-center gap-1 text-left"
                         onClick={() => {
                           toggleFold(line.row.id);
@@ -406,11 +440,11 @@ export function ModelSheet({
                         cellKey={key}
                         row={line.row}
                         evaluated={evaluated}
-                        selected={key === selectedKey}
-                        tabbable={key === tabKey}
-                        lit={highlighted.has(key)}
-                        flashed={flashed?.has(key) === true}
-                        editing={editing === key}
+                        selected={editable && key === selectedKey}
+                        tabbable={editable && key === tabKey}
+                        lit={editable && highlighted.has(key)}
+                        flashed={editable && flashed?.has(key) === true}
+                        editing={activeEditing === key}
                         editable={editable}
                         onSelect={() => {
                           onSelect(cell);
@@ -437,10 +471,10 @@ export function ModelSheet({
           </tbody>
         </table>
       </div>
-      {(model.asReportedTables?.length ?? 0) > 0 && (
+      {editable && (model.asReportedTables?.length ?? 0) > 0 && (
         <AsReportedTables tables={model.asReportedTables ?? []} />
       )}
-      {onPasteStatus === undefined && status !== "" && (
+      {editable && onPasteStatus === undefined && status !== "" && (
         <p role="status" className="text-xs text-text-secondary">
           {status}
         </p>
@@ -587,8 +621,8 @@ function SheetCell({
   const shown = row.formatKind === "money" ? tidyMoney(text) : text;
   const overridden = cell?.isOverridden === true;
   const scrubbed = cell?.isScrubbed === true;
-  const tone = [
-    "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums transition-colors duration-150 motion-reduce:transition-none",
+  const baseTone = [
+    CELL_BASE,
     overridden || scrubbed
       ? "text-pastel-amber-ink"
       : isRatio(row)
@@ -596,14 +630,34 @@ function SheetCell({
         : "text-text-primary",
     isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
     "border-b",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (!editable) {
+    return (
+      <td
+        data-cell={cellKey}
+        data-overridden={overridden ? "true" : undefined}
+        data-scrubbed={scrubbed ? "true" : undefined}
+        className={baseTone}
+      >
+        {shown}
+      </td>
+    );
+  }
+  const tone = [
+    baseTone,
+    "transition-colors duration-150 motion-reduce:transition-none",
     lit
       ? "bg-surface-selected ring-1 ring-inset ring-action"
       : flashed
         ? "bg-pastel-amber-fill"
         : "",
     selected ? "ring-2 ring-inset ring-action" : "",
-    editable && row.editable ? "cursor-cell" : "",
-  ].join(" ");
+    row.editable ? "cursor-cell" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <td
       role="gridcell"
@@ -618,7 +672,7 @@ function SheetCell({
       onClick={onSelect}
       onKeyDown={onKey}
       onDoubleClick={() => {
-        if (editable && row.editable) onEdit();
+        if (row.editable) onEdit();
       }}
     >
       {editing ? (

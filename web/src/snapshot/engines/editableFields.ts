@@ -51,6 +51,7 @@ const MANAGED_PREFIXES = [
   "bid:",
   "ask:",
   "rv:",
+  "rubric:",
 ] as const;
 
 export const isForbiddenKey = (key: string): boolean => FORBIDDEN_KEYS.has(key);
@@ -127,6 +128,7 @@ export const capInstrumentKey = (id: string, field: CapField): string =>
   LEGACY_CAP_FIELDS.has(field) ? `${field}:${id}` : `cap:${id}:${field}`;
 export const rvFieldKey = (group: RvGroup, index: number, field: RvField): string =>
   `rv:${group}:${String(index)}:${field}`;
+export const rubricBasisKey = (factor: string): string => `rubric:basis:${factor}`;
 const rvLegacyQuoteKey = (side: "bid" | "ask", meta: RvLegacyMeta): string =>
   `${side}:${meta.name}:${meta.figi}:${String(meta.legacyIndex)}`;
 
