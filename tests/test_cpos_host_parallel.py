@@ -477,6 +477,79 @@ def graph_base(tmp_path_factory: pytest.TempPathFactory) -> cpos.HandoffPlan:
         return _prepare(tmp_path_factory.mktemp("host-graph-base")).plan
 
 
+def _failure_loop(
+    base: cpos.HandoffPlan,
+    directory: Path,
+    ordered: tuple[str, ...],
+    execute: Callable[[HandoffTask], bytes],
+    *,
+    execution: str,
+) -> cpos._ModuleLoop:
+    request = base.model_copy(
+        update={
+            "run": base.run.model_copy(update={"requested_modules": ordered}),
+            "execution": execution,
+            "prior": None,
+            "prior_runs": (),
+            "retained_handoffs": {},
+        }
+    )
+    return cpos._ModuleLoop(
+        request=request,
+        directory=directory,
+        ordered=ordered,
+        producers={module: set() for module in ordered},
+        sources={"context": b"synthetic graph"},
+        instructions=dict.fromkeys(ordered, H2_RULE.encode()),
+        retained={},
+        execute=execute,
+        check=_check,
+        on_handoff=None,
+        events=None,
+    )
+
+
+def test_i5_reported_failure_survives_answer_pending(
+    graph_base: cpos.HandoffPlan, tmp_path: Path
+) -> None:
+    module = "TEST-0"
+    failure = RuntimeError("boom")
+
+    def execute(task: HandoffTask) -> bytes:
+        task.failed(failure)
+        return _park(task)
+
+    loop = _failure_loop(graph_base, tmp_path, (module,), execute, execution="host-session")
+    with pytest.raises(RuntimeError, match="^boom$") as raised:
+        loop.run(2)
+    assert raised.value is failure
+    assert not getattr(raised.value, "__notes__", ())
+    assert module not in loop.parked
+
+
+def test_i1_non_host_answer_pending_is_raised_as_a_failure(
+    graph_base: cpos.HandoffPlan, tmp_path: Path
+) -> None:
+    first, second = "TEST-0", "TEST-1"
+    ordered = (first, second)
+    entered = {module: Event() for module in ordered}
+    pending = {module: AnswerPending(module) for module in ordered}
+
+    def execute(task: HandoffTask) -> bytes:
+        module = task.module_id
+        sibling = second if module == first else first
+        entered[module].set()
+        assert entered[sibling].wait(WAIT), f"{sibling} did not reach execute"
+        raise pending[module]
+
+    loop = _failure_loop(graph_base, tmp_path, ordered, execute, execution="synthetic")
+    with pytest.raises(AnswerPending) as raised:
+        loop.run(2)
+    assert raised.value is pending[first]
+    assert loop.failures == pending
+    assert not loop.parked
+
+
 def test_i2_worker_that_parks_between_landing_and_dispatch_keeps_its_slot(
     graph_base: cpos.HandoffPlan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
