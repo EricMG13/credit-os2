@@ -1,9 +1,16 @@
 type FileLink = { label: string; href: string; sha256?: string };
-type RawFileLink = { label?: unknown; href?: unknown; sha256?: unknown };
 type InFlightList = { promise: Promise<FileLink[]>; signal?: AbortSignal };
 
 const NOT_LISTED = "The original model and calculation files could not be listed.";
 const MAX_PRELOADED_LISTS = 20;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
 
 /**
  * Validates that an artifact href is a clean same-origin root-relative path without traversal,
@@ -47,30 +54,25 @@ function rememberList(folder: string, files: FileLink[]) {
 async function requestArtifactList(folder: string, signal?: AbortSignal): Promise<FileLink[]> {
   const response = await fetch(`/connected/artifacts/${encodeURIComponent(folder)}`, { signal });
   if (!response.ok) throw new Error(NOT_LISTED);
-  const data = (await response.json()) as {
-    files?: readonly (RawFileLink | null | undefined)[];
-  };
-  if (!Array.isArray(data.files)) throw new Error(NOT_LISTED);
+  const data: unknown = await response.json();
+  if (!isRecord(data) || !isUnknownArray(data.files)) throw new Error(NOT_LISTED);
   const files: FileLink[] = [];
   for (const item of data.files) {
-    if (typeof item !== "object" || item === null) {
+    if (!isRecord(item)) {
       console.warn("Rejected malformed artifact entry.", item);
       continue;
     }
-    if (typeof item.label !== "string" || typeof item.href !== "string") {
+    const { label, href: rawHref, sha256 } = item;
+    if (typeof label !== "string" || typeof rawHref !== "string") {
       console.warn("Rejected incomplete artifact entry.", item);
       continue;
     }
-    const href = safeArtifactHref(item.href);
+    const href = safeArtifactHref(rawHref);
     if (!href) {
-      console.warn("Rejected unsafe artifact href.", item.href);
+      console.warn("Rejected unsafe artifact href.", rawHref);
       continue;
     }
-    files.push(
-      typeof item.sha256 === "string"
-        ? { label: item.label, href, sha256: item.sha256 }
-        : { label: item.label, href },
-    );
+    files.push(typeof sha256 === "string" ? { label, href, sha256 } : { label, href });
   }
   if (data.files.length > 0 && files.length === 0) {
     console.warn("All artifact links were rejected for run.", folder);
