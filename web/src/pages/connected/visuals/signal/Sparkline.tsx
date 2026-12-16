@@ -14,7 +14,18 @@ function decimal(value: string): Decimal {
   return { coefficient: negative ? -coefficient : coefficient, scale: fraction.length };
 }
 
-function normalizedPositions(values: readonly (string | null)[]): (number | null)[] {
+function scaleDecimalSeries(
+  values: readonly (string | null)[],
+  componentName: "Sparkline" | "MiniColumns",
+  requireFinite = false,
+): { scaled: (bigint | null)[]; low: bigint; high: bigint } {
+  for (const value of values)
+    if (value !== null && !DECIMAL.test(value))
+      throw new RangeError(`${componentName}: "${value}" is not a plain decimal figure`);
+  if (requireFinite)
+    for (const value of values)
+      if (value !== null && !Number.isFinite(Number(value)))
+        throw new RangeError(`${componentName}: "${value}" is not a finite number`);
   const parsed = values.map((value) => (value === null ? null : decimal(value)));
   const scale = parsed.reduce((largest, value) => Math.max(largest, value?.scale ?? 0), 0);
   const scaled = parsed.map((value) =>
@@ -27,6 +38,11 @@ function normalizedPositions(values: readonly (string | null)[]): (number | null
     if (value < low) low = value;
     if (value > high) high = value;
   }
+  return { scaled, low, high };
+}
+
+function normalizedPositions(values: readonly (string | null)[]): (number | null)[] {
+  const { scaled, low, high } = scaleDecimalSeries(values, "Sparkline", true);
   const range = high - low;
   const precision = 1_000_000_000_000_000n;
   return scaled.map((value) =>
@@ -61,14 +77,6 @@ export function Sparkline({
     throw new RangeError(
       `Sparkline: ${String(width)} x ${String(height)} leaves no room inside the ${String(INSET)} px inset`,
     );
-  for (const value of values)
-    if (value !== null && !DECIMAL.test(value))
-      throw new RangeError(`Sparkline: "${value}" is not a plain decimal figure`);
-  values.forEach((value) => {
-    if (value === null) return null;
-    const n = Number(value);
-    if (!Number.isFinite(n)) throw new RangeError(`Sparkline: "${value}" is not a finite number`);
-  });
   const positions = normalizedPositions(values);
   const stated = positions.flatMap((n) => (n === null ? [] : [n]));
   if (stated.length < 2) return null;
@@ -174,21 +182,7 @@ export function MiniColumns({
   colour: string;
   label: string;
 }) {
-  for (const value of values)
-    if (value !== null && !DECIMAL.test(value))
-      throw new RangeError(`MiniColumns: "${value}" is not a plain decimal figure`);
-  const parsed = values.map((value) => (value === null ? null : decimal(value)));
-  const scale = parsed.reduce((largest, value) => Math.max(largest, value?.scale ?? 0), 0);
-  const scaled = parsed.map((value) =>
-    value === null ? null : value.coefficient * 10n ** BigInt(scale - value.scale),
-  );
-  const stated = scaled.flatMap((value) => (value === null ? [] : [value]));
-  let low = stated[0] ?? 0n;
-  let high = low;
-  for (const value of stated) {
-    if (value < low) low = value;
-    if (value > high) high = value;
-  }
+  const { scaled, low, high } = scaleDecimalSeries(values, "MiniColumns");
   const verticalInset = 1;
   const width = 60;
   const height = 18;

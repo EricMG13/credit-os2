@@ -491,8 +491,4 @@ export function withUnit(text: string, unit: string) {
 }
 
 /** The chart title the store publishes for a `Chart data:` heading ("Peer range — multiples"), or null. */
-export function chartTitleOf(heading: string) {
-  if (!heading.startsWith("Chart data: ")) return null;
-  const name = heading.slice("Chart data: ".length).trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
+export { chartTitleOf } from "./earningsQualityData";
