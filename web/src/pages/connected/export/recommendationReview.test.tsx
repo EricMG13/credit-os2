@@ -52,8 +52,8 @@ describe.each([
 
 it("keeps the rail's existing Credit Snapshot entry beside the review", () => {
   rail(tripped);
-  expect(screen.getByRole("link", { name: /Credit Snapshot/ })).toHaveAttribute(
-    "href",
-    "#deliverables",
-  );
+  const entry = screen.getByRole("link", { name: /Credit Snapshot/ });
+  expect(entry).toHaveAttribute("href", "#deliverables");
+  expect(entry).toHaveTextContent("HTML");
+  expect(entry).not.toHaveTextContent("XLSX");
 });

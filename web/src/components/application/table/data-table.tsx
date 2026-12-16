@@ -60,7 +60,9 @@ export interface DataTableProps<Row> {
   /**
    * A row for which this returns an element is drawn as one cell across every column, and
    * `cell` is not called for it: a group header, or the open part of an expanded row. A full
-   * row is as tall as its content, not `rowHeight`.
+   * row is as tall as its content, not `rowHeight`. When the returned element carries
+   * `data-full-row="group"`, its row and spanning cell take `bg-surface-subtle` and hairline
+   * top/bottom borders.
    */
   fullRow?: (row: Row) => ReactNode;
   /**
@@ -265,9 +267,23 @@ export function DataTable<Row>({
           const open = fullRow?.(row);
           const id = rowId(row);
           if (isValidElement(open)) {
+            const props = open.props as { "data-full-row"?: unknown } | null;
+            const isGroup = props?.["data-full-row"] === "group";
             return (
-              <Table.Row key={id} id={id} className="h-auto" render={rowRender(rowIndex?.(row))}>
-                <Table.Cell colSpan={columns.length}>{open}</Table.Cell>
+              <Table.Row
+                key={id}
+                id={id}
+                className={cx("h-auto", isGroup && "bg-surface-subtle hover:bg-surface-subtle")}
+                render={rowRender(rowIndex?.(row))}
+              >
+                <Table.Cell
+                  colSpan={columns.length}
+                  className={
+                    isGroup ? "border-y border-border-hairline bg-surface-subtle" : undefined
+                  }
+                >
+                  {open}
+                </Table.Cell>
               </Table.Row>
             );
           }

@@ -1,37 +1,49 @@
-// Settings, AI and cost (mock frames 7, 8 and 9). Expected wording and sample values are the frames';
-// the toggles' reason is decision 0006 ruling 21.
+// Settings, AI (mock frames 7, 8 and 9, updated for no UI prices/spend bars and non-monetary
+// statusNote); the toggles' reason is decision 0006 ruling 21.
 import { screen } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { show, page } from "./test-helpers";
 
 const switches = () => page().getAllByRole("switch");
 const REASON = "The switches show the state of each part. They cannot be changed here.";
-/** The sentence this section used to draw in every state; it is false once a cap is set. */
+/** The sentence this section used to draw in every state; it is false once enabled. */
 const OLD_CAP_CLAIM = "AI parts stay off until the owner sets a cap.";
 const PARTS = ["AI line on stories", "Signal strength", "Digests"];
+const DAY_FULL_NOTE =
+  "Digests have made today's 50 model calls, the most a day allows; the others are written after 00:00 UTC.";
+const INVALID_NOTE =
+  "2 stories this month had AI output that failed its check and show no AI line.";
+const CAPPED_TEXT =
+  "Stories arrive with no AI line and no signal strength, and digests are paused until 1 December. Only the owner can adjust the limit.";
 
-/** A copy of the fixture whose scene `id` has spend replaced (null means no reading). */
-function withSpend(id: string, spend: unknown): unknown {
+/** A copy of the fixture whose scene `id` has settings.ai fields replaced. */
+function withAi(id: string, patch: Record<string, unknown>): unknown {
   const copy = structuredClone(fixture.slice);
   const scene = copy.scenes.find((s) => s.id === id);
   if (scene === undefined) throw new Error("the fixture holds the scene");
-  Object.assign(scene.snapshot.settings.ai, { spend });
+  Object.assign(scene.snapshot.settings.ai, patch);
   return copy;
 }
 
-describe("AI and cost with AI on (frame 7)", () => {
-  it("draws the intro, the spend as a bar with the delivered label, its note and the switches on", () => {
-    show("/signal/ai-on/settings/ai");
-    expect(page().getByRole("heading", { level: 2, name: "AI and cost" })).toBeTruthy();
+describe("AI settings with AI on (frame 7)", () => {
+  it("draws heading, intro, statusNote, and disabled switches without a spend bar", () => {
+    const statusNote = `${DAY_FULL_NOTE} ${INVALID_NOTE}`;
+    const { container } = show(
+      "/signal/ai-on/settings/ai",
+      withAi("ai-on", { spend: null, statusNote }),
+    );
+    expect(page().getByRole("heading", { level: 2, name: "AI" })).toBeTruthy();
+    expect(page().queryByRole("heading", { level: 2, name: "AI and cost" })).toBeNull();
     expect(
       page().getByText(
         "Opening or refreshing a page never calls a model. These parts do, when a story arrives or a digest is due.",
       ),
     ).toBeTruthy();
-    expect(page().getByText("Spend in November · Monthly Signal AI cap")).toBeTruthy();
-    const bar = page().getByRole("progressbar");
-    expect(bar).toHaveAccessibleName("USD 6.40 of USD 15.00");
-    expect(page().getByText("The cap resets on 1 December.")).toBeTruthy();
+    const note = page().getByText(statusNote);
+    expect(note).toBeTruthy();
+    expect(note.className).toContain("text-text-secondary");
+    expect(page().queryByRole("progressbar")).toBeNull();
+    expect(container.textContent).not.toMatch(/USD|Spend in|Monthly Signal AI|cap resets|n\.a\./i);
     expect(page().queryByRole("alert")).toBeNull();
     expect(page().queryByRole("status")).toBeNull();
     expect(switches().map((s) => (s as HTMLInputElement).checked)).toEqual([true, true, true]);
@@ -40,43 +52,59 @@ describe("AI and cost with AI on (frame 7)", () => {
     ).toBeTruthy();
   });
 
-  it("draws no percentage anywhere, and positions the bar by the delivered position only", () => {
+  it("suppresses any spend block or USD text even if a fixture carries spend data", () => {
     const { container } = show("/signal/ai-on/settings/ai");
-    expect(container.textContent).not.toMatch(/\d\s*%/);
-    const bar = page().getByRole("progressbar");
-    expect(bar.getAttribute("aria-valuenow")).toBe("0.43");
-    expect(bar.getAttribute("aria-valuemax")).toBe("1");
-    expect((bar.firstElementChild as HTMLElement).style.transform).toBe("translateX(-57%)");
+    expect(page().queryByRole("progressbar")).toBeNull();
+    expect(container.textContent).not.toMatch(/USD|Spend in|Monthly Signal AI|cap resets|n\.a\./i);
   });
 });
 
-describe("AI and cost with AI off (frame 8)", () => {
-  it("draws the info alert with the delivered notice, the spend and every switch off", () => {
-    show("/signal/main/settings/ai");
+describe("AI settings with AI off (frame 8)", () => {
+  it("draws the info alert with non-monetary notice, zero spend bar and every switch off", () => {
+    const { container } = show(
+      "/signal/main/settings/ai",
+      withAi("main", {
+        spend: null,
+        statusNote: null,
+        notice: {
+          title: "AI is off",
+          text: "Stories arrive with no AI line and no signal strength, and digests are paused.",
+        },
+      }),
+    );
     expect(page().getByText("Opening or refreshing a page never calls a model.")).toBeTruthy();
     const alert = page().getByRole("status");
     expect(alert).toHaveTextContent("AI is off");
     expect(alert).toHaveTextContent(
-      "Stories arrive with no AI line and no signal strength, and digests are paused. Nothing more is spent while it is off.",
+      "Stories arrive with no AI line and no signal strength, and digests are paused.",
     );
-    expect(page().getByRole("progressbar")).toHaveAccessibleName("USD 6.40 of USD 15.00");
-    expect(page().queryByText("The cap resets on 1 December.")).toBeNull();
+    expect(alert).not.toHaveTextContent(/spent|USD/i);
+    expect(page().queryByRole("progressbar")).toBeNull();
+    expect(container.textContent).not.toMatch(/USD|Spend in|Monthly Signal AI|cap resets|n\.a\./i);
     expect(switches().map((s) => (s as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect(page().getByText("Scheduled briefs.")).toBeTruthy();
   });
 });
 
-describe("AI and cost at its cap (frame 9)", () => {
-  it("draws the warning alert saying when AI resumes, a full bar and the switches still on", () => {
-    show("/signal/ai-capped/settings/ai");
-    const alert = page().getByRole("alert");
-    expect(alert).toHaveTextContent("AI has reached its cap for November");
-    expect(alert).toHaveTextContent(
-      "Stories arrive with no AI line and no signal strength, and digests are paused until 1 December. Only the owner can raise the cap.",
+describe("AI settings at its monthly limit (frame 9)", () => {
+  it("draws warning alert for resume date, disabled switches, and no spend bar", () => {
+    const { container } = show(
+      "/signal/ai-capped/settings/ai",
+      withAi("ai-capped", {
+        spend: null,
+        statusNote: INVALID_NOTE,
+        notice: {
+          title: "AI has reached its monthly limit for November",
+          text: CAPPED_TEXT,
+        },
+      }),
     );
-    const bar = page().getByRole("progressbar");
-    expect(bar).toHaveAccessibleName("USD 15.00 of USD 15.00");
-    expect(bar.getAttribute("aria-valuenow")).toBe("1");
+    const alert = page().getByRole("alert");
+    expect(alert).toHaveTextContent("AI has reached its monthly limit for November");
+    expect(alert).toHaveTextContent(CAPPED_TEXT);
+    expect(page().getByText(INVALID_NOTE)).toBeTruthy();
+    expect(page().queryByRole("progressbar")).toBeNull();
+    expect(container.textContent).not.toMatch(/USD|Spend in|Monthly Signal AI|n\.a\./i);
     expect(switches().map((s) => (s as HTMLInputElement).checked)).toEqual([true, true, true]);
   });
 });
@@ -101,23 +129,23 @@ describe("the AI parts' switches", () => {
     show("/signal/no-topics/settings/ai");
     expect(page().queryByRole("switch")).toBeNull();
     expect(page().queryByText(REASON)).toBeNull();
+    expect(page().queryByRole("progressbar")).toBeNull();
     expect(page().getByRole("status")).toHaveTextContent("AI is off");
   });
 });
 
-describe("a spend with no reading", () => {
-  it("draws n.a. in place of the bar and keeps the switches", () => {
-    show("/signal/main/settings/ai", withSpend("main", null));
-    expect(page().queryByRole("progressbar")).toBeNull();
-    expect(page().getByText("Monthly Signal AI spend")).toBeTruthy();
-    expect(page().getByText("n.a.")).toBeTruthy();
-    expect(switches()).toHaveLength(3);
+describe("AI settings slice validation", () => {
+  it("refuses a malformed statusNote with its path", () => {
+    show("/signal/main/settings/ai", withAi("main", { statusNote: 42 }));
+    expect(
+      screen.getByText("scenes[0].snapshot.settings.ai.statusNote: expected a string or null"),
+    ).toBeInTheDocument();
   });
 
-  it("refuses a malformed AI state with its path", () => {
+  it("refuses a malformed spend position with its path", () => {
     show(
       "/signal/main/settings/ai",
-      withSpend("main", { title: "t", label: "l", note: null, position: 2 }),
+      withAi("main", { spend: { title: "t", label: "l", note: null, position: 2 } }),
     );
     expect(
       screen.getByText(
@@ -127,7 +155,7 @@ describe("a spend with no reading", () => {
   });
 });
 
-describe("AI and cost for a reader", () => {
+describe("AI settings for a reader", () => {
   it("says the section is for writers", () => {
     show("/signal/reader/settings/ai");
     expect(page().getByText("This section is for writers")).toBeTruthy();

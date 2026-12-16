@@ -23,8 +23,6 @@ export type LibraryCellRender = {
   reportFolder?: (row: LibraryTableRow) => string | null;
   /** The Open link and "View in Coverage" link. */
   open: (row: LibraryTableRow) => ReactNode;
-  /** The figure's one source control. Optional: a caller without a source reader draws none. */
-  trace?: (figure: FigureCell, row: LibraryTableRow) => ReactNode;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
   gap?: (row: LibraryTableRow, field: string, reason: string, withValue?: boolean) => ReactNode;
   /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
@@ -119,7 +117,6 @@ function figureCell(
       <span className="inline-flex items-center gap-2 whitespace-nowrap">
         <span>{displayNumber(figure.value, figure.unit, "table")}</span>
         {figure.change !== undefined && figure.prior !== undefined ? render.delta(figure) : null}
-        {render.trace?.(figure, row)}
       </span>
     );
   });
