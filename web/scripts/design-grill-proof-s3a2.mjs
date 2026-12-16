@@ -10,13 +10,15 @@ const NO_SETTINGS_PRICE =
   /USD|\p{Sc}\s*\d|\b(?:caps?|budgets?|pricing|prices?|spend\w*|spent|costs?|paid)\b/iu;
 
 const fits = (page) =>
-  page.locator("main").evaluate(
-    (main) =>
-      document.documentElement.scrollWidth <= window.innerWidth &&
-      [main, ...main.querySelectorAll("section, nav, label, .overflow-x-auto")].every(
-        (element) => element.scrollWidth <= element.clientWidth + 1,
-      ),
-  );
+  page
+    .locator("main")
+    .evaluate(
+      (main) =>
+        document.documentElement.scrollWidth <= window.innerWidth &&
+        [main, ...main.querySelectorAll("section, nav, label, .overflow-x-auto")].every(
+          (element) => element.scrollWidth <= element.clientWidth + 1,
+        ),
+    );
 
 async function shot(page, artifacts, channel, theme, width, name) {
   await page.locator(`html[data-theme=${theme}]`).waitFor();
@@ -83,11 +85,8 @@ async function checkOpsPages(page, endpoint, theme, width, artifacts, channel) {
   await page.goto(new URL("/admin", endpoint).href);
   const pathways = page.getByRole("region", { name: "Configured pathways" });
   await pathways.getByRole("columnheader", { name: "Pathway", exact: true }).waitFor();
-  const headers = await pathways.getByRole("columnheader").allInnerTexts();
-  assert.deepEqual(
-    headers.map((text) => text.trim()),
-    ["Pathway", "Base modules"],
-  );
+  const headers = (await pathways.getByRole("columnheader").allInnerTexts()).map((t) => t.trim());
+  assert.deepEqual(headers, ["Pathway", "Base modules"]);
   assert.doesNotMatch(await pathways.innerText(), /Unavailable/i);
   assert.doesNotMatch(await page.locator("main").innerText(), NO_OPS_PRICE);
   await shot(page, artifacts, channel, theme, width, "admin");
@@ -122,7 +121,8 @@ async function checkOpsPages(page, endpoint, theme, width, artifacts, channel) {
     const response = await route.fetch();
     assert.ok(response.ok());
     const meta =
-      '<meta name="credit-os-mode" content="live"><meta name="credit-os-signal" content="on"><meta name="credit-os-sign-in" content="on">';
+      '<meta name="credit-os-mode" content="live"><meta name="credit-os-signal" content="on">' +
+      '<meta name="credit-os-sign-in" content="on">';
     const body = (await response.text()).replace("<head>", `<head>${meta}`);
     await route.fulfill({ contentType: "text/html", body });
   });
