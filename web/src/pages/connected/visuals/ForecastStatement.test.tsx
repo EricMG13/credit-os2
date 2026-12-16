@@ -971,7 +971,7 @@ it("lays out the lender model with exact endpoints, credit marks and a separate 
     "Measure",
     "Actual",
     "Forecast · Base case",
-    "Δ computed",
+    "Δ",
     "Trend",
     "LTM A",
     "FY26E",

@@ -97,9 +97,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const MAT_ALL =
-  "USD millions · Unstacked annual bars|EUR millions · Unstacked annual bars|computed|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
+  "USD millions · Unstacked annual bars|EUR millions · Unstacked annual bars|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
 
-it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppression, and recovery", async () => {
+it("renders X-axis maturities, partial badges, covenants, G-5 suppression, and recovery", async () => {
   const q = { rows, totalCount: 3, excludedCounts: { unverified: 1, preview: 0, missing: 0 } };
   const ok = (data: unknown) =>
     Response.json({ schemaVersion: 2, snapshotRevision: "rev", warnings: z, data });
@@ -114,6 +114,7 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
   const li = chart.querySelectorAll("li");
   expect(`${li[0]?.textContent ?? ""}${li[1]?.textContent ?? ""}`).toMatch(/FY2026.*FY2027/);
   hasAll(matCard, MAT_ALL);
+  expect(within(matCard).queryByText("computed")).toBeNull();
   expect(within(matCard).getByText(/Financial foundation schedule ends/)).toBeVisible();
   expect(within(matCard).queryByText("100 USD millions")).toBeNull();
   const covCard = reg("Covenants & headroom");

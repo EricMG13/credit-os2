@@ -1,6 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { BentoCard } from "@/components/kit/Bento";
 import { ChartFrame } from "./ChartFrame";
+import { ChartPrintContext } from "./ChartPrintContext";
 
 const body = () => <p>body</p>;
 
@@ -125,5 +127,43 @@ describe("ChartFrame", () => {
       </ChartFrame>,
     );
     expect(screen.getByRole("heading", { level: 3, name: "Net debt path" })).toBeInTheDocument();
+  });
+
+  const frameBody = (view: "chart" | "table") =>
+    view === "chart" ? <div data-testid="plot">Plot</div> : <table aria-label="Data" />;
+
+  it("renders children('table') in a hairline panel when expanded, not in Table or print", () => {
+    render(
+      <BentoCard size="chart" title="Net debt path" expandable>
+        <ChartFrame title="Net debt path">{frameBody}</ChartFrame>
+      </BentoCard>,
+    );
+    expect(screen.queryByRole("table", { name: "Data" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Net debt path" }));
+    expect(screen.getByTestId("plot")).toBeVisible();
+    const detail = screen.getByRole("table", { name: "Data" });
+    expect(detail).toBeVisible();
+    expect(detail.parentElement).toHaveClass("border-t", "border-border-hairline", "pt-3");
+
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(screen.queryByTestId("plot")).toBeNull();
+    expect(screen.getAllByRole("table", { name: "Data" })).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Figure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Net debt path" }));
+    expect(screen.queryByRole("table", { name: "Data" })).toBeNull();
+  });
+
+  it("does not duplicate children('table') under ChartPrintContext when expanded", () => {
+    render(
+      <ChartPrintContext.Provider value>
+        <BentoCard size="chart" title="Net debt path" expandable>
+          <ChartFrame title="Net debt path">{frameBody}</ChartFrame>
+        </BentoCard>
+      </ChartPrintContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Expand Net debt path" }));
+    expect(screen.getByTestId("plot")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Data" })).toBeNull();
   });
 });

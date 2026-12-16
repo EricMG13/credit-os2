@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useBentoExpanded } from "@/components/kit/Bento";
 import { Segmented } from "@/components/kit/Segmented";
 import { PublishedSource } from "@/pages/connected/report/PublishedTrace";
 import { ChartPrintContext } from "./ChartPrintContext";
@@ -35,6 +36,7 @@ export function ChartFrame({
     setDrawnIn(true);
   }, []);
   const print = useContext(ChartPrintContext);
+  const expanded = useBentoExpanded();
   const hasSubtitle = subtitle !== undefined && subtitle !== "";
   const titleId = useId();
   const subtitleId = useId();
@@ -110,6 +112,9 @@ export function ChartFrame({
         </RevealFigure>
       ) : (
         children("table")
+      )}
+      {expanded && !print && view === "chart" && (
+        <div className="border-t border-border-hairline pt-3">{children("table")}</div>
       )}
       {print && note !== undefined && (
         // Print has no pane to read the note in: its unit and qualification stay under the chart.

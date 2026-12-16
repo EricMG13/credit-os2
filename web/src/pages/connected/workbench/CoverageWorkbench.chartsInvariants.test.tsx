@@ -97,7 +97,7 @@ it.each([
   await screen.findByRole("table", { name: "Monitor Summary Table" });
   const plot = within(await scatter());
   change("X axis", "rec.credit_score");
-  const toggle = plot.getByRole("checkbox", { name: "Show OLS fit (computed)" });
+  const toggle = plot.getByRole("checkbox", { name: "Show OLS fit" });
   expect(toggle).not.toBeChecked();
   expect(plot.queryByLabelText("OLS fitted line")).toBeNull();
   fireEvent.click(toggle);

@@ -23,6 +23,7 @@ import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
 import { checkMotionS4 } from "./motion-proof-s4.mjs";
+import { checkDesignGrillS6b } from "./design-grill-proof-s6b.mjs";
 import { checkMotionS5b } from "./motion-proof-s5b.mjs";
 import { checkMotionS7b } from "./motion-proof-s7b.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
@@ -3308,6 +3309,9 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} design-grill S6b provenance and expand proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s6b", checkDesignGrillS6b),
+  );
 }
 
 async function checkMotionWithFinishedRun(channel, envName, slice, check) {

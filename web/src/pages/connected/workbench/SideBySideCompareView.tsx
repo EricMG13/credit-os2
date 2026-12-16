@@ -31,7 +31,6 @@ const theme = (group: string) => {
 };
 const groups = [...new Set(columns.map((field) => theme(field.group)))];
 const option = (key: string, label: string) => h("option", { key, value: key }, label);
-const computed = <span className="cs-cov-computed">computed</span>;
 const exact = (value: string | number | null | undefined, unit?: string) =>
   [value, unit].filter((v) => v != null).join(" ");
 function effectiveRatioPeriod(row: Column, fieldId: string, pk: string | null): string | null {
@@ -63,7 +62,7 @@ function deltaCell(r: Column, b: Column | undefined, f: grid.ScreenerColumn, pk:
       <p>{equation}</p>
     </Expanding>
   );
-  const note = delta != null && h("div", null, computed, details);
+  const note = delta != null && h("div", null, details);
   return h(
     "div",
     { className: "text-caption text-text-small-strong" },
@@ -123,7 +122,7 @@ export function SideBySideCompareView(props: Props) {
       const trace =
         row.traceId && pillButton("Trace", { onClick: onTrace.bind(null, row.traceId) });
       const delta = deltaCell(row, benchmark, field, pk);
-      return h("td", { key: row.key }, text, " ", shown.computed && computed, delta, trace);
+      return h("td", { key: row.key }, text, " ", delta, trace);
     });
     return h("tr", { key: field.id }, h("th", { scope: "row" }, field.label), cells);
   };
