@@ -75,9 +75,7 @@ it("keeps RemovableChips in-flow until the last exiting chip finishes", async ()
       <MotionConfig reducedMotion={reduced ? "always" : "user"}>
         <RemovableChips
           label="Active filters"
-          className={(vis) =>
-            vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0"
-          }
+          className={(vis) => (vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0")}
           items={items.map((label) => ({ key: label, label, onRemove: clear }))}
           focusFallback={() => null}
         />
