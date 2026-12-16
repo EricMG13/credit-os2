@@ -1,9 +1,7 @@
-"""Who may see a run's cost figures, and the one place a reply loses them.
+"""Cost-visibility gate for UI endpoints (`AK-DG9`).
 
-Spec 2026-12-07-last-items section 6.3, rules C1, C2 and C8: only an Admin sees a cap, an
-estimate or a spend. With sign-in off there are no roles and the figures show as before (S-C1).
-Where sign-in is on, an account that cannot be resolved is not an Admin (fail closed).
-"""
+Every UI response strips monetary cost figures for all accounts (signed in or sign-in off),
+while backend cap binding and on-disk audit records remain intact."""
 
 from __future__ import annotations
 
@@ -35,10 +33,9 @@ COST_KEYS = frozenset(
 
 
 def may_see_costs(accounts: Path | None, account: store.Account | None) -> bool:
-    """True with sign-in off (``accounts`` is None); otherwise only for an enabled Admin."""
-    if accounts is None:
-        return True
-    return account is not None and not account.disabled and account.profile_type == "admin"
+    """Cost figures are never shown in the UI (`AK-DG9`)."""
+    del accounts, account
+    return False
 
 
 def without_costs(reply: Mapping[str, Any]) -> dict[str, Any]:

@@ -81,6 +81,8 @@ export const Tooltip = ({
   offset = 6,
   crossOffset,
   placement = "top",
+  shouldFlip = true,
+  containerPadding = 8,
   onOpenChange,
   ...tooltipProps
 }: TooltipProps) => {
@@ -103,6 +105,8 @@ export const Tooltip = ({
         {...tooltipProps}
         offset={offset}
         placement={placement}
+        shouldFlip={shouldFlip}
+        containerPadding={containerPadding}
         crossOffset={crossOffset ?? calculatedCrossOffset}
         className={({ isEntering, isExiting }) =>
           cx(isEntering && "ease-out animate-in", isExiting && "ease-in animate-out")
@@ -111,7 +115,7 @@ export const Tooltip = ({
         {({ isEntering, isExiting }) => (
           <div
             className={cx(
-              "z-50 flex max-w-xs origin-(--trigger-anchor-point) flex-col items-start gap-1 rounded-lg bg-primary-solid px-3 shadow-lg will-change-transform",
+              "z-50 flex max-w-xs origin-(--trigger-anchor-point) flex-col items-start gap-1 rounded-lg bg-primary-solid px-3 shadow-2 will-change-transform",
               description ? "py-3" : "py-2",
 
               isEntering &&

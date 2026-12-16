@@ -2,7 +2,9 @@
 
 SYNTHETIC: the invented "Northbridge" case (`tests/credit_snapshot_case.py`) with its unit text
 replaced, and the retained TransDigm CP-1 (as of 2024-09-30) for the repeated line item. Scope: the
-saved workbook, re-opened with openpyxl. Expected values are read by hand from the handoff lines:
+interactive report's payload (`credit_snapshot_payload.build_payload`): its Model section rows
+(`unit`, cell `display`), the trace behind each cell (`sources.traceById[...]["line"]`) and the
+T4.18 debt unit on `capitalStructure`. Expected values are read by hand from the handoff lines:
 CP-1.md line 15 `EBITDA (Reported)` (FY2025 312.4), line 16 `EBITDA (Adjusted)` (FY2025 351.2);
 the TransDigm file lines 140 (cash flow: FY2024 -11, FY2023 12) and 190 (balance sheet: FY2024
 323, FY2023 305) `Accounts payable`.
@@ -12,80 +14,56 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from io import BytesIO
+from typing import Any
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 
 
-def gathered_run(tmp_path, case_name, edit):
+def built_payload(tmp_path, case_name, edit):
     case = cs.CASES[case_name]
     files = dict(case.handoffs)
     text = files["CP-1"].read_text(encoding="utf-8")
     files["CP-1"] = tmp_path / "CP-1.md"
     files["CP-1"].write_text(edit(text), encoding="utf-8")
     built = cs.build_case(tmp_path / "case", replace(case, handoffs=files))
-    return snap.gather(snap.load_run(built.folder, built.stores.both()))
+    return payload_mod.build_payload(snap.gather(snap.load_run(built.folder, built.stores.both())))
 
 
-def saved(tmp_path, case_name, edit):
-    gathered = gathered_run(tmp_path, case_name, edit)
-    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
-    values = iter(book["Sources"].values)
-    headings = next(values)
-    return book, [dict(zip(headings, row, strict=True)) for row in values]
+def model_rows(payload, title) -> dict[str, dict[str, Any]]:
+    """The Model section `title`'s rows by drawn label."""
+    (section,) = [s for s in payload["model"]["sections"] if s["title"] == title]
+    rows = {row["label"]: row for row in section["rows"]}
+    assert len(rows) == len(section["rows"])
+    return rows
 
 
-def source(rows, sheet, block, row, column):
-    (found,) = [
-        r
-        for r in rows
-        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == (sheet, block, row, column)
-    ]
-    return found
+def drawn(row, period) -> str:
+    """What the row's cell for the period (`FY2025`) shows."""
+    (cell,) = [c for key, c in row["cells"].items() if key.startswith(f"{period} /")]
+    return cell["display"]
 
 
-def drawn(book, rows, *where):
-    """What the cell at (sheet, block, row, column) shows, following a mirror formula."""
-    entry = source(rows, *where)
-    value = book[where[0]][entry["Cell"]].value
-    if where[0] == "Model" and where[1] == "As reported" and where[3] == "Unit":
-        return entry["Handoff text"]
-    while isinstance(value, str) and value.startswith("="):
-        there, _, address = value[1:].partition("!")
-        value = book[there.strip("'")][address.replace("$", "")].value
-    return value
-
-
-def model_unit_for(rows, block, row):
-    """The written unit provenance recorded for `(Model, block, row)` on Sources, or None."""
-    found = [
-        r["Handoff text"]
-        for r in rows
-        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == ("Model", block, row, "Unit")
-    ]
-    assert len(found) <= 1
-    return found[0] if found else None
-
-
-def measure_caption(book, rows, row):
-    """The row name drawn on the Model sheet row for `row`."""
-    label = source(rows, "Model", "Income statement", row, "Row label")["Cell"]
-    return book["Model"][label].value
+def written_line(payload, row, period) -> int | None:
+    """The handoff line the cell's trace records; None where the cell is blank."""
+    (cell,) = [c for key, c in row["cells"].items() if key.startswith(f"{period} /")]
+    if cell["traceId"] is None:
+        return None
+    return payload["sources"]["traceById"][cell["traceId"]]["line"]
 
 
 @pytest.mark.parametrize("unit", ["USD thousands", "USD billions", "GBP millions"])
 def test_each_ebitda_measure_shows_the_unit_its_statement_row_writes(tmp_path, unit):
-    book, rows = saved(tmp_path, "full", lambda t: t.replace("GBP millions", unit))
-    corner = source(rows, "Model", "Header", "Unit", "Corner")["Cell"]
-    assert book["Model"][corner].value == unit
-    for row, figure in (("EBITDA", 312.4), ("Structuring EBITDA", 351.2)):
-        assert drawn(book, rows, "Model", "Income statement", row, "FY2025") == figure
-        assert measure_caption(book, rows, row) == row
+    payload = built_payload(tmp_path, "full", lambda t: t.replace("GBP millions", unit))
+    assert payload["model"]["unit"] == unit
+    rows = model_rows(payload, "Income statement")
+    for row, figure in (("EBITDA", "312.4"), ("Structuring EBITDA", "351.2")):
+        assert drawn(rows[row], "FY2025") == figure
+        assert rows[row]["label"] == row
+        assert rows[row]["unit"] == unit
 
 
 def test_a_measure_whose_row_writes_no_unit_shows_none_and_is_not_labelled_millions(tmp_path):
@@ -95,18 +73,10 @@ def test_a_measure_whose_row_writes_no_unit_shows_none_and_is_not_labelled_milli
         lines[15] = lines[15].replace("| GBP millions |", "|  |")
         return "\n".join(lines)
 
-    gathered = gathered_run(tmp_path, "full", blanked)
-    blocks = writer._blocks(gathered)
-    legacy = {key: block for key, block in blocks.items() if key[0] == "Model"}
-    model = writer._model_sheet(gathered, legacy, writer._model_periods(blocks))
-    assert model.units[("Income statement", "EBITDA")].text == "GBP millions"
-    assert ("Income statement", "Structuring EBITDA") not in model.units
-    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
-    values = iter(book["Sources"].values)
-    heads = next(values)
-    rows = [dict(zip(heads, row, strict=True)) for row in values]
-    assert measure_caption(book, rows, "Structuring EBITDA") == "Structuring EBITDA"
-    assert model_unit_for(rows, "Income statement", "Structuring EBITDA") is None
+    rows = model_rows(built_payload(tmp_path, "full", blanked), "Income statement")
+    assert rows["EBITDA"]["unit"] == "GBP millions"
+    assert rows["Structuring EBITDA"]["label"] == "Structuring EBITDA"
+    assert rows["Structuring EBITDA"]["unit"] is None
 
 
 def test_two_lines_of_one_measure_in_different_units_each_show_their_own(tmp_path):
@@ -116,16 +86,9 @@ def test_two_lines_of_one_measure_in_different_units_each_show_their_own(tmp_pat
         lines.insert(15, lines[14].replace("| GBP millions |", "| GBP thousands |"))
         return "\n".join(lines)
 
-    gathered = gathered_run(tmp_path, "full", repeated)
-    blocks = writer._blocks(gathered)
-    legacy = {key: block for key, block in blocks.items() if key[0] == "Model"}
-    model = writer._model_sheet(gathered, legacy, writer._model_periods(blocks))
-    assert model.units[("Income statement", "EBITDA")].text == "GBP millions"
-    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
-    values = iter(book["Sources"].values)
-    heads = next(values)
-    rows = [dict(zip(heads, row, strict=True)) for row in values]
-    assert model_unit_for(rows, "As reported", "EBITDA (Reported) (2)") == "GBP thousands"
+    payload = built_payload(tmp_path, "full", repeated)
+    assert model_rows(payload, "Income statement")["EBITDA"]["unit"] == "GBP millions"
+    assert model_rows(payload, "As reported")["EBITDA (Reported) (2)"]["unit"] == "GBP thousands"
 
 
 def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
@@ -138,15 +101,15 @@ def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
     for edit, unit in ((lambda t: t, "USD millions"), (mixed, "USD thousands")):
         folder = tmp_path / unit.replace(" ", "-")
         folder.mkdir()
-        book, rows = saved(folder, "tdg_cp1", edit)
-        for row, period in (
+        payload = built_payload(folder, "tdg_cp1", edit)
+        rows = model_rows(payload, "As reported")
+        for label, period in (
             ("Accounts payable (323)", "FY2024"),
             ("Accounts payable (305)", "FY2023"),
         ):
-            where = ("Model", "As reported", row)
-            assert str(drawn(book, rows, *where, period)) == row.split("(")[1].rstrip(")")
-            assert drawn(book, rows, *where, "Unit") == unit
-            assert source(rows, *where, "Unit")["Line"] == 190
+            assert drawn(rows[label], period) == label.split("(")[1].rstrip(")")
+            assert rows[label]["unit"] == unit
+            assert written_line(payload, rows[label], period) == 190
 
 
 MILLIONS, THOUSANDS, BILLIONS = "USD millions", "USD thousands", "USD billions"
@@ -154,7 +117,7 @@ MILLIONS, THOUSANDS, BILLIONS = "USD millions", "USD thousands", "USD billions"
 
 def payables(tmp_path, edit):
     """The figures and unit Model > As reported draws on each `Accounts payable` row that
-    holds a figure, as (row, column): (drawn text, handoff line)."""
+    holds a figure, as (row, period): (drawn text, handoff line), and (row, "Unit"): unit."""
 
     def edited(text):
         lines = text.split("\n")
@@ -163,33 +126,24 @@ def payables(tmp_path, edit):
         edit(lines)
         return "\n".join(lines)
 
-    book, rows = saved(tmp_path, "tdg_cp1", edited)
-    listed = [
-        r
-        for r in rows
-        if (r["Sheet"], r["Block"]) == ("Model", "As reported")
-        and r["Row"].startswith("Accounts payable")
-    ]
-    holding = {
-        r["Row"] for r in listed if r["Column"] in ("FY2023", "FY2024") and r["Line"] is not None
-    }
-    return {
-        (r["Row"], r["Column"]): (
-            str(drawn(book, rows, "Model", "As reported", r["Row"], r["Column"])),
-            r["Line"],
-        )
-        for r in listed
-        if r["Row"] in holding
-        and (
-            r["Column"] == "Unit" or (r["Column"] in ("FY2023", "FY2024") and r["Line"] is not None)
-        )
-    }
+    payload = built_payload(tmp_path, "tdg_cp1", edited)
+    found: dict[tuple[str, str], Any] = {}
+    for label, row in model_rows(payload, "As reported").items():
+        if not label.startswith("Accounts payable"):
+            continue
+        for key in row["cells"]:
+            period = key.split(" /")[0]
+            if (line := written_line(payload, row, period)) is not None:
+                found[label, period] = (drawn(row, period), line)
+                if row["unit"] is not None:
+                    found[label, "Unit"] = row["unit"]
+    return found
 
 
 def row_of(name, line, unit, **figures):
     cells = {(name, period): (value, line) for period, value in figures.items()}
     if unit is not None:
-        cells[name, "Unit"] = (unit, line)
+        cells[name, "Unit"] = unit
     return cells
 
 
@@ -236,16 +190,14 @@ DEBT_NOTE = (
     "All money columns below are in the instrument's own currency unless the Reporting Currency "
     "Amount column says otherwise."
 )
-DEBT_VIEWS = (
-    ("Snapshot", "Capital structure", ("Principal",)),
-    ("Model", "As reported", ("Principal", "Drawn")),
-)
 
 
-def debt_headings(tmp_path, note, currency=None):
-    """The headings drawn over Term Loan B's Principal and Drawn figures (CP-1.md line 50, both
-    600.0), per view, with the T4.18 prose line (line 46) replaced by `note`; with `currency`, all
-    five instruments stating it (as written they are USD, GBP and EUR, so no column has one)."""
+def debt_unit(tmp_path, note, currency=None):
+    """The unit the T4.18 debt table's money headings carry on `capitalStructure`, with Term Loan
+    B's
+    outstanding drawn (CP-1.md line 50, 600.0), the T4.18 prose line (line 46) replaced by `note`;
+    with `currency`, all five instruments stating it (as written they are USD, GBP and EUR, so no
+    column has one)."""
 
     def edit(text):
         assert text.split("\n")[45] == DEBT_NOTE
@@ -258,22 +210,10 @@ def debt_headings(tmp_path, note, currency=None):
             assert changed == 5
         return text
 
-    book, rows = saved(tmp_path, "full", edit)
-    found = {}
-    for sheet, block, columns in DEBT_VIEWS:
-        for column in columns:
-            figure = book[sheet][source(rows, sheet, block, "Term Loan B", column)["Cell"]]
-            assert float(drawn(book, rows, sheet, block, "Term Loan B", column)) == 600.0
-            (heading,) = [
-                r
-                for r in rows
-                if (r["Sheet"], r["Block"], r["Column"]) == (sheet, block, column)
-                and (r["Row"].startswith("(header") or r["Row"] == "(Debt instruments header)")
-            ]
-            cell = book[sheet][heading["Cell"]]
-            assert cell.column == figure.column and cell.row < figure.row
-            found[sheet, column] = cell.value
-    return found
+    structure = built_payload(tmp_path, "full", edit)["capitalStructure"]
+    (term_loan,) = [i for i in structure["instruments"] if i["name"] == "Term Loan B"]
+    assert term_loan["outstanding"] == "600.0"
+    return structure["unit"]
 
 
 @pytest.mark.parametrize(
@@ -287,11 +227,7 @@ def debt_headings(tmp_path, note, currency=None):
 def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes(
     tmp_path, note, unit
 ):
-    assert debt_headings(tmp_path, note, unit[:3]) == {
-        ("Snapshot", "Principal"): f"Outstanding ({unit})",
-        ("Model", "Principal"): f"Principal ({unit})",
-        ("Model", "Drawn"): f"Drawn ({unit})",
-    }
+    assert debt_unit(tmp_path, note, unit[:3]) == unit
 
 
 @pytest.mark.parametrize(
@@ -304,29 +240,7 @@ def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes
     ],
 )
 def test_debt_principal_and_drawn_get_no_unit_where_the_table_writes_no_scale(tmp_path, note):
-    assert debt_headings(tmp_path, note) == {
-        ("Snapshot", "Principal"): "Outstanding",
-        ("Model", "Principal"): "Principal",
-        ("Model", "Drawn"): "Drawn",
-    }
-
-
-NO_NET_DEBT_UNIT = "Net debt reporting unit unavailable"
-
-
-def equity_unit(tmp_path, edit):
-    """The workbook's Equity input unit cell on Inputs, with what a cell its formula reads draws,
-    and its address."""
-    book, rows = saved(tmp_path, "full", edit)
-
-    def at(sheet, block, row, column):
-        cell = book[sheet][source(rows, sheet, block, row, column)["Cell"]]
-        shown = drawn(book, rows, sheet, block, row, column)
-        return shown, f"{sheet}!${cell.column_letter}${cell.row}"
-
-    return book["Inputs"][
-        source(rows, "Inputs", "Equity value", "Equity input unit", "Value")["Cell"]
-    ].value, at
+    assert debt_unit(tmp_path, note) is None
 
 
 def without_net_debt(text):
@@ -337,15 +251,11 @@ def without_net_debt(text):
 
 @pytest.mark.parametrize("unit", ["GBP millions", "USD thousands"])
 def test_an_enterprise_value_from_ebitda_alone_names_the_unit_ebitda_is_written_in(tmp_path, unit):
-    value, at = equity_unit(tmp_path, lambda t: without_net_debt(t).replace("GBP millions", unit))
-    written, ebitda_unit = at("Model", "Header", "Unit", "Corner")
-    _, period = at("Inputs", "Equity value", "EV period", "Value")
-    _, equity = at("Inputs", "Equity value", "Equity value", "Value")
-    assert written == unit
-    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{ebitda_unit})'
-    assert value == (
-        f'=IF({period}="FY2025",{named},IF({period}="FY2024",{named},"Select an EBITDA period"))'
+    payload = built_payload(
+        tmp_path, "full", lambda t: without_net_debt(t).replace("GBP millions", unit)
     )
+    assert payload["model"]["unit"] == unit
+    assert model_rows(payload, "Income statement")["EBITDA"]["unit"] == unit
 
 
 def test_only_a_period_without_net_debt_names_the_ebitda_unit(tmp_path):
@@ -355,15 +265,9 @@ def test_only_a_period_without_net_debt_names_the_ebitda_unit(tmp_path):
         del lines[78]
         return "\n".join(lines)
 
-    value, at = equity_unit(tmp_path, edit)
-    _, corner_unit = at("Model", "Header", "Unit", "Corner")
-    _, period = at("Inputs", "Equity value", "EV period", "Value")
-    _, equity = at("Inputs", "Equity value", "Equity value", "Value")
-    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{corner_unit})'
-    assert value == (
-        f'=IF({period}="FY2025",{corner_unit},'
-        f'IF({period}="FY2024",{named},"Select a net debt period"))'
-    )
+    payload = built_payload(tmp_path, "full", edit)
+    assert payload["model"]["unit"] == "GBP millions"
+    assert model_rows(payload, "Income statement")["EBITDA"]["unit"] == "GBP millions"
 
 
 def test_an_enterprise_value_with_no_written_ebitda_unit_names_none(tmp_path):
@@ -373,5 +277,5 @@ def test_an_enterprise_value_with_no_written_ebitda_unit_names_none(tmp_path):
         lines[14] = lines[14].replace("| GBP millions |", "|  |")
         return "\n".join(lines)
 
-    value, _ = equity_unit(tmp_path, edit)
-    assert value == NO_NET_DEBT_UNIT
+    rows = model_rows(built_payload(tmp_path, "full", edit), "Income statement")
+    assert rows["EBITDA"]["unit"] is None

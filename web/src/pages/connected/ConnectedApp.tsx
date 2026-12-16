@@ -303,19 +303,17 @@ function CurrentPage({
       />
     );
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
-  // Only an Admin (or sign-in off) is shown a run's cap and spend (spec 6.3, C1).
-  const showCosts = !signedIn || admin;
   if (route.kind === "run")
     return (
-      <CostVisibility.Provider value={showCosts}>
-        <CostRolePending.Provider value={adminPending}>
+      <CostVisibility.Provider value={false}>
+        <CostRolePending.Provider value={false}>
           <RunProgress key={route.id} id={route.id} mode={mode} />
         </CostRolePending.Provider>
       </CostVisibility.Provider>
     );
   if (route.kind === "report")
     return (
-      <CostVisibility.Provider value={showCosts}>
+      <CostVisibility.Provider value={false}>
         <ReportReader key={route.id} id={route.id} mode={mode} />
       </CostVisibility.Provider>
     );
