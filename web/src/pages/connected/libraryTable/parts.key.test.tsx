@@ -42,10 +42,9 @@ function makeRender() {
 }
 
 function columnOf(render: LibraryCellRender, key: string) {
-  const found = [
-    ...libraryColumns(render, "metrics"),
-    ...libraryColumns(render, "status"),
-  ].find((c) => c.key === key);
+  const metrics = libraryColumns(render, "metrics");
+  const status = libraryColumns(render, "status");
+  const found = [...metrics, ...status].find((c) => c.key === key);
   if (!found) throw new Error(`column ${key} missing`);
   return found;
 }
@@ -78,10 +77,8 @@ describe("S5 key 3: library parts and columns", () => {
       "Net lev",
       "Int cover",
     ]);
-    const status = libraryColumns(
-      { ...makeRender().render, completeness: () => <span>chips</span> },
-      "status",
-    );
+    const withChips = { ...makeRender().render, completeness: () => <span>chips</span> };
+    const status = libraryColumns(withChips, "status");
     expect(status.map((c) => c.header)).toEqual([
       "Issuer",
       "Latest run",
@@ -89,9 +86,8 @@ describe("S5 key 3: library parts and columns", () => {
       "Rating",
       "Next event",
     ]);
-    expect(status.filter((c) => c.sortable !== true).map((c) => c.header)).toEqual([
-      "Completeness",
-    ]);
+    const readOnly = status.filter((c) => c.sortable !== true).map((c) => c.header);
+    expect(readOnly).toEqual(["Completeness"]);
   });
 
   it("3: the net lev cell shows the figure and calls the delta once; missing figures and group rows give null", () => {

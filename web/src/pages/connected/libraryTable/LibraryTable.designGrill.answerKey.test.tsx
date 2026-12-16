@@ -48,7 +48,9 @@ const REPLY = {
   },
   rv: {
     desk: "configured",
-    issuers: Object.fromEntries(rows.map(([k, , l1, r]) => [k, { sectorL1: l1, indexRating: r }])),
+    issuers: Object.fromEntries(
+      rows.map(([k, , sectorL1, indexRating]) => [k, { sectorL1, indexRating }]),
+    ),
   },
   completeness: {
     alpha: { R: { ...ok, state: "Delivered" }, F: ok, C: ok, M: ok, S: { ...ok, count7d: 2 } },
@@ -59,7 +61,7 @@ const REPLY = {
 
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json(REPLY))));
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(REPLY)));
 });
 afterEach(() => {
   cleanup();
@@ -95,13 +97,15 @@ describe("AK-DG14 & AK-DG15: Library Table two-view redesign", () => {
     expect(screen.queryByRole("button", { name: /Scroll columns/ })).toBeNull();
     const sw = screen.getByRole("group", { name: "Library table view" });
     fireEvent.click(within(sw).getByRole("button", { name: "Status & schedule" }));
-    const cols = within(screen.getByRole("grid", { name: "Library" })).getAllByRole("columnheader");
+    const grid = () => screen.getByRole("grid", { name: "Library" });
+    const row = (p: RegExp) => within(screen.getByRole("row", { name: p }));
+    const cols = within(grid()).getAllByRole("columnheader");
     const statusCols = ["Issuer", "Latest run", "Completeness", "Rating", "Next event"];
     expect(cols.map((c) => c.textContent.trim())).toEqual(statusCols);
     expect(screen.queryByText("Metric changes are YoY")).toBeNull();
     expect(screen.getByRole("group", { name: "Stage badge legend" })).toBeVisible();
-    expect(within(screen.getByRole("row", { name: /Alpha/ })).queryByText("Delivered")).toBeNull();
-    expect(within(screen.getByRole("row", { name: /Beta/ })).getByText("Partial")).toBeVisible();
+    expect(row(/Alpha/).queryByText("Delivered")).toBeNull();
+    expect(row(/Beta/).getByText("Partial")).toBeVisible();
     const grp = document.querySelector<HTMLElement>('[data-full-row="group"]');
     expect(grp?.closest("tr")).toHaveClass("bg-surface-subtle");
     expect(grp?.querySelector("button")).toHaveClass("sticky", "left-0");
@@ -114,7 +118,9 @@ describe("AK-DG14 & AK-DG15: Library Table two-view redesign", () => {
     render(
       <div data-testid="clip" style={{ overflow: "hidden" }}>
         <NoteMark label="Note" text="Line" state="note" />
-        <Tooltip title="Hint" isOpen><TooltipTrigger>H</TooltipTrigger></Tooltip>
+        <Tooltip title="Hint" isOpen>
+          <TooltipTrigger>H</TooltipTrigger>
+        </Tooltip>
       </div>,
     );
     const clip = screen.getByTestId("clip");
