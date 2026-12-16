@@ -18,13 +18,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 
 import pytest
 from cash_bridge_helper import B, C
 from test_cpos_cash_bridge_record import answer_of, splice, workspace
 
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cpos_launch, cpos_launch_host
+from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_host
 from deploy_workflow.owners.cpos_launch import LaunchRefused, main, prepare
 from deploy_workflow.owners.cpos_launch_tables import cash_bridge_flags
 from proof.launcher import canned_handoff, reject_network
@@ -750,10 +751,92 @@ def test_s3_width_two_by_flag_matches_the_serial_fingerprints_and_answers(tmp_pa
     assert parallel == serial
 
 
-def test_s3_width_two_by_environment_delivers_in_six_launches(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "2")
+@pytest.mark.parametrize("width", (2, 3, 4))
+def test_s3_environment_width_delivers_in_six_launches(tmp_path, capsys, monkeypatch, width):
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", str(width))
     argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--no-library")
-    launch_batches(argv, tmp_path / "out", capsys, PARALLEL_BATCHES, ["up to 2 at once, as asked"])
+    launch_batches(
+        argv, tmp_path / "out", capsys, PARALLEL_BATCHES, [f"up to {width} at once, as asked"]
+    )
+
+
+def test_s3_partial_relaunch_reserves_a_request_while_its_producer_rechecks(
+    tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "out"
+    argv = host_argv(
+        tmp_path,
+        "--modules",
+        "CP-1A",
+        "CP-DR",
+        "CP-1C",
+        "CP-2E",
+        "CP-4",
+        "--parallel-modules",
+        "2",
+        "--no-library",
+    )
+    gate_recheck = Event()
+    cp_dr_checking = Event()
+    cp_1a_dispatch_done = Event()
+    take_off = cpos._ModuleLoop._take_off
+
+    def check(task, _raw):
+        if gate_recheck.is_set() and task.module_id == "CP-1A":
+            assert cp_dr_checking.wait(10), "CP-DR never started its recheck"
+        if gate_recheck.is_set() and task.module_id == "CP-DR":
+            cp_dr_checking.set()
+            assert cp_1a_dispatch_done.wait(10), "CP-1A did not land before CP-DR"
+        return ()
+
+    def release_after_dispatch(loop, board, pool, width):
+        # Let the scheduler make one dispatch decision after CP-1A lands,
+        # with CP-DR still checking and CP-1C blocked on that check.
+        take_off(loop, board, pool, width)
+        if "CP-1A" in loop.handoffs:
+            cp_1a_dispatch_done.set()
+
+    monkeypatch.setattr(cpos_launch, "checker", lambda _layout: check)
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    cp_1, _ = waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    cp_1.answer.write_text(canned(cp_1), encoding="utf-8")
+    _, cp_dr = waiting_blocks(launch(argv, capsys), out, ("CP-1A", "CP-DR"))
+    cp_dr.answer.write_text(canned(cp_dr), encoding="utf-8")
+    cp_1a, cp_1c = waiting_blocks(launch(argv, capsys), out, ("CP-1A", "CP-1C"))
+    cp_1a.answer.write_text(canned(cp_1a), encoding="utf-8")
+    requests = set(out.glob("requests/*/*/*.request.json"))
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", release_after_dispatch)
+    gate_recheck.set()
+
+    step = launch(argv, capsys)
+
+    cp_2e, still_waiting = waiting_blocks(step, out, ("CP-2E", "CP-1C"))
+    assert still_waiting.request_path == cp_1c.request_path
+    assert set(out.glob("requests/*/*/*.request.json")) - requests == {cp_2e.request_path}
+    assert set(printed(step.out, "Accepted:")) == {"CP-0", "CP-1", "CP-1A", "CP-DR"}
+
+
+def test_s3_rejected_answer_retries_alongside_unanswered_sibling(tmp_path, capsys):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    cp_1, cp_1a = waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    cp_1.answer.write_text("## Request\n\nNot a handoff.", encoding="utf-8")
+
+    step = launch(argv, capsys)
+
+    assert step.code == 3, step.err
+    assert [(match[1], match[2]) for match in ASKED.finditer(step.out)] == [
+        ("CP-1", "2"),
+        ("CP-1A", "1"),
+    ]
+    retry, sibling = step.out[step.out.index("Answer needed:") :].strip().split("\n\n")
+    assert printed(retry, "Feedback:")
+    assert asked_of(Step(step.code, sibling, step.err), out).request_path == cp_1a.request_path
+    assert set(printed(step.out, "Accepted:")) == {"CP-0"}
 
 
 @pytest.mark.parametrize("environment", ("1", "x"))

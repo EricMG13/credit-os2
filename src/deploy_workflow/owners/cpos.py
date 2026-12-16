@@ -25,7 +25,7 @@ import stat
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
@@ -1209,6 +1209,7 @@ class _ModuleLoop:
     legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
     prior_workspace: Path | None = None
     signal_root: Path | None = None
+    host_waiting: frozenset[str] = frozenset()
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
@@ -1619,20 +1620,28 @@ class _ModuleLoop:
         with board:
             self._start(board, pool, width)
 
-    def _has_slot(self, width: int | None) -> bool:
+    def _has_slot(self, width: int | None, module_id: str | None = None) -> bool:
         """Room for one more module with the board held. In host mode a successful check
         occupies its slot until landing makes its consumers ready. None means no limit.
+        Unstarted host requests reserve slots for their own dispatch and producer rechecks.
         Each call reserves under the cost cap on its own."""
         if width is None:
             return True
         host = self.request.execution == "host-session"
         occupied = sum(
-            module_id in self.parked
+            started in self.parked
             or not future.done()
-            or (host and module_id not in self.handoffs and module_id not in self.failures)
-            for module_id, (_, future) in self.flights.items()
+            or (host and started not in self.handoffs and started not in self.failures)
+            for started, (_, future) in self.flights.items()
         )
-        return occupied < width
+        if occupied >= width:
+            return False
+        if not host or module_id is None:
+            return True
+        waiting = self.host_waiting - self.flights.keys()
+        return occupied + len(waiting) < width or module_id in waiting or any(
+            module_id in self._transitive_producers(waiter) for waiter in waiting
+        )
 
     def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
@@ -1644,7 +1653,9 @@ class _ModuleLoop:
                 return
             if not self.producers[module_id] <= self.handoffs.keys():
                 continue
-            if not self._has_slot(width):
+            if not self._has_slot(width, module_id):
+                if self.host_waiting and self._has_slot(width):
+                    continue  # A later module may use a slot reserved for its request.
                 return
             try:
                 task = self._dispatch(
@@ -2013,6 +2024,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int | None = 1,
+    host_waiting: Iterable[str] = (),
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     signal_root: Path | None = None,
     _locked: bool = False,
@@ -2038,6 +2050,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     does not trigger a new analytical build merely to satisfy a native producer.
     ``width`` is how many modules may be in flight at once (``_ModuleLoop``): one is the
     serial loop, None no limit; more needs an ``execute`` that may be called from several threads.
+    In parallel host mode, ``host_waiting`` is read under the run lock and reserves slots
+    for requests unanswered at launch.
     """
     _check_width(width)
     workflow_raw = manifest.read_bytes()
@@ -2180,6 +2194,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             if pack_path.is_symlink():
                 raise SignalAuthorityRevoked("signal_authority_symlink")
             _put(pack_path, sources[NEWS_PACK_SEALED_NAME])
+        waiting = frozenset(host_waiting) if request.execution == "host-session" else frozenset()
         modules = _ModuleLoop(
             request,
             directory,
@@ -2198,6 +2213,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             legacy_signal_origins=legacy_origins,
             prior_workspace=prior_workspace,
             signal_root=effective_signal_root,
+            host_waiting=waiting,
         )
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)

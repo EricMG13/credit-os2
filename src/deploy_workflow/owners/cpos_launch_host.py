@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path, PureWindowsPath
 
@@ -538,6 +538,11 @@ def run_host(
     """Continue CP-OS until it needs the host's answers, or publish the report. Each launch
     lets CP-OS recheck every earlier answer first, so a changed answer stops the run. A delivered
     run returns its delivery only under ``cpos._host_delivered``. Returns the exit status."""
+
+    def waiting_modules() -> Iterator[str]:
+        for path in _unanswered(directory):
+            yield path.parent.parent.name
+
     try:
         plan = HandoffPlan.model_validate_json(_read_regular_bytes(manifest))
         if plan.execution != "host-session":
@@ -552,6 +557,7 @@ def run_host(
             check=check,
             on_handoff=lambda task, _: print(f"Accepted: {task.module_id}", flush=True),
             width=width,
+            host_waiting=waiting_modules() if width > 1 else (),
         )
     except HostAnswerNeeded:
         return _print_request(plan, manifest, directory)
