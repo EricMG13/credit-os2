@@ -277,6 +277,7 @@ class Telemetry:
     outside_path_suspects: list[str] = field(default_factory=list)
     events_file: str | None = None
     answer_source: str | None = None
+    process_interval: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -440,6 +441,10 @@ def _requests(lines: list[str], directory: Path) -> list[Request]:
     starts = [index for index, line in enumerate(lines) if line.startswith("Answer needed:")]
     if not 1 <= len(starts) <= MAX_BLOCKS:
         raise ValueError(f"expected 1 to {MAX_BLOCKS} Answer needed: blocks, got {len(starts)}")
+    readiness = lines[: starts[0]]
+    for label in ("Modules:", "Manifest:"):
+        if not any(line.startswith(label) for line in readiness):
+            raise ValueError(f"expected launcher {label} line before the first request block")
 
     requests = []
     for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True):
@@ -1591,6 +1596,22 @@ def _read_answer(path: Path, correction_bundle: Path | None) -> tuple[bytes, str
     return data, source
 
 
+def _clear_answer_partials(folder: Path) -> None:
+    if folder.resolve() != folder:
+        raise ValueError(f"launcher request folder changed: {folder}")
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # A stopped driver may leave its temporary name linked to a previous answer.
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for name in os.listdir(directory):
+            if re.fullmatch(r"\.[1-9][0-9]*\.answer\.partial", name):
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    os.unlink(name, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
 def _save_answer(path: Path, data: bytes) -> None:
     if path.resolve() != path:
         raise ValueError(f"launcher Answer: path changed during the Codex call: {path}")
@@ -1662,10 +1683,13 @@ def call_codex(
         output_path = Path(temp) / "answer.md"
         with _call_logs(events) as (saved_events, stream, log):
             telemetry.events_file = saved_events.name
+            argv = _codex_argv(route, bundle, output_path)
+            prompt_bytes = prompt.encode("utf-8")
+            started_at = time.monotonic()
             try:
                 process = subprocess.run(
-                    _codex_argv(route, bundle, output_path),
-                    input=prompt.encode("utf-8"),
+                    argv,
+                    input=prompt_bytes,
                     stdout=stream,
                     stderr=subprocess.PIPE,
                     env=env,
@@ -1673,8 +1697,10 @@ def call_codex(
                     check=False,
                 )
             except subprocess.TimeoutExpired as error:
+                telemetry.process_interval = (started_at, time.monotonic())
                 log.write(error.stderr or b"")
                 raise
+            telemetry.process_interval = (started_at, time.monotonic())
             log.write(process.stderr)
         telemetry.exit_code = process.returncode
         message = process.stderr.decode(errors="replace")
@@ -1706,12 +1732,21 @@ class Driver:
     sources_folder: Path | None = None
     started: float = field(default_factory=time.monotonic, init=False)
 
-    def log_launch(self, batch: int, exit_code: int, lines: Sequence[str]) -> None:
+    def log_launch(
+        self, batch: int, exit_code: int, lines: Sequence[str], *, run_directory: Path | None = None
+    ) -> None:
         at_seconds = time.monotonic() - self.started
-        for line in lines:
-            if line.startswith("Manifest:"):
-                manifest = _absolute(line.removeprefix("Manifest:").strip())
-                _separate_logs(self.logs, manifest.parent.resolve())
+        manifests = [
+            line.removeprefix("Manifest:").strip() for line in lines if line.startswith("Manifest:")
+        ]
+        if not manifests and run_directory is None:
+            print(
+                "host Codex driver: skipped launch log without a Manifest: line or launcher --out",
+                file=sys.stderr,
+            )
+            return
+        for path in manifests:
+            _separate_logs(self.logs, _absolute(path).parent.resolve())
         self.logs.mkdir(parents=True, exist_ok=True)
         _log_record(
             self.logs / "driver-launches.jsonl",
@@ -1753,6 +1788,7 @@ class Driver:
                 bundle = Path(temp) / "bundle"
                 bundle.mkdir()
                 record["bundle_root"] = str(bundle)
+                _clear_answer_partials(request.answer.parent)
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
                 self.calls += 1
                 answer = call_codex(
@@ -1769,6 +1805,7 @@ class Driver:
             raise
         finally:
             end = time.monotonic()
+            interval = result.process_interval
             route_source = (
                 "codex events" if result.observed else "unknown: codex exec events carry no route"
             )
@@ -1786,8 +1823,8 @@ class Driver:
                 unaudited_count=len(result.unaudited_commands),
                 exit=result.exit_code,
                 wall_seconds=end - start,
-                started_at_seconds=start - self.started,
-                ended_at_seconds=end - self.started,
+                started_at_seconds=None if interval is None else interval[0] - self.started,
+                ended_at_seconds=None if interval is None else interval[1] - self.started,
                 events_file=result.events_file,
                 answer_source=result.answer_source,
                 observed_route_source=route_source,
@@ -1892,12 +1929,13 @@ def _drive(args: argparse.Namespace) -> int:
     driver = Driver(
         route, logs, _pinned_paths(args.pinned), writer=args.writer, sources_folder=sources_folder
     )
-    if options.out:
-        _separate_logs(logs, Path(options.out).expanduser().resolve())
+    run_directory = Path(options.out).expanduser().resolve() if options.out else None
+    if run_directory is not None:
+        _separate_logs(logs, run_directory)
     if args.restore_all_registers:
-        if not options.out:
+        if run_directory is None:
             raise ValueError("--restore-all-registers requires an explicit launcher --out")
-        scope = _restore_scope(Path(options.out).expanduser().resolve())
+        scope = _restore_scope(run_directory)
         command.extend(["--register-scope", str(scope)])
     limit = args.max_calls
     batch = 0
@@ -1907,10 +1945,12 @@ def _drive(args: argparse.Namespace) -> int:
             command, capture_output=True, text=True, encoding="utf-8", check=False
         )
         print(launch.stderr, end="", file=sys.stderr)
+        terminal = launch.returncode != 3
+        if terminal:
+            print(launch.stdout, end="", flush=True)
         lines = launch.stdout.splitlines()
-        driver.log_launch(batch, launch.returncode, lines)
-        if launch.returncode != 3:
-            print(launch.stdout, end="")
+        driver.log_launch(batch, launch.returncode, lines, run_directory=run_directory)
+        if terminal:
             return launch.returncode
         modules = _one(lines, "Modules:").split(", ")
         if "CP-8" in modules:
