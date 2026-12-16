@@ -80,14 +80,14 @@ export interface SnapshotAppProps {
   editedModelCount?: number;
 }
 
-function startingState(asOf: string, saved: AnalystState | null): AnalystState {
+function startingState(payload: SnapshotPayload, saved: AnalystState | null): AnalystState {
   const rawInputs = (saved as Partial<AnalystState> | null)?.inputs;
   return {
     schema: "credit-snapshot-analyst/1",
     initialMode: "edit",
     thesis: "",
     analystName: "",
-    reviewDate: asOf,
+    reviewDate: payload.meta.asOf,
     portfolios: {},
     evMultiple: null,
     equityValue: null,
@@ -97,7 +97,7 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
     },
     manualOverrides: {},
     ...saved,
-    inputs: rawInputs !== undefined ? canonicalInputs(rawInputs) : {},
+    inputs: rawInputs !== undefined ? canonicalInputs(rawInputs, payload.relativeValue) : {},
   };
 }
 
@@ -146,7 +146,7 @@ export function SnapshotApp({
   editedModelCount,
 }: SnapshotAppProps) {
   const [workbench, dispatch] = useReducer(modelWorkbenchReducer, undefined, () =>
-    createWorkbenchState(startingState(payload.meta.asOf, initialAnalyst)),
+    createWorkbenchState(startingState(payload, initialAnalyst)),
   );
   const { analyst, history } = workbench;
   const setAnalyst: Dispatch<SetStateAction<AnalystState>> = useCallback((patch) => {

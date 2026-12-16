@@ -2,11 +2,9 @@ import { useCallback, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Expanding } from "@/components/kit/Expanding";
-import { temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import { TemperatureDot } from "../coverage/TemperatureDot";
 import { hasScorePair, MonitorHeatmapCard } from "./MonitorHeatmapCard";
 import { MonitorMoversCard } from "./MonitorMoversCard";
 import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
@@ -32,7 +30,6 @@ export type SummaryProps = {
   onIssuer: (k: string, e: { target: Element }) => void;
   onTrace: (id: string, e: { target: Element }) => void;
   onOpenScreener?: () => void;
-  bands?: CreditBands;
 };
 export const SUMMARY_GROUPS = [
   ["Issuer", 3],
@@ -69,7 +66,7 @@ export function medianMark(
     return null;
   if (!g.every((p, i) => p === stats.cohort_key[i])) return null;
   const side = compareDecimal(val, med);
-  const words = `${side === 0 ? "At" : side > 0 ? "Above" : "Below"} cohort median, computed`;
+  const words = `${side === 0 ? "At" : side > 0 ? "Above" : "Below"} cohort median`;
   return (
     <span className="cs-cov-position" title={words} role="img" aria-label={words}>
       {side === 0 ? "○" : side > 0 ? "△" : "▽"}
@@ -81,7 +78,6 @@ export function ratio(
   row: QueryRow,
   period: string | null,
   metric: "netLeverage" | "interestCover",
-  bands?: CreditBands,
   stats?: QueryPayload["cohortStats"],
 ) {
   const ratios = period ? (row.ratios?.[period] ?? row.cp1?.ratios?.[period]) : row.cp1?.ratio;
@@ -91,12 +87,9 @@ export function ratio(
       : ratios?.ebitda_to_cash_interest;
   const ok = isEligibleRun(row);
   const text = displayNumber(cell?.value, cell?.unit, "grid");
-  const mark =
-    cell?.unit?.toLowerCase() === "x" ? temperatureMark(metric, cell.value, bands) : null;
   return (
     <span className="inline-flex items-center gap-1">
-      {serviceText(text !== "–" && cell?.origin === "computed" ? `${text} · computed` : text)}
-      {mark && <TemperatureDot mark={mark} />}
+      {serviceText(text)}
       {ok && stats && stats.count >= 3 && medianMark(cell, stats)}
     </span>
   );

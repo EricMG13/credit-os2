@@ -1124,9 +1124,7 @@ Basis: ${filing}, page 7.`,
     });
     render(<ConnectedApp path="/start" mode="live" />);
     await review();
-    expect(
-      await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" }),
-    ).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Submit run" })).toBeDisabled();
     expect(screen.getByText(/Paid Submit needs a verified model and effort/)).toBeVisible();
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
   });
@@ -1142,7 +1140,7 @@ Basis: ${filing}, page 7.`,
     const navigate = vi.fn();
     render(<ConnectedApp path="/start" mode="live" navigate={navigate} />);
     await review();
-    const submit = await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    const submit = await screen.findByRole("button", { name: "Submit run" });
     expect(submit).toBeDisabled();
     const approval = screen.getByRole("checkbox", { name: /Approve: I have read this summary/ });
     expect(approval).toBeDisabled();
@@ -1155,13 +1153,13 @@ Basis: ${filing}, page 7.`,
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     const dialog = await screen.findByRole("dialog", { name: "Start a paid run?" });
-    expect(dialog).toHaveTextContent("spend up to USD 30.00");
+    expect(dialog).toHaveTextContent("stops when it reaches its run limit");
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
     fireEvent.click(submit);
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await vi.waitFor(() => {
       expect(navigate).toHaveBeenCalledWith("/run/test-run");
     });
@@ -1173,7 +1171,7 @@ describe("connected run start limits as decisions", () => {
     const fetchMock = testingFetch({ ...plan, items: cascade });
     render(<ConnectedApp path="/start" mode="live" />);
     await review();
-    const submit = await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    const submit = await screen.findByRole("button", { name: "Submit run" });
     const limits = screen.getByRole("region", { name: "Limits to decide" });
     expect(within(limits).getAllByRole("checkbox")).toHaveLength(1);
     expect(limits).toHaveTextContent("Will refuse");
@@ -1225,7 +1223,7 @@ describe("connected run start limits as decisions", () => {
     testingFetch({ ...plan, items: refusing });
     render(<ConnectedApp path="/start" mode="live" />);
     await review();
-    await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     const limits = screen.getByRole("region", { name: "Limits to decide" });
     expect(limits).toHaveTextContent("Will also refuse: Recovery & fulcrum");
     expect(limits).toHaveTextContent("Also affects: Evidence validation");
@@ -1399,10 +1397,10 @@ describe("connected run start limits as decisions", () => {
     testingFetch(plan, () => new Response("failed", { status: 500 }));
     render(<ConnectedApp path="/start" mode="live" />);
     await review();
-    await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     approve();
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe.");
     expect(screen.queryAllByRole("button", { name: /^Go back to/ })).toHaveLength(0);
     openSection(/^Everything Submit sends\b/u);
@@ -1426,10 +1424,10 @@ describe("connected run start limits as decisions", () => {
     );
     render(<ConnectedApp path="/start" mode="live" navigate={navigate} />);
     await review();
-    await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     approve();
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await screen.findByRole("button", { name: "Submitting…" });
     openSection(/^Everything Submit sends\b/u);
     for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])

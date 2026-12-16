@@ -28,7 +28,7 @@ it("replaces the native details and its motion opt-out", () => {
 it("keeps the checkbox list inline and returns focus to Columns on Escape", () => {
   const toggled = vi.fn();
   const { container } = render(<Chooser toggled={toggled} />);
-  const trigger = screen.getByRole("button", { name: "Columns (1)" });
+  const trigger = screen.getByRole("button", { name: "Columns 1" });
   expect(trigger).toHaveAttribute("title", "Customize columns");
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   const id = trigger.getAttribute("aria-controls");
@@ -50,7 +50,7 @@ it("keeps the checkbox list inline and returns focus to Columns on Escape", () =
   fireEvent.click(figi);
   expect(toggled).toHaveBeenCalledExactlyOnceWith("rv.FIGI");
   expect(figi).toBeChecked();
-  expect(trigger).toHaveAccessibleName("Columns (2)");
+  expect(trigger).toHaveAccessibleName("Columns 2");
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   fireEvent.keyDown(figi, { key: "Escape" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
