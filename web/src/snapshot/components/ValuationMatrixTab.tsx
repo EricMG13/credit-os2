@@ -1,14 +1,16 @@
 // Tab 3: the Credit Score x Valuation matrix with a what-if preview, each reference portfolio's
 // limits, and the 17-factor rubric as a table.
-import { useState } from "react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { assessmentKey, rubricBasisKey } from "../engines/editableFields";
 import { lookupMatrix } from "../engines/recommendationEngine";
-import type { RecommendationPortfolio, SnapshotPayload } from "../types";
+import type { AnalystState, RecommendationPortfolio, SnapshotPayload, ViewMode } from "../types";
+import { bindField, EditableText } from "./EditableField";
 import { BUTTON, orDash, Panel, portfolioNotes, SELECTED, Table } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
 const LEVELS = [1, 2, 3, 4, 5] as const;
 
-function Matrix({ payload }: { payload: SnapshotPayload }) {
+function Matrix({ payload, edit }: { payload: SnapshotPayload; edit: boolean }) {
   const { matrixRules: rules, creditScore } = payload.recommendations;
   const [preview, setPreview] = useState<readonly [number, number] | null>(null);
   const valuation = Number(payload.kpis.valuation.value);
@@ -16,11 +18,12 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
     code === null ? "–" : `${String(code)} · ${rules.recommendationNames[code - 1] ?? "–"}`;
   const rowName = (level: number) => rules.scoreNames[level - 1] ?? String(level);
   const [previewScore, previewValuation] = preview ?? [0, 0];
+  const showPreview = edit && preview !== null;
   return (
     <Panel
       title="Recommendation matrix"
       action={
-        preview !== null && (
+        showPreview && (
           <button
             type="button"
             className={`${BUTTON} snap-no-print text-action hover:bg-action-subtle`}
@@ -61,13 +64,31 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
               </th>
               {LEVELS.map((level) => {
                 const label = nameOf(lookupMatrix(score, level));
+                if (!edit) {
+                  const active = score === creditScore.score && level === valuation;
+                  return (
+                    <td
+                      key={level}
+                      className={
+                        active
+                          ? `rounded-ds-xs px-2 py-1.5 font-medium text-action ${SELECTED}`
+                          : "px-2 py-1.5"
+                      }
+                    >
+                      <span>{label}</span>
+                    </td>
+                  );
+                }
                 return (
                   <td key={level}>
                     <button
                       type="button"
                       aria-label={`${rowName(score)}, valuation ${String(level)}: ${label}`}
                       aria-pressed={score === previewScore && level === previewValuation}
-                      className={`${BUTTON} w-full hover:bg-surface-subtle aria-pressed:outline-2 aria-pressed:outline-focus aria-pressed:outline-solid`}
+                      className={
+                        `${BUTTON} w-full hover:bg-surface-subtle aria-pressed:outline-2 ` +
+                        "aria-pressed:outline-focus aria-pressed:outline-solid"
+                      }
                       onClick={() => {
                         setPreview([score, level]);
                       }}
@@ -81,7 +102,7 @@ function Matrix({ payload }: { payload: SnapshotPayload }) {
           ))}
         </tbody>
       </table>
-      {preview !== null && (
+      {showPreview && (
         <p className="pt-2 text-sm text-text-primary">
           Preview: {rowName(previewScore)} with valuation {previewValuation} gives{" "}
           {nameOf(lookupMatrix(previewScore, previewValuation))}
@@ -111,13 +132,13 @@ function Rules({ rules }: { rules: SnapshotPayload["recommendations"]["matrixRul
   );
 }
 
-function Limits({ portfolio }: { portfolio: RecommendationPortfolio }) {
+function Limits({ portfolio, edit }: { portfolio: RecommendationPortfolio; edit: boolean }) {
   const notes = portfolioNotes(portfolio);
   return (
     <section aria-label={portfolio.name} className="space-y-2 border-t border-border-hairline py-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-text-primary">{portfolio.name}</h3>
-        <TraceButton traceId={portfolio.traceId} label={portfolio.name} />
+        {edit && <TraceButton traceId={portfolio.traceId} label={portfolio.name} />}
       </div>
       <p className="text-xs text-text-secondary">
         As of {orDash(portfolio.asOf)} · {portfolio.state} · weight {orDash(portfolio.weight)}{" "}
@@ -163,35 +184,64 @@ function Limits({ portfolio }: { portfolio: RecommendationPortfolio }) {
   );
 }
 
-export function ValuationMatrixTab({ payload }: { payload: SnapshotPayload }) {
+export function ValuationMatrixTab({
+  payload,
+  mode = "edit",
+  inputs = {},
+  setAnalyst,
+}: {
+  payload: SnapshotPayload;
+  mode?: ViewMode;
+  inputs?: Readonly<Record<string, string>>;
+  setAnalyst?: Dispatch<SetStateAction<AnalystState>>;
+}) {
   const { scorecard, recommendations } = payload;
+  const edit = mode === "edit";
   return (
     <>
-      <Matrix payload={payload} />
+      <Matrix payload={payload} edit={edit} />
       <Rules rules={recommendations.matrixRules} />
       <Panel title="Portfolio reference limits">
         {recommendations.portfolios.map((portfolio) => (
-          <Limits key={portfolio.key} portfolio={portfolio} />
+          <Limits key={portfolio.key} portfolio={portfolio} edit={edit} />
         ))}
       </Panel>
       <Panel title="Risk rubric factors">
         <Table
-          heads={["Factor", "Level", "Basis", ""]}
-          rows={scorecard.factors.map((f) => [
-            f.factor,
-            f.level ?? "–",
-            orDash(f.basis),
-            <TraceButton key="t" traceId={f.traceId} label={f.factor} />,
-          ])}
+          heads={edit ? ["Factor", "Level", "Basis", ""] : ["Factor", "Level", "Basis"]}
+          rows={scorecard.factors.map((f) => {
+            const cells: ReactNode[] = [
+              f.factor,
+              f.level ?? "–",
+              <EditableText
+                key="b"
+                label={`Basis ${f.factor}`}
+                mode={mode}
+                {...bindField(inputs, setAnalyst, rubricBasisKey(f.factor), f.basis)}
+              />,
+            ];
+            return edit
+              ? [...cells, <TraceButton key="t" traceId={f.traceId} label={f.factor} />]
+              : cells;
+          })}
         />
         {scorecard.assessments.length > 0 && (
           <Table
-            heads={["Assessment", "View", ""]}
-            rows={scorecard.assessments.map((a) => [
-              a.label,
-              orDash(a.value),
-              <TraceButton key="t" traceId={a.traceId} label={a.label} />,
-            ])}
+            heads={edit ? ["Assessment", "View", ""] : ["Assessment", "View"]}
+            rows={scorecard.assessments.map((a) => {
+              const cells: ReactNode[] = [
+                a.label,
+                <EditableText
+                  key="v"
+                  label={a.label}
+                  mode={mode}
+                  {...bindField(inputs, setAnalyst, assessmentKey(a.label), a.value)}
+                />,
+              ];
+              return edit
+                ? [...cells, <TraceButton key="t" traceId={a.traceId} label={a.label} />]
+                : cells;
+            })}
           />
         )}
       </Panel>

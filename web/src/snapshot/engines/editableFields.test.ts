@@ -51,15 +51,16 @@ describe("editableFields", () => {
       '{"__proto__":"x","constructor":"y","profile:company":"","assessment:M":"A",' +
         '"narrative:recentPerformance":"","catalyst:event:0:date":"Q2","transaction|0":"",' +
         '"new-issue|1":"99","bid:tlb":"99","figi:tlb":"BBG","rating:tlb":"B1","ask:tlb":"100",' +
-        '"cap:tlb:maturity":"2030","rv:peer:0:dm3y":"400","rubric:basis:Scale":"Custom"}',
+        '"cap:tlb:maturity":"2030","rv:peer:0:dm3y":"400","rubric:basis:Scale":"Custom",' +
+        '"custom:unmanaged":"Keep"}',
     );
-    expect(ef.countTextOverrides(mixed)).toBe(12);
+    expect(ef.countTextOverrides(mixed)).toBe(13);
     expect(ef.clearManagedTextOverrides(mixed)).toEqual({
-      "rubric:basis:Scale": "Custom",
+      "custom:unmanaged": "Keep",
     });
     const editCases: readonly (readonly [Record<string, string>, boolean])[] = [
       [{}, false],
-      [{ "rubric:basis:Scale": "", oid: "  " }, false],
+      [{ "custom:unmanaged": "", oid: "  " }, false],
       [jp('{"__proto__":"x"}'), false],
       [{ "profile:company": "" }, true],
       [{ "narrative:businessDescription": "" }, true],
@@ -69,7 +70,9 @@ describe("editableFields", () => {
       [{ "bid:tlb": "" }, true],
       [{ "cap:tlb:name": "" }, true],
       [{ "rv:peer:0:bid": "" }, true],
+      [{ "rubric:basis:Scale": "" }, true],
       [{ "rubric:basis:Scale": "Custom" }, true],
+      [{ "custom:unmanaged": "Custom" }, true],
     ];
     for (const [sample, expected] of editCases) {
       expect(ef.hasEffectiveInputEdit(sample)).toBe(expected);
@@ -97,6 +100,7 @@ describe("editableFields", () => {
       [ef.capInstrumentKey("tla", "spreadBps"), "cap:tla:spreadBps"],
       [ef.rvFieldKey("index", 0, "name"), "rv:index:0:name"],
       [ef.rvFieldKey("peer", 2, "dm3y"), "rv:peer:2:dm3y"],
+      [ef.rubricBasisKey("Scale factor"), "rubric:basis:Scale factor"],
     ] as const) {
       expect(got).toBe(want);
     }

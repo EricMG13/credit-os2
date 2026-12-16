@@ -399,7 +399,15 @@ export function SnapshotApp({
           onDeleteCheckpoint={handleDeleteCheckpoint}
         />
       ),
-    valuation: () => renderValuationTab?.(slot) ?? <ValuationMatrixTab payload={payload} />,
+    valuation: () =>
+      renderValuationTab?.(slot) ?? (
+        <ValuationMatrixTab
+          payload={payload}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
+      ),
     sources: () =>
       renderSourcesTab?.({ highlightTraceId, onTrace }) ?? (
         <SourcesTab
@@ -407,6 +415,7 @@ export function SnapshotApp({
           d666={payload.recommendations.d666Review}
           asOf={payload.meta.asOf}
           runKind={payload.meta.runKind}
+          mode={effectiveMode}
           highlightTraceId={highlightTraceId}
           onClearHighlight={() => {
             setHighlight(null);
