@@ -109,9 +109,13 @@ export function ModelSheet({
   selected,
   onSelect,
   highlighted,
+  folded: controlledFolded,
+  onToggleFold,
+  flashed,
   onCommit,
   onClear,
   onPaste,
+  onPasteStatus,
 }: {
   model: Model;
   evaluated: EvaluatedModel;
@@ -120,11 +124,16 @@ export function ModelSheet({
   selected: CellRef | null;
   onSelect: (cell: CellRef | null) => void;
   highlighted: ReadonlySet<string>;
+  folded?: ReadonlySet<string>;
+  onToggleFold?: (id: string) => void;
+  flashed?: ReadonlySet<string>;
   onCommit: (cell: CellRef, text: string) => void;
   onClear: (cell: CellRef) => void;
   onPaste: (values: Record<string, number>) => void;
+  onPasteStatus?: (message: string) => void;
 }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [internalFolded, setInternalFolded] = useState<ReadonlySet<string>>(new Set());
+  const folded = controlledFolded ?? internalFolded;
   const [asReportedOpen, setAsReportedOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -238,15 +247,20 @@ export function ModelSheet({
       skippedReadOnly > 0 ? noun(skippedReadOnly, "read-only cell") : null,
       skippedUnreadable > 0 ? noun(skippedUnreadable, "unreadable value") : null,
     ].filter((part): part is string => part !== null);
-    setStatus(
+    const message =
       skippedParts.length > 0
         ? `Pasted ${noun(count, "value")}; skipped ${skippedParts.join(", ")}`
-        : `Pasted ${noun(count, "value")}`,
-    );
+        : `Pasted ${noun(count, "value")}`;
+    if (onPasteStatus !== undefined) onPasteStatus(message);
+    else setStatus(message);
   };
 
   const toggleFold = (id: string) => {
-    setFolded((now) => {
+    if (onToggleFold !== undefined) {
+      onToggleFold(id);
+      return;
+    }
+    setInternalFolded((now) => {
       const next = new Set(now);
       if (!next.delete(id)) next.add(id);
       return next;
@@ -395,6 +409,7 @@ export function ModelSheet({
                         selected={key === selectedKey}
                         tabbable={key === tabKey}
                         lit={highlighted.has(key)}
+                        flashed={flashed?.has(key) === true}
                         editing={editing === key}
                         editable={editable}
                         onSelect={() => {
@@ -425,7 +440,7 @@ export function ModelSheet({
       {(model.asReportedTables?.length ?? 0) > 0 && (
         <AsReportedTables tables={model.asReportedTables ?? []} />
       )}
-      {status !== "" && (
+      {onPasteStatus === undefined && status !== "" && (
         <p role="status" className="text-xs text-text-secondary">
           {status}
         </p>
@@ -543,6 +558,7 @@ function SheetCell({
   selected,
   tabbable,
   lit,
+  flashed = false,
   editing,
   editable,
   onSelect,
@@ -557,6 +573,7 @@ function SheetCell({
   selected: boolean;
   tabbable: boolean;
   lit: boolean;
+  flashed?: boolean;
   editing: boolean;
   editable: boolean;
   onSelect: () => void;
@@ -571,7 +588,7 @@ function SheetCell({
   const overridden = cell?.isOverridden === true;
   const scrubbed = cell?.isScrubbed === true;
   const tone = [
-    "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums",
+    "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums transition-colors duration-150 motion-reduce:transition-none",
     overridden || scrubbed
       ? "text-pastel-amber-ink"
       : isRatio(row)
@@ -579,7 +596,11 @@ function SheetCell({
         : "text-text-primary",
     isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
     "border-b",
-    lit ? "bg-surface-selected ring-1 ring-inset ring-action" : "",
+    lit
+      ? "bg-surface-selected ring-1 ring-inset ring-action"
+      : flashed
+        ? "bg-pastel-amber-fill"
+        : "",
     selected ? "ring-2 ring-inset ring-action" : "",
     editable && row.editable ? "cursor-cell" : "",
   ].join(" ");
@@ -590,6 +611,7 @@ function SheetCell({
       aria-selected={selected}
       data-cell={cellKey}
       data-highlighted={lit ? "true" : undefined}
+      data-flashed={flashed ? "true" : undefined}
       data-overridden={overridden ? "true" : undefined}
       data-scrubbed={scrubbed ? "true" : undefined}
       className={tone}

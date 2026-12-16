@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -11,7 +12,6 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { scrubbedDrivers } from "./components/AssumptionsScrubberRail";
 import { BusinessMixCard } from "./components/BusinessMixCard";
 import { CapitalStructureTable } from "./components/CapitalStructureTable";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
@@ -31,7 +31,12 @@ import { TraceContext } from "./components/TraceButton";
 import { TraceDrawer } from "./components/TraceDrawer";
 import { TransactionSummaryCard } from "./components/TransactionSummaryCard";
 import { ValuationMatrixTab } from "./components/ValuationMatrixTab";
-import { evaluateModel, type EvaluatedModel } from "./engines/modelEngine";
+import { countModelChanges, evaluateModel, type EvaluatedModel } from "./engines/modelEngine";
+import {
+  createWorkbenchState,
+  modelWorkbenchReducer,
+  type ModelSnapshotUpdater,
+} from "./engines/modelHistory";
 import { downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload, ViewMode } from "./types";
 
@@ -127,7 +132,37 @@ export function SnapshotApp({
   liveKpis,
   editedModelCount,
 }: SnapshotAppProps) {
-  const [analyst, setAnalyst] = useState(() => startingState(payload.meta.asOf, initialAnalyst));
+  const [workbench, dispatch] = useReducer(modelWorkbenchReducer, undefined, () =>
+    createWorkbenchState(startingState(payload.meta.asOf, initialAnalyst)),
+  );
+  const { analyst, history } = workbench;
+  const setAnalyst: Dispatch<SetStateAction<AnalystState>> = useCallback((patch) => {
+    dispatch({ type: "patchAnalyst", patch });
+  }, []);
+  const handleUndo = useCallback(() => {
+    dispatch({ type: "undo" });
+  }, []);
+  const handleRedo = useCallback(() => {
+    dispatch({ type: "redo" });
+  }, []);
+  const handleCommitModel = useCallback((next: ModelSnapshotUpdater) => {
+    dispatch({ type: "commit", next });
+  }, []);
+  const handlePreviewModel = useCallback((next: ModelSnapshotUpdater) => {
+    dispatch({ type: "preview", next });
+  }, []);
+  const handleCommitDrag = useCallback(() => {
+    dispatch({ type: "commitDrag" });
+  }, []);
+  const handleSaveCheckpoint = useCallback((name: string) => {
+    dispatch({ type: "saveCheckpoint", name });
+  }, []);
+  const handleRestoreCheckpoint = useCallback((id: string) => {
+    dispatch({ type: "restoreCheckpoint", id });
+  }, []);
+  const handleDeleteCheckpoint = useCallback((id: string) => {
+    dispatch({ type: "deleteCheckpoint", id });
+  }, []);
   const [mode, setMode] = useState<ViewMode>(analyst.initialMode);
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
@@ -150,7 +185,12 @@ export function SnapshotApp({
     [payload.model, payload.kpis, analyst.assumptions, analyst.manualOverrides],
   );
   const slot = { mode, analyst, evaluated, setAnalyst, onTrace };
-  const edited = editedModelCount ?? evaluated.overrideCount + scrubbedDrivers(analyst.assumptions);
+  const modelChangeCount = countModelChanges(
+    analyst.assumptions,
+    payload.model.forecastEngine.base_years.length,
+    payload.model.forecastEngine.downside_years.length,
+  );
+  const edited = editedModelCount ?? evaluated.overrideCount + modelChangeCount;
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
     model: `${String(payload.model.periods.length)}${edited > 0 ? ` · ${String(edited)} edited` : ""}`,
@@ -247,11 +287,23 @@ export function SnapshotApp({
       renderModelTab?.(slot) ?? (
         <ModelTab
           model={payload.model}
+          kpis={payload.kpis}
+          meta={payload.meta}
           evaluated={evaluated}
           mode={mode}
           unitLabel={payload.meta.unitLabel ?? undefined}
           analyst={analyst}
-          setAnalyst={setAnalyst}
+          historyOpenModalDisabled={openTrace !== null}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onCommitModel={handleCommitModel}
+          onPreviewModel={handlePreviewModel}
+          onCommitDrag={handleCommitDrag}
+          onSaveCheckpoint={handleSaveCheckpoint}
+          onRestoreCheckpoint={handleRestoreCheckpoint}
+          onDeleteCheckpoint={handleDeleteCheckpoint}
         />
       ),
     valuation: () => renderValuationTab?.(slot) ?? <ValuationMatrixTab payload={payload} />,

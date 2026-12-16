@@ -75,6 +75,7 @@ export function FormulaBar({
   evaluated,
   selected,
   canEdit,
+  resetNonce = 0,
   onCommit,
   onReset,
 }: {
@@ -82,11 +83,12 @@ export function FormulaBar({
   evaluated: EvaluatedModel;
   selected: CellRef | null;
   canEdit: boolean;
+  resetNonce?: number;
   onCommit: (text: string) => void;
   onReset: () => void;
 }) {
   const frame =
-    "flex min-h-10 items-center gap-3 rounded-ds-sm border border-border-container bg-surface-card px-3 py-2";
+    "flex min-h-10 flex-wrap items-center gap-3 rounded-ds-sm border border-border-container bg-surface-card px-3 py-2";
   if (selected === null) {
     return (
       <div className={frame}>
@@ -116,10 +118,10 @@ export function FormulaBar({
           {formula.expression}
         </span>
       )}
-      <span className="ml-auto flex items-center gap-2">
+      <span className="ml-auto flex flex-wrap items-center gap-2">
         {canEdit && (
           <CommitInput
-            key={`${rowId}:${periodId}:${display}`}
+            key={`${rowId}:${periodId}:${display}:${String(resetNonce)}`}
             initial={display === "–" ? "" : display}
             label="Cell value"
             className="min-h-8 w-32 rounded-ds-xs border border-border-control bg-surface-card px-2 text-right font-mono text-sm tabular-nums text-text-primary"

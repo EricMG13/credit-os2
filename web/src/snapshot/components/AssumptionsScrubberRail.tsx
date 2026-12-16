@@ -1,7 +1,21 @@
-// The docked assumptions rail: one Base and one Downside set of drivers, each a cursor-drag
-// scrubber, applied to every forecast year or to a single year.
-import { useState } from "react";
-import { DEFAULT_CASE_ASSUMPTIONS, getAffectedCellKeys } from "../engines/modelEngine";
+// The docked assumptions matrix rail: Base and Downside drivers side-by-side across All and
+// individual forecast years, with collapsible groups, discoverable clear pills, and armed reset.
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, RefreshCcw01, XClose } from "@untitledui/icons";
+import {
+  clearYearDriverDelta,
+  copyBaseToDownside,
+  countCaseChanges,
+  DEFAULT_CASE_ASSUMPTIONS,
+  DRIVER_BOUNDS,
+  getAffectedCellKeys,
+  materializeCase,
+  plainLabel,
+  readCaseMatrix,
+  resetAllDriverDelta,
+  setAllDriverDelta,
+  setYearDriverDelta,
+} from "../engines/modelEngine";
 import type {
   CaseAssumptions,
   DriverId,
@@ -12,21 +26,15 @@ import type {
   ViewMode,
 } from "../types";
 import { BUTTON } from "./Panel";
-import { ScrubberField } from "./ScrubberField";
+import { ScrubberCell } from "./ScrubberField";
 
 type Model = SnapshotPayload["model"];
 type CaseId = "base" | "downside";
-type Scope = "all" | number;
 
-interface Driver {
+interface DriverDef {
   id: DriverId;
   label: string;
-  // null is money, in the Model's own unit.
   unit: "pp" | "bps" | null;
-  step: number;
-  min: number;
-  max: number;
-  // The baseline accounts the driver works on; a driver with none is always available.
   needs: (year: ForecastYearBaseline) => readonly (string | null)[];
 }
 
@@ -45,100 +53,63 @@ const EBITDA_LABEL: Record<ForecastEngineSpec["ebitda_basis"], string> = {
   reported_ebitda: "Reported EBITDA margin",
 };
 
-function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, Driver> {
+function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, DriverDef> {
   const none = () => [];
   return {
     revenueGrowthPp: {
       id: "revenueGrowthPp",
       label: "Revenue growth",
       unit: "pp",
-      step: 0.5,
-      min: -25,
-      max: 25,
       needs: (y) => [y.revenue],
     },
     ebitdaMarginPp: {
       id: "ebitdaMarginPp",
       label: EBITDA_LABEL[basis],
       unit: "pp",
-      step: 0.25,
-      min: -15,
-      max: 15,
       needs: (y) => [y.ebitda],
     },
     capexPctRevenuePp: {
       id: "capexPctRevenuePp",
       label: "Capex % revenue",
       unit: "pp",
-      step: 0.25,
-      min: -10,
-      max: 15,
       needs: (y) => [y.capex],
     },
     taxWcPp: {
       id: "taxWcPp",
       label: "Cash taxes & WC",
       unit: "pp",
-      step: 0.5,
-      min: -20,
-      max: 20,
       needs: (y) => [y.tax_wc],
     },
     interestRateBps: {
       id: "interestRateBps",
       label: "Effective interest rate",
       unit: "bps",
-      step: 25,
-      min: -300,
-      max: 500,
       needs: (y) => [y.interest, y.closing_debt],
     },
     distributions: {
       id: "distributions",
       label: "Distributions / dividends",
       unit: null,
-      step: 5,
-      min: -500,
-      max: 500,
       needs: none,
     },
     acquisitions: {
       id: "acquisitions",
       label: "Acquisitions / disposals",
       unit: null,
-      step: 5,
-      min: -500,
-      max: 500,
       needs: none,
     },
     debtRepayment: {
       id: "debtRepayment",
       label: "Voluntary debt repayment",
       unit: null,
-      step: 10,
-      min: -1000,
-      max: 1000,
       needs: none,
     },
   };
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
-
-const moved = (list: readonly number[] | undefined): boolean =>
-  list?.some((delta) => delta !== 0) === true;
-
-const isChanged = (side: CaseAssumptions): boolean =>
-  side.cashSweep || Object.values(side.deltas).some(moved);
-
-// Drivers the analyst has moved off the baseline, counted across both cases.
-export function scrubbedDrivers({ base, downside }: ModelAssumptionsState): number {
-  return [base, downside].reduce(
-    (total, side) =>
-      total + Object.values(side.deltas).filter(moved).length + (side.cashSweep ? 1 : 0),
-    0,
-  );
-}
+// A scrolling matrix is a named region the keyboard can focus to scroll it.
+const SCROLL_FOCUS = { tabIndex: 0 };
 
 export function Segments<T extends string | number>({
   label,
@@ -175,55 +146,121 @@ export function AssumptionsScrubberRail({
   assumptions,
   mode,
   unitLabel,
-  onAssumptions,
+  onCommitAssumptions,
+  onPreviewAssumptions,
+  onCommitDrag,
   onHighlightKeys,
+  onClose,
 }: {
   model: Model;
   unitLabel?: string;
   assumptions: ModelAssumptionsState;
   mode: ViewMode;
-  onAssumptions: (next: ModelAssumptionsState) => void;
+  onCommitAssumptions: (updater: (prev: ModelAssumptionsState) => ModelAssumptionsState) => void;
+  onPreviewAssumptions: (updater: (prev: ModelAssumptionsState) => ModelAssumptionsState) => void;
+  onCommitDrag: () => void;
   onHighlightKeys: (keys: ReadonlySet<string>) => void;
+  onClose: () => void;
 }) {
   const [caseId, setCaseId] = useState<CaseId>("base");
-  const [picked, setScope] = useState<Scope>("all");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [armedCase, setArmedCase] = useState<CaseId | null>(null);
+  const draggingRef = useRef(false);
+
   const spec = model.forecastEngine;
   const years = caseId === "base" ? spec.base_years : spec.downside_years;
-  const scope: Scope = picked === "all" || picked < years.length ? picked : "all";
   const current = assumptions[caseId];
   const reader = mode === "reader";
   const table = drivers(spec.ebitda_basis);
-  const inScope = scope === "all" ? years : years.slice(scope, scope + 1);
+  const matrix = readCaseMatrix(current, years.length);
+  const changedCount = countCaseChanges(current, years.length);
+  const baseChangedCount = countCaseChanges(assumptions.base, spec.base_years.length);
 
-  const update = (next: CaseAssumptions) => {
-    onAssumptions({ ...assumptions, [caseId]: next });
+  if (armedCase !== null && (reader || changedCount === 0 || armedCase !== caseId)) {
+    setArmedCase(null);
+  }
+
+  useEffect(() => {
+    if (armedCase === null) return;
+    const timer = window.setTimeout(() => {
+      setArmedCase(null);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [armedCase]);
+
+  useEffect(() => {
+    return () => {
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        onCommitDrag();
+      }
+      onHighlightKeys(NO_KEYS);
+    };
+  }, [onCommitDrag, onHighlightKeys]);
+
+  const applyCase = (
+    fn: (side: CaseAssumptions, yearCount: number) => CaseAssumptions,
+    previewable: boolean,
+  ) => {
+    const targetCase = caseId;
+    const updater = (prev: ModelAssumptionsState): ModelAssumptionsState => {
+      const count = targetCase === "base" ? spec.base_years.length : spec.downside_years.length;
+      return { ...prev, [targetCase]: fn(prev[targetCase], count) };
+    };
+    if (previewable && draggingRef.current) onPreviewAssumptions(updater);
+    else onCommitAssumptions(updater);
   };
-  const read = (id: DriverId) => current.deltas[id]?.[scope === "all" ? 0 : scope] ?? 0;
-  const write = (id: DriverId, value: number) => {
-    // One delta per forecast year; "All" sets every year to the one figure.
-    const list = years.map((_, index) =>
-      scope === "all" || scope === index ? value : (current.deltas[id]?.[index] ?? 0),
-    );
-    update({ ...current, deltas: { ...current.deltas, [id]: list } });
+
+  const startDrag = () => {
+    draggingRef.current = true;
   };
-  const light = (id: DriverId, active: boolean) => {
+  const endDrag = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    onCommitDrag();
+  };
+
+  const light = (id: DriverId, scope: "all" | number, active: boolean) => {
     onHighlightKeys(active ? getAffectedCellKeys(model, id, caseId, scope) : NO_KEYS);
   };
-  const supplied = (driver: Driver) =>
-    inScope.length > 0 && inScope.some((year) => driver.needs(year).every((v) => v !== null));
-  const yearLabel = (year: ForecastYearBaseline) =>
-    model.periods.find((period) => period.id === year.period_id)?.compactLabel ?? year.period_id;
 
-  const scopes: { id: Scope; text: string }[] = [
-    { id: "all", text: "All" },
-    ...years.map((year, index) => ({ id: index, text: yearLabel(year) })),
-  ];
+  const yearSupplied = (driver: DriverDef, year: ForecastYearBaseline) =>
+    driver.needs(year).every((v) => v !== null);
+  const yearLabel = (year: ForecastYearBaseline) => {
+    const raw =
+      model.periods.find((period) => period.id === year.period_id)?.compactLabel ?? year.period_id;
+    return plainLabel(raw);
+  };
+
+  const toggleGroup = (title: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(title)) next.add(title);
+      return next;
+    });
+  };
 
   return (
     <aside
       aria-label="Assumptions"
-      className="w-[340px] shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 print:hidden"
+      className="w-full xl:w-[420px] max-h-[70vh] overflow-y-auto shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 snap-no-print print:hidden"
     >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-text-primary">Assumptions</h2>
+        <button
+          type="button"
+          aria-label="Collapse Inputs panel"
+          className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-ds-xs text-text-secondary hover:bg-surface-subtle"
+          onClick={onClose}
+        >
+          <XClose className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+      <p className="text-xs text-text-secondary">
+        Drag or type to adjust. All broadcasts to unpinned years; a year column pins that year only.
+      </p>
       <Segments
         label="Case"
         value={caseId}
@@ -231,85 +268,302 @@ export function AssumptionsScrubberRail({
           { id: "base", text: "Base" },
           { id: "downside", text: "Downside" },
         ]}
-        onPick={setCaseId}
+        onPick={(nextCase) => {
+          setArmedCase(null);
+          onHighlightKeys(NO_KEYS);
+          setCaseId(nextCase);
+        }}
       />
-      <Segments label="Period scope" value={scope} options={scopes} onPick={setScope} />
-      {GROUPS.map((group) => (
-        <section key={group.title} aria-label={group.title} className="space-y-1">
-          <h3 className="text-xs font-medium text-text-secondary">{group.title}</h3>
-          {group.drivers.map((id) => {
-            const driver = table[id];
+      <div
+        {...SCROLL_FOCUS}
+        role="region"
+        aria-label="Assumptions matrix"
+        className="overflow-x-auto"
+      >
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr>
+              <th
+                scope="col"
+                className="sticky top-0 z-10 min-w-[120px] border-b border-border-hairline bg-surface-card py-1 pr-2 text-left font-medium text-text-secondary"
+              >
+                {!reader && changedCount > 0 ? (
+                  armedCase === caseId ? (
+                    <button
+                      type="button"
+                      className={`${BUTTON} border border-error-edge bg-error-fill px-2 text-xs text-error-text whitespace-nowrap`}
+                      onBlur={() => {
+                        setArmedCase(null);
+                      }}
+                      onClick={() => {
+                        setArmedCase(null);
+                        applyCase(() => DEFAULT_CASE_ASSUMPTIONS, false);
+                      }}
+                    >
+                      Confirm reset {caseId}?
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Reset ${String(changedCount)} ${caseId} ${changedCount === 1 ? "change" : "changes"}`}
+                      className={`${BUTTON} border border-border-container px-2 text-xs text-text-primary hover:bg-surface-subtle whitespace-nowrap`}
+                      onClick={() => {
+                        setArmedCase(caseId);
+                      }}
+                    >
+                      <RefreshCcw01 className="h-4 w-4" aria-hidden="true" />
+                      Reset {changedCount}
+                    </button>
+                  )
+                ) : (
+                  "Driver"
+                )}
+              </th>
+              <th
+                scope="col"
+                className="sticky top-0 z-10 min-w-[60px] border-b border-border-hairline bg-surface-card px-1 py-1 text-right font-medium text-text-secondary"
+              >
+                All
+              </th>
+              {years.map((year) => (
+                <th
+                  key={year.period_id}
+                  scope="col"
+                  className="sticky top-0 z-10 min-w-[60px] border-b border-border-hairline bg-surface-card px-1 py-1 text-right font-medium text-text-secondary"
+                >
+                  {yearLabel(year)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {GROUPS.map((group) => {
+            const expanded = !collapsed.has(group.title);
             return (
-              <ScrubberField
-                key={id}
-                label={driver.label}
-                value={read(id)}
-                changed={scope === "all" ? moved(current.deltas[id]) : undefined}
-                unit={driver.unit ?? unitLabel ?? model.unit ?? ""}
-                step={driver.step}
-                min={driver.min}
-                max={driver.max}
-                disabled={!supplied(driver)}
-                readOnly={reader}
-                onChange={(value) => {
-                  write(id, value);
-                }}
-                onActive={(active) => {
-                  light(id, active);
-                }}
-              />
+              <tbody key={group.title} aria-label={group.title}>
+                <tr>
+                  <th
+                    scope="rowgroup"
+                    colSpan={2 + years.length}
+                    className="border-b border-border-hairline pt-2 pb-1 text-left"
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      className="flex min-h-8 w-full items-center justify-between text-xs font-medium text-text-secondary hover:text-text-primary"
+                      onClick={() => {
+                        toggleGroup(group.title);
+                      }}
+                    >
+                      <span>{group.title}</span>
+                      {expanded ? (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
+                </tr>
+                {expanded &&
+                  group.drivers.map((id) => {
+                    const driver = table[id];
+                    const bounds = DRIVER_BOUNDS[id];
+                    const unit = driver.unit ?? unitLabel ?? model.unit ?? "";
+                    const allVal = matrix.all[id] ?? 0;
+                    const pins = matrix.years[id];
+                    const allSupplied =
+                      years.length > 0 && years.some((year) => yearSupplied(driver, year));
+                    const pinEntries =
+                      pins === undefined
+                        ? []
+                        : Object.entries(pins).sort(([a], [b]) => Number(a) - Number(b));
+
+                    return (
+                      <Fragment key={id}>
+                        <tr>
+                          <th
+                            scope="row"
+                            className="min-w-[120px] py-1 pr-2 text-left align-middle font-normal"
+                          >
+                            <span
+                              className={`block text-xs font-medium ${allSupplied ? "text-text-primary" : "text-text-secondary"}`}
+                            >
+                              {driver.label}
+                            </span>
+                            {unit !== "" && (
+                              <span className="text-xs text-text-secondary">{unit}</span>
+                            )}
+                          </th>
+                          <td className="min-w-[60px] px-0.5 py-1 align-middle">
+                            <ScrubberCell
+                              ariaLabel={`${driver.label} — all years`}
+                              value={allVal}
+                              caseId={caseId}
+                              step={bounds.step}
+                              min={bounds.min}
+                              max={bounds.max}
+                              disabled={!allSupplied}
+                              changed={allVal !== 0}
+                              readOnly={reader}
+                              onChange={(val) => {
+                                applyCase(
+                                  (side, count) => setAllDriverDelta(side, id, val, count),
+                                  true,
+                                );
+                              }}
+                              onClear={() => {
+                                applyCase(
+                                  (side, count) => resetAllDriverDelta(side, id, count),
+                                  false,
+                                );
+                              }}
+                              onActive={(active) => {
+                                light(id, "all", active);
+                              }}
+                              onDragStart={startDrag}
+                              onDragEnd={endDrag}
+                            />
+                          </td>
+                          {years.map((year, idx) => {
+                            const lbl = yearLabel(year);
+                            const pinVal = pins?.[idx];
+                            const isPinned = pinVal !== undefined;
+                            const effective = pinVal ?? allVal;
+                            const supplied = yearSupplied(driver, year);
+                            return (
+                              <td
+                                key={year.period_id}
+                                className="min-w-[60px] px-0.5 py-1 align-middle"
+                              >
+                                <ScrubberCell
+                                  ariaLabel={`${driver.label} — ${lbl}`}
+                                  value={effective}
+                                  caseId={caseId}
+                                  step={bounds.step}
+                                  min={bounds.min}
+                                  max={bounds.max}
+                                  disabled={!supplied}
+                                  changed={isPinned || effective !== 0}
+                                  isPinned={isPinned}
+                                  readOnly={reader}
+                                  onChange={(val) => {
+                                    applyCase(
+                                      (side, count) =>
+                                        setYearDriverDelta(side, id, idx, val, count),
+                                      true,
+                                    );
+                                  }}
+                                  onClear={() => {
+                                    applyCase(
+                                      (side, count) => clearYearDriverDelta(side, id, idx, count),
+                                      false,
+                                    );
+                                  }}
+                                  onActive={(active) => {
+                                    light(id, idx, active);
+                                  }}
+                                  onDragStart={startDrag}
+                                  onDragEnd={endDrag}
+                                />
+                              </td>
+                            );
+                          })}
+                        </tr>
+                        {!reader && (allVal !== 0 || pinEntries.length > 0) && (
+                          <tr>
+                            <td colSpan={2 + years.length} className="pt-0.5 pb-1.5">
+                              <div className="flex flex-wrap gap-1">
+                                {allVal !== 0 && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Clear all — ${driver.label}`}
+                                    className="inline-flex min-h-8 min-w-8 items-center gap-1 rounded-ds-xs border border-border-container bg-surface-subtle px-2 text-xs text-text-primary hover:bg-surface-card"
+                                    onClick={() => {
+                                      applyCase(
+                                        (side, count) => resetAllDriverDelta(side, id, count),
+                                        false,
+                                      );
+                                    }}
+                                  >
+                                    Clear all
+                                    <XClose className="h-4 w-4" aria-hidden="true" />
+                                  </button>
+                                )}
+                                {pinEntries.map(([idxStr]) => {
+                                  const idx = Number(idxStr);
+                                  const yr = years[idx];
+                                  if (yr === undefined) return null;
+                                  const lbl = yearLabel(yr);
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      aria-label={`Clear ${lbl} — ${driver.label}`}
+                                      className="inline-flex min-h-8 min-w-8 items-center gap-1 rounded-ds-xs border border-border-container bg-surface-subtle px-2 text-xs text-text-primary hover:bg-surface-card"
+                                      onClick={() => {
+                                        applyCase(
+                                          (side, count) =>
+                                            clearYearDriverDelta(side, id, idx, count),
+                                          false,
+                                        );
+                                      }}
+                                    >
+                                      Clear {lbl}
+                                      <XClose className="h-4 w-4" aria-hidden="true" />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+              </tbody>
             );
           })}
-          {group.title === "Debt & liquidity" && (
-            <label
-              className={`flex min-h-8 items-center gap-2 text-sm ${
-                years.length === 0 ? "text-text-secondary" : "text-text-primary"
-              }`}
-            >
-              <input
-                type="checkbox"
-                className="h-4 w-4"
-                checked={current.cashSweep}
-                disabled={reader || years.length === 0}
-                onChange={(event) => {
-                  update({ ...current, cashSweep: event.currentTarget.checked });
-                }}
-              />
-              Automatic cash sweep
-            </label>
-          )}
-        </section>
-      ))}
-      {!reader && isChanged(current) && (
+        </table>
+      </div>
+      {years.length === 0 && (
+        <p className="text-xs text-text-secondary">No forecast years in this run.</p>
+      )}
+      <label
+        className={`flex min-h-8 items-center gap-2 text-sm ${
+          years.length === 0 ? "text-text-secondary" : "text-text-primary"
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="h-4 w-4"
+          checked={current.cashSweep}
+          disabled={reader || years.length === 0}
+          onChange={(event) => {
+            const checked = event.currentTarget.checked;
+            applyCase((side, count) => {
+              const m = readCaseMatrix(side, count);
+              return materializeCase(m.all, m.years, checked, count);
+            }, false);
+          }}
+        />
+        Automatic cash sweep
+      </label>
+      {!reader && caseId === "base" && spec.downside_years.length > 0 && baseChangedCount > 0 && (
         <div className="flex flex-col gap-2">
-          {caseId === "base" && spec.downside_years.length > 0 && (
-            <button
-              type="button"
-              className={`${BUTTON} whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
-              onClick={() => {
-                const keep = spec.downside_years.length;
-                onAssumptions({
-                  ...assumptions,
-                  downside: {
-                    ...current,
-                    deltas: Object.fromEntries(
-                      Object.entries(current.deltas).map(([id, list]) => [id, list.slice(0, keep)]),
-                    ),
-                  },
-                });
-              }}
-            >
-              Copy Base to Downside
-            </button>
-          )}
           <button
             type="button"
             className={`${BUTTON} whitespace-nowrap border border-border-container text-text-primary hover:bg-surface-subtle`}
             onClick={() => {
-              update(DEFAULT_CASE_ASSUMPTIONS);
+              onCommitAssumptions((prev) => ({
+                ...prev,
+                downside: copyBaseToDownside(
+                  prev.base,
+                  spec.base_years.length,
+                  spec.downside_years.length,
+                ),
+              }));
             }}
           >
-            Reset case
+            Copy Base to Downside
           </button>
         </div>
       )}
