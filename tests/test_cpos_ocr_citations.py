@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from deploy_vii import preparation
+from deploy_workflow.credit_os_chips import Resolved, key_index, scan
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos, cpos_launch
 from tests.test_cpos_launch import answer, good_task
@@ -249,3 +250,128 @@ def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
     task = SimpleNamespace(prior_issues=None, sources={NAME: _make_pdf([b""] * 25)})
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 21.") == ()
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 20.") != ()
+
+
+def test_marked_ocr_is_checked_per_table_cell(task: SimpleNamespace) -> None:
+    """`read by OCR` in another cell on the same row must not excuse an unmarked citation cell."""
+    assert cpos_launch._ocr_citation_issues(
+        task, f"| read by OCR | Net debt | 4,003.0 | {NAME}, page 2 |"
+    ) == (ISSUE,)
+    assert cpos_launch._ocr_citation_issues(
+        task, f"| Net debt | 4,003.0 | {NAME}, page 2 | Other.pdf, page 1; read by OCR |"
+    ) == (ISSUE,)
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, f"| Net debt | 4,003.0 | {NAME}, page 2; read by OCR |"
+        )
+        == ()
+    )
+
+
+def test_table_row_source_citations_of_ocr_pages_are_flagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Table rows naming a PDF in col 0 or `source_id` resolve bare `page N` citations."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    ocr_pdf = _make_pdf([b""])
+    text_pdf = _make_pdf([_text_stream(FOOTER)])
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
+    issue = (
+        "`a.pdf` page 1 was read by OCR, so its figures may be misread: check each figure taken "
+        "from it against the original's arithmetic or another page, then add `; read by OCR` as "
+        "its own item after the citation in the Basis line or Source cell, as in "
+        "`a.pdf, page 1; read by OCR`."
+    )
+    expected = (issue,)
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | page 1 |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| `a.pdf` | Net debt | 4,003.0 | page 1 |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, "| a.pdf | Net debt | 4,003.0 | page 1; read by OCR |"
+        )
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf, page 1 |")
+        == ()
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(
+            task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1, page 2 |"
+        )
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf: page 1 |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf (page 1) |")
+        == expected
+    )
+    assert (
+        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Note 1.a page 1 |")
+        == expected
+    )
+    table = (
+        "| Metric | Value | source_id | Page |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Net debt | 4,003.0 | a.pdf | page 1 |"
+    )
+    assert cpos_launch._ocr_citation_issues(task, table) == expected
+    backtick_table = (
+        "| Metric | Value | source_id | Page |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Net debt | 4,003.0 | `a.pdf` | page 1 |"
+    )
+    assert cpos_launch._ocr_citation_issues(task, backtick_table) == expected
+
+
+def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every OCR page chip `credit_os_chips.scan` draws must be flagged by
+    `_ocr_citation_issues`."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    ocr_pdf = _make_pdf([b"", b"", b""])
+    text_pdf = _make_pdf([_text_stream(FOOTER)])
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
+    idx = key_index(("a.pdf", "b.pdf"))
+    row_a = Resolved("a.pdf", None, "a.pdf")
+
+    cases = [
+        ("a.pdf: page 1", {1}),
+        ("a.pdf (page 1)", {1}),
+        ("b.pdf (page 1)", {1}),
+        ("Revenue, page 3, page 1", {1}),
+        ("Other.pdf, page 1, page 2", {1, 2}),
+        ("Revenue, page 1", set()),
+        ("web-abcdef, page 1, page 2", set()),
+        ("b.pdf, page 1", set()),
+    ]
+    for cell, expected_pages in cases:
+        drawn = {
+            loc["page"]
+            for _, loc in scan(cell, idx, row_key=row_a)
+            if loc["kind"] == "issuer_page" and loc["source"] == "a.pdf"
+        }
+        assert drawn == expected_pages
+        issues = cpos_launch._ocr_citation_issues(task, f"| a.pdf | Net debt | 4,003.0 | {cell} |")
+        expected_issues = tuple(
+            f"`a.pdf` page {n} was read by OCR, so its figures may be misread: check each "
+            "figure taken from it against the original's arithmetic or another page, then add "
+            "`; read by OCR` as its own item after the citation in the Basis line or Source cell, "
+            f"as in `a.pdf, page {n}; read by OCR`."
+            for n in sorted(drawn)
+        )
+        assert issues == expected_issues

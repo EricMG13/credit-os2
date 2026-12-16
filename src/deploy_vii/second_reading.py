@@ -13,10 +13,13 @@ logged and recorded as not checked.
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
 import time
+import uuid
+import zlib
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -25,26 +28,46 @@ from pathlib import Path
 from typing import Any
 
 from pypdf import PdfReader
-from pypdf.errors import PyPdfError
+from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import preparation
 from deploy_vii.contracts import Source
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR
+from deploy_vii.platform_io import flags
 
 LOGGER = logging.getLogger(__name__)
 SECOND_READING_FILE = "second-reading.json"
 SCHEMA = "second-reading/1"
 # A figure: digit groups joined by "." or ",", or a decimal with no leading digit (".5", but
 # "p.12" is "12"), with an optional sign: "-12", a minus sign or en dash, or "(12)". A currency
-# symbol may stand between the sign and the digits ("-$12", "(US$ 12)"), and a percent sign, or
-# after a currency symbol a money unit, before the closing bracket ("(12%)", "($12m)"). A comma
-# before exactly three digits is a thousands comma and is removed ("1,003.0" counts as "1003.0");
-# any other comma separates two figures ("2024,2025" is "2024" and "2025", as "2024, 2025" is).
+# symbol or ISO code may stand between the sign and the digits ("-$12", "(US$ 12)", "(USD 1,003.0)",
+# "(CAD$12m)"), and a percent sign or money scale before the closing bracket ("(12%)", "(12m)").
+# A comma before exactly three digits is a thousands comma and is removed ("1,003.0" counts as
+# "1003.0"); any other comma separates two figures ("2024,2025" is "2024" and "2025", as
+# "2024, 2025" is).
 _FIGURE = re.compile(
     r"((?<!\w)\(\s?[^\S\n]*)?"  # an opening bracket not glued to a word: "(12)", not "x(1)"
     r"((?<![\w\-\u2212\u2013])[\-\u2212\u2013])?"  # a minus, not a hyphen: "-12", not "COVID-19"
-    r"(?P<currency>(?:[A-Z]{1,2}\$|[$\u20ac\u00a3\u00a5])[^\S\n]*)?"
+    r"("
+    r"(?:[$\u20ac\u00a3\u00a5]|[A-Z]{1,3}\$)[^\S\n]*"
+    r"|(?<![A-Za-z])(?:USD|EUR|GBP|CHF|JPY|CNY|CAD|AUD|HKD|NZD|SGD"
+    r"|SEK|NOK|DKK|PLN|ZAR|BRL|MXN|INR|KRW|RMB)[^\S\n]+"
+    r")?"
     r"((?<!\d)\d+(?:[.,]\d+)*|(?<![\w.])\.\d+)"
-    r"((?:[^\S\n]*%|(?(currency)(?:bn|mm|mn|m|k)(?![A-Za-z])))?\s?[^\S\n]*\))?"
+    r"((?:[^\S\n]*(?:%|(?i:bn|mm|mn|m|k)(?![A-Za-z])))?\s?[^\S\n]*\))?"
+)
+_PDF_ERRORS = (
+    PyPdfError,
+    DependencyError,
+    NotImplementedError,
+    zlib.error,
+    EOFError,
+    IndexError,
+    RecursionError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
 )
 _SEPARATOR = re.compile(r",(?!\d{3}(?!\d))")
 _ADDED = f"\n\n{preparation.OCR_ADDED_HEADER}\n"
@@ -120,10 +143,13 @@ def _read_page(
 def _dpis(raw: bytes) -> list[int | str]:
     """Each page's OCR resolution, or the name of the error that stopped it."""
     found: list[int | str] = []
-    for page in PdfReader(io.BytesIO(raw)).pages:
+    reader = PdfReader(io.BytesIO(raw))
+    if reader.is_encrypted:
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    for page in reader.pages:
         try:
             found.append(preparation._dpi(page))
-        except (ValueError, TypeError, AttributeError, KeyError, PyPdfError) as error:
+        except _PDF_ERRORS as error:
             found.append("ValueError" if isinstance(error, ValueError) else type(error).__name__)
     return found
 
@@ -154,9 +180,13 @@ def read_source(
         "pages": [],
         "not_read": [],
     }
+    if source.status != "ready":
+        LOGGER.warning("Second reading skipped %s: status %s", source.source_id, source.status)
+        entry["not_checked"] = f"Source not ready: {source.status}"
+        return entry
     try:
         dpis = _dpis(raw)
-    except (PyPdfError, ValueError, TypeError, AttributeError, KeyError) as error:
+    except _PDF_ERRORS as error:
         LOGGER.warning("Second reading skipped %s: %s", source.source_id, type(error).__name__)
         entry["not_checked"] = f"PDF not readable: {type(error).__name__}"
         return entry
@@ -218,7 +248,13 @@ def record(
             LOGGER.warning("tesseract --version failed: %s", type(error).__name__)
     deadline = clock() + limits.seconds
     sources = [
-        read_source(source, originals(source.sha256), limits, deadline, clock)
+        read_source(
+            source,
+            originals(source.sha256) if source.status == "ready" else b"",
+            limits,
+            deadline,
+            clock,
+        )
         for source in pack.sources
         if source.media_type == "application/pdf" and source.sha256 is not None
     ]
@@ -231,6 +267,24 @@ def record(
     }
 
 
+def _write_atomic(target: Path, payload: str) -> None:
+    tmp_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_BINARY"), 0o666)
+    try:
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    try:
+        with handle:
+            handle.write(payload)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def write(destination: Path, limits: Limits | None = None) -> None:
     """Write `second-reading.json` beside the `pack.json` of the pack `prepare` wrote to
     `destination`, reading its originals there. A failure is logged and leaves no record: it
@@ -240,6 +294,18 @@ def write(destination: Path, limits: Limits | None = None) -> None:
         originals = destination / "originals"
         found = record(pack, lambda sha: (originals / sha).read_bytes(), limits or Limits())
         payload = json.dumps(found, indent=2, sort_keys=True) + "\n"
-        (destination / SECOND_READING_FILE).write_text(payload, encoding="utf-8")
-    except (OSError, ValueError, RuntimeError) as error:
+        _write_atomic(destination / SECOND_READING_FILE, payload)
+    except (
+        OSError,
+        RuntimeError,
+        PyPdfError,
+        DependencyError,
+        zlib.error,
+        EOFError,
+        IndexError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+    ) as error:
         LOGGER.warning("Second reading not recorded: %s: %s", type(error).__name__, error)
