@@ -286,9 +286,18 @@ const MINUS = "\u2013";
 it("measures every % Change row from the base period to the last observation", async () => {
   const dates = ["FY:2024-Q4", "FY:2025-Q4", "FY:2026-Q4"];
   const shapes: Record<string, [(string | null)[], (string | null)[]]> = {
-    A: [[null, "125", "150"], [null, "0", "20"]],
-    B: [["120", "125", "150"], ["-4", "0", "20"]],
-    C: [["120", "150", "130"], ["-20", "0", "-13.33"]],
+    A: [
+      [null, "125", "150"],
+      [null, "0", "20"],
+    ],
+    B: [
+      ["120", "125", "150"],
+      ["-4", "0", "20"],
+    ],
+    C: [
+      ["120", "150", "130"],
+      ["-20", "0", "-13.33"],
+    ],
   };
   vi.stubGlobal("fetch", (address: string, init?: RequestInit) => {
     if (address.startsWith("/connected/screens") || address === "/connected/watchlists")
@@ -296,7 +305,11 @@ it("measures every % Change row from the base period to the last observation", a
     const route = address.split("/").at(-1);
     if (route === "meta") return envelope("R4", meta);
     const keys = ["A", "B", "C"];
-    if (route === "query") return query("R4", keys.map((key) => observation(key, "USD")));
+    if (route === "query")
+      return query(
+        "R4",
+        keys.map((key) => observation(key, "USD")),
+      );
     const request = body(init);
     const series = request.entities.flatMap((entity) =>
       request.metrics.map((name) => {
@@ -338,7 +351,9 @@ it("measures every % Change row from the base period to the last observation", a
   ] as const;
   for (const [metricName, key, text, rowTone, arrow] of expected) {
     const list = screen.getByRole("list", { name: metricName + " · % series summary" });
-    const row = within(list).getByText("Issuer " + key).closest("li");
+    const row = within(list)
+      .getByText("Issuer " + key)
+      .closest("li");
     expect(row).not.toBeNull();
     const badge = within(row as HTMLElement).getByRole("img", { name: "FY25 to FY26: " + text });
     expect(badge).toHaveAttribute("data-tone", rowTone);

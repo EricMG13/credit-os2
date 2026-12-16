@@ -446,7 +446,11 @@ export function OverlaidTrendsView(p: Props) {
       const sign: -1 | 0 | 1 =
         deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
       const toneKey = TONE_KEY[line.metric] ?? line.metric;
-      const rowTone = sign ? tone(toneKey, rawDelta, p1, pFrom) : deltaDisplay === "–" ? "none" : "flat";
+      const rowTone = sign
+        ? tone(toneKey, rawDelta, p1, pFrom)
+        : deltaDisplay === "–"
+          ? "none"
+          : "flat";
       const toneText = rowTone === "better" || rowTone === "worse" ? `, ${rowTone}` : "";
       const tail = deltaDisplay === "–" ? "change unavailable" : deltaDisplay + toneText;
       const from = plotted && anchorPeriod ? anchorPeriod : (periods[o0] ?? "");
