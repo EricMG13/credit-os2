@@ -2,7 +2,7 @@
  * Audit S1.1 (E-LB-01, E-LB-02, E-LB-03), answer key SPEC-targets.md `### LB-020` and
  * `### LB-022, LB-028`. Expected texts are literals written from the SPEC, not from the code.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
 
