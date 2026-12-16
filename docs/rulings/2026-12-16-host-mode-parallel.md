@@ -35,11 +35,16 @@ runs are made at width 1 and at width 2 or more and compared.
   that spec's list of refused options (its rule 4). Every other refusal there stands, as do three
   attempts, the unchanged checker, exit 3 with a request block and no provider call.
 - P3 Behaviour change. A shell that already exports `CREDIT_OS_PARALLEL_MODULES` now affects host
-  mode, and an invalid value (anything outside 1 to `MAX_MODULE_WIDTH`) is refused with exit 2
-  before anything is written, where it was ignored before.
-- P4 At width 1, and for a plan with retained handoffs or CP-5 hybrid audits, host mode's output,
-  exit codes and files are unchanged. Every non-host execution (paid, replay, synthetic) is
-  unchanged.
+  mode when no `--parallel-modules` flag is given: the flag is read first and, when given, the
+  variable is not read at all. With no flag, an invalid exported value (anything outside 1 to
+  `MAX_MODULE_WIDTH`) is refused with exit 2 before anything is written, where it was ignored
+  before.
+- P4 At width 1 host mode's output, exit codes and files are unchanged, and no `Parallel:` line
+  is printed. Every non-host execution (paid, replay, synthetic) is unchanged.
+- P4a A plan with retained handoffs, or with CP-5 hybrid audits, still runs one module at a time
+  at every width. Asked for a width above 1 it prints the `Parallel:` line of the existing
+  `parallel_line` like any other host launch, so its readiness output is not byte-identical to
+  width 1; its requests, their order and its exit codes are the serial ones.
 - P5 R1 to R7 and R9 of `2026-12-14-start-when-ready.md` are not changed. A module waiting for a
   host answer is neither a failure nor accepted: it keeps its slot and blocks only the modules
   that read from it.
@@ -63,8 +68,8 @@ own words. D1181 is a coordinator ruling.
 | D1173 | owner | Direction, quoted above. |
 | D1182 | owner | "Approve and dispatch S1 and S2 now". The spec and plan (Rev 3) are approved. |
 | D1181 | coordinator | The plan's recommended answers to Q3, Q4 and Q5 are taken. Q3: host mode reads `CREDIT_OS_PARALLEL_MODULES` (P3). Q4: the live set is Caesars `earnings_update` at widths 1, 2 and 4. Q5: the mutation-testing gap on `cpos.py` is accepted while Codespaces are blocked, named in the PR body, and run when a Codespace starts. |
-| D1177 | owner | "Scoped exception: allow these three host runs on the Mac (one launcher process, at most 4 codex exec clients), recorded in the S1 ruling". This is an exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md) for the three live host runs of the plan's slice S5 only. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
-| D1178 | owner | "Main account from 2026-12-19, driver default gpt-6.2-sol medium ultrafast; ceiling 3 runs plus 1 spare, at most 108 Codex calls". Coordinator ruling: the two calls of the plan's two-process smoke test count inside the 108. |
+| D1177 | owner | "Scoped exception: allow these three host runs on the Mac (one launcher process, at most 4 codex exec clients), recorded in the S1 ruling". This is an exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md) for the three live host runs of the plan's slice S5 (L-W1, L-W2, L-W4) only. Coordinator rulings on its reach: the two-process smoke test (two `codex exec` calls on a trivial bundle with no issuer data, a step of the plan approved in D1182) is inside the exception; the spare run is not, and needs the owner's word before it runs on the Mac. L-W2 and L-W4 do not start until the smoke test has passed. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
+| D1178 | owner | "Main account from 2026-12-19, driver default gpt-6.2-sol medium ultrafast; ceiling 3 runs plus 1 spare, at most 108 Codex calls". Coordinator ruling: the smoke test's two calls count inside the 108. The spare is within this ceiling but still needs the owner's word under D1177. |
 | D1180 | owner | "Fix in S4b: add the driver's log folder as a deny entry in Codex's permission map (each call's own bundle stays readable)" (spec D-2b). |
 | D1184 | owner, route by coordinator | "use gpt implementers". The coordinator's route for this plan's writers is Codex `gpt-6.2-sol`, high. |
 
