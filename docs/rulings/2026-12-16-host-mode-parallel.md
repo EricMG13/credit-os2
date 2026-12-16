@@ -57,6 +57,21 @@ precedence; R9 Resume (a host relaunch rechecks every answer; it is not the live
 time has not been confirmed live" in `2026-12-14-start-when-ready.md` still holds for provider
 runs.
 
+## Clarifications of the spec
+
+The spec's text is approved as written and is not edited; where it and this section differ, this
+section holds.
+
+- C1 (S-2 and I-1) A waiting module is recognised only when the plan's `execution` is
+  `"host-session"` and the exception is an `AnswerPending` or a `ValueError` whose text starts
+  with `cpos_interrupted:`. Outside host mode an `AnswerPending` is an ordinary failure at every
+  width (`_answer_pending` in `cpos.py`, pinned by
+  `test_i1_non_host_answer_pending_is_raised_as_a_failure`, PR #862). I-1's condition "an
+  `execute` that never raises `AnswerPending`" is superseded: I-1 holds for every non-host
+  `execution` whatever `execute` raises.
+- C2 The spec's header "Status: draft, awaiting the plan review and owner approval with the plan"
+  is superseded: the plan review approved Rev 3 and the owner approved the plan (D1182).
+
 ## Decisions
 
 The owner answered D1173, D1177, D1178, D1180 and D1182 by choosing the recommended option; the
