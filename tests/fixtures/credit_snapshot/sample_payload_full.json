@@ -110,25 +110,30 @@
     "maturityWall": [
       {
         "amount": "80.0",
+        "currency": "GBP",
         "seniority": "Secured (GBP)",
         "year": "2027"
       },
       {
         "amount": "350.0",
+        "currency": "GBP",
         "seniority": "Senior unsecured (GBP)",
         "year": "2030"
       },
       {
         "amount": "600.0",
+        "currency": "USD",
         "seniority": "Senior secured (USD)",
         "year": "2031"
       },
       {
         "amount": "500.0",
+        "currency": "EUR",
         "seniority": "Senior unsecured (EUR)",
         "year": "2032"
       }
     ],
+    "maturityWallMixed": true,
     "netDebt": "1275.7",
     "totalDebt": "1450.0",
     "traceId": "t0314",

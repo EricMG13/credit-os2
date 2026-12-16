@@ -14,14 +14,26 @@ import type {
   SnapshotPayload,
 } from "../types";
 import {
+  clearYearDriverDelta,
+  clampDriverDelta,
   columnLetter,
+  copyBaseToDownside,
+  countCaseChanges,
+  countModelChanges,
   DEFAULT_CASE_ASSUMPTIONS,
   DEFAULT_MODEL_ASSUMPTIONS,
+  DRIVER_BOUNDS,
   DRIVER_IDS,
   evaluateModel,
+  findModelRow,
   getAffectedCellKeys,
   getCellFormula,
+  materializeCase,
   parseTsvPaste,
+  readCaseMatrix,
+  resetAllDriverDelta,
+  setAllDriverDelta,
+  setYearDriverDelta,
   type EvaluatedCell,
   type EvaluatedModel,
   type LeverageChartPoint,
@@ -1401,5 +1413,114 @@ describe("G-L4: chartColumns label pairing and handoff-only forecast fallback", 
     expect(fy26?.downsideNetLeverage).toBeCloseTo((1000 - 130) / 180, 6);
     expect(fy27?.baseNetLeverage).toBeNull();
     expect(fy27?.downsideNetLeverage).toBeCloseTo((1000 - 160) / 180, 6);
+  });
+});
+
+describe("M1 driver bounds, matrix helpers & canonical sparsity", () => {
+  it("exposes exact DRIVER_BOUNDS and clamps, rounds to 4dp, and normalizes -0", () => {
+    expect(Object.keys(DRIVER_BOUNDS)).toEqual([...DRIVER_IDS]);
+    expect(DRIVER_BOUNDS.revenueGrowthPp).toEqual({ min: -25, max: 25, step: 0.5 });
+    expect(DRIVER_BOUNDS.interestRateBps).toEqual({ min: -300, max: 500, step: 25 });
+    expect(DRIVER_BOUNDS.debtRepayment).toEqual({ min: -1000, max: 1000, step: 10 });
+
+    expect(clampDriverDelta("revenueGrowthPp", 40)).toBe(25);
+    expect(clampDriverDelta("revenueGrowthPp", -40)).toBe(-25);
+    expect(clampDriverDelta("ebitdaMarginPp", 1.23456)).toBe(1.2346);
+    expect(Object.is(clampDriverDelta("revenueGrowthPp", -0), 0)).toBe(true);
+    expect(Object.is(clampDriverDelta("revenueGrowthPp", -0.00001), 0)).toBe(true);
+    expect(() => clampDriverDelta("revenueGrowthPp", Number.NaN)).toThrow(RangeError);
+    expect(() => clampDriverDelta("revenueGrowthPp", Number.POSITIVE_INFINITY)).toThrow(RangeError);
+  });
+
+  it("handles All broadcast, per-year pinning, clear, and phantom 0-pin pruning canonically", () => {
+    const s1 = setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 2.5, 3);
+    expect(s1.deltas.revenueGrowthPp).toEqual([2.5, 2.5, 2.5]);
+    expect(s1.allDeltas).toEqual({ revenueGrowthPp: 2.5 });
+    expect(s1.yearOverrides).toBeUndefined();
+    expect(countCaseChanges(s1, 3)).toBe(1);
+
+    const s2 = setYearDriverDelta(s1, "revenueGrowthPp", 1, 4, 3);
+    expect(s2.deltas.revenueGrowthPp).toEqual([2.5, 4, 2.5]);
+    expect(s2.allDeltas).toEqual({ revenueGrowthPp: 2.5 });
+    expect(s2.yearOverrides).toEqual({ revenueGrowthPp: { 1: 4 } });
+    expect(countCaseChanges(s2, 3)).toBe(2);
+
+    const s3 = clearYearDriverDelta(s2, "revenueGrowthPp", 1, 3);
+    expect(s3.deltas.revenueGrowthPp).toEqual([2.5, 2.5, 2.5]);
+    expect(s3.yearOverrides).toBeUndefined();
+    expect(countCaseChanges(s3, 3)).toBe(1);
+
+    // Pinning 0 while All === 2.5 is meaningful; resetting All prunes the phantom 0-pin.
+    const pinnedZero = setYearDriverDelta(s1, "revenueGrowthPp", 0, 0, 3);
+    expect(pinnedZero.deltas.revenueGrowthPp).toEqual([0, 2.5, 2.5]);
+    expect(pinnedZero.yearOverrides).toEqual({ revenueGrowthPp: { 0: 0 } });
+    expect(countCaseChanges(pinnedZero, 3)).toBe(2);
+
+    const reset = resetAllDriverDelta(pinnedZero, "revenueGrowthPp", 3);
+    expect(reset).toEqual(DEFAULT_CASE_ASSUMPTIONS);
+    expect("allDeltas" in reset).toBe(false);
+    expect("yearOverrides" in reset).toBe(false);
+    expect(countCaseChanges(reset, 3)).toBe(0);
+
+    // Pinning 0 when All is 0 produces canonical DEFAULT_CASE_ASSUMPTIONS directly.
+    expect(setYearDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 0, 0, 3)).toEqual(
+      DEFAULT_CASE_ASSUMPTIONS,
+    );
+  });
+
+  it("never promotes a short legacy array to All and filters out-of-range pins", () => {
+    const legacyShort: CaseAssumptions = {
+      deltas: { revenueGrowthPp: [2.5, 2.5] },
+      cashSweep: false,
+    };
+    expect(readCaseMatrix(legacyShort, 3)).toEqual({
+      all: {},
+      years: { revenueGrowthPp: { 0: 2.5, 1: 2.5 } },
+    });
+    expect(countCaseChanges(legacyShort, 3)).toBe(2);
+
+    const legacyUniform: CaseAssumptions = {
+      deltas: { revenueGrowthPp: [2.5, 2.5, 2.5] },
+      cashSweep: false,
+    };
+    expect(readCaseMatrix(legacyUniform, 3)).toEqual({
+      all: { revenueGrowthPp: 2.5 },
+      years: {},
+    });
+    expect(countCaseChanges(legacyUniform, 3)).toBe(1);
+
+    const outOfRange = materializeCase(
+      { revenueGrowthPp: 0 },
+      { revenueGrowthPp: { 0: 0, 1: 2, 4: 9 } },
+      false,
+      3,
+    );
+    expect(outOfRange).toEqual({
+      deltas: { revenueGrowthPp: [0, 2, 0] },
+      yearOverrides: { revenueGrowthPp: { 1: 2 } },
+      cashSweep: false,
+    });
+  });
+
+  it("copies Base to Downside respecting target yearCount and counts model changes", () => {
+    let base = setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 2, 3);
+    base = setYearDriverDelta(base, "revenueGrowthPp", 2, 5, 3);
+    base = { ...base, cashSweep: true };
+
+    const down = copyBaseToDownside(base, 3, 2);
+    expect(down).toEqual({
+      deltas: { revenueGrowthPp: [2, 2] },
+      allDeltas: { revenueGrowthPp: 2 },
+      cashSweep: true,
+    });
+    expect(countModelChanges({ base, downside: down }, 3, 2)).toBe(3 + 2);
+  });
+
+  it("finds model rows by section title and row label", () => {
+    const model = buildModel();
+    expect(findModelRow(model, "Credit metrics", "Net leverage")?.id).toBe(
+      "Credit metrics|Net leverage",
+    );
+    expect(findModelRow(model, "Credit metrics", "Missing row")).toBeUndefined();
   });
 });

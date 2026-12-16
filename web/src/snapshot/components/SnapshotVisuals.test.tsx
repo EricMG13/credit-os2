@@ -405,6 +405,78 @@ describe("MaturityWallChart", () => {
     ]);
     expect(screen.queryByText("Shown in native currency (unconverted).")).toBeNull();
   });
+
+  it("ICS-D1: keeps stackId 'm' and hides note when maturityWallMixed is false even if all rankings carry parenthetical qualifiers", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWallMixed: false,
+        maturityWall: [
+          {
+            year: "2029",
+            seniority: "Senior secured (first lien)",
+            amount: "200",
+            currency: "GBP",
+          },
+          {
+            year: "2030",
+            seniority: "Senior secured (second lien)",
+            amount: "100",
+            currency: "GBP",
+          },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (first lien)", stackId: "m" },
+      { dataKey: "Senior secured (second lien)", stackId: "m" },
+    ]);
+    expect(screen.queryByText("Shown in native currency (unconverted).")).toBeNull();
+  });
+
+  it("ICS-D1: stacks by explicit bucket currency and shows note when maturityWallMixed is true", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWallMixed: true,
+        maturityWall: [
+          { year: "2031", seniority: "Senior secured (USD)", amount: "600", currency: "USD" },
+          { year: "2031", seniority: "Bridge (first lien)", amount: "100", currency: "USD" },
+          { year: "2032", seniority: "Senior unsecured (EUR)", amount: "500", currency: "EUR" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured (USD)", stackId: "USD" },
+      { dataKey: "Bridge (first lien)", stackId: "USD" },
+      { dataKey: "Senior unsecured (EUR)", stackId: "EUR" },
+    ]);
+    expect(screen.getByText("Shown in native currency (unconverted).")).toBeInTheDocument();
+  });
+
+  it("I4: fails closed to multi-currency when explicit bucket currencies conflict despite maturityWallMixed: false", () => {
+    seen.bar.length = 0;
+    seen.barStacks.length = 0;
+    draw((p) => {
+      p.capitalStructure = {
+        ...p.capitalStructure,
+        maturityWallMixed: false,
+        maturityWall: [
+          { year: "2031", seniority: "Senior secured", amount: "400", currency: "USD" },
+          { year: "2032", seniority: "Senior unsecured", amount: "300", currency: "EUR" },
+        ],
+      };
+    });
+    expect(seen.barStacks).toEqual([
+      { dataKey: "Senior secured", stackId: "USD" },
+      { dataKey: "Senior unsecured", stackId: "EUR" },
+    ]);
+    expect(screen.getByText("Shown in native currency (unconverted).")).toBeInTheDocument();
+  });
 });
 
 describe("CapitalStructureTable", () => {

@@ -2,6 +2,7 @@
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { SnapshotApp } from "./SnapshotApp";
+import { DRIVER_IDS } from "./engines/modelEngine";
 import type { AnalystState, SnapshotPayload } from "./types";
 import "./snapshot.css";
 
@@ -22,26 +23,162 @@ function readPayload(): SnapshotPayload {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function validateCaseAssumptions(side: unknown, label: string): void {
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const VALID_DRIVERS = new Set<string>(DRIVER_IDS);
+const YEAR_INDEX_KEY = /^(?:0|[1-9]\d{0,2})$/;
+const MAX_CHECKPOINTS_STORED = 50;
+const MAX_CHECKPOINT_NAME = 120;
+
+function validateDriverNumbers(map: unknown, path: string): Record<string, number> | undefined {
+  if (map === undefined) return undefined;
+  if (!isPlainObject(map)) {
+    throw new Error(`The saved analyst state has invalid ${path}`);
+  }
+  for (const [driver, value] of Object.entries(map)) {
+    if (!VALID_DRIVERS.has(driver) || !isFiniteNumber(value)) {
+      throw new Error(`The saved analyst state has invalid ${path}.${driver}`);
+    }
+  }
+  return map as Record<string, number>;
+}
+
+function validateYearOverrides(
+  map: unknown,
+  path: string,
+): Record<string, Record<string, number>> | undefined {
+  if (map === undefined) return undefined;
+  if (!isPlainObject(map)) {
+    throw new Error(`The saved analyst state has invalid ${path}`);
+  }
+  for (const [driver, years] of Object.entries(map)) {
+    if (!VALID_DRIVERS.has(driver) || !isPlainObject(years)) {
+      throw new Error(`The saved analyst state has invalid ${path}.${driver}`);
+    }
+    for (const [yearKey, value] of Object.entries(years)) {
+      if (!YEAR_INDEX_KEY.test(yearKey) || !isFiniteNumber(value)) {
+        throw new Error(`The saved analyst state has invalid ${path}.${driver}.${yearKey}`);
+      }
+    }
+  }
+  return map as Record<string, Record<string, number>>;
+}
+
+interface ForecastYearCounts {
+  base: number;
+  downside: number;
+}
+
+function validateCaseAssumptions(side: unknown, path: string, yearCount: number): void {
   if (!isPlainObject(side)) {
-    throw new Error(`The saved analyst state has invalid assumptions.${label}`);
+    throw new Error(`The saved analyst state has invalid ${path}`);
   }
   if (typeof side["cashSweep"] !== "boolean") {
-    throw new Error(`The saved analyst state has invalid assumptions.${label}.cashSweep`);
+    throw new Error(`The saved analyst state has invalid ${path}.cashSweep`);
   }
   const deltas = side["deltas"];
   if (!isPlainObject(deltas)) {
-    throw new Error(`The saved analyst state has invalid assumptions.${label}.deltas`);
+    throw new Error(`The saved analyst state has invalid ${path}.deltas`);
   }
   for (const [driver, list] of Object.entries(deltas)) {
+    if (!VALID_DRIVERS.has(driver)) {
+      throw new Error(`The saved analyst state has invalid ${path}.deltas.${driver}`);
+    }
     if (list === undefined) continue;
-    if (!Array.isArray(list) || !list.every((n) => typeof n === "number" && Number.isFinite(n))) {
-      throw new Error(`The saved analyst state has invalid assumptions.${label}.deltas.${driver}`);
+    if (!Array.isArray(list) || !list.every(isFiniteNumber)) {
+      throw new Error(`The saved analyst state has invalid ${path}.deltas.${driver}`);
+    }
+  }
+  const allDeltas = validateDriverNumbers(side["allDeltas"], `${path}.allDeltas`);
+  const yearOverrides = validateYearOverrides(side["yearOverrides"], `${path}.yearOverrides`);
+  if (allDeltas === undefined && yearOverrides === undefined) return;
+
+  for (const driver of VALID_DRIVERS) {
+    const list = Object.hasOwn(deltas, driver)
+      ? (deltas[driver] as readonly number[] | undefined)
+      : undefined;
+    const hasAll = allDeltas !== undefined && Object.hasOwn(allDeltas, driver);
+    const baseVal = hasAll ? (allDeltas[driver] ?? 0) : 0;
+    const pins =
+      yearOverrides !== undefined && Object.hasOwn(yearOverrides, driver)
+        ? yearOverrides[driver]
+        : undefined;
+    if (yearCount > 0 && (hasAll || pins !== undefined)) {
+      const nonZeroEffective = Array.from({ length: yearCount }, (_, i) => {
+        const key = String(i);
+        return pins !== undefined && Object.hasOwn(pins, key) ? (pins[key] ?? baseVal) : baseVal;
+      }).some((val) => val !== 0);
+      if (nonZeroEffective && (list === undefined || list.length !== yearCount)) {
+        throw new Error(`The saved analyst state has inconsistent ${path}.${driver}`);
+      }
+    }
+    if (list === undefined) {
+      const hasNonZeroPin = pins !== undefined && Object.values(pins).some((val) => val !== 0);
+      if (baseVal !== 0 || hasNonZeroPin) {
+        throw new Error(`The saved analyst state has inconsistent ${path}.${driver}`);
+      }
+      continue;
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      const key = String(i);
+      const expected =
+        pins !== undefined && Object.hasOwn(pins, key) ? (pins[key] ?? baseVal) : baseVal;
+      if (Math.abs((list[i] ?? 0) - expected) > 1e-9) {
+        throw new Error(`The saved analyst state has inconsistent ${path}.${driver}`);
+      }
+    }
+    if (pins !== undefined && Object.keys(pins).some((yr) => Number(yr) >= list.length)) {
+      throw new Error(`The saved analyst state has out-of-range ${path}.yearOverrides.${driver}`);
     }
   }
 }
 
-function validateAnalystFields(data: Record<string, unknown>): void {
+function validateManualOverrides(value: unknown, path: string): void {
+  if (!isPlainObject(value) || !Object.values(value).every(isFiniteNumber)) {
+    throw new Error(`The saved analyst state has invalid ${path}`);
+  }
+}
+
+function validateAssumptions(value: unknown, path: string, yearCounts: ForecastYearCounts): void {
+  if (!isPlainObject(value)) {
+    throw new Error(`The saved analyst state has invalid ${path}`);
+  }
+  validateCaseAssumptions(value["base"], `${path}.base`, yearCounts.base);
+  validateCaseAssumptions(value["downside"], `${path}.downside`, yearCounts.downside);
+}
+
+function validateCheckpoints(checkpoints: unknown, yearCounts: ForecastYearCounts): void {
+  if (!Array.isArray(checkpoints) || checkpoints.length > MAX_CHECKPOINTS_STORED) {
+    throw new Error("The saved analyst state has invalid checkpoints");
+  }
+  checkpoints.forEach((entry, index) => {
+    const itemPath = `checkpoints[${String(index)}]`;
+    if (!isPlainObject(entry)) {
+      throw new Error(`The saved analyst state has invalid ${itemPath}`);
+    }
+    if (typeof entry["id"] !== "string" || entry["id"].trim().length === 0) {
+      throw new Error(`The saved analyst state has invalid ${itemPath}.id`);
+    }
+    if (
+      typeof entry["name"] !== "string" ||
+      entry["name"].trim().length === 0 ||
+      entry["name"].length > MAX_CHECKPOINT_NAME
+    ) {
+      throw new Error(`The saved analyst state has invalid ${itemPath}.name`);
+    }
+    if (typeof entry["at"] !== "string") {
+      throw new Error(`The saved analyst state has invalid ${itemPath}.at`);
+    }
+    validateAssumptions(entry["assumptions"], `${itemPath}.assumptions`, yearCounts);
+    validateManualOverrides(entry["manualOverrides"], `${itemPath}.manualOverrides`);
+  });
+}
+
+function validateAnalystFields(
+  data: Record<string, unknown>,
+  yearCounts: ForecastYearCounts,
+): void {
   if (
     data["initialMode"] !== undefined &&
     data["initialMode"] !== "edit" &&
@@ -77,36 +214,24 @@ function validateAnalystFields(data: Record<string, unknown>): void {
     }
   }
   if (data["manualOverrides"] !== undefined) {
-    if (
-      !isPlainObject(data["manualOverrides"]) ||
-      !Object.values(data["manualOverrides"]).every(
-        (value) => typeof value === "number" && Number.isFinite(value),
-      )
-    ) {
-      throw new Error("The saved analyst state has invalid manualOverrides");
-    }
+    validateManualOverrides(data["manualOverrides"], "manualOverrides");
   }
   for (const key of ["evMultiple", "equityValue"] as const) {
     const value = data[key];
-    if (
-      value !== undefined &&
-      value !== null &&
-      (typeof value !== "number" || !Number.isFinite(value))
-    ) {
+    if (value !== undefined && value !== null && !isFiniteNumber(value)) {
       throw new Error(`The saved analyst state has an invalid ${key}`);
     }
   }
   if (data["assumptions"] !== undefined) {
-    if (!isPlainObject(data["assumptions"])) {
-      throw new Error("The saved analyst state has invalid assumptions");
-    }
-    validateCaseAssumptions(data["assumptions"]["base"], "base");
-    validateCaseAssumptions(data["assumptions"]["downside"], "downside");
+    validateAssumptions(data["assumptions"], "assumptions", yearCounts);
+  }
+  if (data["checkpoints"] !== undefined) {
+    validateCheckpoints(data["checkpoints"], yearCounts);
   }
 }
 
 // The generated file carries {}: no analyst state yet.
-function readAnalyst(): AnalystState | null {
+function readAnalyst(payload: SnapshotPayload): AnalystState | null {
   const data = readJson("credit-snapshot-analyst");
   if (isPlainObject(data) && Object.keys(data).length === 0) {
     return null;
@@ -114,7 +239,12 @@ function readAnalyst(): AnalystState | null {
   if (!isPlainObject(data) || data["schema"] !== "credit-snapshot-analyst/1") {
     throw new Error("The saved analyst state is not credit-snapshot-analyst/1");
   }
-  validateAnalystFields(data);
+  const engine = (payload as Partial<SnapshotPayload>).model?.forecastEngine;
+  const yearCounts: ForecastYearCounts = {
+    base: Array.isArray(engine?.base_years) ? engine.base_years.length : 0,
+    downside: Array.isArray(engine?.downside_years) ? engine.downside_years.length : 0,
+  };
+  validateAnalystFields(data, yearCounts);
   return data as unknown as AnalystState;
 }
 
@@ -150,7 +280,7 @@ class DrawBoundary extends Component<{ children: ReactNode }, { error: Error | n
 function app(pristineDocHtml: string) {
   try {
     const payload = readPayload();
-    const saved = readAnalyst();
+    const saved = readAnalyst(payload);
     return (
       <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
     );

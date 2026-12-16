@@ -1550,3 +1550,71 @@ def test_repeating_decimal_fractions_survive_while_hex_and_64_digit_hashes_are_s
         assert payload_mod._ISSUER_LEAKS.search(digest) is not None
         assert c.text(f"digest {digest}") == snap.SOURCE_REFERENCE
         assert c.label(digest) == payload_mod._UNNAMED_ROW
+
+
+def test_ics_d1_single_currency_maturity_wall_with_bracketed_rankings(snapshots):
+    full = snapshots["full"]
+    p = build_with(
+        full,
+        "Capital structure",
+        (
+            cell("Capital structure", "Term Loan A", "Principal", "200.0"),
+            cell("Capital structure", "Term Loan A", "Maturity", "2029-06-30"),
+            cell("Capital structure", "Term Loan A", "Currency", "GBP"),
+            cell("Capital structure", "Term Loan A", "Ranking", "Senior secured (first lien)"),
+            cell("Capital structure", "Term Loan B", "Principal", "100.0"),
+            cell("Capital structure", "Term Loan B", "Maturity", "2030-06-30"),
+            cell("Capital structure", "Term Loan B", "Currency", "GBP"),
+            cell("Capital structure", "Term Loan B", "Ranking", "Senior secured (second lien)"),
+        ),
+    )
+    cap = p["capitalStructure"]
+    assert cap["maturityWallMixed"] is False
+    assert cap["maturityWall"] == [
+        {
+            "year": "2029",
+            "seniority": "Senior secured (first lien)",
+            "amount": "200.0",
+            "currency": "GBP",
+        },
+        {
+            "year": "2030",
+            "seniority": "Senior secured (second lien)",
+            "amount": "100.0",
+            "currency": "GBP",
+        },
+    ]
+
+
+def test_ics_d1_multi_currency_maturity_wall_emits_mixed_flag_and_currency(snapshots):
+    full = snapshots["full"]
+    p = build_with(
+        full,
+        "Capital structure",
+        (
+            cell("Capital structure", "Term Loan B", "Principal", "600.0"),
+            cell("Capital structure", "Term Loan B", "Maturity", "2031-03-31"),
+            cell("Capital structure", "Term Loan B", "Currency", "USD"),
+            cell("Capital structure", "Term Loan B", "Ranking", "Senior secured"),
+            cell("Capital structure", "Senior Notes", "Principal", "500.0"),
+            cell("Capital structure", "Senior Notes", "Maturity", "2032-09-01"),
+            cell("Capital structure", "Senior Notes", "Currency", "EUR"),
+            cell("Capital structure", "Senior Notes", "Ranking", "Senior unsecured"),
+        ),
+    )
+    cap = p["capitalStructure"]
+    assert cap["maturityWallMixed"] is True
+    assert cap["maturityWall"] == [
+        {
+            "year": "2031",
+            "seniority": "Senior secured (USD)",
+            "amount": "600.0",
+            "currency": "USD",
+        },
+        {
+            "year": "2032",
+            "seniority": "Senior unsecured (EUR)",
+            "amount": "500.0",
+            "currency": "EUR",
+        },
+    ]

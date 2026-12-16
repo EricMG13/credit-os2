@@ -1224,7 +1224,7 @@ def _instrument(
 
 def _maturity_wall(
     ctx: _Context, rows: _Rows, instruments: Sequence[Mapping[str, Any]]
-) -> list[dict[str, str]]:
+) -> tuple[list[dict[str, str]], bool]:
     """Principal by maturity year and ranking. Money of two currencies is never summed: when the
     wall holds more than one, each entry names its currency."""
     dated = [
@@ -1234,15 +1234,21 @@ def _maturity_wall(
         and (day := snap.read_day(item["maturity"] or "")) is not None
     ]
     mixed = len({item["currency"] for _, _, item in dated}) > 1
-    found: dict[tuple[str, str], list[str]] = {}
+    found: dict[tuple[str, str, str], list[str]] = {}
     for year, ranking, item in dated:
         currency = ctx.clean(item["currency"] or "currency not stated")
         seniority = f"{ranking} ({currency})" if mixed else ranking
-        found.setdefault((year, seniority), []).append(item["outstanding"])
-    return [
-        {"year": year, "seniority": seniority, "amount": _total(amounts)}
-        for (year, seniority), amounts in sorted(found.items())
+        found.setdefault((year, seniority, currency), []).append(item["outstanding"])
+    buckets = [
+        {
+            "year": year,
+            "seniority": seniority,
+            "amount": _total(amounts),
+            "currency": currency,
+        }
+        for (year, seniority, currency), amounts in sorted(found.items())
     ]
+    return buckets, mixed
 
 
 _CURRENCY_NAMES = {
@@ -1438,6 +1444,7 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
             inst_currency is None or _row_currency(inst_currency) == model_money.currency
         )
 
+    wall, wall_mixed = _maturity_wall(ctx, rows, instruments)
     return {
         "unit": _heading_unit(ctx),
         "evComparable": ev_comparable,
@@ -1448,7 +1455,8 @@ def _build_capital_structure(ctx: _Context, model: Mapping[str, Any]) -> dict[st
         "totalDebt": total_debt,
         "cash": tile.value("Balance sheet", "Cash"),
         "netDebt": net_debt,
-        "maturityWall": _maturity_wall(ctx, rows, instruments),
+        "maturityWall": wall,
+        "maturityWallMixed": wall_mixed,
         "traceId": ctx.first_trace(
             ctx.cells("Capital structure"), "No capital structure is stated."
         ),

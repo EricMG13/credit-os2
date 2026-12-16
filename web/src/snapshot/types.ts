@@ -227,7 +227,8 @@ interface CapitalStructure {
   totalDebt: Exact;
   cash: Exact;
   netDebt: Exact;
-  maturityWall: readonly { year: string; seniority: string; amount: string }[];
+  maturityWall: readonly { year: string; seniority: string; amount: string; currency?: string }[];
+  maturityWallMixed?: boolean;
   traceId: string;
 }
 
@@ -393,12 +394,22 @@ export type DriverId =
 // One delta per forecast year, Y1 first. An absent driver or a zero leaves the baseline untouched.
 export interface CaseAssumptions {
   deltas: Readonly<Partial<Record<DriverId, readonly number[]>>>;
+  allDeltas?: Readonly<Partial<Record<DriverId, number>>>;
+  yearOverrides?: Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>>;
   cashSweep: boolean;
 }
 
 export interface ModelAssumptionsState {
   base: CaseAssumptions;
   downside: CaseAssumptions;
+}
+
+export interface ModelCheckpoint {
+  id: string;
+  name: string;
+  at: string;
+  assumptions: ModelAssumptionsState;
+  manualOverrides: Readonly<Record<string, number>>;
 }
 
 export interface AnalystState {
@@ -415,4 +426,5 @@ export interface AnalystState {
   assumptions: ModelAssumptionsState;
   // "rowId:periodId" to the analyst's figure.
   manualOverrides: Readonly<Record<string, number>>;
+  checkpoints?: readonly ModelCheckpoint[];
 }

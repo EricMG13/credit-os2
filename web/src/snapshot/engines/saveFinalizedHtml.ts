@@ -64,11 +64,43 @@ export function buildFinalizedHtml(pristineDocHtml: string, analystState: Analys
   return `<!doctype html>\n${doc.documentElement.outerHTML}`;
 }
 
+export function isIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
 function fileName(issuerSlug: string, asOf: string): string {
-  const named = /[a-z0-9]/i.test(issuerSlug) && /^\d{4}-\d{2}-\d{2}$/.test(asOf);
+  const named = /[a-z0-9]/i.test(issuerSlug) && isIsoDate(asOf);
   return named
     ? `credit-snapshot-${sanitizeSlug(issuerSlug)}-${asOf}.html`
     : "credit-snapshot.html";
+}
+
+export function triggerDownload(
+  content: string | readonly string[],
+  mimeType: string,
+  name: string,
+): string {
+  const parts = typeof content === "string" ? [content] : [...content];
+  const url = URL.createObjectURL(new Blob(parts, { type: mimeType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  return name;
 }
 
 export function downloadFinalizedHtml(
@@ -78,17 +110,5 @@ export function downloadFinalizedHtml(
   asOf: string,
 ): string {
   const html = buildFinalizedHtml(pristineDocHtml, analystState);
-  const name = fileName(issuerSlug, asOf);
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    URL.revokeObjectURL(url);
-  }
-  return name;
+  return triggerDownload(html, "text/html;charset=utf-8", fileName(issuerSlug, asOf));
 }

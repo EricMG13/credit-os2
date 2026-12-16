@@ -4,11 +4,13 @@ import type {
   AnalystState,
   CaseAssumptions,
   D666Review,
+  DriverId,
   ForecastEngineSpec,
   ForecastYearBaseline,
   KpiModelRef,
   ModelAssumptionsState,
   ModelCell,
+  ModelCheckpoint,
   ModelPeriod,
   ModelRow,
   ModelSection,
@@ -38,6 +40,12 @@ describe("snapshot contracts", () => {
     expectTypeOf<
       NonNullable<SnapshotPayload["kpis"]["liquidity"]["modelRef"]>
     >().toEqualTypeOf<KpiModelRef>();
+    expectTypeOf<SnapshotPayload["capitalStructure"]["maturityWallMixed"]>().toEqualTypeOf<
+      boolean | undefined
+    >();
+    expectTypeOf<
+      SnapshotPayload["capitalStructure"]["maturityWall"][number]["currency"]
+    >().toEqualTypeOf<string | undefined>();
   });
 
   it("keeps the analyst state's frozen shapes", () => {
@@ -45,5 +53,18 @@ describe("snapshot contracts", () => {
     expectTypeOf<AnalystState["portfolios"][string]>().toExtend<PortfolioOverride | undefined>();
     expectTypeOf<AnalystState["assumptions"]>().toEqualTypeOf<ModelAssumptionsState>();
     expectTypeOf<ModelAssumptionsState["base"]>().toEqualTypeOf<CaseAssumptions>();
+    expectTypeOf<CaseAssumptions["allDeltas"]>().toEqualTypeOf<
+      Readonly<Partial<Record<DriverId, number>>> | undefined
+    >();
+    expectTypeOf<CaseAssumptions["yearOverrides"]>().toEqualTypeOf<
+      Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>> | undefined
+    >();
+    expectTypeOf<AnalystState["checkpoints"]>().toEqualTypeOf<
+      readonly ModelCheckpoint[] | undefined
+    >();
+    expectTypeOf<ModelCheckpoint["assumptions"]>().toEqualTypeOf<ModelAssumptionsState>();
+    expectTypeOf<ModelCheckpoint["manualOverrides"]>().toEqualTypeOf<
+      Readonly<Record<string, number>>
+    >();
   });
 });

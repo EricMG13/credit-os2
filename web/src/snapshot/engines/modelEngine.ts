@@ -36,12 +36,215 @@ export const DRIVER_IDS: readonly DriverId[] = [
   "debtRepayment",
 ];
 
+export const DRIVER_BOUNDS: Readonly<Record<DriverId, { min: number; max: number; step: number }>> =
+  {
+    revenueGrowthPp: { min: -25, max: 25, step: 0.5 },
+    ebitdaMarginPp: { min: -15, max: 15, step: 0.25 },
+    capexPctRevenuePp: { min: -10, max: 15, step: 0.25 },
+    taxWcPp: { min: -20, max: 20, step: 0.5 },
+    interestRateBps: { min: -300, max: 500, step: 25 },
+    distributions: { min: -500, max: 500, step: 5 },
+    acquisitions: { min: -500, max: 500, step: 5 },
+    debtRepayment: { min: -1000, max: 1000, step: 10 },
+  };
+
 export const DEFAULT_CASE_ASSUMPTIONS: CaseAssumptions = { deltas: {}, cashSweep: false };
 
 export const DEFAULT_MODEL_ASSUMPTIONS: ModelAssumptionsState = {
   base: DEFAULT_CASE_ASSUMPTIONS,
   downside: DEFAULT_CASE_ASSUMPTIONS,
 };
+
+export interface CaseMatrix {
+  all: Partial<Record<DriverId, number>>;
+  years: Partial<Record<DriverId, Record<number, number>>>;
+}
+
+export function clampDriverDelta(driver: DriverId, value: number): number {
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`The ${driver} delta is not finite.`);
+  }
+  const { min, max } = DRIVER_BOUNDS[driver];
+  const clamped = Math.min(max, Math.max(min, value));
+  return cleanZero(Number(clamped.toFixed(4)));
+}
+
+export function readCaseMatrix(side: CaseAssumptions, yearCount: number): CaseMatrix {
+  const all: Partial<Record<DriverId, number>> = {};
+  const years: Partial<Record<DriverId, Record<number, number>>> = {};
+  if (side.allDeltas !== undefined || side.yearOverrides !== undefined) {
+    for (const driver of DRIVER_IDS) {
+      const allVal = side.allDeltas?.[driver];
+      if (typeof allVal === "number" && Number.isFinite(allVal)) {
+        all[driver] = cleanZero(allVal);
+      }
+      const yrMap = side.yearOverrides?.[driver];
+      if (yrMap !== undefined) {
+        const kept: Record<number, number> = {};
+        for (const [key, val] of Object.entries(yrMap)) {
+          if (!/^(?:0|[1-9]\d{0,2})$/.test(key)) continue;
+          const idx = Number(key);
+          if (idx >= 0 && idx < yearCount && typeof val === "number" && Number.isFinite(val)) {
+            kept[idx] = cleanZero(val);
+          }
+        }
+        if (Object.keys(kept).length > 0) years[driver] = kept;
+      }
+    }
+    return { all, years };
+  }
+  for (const driver of DRIVER_IDS) {
+    const list = side.deltas[driver];
+    if (list === undefined || list.length === 0) continue;
+    const padded = Array.from({ length: yearCount }, (_, i) => {
+      const raw = list[i];
+      return typeof raw === "number" && Number.isFinite(raw) ? cleanZero(raw) : 0;
+    });
+    const first = padded[0] ?? 0;
+    if (yearCount > 0 && first !== 0 && padded.every((v) => v === first)) {
+      all[driver] = first;
+    } else {
+      const kept: Record<number, number> = {};
+      padded.forEach((v, i) => {
+        if (v !== 0) kept[i] = v;
+      });
+      if (Object.keys(kept).length > 0) years[driver] = kept;
+    }
+  }
+  return { all, years };
+}
+
+export function materializeCase(
+  all: Readonly<Partial<Record<DriverId, number>>>,
+  years: Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>>,
+  cashSweep: boolean,
+  yearCount: number,
+): CaseAssumptions {
+  const cleanAll: Partial<Record<DriverId, number>> = {};
+  const cleanYears: Partial<Record<DriverId, Record<number, number>>> = {};
+  const deltas: Partial<Record<DriverId, number[]>> = {};
+
+  for (const driver of DRIVER_IDS) {
+    const rawBase = all[driver];
+    const baseVal =
+      typeof rawBase === "number" && Number.isFinite(rawBase) ? cleanZero(rawBase) : 0;
+    if (baseVal !== 0) cleanAll[driver] = baseVal;
+
+    const rawPins = years[driver];
+    const pins: Record<number, number> = {};
+    if (rawPins !== undefined) {
+      for (const [key, val] of Object.entries(rawPins)) {
+        if (!/^(?:0|[1-9]\d{0,2})$/.test(key)) continue;
+        const idx = Number(key);
+        if (idx < 0 || idx >= yearCount || typeof val !== "number" || !Number.isFinite(val)) {
+          continue;
+        }
+        const pinVal = cleanZero(val);
+        if (pinVal === 0 && baseVal === 0) continue;
+        pins[idx] = pinVal;
+      }
+    }
+    const hasPins = Object.keys(pins).length > 0;
+    if (hasPins) cleanYears[driver] = pins;
+    if (baseVal !== 0 || hasPins) {
+      deltas[driver] = Array.from({ length: yearCount }, (_, i) => pins[i] ?? baseVal);
+    }
+  }
+
+  return {
+    deltas,
+    ...(Object.keys(cleanAll).length > 0 ? { allDeltas: cleanAll } : {}),
+    ...(Object.keys(cleanYears).length > 0 ? { yearOverrides: cleanYears } : {}),
+    cashSweep,
+  };
+}
+
+export function setAllDriverDelta(
+  side: CaseAssumptions,
+  driver: DriverId,
+  value: number,
+  yearCount: number,
+): CaseAssumptions {
+  const { all, years } = readCaseMatrix(side, yearCount);
+  all[driver] = clampDriverDelta(driver, value);
+  return materializeCase(all, years, side.cashSweep, yearCount);
+}
+
+export function setYearDriverDelta(
+  side: CaseAssumptions,
+  driver: DriverId,
+  yearIndex: number,
+  value: number,
+  yearCount: number,
+): CaseAssumptions {
+  const { all, years } = readCaseMatrix(side, yearCount);
+  if (Number.isInteger(yearIndex) && yearIndex >= 0 && yearIndex < yearCount) {
+    years[driver] = { ...(years[driver] ?? {}), [yearIndex]: clampDriverDelta(driver, value) };
+  }
+  return materializeCase(all, years, side.cashSweep, yearCount);
+}
+
+export function clearYearDriverDelta(
+  side: CaseAssumptions,
+  driver: DriverId,
+  yearIndex: number,
+  yearCount: number,
+): CaseAssumptions {
+  const { all, years } = readCaseMatrix(side, yearCount);
+  const existing = years[driver];
+  if (existing !== undefined) {
+    years[driver] = Object.fromEntries(
+      Object.entries(existing).filter(([key]) => Number(key) !== yearIndex),
+    );
+  }
+  return materializeCase(all, years, side.cashSweep, yearCount);
+}
+
+export function resetAllDriverDelta(
+  side: CaseAssumptions,
+  driver: DriverId,
+  yearCount: number,
+): CaseAssumptions {
+  const { all, years } = readCaseMatrix(side, yearCount);
+  all[driver] = 0;
+  return materializeCase(all, years, side.cashSweep, yearCount);
+}
+
+export function copyBaseToDownside(
+  base: CaseAssumptions,
+  baseYearCount: number,
+  downYearCount: number,
+): CaseAssumptions {
+  const { all, years } = readCaseMatrix(base, baseYearCount);
+  return materializeCase(all, years, base.cashSweep, downYearCount);
+}
+
+export function countCaseChanges(side: CaseAssumptions, yearCount: number): number {
+  const { all, years } = readCaseMatrix(side, yearCount);
+  let count = side.cashSweep ? 1 : 0;
+  for (const driver of DRIVER_IDS) {
+    const baseVal = all[driver] ?? 0;
+    if (baseVal !== 0) count += 1;
+    const pins = years[driver];
+    if (pins !== undefined) {
+      for (const pinVal of Object.values(pins)) {
+        if (pinVal !== 0 || baseVal !== 0) count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+export function countModelChanges(
+  assumptions: ModelAssumptionsState,
+  baseYearCount: number,
+  downYearCount: number,
+): number {
+  return (
+    countCaseChanges(assumptions.base, baseYearCount) +
+    countCaseChanges(assumptions.downside, downYearCount)
+  );
+}
 
 export interface EvaluatedCell {
   value: Figure;
@@ -135,8 +338,18 @@ const STRUCT_METRICS: Metrics = {
   cover: CM("Interest cover on Structuring EBITDA"),
 };
 
-const metricsFor = (basis: Basis): Metrics =>
+export const metricsFor = (basis: Basis): Metrics =>
   basis === "structuring_ebitda" ? STRUCT_METRICS : ADJ_METRICS;
+
+export function findModelRow(
+  model: Model,
+  sectionTitle: string,
+  rowLabel: string,
+): ModelRow | undefined {
+  return model.sections
+    .find((section) => section.title === sectionTitle)
+    ?.rows.find((row) => row.label === rowLabel);
+}
 
 // --- Derived rows ----------------------------------------------------------------------------
 
@@ -245,7 +458,7 @@ const RULES: readonly Rule[] = [
 
 // --- Working grid ----------------------------------------------------------------------------
 
-const cellKey = (rowId: string, periodId: string): string => `${rowId}:${periodId}`;
+export const cellKey = (rowId: string, periodId: string): string => `${rowId}:${periodId}`;
 
 // From here `toFixed` writes scientific notation.
 const LIMIT = 1e21;
@@ -256,7 +469,7 @@ const cleanZero = (value: number): number => (value === 0 ? 0 : value);
 const inRange = (value: Figure): Figure =>
   value !== null && Math.abs(value) < LIMIT ? cleanZero(value) : null;
 
-const parseFigure = (text: string | null | undefined): Figure => {
+export const parseFigure = (text: string | null | undefined): Figure => {
   if (text === null || text === undefined || text.trim() === "") return null;
   const value = Number(text);
   return Number.isFinite(value) ? cleanZero(value) : null;
@@ -947,7 +1160,7 @@ function liveKpis(
 }
 
 const CASE_PREFIX = /^(Base|Downside)\s+/;
-const plainLabel = (label: string): string => label.replace(CASE_PREFIX, "");
+export const plainLabel = (label: string): string => label.replace(CASE_PREFIX, "");
 
 function periodMatchKey(period: ModelPeriod, index: number, indexedFallback: boolean): string {
   if (CASE_PREFIX.test(period.label)) return `label:${plainLabel(period.label)}`;
@@ -963,7 +1176,7 @@ interface ChartColumn {
 }
 
 // History is one line shared by both cases; each forecast year pairs Base with Downside.
-function chartColumns(model: Model): readonly ChartColumn[] {
+export function chartColumns(model: Model): readonly ChartColumn[] {
   const history = (["historic", "ltm", "pf"] as const).flatMap((group) =>
     model.periods.filter((period) => period.group === group),
   );

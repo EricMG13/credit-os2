@@ -48,7 +48,24 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
   const years = [...new Set(wall.map((w) => w.year))].sort();
   const tiers = [...new Set(wall.map((w) => w.seniority))];
   const currencies = tiers.map(currencyOf);
-  const multiCurrency = currencies.every((c) => c !== "") && new Set(currencies).size > 1;
+  const explicitCurrencies = wall.map((w) => w.currency?.trim() ?? "");
+  const distinctExplicit = explicitCurrencies.every((c) => c !== "")
+    ? new Set(explicitCurrencies).size
+    : 0;
+  const multiCurrency =
+    wall.length > 0 &&
+    (capital.maturityWallMixed !== undefined
+      ? capital.maturityWallMixed || distinctExplicit > 1
+      : distinctExplicit > 0
+        ? distinctExplicit > 1
+        : currencies.every((c) => c !== "") && new Set(currencies).size > 1);
+  const stackIdFor = (tier: string): string => {
+    if (!multiCurrency) return "m";
+    const explicit = wall
+      .find((w) => w.seniority === tier && Boolean(w.currency?.trim()))
+      ?.currency?.trim();
+    return explicit ?? currencyOf(tier);
+  };
   const amountAt = (year: string, tier: string): number | null => {
     const amounts = wall
       .filter((w) => w.year === year && w.seniority === tier)
@@ -87,7 +104,7 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
                   <Bar
                     key={tier}
                     dataKey={tier}
-                    stackId={multiCurrency ? currencyOf(tier) : "m"}
+                    stackId={stackIdFor(tier)}
                     fill={categoryColor(i, 6)}
                     isAnimationActive={false}
                   />

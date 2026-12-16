@@ -3,6 +3,7 @@ import type { AnalystState } from "../types";
 import {
   buildFinalizedHtml,
   downloadFinalizedHtml,
+  isIsoDate,
   safeJsonForScriptTag,
   sanitizeSlug,
 } from "./saveFinalizedHtml";
@@ -72,6 +73,20 @@ describe("sanitizeSlug", () => {
   it("caps a slug at 80 characters with no trailing hyphen", () => {
     expect(sanitizeSlug("a".repeat(100))).toBe("a".repeat(80));
     expect(sanitizeSlug(`${"a".repeat(79)} bcd`)).toBe("a".repeat(79));
+  });
+});
+
+describe("isIsoDate", () => {
+  it.each([
+    ["2026-10-15", true],
+    ["2024-02-29", true],
+    ["2026-02-29", false],
+    ["2026-13-01", false],
+    ["15/10/2026", false],
+    ["2026-10-15 ", false],
+    ["", false],
+  ])("%j -> %s", (value, expected) => {
+    expect(isIsoDate(value)).toBe(expected);
   });
 });
 
@@ -185,6 +200,18 @@ describe("downloadFinalizedHtml", () => {
       throw new Error("blocked");
     });
     expect(() => downloadFinalizedHtml(PRISTINE, state, "a", "2026-10-15")).toThrow("blocked");
+    expect(revoke).toHaveBeenCalledWith("blob:test");
+    expect(document.querySelector("a[download]")).toBeNull();
+  });
+
+  it("releases the URL even if appending the anchor element throws", () => {
+    const { revoke } = capture();
+    vi.spyOn(document.body, "append").mockImplementation(() => {
+      throw new Error("append blocked");
+    });
+    expect(() => downloadFinalizedHtml(PRISTINE, state, "a", "2026-10-15")).toThrow(
+      "append blocked",
+    );
     expect(revoke).toHaveBeenCalledWith("blob:test");
     expect(document.querySelector("a[download]")).toBeNull();
   });
