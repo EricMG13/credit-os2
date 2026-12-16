@@ -1,5 +1,5 @@
-// F5 (C-b1b round 1): ConnectedApp feeds the role to the run page: only an Admin (or sign-in off)
-// is shown a run's cap and spend (spec 6.3, C1, C8).
+// AK-DG9: ConnectedApp never shows a run's cap or spend for any role (Admin, Analyst, Reader,
+// or sign-in off).
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";

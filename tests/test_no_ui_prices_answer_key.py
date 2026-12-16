@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from inbox_fixtures import layout, pump, settings, status
+from inbox_fixtures import FAKE, KEY, layout, pump, settings, status
 from signal_app import PAGE, short_folder, start_serving
 from test_auth_local_user import _served
 from test_cost_visibility_answer_key import (
@@ -28,11 +28,7 @@ from test_cost_visibility_answer_key import (
     _submit,
     _summary,
 )
-from test_run_fault_resume import (
-    _make_stopped_run,
-    _upload_and_submit,
-    _write_test_launcher,
-)
+from test_run_fault_resume import _make_stopped_run, _upload_and_submit, _write_test_launcher
 from test_run_start_service import answers_for
 
 import react_frontend
@@ -42,15 +38,21 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.owners import cpos_launch
-from deploy_workflow.run_start import service as run_service
 from deploy_workflow.run_start import submissions
 
 pytest_plugins = ["test_cost_visibility_answer_key"]
 
+_SEAT = {"gpt-6.1-sol": frozenset({"medium", "high"})}
+_CAP_ERR = (
+    "could not be started: run ak-c4: cap '999' is not an amount above zero "
+    "and at most the credit_snapshot cap USD 30"
+)
+_LIMIT_ERR = "This run's limit configuration changed and needs review."
 
-def _assert_no_cost_keys(value: Any) -> None:
+
+def _assert_no_cost_keys(value: Any, *, top_ignore: frozenset[str] = frozenset()) -> None:
     if isinstance(value, dict):
-        leaked = sorted(set(value) & COST_KEYS)
+        leaked = sorted((set(value) - top_ignore) & COST_KEYS)
         assert not leaked, f"cost keys leaked to UI payload: {leaked}"
         for nested in value.values():
             _assert_no_cost_keys(nested)
@@ -67,66 +69,71 @@ def _get_bytes(server: Any, path: str) -> tuple[int, bytes, str]:
         return resp.status, resp.read(), resp.getheader("Cache-Control", "")
 
 
+def _fake_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(KEY, "test-key-not-real")
+    monkeypatch.setenv("COPILOT_CLI_PATH", FAKE)
+
+
 def _seed_snapshot_and_activity(server: Any) -> tuple[Path, Path]:
-    lay = server.scheduler.layout
-    runs.save(
-        lay,
-        runs.Record(
-            id="snap-1",
-            pathway="credit_snapshot",
-            folder="snap-1",
-            status="finished",
-            claimed_at="2026-12-07T08:00:00Z",
-        ),
+    lay, ts = server.scheduler.layout, "2026-12-07T08:00:00Z"
+    seed = (
+        ("ak-c4", "running", _CAP_ERR),
+        ("prov-1", "failed", "stopped: provider"),
+        ("snap-1", "finished", ""),
     )
-    server.scheduler._records["snap-1"] = {r.id: r for r in _records(server)}["snap-1"]
+    for run_id, st, reason in seed:
+        runs.save(lay, runs.Record(run_id, "credit_snapshot", run_id, st, ts, reason=reason))
+    live = lay.runs / "ak-c4"
+    live.mkdir(parents=True, exist_ok=True)
+    Budget(Decimal(20), live / "live").reserve("a", Decimal(4), config_id="sol-medium")
     lib_dir = lay.engine / "library"
     lib_dir.mkdir(exist_ok=True)
+    calls = [{"module": "CP-0", "settled_usd": "1.25", "http_status": 200}]
+    snap_entry = {
+        "folder": "snap-1",
+        "pathway": "credit_snapshot",
+        "evidence": {"record": {"cap": "30", "calls": calls}},
+    }
     snap_data = {
         "catalogue": {"real": [{"id": "snap-1", "name": "Demo", "date": "2026-12-07"}]},
-        "workspace": {
-            "runs": {
-                "snap-1": {
-                    "folder": "snap-1",
-                    "pathway": "credit_snapshot",
-                    "evidence": {
-                        "record": {
-                            "cap": "30",
-                            "calls": [
-                                {"module": "CP-0", "settled_usd": "1.25", "http_status": 200}
-                            ],
-                        }
-                    },
-                }
-            }
-        },
+        "workspace": {"runs": {"snap-1": snap_entry}},
         "activity": {},
         "chips": {},
     }
     data_js = lib_dir / "data.js"
     data_js.write_text(f"window.CREDIT_OS_DATA={json.dumps(snap_data)};\n", encoding="utf-8")
+    run_row = {"id": "ak-c4", "cap": "30", "spent": "1.25", "held": "1.00", "reason": _CAP_ERR}
     activity.write(
         lay,
         {
             "updated": "",
-            "held": "",
+            "held": "Waiting for a Copilot seat.",
             "cap": "30",
             "spent": "1.25",
-            "runs": [{"id": "ak-c4", "cap": "30", "spent": "1.25"}],
+            "runs": [run_row],
         },
     )
     return data_js, lay.engine / "activity.js"
 
 
 @pytest.mark.parametrize("role", ["admin", "analyst", "reader"])
-def test_ak_dg9_context_activity_snapshot_and_js_hide_costs(app_with_run, role) -> None:
-    server, accounts = app_with_run
+def test_ak_dg9_context_activity_snapshot_and_js_hide_costs(app, role) -> None:
+    server, accounts = app
     data_js, act_js = _seed_snapshot_and_activity(server)
     _role(accounts, role)
-    for path in ("/connected/context", "/connected/activity/ak-c4", "/api/runs/ak-c4"):
+    for path in (
+        "/connected/context",
+        "/connected/activity",
+        "/connected/activity/ak-c4",
+        "/api/runs/ak-c4",
+    ):
         st, body = _call(server, "GET", path)
         assert st == 200
-        _assert_no_cost_keys(body)
+        ignore = frozenset({"held"}) if path == "/connected/activity" else frozenset()
+        _assert_no_cost_keys(body, top_ignore=ignore)
+        assert "999" not in json.dumps(body) and "USD" not in json.dumps(body)
+    st_p, body_p = _call(server, "GET", "/connected/activity/prov-1")
+    assert st_p == 200 and "model provider call" in body_p["reason"]
     st_snap, snap = _call(server, "GET", "/connected/snapshot")
     assert st_snap == 200
     rec = snap["workspace"]["runs"]["snap-1"]["evidence"]["record"]
@@ -138,14 +145,21 @@ def test_ak_dg9_context_activity_snapshot_and_js_hide_costs(app_with_run, role) 
     text_js = raw_js.decode("utf-8")
     assert text_js.startswith("window.RUN_ACTIVITY=")
     act_payload, _ = json.JSONDecoder().raw_decode(text_js, len("window.RUN_ACTIVITY="))
-    _assert_no_cost_keys(act_payload)
+    assert act_payload["held"] == "Waiting for a Copilot seat."
+    _assert_no_cost_keys(act_payload, top_ignore=frozenset({"held"}))
+    assert "999" not in text_js and "USD" not in text_js
+    assert act_payload["runs"][0]["reason"] == _LIMIT_ERR
     assert '"cap": "30"' in act_js.read_text(encoding="utf-8")
 
     expected_fallback = (200, b'window.RUN_ACTIVITY={"runs":[]};\n', "no-store")
-    act_js.write_text('window.RUN_ACTIVITY={"runs":[],"bad":NaN};\n', encoding="utf-8")
-    assert _get_bytes(server, "/activity.js") == expected_fallback
-    act_js.write_bytes(b"window.ACTIVITY = {};\n")
-    assert _get_bytes(server, "/activity.js") == expected_fallback
+    for bad_js in (
+        'window.RUN_ACTIVITY={"runs":[],"bad":NaN};\n',
+        'window.RUN_ACTIVITY={"runs":[],"x":' + "[" * 1200 + "]" * 1200 + "};\n",
+        'window.RUN_ACTIVITY={"runs":[]};alert(1);\n',
+        "window.ACTIVITY = {};\n",
+    ):
+        act_js.write_text(bad_js, encoding="utf-8")
+        assert _get_bytes(server, "/activity.js") == expected_fallback
 
 
 def test_ak_dg9_sign_in_off_hides_costs_and_binds_cap() -> None:
@@ -164,14 +178,14 @@ def test_ak_dg9_sign_in_off_hides_costs_and_binds_cap() -> None:
                 claimed_at="2026-12-07T08:00:00Z",
             ),
         )
-        budget = Budget(Decimal(20), lay.runs / "off-run" / "live")
-        budget.reserve("a", Decimal(4), config_id="sol-medium")
-        with react_frontend.make_server(root, web=web, environ={}) as server:
+        Budget(Decimal(20), lay.runs / "off-run" / "live").reserve(
+            "a", Decimal(4), config_id="sol-medium"
+        )
+        with react_frontend.make_server(root, web=web, copilot_models=_SEAT, environ={}) as server:
             thread = start_serving(server, daemon=False)
             try:
-                paths = ("/connected/context", "/connected/activity/off-run", "/api/runs/off-run")
-                for path in paths:
-                    st, body = _call(server, "GET", path)
+                for p in ("/connected/context", "/connected/activity/off-run", "/api/runs/off-run"):
+                    st, body = _call(server, "GET", p)
                     assert st == 200
                     _assert_no_cost_keys(body)
                 sid, answers = _draft(server), answers_for()
@@ -201,6 +215,14 @@ def test_ak_dg9_summary_submit_bind_cap_and_authz_before_cap_probe(app, role, mo
 
     other_sid = submissions.new(server.scheduler.layout, submissions.RunActor(99, "Other User"))
     assert _submit(server, other_sid, answers, "fake-digest")[0] == 403
+    bad_answers = answers_for()
+    bad_answers["context"]["run"]["pathway"] = []
+    open_sid = _draft(server)
+    assert _submit(server, open_sid, bad_answers, "bad-digest")[0] == 400
+    for q_name in ("USD%20500m%20Term%20Loan.pdf", "Interest%20Rate%20Cap%20of%205%25.pdf"):
+        url = f"/api/submissions/{open_sid}/files?name={q_name}"
+        st_del, err_del = _call(server, "DELETE", url)
+        assert st_del == 400 and err_del["error"].endswith("is not stored")
 
     sid_changed = _draft(server)
     pre_change = _summary(server, sid_changed, answers, cap=None)
@@ -209,8 +231,7 @@ def test_ak_dg9_summary_submit_bind_cap_and_authz_before_cap_probe(app, role, mo
     monkeypatch.setattr("deploy_workflow.inbox.scheduler.PATHWAY_CAP_USD", changed)
     monkeypatch.setattr("deploy_workflow.run_start.service.PATHWAY_CAP_USD", changed)
     st_err, refused = _submit(server, sid_changed, answers, pre_change["digest"])
-    assert (st_err, refused) == (400, {"error": CHANGED})
-    assert "USD" not in str(refused)
+    assert (st_err, refused) == (400, {"error": CHANGED}) and "USD" not in str(refused)
 
 
 def test_ak_dg9_reader_forbidden_on_write_and_resume_routes(app) -> None:
@@ -223,17 +244,16 @@ def test_ak_dg9_reader_forbidden_on_write_and_resume_routes(app) -> None:
 
 @pytest.mark.parametrize("role", ["admin", "analyst"])
 def test_ak_dg9_resume_hides_costs_without_header_and_ignores_spoof(monkeypatch, role) -> None:
+    _fake_copilot(monkeypatch)
     with short_folder() as name:
-        base = Path(name)
-        root, web, accounts, stage = base / "root", base / "web", base / "accounts", base / "stage"
+        root, web, accounts, stage = (Path(name) / d for d in ("root", "web", "accounts", "stage"))
         root.mkdir(), web.mkdir(), stage.mkdir()
         sched, old = _make_stopped_run(root, stage, monkeypatch, fail_on="CP-1")
         with closing(sched):
             pass
         (web / "index.html").write_text(PAGE, encoding="utf-8")
-        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
         with _served(
-            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
+            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=_SEAT
         ) as server:
             _role(accounts, role)
             st_run, run_detail = _call(server, "GET", f"/api/runs/{old.id}")
@@ -256,9 +276,9 @@ def test_ak_dg9_resume_hides_costs_without_header_and_ignores_spoof(monkeypatch,
 
 
 def test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text(monkeypatch) -> None:
+    _fake_copilot(monkeypatch)
     with short_folder() as name:
-        base = Path(name)
-        root, web, accounts, stage = base / "root", base / "web", base / "accounts", base / "stage"
+        root, web, accounts, stage = (Path(name) / d for d in ("root", "web", "accounts", "stage"))
         root.mkdir(), web.mkdir(), stage.mkdir()
         monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, "1")
         launcher = _write_test_launcher(root)
@@ -287,13 +307,18 @@ def test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text(monkeypatch) 
             st_get, preview = _call(server, "GET", f"/api/runs/{old.id}/resume")
             assert st_get == 200
             _assert_no_cost_keys(preview)
-            assert preview.get("estimate_note", "") == ""
-            assert "USD" not in json.dumps(preview)
+            assert preview.get("estimate_note", "") == "" and "USD" not in json.dumps(preview)
 
             state_file = layout(root).state / f"{old.id}.json"
             raw = json.loads(state_file.read_text(encoding="utf-8"))
+            raw["reason"] = _CAP_ERR
+            state_file.write_text(json.dumps(raw), encoding="utf-8")
+            for ep in (f"/api/runs/{old.id}", f"/api/runs/{old.id}/resume"):
+                st_r, body_r = _call(server, "GET", ep)
+                assert st_r == 200 and body_r["reason"] == _LIMIT_ERR
+                assert "999" not in json.dumps(body_r) and "USD" not in json.dumps(body_r)
+
             raw["cap"] = "999"
             state_file.write_text(json.dumps(raw), encoding="utf-8")
             st_err, err = _call(server, "GET", f"/api/runs/{old.id}/resume")
-            assert st_err == 400 and err == {"error": run_service._LIMIT_ERROR}
-            assert "USD" not in str(err) and "cap" not in str(err).lower()
+            assert (st_err, err) == (400, {"error": _LIMIT_ERR})
