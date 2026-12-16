@@ -71,17 +71,17 @@ def hybrid_run(
         "as_of": record.as_of,
         "pathway": record.pathway,
     }
-    graph: dict[str, tuple[str, ...]] = {"CP-0": ()}
+    graph: dict[str, tuple[str, ...]] = {
+        "CP-0": (),
+        "CP-1": () if retained else ("CP-0",),
+        "CP-1A": ("CP-0",),
+        "CP-5QL1": ("CP-0", "CP-1", "CP-1A"),
+        "CP-2": ("CP-0", "CP-1", "CP-1A"),
+        "CP-5QL2": ("CP-2",),
+        "CP-5": ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-5QL1", "CP-5QL2"),
+    }
     if audit == "CP-5Q0":
-        graph.update({"CP-5Q0": ("CP-0",), "CP-5": ("CP-0", "CP-5Q0")})
-    else:
-        layer_one = ("CP-0", "CP-1", "CP-1A")
-        graph["CP-1"] = () if retained else ("CP-0",)
-        graph["CP-1A"] = ("CP-0",)
-        graph["CP-5QL1"] = layer_one
-        graph["CP-2"] = layer_one
-        graph["CP-5QL2"] = ("CP-2",)
-        graph["CP-5"] = (*layer_one, "CP-2", "CP-5QL1", "CP-5QL2")
+        graph = {"CP-0": (), "CP-5Q0": ("CP-0",), "CP-5": ("CP-0", "CP-5Q0")}
     instructions = "Recorded synthetic instructions."
     pins = {code: {"sha256": hashlib.sha256(instructions.encode()).hexdigest()} for code in graph}
     retained_pins: dict[str, dict[str, object]] = {}
