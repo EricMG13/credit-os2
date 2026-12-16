@@ -206,6 +206,28 @@ async function checkEditBasicsAndCharts(page, spec, check) {
   await assertPositiveChartSvgs(page, `${spec.slug} Edit Tab 1`, check);
 }
 
+async function verifyInstrumentNamesFit(page, ctx) {
+  const { acceptance, spec, check } = ctx;
+  const names = region(page, "Capital structure table").getByRole("textbox", {
+    name: /^Instrument /,
+  });
+  check((await names.count()) > 0, `${spec.slug}: no instrument name controls`);
+  for (const width of acceptance.viewports) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitPaint(page);
+    const clipped = await names.evaluateAll((fields) =>
+      fields
+        .filter(
+          (f) => f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1,
+        )
+        .map((f) => f.getAttribute("aria-label")),
+    );
+    check(clipped.length === 0, `${spec.slug} Edit @${width}: clipped ${clipped.join(", ")}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await waitPaint(page);
+}
+
 async function applyEditsAndVerify(page, ctx) {
   const { acceptance, spec, isSynth, check } = ctx;
   const { profileField: pf, capitalStructure: inst } = spec.a3;
@@ -217,7 +239,7 @@ async function applyEditsAndVerify(page, ctx) {
 
   const cap = region(page, /^Capital structure/);
   if (spec.instrumentCount !== undefined) {
-    const n = await cap.locator('tbody input[aria-label^="Instrument "]').count();
+    const n = await cap.getByRole("textbox", { name: /^Instrument / }).count();
     check(n === spec.instrumentCount, `Instrument count ${n} !== ${spec.instrumentCount}`);
   }
   const instBox = box(cap, inst.firstInstrumentLabel);
@@ -250,8 +272,11 @@ async function applyEditsAndVerify(page, ctx) {
     await bidBox.fill(rv.bidValue);
     await box(rvReg, `Ask ${rv.peerName}`).fill(rv.askValue);
     const peerTxt = await bidBox.locator("xpath=ancestor::tr").innerText();
-    check(peerTxt.includes(rv.expectedMid) && peerTxt.includes("computed"), `Mid: ${peerTxt}`);
-    snippets.push(sf.edited, mgmt.tab3Edited, rv.expectedMid);
+    check(
+      peerTxt.includes(rv.expectedMid) && peerTxt.includes("computed from analyst quotes"),
+      `Mid: ${peerTxt}`,
+    );
+    snippets.push(sf.edited, mgmt.tab3Edited, rv.expectedMid, "computed from analyst quotes");
   }
   await page.getByRole("button", { name: spec.a3.expectedResetButtonLabel }).waitFor();
   await setMode(page, "Reader", check);
@@ -330,7 +355,7 @@ async function verifySaveAndReopen(context, page, workDir, ctx) {
     const { profileField: pf, capitalStructure: inst, expectedResetButtonLabel: rst } = spec.a3;
     const { summaryField: sf, crossTabAssessment: mgmt, relativeValue: rv, modelEdit } = spec.a3;
     const rdrWant = [pf.edited, inst.firstInstrumentEdited];
-    if (isSynth) rdrWant.push(sf.edited, rv.expectedMid);
+    if (isSynth) rdrWant.push(sf.edited, rv.expectedMid, "computed from analyst quotes");
     for (const s of rdrWant) check(txt.includes(s), `Reopened Reader missing: ${s}`);
     if (isSynth) {
       await clickTab(p2, acceptance.tabs[2]);
@@ -403,6 +428,7 @@ async function runCaseProof(context, workDir, shotDir, acceptance, spec, htmlNam
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await checkEditBasicsAndCharts(page, spec, check);
+    await verifyInstrumentNamesFit(page, ctx);
     await snap(`${prefix}-edit-tab1-1440.png`);
     if (isSynth) {
       await clickTab(page, acceptance.tabs[1]);
