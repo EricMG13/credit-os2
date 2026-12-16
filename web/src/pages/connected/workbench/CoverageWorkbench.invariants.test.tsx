@@ -135,7 +135,7 @@ it.each([2, 3])(
     };
     mountWorkbench(rows, { query: { cohortStats } });
     const summary = within(await screen.findByRole("table", { name: "Monitor Summary Table" }));
-    const marks = /cohort median, computed/;
+    const marks = /^(?:At|Above|Below) cohort median$/;
     expect(summary.queryAllByRole("img", { name: marks }).map((mark) => mark.textContent)).toEqual(
       count === 3 ? ["▽", "○", "△"] : [],
     );
