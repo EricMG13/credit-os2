@@ -630,7 +630,6 @@ function IntakeForm({
       context,
       customSlug,
       settledSlug,
-      caps: {},
       files,
       copy,
       review,
@@ -640,7 +639,6 @@ function IntakeForm({
       fetched,
       ignoredCopies,
       chosen: modules,
-      effort,
     });
   const { text: issuerNotice, priorAsOf } = useIssuerNotice(
     issuerId,
