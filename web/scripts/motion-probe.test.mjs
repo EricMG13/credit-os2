@@ -23,10 +23,11 @@ function disclosurePrintFixture(heightAt, screenError) {
   return printFixture({ heightAt, screenError });
 }
 
-function printFixture({ heightAt, transformAt, onPrint, screenError }) {
+function printFixture({ heightAt, transformAt, onPrint, screenError, afterSpace }) {
   const startedAt = 1000;
   let wall = startedAt;
   let listener;
+  let focused;
   let frame;
   let task;
   let handles = 0;
@@ -42,6 +43,7 @@ function printFixture({ heightAt, transformAt, onPrint, screenError }) {
     '<button aria-controls="panel"><span data-motion></span></button><div id="panel" data-motion></div>',
   );
   const button = document.firstElementChild;
+  Object.defineProperty(document, "activeElement", { get: () => focused });
   const panel = document.getElementById("panel");
   // JSDOM has no layout. Derive the sampled screen box from each actual inline write.
   panel.getBoundingClientRect = () => ({ height: Number.parseFloat(panel.style.height) });
@@ -59,12 +61,27 @@ function printFixture({ heightAt, transformAt, onPrint, screenError }) {
     assert.equal(node, marker);
     return { transform: modes.at(-1) === "print" ? "none" : node.style.transform };
   };
-  Object.assign(button, {
-    addEventListener: (_, start) => (listener = start),
-    removeEventListener: () => (listener = undefined),
-  });
+  const inputListeners = {
+    addEventListener(type, start, capture) {
+      assert.equal(capture, true);
+      assert.equal(listener, undefined);
+      assert.equal(this, type === "keydown" ? window : button);
+      listener = { type, start, target: this };
+    },
+    removeEventListener(type, start, capture) {
+      assert.equal(capture, true);
+      assert.deepEqual(listener, { type, start, target: this });
+      listener = undefined;
+    },
+  };
+  const window = { ...inputListeners };
+  Object.assign(button, inputListeners);
+  function dispatch(type, event) {
+    if (listener?.type === type) listener.start({ target: button, ...event });
+  }
   const sandbox = {
     document,
+    window,
     DOMMatrixReadOnly: function FixtureMatrix(value) {
       assert.match(value, /^matrix\(1, 0, 0, 1, \d+, 0\)$/u);
       return { isIdentity: value === identity };
@@ -72,9 +89,13 @@ function printFixture({ heightAt, transformAt, onPrint, screenError }) {
     getComputedStyle,
     performance,
     requestAnimationFrame: (next) => (frame = next),
-    cancelAnimationFrame: () => (frame = undefined),
+    cancelAnimationFrame(pendingFrame) {
+      if (frame === pendingFrame) frame = undefined;
+    },
     setTimeout: (next) => (task = next),
-    clearTimeout: () => (task = undefined),
+    clearTimeout(pendingTask) {
+      if (task === pendingTask) task = undefined;
+    },
   };
   const page = {
     isClosed: () => false,
@@ -93,6 +114,30 @@ function printFixture({ heightAt, transformAt, onPrint, screenError }) {
       return { jsonValue: () => read(hold.sample), dispose: () => (handles -= 1) };
     },
   };
+  function runFrame() {
+    const run = frame;
+    frame = undefined;
+    run();
+  }
+  function paintFrames() {
+    // One delayed frame, then 250 Hz native frames through the sampling deadline.
+    const firstIntervals = [0, 24];
+    const frameLimit = transformAt ? 125 : 60;
+    for (let tick = 0; frame && tick < frameLimit; tick++) {
+      wall += firstIntervals[tick] ?? 4;
+      runFrame();
+      const before = performance.now();
+      paintMarker();
+      paintPanel();
+      const height = heightAt && panel.getBoundingClientRect().height;
+      const inlineHeight = panel.style.height;
+      const transform = transformAt && getComputedStyle(marker).transform;
+      const read = task;
+      task = undefined;
+      read();
+      frames.push({ wall, height, inlineHeight, transform, before, after: performance.now() });
+    }
+  }
   const trigger = {
     page: () => page,
     evaluateHandle: (setup, args) => {
@@ -101,29 +146,35 @@ function printFixture({ heightAt, transformAt, onPrint, screenError }) {
       return { sample, evaluate: (read) => read(sample), dispose: () => (handles -= 1) };
     },
     click: () => {
-      listener({ isTrusted: false });
+      dispatch("click", { isTrusted: false });
       assert.equal(Object.hasOwn(performance, "now"), false);
-      listener({ isTrusted: true });
+      dispatch("click", { isTrusted: true });
       button.setAttribute("aria-current", "page");
-      // One delayed frame, then 250 Hz native frames through the sampling deadline.
-      const firstIntervals = [0, 24];
-      const frameLimit = transformAt ? 125 : 60;
-      for (let tick = 0; frame && tick < frameLimit; tick++) {
-        wall += firstIntervals[tick] ?? 4;
-        const run = frame;
-        frame = undefined;
-        run();
-        const before = performance.now();
-        paintMarker();
-        paintPanel();
-        const height = heightAt && panel.getBoundingClientRect().height;
-        const inlineHeight = panel.style.height;
-        const transform = transformAt && getComputedStyle(marker).transform;
-        const read = task;
-        task = undefined;
-        read();
-        frames.push({ wall, height, inlineHeight, transform, before, after: performance.now() });
+      paintFrames();
+    },
+    press(key) {
+      assert.equal(key, "Space");
+      const space = { key: " ", isTrusted: true };
+      for (const [type, event, activeElement = button] of [
+        ["keyup", space],
+        ["keydown", { ...space, isTrusted: false }],
+        ["keydown", { ...space, key: "Enter" }],
+        ["keydown", { ...space, target: marker }],
+        ["keydown", { ...space, repeat: true }],
+        ["keydown", space, null],
+      ]) {
+        focused = activeElement;
+        dispatch(type, event);
+        assert.equal(Object.hasOwn(performance, "now"), false);
+        assert.equal(frame, undefined);
       }
+      focused = button;
+      dispatch("keydown", space);
+      // React Aria's press-start handler toggles the panel on keydown, before keyup.
+      assert.equal(Object.hasOwn(performance, "now"), true);
+      assert.ok(frame);
+      afterSpace?.(runFrame);
+      paintFrames();
     },
   };
   return {
@@ -172,6 +223,76 @@ test("disclosure print holds through 500 ms of driver latency and releases on re
   assert.ok(performance.now() >= heldAt && performance.now() === nativeNow());
   assert.deepEqual(pending(), [undefined, undefined, undefined]);
 });
+
+for (const loseHeight of [false, true]) {
+  test(`Space disclosure print ${loseHeight ? "rejects" : "reads"} the height after driver latency`, async () => {
+    const readError = new Error("print read failed");
+    const fixture = printFixture({
+      heightAt: (elapsed) => Math.min(100, Math.floor(elapsed * 2) / 2),
+      onPrint(panel) {
+        assert.equal(nativeNow(), frames.at(-1).wall + 500);
+        assert.equal(panel.style.height, "20.5px");
+        if (loseHeight) panel.style.height = "21px";
+      },
+    });
+    const { trigger, panel, frames, modes, performance, nativeNow, pending, pendingHandles } =
+      fixture;
+    trigger.click = () => assert.fail("Space must work without a click");
+    const reading = withDisclosurePrint(
+      trigger,
+      { fullHeight: 100, open: true, space: true },
+      (elapsed) => {
+        assert.equal(
+          loseHeight,
+          false,
+          "a different inline height must reject before reading print",
+        );
+        assert.equal(elapsed, frames.at(-1).before - 1000);
+        assert.equal(panel.style.height, "20.5px");
+        throw readError;
+      },
+    );
+    await assert.rejects(
+      reading,
+      loseHeight
+        ? /Print lost the held disclosure panel or inline height/u
+        : (error) => error === readError,
+    );
+    assert.deepEqual(
+      frames.map(({ inlineHeight }) => inlineHeight),
+      ["0px", "0px", "16.5px", "20.5px"],
+    );
+    assert.ok(frames.at(-1).wall - 1000 < 200);
+    assert.deepEqual(modes, ["print", "screen"]);
+    assert.equal(Object.hasOwn(performance, "now"), false);
+    assert.equal(performance.now(), nativeNow());
+    assert.deepEqual(pending(), [undefined, undefined, undefined]);
+    assert.equal(pendingHandles(), 0);
+  });
+}
+
+for (const pendingWork of ["frame", "task"]) {
+  test(`Space disclosure print cancels a pending ${pendingWork} when input fails`, async () => {
+    const inputError = new Error("input failed after keydown");
+    const { trigger, modes, performance, nativeNow, pending, pendingHandles } = printFixture({
+      afterSpace(runFrame) {
+        if (pendingWork === "task") runFrame();
+        throw inputError;
+      },
+    });
+    await assert.rejects(
+      withDisclosurePrint(trigger, { fullHeight: 100, open: true, space: true }, () =>
+        assert.fail("Unexpected print reading"),
+      ),
+      (error) => error === inputError,
+    );
+    assert.deepEqual(modes, []);
+    assert.equal(Object.hasOwn(performance, "now"), false);
+    assert.equal(performance.now(), nativeNow());
+    assert.deepEqual(pending(), [undefined, undefined, undefined]);
+    assert.equal(pendingHandles(), 0);
+  });
+}
 
 for (const [label, changePanel] of [
   ["reads the held panel", undefined],
