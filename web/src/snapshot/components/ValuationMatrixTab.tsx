@@ -18,11 +18,12 @@ function Matrix({ payload, edit }: { payload: SnapshotPayload; edit: boolean }) 
     code === null ? "–" : `${String(code)} · ${rules.recommendationNames[code - 1] ?? "–"}`;
   const rowName = (level: number) => rules.scoreNames[level - 1] ?? String(level);
   const [previewScore, previewValuation] = preview ?? [0, 0];
+  const showPreview = edit && preview !== null;
   return (
     <Panel
       title="Recommendation matrix"
       action={
-        edit && preview !== null && (
+        showPreview && (
           <button
             type="button"
             className={`${BUTTON} snap-no-print text-action hover:bg-action-subtle`}
@@ -101,7 +102,7 @@ function Matrix({ payload, edit }: { payload: SnapshotPayload; edit: boolean }) 
           ))}
         </tbody>
       </table>
-      {edit && preview !== null && (
+      {showPreview && (
         <p className="pt-2 text-sm text-text-primary">
           Preview: {rowName(previewScore)} with valuation {previewValuation} gives{" "}
           {nameOf(lookupMatrix(previewScore, previewValuation))}
