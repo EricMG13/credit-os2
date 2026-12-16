@@ -1015,19 +1015,48 @@ async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded>
 }
 
 /**
- * The report, and with an Evidence address that opens Audit records, the run's file list too, so
- * that block draws the list in its first render. A failed list is logged and left to the block,
- * which asks again and shows that the files could not be listed.
+ * Maximum wait after the report arrives for the artifact preload to settle, keeping first-paint
+ * stillness for normal list responses without letting a hung endpoint stall the report.
+ */
+const PRELOAD_GRACE_MS = 250;
+
+function waitForPreloadGrace(preload: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, PRELOAD_GRACE_MS);
+    signal.addEventListener("abort", finish, { once: true });
+    void preload.then(finish, finish);
+  });
+}
+
+/**
+ * Starts loading the report and, when the address opens Audit records, preloads the run's file
+ * list in parallel. Waits briefly after the report arrives so a normal list response still renders
+ * on first paint, while a hung listing never blocks the report. A failed preload is logged and left
+ * to the block, which asks again and shows that the files could not be listed.
  */
 async function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
   const route = reportRoute(window.location.hash);
-  const files =
-    route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))
-      ? preloadArtifactList(id).catch((error: unknown) => {
+  const preloading = route.tab === "evidence" && opensAuditRecords(route.parts.join("/"));
+  const preload = preloading
+    ? preloadArtifactList(id, signal).catch((error: unknown) => {
+        if (!signal.aborted) {
           console.error("Could not preload the run's model and calculation files", error);
-        })
-      : undefined;
-  const [loaded] = await Promise.all([loadReport(signal, id), files]);
+        }
+      })
+    : undefined;
+  const loaded = await loadReport(signal, id);
+  if (preload && "snapshot" in loaded) {
+    await waitForPreloadGrace(preload, signal);
+  }
   return loaded;
 }
 
