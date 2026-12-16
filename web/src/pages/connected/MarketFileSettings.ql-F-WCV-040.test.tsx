@@ -1,6 +1,6 @@
 // D-WCV-001: the temperature bands an admin saves reach the report pages. The report reply carries
 // them as `creditBands`; the expected marks and band words are worked by hand from the pairs here.
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
 import { Coverage } from "./Coverage";

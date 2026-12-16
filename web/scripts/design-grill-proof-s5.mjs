@@ -86,11 +86,11 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       assert.ok(eB && wB && eB.x + eB.width <= wB.x + wB.width + 1);
       const ok = await ws.evaluate((node) => {
         const b = node.querySelector('button[aria-label="Export CSV"]');
+        const q = (s) => node.querySelectorAll(`[aria-label="Screener table"] ${s}`).length;
         return {
-          dots: node.querySelectorAll('[aria-label="Screener table"] [data-temperature]').length,
+          dots: q("[data-temperature]"),
           comp: /\bcomputed\b/i.test(node.innerText),
-          pastels: node.querySelectorAll('[aria-label="Screener table"] [class*="bg-pastel-"]')
-            .length,
+          pastels: q('[class*="bg-pastel-"]'),
           fit: document.documentElement.scrollWidth <= window.innerWidth,
           clip: Boolean(b && b.scrollWidth > b.clientWidth + 1),
         };
