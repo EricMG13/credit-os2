@@ -1,6 +1,7 @@
 // Recorder of every call made on the page's canvases, shared by the answer keys of the dot field and the
 // explainer (part of the key: the implementer does not edit it). Not a test file. It sits on top of
 // canvasDouble.ts and adds the order of the calls and what the dot pass reads.
+import { vi } from "vitest";
 
 type Call = [string, unknown[]];
 export type GlLog = Call[];
@@ -44,6 +45,50 @@ export function recordGl(real: WebGL2RenderingContext) {
     },
   });
   return { gl, log };
+}
+
+/**
+ * Wrap every context the page asks a canvas for (call it before the page mounts; the double's own restore
+ * undoes it after the test). `logs` holds one GlLog per WebGL canvas, `calls2d` the name of every call on a
+ * 2D context, `glLog()` the first WebGL canvas's log.
+ */
+export function recordContexts() {
+  const logs = new Map<HTMLCanvasElement, GlLog>();
+  const calls2d: string[] = [];
+  const wrapped = new WeakMap<object, unknown>();
+  const real = Reflect.get(HTMLCanvasElement.prototype, "getContext") as (
+    ...a: unknown[]
+  ) => object | null;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+    this: HTMLCanvasElement,
+    ...args: [string]
+  ) {
+    const context = real.apply(this, args);
+    if (!context) return context;
+    if (!wrapped.has(context)) {
+      if (args[0] === "webgl2") {
+        const made = recordGl(context as WebGL2RenderingContext);
+        logs.set(this, made.log);
+        wrapped.set(context, made.gl);
+      } else
+        wrapped.set(
+          context,
+          new Proxy(context, {
+            get(target, name, receiver) {
+              const value: unknown = Reflect.get(target, name, receiver);
+              return typeof value === "function" && typeof name === "string"
+                ? (...a: unknown[]) => {
+                    calls2d.push(name);
+                    return (value as (...b: unknown[]) => unknown)(...a);
+                  }
+                : value;
+            },
+          }),
+        );
+    }
+    return wrapped.get(context) as never;
+  });
+  return { logs, calls2d, glLog: () => [...logs.values()][0] ?? [] };
 }
 
 interface Pointer {
