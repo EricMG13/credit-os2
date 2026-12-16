@@ -119,7 +119,7 @@ it("run page draws no spend block or note when spent is null", async () => {
 it("report record draws no Cap usage item even when the reply carries figures", async () => {
   stub(record);
   const { container } = render(<ReportRecord run={published} entries={[]} mode="live" />);
-  await screen.findByText("Elapsed");
+  await screen.findByText("Live provider", { exact: true });
   for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
@@ -211,7 +211,7 @@ const callsRun = {
 it("report record draws no per-call Settled USD column", async () => {
   stub(record);
   const { container } = render(<ReportRecord run={callsRun} entries={[]} mode="live" />);
-  await screen.findByText("Elapsed");
+  await screen.findByText("Live provider", { exact: true });
   expect(container.textContent).toContain("Attempt");
   for (const text of ["7.31", "1.07", "8.38", "USD", "Settled USD"])
     expect(container.textContent).not.toContain(text);
