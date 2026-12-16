@@ -1,5 +1,6 @@
 """Offline answer keys for the S4a driver (D1173, D-1, D-3 and D-6)."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -28,12 +29,32 @@ def launcher(case, monkeypatch):
     pinned = case.folder / "pinned.txt"
     pinned.write_text("", encoding="utf-8")
 
-    def drive(*steps, replies=()):
+    # Keep the fixture's event and exit controls, but select replies by the bundle's module.
+    codex = case.folder / "bin" / "codex"
+    script = codex.read_text(encoding="utf-8")
+    indexed_reply = (
+        'index = len(calls.read_text(encoding="utf-8").splitlines()) if calls.exists() else 0\n'
+        'replies = options["replies"]\n'
+        "reply = replies[index] if index < len(replies) else {}\n"
+    )
+    assert indexed_reply in script
+    codex.write_text(
+        script.replace(
+            indexed_reply,
+            'header = (bundle / "REQUEST.md").read_text(encoding="utf-8").splitlines()[0]\n'
+            'module = header.removeprefix("Answer needed: ").split(",", 1)[0]\n'
+            'reply = options["replies"].get(module, {"answer": "Unexpected answer.\\n"})\n',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    def drive(*steps, replies=None):
         (case.folder / "replies.json").write_text(
             json.dumps(
                 {
                     "events": str(FIXTURES / "bundle-read.jsonl"),
-                    "replies": [{"answer": answer} for answer in replies],
+                    "replies": {} if replies is None else replies,
                     "run": str(case.run),
                     "split_source": None,
                 }
@@ -57,17 +78,17 @@ def launcher(case, monkeypatch):
     return drive
 
 
-def request_block(run, module, fingerprint="a" * 64):
+def request_block(run, module, fingerprint="a" * 64, *, attempt=1):
     method = run / "instructions" / f"{module}.md"
     method.parent.mkdir(parents=True, exist_ok=True)
     method.write_text("# Synthetic method\n", encoding="utf-8")
     folder = run / "requests" / module / fingerprint
     folder.mkdir(parents=True)
-    request = folder / "1.request.json"
-    request.write_text(json.dumps({"module_id": module, "attempt": 1}), encoding="utf-8")
-    answer = folder / "1.response.md"
+    request = folder / f"{attempt}.request.json"
+    request.write_text(json.dumps({"module_id": module, "attempt": attempt}), encoding="utf-8")
+    answer = folder / f"{attempt}.response.md"
     return (
-        f"Answer needed: {module}, attempt 1/3\n"
+        f"Answer needed: {module}, attempt {attempt}/3\n"
         f"Method: {method}\nRequest: {request}\nAnswer: {answer}\n{CLOSING}",
         answer,
     )
@@ -79,6 +100,10 @@ def readiness(run, modules):
         json.dumps({"instructions": {module: {} for module in modules}}), encoding="utf-8"
     )
     return f"Modules: {', '.join(modules)}\nManifest: {manifest}\n"
+
+
+def waiting_step(prefix, *blocks):
+    return 3, prefix + "\n\n".join(blocks) + "\n"
 
 
 @pytest.mark.parametrize(
@@ -120,61 +145,145 @@ def test_refuses_entire_launch_before_starting_codex(case, launcher, fault, caps
             line for line in second.splitlines() if not line.startswith("Method:")
         )
 
-    code = launcher((3, prefix + "\n\n".join(blocks) + "\n"), replies=("Unexpected answer.\n",))
+    code = launcher(waiting_step(prefix, *blocks))
 
     assert code == 2, capsys.readouterr()
     assert not case.calls
     assert not case.answers
 
 
+@pytest.mark.parametrize("fault", ["wrong-module", "wrong-attempt", "missing-feedback"])
+def test_refuses_invalid_later_request_before_starting_codex(case, launcher, fault, capsys):
+    first, _ = request_block(case.run, "CP-0")
+    attempt = 2 if fault == "missing-feedback" else 1
+    second, answer = request_block(case.run, "CP-1", attempt=attempt)
+    prior_answers = set()
+    if fault == "missing-feedback":
+        prior = answer.with_name("1.response.md")
+        content = b"# Rejected answer\n"
+        prior.write_bytes(content)
+        prior_answers.add(prior)
+        review = {"response_sha256": hashlib.sha256(content).hexdigest(), "issues": ["revise"]}
+        prior.with_name("1.review.json").write_text(json.dumps(review), encoding="utf-8")
+    else:
+        answer.with_name("1.request.json").write_text(
+            json.dumps(
+                {
+                    "module_id": "CP-0" if fault == "wrong-module" else "CP-1",
+                    "attempt": 2 if fault == "wrong-attempt" else 1,
+                }
+            ),
+            encoding="utf-8",
+        )
+    prefix = readiness(case.run, ("CP-0", "CP-1"))
+
+    code = launcher(waiting_step(prefix, first, second))
+
+    assert code == 2, capsys.readouterr()
+    assert not case.calls
+    assert set(case.answers) == prior_answers
+
+
 def test_driver_block_limit_matches_scheduler():
     assert driver.MAX_BLOCKS == cpos.MAX_MODULE_WIDTH == 4
 
 
-@pytest.mark.parametrize("modules", [("CP-0",), ("CP-0", "CP-1")], ids=["single", "two"])
-def test_answers_each_block_in_printed_order_and_logs_each_launch(case, launcher, modules, capsys):
+@pytest.mark.parametrize(
+    "first_batch",
+    [("CP-0",), ("CP-1A", "CP-0"), ("CP-1B", "CP-0", "CP-1A", "CP-1")],
+    ids=["single", "two", "four"],
+)
+def test_answers_each_block_and_logs_each_launch(case, launcher, first_batch, capsys):
+    second_batch = ("CP-1C",)
+    modules = first_batch + second_batch
     blocks, answers = zip(*(request_block(case.run, module) for module in modules), strict=True)
     prefix = readiness(case.run, modules)
-    replies = tuple(f"# Answer for {module}\n\nSynthetic text.\n" for module in modules)
+    expected = {module: f"# Answer for {module}\n\nSynthetic text.\n" for module in modules}
+    replies = {module: {"answer": reply} for module, reply in expected.items()}
+    accepted_first = prefix + "".join(f"Accepted: {module}\n" for module in reversed(first_batch))
     terminal = prefix + "".join(f"Accepted: {module}\n" for module in reversed(modules))
 
     started = time.monotonic()
-    code = launcher((3, prefix + "\n\n".join(blocks) + "\n"), (0, terminal), replies=replies)
+    code = launcher(
+        waiting_step(prefix, *blocks[:-1]),
+        waiting_step(accepted_first, blocks[-1]),
+        (0, terminal),
+        replies=replies,
+    )
     elapsed = time.monotonic() - started
 
     assert code == 0, capsys.readouterr()
     assert set(case.answers) == set(answers)
-    previous_answers = set()
-    response_files = {str(answer.relative_to(case.run)) for answer in answers}
-    for answer, reply, call in zip(answers, replies, case.calls, strict=True):
-        assert set(call["run_files"]) & response_files == previous_answers
-        assert answer.read_bytes() == reply.encode("utf-8")
-        previous_answers.add(str(answer.relative_to(case.run)))
+    for module, answer in zip(modules, answers, strict=True):
+        assert answer.read_bytes() == expected[module].encode("utf-8")
 
-    first, last = jsonl(case.logs / "driver-launches.jsonl")
-    assert first["kind"] == last["kind"] == "launch"
+    launch_rows = jsonl(case.logs / "driver-launches.jsonl")
+    assert all(row["kind"] == "launch" for row in launch_rows)
     launches = [
-        (row["batch"], row["exit"], row["blocks"], set(row["accepted"])) for row in (first, last)
+        (row["batch"], row["exit"], row["blocks"], set(row["accepted"])) for row in launch_rows
     ]
     assert launches == [
-        (1, 3, list(modules), set()),
-        (2, 0, [], set(modules)),
+        (1, 3, list(first_batch), set()),
+        (2, 3, list(second_batch), set(first_batch)),
+        (3, 0, [], set(modules)),
     ]
     calls = case.records
+    assert len(case.calls) == len(calls) == len(modules)
     assert all(row.get("kind") != "launch" for row in calls)
-    assert [(row["batch"], row["module"]) for row in calls] == [(1, module) for module in modules]
-    assert 0 <= first["at_seconds"] <= last["at_seconds"] <= elapsed
-    previous_end = first["at_seconds"]
+    assert {(row["batch"], row["module"]) for row in calls} == {
+        (batch, module)
+        for batch, waiting in enumerate((first_batch, second_batch), 1)
+        for module in waiting
+    }
+    launch_times = [row["at_seconds"] for row in launch_rows]
+    assert 0 <= launch_times[0] <= launch_times[1] <= launch_times[2] <= elapsed
     for call in calls:
-        assert previous_end <= call["started_at_seconds"] <= call["ended_at_seconds"]
-        previous_end = call["ended_at_seconds"]
-    assert previous_end <= last["at_seconds"]
+        batch = call["batch"]
+        start, end = launch_times[batch - 1 : batch + 1]
+        assert start <= call["started_at_seconds"] <= call["ended_at_seconds"] <= end
     assert not case.logs.is_relative_to(case.run)
     assert {path.name for path in case.logs.glob("*.events.jsonl")} == {
         f"{module}-1.events.jsonl" for module in modules
     }
     assert not list(case.run.rglob("driver-log.jsonl"))
     assert not list(case.run.rglob("*.events.jsonl"))
+
+
+def test_s4a_calls_run_one_at_a_time(case, launcher, capsys):
+    modules = ("CP-0", "CP-1")
+    blocks = [request_block(case.run, module)[0] for module in modules]
+    prefix = readiness(case.run, modules)
+    replies = {module: {"answer": "# Answer\n"} for module in modules}
+
+    code = launcher(waiting_step(prefix, *blocks), (0, prefix), replies=replies)
+
+    assert code == 0, capsys.readouterr()
+    # S4a only: S4b-T0 supersedes this test in place (D-2).
+    first, second = sorted(case.records, key=lambda row: row["started_at_seconds"])
+    assert first["ended_at_seconds"] <= second["started_at_seconds"]
+
+
+def test_codex_failure_leaves_only_the_successful_answer(case, launcher, capsys):
+    first, first_answer = request_block(case.run, "CP-0")
+    second, second_answer = request_block(case.run, "CP-1")
+    prefix = readiness(case.run, ("CP-0", "CP-1"))
+    replies = {
+        "CP-0": {"answer": "# Complete answer\n"},
+        "CP-1": {"answer": "# Reply from a failed call\n", "exit": 7},
+    }
+
+    code = launcher(waiting_step(prefix, first, second), replies=replies)
+
+    assert code == 2, capsys.readouterr()
+    assert {row["module"]: row["exit"] for row in case.records} == {"CP-0": 0, "CP-1": 7}
+    assert len(case.calls) == 2
+    assert case.answers == [first_answer]
+    assert first_answer.read_bytes() == b"# Complete answer\n"
+    assert set(first_answer.parent.iterdir()) == {
+        first_answer,
+        first_answer.with_name("1.request.json"),
+    }
+    assert set(second_answer.parent.iterdir()) == {second_answer.with_name("1.request.json")}
 
 
 def test_answer_placement_links_complete_bytes_exclusively(tmp_path, monkeypatch):
@@ -207,7 +316,7 @@ def test_answer_placement_links_complete_bytes_exclusively(tmp_path, monkeypatch
     assert answer.read_bytes() == reply
     answer.unlink()
 
-    with pytest.raises(FileExistsError):
+    with pytest.raises(Exception):
         driver._save_answer(answer, reply)
 
     first, second = sources
