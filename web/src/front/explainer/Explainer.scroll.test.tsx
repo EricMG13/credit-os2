@@ -135,6 +135,7 @@ it("reads the committed section height after a height-only resize without anothe
   env.height = 1000;
   await act(async () => {
     window.dispatchEvent(new Event("resize"));
+    await Promise.resolve();
   });
 
   expect(marked()).toEqual([STAGES[2]]);

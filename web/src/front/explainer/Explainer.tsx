@@ -135,7 +135,9 @@ export function Explainer({ onSignIn, onPicture }: Props) {
       window.addEventListener(type, handler, { signal: stop.signal, passive: true });
     };
     listen("scroll", update);
-    listen("resize", () => setSize(viewportSize()));
+    listen("resize", () => {
+      setSize(viewportSize());
+    });
     // A scroll that ends short, or a person who takes over, ends the wait.
     listen("scrollend", () => {
       arriving.current = null;
