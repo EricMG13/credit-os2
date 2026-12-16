@@ -433,8 +433,9 @@ export function OverlaidTrendsView(p: Props) {
       const p1 = plainDecimal((indexed ? line.rawValues[o1] : v1) ?? "");
       const move = indexed || (u0 ?? "") === (u1 ?? "") ? difference(p1, p0) : null;
       const ok = !singlePoint && v0 != null && v1 != null;
-      const anchored = ok && percent && periods[o0] === anchorPeriod;
       const plotted = ok && percent;
+      const baseRaw = plotted ? line.rawValues[periods.indexOf(anchorPeriod ?? "")] : undefined;
+      const pFrom = plotted ? plainDecimal(baseRaw ?? "") : p0;
       const delta =
         indexed && !percent && ok ? difference(plainDecimal(v1), plainDecimal(v0)) : move;
       const rawDelta = plotted ? v1 : ok ? delta : null;
@@ -445,10 +446,11 @@ export function OverlaidTrendsView(p: Props) {
       const sign: -1 | 0 | 1 =
         deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
       const toneKey = TONE_KEY[line.metric] ?? line.metric;
-      const rowTone = sign ? tone(toneKey, move, p1, p0) : deltaDisplay === "–" ? "none" : "flat";
+      const rowTone = sign ? tone(toneKey, rawDelta, p1, pFrom) : deltaDisplay === "–" ? "none" : "flat";
       const toneText = rowTone === "better" || rowTone === "worse" ? `, ${rowTone}` : "";
       const tail = deltaDisplay === "–" ? "change unavailable" : deltaDisplay + toneText;
-      const [start, end] = [periodLabel(periods[o0] ?? ""), periodLabel(periods[o1] ?? "")];
+      const from = plotted && anchorPeriod ? anchorPeriod : (periods[o0] ?? "");
+      const [start, end] = [periodLabel(from), periodLabel(periods[o1] ?? "")];
       const label = `${start} to ${end}: ${tail}`;
       const props = { text: deltaDisplay, sign, tone: rowTone, label };
       const { key, name, bars } = identity(line);
@@ -458,8 +460,8 @@ export function OverlaidTrendsView(p: Props) {
       const badges = h(
         "div",
         { className: "flex flex-wrap items-center gap-2" },
-        !anchored && pt(start, v0, u0),
-        !singlePoint && !anchored && ARROW,
+        !plotted && pt(start, v0, u0),
+        !singlePoint && !plotted && ARROW,
         !singlePoint && pt(end, v1, u1),
         !singlePoint && h(DeltaBadge, props),
         line.traceId && traceButton(line.traceId, `Trace ${name}`),
