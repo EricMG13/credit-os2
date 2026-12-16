@@ -296,6 +296,33 @@ def test_reconnect_notice_without_completed_turn_leaves_answer_unwritten(case):
     assert not case.answers
 
 
+def test_completed_turn_before_last_reconnect_leaves_answer_unwritten(case):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.append({"type": "error", "message": "Reconnecting... 1/5"})
+    result = case.drive("--max-calls", "1", replies=[{"events": events}])
+
+    assert result.returncode == 2, output(result)
+    assert "no completed turn usage after the last reconnect" in result.stderr
+    assert not case.answers
+
+
+def test_unknown_event_with_reconnect_message_leaves_answer_unwritten(case):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(
+        2,
+        {
+            "type": "future.event",
+            "message": "Reconnecting... 1/5 (Selected model is at capacity. "
+            "Please try a different model.)",
+        },
+    )
+    result = case.drive("--max-calls", "1", replies=[{"events": events}])
+
+    assert result.returncode == 2, output(result)
+    assert "unknown Codex event type: future.event" in result.stderr
+    assert not case.answers
+
+
 @pytest.mark.parametrize("live", [False, True], ids=["host-override", "live-refusal"])
 def test_ak55_no_cut_scope_is_run_local_and_host_only(case, live):
     original = SCOPE.read_bytes()

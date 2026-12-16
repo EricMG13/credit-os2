@@ -1382,8 +1382,10 @@ def _observe_route(event: dict[str, Any], result: Telemetry) -> None:
             result.observed[field_name] = observed
 
 
-def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
+def _scan_events(events: Path, bundle: Path, result: Telemetry) -> bool:
+    """Audit the stream and report whether a reconnect still awaits turn completion."""
     pending: dict[str, dict[str, Any]] = {}
+    reconnect_pending = False
     with events.open(encoding="utf-8") as stream:
         for line in stream:
             event = _event_row(line)
@@ -1396,10 +1398,12 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
                 message = event.get("message")
                 if kind == "error" and isinstance(message, str) and RECONNECT_NOTICE.match(message):
                     result.reconnects += 1
+                    reconnect_pending = True
                     continue
                 raise ValueError(f"unknown Codex event type: {kind}")
             if kind == "turn.completed":
                 _usage(event, result)
+                reconnect_pending = False
             if kind.startswith("item."):
                 item = event.get("item")
                 if not isinstance(item, dict):
@@ -1411,6 +1415,7 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
         _audit_item(item, bundle, result, completed=False)
     if result.compacted:
         raise ValueError("Codex compacted this call")
+    return reconnect_pending
 
 
 @dataclass
@@ -1645,9 +1650,11 @@ def call_codex(
         warning = next((line for line in message.splitlines() if CONFIG_WARNING.search(line)), None)
         if warning is not None:
             raise ValueError(f"Codex configuration warning: {warning}")
-        _scan_events(saved_events, bundle, telemetry)
+        reconnect_pending = _scan_events(saved_events, bundle, telemetry)
         if process.returncode:
             raise ValueError(f"Codex exit {process.returncode}: {message.strip()}")
+        if reconnect_pending:
+            raise ValueError("Codex events have no completed turn usage after the last reconnect")
         answer, telemetry.answer_source = _read_answer(
             output_path, bundle if options.module_retry else None
         )
