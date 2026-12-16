@@ -15,7 +15,7 @@ const fits = (page) =>
     .evaluate(
       (main) =>
         document.documentElement.scrollWidth <= window.innerWidth &&
-        [main, ...main.querySelectorAll("section, nav, label, .overflow-x-auto")].every(
+        [main, ...main.querySelectorAll("section, nav, label:not(.sr-only), .overflow-x-auto")].every(
           (element) => element.scrollWidth <= element.clientWidth + 1,
         ),
     );
