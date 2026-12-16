@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { TrendPlot } from "./TrendPlot";
 import { trendCohort } from "./trendsHelpers";
 import type { QueryRow, SeriesRequest } from "./workbenchTypes";
 const metric = "net_debt_to_ebitda";
@@ -70,25 +71,40 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
       return Response.json({ error: "snapshot_expired", currentRevision: "R2" }, { status: 410 });
     }
     const indexed = request.transform === "indexed_100";
+    const percent = request.transform === "pct_change";
     const excluded = indexed && request.anchorPeriod === earlier;
     const dated = request.entities.length === 7 || indexed ? periods : periods.slice(1);
+    const gap = !indexed && !percent && dated === periods;
+    const interior = percent ? "FY:2025-Q3" : gap ? "FQ:2024-Q2" : "";
+    const dates = interior ? [earlier, interior, ...periods.slice(1)] : dated;
     const rawValues = dated.length === 3 ? ["0", "5", "10"] : ["5", "10"];
     const scaled = indexed ? ["0.00", "100.00", "200.00"] : rawValues;
     const transformedValues = excluded ? [null, null, null] : scaled;
+    const sample = (rawValues: (string | null)[], values = rawValues) => ({
+      rawValues,
+      transformedValues: values,
+      displayValues: values,
+    });
+    const sept = sample([null, "120", "125", "150"], [null, "-4", "0", "20"]);
+    const dec = sample([null, null, "100", "102.549"], [null, null, "0", "2.55"]);
+    const flat = sample([null, "100000", "100001"], [null, "100.0", "100.0"]);
     const series = request.entities.map((entity) => ({
       entity,
       metric,
       rawValues,
       transformedValues,
-      displayValues: transformedValues,
-      units: dated.map(() => "x"),
-      origins: dated.map(() => "computed"),
+      displayValues: transformedValues.map((v) => (request.clip && v === "10" ? "8" : v)),
+      units: dates.map(() => "x"),
+      origins: dates.map(() => "computed"),
       note: excluded ? "Missing or non-positive anchor" : null,
       excludedFromTransform: excluded,
       traceId: "written",
+      ...(percent && (entity === "G" ? sept : dec)),
+      ...(indexed && !excluded && entity === "G" && flat),
+      ...(gap && sample(["1.5", null, "1.8", "1.7"])),
     }));
-    const anchorPeriod = indexed ? (request.anchorPeriod ?? periods[1]) : null;
-    return envelope("R2", { periods: dated, anchorPeriod, series });
+    const auto = percent || indexed ? periods[1] : null;
+    return envelope("R2", { periods: dates, anchorPeriod: request.anchorPeriod ?? auto, series });
   });
   render(<CoverageWorkbench />);
   fireEvent.click(await screen.findByRole("checkbox", { name: "Select E" }));
@@ -102,9 +118,22 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   const datedRows = rows.map(({ key }) => observation(key, "USD"));
   act(deliver.bind(null, query("R2", datedRows)));
   const chart = within(await screen.findByRole("region", { name: "Overlaid trends chart" }));
-  expect(chart.getByText("FY24")).toBeVisible();
+  expect(within(chart.getByRole("img", { name: /Net leverage/ })).getByText("FY24")).toBeVisible();
   expect(chart.getAllByTestId("cohort-iqr-band")).toHaveLength(3);
   expect(requests).toEqual(["R1", "R2"]);
+  fireEvent.click(screen.getByRole("checkbox", { name: /P5.*P95 display clip/ }));
+  const group = await screen.findByRole("group", { name: /Net leverage.*period inspection/ });
+  const fy25 = within(group).getByRole("button", { name: "Inspect FY25" });
+  const fy26 = within(group).getByRole("button", { name: "Inspect FY26" });
+  act(fy25.focus.bind(fy25));
+  fireEvent.keyDown(fy25, { key: "ArrowRight" });
+  const tip = screen.getByRole("tooltip");
+  expect(fy26).toHaveFocus();
+  expect(fy26).toHaveAttribute("aria-describedby", tip.id);
+  expect(within(tip).getAllByText("10.00x")).toHaveLength(2);
+  expect(screen.getByRole("img", { name: /Net leverage.*chart/ })).toHaveTextContent("8.00x");
+  expect(screen.getByTestId("hover-hairline")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(/\bcomputed\b/i);
   click("Trace FY24");
   const dialog = await screen.findByRole("dialog", { name: "Trace" });
   expect(await within(dialog).findAllByText(/2024-Q1 · 5/)).toHaveLength(7);
@@ -130,9 +159,22 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   const encoding = paths.map((p) => attrs.map((k) => p.getAttribute(k)).join(":"));
   expect(new Set(encoding).size).toBe(7);
   const legend = within(screen.getByRole("list", { name: "Legend" }));
-  expect(legend.getAllByRole("listitem")).toHaveLength(7);
+  expect(legend.getAllByRole("listitem")).toHaveLength(8);
+  expect(legend.getByText("Cohort median & IQR")).toBeVisible();
+  expect(await screen.findByText("Q2-24", { selector: "svg text" })).toBeVisible();
+  fireEvent.mouseEnter(screen.getByTestId("hit-column-1"));
+  const gap = within(screen.getByTestId("trend-tooltip"));
+  expect(gap.getByText("Q2-24")).toBeVisible();
+  expect(gap.getAllByText("–")).toHaveLength(7);
+  change("Transform", "pct_change");
+  expect(await screen.findByRole("img", { name: /^FY25 · Q3 to FY26: \+25\.0%/ })).toBeVisible();
+  const [badge] = screen.getAllByRole("img", { name: /^FY25 · Q4 to FY26: \+2\.6%/ });
+  expect(badge?.closest("li")).toHaveTextContent(/\+2\.6%\s*\+2\.6%/);
   change("Transform", "indexed_100");
   await screen.findByText("Base: FY25 = 100");
+  const flat = screen.getByRole("img", { name: "FY25 to FY26: 0.0 Index" });
+  expect(flat).toHaveAttribute("data-tone", "flat");
+  expect(flat.querySelector("[data-arrow]")).toBeNull();
   expect(screen.getAllByTestId("cohort-iqr-band")).toHaveLength(3);
   click("Data Table");
   const region = screen.getByRole("region", { name: "Overlaid trends data table" });
@@ -218,4 +260,24 @@ it("sends all five templates and the financial controls to series, and explains 
   expect(screen.getByText("P5–P95 display clip active")).toBeVisible();
   click("Show controls");
   expect(screen.getByLabelText("Period kind")).toHaveValue("LTM");
+});
+it.each([
+  ["pct_change", "2.55", "0.0%", "+2.6%"],
+  ["pct_change", "0.04", "0.0%", "+<0.1%"],
+  ["indexed_100", "120", "100.0", "140.0"],
+  ["indexed", "120", "100.0", "140.0"],
+] as const)("shares the %s combo scale for %s", (mode, value, base, tick) => {
+  const first = mode === "pct_change" ? "0" : "100";
+  const bar = { key: "R", name: "Bar", bars: true, values: [first, first === "0" ? value : "140"] };
+  const line = { key: "M", name: "Margin", values: [first, value, value] };
+  const dates = ["FY:2025-Q3", "FY:2025-Q4", "FY:2026E-Q4"];
+  const opts = { caption: "Combo", periods: dates, bands: new Map<string, never>() };
+  render(<TrendPlot {...opts} transform={mode} precision={1} lines={[bar, line]} showForecast />);
+  const axis = within(screen.getByRole("img", { name: "Combo chart" }));
+  for (const label of [base, tick, "FY25 · Q3", "FY26E"])
+    expect(axis.getByText(label)).toBeVisible();
+  expect(axis.getByTestId("baseline-rule")).toHaveAttribute("y1", "184");
+  expect(axis.getByTestId("combo-bars").getAttribute("d")?.split(" ")[2]).toBe("184");
+  const y = first === "100" ? "102" : "20";
+  expect(axis.getByTestId("forecast-path").getAttribute("d")?.split(" ").at(-1)).toBe(y);
 });
