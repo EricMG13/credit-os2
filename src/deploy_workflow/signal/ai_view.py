@@ -1,4 +1,4 @@
-"""The AI parts of the snapshot: a story's AI fields and the "AI and cost" section of Settings.
+"""The AI parts of the snapshot: a story's AI fields and the "AI" section of Settings.
 
 Only while the pass is on (``settings.ai.state`` "on") does a story carry what the pass wrote for
 it: ``ai`` (the AI line, and which fields the pass wrote: ``kind`` true when the story's kind is the
@@ -13,15 +13,16 @@ fixed list or a checked sentence, delivered as data; nothing the model wrote bec
 markup, and nothing of it is put where a colleague's words go.
 
 Settings: the notice says why AI is off (to a writer or the owner each missing precondition in a
-plain sentence, never a key or a variable name; to anyone else the title and one fixed sentence)
-or that it is at its cap; the spend line (writers and the owner, once a cap is set) shows the
-month's spend in USD against the cap, with the reservations in progress and the count of stories
-whose output failed its check; the three parts are shown as switches the page cannot change.
+plain sentence, never a key, variable name or USD/cap figure; to anyone else the title and one fixed
+sentence) or that it has reached its monthly limit; ``spend`` is always None in UI payloads;
+``statusNote`` (writers and the owner) carries non-monetary operational diagnostics (daily digest
+limit and failed-check story count); the three parts are shown as switches the page cannot change.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -48,10 +49,7 @@ _MONTHS = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 )  # fmt: skip
-STOPPED = (
-    "Stories arrive with no AI line and no signal strength, and digests are paused."
-    " Nothing more is spent while it is off."
-)
+STOPPED = "Stories arrive with no AI line and no signal strength, and digests are paused."
 NOT_SET_UP = "The AI pass is not set up on this Signal service."
 DAY_FULL = (
     "Digests have made today's {count} model calls, the most a day allows; the others are"
@@ -156,12 +154,89 @@ def _next_month(now: datetime) -> str:
 
 
 def capped_run(now: datetime) -> str:
-    """What "Run once now" is answered at the cap (it changes nothing then)."""
+    """What "Run once now" is answered at the monthly limit (it changes nothing then)."""
     month = _MONTHS[now.astimezone(UTC).month - 1]
     return (
-        f"AI has reached its cap for {month}, so no issue is written until 1 {_next_month(now)}."
-        " Only the owner can raise the cap."
+        f"AI has reached its monthly limit for {month}, so no issue is written until"
+        f" 1 {_next_month(now)}. Only the owner can adjust the limit."
     )
+
+
+_STAMP = r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC"
+_CLEAR_TAIL = r"; only the owner can clear it \(signal ai clear\)\."
+_UNSETTLED_CALL_RE = re.compile(
+    rf"^The pass was switched off because a call reserved at ({_STAMP})"
+    rf" was never settled{_CLEAR_TAIL}$"
+)
+_UNKNOWN_COST_RE = re.compile(
+    rf"^The pass was switched off because the cost of a call made at ({_STAMP})"
+    rf" is not known{_CLEAR_TAIL}$"
+)
+_OVER_HOLD_RE = re.compile(
+    rf"^The pass was switched off because a call made at ({_STAMP})"
+    rf" cost more than it held{_CLEAR_TAIL}$"
+)
+_SWITCH_OFF_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        _UNSETTLED_CALL_RE,
+        "The pass was switched off because a call reserved at {when} never settled;"
+        " only the owner can clear it (signal ai clear).",
+    ),
+    (
+        _UNKNOWN_COST_RE,
+        "The pass was switched off because the outcome of a call made at {when} is not known;"
+        " only the owner can clear it (signal ai clear).",
+    ),
+    (
+        _OVER_HOLD_RE,
+        "The pass was switched off because a prior call ended with an unexpected settlement;"
+        " only the owner can clear it (signal ai clear).",
+    ),
+)
+_MONETARY_TOKEN_RE = re.compile(
+    r"\$"
+    r"|\bUSD\b"
+    r"|\bcents?\b"
+    r"|\bdollars?\b"
+    r"|\bcap_usd\b"
+    r"|\bcost(?:s|ing)?\b"
+    r"|\bspend(?:ing)?\b"
+    r"|\bspent\b"
+    r"|\bprice(?:s|d)?\b"
+    r"|\b(?:monthly|ruled)\s+cap\b"
+    r"|\bheld\b",
+    re.IGNORECASE,
+)
+_SAFE_UI_FALLBACK = "The AI pass configuration requires owner review."
+
+
+def _switch_off_reason(reason: str) -> str:
+    """Map ledger switch-off reasons onto non-monetary UI sentences via strict allowlist."""
+    for pattern, template in _SWITCH_OFF_RULES:
+        if (match := pattern.fullmatch(reason)) is not None:
+            return template.format(when=match.group(1))
+    return "The pass was switched off; only the owner can clear it (signal ai clear)."
+
+
+def _ui_reason(reason: str) -> str:
+    """Rewrite monetary or USD cap wording in gate reasons for UI display (fail-closed)."""
+    if reason == ai_gate.UNREADABLE:
+        return reason
+    cleaned = reason
+    if reason == ai_gate.NO_CAP:
+        cleaned = "The owner has not enabled the AI pass."
+    elif reason.startswith("The pass was switched off"):
+        cleaned = _switch_off_reason(reason)
+    elif reason.startswith("The owner's monthly cap of "):
+        cleaned = (
+            "The AI configuration exceeds the standing ruling's limit; the owner must update it."
+        )
+    elif reason.startswith("The ruling ") and "cap_usd:" in reason:
+        head = reason.split(":", 1)[0]
+        cleaned = f"{head}: a required header limit setting is missing or out of order."
+    if _MONETARY_TOKEN_RE.search(cleaned) is not None:
+        return _SAFE_UI_FALLBACK
+    return cleaned
 
 
 def _notice(status: ai_gate.Status | None, now: datetime, managing: bool) -> Json | None:
@@ -174,50 +249,27 @@ def _notice(status: ai_gate.Status | None, now: datetime, managing: bool) -> Jso
     if status.state == "capped":
         month = _MONTHS[now.astimezone(UTC).month - 1]
         return {
-            "title": f"AI has reached its cap for {month}",
+            "title": f"AI has reached its monthly limit for {month}",
             "text": "Stories arrive with no AI line and no signal strength, and digests are"
-            f" paused until 1 {_next_month(now)}. Only the owner can raise the cap.",
+            f" paused until 1 {_next_month(now)}. Only the owner can adjust the limit.",
         }
     if not managing:
         return {"title": "AI is off", "text": STOPPED}
-    return {"title": "AI is off", "text": " ".join([*status.gate.reasons, STOPPED])}
+    reasons = [_ui_reason(reason) for reason in status.gate.reasons]
+    return {"title": "AI is off", "text": " ".join([*reasons, STOPPED])}
 
 
-def _note(status: ai_gate.Status, now: datetime) -> str | None:
-    lines = []
-    if status.state == "on":
-        lines.append(f"The cap resets on 1 {_next_month(now)}.")
-    cap, config = status.gate.cap, status.gate.config_id
-    if (
-        status.state == "capped"
-        and cap is not None
-        and config is not None
-        and status.month.spent < cap
-    ):
-        hold = usd(ai_gate.smallest_hold(config), up=True)
-        lines.append(f"Each call holds up to {hold} until it is settled, and that no longer fits.")
-    if status.month.held:
-        lines.append(f"{usd(status.month.held, up=True)} more is held for calls in progress.")
+def _operational_note(status: ai_gate.Status | None) -> str | None:
+    """Non-monetary operational diagnostics for writers and the owner."""
+    if status is None:
+        return None
+    lines: list[str] = []
     if status.state == "on" and status.day_full:
         lines.append(DAY_FULL.format(count=status.digests_per_day))
     if status.invalid:
         many = plural(status.invalid, "story", "stories")
         lines.append(f"{many} this month had AI output that failed its check and show no AI line.")
     return " ".join(lines) or None
-
-
-def _spend(status: ai_gate.Status, now: datetime) -> Json | None:
-    cap = status.gate.cap
-    if cap is None:
-        return None
-    spent = status.month.spent
-    month = _MONTHS[now.astimezone(UTC).month - 1]
-    return {
-        "title": f"Spend in {month}",
-        "label": f"{usd(spent, up=True)} of {usd(cap)}",
-        "note": _note(status, now),
-        "position": round(float(min(spent / cap, Decimal(1))), 2),
-    }
 
 
 def _parts(state: str) -> list[Json]:
@@ -250,6 +302,7 @@ def settings_ai(status: ai_gate.Status | None, user: User | None, now: datetime)
     return {
         "state": state,
         "notice": _notice(status, now, managing),
-        "spend": _spend(status, now) if status is not None and shown else None,
+        "spend": None,
+        "statusNote": _operational_note(status) if shown else None,
         "parts": _parts(state) if shown else [],
     }

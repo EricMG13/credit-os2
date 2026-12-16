@@ -60,7 +60,7 @@ const SECTIONS: { id: SectionId; name: string; reader: boolean }[] = [
   { id: "issuers", name: "Issuers", reader: false },
   { id: "digests", name: "Digests", reader: false },
   { id: "notifications", name: "Notifications", reader: true },
-  { id: "ai", name: "AI and cost", reader: false },
+  { id: "ai", name: "AI", reader: false },
   { id: "accounts", name: "Accounts", reader: false },
 ];
 

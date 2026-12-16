@@ -377,9 +377,11 @@ def test_an_absurd_reported_cost_leaves_the_owners_settings_readable(db, tmp_pat
     ai_ledger.settle(db, call, Decimal(10) ** 27, "ok", NOW)  # USD 1e27 reported by a runtime
     write_ruling(tmp_path / "rulings")
     held = ai_gate.status(db, NOW, environ(tmp_path), tmp_path / "rulings")
-    spend = ai_view.settings_ai(held, User("Olga", "owner"), NOW)["spend"]
-    assert spend["label"] == "more than USD 999999999999.99 of USD 15.00"
-    assert spend["position"] == 1.0
+    shown = ai_view.settings_ai(held, User("Olga", "owner"), NOW)
+    assert shown["state"] == "capped"
+    assert shown["spend"] is None
+    assert shown["statusNote"] is None
+    assert "USD" not in str(shown)
 
 
 # Property: the cap and the day's digest calls hold together, over any sequence

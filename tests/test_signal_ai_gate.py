@@ -274,10 +274,13 @@ def test_settings_says_the_stored_cap_is_above_the_ruled_one(tmp_path, db):
     assert shown["state"] == "off"
     assert shown["notice"] == {
         "title": "AI is off",
-        "text": "The owner's monthly cap of USD 12 is above the ruled cap of USD 10; the owner"
-        " sets one no higher (signal ai cap). " + ai_view.STOPPED,
+        "text": "The AI configuration exceeds the standing ruling's limit; the owner must update"
+        " it. " + ai_view.STOPPED,
     }
     assert shown["spend"] is None
+    assert shown["statusNote"] is None
+    assert "USD" not in shown["notice"]["text"]
+    assert any("USD 12" in line for line in held.gate.missing)  # the CLI keeps the cap detail
 
 
 # Third review, finding 13: what each viewer is told while AI is off
@@ -305,11 +308,11 @@ def test_only_writers_and_the_owner_are_told_why_ai_is_off_and_never_a_variable_
     if who in ("owner", "writer"):
         assert notice == {
             "title": "AI is off",
-            "text": "The owner's monthly cap of USD 12 is above the ruled cap of USD 10; the owner"
-            " sets one no higher (signal ai cap). The provider key is missing from the service's"
-            " environment. The Copilot runtime is missing from the service's environment. "
-            + ai_view.STOPPED,
+            "text": "The AI configuration exceeds the standing ruling's limit; the owner must"
+            " update it. The provider key is missing from the service's environment. The Copilot"
+            " runtime is missing from the service's environment. " + ai_view.STOPPED,
         }
+        assert "USD" not in notice["text"]
     else:
         assert notice == {"title": "AI is off", "text": ai_view.STOPPED}
     assert "COPILOT" not in notice["text"] and "GH_LOGIN" not in notice["text"]

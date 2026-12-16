@@ -11,7 +11,7 @@ const NAMES = [
   "Topics",
   "Digests",
   "Notifications",
-  "AI and cost",
+  "AI",
 ];
 
 describe("the section list", () => {
