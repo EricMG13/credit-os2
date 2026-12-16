@@ -53,7 +53,7 @@ export function readRatio(
   const fallback = p ? r.cp1?.ratios?.[p] : r.cp1?.ratio;
   const src = r.ratios && Object.hasOwn(r.ratios, period) ? r.ratios[period] : fallback;
   const nested = src && keys.find((key) => Object.hasOwn(src, key));
-  const c = top ? r[top] : nested ? src?.[nested] : undefined;
+  const c = top ? r[top] : nested ? src[nested] : undefined;
   const grain = c?.cohort_key;
   if (!c?.value || grain?.length !== 5 || !grain.every((part) => part?.trim())) return null;
   const parts = p ? p.split(":") : null;
