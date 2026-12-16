@@ -1,72 +1,112 @@
 // The analyst's own thesis beside the run's catalysts and monitoring triggers, never paired.
 import type { Dispatch, SetStateAction } from "react";
+import { catalystEventKey, catalystTriggerKey } from "../engines/editableFields";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
-import { orDash, Panel } from "./Panel";
+import { bindField, EditableText } from "./EditableField";
+import { Panel, QUIET_SURFACE } from "./Panel";
 import { TraceButton } from "./TraceButton";
+
+const THESIS_BOX = `w-full border border-border-hairline p-2 ${QUIET_SURFACE}`;
+const TITLE = "block text-sm text-text-primary";
+const DETAIL = "block text-xs text-text-secondary";
 
 export function ThesisCatalysts({
   catalysts,
   mode,
   thesis,
+  inputs = {},
   setAnalyst,
 }: {
   catalysts: SnapshotPayload["narrative"]["catalysts"];
   mode: ViewMode;
   thesis: string;
+  inputs?: Readonly<Record<string, string>>;
   setAnalyst: Dispatch<SetStateAction<AnalystState>>;
 }) {
+  const showThesis = mode === "edit" || thesis.trim() !== "";
+  const edit = mode === "edit";
+  const box = (key: string, label: string, val: string | null, cls: string, inCls?: string) => (
+    <EditableText
+      label={label}
+      mode={mode}
+      inputClassName={inCls}
+      displayClassName={cls}
+      {...bindField(inputs, setAnalyst, key, val)}
+    />
+  );
   const rows = [
-    ...catalysts.events.map((item) => ({
-      lead: orDash(item.date),
-      title: item.event,
-      detail: orDash(item.relevance),
-      traceId: item.traceId,
-    })),
-    ...catalysts.triggers.map((item) => ({
-      lead: "Trigger",
-      title: item.trigger,
-      detail: orDash(item.signal),
-      traceId: item.traceId,
-    })),
+    ...catalysts.events.map((e, i) => {
+      const n = String(i + 1);
+      return {
+        id: `e-${n}`,
+        lead: box(
+          catalystEventKey(i, "date"),
+          `Event ${n} date`,
+          e.date,
+          "font-mono text-xs text-text-secondary",
+          "w-full min-w-0",
+        ),
+        title: box(catalystEventKey(i, "event"), `Event ${n}`, e.event, TITLE),
+        detail: box(catalystEventKey(i, "relevance"), `Event ${n} relevance`, e.relevance, DETAIL),
+        traceLabel: e.event,
+        traceId: e.traceId,
+      };
+    }),
+    ...catalysts.triggers.map((t, i) => {
+      const n = String(i + 1);
+      return {
+        id: `t-${n}`,
+        lead: (
+          <span className={`block font-mono text-xs text-text-secondary ${edit ? "py-1.5" : ""}`}>
+            Trigger
+          </span>
+        ),
+        title: box(catalystTriggerKey(i, "trigger"), `Trigger ${n}`, t.trigger, TITLE),
+        detail: box(catalystTriggerKey(i, "signal"), `Trigger ${n} signal`, t.signal, DETAIL),
+        traceLabel: t.trigger,
+        traceId: t.traceId,
+      };
+    }),
   ];
   return (
     <div className="grid gap-4 lg:grid-cols-12">
-      <div className="lg:col-span-7">
-        <Panel title="Investment thesis">
-          {mode === "edit" ? (
-            <textarea
-              aria-label="Investment thesis"
-              rows={8}
-              className="w-full rounded-ds-xs border border-border-control p-2 text-sm text-text-primary"
-              value={thesis}
-              onChange={(event) => {
-                const { value } = event.target;
-                setAnalyst((state) => ({ ...state, thesis: value }));
-              }}
-            />
-          ) : (
-            <p className="whitespace-pre-wrap text-sm text-text-primary">
-              {thesis === "" ? "No investment thesis recorded." : thesis}
-            </p>
-          )}
-        </Panel>
-      </div>
-      <div className="lg:col-span-5">
+      {showThesis && (
+        <div className="lg:col-span-7">
+          <Panel title="Investment thesis">
+            {edit ? (
+              <textarea
+                aria-label="Investment thesis"
+                rows={8}
+                className={THESIS_BOX}
+                value={thesis}
+                onChange={(e) => {
+                  const { value } = e.target;
+                  setAnalyst((s) => ({ ...s, thesis: value }));
+                }}
+              />
+            ) : (
+              <p className="whitespace-pre-wrap text-sm text-text-primary">{thesis}</p>
+            )}
+          </Panel>
+        </div>
+      )}
+      <div className={showThesis ? "lg:col-span-5" : "lg:col-span-12"}>
         <Panel title="Catalysts and monitoring triggers">
           {rows.length === 0 ? (
             <p className="text-sm text-text-secondary">None recorded.</p>
           ) : (
             <ul>
-              {rows.map((row, index) => (
-                <li key={index} className="flex gap-3 border-t border-border-hairline py-2">
-                  <span className="w-20 shrink-0 font-mono text-xs text-text-secondary">
-                    {row.lead}
-                  </span>
-                  <span className="flex-1">
-                    <span className="block text-sm text-text-primary">{row.title}</span>
-                    <span className="block text-xs text-text-secondary">{row.detail}</span>
-                  </span>
-                  <TraceButton traceId={row.traceId} label={row.title} />
+              {rows.map((r) => (
+                <li
+                  key={r.id}
+                  className="flex items-start gap-3 border-t border-border-hairline py-2"
+                >
+                  <div className={edit ? "w-28 min-w-0 shrink-0" : "w-20 shrink-0"}>{r.lead}</div>
+                  <div className={`min-w-0 flex-1 ${edit ? "space-y-1" : ""}`}>
+                    {r.title}
+                    {r.detail}
+                  </div>
+                  <TraceButton traceId={r.traceId} label={r.traceLabel} />
                 </li>
               ))}
             </ul>

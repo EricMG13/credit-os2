@@ -70,92 +70,121 @@ describe("standalone boot", () => {
     [
       "assumptions missing downside",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":' +
+        '{"base":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions non-boolean cashSweep",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"cashSweep":"yes"},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"cashSweep":"yes"},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions non-array delta",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":2},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":2},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions non-numeric delta item",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":["2"]},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":["2"]},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions unknown driver in deltas",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"bogus":[1]},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"bogus":[1]},' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions array allDeltas",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":[],"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":[],' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions unknown driver in allDeltas",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":{"bogus":1},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"allDeltas":{"bogus":1},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions __proto__ key in allDeltas",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":{"__proto__":1},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"allDeltas":{"__proto__":1},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions non-numeric allDeltas entry",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":{"revenueGrowthPp":"2"},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":' +
+        '{"revenueGrowthPp":"2"},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions unknown driver in yearOverrides",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"yearOverrides":{"bogus":{"0":1}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"yearOverrides":{"bogus":{"0":1}},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions leading-zero yearOverrides key",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":[0,2]},"yearOverrides":{"revenueGrowthPp":{"01":2}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":[0,2]},"yearOverrides":{"revenueGrowthPp":{"01":2}},' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions out-of-range yearOverrides key 1000",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"yearOverrides":{"revenueGrowthPp":{"1000":2}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"yearOverrides":{"revenueGrowthPp":{"1000":2}},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions negative yearOverrides key",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"yearOverrides":{"revenueGrowthPp":{"-1":2}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"yearOverrides":{"revenueGrowthPp":{"-1":2}},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions non-numeric yearOverrides entry",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":[1]},"yearOverrides":{"revenueGrowthPp":{"0":"1"}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":[1]},"yearOverrides":{"revenueGrowthPp":{"0":"1"}},' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions deltas contradicts allDeltas",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":[2.5,1,2.5]},"allDeltas":{"revenueGrowthPp":2.5},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":[2.5,1,2.5]},"allDeltas":{"revenueGrowthPp":2.5},' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions missing deltas entry when allDeltas is non-zero",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},"allDeltas":{"revenueGrowthPp":2.5},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{},' +
+        '"allDeltas":{"revenueGrowthPp":2.5},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions deltas contradicts yearOverrides",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":[2.5,2.5,2.5]},"allDeltas":{"revenueGrowthPp":2.5},"yearOverrides":{"revenueGrowthPp":{"1":4}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":[2.5,2.5,2.5]},"allDeltas":{"revenueGrowthPp":2.5},' +
+        '"yearOverrides":{"revenueGrowthPp":{"1":4}},"cashSweep":false},' +
+        '"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     [
       "assumptions yearOverrides index beyond deltas length",
       DATA,
-      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":{"revenueGrowthPp":[0,0]},"yearOverrides":{"revenueGrowthPp":{"2":4}},"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
+      '{"schema":"credit-snapshot-analyst/1","assumptions":{"base":{"deltas":' +
+        '{"revenueGrowthPp":[0,0]},"yearOverrides":{"revenueGrowthPp":{"2":4}},' +
+        '"cashSweep":false},"downside":{"deltas":{},"cashSweep":false}}}',
     ],
     ["non-array checkpoints", DATA, '{"schema":"credit-snapshot-analyst/1","checkpoints":{}}'],
     [
@@ -328,6 +357,43 @@ describe("standalone boot", () => {
         ],
       }),
     ],
+    ...(["__proto__", "constructor", "prototype"] as const).flatMap(
+      (k): [string, string, string][] => {
+        const s = '{"deltas":{},"cashSweep":false}';
+        const a = `{"base":${s},"downside":${s}}`;
+        const cp = `{"id":"cp-1","name":"Valid","at":"2026-12-15T12:00:00Z","assumptions":${a}`;
+        const w = (body: string) => `{"schema":"credit-snapshot-analyst/1",${body}}`;
+        const b = (base: string) => w(`"assumptions":{"base":${base},"downside":${s}}`);
+        const y = `{"revenueGrowthPp":{"${k}":1}}`;
+        const cases: readonly (readonly [string, string])[] = [
+          ["inputs", w(`"inputs":{"${k}":"x"}`)],
+          ["portfolios", w(`"portfolios":{"${k}":{"confirmed":true}}`)],
+          ["manualOverrides", w(`"manualOverrides":{"${k}":1}`)],
+          ["assumptions", w(`"assumptions":{"base":${s},"downside":${s},"${k}":1}`)],
+          ["assumptions.base", b(`{"deltas":{},"cashSweep":false,"${k}":1}`)],
+          [
+            "assumptions.downside",
+            w(`"assumptions":{"base":${s},"downside":{"deltas":{},"cashSweep":false,"${k}":1}}`),
+          ],
+          ["assumptions.base.deltas", b(`{"deltas":{"${k}":[1]},"cashSweep":false}`)],
+          [
+            "assumptions.base.allDeltas",
+            b(`{"deltas":{},"allDeltas":{"${k}":1},"cashSweep":false}`),
+          ],
+          [
+            "assumptions.base.yearOverrides",
+            b(`{"deltas":{},"yearOverrides":{"${k}":{"0":1}},"cashSweep":false}`),
+          ],
+          [
+            "assumptions.base.yearOverrides.revenueGrowthPp",
+            b(`{"deltas":{},"yearOverrides":${y},"cashSweep":false}`),
+          ],
+          ["checkpoint entry", w(`"checkpoints":[${cp},"manualOverrides":{},"${k}":1}]`)],
+          ["checkpoint manualOverrides", w(`"checkpoints":[${cp},"manualOverrides":{"${k}":1}}]`)],
+        ];
+        return cases.map(([slot, json]) => [`${k} key in ${slot}`, DATA, json]);
+      },
+    ),
   ])("says the report could not be opened for %s", async (_, data, analyst) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await boot(data, analyst);
@@ -536,7 +602,7 @@ describe("standalone boot", () => {
     expect(logged).toHaveBeenCalledWith("Credit Snapshot could not be read", expect.any(Error));
   });
 
-  it("accepts matching year counts in assumptions and checkpoints on a 3-year/2-year model", async () => {
+  it("accepts matching year counts across assumptions and checkpoints (3Y/2Y)", async () => {
     await boot(
       DATA_3Y,
       JSON.stringify({

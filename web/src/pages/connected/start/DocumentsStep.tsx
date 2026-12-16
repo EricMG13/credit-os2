@@ -1,6 +1,6 @@
 import { SectorRvBanner } from "./SectorRvBanner";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { File05, Folder } from "@untitledui/icons";
+import { File05, FileSearch02, Folder } from "@untitledui/icons";
 import { FileUpload } from "@/components/application/file-upload/file-upload-base";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -441,8 +441,9 @@ export function DocumentFields({
             Choose a folder
           </Button>
           <Button
-            color="secondary"
+            color="action-subtle"
             className={TARGET}
+            iconLeading={FileSearch02}
             aria-describedby={!view.canRead ? "run-inspect-hint" : undefined}
             isDisabled={!view.canRead || view.busy !== undefined}
             onPress={view.inspectDocuments}

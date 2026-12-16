@@ -433,11 +433,12 @@ describe("a service with no groups, digests, rules or events yet", () => {
     expect(content().queryByRole("button", { name: /Run once now/ })).toBeNull();
   });
 
-  it("AI and cost: off with the service's notice, no spend and no switch", async () => {
-    const ai = await section("ai", "AI and cost");
+  it("AI: off with the service's notice, no spend bar and no switch", async () => {
+    const ai = await section("ai", "AI");
     expect(ai.getByText("AI is off")).toBeInTheDocument();
     expect(ai.getByText(/The AI pass is not set up on this Signal service\./)).toBeInTheDocument();
-    expect(ai.getByText("n.a.")).toBeInTheDocument();
+    expect(ai.queryByRole("progressbar")).toBeNull();
+    expect(ai.queryByText(/USD|Monthly Signal AI|n\.a\./i)).toBeNull();
     expect(content().queryByRole("switch")).toBeNull();
   });
 

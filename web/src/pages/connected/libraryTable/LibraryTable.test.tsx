@@ -320,18 +320,19 @@ describe("fix round 1", () => {
     );
   });
 
-  it("M1: a figure cell's source control is the TraceButton", async () => {
+  it("M1: numeric figure cells omit per-cell trace controls in the Library table", async () => {
     serve(two());
     window.history.replaceState(null, "", "/?pathway=Lite+credit+assessment");
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Alpha/ }));
-    expect(row.getByRole("button", { name: "Show sources for Net lev, Alpha" })).toHaveAttribute(
-      "data-trace-state",
-      "source",
+    expect(row.getByText("3.00x")).toBeVisible();
+    expect(row.queryByRole("button", { name: "Show sources for Net lev, Alpha" })).toBeNull();
+    expect(document.querySelector('[data-full-row="group"]')?.closest("tr")).toHaveClass(
+      "bg-surface-subtle",
     );
   });
 
-  it("M2: a Secured lev value draws a note control saying the source line is not carried", async () => {
+  it("M2: Secured lev renders its figure without a per-cell source note icon", async () => {
     const body = two();
     (body.workspace.runs.a1 as Record<string, unknown>).securedLeverage = {
       key: "secured_leverage",
@@ -342,10 +343,8 @@ describe("fix round 1", () => {
     serve(body);
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Alpha/ }));
-    const note = row.getByRole("button", { name: "Show sources for Secured lev, Alpha" });
-    expect(note).toHaveAttribute("data-trace-state", "note");
-    fireEvent.click(note);
-    expect(screen.getByText("Source line not carried yet")).toBeVisible();
+    expect(row.getByText("1.50x")).toBeVisible();
+    expect(row.queryByRole("button", { name: "Show sources for Secured lev, Alpha" })).toBeNull();
   });
 
   it("M3: search matches the drawn run's as-of date, ISO and long, and any run's ticker", async () => {

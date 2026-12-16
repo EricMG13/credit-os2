@@ -2,18 +2,30 @@
 import type { ReactNode } from "react";
 import type { RecommendationPortfolio } from "../types";
 
+export const FOCUS_RING =
+  "focus-visible:outline-2 focus-visible:outline-offset-0 " +
+  "focus-visible:outline-focus focus-visible:outline-solid";
+
 export const orDash = (value: string | null): string =>
-  value === null || value === "" ? "–" : value;
+  value === null || value.trim() === "" ? "–" : value;
 
 export const SELECTED = "bg-surface-selected ring-1 ring-inset ring-action";
 
-export const FIELD_BASE =
-  "min-h-8 border-0 border-b border-border-control bg-transparent text-sm text-text-primary";
+// The quiet editable surface every Snapshot field shares; callers add size, padding and border.
+export const QUIET_SURFACE =
+  "rounded-ds-sm bg-transparent text-sm text-text-primary transition-colors duration-150 " +
+  "motion-reduce:transition-none hover:bg-surface-subtle focus:border-border-control " +
+  `focus:bg-surface-card ${FOCUS_RING}`;
+
+export const FIELD_BASE = `min-h-8 border border-border-hairline px-2 py-1 ${QUIET_SURFACE}`;
 
 export const FIELD = `${FIELD_BASE} w-full`;
 
 export const BUTTON =
-  "inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-ds-xs px-3 text-sm font-medium";
+  "inline-flex min-h-8 min-w-8 items-center justify-center gap-1.5 rounded-ds-xs px-3 " +
+  `text-sm font-medium ${FOCUS_RING}`;
+
+const TR_BASE = "break-inside-avoid border-t border-border-hairline";
 
 // The hold, breach, not-read and message lines a portfolio carries, shared by the strip and tab 3.
 export function portfolioNotes(portfolio: RecommendationPortfolio): string[] {
@@ -75,10 +87,7 @@ export function Table({
       </thead>
       <tbody>
         {rows.map((cells, index) => (
-          <tr
-            key={index}
-            className={`break-inside-avoid border-t border-border-hairline ${marked?.(index) === true ? SELECTED : ""}`}
-          >
+          <tr key={index} className={`${TR_BASE} ${marked?.(index) === true ? SELECTED : ""}`}>
             {cells.map((cell, column) => (
               <td key={column} className="py-1 pr-3 align-top">
                 {cell}

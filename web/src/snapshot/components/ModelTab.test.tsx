@@ -16,6 +16,8 @@ import type {
   ModelRow,
   SnapshotPayload,
 } from "../types";
+import { AssumptionsScrubberRail } from "./AssumptionsScrubberRail";
+import { ModelHistoryControls } from "./ModelHistoryControls";
 import { ScrubberCell } from "./ScrubberField";
 import { makePayload } from "./payload.fixture";
 
@@ -746,6 +748,25 @@ describe("display polish", () => {
     expect(screen.getByRole("button", { name: "Copy Base to Downside" })).not.toHaveClass("flex-1");
     expect(screen.getByRole("button", { name: "Reset 1 base change" })).not.toHaveClass("flex-1");
   });
+
+  it("P1: the Reader grid drops row numbers and column letters; sections span all", () => {
+    draw();
+    const grid = () => screen.getByRole("region", { name: "Model grid" });
+    const chrome = () => grid().querySelectorAll("td.w-10, thead span.mr-2");
+    const spans = () => {
+      const heads = grid().querySelectorAll("thead tr:nth-child(2) th").length;
+      const section = grid().querySelector('th[scope="rowgroup"]');
+      return [heads, Number(section?.getAttribute("colspan"))] as const;
+    };
+    expect(chrome().length).toBeGreaterThan(0);
+    const [editHeads, editSpan] = spans();
+    expect(editSpan).toBe(editHeads - 1);
+    click("Reader");
+    expect(chrome()).toHaveLength(0);
+    const [readerHeads, readerSpan] = spans();
+    expect(readerSpan).toBe(readerHeads);
+    expect(cellAt("r-rev", "B1").closest("tr")?.firstElementChild?.tagName).toBe("TH");
+  });
 });
 
 // --- Slice M2: Model Controls UI & Wiring ---------------------------------------------------------
@@ -872,7 +893,7 @@ describe("M2: Matrix rail controls, collapsible groups & armed Case Reset", () =
   });
 
   it("broadcasts All to unpinned years while keeping pinned years intact and supports Reader mode", () => {
-    drawFullScenarioModel();
+    const view = drawFullScenarioModel();
     const rail = screen.getByRole("complementary", { name: "Assumptions" });
     expect(rail).toHaveAttribute("tabindex", "0");
     expect(rail).toHaveClass("overflow-x-auto", "xl:overflow-auto", "xl:max-h-[70vh]");
@@ -891,13 +912,42 @@ describe("M2: Matrix rail controls, collapsible groups & armed Case Reset", () =
     expect(field("Revenue growth — Y3")).toHaveValue(2);
 
     click("Reader");
-    expect(screen.queryByRole("spinbutton")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Clear .*Revenue growth/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Reset \d+ base/ })).toBeNull();
-    const readerScrubber = screen.getByTitle("Revenue growth — all years");
+    expect(screen.queryByRole("complementary", { name: "Assumptions" })).toBeNull();
+    click("Edit");
+    expect(field("Revenue growth — all years")).toHaveValue(2);
+    expect(field("Revenue growth — Y2")).toHaveValue(5);
+    view.unmount();
+
+    const railModel = buildModel(false);
+    const noop = () => undefined;
+    render(
+      <AssumptionsScrubberRail
+        model={railModel}
+        assumptions={{
+          base: {
+            deltas: { revenueGrowthPp: [2, 5, 2] },
+            allDeltas: { revenueGrowthPp: 2 },
+            yearOverrides: { revenueGrowthPp: { 1: 5 } },
+            cashSweep: false,
+          },
+          downside: DEFAULT_CASE_ASSUMPTIONS,
+        }}
+        mode="reader"
+        onCommitAssumptions={noop}
+        onPreviewAssumptions={noop}
+        onCommitDrag={noop}
+        onHighlightKeys={noop}
+        onClose={noop}
+      />,
+    );
+    const isolatedRail = screen.getByRole("complementary", { name: "Assumptions" });
+    expect(within(isolatedRail).queryByRole("spinbutton")).toBeNull();
+    expect(within(isolatedRail).queryByRole("button", { name: /Clear .*Revenue/ })).toBeNull();
+    expect(within(isolatedRail).queryByRole("button", { name: /Reset \d+ base/ })).toBeNull();
+    const readerScrubber = within(isolatedRail).getByTitle("Revenue growth — all years");
     expect(readerScrubber).not.toHaveAttribute("aria-label");
-    expect(rail).toHaveTextContent("+2");
-    expect(rail).toHaveTextContent("+5");
+    expect(isolatedRail).toHaveTextContent("+2");
+    expect(isolatedRail).toHaveTextContent("+5");
   });
 
   it("toggles collapsible driver groups and collapses/reopens the Inputs rail", () => {
@@ -1675,35 +1725,31 @@ describe("Pre-merge fix round 1", () => {
   });
 
   it("L-5: makes Saved checkpoints list keyboard-scrollable in Reader mode with clean Tab wrap", () => {
-    const initial: AnalystState = {
-      schema: "credit-snapshot-analyst/1",
-      initialMode: "reader",
-      thesis: "",
-      analystName: "",
-      reviewDate: "2026-12-01",
-      portfolios: {},
-      inputs: {},
-      evMultiple: null,
-      equityValue: null,
-      assumptions: {
-        base: DEFAULT_CASE_ASSUMPTIONS,
-        downside: DEFAULT_CASE_ASSUMPTIONS,
-      },
-      manualOverrides: {},
-      checkpoints: [
-        {
-          id: "cp-reader-1",
-          name: "Reader view",
-          at: "2026-12-16T00:00:00Z",
-          assumptions: {
-            base: DEFAULT_CASE_ASSUMPTIONS,
-            downside: DEFAULT_CASE_ASSUMPTIONS,
+    const noop = () => undefined;
+    render(
+      <ModelHistoryControls
+        canUndo={false}
+        canRedo={false}
+        readOnly
+        checkpoints={[
+          {
+            id: "cp-reader-1",
+            name: "Reader view",
+            at: "2026-12-16T00:00:00Z",
+            assumptions: {
+              base: DEFAULT_CASE_ASSUMPTIONS,
+              downside: DEFAULT_CASE_ASSUMPTIONS,
+            },
+            manualOverrides: {},
           },
-          manualOverrides: {},
-        },
-      ],
-    };
-    drawFullScenarioModel({ initialAnalyst: initial });
+        ]}
+        onUndo={noop}
+        onRedo={noop}
+        onSaveCheckpoint={noop}
+        onRestoreCheckpoint={noop}
+        onDeleteCheckpoint={noop}
+      />,
+    );
     click(/Checkpoints/);
     const dialog = screen.getByRole("dialog", { name: "Model checkpoints" });
     const list = within(dialog).getByRole("list", { name: "Saved checkpoints" });
@@ -1715,6 +1761,115 @@ describe("Pre-merge fix round 1", () => {
     expect(list).toHaveFocus();
     fireEvent.keyDown(dialog, { key: "Tab" });
     expect(closeBtn).toHaveFocus();
+  });
+});
+
+describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
+  it("hides workbench chrome, sticky/grid attrs, and As reported; forces horizon & caption", () => {
+    const view = draw(false, (model) => {
+      model.asReportedTables = [
+        {
+          title: "Reported debt",
+          columns: ["FY24"],
+          rows: [
+            {
+              label: "Senior notes",
+              cells: { FY24: { value: "5", display: "5.0", traceId: "t.profile", reason: null } },
+            },
+          ],
+        },
+      ];
+    });
+    click("Reader");
+    const section = screen.getByRole("region", { name: "Model and forecast" });
+    expect(section.querySelectorAll("button, input")).toHaveLength(0);
+    expect(screen.queryByTestId("model-reader-edits-note")).toBeNull();
+    expect(screen.queryByTestId("scenario-summary")).toBeNull();
+    expect(screen.queryByText("Select a cell to see how it is worked.")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Assumptions" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: /Scenarios/ })).toBeNull();
+    expect(screen.queryByText("As reported")).toBeNull();
+    expect(screen.queryByText("Reported debt")).toBeNull();
+    expect(queryCell("r-yoy", "B1")).not.toBeNull();
+    expect(queryCell("r-rep", "B1")).toBeNull();
+
+    const gridRegion = screen.getByRole("region", { name: "Model grid" });
+    expect(gridRegion).toHaveClass("overflow-x-auto", "print:overflow-visible");
+    expect(gridRegion).not.toHaveClass("max-h-[70vh]");
+    expect(gridRegion).not.toHaveClass("overflow-auto");
+    expect(gridRegion).not.toHaveClass("overflow-visible");
+    expect(gridRegion).not.toHaveAttribute("tabindex");
+    expect(within(gridRegion).queryByRole("grid")).toBeNull();
+    expect(within(gridRegion).queryByRole("gridcell")).toBeNull();
+    expect(section.innerHTML).not.toMatch(/\b(sticky|top-0|top-8|left-0|left-10|z-20|z-30)\b/);
+
+    click("Edit");
+    click("Base only");
+    click("Show quarters");
+    click("Collapse Revenue");
+    click("As reported");
+    click("Cases");
+    expect(queryCell("r-rev", "D1")).toBeNull();
+    expect(queryCell("r-rev", "Q1")).not.toBeNull();
+    expect(queryCell("r-yoy", "B1")).toBeNull();
+    expect(queryCell("r-rep", "B1")).not.toBeNull();
+
+    enter("r-rev", "B1", "1400");
+    click("Inputs");
+    drag("Adj. EBITDA margin — all years", 100, 108);
+    fireEvent.pointerUp(field("Adj. EBITDA margin — all years"), { pointerId: 1 });
+    // Leave an inline edit open on B2 and switch directly to Reader.
+    fireEvent.click(cellAt("r-rev", "B2"));
+    press(cellAt("r-rev", "B2"), "Enter");
+    expect(screen.getByRole("textbox", { name: "Edit Revenue" })).toBeInTheDocument();
+
+    click("Reader");
+    expect(section.querySelectorAll("button, input")).toHaveLength(0);
+    expect(queryCell("r-rev", "B1")).not.toBeNull();
+    expect(queryCell("r-rev", "D1")).not.toBeNull();
+    expect(queryCell("r-rev", "Q1")).toBeNull();
+    expect(queryCell("r-yoy", "B1")).not.toBeNull();
+    expect(queryCell("r-rep", "B1")).toBeNull();
+
+    const overriddenCell = cellAt("r-rev", "B1");
+    expect(overriddenCell).toHaveAttribute("data-cell", "r-rev:B1");
+    expect(overriddenCell).toHaveAttribute("data-overridden", "true");
+    expect(overriddenCell).toHaveClass("text-pastel-amber-ink");
+    expect(overriddenCell).not.toHaveClass(
+      "cursor-cell",
+      "ring-1",
+      "ring-2",
+      "bg-surface-selected",
+      "bg-pastel-amber-fill",
+    );
+    expect(overriddenCell).not.toHaveAttribute("role");
+    expect(overriddenCell).not.toHaveAttribute("tabindex");
+    expect(overriddenCell).not.toHaveAttribute("aria-selected");
+    expect(overriddenCell.querySelector(".border-dotted")).toBeNull();
+
+    const scrubbedCell = cellAt("r-ebitda", "B1");
+    expect(scrubbedCell).toHaveAttribute("data-scrubbed", "true");
+    expect(scrubbedCell).toHaveClass("text-pastel-amber-ink");
+
+    const note = screen.getByTestId("model-reader-edits-note");
+    expect(note).toHaveTextContent(
+      "Highlighted amber figures reflect analyst edits layered over the run baseline.",
+    );
+    expect(note).toHaveClass("text-xs", "text-pastel-amber-ink");
+    expect(note).not.toHaveClass("bg-pastel-amber-fill", "border-warning-edge");
+
+    click("Edit");
+    expect(screen.queryByRole("textbox", { name: "Edit Revenue" })).toBeNull();
+    view.unmount();
+
+    // <= 4 quarters show automatically in Reader even if hidden in Edit.
+    draw(false, (model) => {
+      model.periods = model.periods.filter((p) => p.id !== "Q4" && p.id !== "Q5");
+    });
+    click("Show quarters");
+    expect(queryCell("r-rev", "Q1")).toBeNull();
+    click("Reader");
+    expect(queryCell("r-rev", "Q1")).not.toBeNull();
   });
 });
 
