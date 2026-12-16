@@ -628,12 +628,17 @@ describe("W3 fix round 1", () => {
     expect(cellAt("r-rev", "B2")).toHaveFocus();
   });
 
-  it("Q-3: the scroll region is named and focusable; the formula text has a title", () => {
+  it("Q-3: the scroll region is named, focusable, and isolated below the sticky header; the formula text has a title", () => {
     draw();
+    expect(screen.getByRole("banner")).toHaveClass("z-30");
     const region = screen.getByRole("region", { name: "Model grid" });
     expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toHaveClass("relative", "z-0", "isolate");
     fireEvent.click(cellAt("r-rev", "B1"));
     expect(screen.getByText("Baseline run figure")).toHaveAttribute("title", "Baseline run figure");
+    click(/Trace Revenue/);
+    const traceDialog = screen.getByRole("dialog", { name: "Trace" });
+    expect(traceDialog.closest(".z-40")).not.toBeNull();
   });
 
   it("S-3: As reported rows are hidden from print", () => {
@@ -868,10 +873,16 @@ describe("M2: Matrix rail controls, collapsible groups & armed Case Reset", () =
 
   it("broadcasts All to unpinned years while keeping pinned years intact and supports Reader mode", () => {
     drawFullScenarioModel();
-    const matrix = screen.getByRole("region", { name: "Assumptions matrix" });
-    expect(matrix).toHaveAttribute("tabindex", "0");
-    expect(matrix).toHaveClass("overflow-x-auto");
-    expect(matrix).not.toHaveClass("overflow-auto", "max-h-[48vh]");
+    const rail = screen.getByRole("complementary", { name: "Assumptions" });
+    expect(rail).toHaveAttribute("tabindex", "0");
+    expect(rail).toHaveClass("overflow-x-auto", "xl:overflow-auto", "xl:max-h-[70vh]");
+    expect(rail).not.toHaveClass("max-h-[70vh]", "overflow-y-auto");
+    expect(within(rail).getByRole("table").parentElement).toBe(rail);
+    expect(within(rail).getByRole("columnheader", { name: "All" })).toHaveClass(
+      "sticky",
+      "top-0",
+      "z-10",
+    );
 
     fireEvent.change(field("Revenue growth — Y2"), { target: { value: "5" } });
     fireEvent.change(field("Revenue growth — all years"), { target: { value: "2" } });
@@ -885,8 +896,8 @@ describe("M2: Matrix rail controls, collapsible groups & armed Case Reset", () =
     expect(screen.queryByRole("button", { name: /Reset \d+ base/ })).toBeNull();
     const readerScrubber = screen.getByTitle("Revenue growth — all years");
     expect(readerScrubber).not.toHaveAttribute("aria-label");
-    expect(screen.getByRole("region", { name: "Assumptions matrix" })).toHaveTextContent("+2");
-    expect(screen.getByRole("region", { name: "Assumptions matrix" })).toHaveTextContent("+5");
+    expect(rail).toHaveTextContent("+2");
+    expect(rail).toHaveTextContent("+5");
   });
 
   it("toggles collapsible driver groups and collapses/reopens the Inputs rail", () => {
@@ -968,7 +979,14 @@ describe("M2: Cases rail (ScenarioPanel)", () => {
     drawFullScenarioModel({ noForecast: true });
     click("Cases");
     const panel = screen.getByRole("complementary", { name: /Scenarios/ });
-    expect(panel).toHaveClass("snap-no-print", "print:hidden");
+    expect(panel).toHaveAttribute("tabindex", "0");
+    expect(panel).toHaveClass(
+      "xl:max-h-[70vh]",
+      "xl:overflow-y-auto",
+      "snap-no-print",
+      "print:hidden",
+    );
+    expect(panel).not.toHaveClass("max-h-[70vh]", "overflow-y-auto");
     expect(panel).toHaveTextContent(
       "No forecast years in this run — scenario and sensitivity projections require a forward model.",
     );

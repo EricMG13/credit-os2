@@ -276,7 +276,7 @@ export function ModelSheet({
         {...SCROLL_FOCUS}
         role="region"
         aria-label="Model grid"
-        className="max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card"
+        className="relative z-0 isolate max-h-[70vh] overflow-auto rounded-ds-sm border border-border-container bg-surface-card"
       >
         <table
           ref={table}

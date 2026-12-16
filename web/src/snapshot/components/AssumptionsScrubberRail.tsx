@@ -108,7 +108,7 @@ function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, Dr
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set();
-// A scrolling matrix is a named region the keyboard can focus to scroll it.
+// A scrolling rail is a named landmark the keyboard can focus to scroll it.
 const SCROLL_FOCUS = { tabIndex: 0 };
 
 export function Segments<T extends string | number>({
@@ -244,8 +244,9 @@ export function AssumptionsScrubberRail({
 
   return (
     <aside
+      {...SCROLL_FOCUS}
       aria-label="Assumptions"
-      className="w-full xl:w-[420px] max-h-[70vh] overflow-y-auto shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 snap-no-print print:hidden"
+      className="w-full xl:w-[420px] xl:max-h-[70vh] overflow-x-auto xl:overflow-auto shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 snap-no-print print:hidden"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-text-primary">Assumptions</h2>
@@ -274,256 +275,247 @@ export function AssumptionsScrubberRail({
           setCaseId(nextCase);
         }}
       />
-      <div
-        {...SCROLL_FOCUS}
-        role="region"
-        aria-label="Assumptions matrix"
-        className="overflow-x-auto"
-      >
-        <table className="w-full border-separate border-spacing-0 text-xs">
-          <thead>
-            <tr>
-              <th
-                scope="col"
-                className="sticky top-0 z-10 min-w-[120px] border-b border-border-hairline bg-surface-card py-1 pr-2 text-left font-medium text-text-secondary"
-              >
-                {!reader && changedCount > 0 ? (
-                  armedCase === caseId ? (
-                    <button
-                      type="button"
-                      className={`${BUTTON} border border-error-edge bg-error-fill px-2 text-xs text-error-text whitespace-nowrap`}
-                      onBlur={() => {
-                        setArmedCase(null);
-                      }}
-                      onClick={() => {
-                        setArmedCase(null);
-                        applyCase(() => DEFAULT_CASE_ASSUMPTIONS, false);
-                      }}
-                    >
-                      Confirm reset {caseId}?
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label={`Reset ${String(changedCount)} ${caseId} ${changedCount === 1 ? "change" : "changes"}`}
-                      className={`${BUTTON} border border-border-container px-2 text-xs text-text-primary hover:bg-surface-subtle whitespace-nowrap`}
-                      onClick={() => {
-                        setArmedCase(caseId);
-                      }}
-                    >
-                      <RefreshCcw01 className="h-4 w-4" aria-hidden="true" />
-                      Reset {changedCount}
-                    </button>
-                  )
+      <table className="w-full border-separate border-spacing-0 text-xs">
+        <thead>
+          <tr>
+            <th
+              scope="col"
+              className="sticky top-0 z-10 min-w-[120px] border-b border-border-hairline bg-surface-card py-1 pr-2 text-left font-medium text-text-secondary"
+            >
+              {!reader && changedCount > 0 ? (
+                armedCase === caseId ? (
+                  <button
+                    type="button"
+                    className={`${BUTTON} border border-error-edge bg-error-fill px-2 text-xs text-error-text whitespace-nowrap`}
+                    onBlur={() => {
+                      setArmedCase(null);
+                    }}
+                    onClick={() => {
+                      setArmedCase(null);
+                      applyCase(() => DEFAULT_CASE_ASSUMPTIONS, false);
+                    }}
+                  >
+                    Confirm reset {caseId}?
+                  </button>
                 ) : (
-                  "Driver"
-                )}
-              </th>
+                  <button
+                    type="button"
+                    aria-label={`Reset ${String(changedCount)} ${caseId} ${changedCount === 1 ? "change" : "changes"}`}
+                    className={`${BUTTON} border border-border-container px-2 text-xs text-text-primary hover:bg-surface-subtle whitespace-nowrap`}
+                    onClick={() => {
+                      setArmedCase(caseId);
+                    }}
+                  >
+                    <RefreshCcw01 className="h-4 w-4" aria-hidden="true" />
+                    Reset {changedCount}
+                  </button>
+                )
+              ) : (
+                "Driver"
+              )}
+            </th>
+            <th
+              scope="col"
+              className="sticky top-0 z-10 min-w-[60px] border-b border-border-hairline bg-surface-card px-1 py-1 text-right font-medium text-text-secondary"
+            >
+              All
+            </th>
+            {years.map((year) => (
               <th
+                key={year.period_id}
                 scope="col"
                 className="sticky top-0 z-10 min-w-[60px] border-b border-border-hairline bg-surface-card px-1 py-1 text-right font-medium text-text-secondary"
               >
-                All
+                {yearLabel(year)}
               </th>
-              {years.map((year) => (
+            ))}
+          </tr>
+        </thead>
+        {GROUPS.map((group) => {
+          const expanded = !collapsed.has(group.title);
+          return (
+            <tbody key={group.title} aria-label={group.title}>
+              <tr>
                 <th
-                  key={year.period_id}
-                  scope="col"
-                  className="sticky top-0 z-10 min-w-[60px] border-b border-border-hairline bg-surface-card px-1 py-1 text-right font-medium text-text-secondary"
+                  scope="rowgroup"
+                  colSpan={2 + years.length}
+                  className="border-b border-border-hairline pt-2 pb-1 text-left"
                 >
-                  {yearLabel(year)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          {GROUPS.map((group) => {
-            const expanded = !collapsed.has(group.title);
-            return (
-              <tbody key={group.title} aria-label={group.title}>
-                <tr>
-                  <th
-                    scope="rowgroup"
-                    colSpan={2 + years.length}
-                    className="border-b border-border-hairline pt-2 pb-1 text-left"
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    className="flex min-h-8 w-full items-center justify-between text-xs font-medium text-text-secondary hover:text-text-primary"
+                    onClick={() => {
+                      toggleGroup(group.title);
+                    }}
                   >
-                    <button
-                      type="button"
-                      aria-expanded={expanded}
-                      className="flex min-h-8 w-full items-center justify-between text-xs font-medium text-text-secondary hover:text-text-primary"
-                      onClick={() => {
-                        toggleGroup(group.title);
-                      }}
-                    >
-                      <span>{group.title}</span>
-                      {expanded ? (
-                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                      )}
-                    </button>
-                  </th>
-                </tr>
-                {expanded &&
-                  group.drivers.map((id) => {
-                    const driver = table[id];
-                    const bounds = DRIVER_BOUNDS[id];
-                    const unit = driver.unit ?? unitLabel ?? model.unit ?? "";
-                    const allVal = matrix.all[id] ?? 0;
-                    const pins = matrix.years[id];
-                    const allSupplied =
-                      years.length > 0 && years.some((year) => yearSupplied(driver, year));
-                    const pinEntries =
-                      pins === undefined
-                        ? []
-                        : Object.entries(pins).sort(([a], [b]) => Number(a) - Number(b));
+                    <span>{group.title}</span>
+                    {expanded ? (
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </th>
+              </tr>
+              {expanded &&
+                group.drivers.map((id) => {
+                  const driver = table[id];
+                  const bounds = DRIVER_BOUNDS[id];
+                  const unit = driver.unit ?? unitLabel ?? model.unit ?? "";
+                  const allVal = matrix.all[id] ?? 0;
+                  const pins = matrix.years[id];
+                  const allSupplied =
+                    years.length > 0 && years.some((year) => yearSupplied(driver, year));
+                  const pinEntries =
+                    pins === undefined
+                      ? []
+                      : Object.entries(pins).sort(([a], [b]) => Number(a) - Number(b));
 
-                    return (
-                      <Fragment key={id}>
-                        <tr>
-                          <th
-                            scope="row"
-                            className="min-w-[120px] py-1 pr-2 text-left align-middle font-normal"
+                  return (
+                    <Fragment key={id}>
+                      <tr>
+                        <th
+                          scope="row"
+                          className="min-w-[120px] py-1 pr-2 text-left align-middle font-normal"
+                        >
+                          <span
+                            className={`block text-xs font-medium ${allSupplied ? "text-text-primary" : "text-text-secondary"}`}
                           >
-                            <span
-                              className={`block text-xs font-medium ${allSupplied ? "text-text-primary" : "text-text-secondary"}`}
+                            {driver.label}
+                          </span>
+                          {unit !== "" && (
+                            <span className="text-xs text-text-secondary">{unit}</span>
+                          )}
+                        </th>
+                        <td className="min-w-[60px] px-0.5 py-1 align-middle">
+                          <ScrubberCell
+                            ariaLabel={`${driver.label} — all years`}
+                            value={allVal}
+                            caseId={caseId}
+                            step={bounds.step}
+                            min={bounds.min}
+                            max={bounds.max}
+                            disabled={!allSupplied}
+                            changed={allVal !== 0}
+                            readOnly={reader}
+                            onChange={(val) => {
+                              applyCase(
+                                (side, count) => setAllDriverDelta(side, id, val, count),
+                                true,
+                              );
+                            }}
+                            onClear={() => {
+                              applyCase(
+                                (side, count) => resetAllDriverDelta(side, id, count),
+                                false,
+                              );
+                            }}
+                            onActive={(active) => {
+                              light(id, "all", active);
+                            }}
+                            onDragStart={startDrag}
+                            onDragEnd={endDrag}
+                          />
+                        </td>
+                        {years.map((year, idx) => {
+                          const lbl = yearLabel(year);
+                          const pinVal = pins?.[idx];
+                          const isPinned = pinVal !== undefined;
+                          const effective = pinVal ?? allVal;
+                          const supplied = yearSupplied(driver, year);
+                          return (
+                            <td
+                              key={year.period_id}
+                              className="min-w-[60px] px-0.5 py-1 align-middle"
                             >
-                              {driver.label}
-                            </span>
-                            {unit !== "" && (
-                              <span className="text-xs text-text-secondary">{unit}</span>
-                            )}
-                          </th>
-                          <td className="min-w-[60px] px-0.5 py-1 align-middle">
-                            <ScrubberCell
-                              ariaLabel={`${driver.label} — all years`}
-                              value={allVal}
-                              caseId={caseId}
-                              step={bounds.step}
-                              min={bounds.min}
-                              max={bounds.max}
-                              disabled={!allSupplied}
-                              changed={allVal !== 0}
-                              readOnly={reader}
-                              onChange={(val) => {
-                                applyCase(
-                                  (side, count) => setAllDriverDelta(side, id, val, count),
-                                  true,
-                                );
-                              }}
-                              onClear={() => {
-                                applyCase(
-                                  (side, count) => resetAllDriverDelta(side, id, count),
-                                  false,
-                                );
-                              }}
-                              onActive={(active) => {
-                                light(id, "all", active);
-                              }}
-                              onDragStart={startDrag}
-                              onDragEnd={endDrag}
-                            />
-                          </td>
-                          {years.map((year, idx) => {
-                            const lbl = yearLabel(year);
-                            const pinVal = pins?.[idx];
-                            const isPinned = pinVal !== undefined;
-                            const effective = pinVal ?? allVal;
-                            const supplied = yearSupplied(driver, year);
-                            return (
-                              <td
-                                key={year.period_id}
-                                className="min-w-[60px] px-0.5 py-1 align-middle"
-                              >
-                                <ScrubberCell
-                                  ariaLabel={`${driver.label} — ${lbl}`}
-                                  value={effective}
-                                  caseId={caseId}
-                                  step={bounds.step}
-                                  min={bounds.min}
-                                  max={bounds.max}
-                                  disabled={!supplied}
-                                  changed={isPinned || effective !== 0}
-                                  isPinned={isPinned}
-                                  readOnly={reader}
-                                  onChange={(val) => {
+                              <ScrubberCell
+                                ariaLabel={`${driver.label} — ${lbl}`}
+                                value={effective}
+                                caseId={caseId}
+                                step={bounds.step}
+                                min={bounds.min}
+                                max={bounds.max}
+                                disabled={!supplied}
+                                changed={isPinned || effective !== 0}
+                                isPinned={isPinned}
+                                readOnly={reader}
+                                onChange={(val) => {
+                                  applyCase(
+                                    (side, count) => setYearDriverDelta(side, id, idx, val, count),
+                                    true,
+                                  );
+                                }}
+                                onClear={() => {
+                                  applyCase(
+                                    (side, count) => clearYearDriverDelta(side, id, idx, count),
+                                    false,
+                                  );
+                                }}
+                                onActive={(active) => {
+                                  light(id, idx, active);
+                                }}
+                                onDragStart={startDrag}
+                                onDragEnd={endDrag}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {!reader && (allVal !== 0 || pinEntries.length > 0) && (
+                        <tr>
+                          <td colSpan={2 + years.length} className="pt-0.5 pb-1.5">
+                            <div className="flex flex-wrap gap-1">
+                              {allVal !== 0 && (
+                                <button
+                                  type="button"
+                                  aria-label={`Clear all — ${driver.label}`}
+                                  className="inline-flex min-h-8 min-w-8 items-center gap-1 rounded-ds-xs border border-border-container bg-surface-subtle px-2 text-xs text-text-primary hover:bg-surface-card"
+                                  onClick={() => {
                                     applyCase(
-                                      (side, count) =>
-                                        setYearDriverDelta(side, id, idx, val, count),
-                                      true,
-                                    );
-                                  }}
-                                  onClear={() => {
-                                    applyCase(
-                                      (side, count) => clearYearDriverDelta(side, id, idx, count),
+                                      (side, count) => resetAllDriverDelta(side, id, count),
                                       false,
                                     );
                                   }}
-                                  onActive={(active) => {
-                                    light(id, idx, active);
-                                  }}
-                                  onDragStart={startDrag}
-                                  onDragEnd={endDrag}
-                                />
-                              </td>
-                            );
-                          })}
-                        </tr>
-                        {!reader && (allVal !== 0 || pinEntries.length > 0) && (
-                          <tr>
-                            <td colSpan={2 + years.length} className="pt-0.5 pb-1.5">
-                              <div className="flex flex-wrap gap-1">
-                                {allVal !== 0 && (
+                                >
+                                  Clear all
+                                  <XClose className="h-4 w-4" aria-hidden="true" />
+                                </button>
+                              )}
+                              {pinEntries.map(([idxStr]) => {
+                                const idx = Number(idxStr);
+                                const yr = years[idx];
+                                if (yr === undefined) return null;
+                                const lbl = yearLabel(yr);
+                                return (
                                   <button
+                                    key={idx}
                                     type="button"
-                                    aria-label={`Clear all — ${driver.label}`}
+                                    aria-label={`Clear ${lbl} — ${driver.label}`}
                                     className="inline-flex min-h-8 min-w-8 items-center gap-1 rounded-ds-xs border border-border-container bg-surface-subtle px-2 text-xs text-text-primary hover:bg-surface-card"
                                     onClick={() => {
                                       applyCase(
-                                        (side, count) => resetAllDriverDelta(side, id, count),
+                                        (side, count) => clearYearDriverDelta(side, id, idx, count),
                                         false,
                                       );
                                     }}
                                   >
-                                    Clear all
+                                    Clear {lbl}
                                     <XClose className="h-4 w-4" aria-hidden="true" />
                                   </button>
-                                )}
-                                {pinEntries.map(([idxStr]) => {
-                                  const idx = Number(idxStr);
-                                  const yr = years[idx];
-                                  if (yr === undefined) return null;
-                                  const lbl = yearLabel(yr);
-                                  return (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      aria-label={`Clear ${lbl} — ${driver.label}`}
-                                      className="inline-flex min-h-8 min-w-8 items-center gap-1 rounded-ds-xs border border-border-container bg-surface-subtle px-2 text-xs text-text-primary hover:bg-surface-card"
-                                      onClick={() => {
-                                        applyCase(
-                                          (side, count) =>
-                                            clearYearDriverDelta(side, id, idx, count),
-                                          false,
-                                        );
-                                      }}
-                                    >
-                                      Clear {lbl}
-                                      <XClose className="h-4 w-4" aria-hidden="true" />
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-              </tbody>
-            );
-          })}
-        </table>
-      </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+            </tbody>
+          );
+        })}
+      </table>
       {years.length === 0 && (
         <p className="text-xs text-text-secondary">No forecast years in this run.</p>
       )}

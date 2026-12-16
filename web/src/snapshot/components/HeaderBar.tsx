@@ -28,7 +28,7 @@ export function HeaderBar({
     meta.generatedNote,
   ].filter(Boolean);
   return (
-    <header className="sticky top-0 z-10 border-b border-border-container bg-surface-card px-4 pt-3 print:static">
+    <header className="sticky top-0 z-30 border-b border-border-container bg-surface-card px-4 pt-3 print:static">
       <div className="flex flex-wrap items-center gap-3">
         <SymbolMark />
         <div className="border-l border-border-hairline pl-3">

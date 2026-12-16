@@ -69,7 +69,7 @@ export function TraceDrawer({
     };
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-20 flex justify-end print:hidden">
+    <div className="fixed inset-0 z-40 flex justify-end print:hidden">
       <button
         type="button"
         tabIndex={-1}

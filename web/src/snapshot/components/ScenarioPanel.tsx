@@ -18,6 +18,8 @@ import type { ModelAssumptionsState, SnapshotPayload, ViewMode } from "../types"
 import { BUTTON } from "./Panel";
 
 const METRIC_KEYS: readonly ScenarioMetricKey[] = ["netLevExit", "cumFcf", "minCash", "intCovExit"];
+// A scrolling panel is a named landmark the keyboard can focus to scroll it.
+const SCROLL_FOCUS = { tabIndex: 0 };
 
 const SWING_OPTIONS: readonly { value: TornadoIntensity; label: string }[] = [
   { value: 0.5, label: "±½" },
@@ -136,8 +138,9 @@ export function ScenarioPanel({
 
   return (
     <aside
+      {...SCROLL_FOCUS}
       aria-label="Scenarios & sensitivity"
-      className="w-full xl:w-[420px] max-h-[70vh] overflow-y-auto shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 snap-no-print print:hidden"
+      className="w-full xl:w-[420px] xl:max-h-[70vh] xl:overflow-y-auto shrink-0 space-y-3 rounded-ds-sm border border-border-container bg-surface-card p-3 snap-no-print print:hidden"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
