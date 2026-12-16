@@ -175,7 +175,7 @@ it("gives the heatmap the whole row when the scorecard is suppressed", async () 
   const card = await screen.findByRole("region", { name: "Credit Score × Valuation" });
   expect(card.parentElement).toHaveClass("grid-cols-1");
   expect(screen.queryByRole("region", { name: "Fundamental credit" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Expand Credit Score × Valuation" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand Credit Score × Valuation" })).toBeVisible();
 });
 
 it("uses every query page, shows the 17 factors and withholds means below three scores", async () => {

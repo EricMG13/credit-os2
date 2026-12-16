@@ -63,7 +63,7 @@ function rankOf(r: QueryRow): number | null {
   return i >= 0 ? i + 1 : ((m) => (m >= 0 ? m + 1 : null))(MOODYS.indexOf(c));
 }
 const bucketOf = (r: QueryRow) =>
-  r.ratingBucket?.trim() ||
+  BUCKETS.find((bucket) => bucket === r.ratingBucket?.trim()) ??
   BUCKETS[((rk) => (rk === null ? 4 : rk <= 10 ? 0 : rk <= 13 ? 1 : rk <= 16 ? 2 : 3))(rankOf(r))];
 const rl = (l?: string | null, r?: number | null) =>
   serviceText(
@@ -352,19 +352,19 @@ function TransitionDatedTraces({
   );
 }
 
+const G_SPLIT = "grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]";
+
 function BucketBreakdown({ rows }: { rows: readonly QueryRow[] }) {
   const rowsOut = BUCKETS.flatMap((b) => {
     const ms = rows.filter((r) => bucketOf(r) === b);
-    const names = ms.map((r) => serviceText(r.name || r.key)).join(", ");
-    const cell = (
-      <span key={b} className="wrap-anywhere whitespace-normal">
-        {names}
-      </span>
-    );
-    return ms.length ? [[b, String(ms.length), cell] as const] : [];
+    const names = ms.map((r) => serviceText(r.name?.trim() || "–")).join(", ");
+    return ms.length ? [[b, String(ms.length), names]] : [];
   });
+  if (!rowsOut.length) return null;
   const hdrs = ["Bucket", "n", "Issuers"];
-  return <SC.WorkbenchTable label="Rating bucket breakdown" headers={hdrs} rows={rowsOut} />;
+  return (
+    <SC.WorkbenchTable label="Rating bucket breakdown" headers={hdrs} rows={rowsOut} wrapText />
+  );
 }
 
 function TransitionsPanel({
@@ -417,7 +417,7 @@ function TransitionsPanel({
       {(!hasComparison || tr?.gapReason) && <p className={M}>{serviceText(gap)}</p>}
       {portfolioActive && history?.partialWeight && <p className={M}>Partial portfolio weights</p>}
       {hasChart && expanded ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <div className={G_SPLIT}>
           {trendSvg(pts, Boolean(portfolioActive))}
           <SC.WorkbenchTable label="Rating transition points" headers={hdrs} rows={ptRows} />
         </div>
@@ -472,6 +472,7 @@ export function MonitorRatingTabbedCard(
       title="Ratings & index"
       subtitle="Composite scale (1–23) · Dynamic bucket medians"
       kind="mixed"
+      expandRevealsDetail
       activeView={view}
       expanded={p.expanded}
       onToggleExpand={p.onToggleExpand}
@@ -490,25 +491,17 @@ export function MonitorRatingTabbedCard(
             </Tab>
           ))}
         </TabList>
-        <TabPanel id="histogram" className="grid gap-2">
-          <div
-            className={
-              p.expanded
-                ? "grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
-                : undefined
-            }
-          >
-            {visibleBuckets.length > 0 ? (
-              <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
-                <HistogramBars buckets={visibleBuckets} counts={counts} maxC={maxC} />
-              </div>
-            ) : (
-              <p className={M}>No rated issuers in scope.</p>
-            )}
-            {p.expanded && <BucketBreakdown rows={eligible} />}
-          </div>
+        <TabPanel id="histogram" className={p.expanded ? G_SPLIT : "grid gap-2"}>
+          {visibleBuckets.length > 0 ? (
+            <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
+              <HistogramBars buckets={visibleBuckets} counts={counts} maxC={maxC} />
+            </div>
+          ) : (
+            <p className={M}>No rated issuers in scope.</p>
+          )}
+          {p.expanded && <BucketBreakdown rows={eligible} />}
           {emptyBucketCount > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-caption text-text-small-strong">
                 {showEmptyBuckets
                   ? `Showing all ${String(allBuckets.length)} rating buckets`
