@@ -179,18 +179,24 @@ _OVER_HOLD_RE = re.compile(
 _SWITCH_OFF_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         _UNSETTLED_CALL_RE,
-        "The pass was switched off because a call reserved at {when} never settled;"
-        " only the owner can clear it (signal ai clear).",
+        (
+            "The pass was switched off because a call reserved at {when} never settled;"
+            " only the owner can clear it (signal ai clear)."
+        ),
     ),
     (
         _UNKNOWN_COST_RE,
-        "The pass was switched off because the outcome of a call made at {when} is not known;"
-        " only the owner can clear it (signal ai clear).",
+        (
+            "The pass was switched off because the outcome of a call made at {when} is not known;"
+            " only the owner can clear it (signal ai clear)."
+        ),
     ),
     (
         _OVER_HOLD_RE,
-        "The pass was switched off because a prior call ended with an unexpected settlement;"
-        " only the owner can clear it (signal ai clear).",
+        (
+            "The pass was switched off because a prior call ended with an unexpected settlement;"
+            " only the owner can clear it (signal ai clear)."
+        ),
     ),
 )
 _MONETARY_TOKEN_RE = re.compile(

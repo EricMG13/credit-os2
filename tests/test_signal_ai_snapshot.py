@@ -359,18 +359,24 @@ def test_ui_reasons_redact_switch_off_stray_filenames_and_monetary_leaks(db):
     for reason, expected in (
         (
             over_hold,
-            "The pass was switched off because a prior call ended with an unexpected settlement;"
-            " only the owner can clear it (signal ai clear).",
+            (
+                "The pass was switched off because a prior call ended with an unexpected"
+                " settlement; only the owner can clear it (signal ai clear)."
+            ),
         ),
         (
             unsettled,
-            "The pass was switched off because a call reserved at 2026-11-24 12:00 UTC never"
-            " settled; only the owner can clear it (signal ai clear).",
+            (
+                "The pass was switched off because a call reserved at 2026-11-24 12:00 UTC never"
+                " settled; only the owner can clear it (signal ai clear)."
+            ),
         ),
         (
             unknown_cost,
-            "The pass was switched off because the outcome of a call made at 2026-11-24 12:00"
-            " UTC is not known; only the owner can clear it (signal ai clear).",
+            (
+                "The pass was switched off because the outcome of a call made at 2026-11-24 12:00"
+                " UTC is not known; only the owner can clear it (signal ai clear)."
+            ),
         ),
         (
             arbitrary_switch_off,
