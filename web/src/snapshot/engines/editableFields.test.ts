@@ -48,17 +48,29 @@ describe("editableFields", () => {
     expect(ef.setFieldOverride(start, "__proto__", "polluted", null)).toEqual(start);
     expect(ef.resetFieldOverride(edited, "profile:company")).toEqual(start);
     const mixed = jp(
-      '{"__proto__":"x","constructor":"y","profile:company":"","assessment:M":"A","bid:tlb":"99"}',
+      '{"__proto__":"x","constructor":"y","profile:company":"","assessment:M":"A",' +
+        '"narrative:recentPerformance":"","catalyst:event:0:date":"Q2","transaction|0":"",' +
+        '"new-issue|1":"99","bid:tlb":"99","figi:tlb":"BBG","rating:tlb":"B1","ask:tlb":"100"}',
     );
-    expect(ef.countTextOverrides(mixed)).toBe(2);
-    expect(ef.clearManagedTextOverrides(mixed)).toEqual({ "bid:tlb": "99" });
-    for (const [sample, expected] of [
+    expect(ef.countTextOverrides(mixed)).toBe(6);
+    expect(ef.clearManagedTextOverrides(mixed)).toEqual({
+      "ask:tlb": "100",
+      "bid:tlb": "99",
+      "figi:tlb": "BBG",
+      "rating:tlb": "B1",
+    });
+    const editCases: readonly (readonly [Record<string, string>, boolean])[] = [
       [{}, false],
       [{ "bid:tlb": "", oid: "  " }, false],
       [jp('{"__proto__":"x"}'), false],
       [{ "profile:company": "" }, true],
+      [{ "narrative:businessDescription": "" }, true],
+      [{ "catalyst:event:0:date": "" }, true],
+      [{ "transaction|0": "" }, true],
+      [{ "new-issue|1": "" }, true],
       [{ "bid:tlb": "99" }, true],
-    ] as const) {
+    ];
+    for (const [sample, expected] of editCases) {
       expect(ef.hasEffectiveInputEdit(sample)).toBe(expected);
     }
     expect(ef.profileKey("company")).toBe("profile:company");
@@ -66,5 +78,14 @@ describe("editableFields", () => {
     expect(ef.profileKey("issuerFigi")).toBe("profile:issuerFigi");
     expect(ef.shareholderKey(0)).toBe("profile:shareholder:0");
     expect(ef.assessmentKey("Management")).toBe("assessment:Management");
+    expect(ef.narrativeKey("businessDescription")).toBe("narrative:businessDescription");
+    expect(ef.narrativeKey("recentPerformance")).toBe("narrative:recentPerformance");
+    expect(ef.narrativeItemKey("strength", 0)).toBe("narrative:strength:0");
+    expect(ef.narrativeItemKey("weakness", 1)).toBe("narrative:weakness:1");
+    expect(ef.catalystEventKey(0, "date")).toBe("catalyst:event:0:date");
+    expect(ef.catalystEventKey(0, "event")).toBe("catalyst:event:0:event");
+    expect(ef.catalystEventKey(0, "relevance")).toBe("catalyst:event:0:relevance");
+    expect(ef.catalystTriggerKey(1, "trigger")).toBe("catalyst:trigger:1:trigger");
+    expect(ef.catalystTriggerKey(1, "signal")).toBe("catalyst:trigger:1:signal");
   });
 });

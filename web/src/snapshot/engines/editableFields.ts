@@ -10,7 +10,14 @@ type CoreProfile = "company" | "sector" | "country" | "sponsors";
 type RatingProfile = "moodys" | "sp" | "fitch" | "issuerFigi";
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const MANAGED_PREFIXES = ["profile:", "assessment:"] as const;
+const MANAGED_PREFIXES = [
+  "profile:",
+  "assessment:",
+  "narrative:",
+  "catalyst:",
+  "transaction|",
+  "new-issue|",
+] as const;
 
 export const isForbiddenKey = (key: string): boolean => FORBIDDEN_KEYS.has(key);
 
@@ -74,3 +81,13 @@ export const hasEffectiveInputEdit = (inputs: InputMap): boolean =>
 export const profileKey = (field: CoreProfile | RatingProfile): string => `profile:${field}`;
 export const shareholderKey = (index: number): string => `profile:shareholder:${String(index)}`;
 export const assessmentKey = (label: string): string => `assessment:${label}`;
+export const narrativeKey = (field: "businessDescription" | "recentPerformance"): string =>
+  `narrative:${field}`;
+export const narrativeItemKey = (kind: "strength" | "weakness", index: number): string =>
+  `narrative:${kind}:${String(index)}`;
+export const catalystEventKey = (
+  index: number,
+  field: "date" | "event" | "relevance",
+): string => `catalyst:event:${String(index)}:${field}`;
+export const catalystTriggerKey = (index: number, field: "trigger" | "signal"): string =>
+  `catalyst:trigger:${String(index)}:${field}`;

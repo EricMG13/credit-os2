@@ -122,21 +122,26 @@ describe("transaction summary", () => {
   const withDeal = (p: SnapshotPayload) => {
     p.transaction = {
       rows: [
-        { key: "size", label: "Deal size", value: "500", analystSlot: false },
-        { key: "oid", label: "Issue price", value: null, analystSlot: true },
+        { key: "transaction|0", label: "Deal size", value: "500", analystSlot: false },
+        { key: "new-issue|1", label: "Issue price", value: null, analystSlot: true },
       ],
       traceId: "t.profile",
     };
   };
 
-  it("offers an input for an analyst slot and keeps the entry in Reader mode", () => {
+  it("edits every transaction row in Edit mode and renders static text in Reader mode", () => {
     draw(withDeal);
     const card = region("Transaction summary");
-    expect(within(card).getByText("500")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Deal size")).toHaveValue("500");
+    fireEvent.change(within(card).getByLabelText("Deal size"), { target: { value: "650" } });
     fireEvent.change(within(card).getByLabelText("Issue price"), { target: { value: "99.5" } });
+    expect(screen.getByRole("button", { name: "Reset text edits (2)" })).toBeInTheDocument();
     click("Reader");
-    expect(region("Transaction summary")).toHaveTextContent("99.5 · analyst entry");
-    expect(region("Transaction summary").querySelector("input")).toBeNull();
+    const readerCard = region("Transaction summary");
+    expect(readerCard).toHaveTextContent("650");
+    expect(readerCard).toHaveTextContent("99.5");
+    expect(readerCard.textContent).not.toContain("analyst entry");
+    expect(readerCard.querySelector("input, button")).toBeNull();
   });
 
   it("shows an empty analyst slot as a dash in Reader mode", () => {
@@ -242,6 +247,18 @@ describe("risk rubric", () => {
       "true",
     );
   });
+
+  it("renders static non-interactive tiles without basis in Reader mode", () => {
+    draw();
+    click("Scale factor: level 1");
+    click("Close");
+    click("Reader");
+    const rubric = region("Risk rubric");
+    expect(within(rubric).queryAllByRole("button")).toHaveLength(0);
+    expect(rubric.querySelector("[aria-pressed]")).toBeNull();
+    expect(rubric).not.toHaveTextContent("Scale rationale");
+    expect(rubric).toHaveTextContent("Scale1");
+  });
 });
 
 describe("tabs and modes", () => {
@@ -309,9 +326,11 @@ describe("tabs and modes", () => {
     expect(region("Portfolio recommendations")).toHaveTextContent("Analyst view: Pass");
   });
 
-  it("says so when a saved file has no thesis", () => {
-    draw(undefined, { initialAnalyst: saved({ thesis: "" }) });
-    expect(screen.getByText("No investment thesis recorded.")).toBeInTheDocument();
+  it("omits thesis and expands Catalysts to 12 cols when Reader thesis is blank", () => {
+    draw(undefined, { initialAnalyst: saved({ thesis: "   " }) });
+    expect(screen.queryByRole("region", { name: "Investment thesis" })).toBeNull();
+    expect(screen.queryByText("No investment thesis recorded.")).toBeNull();
+    expect(region("Catalysts and monitoring triggers").parentElement).toHaveClass("lg:col-span-12");
   });
 
   it("prints after settling into Reader mode across two animation frames", () => {
@@ -447,22 +466,59 @@ describe("profile and narrative", () => {
     expect(box("Management")).toHaveValue("Adequate");
     expect(box("Sponsors")).toHaveValue("");
     expect(box("Fitch")).toHaveValue("");
-    for (const text of [
-      "Contracted revenue",
-      "High capital spend",
-      "Revenue rose in the quarter.",
-      "Refinancing",
-      "Net leverage",
-      "Above 5.5x",
-    ]) {
-      expect(container.textContent).toContain(text);
+    const editFields: readonly (readonly [string, string])[] = [
+      ["Strengths 1", "Contracted revenue"],
+      ["Weaknesses 1", "High capital spend"],
+      ["Weaknesses 2", ""],
+      ["Recent performance", "Revenue rose in the quarter."],
+      ["Event 1 date", ""],
+      ["Event 1", "Refinancing"],
+      ["Event 1 relevance", "Maturity"],
+      ["Trigger 1", "Net leverage"],
+      ["Trigger 1 signal", "Above 5.5x"],
+    ];
+    for (const [label, expected] of editFields) {
+      expect(screen.getByRole("textbox", { name: label })).toHaveValue(expected);
     }
     click("Reader");
     const rp = region("Issuer profile");
     expect(rp.querySelector("input")).toBeNull();
+    expect(region("Credit summary").querySelector("textarea, button")).toBeNull();
+    expect(region("Catalysts and monitoring triggers").querySelector("input, button")).toBeNull();
     const readerTerms =
-      "Northbridge Energy plc|Holdco 60%|Fund 40%|Adequate|Sponsors–|Fitch–".split("|");
-    for (const text of readerTerms) expect(rp.textContent).toContain(text);
+      "Northbridge Energy plc|Holdco 60%|Fund 40%|Adequate|Sponsors–|Fitch–|" +
+      "Contracted revenue|High capital spend|Revenue rose in the quarter.|" +
+      "Refinancing|Maturity|Net leverage|Above 5.5x";
+    for (const text of readerTerms.split("|")) expect(container.textContent).toContain(text);
+  });
+
+  it("ICS-10: edits catalysts, strengths, weaknesses and recent performance cleanly", () => {
+    draw();
+    const edits: readonly (readonly [string, string])[] = [
+      ["Event 1 date", "Q2 2027"],
+      ["Event 1", "Bond maturity"],
+      ["Event 1 relevance", ""],
+      ["Trigger 1", "EBITDA drop"],
+      ["Trigger 1 signal", "Below $350m"],
+      ["Strengths 1", "Long contracts"],
+      ["Weaknesses 2", "FX exposure"],
+      ["Recent performance", "Margins widened."],
+    ];
+    for (const [name, value] of edits) {
+      fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+    }
+    click("Reset Strengths 1 to run value");
+    expect(screen.getByRole("textbox", { name: "Strengths 1" })).toHaveValue("Contracted revenue");
+    expect(screen.getByRole("button", { name: "Reset text edits (7)" })).toBeInTheDocument();
+    click("Reader");
+    const cat = region("Catalysts and monitoring triggers");
+    const sum = region("Credit summary");
+    for (const t of ["Q2 2027", "Bond maturity", "–", "EBITDA drop", "Below $350m"]) {
+      expect(cat).toHaveTextContent(t);
+    }
+    for (const t of ["Contracted revenue", "FX exposure", "Margins widened."]) {
+      expect(sum).toHaveTextContent(t);
+    }
   });
 
   it("ICS-10: edits all profile terms and assessments, clears to dash, and resets", () => {
