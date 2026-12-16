@@ -28,7 +28,7 @@ export function pillButton(label: string, attrs: PillAttrs) {
 
 const QUIET_TRIGGER = `inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 py-1 text-small font-medium whitespace-nowrap text-text-primary hover:bg-surface-subtle ${FOCUS}`;
 const POPOVER_PANEL =
-  "absolute right-0 z-20 mt-1 rounded-ds-sm border border-border-hairline bg-surface-raised p-2 shadow-2";
+  "absolute right-0 z-40 mt-1 rounded-ds-sm border border-border-hairline bg-surface-raised p-2 shadow-2";
 const POPOVER_HEAD =
   "mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong";
 const ICON_CLS = "size-4 shrink-0 text-text-small-strong";
