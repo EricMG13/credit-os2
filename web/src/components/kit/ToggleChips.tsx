@@ -4,7 +4,7 @@ import { cx } from "@/utils/cx";
 
 const CHIP =
   "inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-ds-xs border px-3 text-small font-medium outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
-const ON = "border-border-control bg-surface-selected text-text-primary";
+const ON = "border-success-edge bg-surface-selected text-pastel-blue-ink";
 const OFF = "border-transparent text-text-small-strong hover:bg-surface-card";
 const DISABLED = "gap-hatch cursor-not-allowed border-transparent text-text-disabled";
 
@@ -58,7 +58,7 @@ export function ToggleChips<T extends string>({
       ref={group}
       role="radiogroup"
       aria-label={label}
-      className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-sm border border-border-control bg-surface-subtle p-1"
+      className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-sm border border-border-hairline bg-surface-subtle p-1"
     >
       {options.map((option, index) => {
         const on = option.value === value;
