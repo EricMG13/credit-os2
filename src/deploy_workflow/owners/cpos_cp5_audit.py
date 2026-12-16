@@ -307,10 +307,11 @@ def layer_audit_issues(handoffs: Mapping[str, str], audit: str) -> tuple[str, ..
         or lines[1].strip() != _LAYER_HEADER
         or not _LAYER_RULE.fullmatch(lines[2].strip())
     ):
-        return (
+        divider_issue = (
             f"Use the header `{_LAYER_HEADER}` and a five-column divider "
-            "`| --- | --- | --- | --- | --- |`, both with their outer pipes.",
+            "`| --- | --- | --- | --- | --- |`, both with their outer pipes."
         )
+        return (divider_issue,)
     issues: list[str] = []
     for row in lines[3:]:
         if len(cells := _cells(row.strip())) != 5:
