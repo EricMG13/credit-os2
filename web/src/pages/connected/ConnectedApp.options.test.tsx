@@ -836,14 +836,7 @@ describe("connected activity and reports", () => {
       within(screen.getByRole("main")).getByRole("link", { name: "Run activity" }),
     ).toHaveAttribute("href", "/runs");
     expect(screen.getByText("Source readiness")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "Spend against cap" })).toHaveAttribute(
-      "aria-valuetext",
-      expect.stringMatching(/USD 0.00 of USD 30.00 cap usage/),
-    );
-    expect(screen.getByRole("progressbar", { name: "Spend against cap" })).toHaveAttribute(
-      "aria-valuenow",
-      "0",
-    );
+    expect(screen.queryByRole("progressbar", { name: "Spend against cap" })).toBeNull();
     expect(screen.getByRole("progressbar", { name: "Modules finished" })).toHaveAttribute(
       "aria-valuetext",
       "1 of 1 modules",

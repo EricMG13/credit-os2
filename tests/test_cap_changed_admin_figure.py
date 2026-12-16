@@ -1,12 +1,13 @@
-"""An Admin refused for a cap that changed since the summary is told the figure (rule C3).
+"""An Admin refused for a changed cap receives no cost figure either (AK-DG9).
 
-The shared helpers come from the cost-visibility answer-key module, which is not edited."""
+The shared helpers come from the cost-visibility answer-key module."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 
 from test_cost_visibility_answer_key import (
+    CHANGED,
     _draft,
     _role,
     _submit,
@@ -26,12 +27,13 @@ def _cap_moves_to_25(monkeypatch) -> None:
     monkeypatch.setattr("deploy_workflow.run_start.service.PATHWAY_CAP_USD", changed)
 
 
-def test_an_admin_refused_for_a_changed_cap_is_told_the_figure(app, monkeypatch) -> None:
+def test_an_admin_refused_for_a_changed_cap_is_told_no_figure(app, monkeypatch) -> None:
     server, accounts = app
     _role(accounts, "admin")
     sid, answers = _draft(server), answers_for()
-    summary = _summary(server, sid, answers)
+    summary = _summary(server, sid, answers, cap=None)
     _cap_moves_to_25(monkeypatch)
-    status, refused = _submit(server, sid, answers, summary["digest"], shown_cap="25")
+    status, refused = _submit(server, sid, answers, summary["digest"])
     assert status == 400
-    assert "USD 25" in refused["error"], refused
+    assert refused == {"error": CHANGED}
+    assert "USD" not in str(refused), refused

@@ -164,6 +164,16 @@ class Refused(ValueError):
     """The upload or request cannot be accepted; the message says why."""
 
 
+class CostRefused(Refused):
+    """A refusal whose message states a cost figure or cap. ``public`` is the figure-free text an
+    account that may not see costs is shown instead (ruling F-5: no UI price for any role). A
+    refusal is classed by this type where it is raised, never by what its text happens to say."""
+
+    def __init__(self, message: str, public: str = "") -> None:
+        super().__init__(message)
+        self.public = public
+
+
 class CapChanged(Refused):
     """The run's cap is not the one the summary showed; ``cap`` is the figure now ruled. Only a
     caller that may see costs puts it in the reply."""
@@ -2725,9 +2735,11 @@ def _compute_resume_budget(
             raise Refused("the launcher gave no estimate for this custom selection")
         fresh_cap = Decimal(prepared.estimate.cap)
         if fresh_cap > cap_ceiling:
-            raise Refused(
+            raise CostRefused(
                 "The custom selection's spending cap now exceeds the earlier run's cap; "
-                "start a new run from these files instead."
+                "start a new run from these files instead.",
+                "This run's limit configuration changed and needs review. "
+                "Start a new run from these files instead.",
             )
         return (
             estimated_remaining,
@@ -3553,10 +3565,10 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     refuse_deactivated(record.pathway)
     if record.pathway == CUSTOM:
         if not custom_cap_ok(record.cap):
-            raise Refused("invalid custom cap")
+            raise CostRefused("invalid custom cap")
     else:
         if not record.cap:
-            raise Refused("missing cap")
+            raise CostRefused("missing cap")
         runs.cap_of(record)
     _require_plain_dir(drop, "staged drop")
     context_raw = _read_regular_bytes(drop / _CONTEXT_NAME)
