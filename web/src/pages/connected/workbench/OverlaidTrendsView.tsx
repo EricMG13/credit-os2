@@ -7,10 +7,10 @@ import { RemovableChips, type RemovableChipItem } from "@/components/kit/Chip";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Segmented } from "@/components/kit/Segmented";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
-import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
+import { decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import { difference, roundedRatio } from "../coverage/coverageMath";
+import { difference } from "../coverage/coverageMath";
 import { unitLabel } from "../moneyUnits";
 import { plainDecimal } from "../report/forecastDrivers";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -357,16 +357,9 @@ const MODES = [
   { key: "table", label: "Data Table" },
 ];
 
-function formatSummaryDelta(rawDelta: string | null, unit?: string | null, start?: string) {
+function formatSummaryDelta(rawDelta: string | null, unit?: string | null) {
   if (rawDelta == null) return "–";
   const decDelta = readDecimal(rawDelta);
-  if (start !== undefined) {
-    const base = readDecimal(start);
-    if (!base || base.n <= 0n || !decDelta) return "–";
-    const num = decDelta.n * tenTo(base.places + 2);
-    const pct = roundedRatio(num, base.n * tenTo(decDelta.places), 1);
-    return pct === "0" && num !== 0n ? `${num < 0n ? "–" : "+"}<0.1%` : formatPercentChange(pct);
-  }
   const trimmedUnit = unit?.trim() ?? "";
   const pctUnit = /^(?:%|percent|percentage)$/i.test(trimmedUnit);
   const shift = fractionUnit(trimmedUnit) ? 4 : pctUnit ? 2 : 0;
@@ -553,13 +546,14 @@ export function OverlaidTrendsView(p: Props) {
       const move = indexed || (u0 ?? "") === (u1 ?? "") ? difference(p1, p0) : null;
       const ok = !singlePoint && v0 != null && v1 != null;
       const anchored = ok && percent && periods[o0] === anchorPeriod;
+      const plotted = ok && percent;
       const delta =
         indexed && !percent && ok ? difference(plainDecimal(v1), plainDecimal(v0)) : move;
-      const rawDelta = anchored ? v1 : ok ? delta : null;
+      const rawDelta = plotted ? v1 : ok ? delta : null;
       const deltaUnit = indexed ? transformUnit : (u1 ?? u0);
-      const deltaDisplay = anchored
+      const deltaDisplay = plotted
         ? formatPercentChange(v1)
-        : formatSummaryDelta(rawDelta, deltaUnit, percent ? p0 : undefined);
+        : formatSummaryDelta(rawDelta, deltaUnit);
       const sign: -1 | 0 | 1 =
         deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
       const toneKey = TONE_KEY[line.metric] ?? line.metric;
