@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 import pytest
+import test_cpos_launch_host as host_tests
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_cpos_launch import context_file, issuer_folder
@@ -21,6 +22,7 @@ from test_cpos_launch_host import KEYS
 from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos import AnswerPending, HandoffTask, ModulesParked, ResponseRefused
 from deploy_workflow.owners.cpos_launch import Prepared, prepare
+from deploy_workflow.owners.cpos_launch_host import run_host
 from deploy_workflow.owners.cpos_launch_prompts import H2_RULE
 from proof.launcher import canned_handoff, reject_network
 
@@ -307,6 +309,42 @@ def test_k_retry_rejected_answer_parks_its_second_attempt(host_run: HostRun):
     assert host_run.requests().keys() == {("CP-0", 1), ("CP-1", 1), ("CP-1A", 1), ("CP-1", 2)}
 
 
+@pytest.mark.parametrize("reject", (False, True), ids=("accepted-news", "rejected-news"))
+def test_lower_width_relaunch_rechecks_the_answered_sibling(prepared, capsys, reject):
+    manifest, directory = prepared.manifest, prepared.directory
+
+    def launch(width):
+        code = run_host(manifest, directory, check=_check, refresh_library=None, width=width)
+        captured = capsys.readouterr()
+        return host_tests.Step(code, captured.out, captured.err)
+
+    (first,) = host_tests.waiting_blocks(launch(3), directory, ("CP-0",))
+    _answer(first.request_path)
+    for ask in host_tests.waiting_blocks(launch(3), directory, ("CP-1", "CP-1A")):
+        _answer(ask.request_path)
+    cp_1b, cp_dr, cp_news = host_tests.waiting_blocks(
+        launch(3), directory, ("CP-1B", "CP-DR", "CP-NEWS")
+    )
+    _answer(cp_news.request_path, reject=reject)
+    requests = set(directory.glob("requests/*/*/*.request.json"))
+
+    step = launch(2)
+
+    accepted = set(host_tests.printed(step.out, "Accepted:"))
+    if reject:
+        assert step.code == 1, step.err
+        assert "cpos_host_state: 3 unanswered requests at width 2" in step.err
+        assert not host_tests.printed(step.out, "Answer needed:")
+        assert accepted == {"CP-0", "CP-1", "CP-1A"}
+        retry = cp_news.request_path.with_name("2.request.json")
+        assert set(directory.glob("requests/*/*/*.request.json")) - requests == {retry}
+    else:
+        waiting = host_tests.waiting_blocks(step, directory, ("CP-1B", "CP-DR"))
+        assert [ask.request_path for ask in waiting] == [cp_1b.request_path, cp_dr.request_path]
+        assert accepted == {"CP-0", "CP-1", "CP-1A", "CP-NEWS"}
+        assert set(directory.glob("requests/*/*/*.request.json")) == requests
+
+
 def _before_third_rejection(run: HostRun) -> None:
     waiting = _through_second_launch(run)
     for attempt in (1, 2):
@@ -581,6 +619,43 @@ def _acyclic_graph(draw):
 def test_i2_i3_generated_acyclic_graphs(graph_base: cpos.HandoffPlan, width: int, graph):
     with TemporaryDirectory() as root, pytest.MonkeyPatch.context() as patch:
         _run_graph(graph_base, width, graph, Path(root), patch)
+
+
+def test_waiting_requests_leave_room_for_a_later_recheck(graph_base, tmp_path, monkeypatch):
+    ordered = ("A", "G", "B", "D", "E", "C")
+    reads = {"A": (), "G": ("A",), "B": ("A",), "D": ("B",), "E": ("B",), "C": ("G",)}
+    graph = (ordered, reads, {"D", "E"})
+    b_dispatch_done = Event()
+    announced = set()
+    take_off = cpos._ModuleLoop._take_off
+
+    def release_after_dispatch(loop, board, pool, width):
+        if not loop.flights:
+            loop.host_answered = frozenset({"A", "G", "B", "C"})
+            loop.host_waiting = frozenset({"D", "E"})
+            check = loop.check
+            on_handoff = loop.on_handoff
+            assert on_handoff is not None
+
+            def gated_check(task, response):
+                if task.module_id == "G":
+                    assert b_dispatch_done.wait(WAIT), "no dispatch pass after B landed"
+                return check(task, response)
+
+            def record_acceptance(task, response):
+                on_handoff(task, response)
+                announced.add(task.module_id)
+
+            loop.check = gated_check
+            loop.on_handoff = record_acceptance
+        take_off(loop, board, pool, width)
+        if "B" in loop.handoffs:
+            b_dispatch_done.set()
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", release_after_dispatch)
+
+    assert _run_graph(graph_base, 2, graph, tmp_path, monkeypatch) == ("D", "E")
+    assert announced == {"A", "G", "B", "C"}
 
 
 def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str | None = None):

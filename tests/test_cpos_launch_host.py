@@ -760,6 +760,21 @@ def test_s3_environment_width_delivers_in_six_launches(tmp_path, capsys, monkeyp
     )
 
 
+def test_relaunch_with_no_answer_at_full_width_rechecks_every_earlier_answer(tmp_path, capsys):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (cp0,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    cp0.answer.write_text(canned(cp0), encoding="utf-8")
+    for ask in waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A")):
+        ask.answer.write_text(canned(ask), encoding="utf-8")
+    waiting_blocks(launch(argv, capsys), out, ("CP-1B", "CP-1C"))
+
+    step = launch(argv, capsys)
+
+    waiting_blocks(step, out, ("CP-1B", "CP-1C"))
+    assert set(printed(step.out, "Accepted:")) == {"CP-0", "CP-1", "CP-1A"}
+
+
 def test_s3_partial_relaunch_reserves_a_request_while_its_producer_rechecks(
     tmp_path, capsys, monkeypatch
 ):

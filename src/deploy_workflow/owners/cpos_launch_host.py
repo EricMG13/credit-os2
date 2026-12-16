@@ -543,6 +543,11 @@ def run_host(
         for path in _unanswered(directory):
             yield path.parent.parent.name
 
+    def answered_modules() -> Iterator[str]:
+        for path in sorted(directory.glob("requests/*/*/*.request.json")):
+            if _answer_of(path).exists():
+                yield path.parent.parent.name
+
     try:
         plan = HandoffPlan.model_validate_json(_read_regular_bytes(manifest))
         if plan.execution != "host-session":
@@ -558,6 +563,7 @@ def run_host(
             on_handoff=lambda task, _: print(f"Accepted: {task.module_id}", flush=True),
             width=width,
             host_waiting=waiting_modules() if width > 1 else (),
+            host_answered=answered_modules() if width > 1 else (),
         )
     except HostAnswerNeeded:
         return _print_request(plan, manifest, directory)
