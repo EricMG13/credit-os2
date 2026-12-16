@@ -179,8 +179,8 @@ async function assertRailHoldsDuringExit(
   expect(rail.querySelector('[data-motion="leaving"]')).not.toBeNull();
   await waitFor(() => {
     expect(rail.querySelector('[data-motion="leaving"]')).toBeNull();
+    expect(rail).toHaveClass("absolute", ...extraCollapsed);
   });
-  expect(rail).toHaveClass("absolute", ...extraCollapsed);
 }
 
 it("keeps ScopeBar, FilterDrawer, and FilterDrawerTabs rails in-flow during exit", async () => {

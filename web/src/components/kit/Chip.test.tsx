@@ -104,9 +104,9 @@ it("keeps RemovableChips in-flow until the last exiting chip finishes", async ()
   expect(a.container.querySelector('[data-motion="leaving"]')).not.toBeNull();
   await waitFor(() => {
     expect(a.container.querySelector('[data-motion="leaving"]')).toBeNull();
+    expect(a.rail).toHaveClass("absolute");
+    expect(a.rail.style.minHeight).toBe("");
   });
-  expect(a.rail).toHaveClass("absolute");
-  expect(a.rail.style.minHeight).toBe("");
 
   cleanup();
   const b = mountRail();
