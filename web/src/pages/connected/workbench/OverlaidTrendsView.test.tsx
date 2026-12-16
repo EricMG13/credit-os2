@@ -290,7 +290,7 @@ it("measures every % Change row from the base period to the last observation", a
     B: [["120", "125", "150"], ["-4", "0", "20"]],
     C: [["120", "150", "130"], ["-20", "0", "-13.33"]],
   };
-  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+  vi.stubGlobal("fetch", (address: string, init?: RequestInit) => {
     if (address.startsWith("/connected/screens") || address === "/connected/watchlists")
       return new Response(null, { status: 404 });
     const route = address.split("/").at(-1);
