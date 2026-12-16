@@ -9,6 +9,10 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Base:** `c44b7dcbb` and stacked PRs [#854](https://github.com/EricMG13/credit-os2/pull/854), [#855](https://github.com/EricMG13/credit-os2/pull/855), [#856](https://github.com/EricMG13/credit-os2/pull/856) and [#859](https://github.com/EricMG13/credit-os2/pull/859). Codex Astra High and Claude Opus or Fable High reviewed the slices.
 - **Run Activity fidelity:** Real Chrome and Edge on `93ffcba86` showed the five analytical outputs with exact response provenance, then marked Financial foundation as the checker stop and Business & governance as interrupted. Impeccable's static detector reported zero findings on both Run Activity components at `318d68a1b`. [Final revision evidence](https://github.com/EricMG13/credit-os2/pull/859)
 - **Ledger:** `parallel-cp5-2026-12-16` records the Codex and Claude routes and fix attempts for shutdown, plan contracts, execution and Run Activity. The approved $10 screening cap accounts for the single updated golden manifest digest.
+  - `task=parallel-cp5-shutdown agent=mx-feature route=codex-cli/gpt-6.2-sol/high fix-rounds=2 gates-first-pass=n`
+  - `task=parallel-cp5-contract agent=mx-precise route=claude-code/claude-opus-5-5/high fix-rounds=1 gates-first-pass=n`
+  - `task=parallel-cp5-execution agent=mx-feature route=codex-cli/gpt-6.2-sol/high fix-rounds=1 gates-first-pass=n`
+  - `task=parallel-cp5-activity agent=mx-feature route=codex-cli/gpt-6.2-sol/high fix-rounds=1 gates-first-pass=n`
 - **Not verified:** Paid issuer execution and the wider browser motion suite.
 
 ## 2026-12-16 — Interactive HTML Credit Snapshot + Credit-OS Model Controls (`interactive_credit_snapshot_html`, candidate `b85f64b63`, base `origin/main` `a2bcef1fe`, rulings `ICS-1`..`ICS-9`)
