@@ -41,8 +41,7 @@ from pydantic import Field, TypeAdapter, model_validator
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
 from deploy_vii.registry import (
-    audit_id,
-    audited,
+    HybridMode,
     dependencies,
     hybrid_dependencies,
     hybrid_order,
@@ -74,6 +73,7 @@ from deploy_workflow.handoff_contract import (
     _checked_handoff,
     _proceed,
     _unheard,
+    is_audit_task,
     request_fingerprint,
     verify_admitted_signal,
 )
@@ -222,10 +222,9 @@ class HandoffPlan(Contract):
         default=None, exclude_if=lambda v: v is None
     )
     direction_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
-    # The CP-5 hybrid (D653): each audited module is followed by its audit (`registry.hybrid_order`)
-    # and CP-5 reads every audit. Recorded when the launch planned it; the run loop follows this,
-    # never the live table. Omitted when off, so a manifest without it is unchanged.
+    # CP-5 reads every audit in the pinned hybrid plan (D653).
     cp5_hybrid: bool = Field(default=False, exclude_if=lambda v: not v)
+    cp5_hybrid_mode: HybridMode | None = Field(default=None, exclude_if=lambda v: v is None)
     # The launcher records the relevant revision of the default analytical scope at submission.
     preset_requested_modules: tuple[str, ...] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -238,6 +237,12 @@ class HandoffPlan(Contract):
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
     provider_cap_usd: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def hybrid_mode_requires_flag(self) -> "HandoffPlan":
+        if not self.cp5_hybrid and self.cp5_hybrid_mode is not None:
+            raise ValueError("cp5_hybrid_mode requires cp5_hybrid")
+        return self
 
     @model_validator(mode="after")
     def prior_pins(self) -> "HandoffPlan":
@@ -358,6 +363,24 @@ def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
 # provider concurrency.
 MODULE_WIDTH: int | None = 1
 MAX_MODULE_WIDTH = 4
+
+
+def effective_hybrid_mode(cp5_hybrid: bool, mode: HybridMode | None) -> HybridMode | None:
+    """Older hybrid manifests omitted the mode and keep their per-module contract."""
+    return (mode or "per_module") if cp5_hybrid else None
+
+
+def effective_width(
+    width: int | None, *, retained: bool, per_module_audits: bool, host: bool = False
+) -> tuple[int | None, str]:
+    """Return the scheduler width and the reason for any forced serialization."""
+    if retained:
+        return 1, "one module at a time: the plan has retained handoffs"
+    if host:
+        return 1, "one module at a time: the plan uses a host session"
+    if per_module_audits:
+        return 1, "one module at a time: legacy per-module CP-5 audits run after each module"
+    return width, ""
 
 
 def _check_width(width: int | None) -> None:
@@ -2122,13 +2145,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             raise ValueError(
                 "cpos_layout: route selected modules to unique blocks of the requested pathway"
             )
-    ordered = tuple(m for m in planned if m != "CP-MODEL")
-    analysts = ordered
-    if request.cp5_hybrid:
-        ordered = hybrid_order(ordered)
-    audits = (
-        frozenset(audit_id(m) for m in audited(analysts)) if request.cp5_hybrid else frozenset()
-    )
+    analysts = tuple(m for m in planned if m != "CP-MODEL")
+    hybrid_mode = effective_hybrid_mode(request.cp5_hybrid, request.cp5_hybrid_mode)
+    ordered = hybrid_order(analysts, mode=hybrid_mode) if hybrid_mode is not None else analysts
+    audits = frozenset(ordered).difference(analysts)
     legacy_origins = legacy_signal_origins or {}
     if legacy_origins.keys() - set(analysts) or "CP-NEWS" in legacy_origins:
         raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
@@ -2145,11 +2165,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     # Each module is sent only its declared producers' handoffs (CP-5 every analyst before it).
     # Run tdg-all-001 (2026-11-10) sent every earlier handoff: CP-5's first request was 1 MB.
     producers = dependencies(analysts)
-    if request.cp5_hybrid:
-        producers = hybrid_dependencies(producers)
+    if hybrid_mode is not None:
+        producers = hybrid_dependencies(producers, mode=hybrid_mode)
     _refuse_decided_stale(ordered, producers, request.retained_handoffs)
-    for raw in instructions.values():
+    for module_id, raw in instructions.items():
         raw.decode("utf-8")
+        if module_id in audits and not is_audit_task(module_id, raw):
+            raise ValueError(f"cpos_instructions: {module_id} needs its versioned audit marker")
     model_inputs = {} if request.model is None else dict(request.model.extra_handoffs)
     if request.model is not None and request.model.forecast_exact is not None:
         model_inputs["forecast_exact"] = request.model.forecast_exact
@@ -2227,10 +2249,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
         } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
         try:
-            # A retained module is refused before any call once an accepted module contradicts its
-            # pin (``_refuse_pins_of_replayed``): that order holds one at a time.
-            # One at a time with audits: an audit runs before the next module starts (D653).
-            modules.run(1 if request.retained_handoffs or audits else width)
+            at_once, _ = effective_width(
+                width,
+                retained=bool(request.retained_handoffs),
+                per_module_audits=hybrid_mode == "per_module",
+                host=request.execution == "host-session",
+            )
+            modules.run(at_once)
         except BaseException as error:
             if isinstance(error, SignalAuthorityRevoked) or modules.revocation_reported():
                 try:

@@ -12,7 +12,7 @@ from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, Run
 from deploy_vii.registry import HybridMode
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos_custom
-from deploy_workflow.owners.cpos import HandoffPlan
+from deploy_workflow.owners.cpos import HandoffPlan, effective_hybrid_mode
 from deploy_workflow.owners.cpos_launch_host import LIVE_READING
 from deploy_workflow.owners.cpos_launch_prompts import (
     CP5_AUDIT_TEXT,
@@ -29,6 +29,15 @@ def planned(pathway: str, held: HandoffPlan | None, ordered: Sequence[str]) -> b
     """Use the pinned flag on resume and the pathway flag for new runs."""
     on = held.cp5_hybrid if held is not None else pathway in registry.CP5_HYBRID_PATHWAYS
     return on and bool(registry.audited(ordered))
+
+
+def planned_mode(
+    pathway: str, held: HandoffPlan | None, ordered: Sequence[str]
+) -> HybridMode | None:
+    """Resume the pinned contract or select layer audits for a new hybrid run."""
+    if held is not None:
+        return effective_hybrid_mode(held.cp5_hybrid, held.cp5_hybrid_mode)
+    return "layer" if planned(pathway, None, ordered) else None
 
 
 def audit_targets(
@@ -53,7 +62,7 @@ def with_audits(
     ordered: Sequence[str],
     scope_note: str,
     *,
-    mode: HybridMode = "per_module",
+    mode: HybridMode = "layer",
 ) -> dict[str, bytes]:
     """Give each audit CP-5's method and scope note, and add the hybrid block to CP-5."""
     head, mark, method = texts["CP-5"].decode().partition(METHOD_MARK)
@@ -87,7 +96,7 @@ def audited_estimate(
     **options: Unpack[_EstimateOptions],
 ) -> cpos_custom.Estimate | None:
     """Check the cap with one CP-5 estimate per audit and return updated custom pricing."""
-    mode: HybridMode = options.get("mode", "per_module")
+    mode: HybridMode = options.get("mode", "layer")
     high, hold = sent
     base = estimate
     if base is None:

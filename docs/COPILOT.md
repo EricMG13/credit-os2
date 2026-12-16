@@ -74,6 +74,11 @@ service passes no flag), opts into concurrent execution (`N` from 1 to 4):
 when opted in (`N > 1`), CP-OS starts a module as soon as every module it
 reads from is accepted, with plan order deciding among ready modules.
 
+If the D653 pathway flag enables hybrid QA, each layer-end audit (`CP-5QL1`–`CP-5QL4`)
+takes one slot when its layer's handoffs are accepted. Other modules can start while
+QA runs, and final CP-5 waits for every audit. Legacy per-module hybrid resumes run
+serially. D653 keeps hybrid QA off by default, and D1046 keeps the default width at one.
+
 A module is accepted when its own checks pass, not in plan order. Its check reads
 its upstream chain only, so unrelated modules may state the same limitation. The
 cost bound checked before overlapping is gone; caps and per-call holds are

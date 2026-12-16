@@ -135,3 +135,12 @@ and answer-key rows AK-42 to AK-45 are not built.
 - A host run is labelled "Host session · no independent QA" and is not live model success under
   `AGENTS.md`.
 - D653's flag becomes the default only by a later owner ruling on the re-test result (D669).
+
+## Amendment (2026-12-16 — layer-end hybrid QA)
+
+When D653's pathway flag enables a new hybrid run, it pins one audit per nonempty
+methodology layer (`CP-5QL1` through `CP-5QL4`). Each audit reads its layer's accepted
+handoffs and permitted issuer sources. It inherits their Signal authority and receives
+no News Pack view, research tools or Blocked-producer notices in live execution or resume.
+The final CP-5 reads every audited module and audit. Older hybrid manifests keep their
+per-module instructions, pricing and serial execution. The D653 hold remains in effect.

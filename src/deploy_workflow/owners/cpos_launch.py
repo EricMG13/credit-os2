@@ -34,6 +34,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, TypedDict, Unpack, cast
 
+from pydantic import TypeAdapter
+
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
     DEACTIVATED_PATHWAYS,
@@ -43,7 +45,7 @@ from deploy_vii.contracts import (
     Run,
 )
 from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
-from deploy_vii.registry import audit_id, audited, hybrid_order, is_audit_id, modules, plan
+from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -183,6 +185,8 @@ from deploy_workflow.owners.cpos import (
     HandoffPlan,
     HandoffTask,
     _require_live_route,
+    effective_hybrid_mode,
+    effective_width,
     grant_ruled,
     make_signal_authority_verifier,
     run_live_handoffs,
@@ -1740,13 +1744,14 @@ def _custom_resume_advice(
         (sent_at_high(config, BALANCED_HIGH_MODULES, ordered), "with --balanced"),
     )
     advice = "with the --high-modules it was started with"
+    mode = effective_hybrid_mode(request.cp5_hybrid, request.cp5_hybrid_mode)
     for high, words in options:
         estimate = estimate_for(high)
         candidate: cpos_custom.Estimate | None = estimate
-        if request.cp5_hybrid and config != HOST:
+        if mode is not None and config != HOST:
             try:
                 candidate = cpos_cp5_plan.audited_estimate(
-                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused
+                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused, mode=mode
                 )
             except LaunchRefused:
                 continue  # An over-cap option could never have started this folder.
@@ -1898,6 +1903,11 @@ def pin_rv_history_for_plan(
     )
 
 
+ResumeHybridPin = tuple[bool, HybridMode | None]
+RESUME_HYBRID_PIN = "resume-cp5-hybrid.json"
+RESUME_HYBRID_VARIABLE = "DEPLOY_WORKFLOW_RESUME_CP5_HYBRID"
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
@@ -1921,6 +1931,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     signal_root: Path | None = None,
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
+    resume_hybrid: ResumeHybridPin | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1944,7 +1955,10 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
+    other cap is refused. A preset needs ``cap`` and uses ``high_modules`` for hybrid pricing.
+
+    ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
+    scheduler's verified resume approval at launch.
 
     ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
@@ -2007,6 +2021,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             web_lookup=web_lookup,
             signal_root=signal_root,
             host_writer=host_writer,
+            resume_hybrid=resume_hybrid,
             _write_stack=write_stack,
         )
 
@@ -2187,6 +2202,46 @@ def _verify_approved_preset_plan(approved: Sequence[str] | None, ordered: Sequen
         )
 
 
+def read_resume_hybrid(directory: Path) -> ResumeHybridPin | None:
+    """Read the audit contract staged with the accepted requests."""
+    pin_path = directory / RESUME_HYBRID_PIN
+    if not os.path.lexists(pin_path):
+        return None
+    return _validate_resume_hybrid(
+        TypeAdapter(ResumeHybridPin).validate_json(_read_regular_bytes(pin_path), strict=True)
+    )
+
+
+def _validate_resume_hybrid(pin: ResumeHybridPin) -> ResumeHybridPin:
+    if not pin[0] and pin[1] is not None:
+        raise ValueError("resume cp5_hybrid_mode requires cp5_hybrid")
+    return pin
+
+
+def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
+    raw = os.environ.pop(RESUME_HYBRID_VARIABLE, None)
+    if raw is None:
+        return None
+    approved_out, pin = TypeAdapter(tuple[str, ResumeHybridPin]).validate_json(raw, strict=True)
+    if out is None or out.expanduser().resolve() != Path(approved_out):
+        raise LaunchRefused("resume approval belongs to another run folder")
+    return _validate_resume_hybrid(pin)
+
+
+def _hybrid_pin(
+    pathway: str, held: HandoffPlan | None, ordered: Sequence[str], approved: ResumeHybridPin | None
+) -> ResumeHybridPin:
+    if held is not None:
+        pin = (held.cp5_hybrid, held.cp5_hybrid_mode)
+        if approved is not None and pin != approved:
+            raise LaunchRefused("existing run manifest differs from the approved CP-5 contract")
+        return pin
+    if approved is not None:
+        return _validate_resume_hybrid(approved)
+    mode = cpos_cp5_plan.planned_mode(pathway, None, ordered)
+    return mode is not None, mode
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     target: tuple[Path, Path, bytes, RunContext, Path],
     *,
@@ -2209,6 +2264,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     web_lookup: str = "default",
     signal_root: Path | None = None,
     host_writer: str | None = None,
+    resume_hybrid: ResumeHybridPin | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2282,9 +2338,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
-    hybrid = cpos_cp5_plan.planned(settings.run.pathway, held, ordered)  # D653, flag off: False
+    hybrid, pinned_mode = _hybrid_pin(settings.run.pathway, held, ordered, resume_hybrid)
+    mode = effective_hybrid_mode(hybrid, pinned_mode)
     host_pins = host_instruction_pins(
-        directory, held if host else None, hybrid_order(ordered) if hybrid else ordered
+        directory,
+        held if host else None,
+        hybrid_order(ordered, mode=mode) if mode is not None else ordered,
     )
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
@@ -2341,7 +2400,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     scope_note = upstream_scope_note(ordered, phase_selection)
     texts = (
-        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note, mode=mode)
+        if mode is not None and texts
+        else texts
     )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
@@ -2440,8 +2501,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     # With the hybrid the audits count inside the pathway's cap, or the plan is refused.
     estimate = (
-        cpos_cp5_plan.audited_estimate(estimate, ordered, run, (high, hold), LaunchRefused)
-        if hybrid and not host
+        cpos_cp5_plan.audited_estimate(
+            estimate, ordered, run, (high, hold), LaunchRefused, mode=mode
+        )
+        if mode is not None and not host
         else estimate
     )
     provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
@@ -2482,6 +2545,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         selection=selection,
         direction_comparison=direction_comparison,
         cp5_hybrid=hybrid,
+        cp5_hybrid_mode=pinned_mode,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
@@ -4079,11 +4143,15 @@ def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
     return int(text)
 
 
-def parallel_line(width: int | None, retained: bool) -> str:
-    """What the launcher says of the width the run uses: no limit, or the number asked for. A plan
-    with retained handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
-    if retained:
-        return "Parallel: one module at a time: the plan has retained handoffs"
+def parallel_line(
+    width: int | None, retained: bool, *, per_module_audits: bool = False, host: bool = False
+) -> str:
+    """Describe the same effective width used by the run loop."""
+    width, reason = effective_width(
+        width, retained=retained, per_module_audits=per_module_audits, host=host
+    )
+    if reason:
+        return f"Parallel: {reason}"
     if width is None:
         return (
             "Parallel: no limit; every module starts when its upstream is accepted; "
@@ -4291,8 +4359,11 @@ def _planned_efforts(args: argparse.Namespace, prepared: Prepared) -> dict[str, 
         if args.high_modules
         else {}
     )
-    if prepared.plan.cp5_hybrid and efforts:
-        efforts.update({audit_id(m): "high" for m in audited(prepared.ordered) if m in efforts})
+    mode = effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    if mode is not None and efforts:
+        efforts.update(
+            dict.fromkeys(cpos_cp5_plan.high_audits(prepared.ordered, efforts, mode), "high")
+        )
     return efforts
 
 
@@ -4350,6 +4421,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
+            resume_hybrid=_launch_resume_hybrid(args.out) if args.live else None,
         )
         efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
@@ -4377,7 +4449,13 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     if not args.live:
         print(_offline_hint(prepared))
         return 0
-    print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
+    mode = effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    print(
+        parallel_line(
+            width, bool(prepared.plan.retained_handoffs), per_module_audits=mode == "per_module"
+        ),
+        flush=True,
+    )
     try:
         receipt = run_live_handoffs(
             prepared.manifest,

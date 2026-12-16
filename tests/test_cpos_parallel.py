@@ -2931,6 +2931,68 @@ def test_the_launcher_states_the_width_the_run_uses(
     assert "None" not in said
 
 
+def test_deep_layer_audits_share_slots_without_blocking_the_next_layer(tmp_path, monkeypatch):
+    from test_cpos_launch import all_instructions
+    from test_qa_s9_hybrid import LAYER_ANSWER
+
+    from deploy_vii import registry
+
+    pathway = "deep_credit_assessment"
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({pathway}))
+    prepared, _ = all_instructions(tmp_path, pathway)
+    layer1 = {"CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D"}
+    layers = {"CP-5QL1", "CP-5QL2", "CP-5QL3", "CP-5QL4"}
+    assert prepared.plan.cp5_hybrid_mode == "layer"
+    manifest = prepared.manifest.with_name("synthetic.json")
+    manifest.write_text(
+        prepared.plan.model_copy(
+            update={"execution": "synthetic", "provider_cap_usd": Decimal(0)}
+        ).model_dump_json()
+    )
+    overlap, cp2_started = threading.Barrier(2, timeout=WAIT), threading.Event()
+    accepted = []
+
+    def execute(task: HandoffTask) -> bytes:
+        module = task.module_id
+        if module in ("CP-1", "CP-1A"):
+            overlap.wait()
+        if module == "CP-2":
+            cp2_started.set()
+        if module == "CP-5QL1":
+            assert set(task.handoffs) == layer1 <= set(accepted)
+            assert cp2_started.wait(WAIT)
+        if module == "CP-5":
+            assert set(task.handoffs) == (set(prepared.ordered) - {"CP-5", "CP-6"}) | layers
+            assert set(task.handoffs) <= set(accepted)
+        if module in layers:
+            return LAYER_ANSWER
+        return ("\n\n".join(f"## {h}\nObserved." for h in cpos.HEADINGS) + "\n").encode()
+
+    def stop(task: HandoffTask, _: bytes) -> None:
+        accepted.append(task.module_id)
+        if task.module_id == "CP-5":
+            raise RuntimeError("CP-5 accepted")
+
+    out = tmp_path / "run"
+
+    def launch():
+        return run_handoffs(
+            manifest,
+            out,
+            execute=execute,
+            check=lambda *_: (),
+            on_handoff=stop,
+            events=out,
+            width=4,
+        )
+
+    with pytest.raises(RuntimeError, match="CP-5 accepted"):
+        _bounded(launch)
+    assert all(accepted.count(aid) == 1 for aid in layers)
+    assert read_events(out / EVENTS)[0]["modules_at_once"] == 4
+    assert "one module at a time" in cpos_launch.parallel_line(4, False, host=True)
+
+
 def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_path, monkeypatch):
     """Scope: the synthetic proof case through the launcher, `HandoffExecutor`, the budget, the
     delivery and the library build, with canned replies (no model, no latency). The earlier a

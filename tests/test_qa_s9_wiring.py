@@ -4,7 +4,17 @@ import json
 from decimal import Decimal
 
 import pytest
-from test_qa_s9_hybrid import AUDITED, CHOSEN, HEAD, LIMIT, ORDER, Hybrid, _audit, _row
+from test_qa_s9_hybrid import (
+    AUDITED,
+    CHOSEN,
+    HEAD,
+    LIMIT,
+    ORDER,
+    Hybrid,
+    _audit,
+    _row,
+    use_legacy_hybrid,
+)
 
 from deploy_workflow.credit_os.evidence import instruction_rows, run_hashes
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
@@ -24,12 +34,15 @@ def _run(hybrid: Hybrid, name: str, **options):
     )
 
 
-def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch):
-    hybrid = Hybrid(tmp_path, monkeypatch)
+@pytest.mark.parametrize("layer", [False, True])
+def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch, layer):
+    hybrid = Hybrid(tmp_path, monkeypatch, layer=layer)
     out, run = _run(hybrid, "prepared")
     (out / "workflow.json").write_bytes(hybrid.manifest.read_bytes())
     assert run().is_file()
-    assert tuple(hybrid.calls) == ORDER
+    assert tuple(hybrid.calls) == (
+        ("CP-0", "CP-1", "CP-1A", "CP-5QL1", "CP-5") if layer else ORDER
+    )
     done = json.loads(next(out.glob("completed-*.json")).read_text())
     assert set(done["modules"]) == {"CP-0", "CP-1", "CP-1A", "CP-5"}  # no audit is delivered
     assert set(done["module_execution"]) == set(done["modules"])
@@ -63,6 +76,7 @@ def test_scoped_audits_receive_cp5_note_once(tmp_path, monkeypatch):
 
 
 def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
+    use_legacy_hybrid(monkeypatch)
     Hybrid(tmp_path, monkeypatch)
     estimate = cpos_launch.prepare(
         tmp_path / "context.json",
@@ -81,6 +95,29 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     assert review.added == note and "CP-" not in review.added
     assert (estimate.total, estimate.hold, estimate.cap) == (Decimal("8.72"), Decimal("7.17"), 16)
     assert sum(row.figure for row in estimate.rows) == estimate.total
+
+
+@pytest.mark.parametrize(
+    ("high", "qa_and_cp5", "total", "cap"),
+    [((), "2.94", "4.20", 12), (("CP-5",), "3.64", "4.90", 13), (("CP-1A",), "3.48", "4.85", 13)],
+)
+def test_layer_custom_estimate_rounds_after_pricing_one_audit(
+    tmp_path, monkeypatch, high, qa_and_cp5, total, cap
+):
+    Hybrid(tmp_path, monkeypatch, layer=True)
+    estimate = cpos_launch.prepare(
+        tmp_path / "context.json",
+        tmp_path / "drop",
+        tmp_path / "estimate",
+        config="copilot-sol-medium",
+        cap=None,
+        prior="none",
+        modules=CHOSEN,
+        high_modules=high,
+    ).estimate
+    assert estimate is not None
+    assert estimate.rows[-1].figure == Decimal(qa_and_cp5)
+    assert (estimate.total, estimate.hold, estimate.cap) == (Decimal(total), Decimal("7.17"), cap)
 
 
 EXACT = "not in the audited handoff word for word"  # refused, and told to copy the passage exactly
