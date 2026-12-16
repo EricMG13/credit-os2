@@ -21,13 +21,7 @@ import {
 } from "./connectedTesting";
 import { chooseControl } from "./testControls";
 import { DOCUMENTS, FILES, FILING } from "./goldenFixtures";
-import {
-  CUSTOM_TEMPLATE,
-  PORTFOLIO_FIT_ROWS,
-  customSummary,
-  serverEstimate,
-  type ServerRow,
-} from "./customFixtures";
+import { CUSTOM_TEMPLATE, customSummary } from "./customFixtures";
 
 setUpConnectedPage();
 
@@ -40,7 +34,7 @@ afterEach(() => {
 type Reply = (body: { answers?: { modules?: string[] } }) => Record<string, unknown>;
 
 /** The service as it answers a custom run: `summary` builds the reply to each summary request. */
-function service(summary: Reply = () => customSummary(PORTFOLIO_FIT_MODULES, estimateOf())) {
+function service(summary: Reply = () => customSummary(PORTFOLIO_FIT_MODULES)) {
   const log: Recorded[] = [];
   const stored = new Set<string>();
   const fetchMock = vi.fn((input: string, init?: RequestInit) => {
@@ -82,8 +76,6 @@ function service(summary: Reply = () => customSummary(PORTFOLIO_FIT_MODULES, est
 }
 
 const PORTFOLIO_FIT_MODULES = ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-3", "CP-5", "CP-6"];
-const estimateOf = (rows: readonly ServerRow[] = PORTFOLIO_FIT_ROWS, sum = "5.07", cap = "13") =>
-  serverEstimate(rows, sum, cap);
 
 /** Opens the page at Documents with one file read, on the Purpose step. */
 async function atPurpose(summary?: Reply, mode: "synthetic" | "live" = "live") {
@@ -116,21 +108,7 @@ async function atPicker(summary?: Reply) {
 }
 
 const picker = () => screen.getByRole("group", { name: "Modules for this run" });
-const estimateBox = () => screen.getByRole("region", { name: "Estimated from earlier runs" });
 const box = (name: string) => within(picker()).getByRole("checkbox", { name });
-
-/** Per preset and effort: the sum, the hold and the cap, from the answer key (rows without CP-8). */
-const PRESET_KEY = [
-  ["Governance and ESG", "fast", "USD 1.92", "USD 10.00"],
-  ["Governance and ESG", "balanced", "USD 2.03", "USD 10.00"],
-  ["Governance and ESG", "high", "USD 2.52", "USD 10.00"],
-  ["Covenant Capacity", "fast", "USD 1.08", "USD 9.00"],
-  ["Covenant Capacity", "balanced", "USD 1.08", "USD 9.00"],
-  ["Covenant Capacity", "high", "USD 1.43", "USD 9.00"],
-  ["Portfolio Fit", "fast", "USD 4.36", "USD 12.00"],
-  ["Portfolio Fit", "balanced", "USD 5.07", "USD 13.00"],
-  ["Portfolio Fit", "high", "USD 5.69", "USD 13.00"],
-] as const;
 
 describe("the Custom selection option", () => {
   it("is offered at the Advanced level only, with the report's question", async () => {
@@ -174,31 +152,13 @@ describe("the Custom selection option", () => {
 });
 
 describe("the picker's design", () => {
-  it("draws an unchosen module's figure as an addition and a chosen one plainly", async () => {
+  it("hides estimate figures, meters and caps while keeping two columns", async () => {
     await atPicker();
     fireEvent.click(box("Legal & covenants"));
-    expect(box("Legal & covenants").closest("li")).not.toHaveTextContent("+ USD");
-    expect(box("Legal & covenants").closest("li")).toHaveTextContent("USD 0.37");
-    expect(box("Committee decision").closest("li")).toHaveTextContent("+ USD 0.99");
-    expect(box("Source readiness").closest("li")).not.toHaveTextContent("+ USD");
-  });
-
-  it("puts the running figures above the list, with the earlier-run caption", async () => {
-    await atPicker();
-    const totals = estimateBox();
+    expect(screen.queryByRole("region", { name: "Estimated from earlier runs" })).toBeNull();
+    expect(picker().textContent).not.toMatch(/USD/);
     const list = within(picker()).getAllByRole("list")[0] as HTMLElement;
-    expect(totals.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(totals).toHaveTextContent("when one is listed");
     expect(list).toHaveClass("lg:grid-cols-2");
-  });
-
-  it("draws the estimate against the most a custom run may spend", async () => {
-    await atPicker();
-    expect(
-      within(estimateBox()).getByRole("progressbar", {
-        name: "Estimate against the most a custom run may spend",
-      }),
-    ).toBeInTheDocument();
   });
 
   it("describes each checkbox by its purpose, needs and reason", async () => {
@@ -215,36 +175,27 @@ describe("the picker's design", () => {
       );
   });
 
-  it("explains the hold in plain words", async () => {
-    await atPicker();
-    expect(estimateBox()).toHaveTextContent(
-      "Reserved for one model call while it runs, so the run cannot pass the cap.",
-    );
-  });
-
-  it("words the card's cap as coming from the modules", async () => {
+  it("hides the custom card cap text", async () => {
     await atPurpose();
     chooseControl("Run form level", "advanced");
-    expect(
-      screen.getByRole("radio", { name: "Custom selection" }).closest("label"),
-    ).toHaveTextContent("Cap from your modules, at most USD 50.00");
+    const label = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
+    expect(label?.textContent).not.toMatch(/USD|Cap/i);
   });
 });
 
 describe("the picker", () => {
-  it("lists every offered module by reader name with what it answers, needs and costs", async () => {
+  it("lists every offered module by reader name with what it answers and needs", async () => {
     await atPicker();
     expect(screen.queryByRole("group", { name: "Requested modules" })).not.toBeInTheDocument();
     expect(within(picker()).getAllByRole("checkbox")).toHaveLength(21);
     const text = picker().textContent;
-    expect(text).not.toMatch(/CP-/);
+    expect(text).not.toMatch(/CP-|USD/);
     expect(text).not.toMatch(/page only/i);
     const row = box("Committee decision").closest("li");
     expect(row).toHaveTextContent("Runs the investment-committee debate and challenge");
     expect(row).toHaveTextContent(
       "Needs first: Source readiness, Financial foundation, Fundamental credit, Security selection and Evidence validation",
     );
-    expect(row).toHaveTextContent("USD 0.99");
     expect(box("Source readiness").closest("li")).toHaveTextContent("Needs nothing first");
     expect(box("Source readiness").closest("li")).toHaveTextContent("No report section of its own");
     expect(box("Committee decision").closest("li")).not.toHaveTextContent(
@@ -328,7 +279,7 @@ describe("the picker", () => {
     );
     expect(parent).toHaveTextContent("Core analysis and selected phases run.");
     expect(picker().textContent).not.toMatch(/CP-[0-9A-Z]/);
-    expect(picker()).toHaveTextContent("full module estimate");
+    expect(picker()).toHaveTextContent("This runs the whole module.");
     fireEvent.click(phase);
     expect(phase).not.toBeChecked();
     expect(parent).toHaveTextContent("Whole module runs.");
@@ -342,30 +293,6 @@ describe("the picker", () => {
     };
     expect(body.modules).toEqual(["CP-4", "CP-4A"]);
   });
-
-  it.each(PRESET_KEY)(
-    "%s at %s effort: the running sum, hold and cap are the answer key's",
-    async (preset, effort, sum, cap) => {
-      await atPicker();
-      fireEvent.change(screen.getByLabelText("Reasoning effort"), { target: { value: effort } });
-      fireEvent.click(
-        within(screen.getByRole("group", { name: "Start from" })).getByRole("button", {
-          name: preset,
-        }),
-      );
-      const totals = estimateBox();
-      expect(totals).toHaveTextContent("Estimated from earlier runs");
-      expect(within(totals).getByText("Sum of the modules").nextSibling).toHaveTextContent(sum);
-      expect(within(totals).getByText("Hold for one call").nextSibling).toHaveTextContent(
-        "USD 7.17",
-      );
-      expect(within(totals).getByText("Cap").nextSibling).toHaveTextContent(cap);
-      expect(totals.textContent).not.toMatch(/CP-|quote:/);
-      expect(totals).toHaveTextContent("not a quote");
-      // The rail beside it says the same of its cap until a summary issues one.
-      expect(screen.getByText("Estimated cap from earlier runs")).toBeInTheDocument();
-    },
-  );
 
   it("offers GPT only, and says why", async () => {
     await atPicker();
@@ -410,11 +337,11 @@ function approve() {
 }
 
 describe("the summary and the submit", () => {
-  it("asks for the summary at the table's cap, sends the chosen list, and shows the server's cap", async () => {
+  it("sends the chosen list without X-Shown-Cap and hides USD on review", async () => {
     const log = await atPicker();
     await reviewPortfolioFit();
     const asked = log.find(({ path }) => path.endsWith("/summary"));
-    expect(asked?.headers?.["X-Shown-Cap"]).toBe("50");
+    expect(asked?.headers).not.toHaveProperty("X-Shown-Cap");
     const body = JSON.parse(typeof asked?.body === "string" ? asked.body : "{}") as Record<
       string,
       unknown
@@ -425,89 +352,35 @@ describe("the summary and the submit", () => {
       model: "gpt",
       context: { run: { pathway: "custom" } },
     });
-    expect(screen.getByLabelText("What it will cost")).toHaveTextContent("USD 13.00");
+    expect(screen.queryByRole("region", { name: "What it will cost" })).toBeNull();
     approve();
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 13.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 13.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await waitFor(() => {
       expect(log.some(({ path }) => path.endsWith("/submit"))).toBe(true);
     });
     const submitted = log.find(({ path }) => path.endsWith("/submit"));
-    expect(submitted?.headers?.["X-Shown-Cap"]).toBe("13");
+    expect(submitted?.headers).not.toHaveProperty("X-Shown-Cap");
   }, 15_000);
 
-  it("a paid custom run sends the chosen list at the Advanced level, then the issued cap", async () => {
+  it("sends the custom list at the Advanced level without X-Shown-Cap", async () => {
     const log = await atPicker();
     await reviewPortfolioFit();
     approve();
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 13.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 13.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await waitFor(() => {
       expect(log.some(({ path }) => path.endsWith("/submit"))).toBe(true);
     });
     await expect(golden(log)).toMatchFileSnapshot("./requests.golden/custom-portfolio-fit.golden");
   });
 
-  it("draws the server's estimate in place of the page's, by name, with reasons and the page-only mark", async () => {
-    const rows = [
-      ...PORTFOLIO_FIT_ROWS.map((row) =>
-        row.module === "CP-6"
-          ? {
-              ...row,
-              phases: [{ name: "Portfolio posture", added: "Needed by Portfolio committee." }],
-            }
-          : row,
-      ),
-      {
-        module: "CP-8",
-        name: "Changes since the last run",
-        usd: "0.46",
-        measured: true,
-        added: "Compares this run with the earlier run named in this summary.",
-        modules_page_only: false,
-      },
-    ];
-    await atPicker(() => customSummary(PORTFOLIO_FIT_MODULES, serverEstimate(rows, "5.53", "14")));
+  it("accepts a custom summary without estimate and hides Leave out and CP- codes", async () => {
+    await atPicker(() => customSummary(PORTFOLIO_FIT_MODULES, { cap: undefined }));
     await reviewPortfolioFit();
-    const sheet = within(estimateBox());
-    expect(sheet.getByText("Changes since the last run")).toBeInTheDocument();
-    expect(sheet.getByText("Sum of the modules").nextSibling).toHaveTextContent("USD 5.53");
-    expect(sheet.getByText("Cap").nextSibling).toHaveTextContent("USD 14.00");
-    expect(sheet.getByText("Hold for one call").nextSibling).toHaveTextContent("USD 7.17");
-    expect(estimateBox()).toHaveTextContent(
-      "Compares this run with the earlier run named in this summary.",
-    );
-    expect(estimateBox()).toHaveTextContent("No report section of its own");
-    expect(estimateBox()).toHaveTextContent("Analysis scope: Portfolio posture");
-    expect(estimateBox()).toHaveTextContent("Portfolio posture: Needed by Portfolio committee.");
-    expect(estimateBox().textContent).not.toMatch(/page only/i);
-    expect(screen.getByLabelText("What it will cost")).toHaveTextContent("USD 14.00");
+    expect(screen.getByRole("region", { name: "Review and start" })).not.toHaveTextContent(/USD/);
     expect(document.body.textContent).not.toMatch(/CP-[0-9A-Z]/);
-    // The picker is where a custom run's modules change: no limit offers to leave one out.
     expect(screen.queryByRole("button", { name: /^Leave out/ })).not.toBeInTheDocument();
-  });
-
-  it.each([
-    [
-      "a cap above the table's",
-      () => customSummary(PORTFOLIO_FIT_MODULES, estimateOf(PORTFOLIO_FIT_ROWS, "5.07", "51")),
-    ],
-    [
-      "a cap that is not the estimate's",
-      () => customSummary(PORTFOLIO_FIT_MODULES, estimateOf(), { cap: "40" }),
-    ],
-    ["no estimate", () => customSummary(PORTFOLIO_FIT_MODULES, undefined, { cap: "13" })],
-  ])("refuses a summary with %s", async (_name, reply) => {
-    await atPicker(reply);
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Start from" })).getByRole("button", {
-        name: "Portfolio Fit",
-      }),
-    );
-    fireEvent.change(screen.getByLabelText("Legal documents"), { target: { value: "none" } });
-    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Review the run again/);
-    expect(screen.queryByRole("region", { name: "Limits to decide" })).not.toBeInTheDocument();
   });
 
   it("says a refusal of the submit in names too, never a module id", async () => {
@@ -519,8 +392,8 @@ describe("the summary and the submit", () => {
         { error: "--modules: CP-L20 is a phase of CP-2, not a whole module; choose CP-2." },
         { status: 400 },
       );
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 13.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 13.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     const notice = await screen.findByText(/Review the run again before submitting/);
     expect(notice.textContent).toContain("Fundamental credit");
     expect(notice.textContent).not.toMatch(/CP-[0-9A-Z]|--modules/);
