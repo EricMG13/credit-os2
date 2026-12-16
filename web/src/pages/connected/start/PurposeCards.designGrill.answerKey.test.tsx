@@ -5,7 +5,7 @@
  */
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Purpose } from "../../run/start/Purpose";
+import { Purpose, PurposeCards } from "../../run/start/Purpose";
 import { PurposeFields } from "./PurposeStep";
 import type { IntakeView } from "./intake";
 
@@ -34,7 +34,12 @@ function makeView(over: Partial<IntakeView> = {}): IntakeView {
   return {
     caps: CAPS,
     modules: ["CP-0", "CP-1"],
-    run: { pathway: "credit_snapshot", run_type: "research", case_kind: "public" },
+    run: {
+      as_of: "2026-06-30",
+      pathway: "credit_snapshot",
+      run_type: "research",
+      case_kind: "public",
+    },
     synthetic: false,
     earnings: false,
     level: "basic",
@@ -67,6 +72,7 @@ describe("AK-DG11: Purpose cards duration, module count, and zero-price UI", () 
             synthetic,
             profiles: POPULATED_PROFILES,
             run: {
+              as_of: "2026-06-30",
               pathway: level === "advanced" ? "custom" : "credit_snapshot",
               run_type: "research",
               case_kind: synthetic ? "synthetic" : "public",
@@ -123,7 +129,7 @@ describe("AK-DG11: Purpose cards duration, module count, and zero-price UI", () 
   });
 
   it("falls back to Not yet timed across presets when pathway profiles are missing", () => {
-    render(<PurposeFields view={makeView({ level: "basic", profiles: undefined })} />);
+    render(<PurposeFields view={makeView({ level: "basic" })} />);
     const radios = within(screen.getByRole("radiogroup", { name: "Pathway" })).getAllByRole(
       "radio",
     );
@@ -156,7 +162,7 @@ describe("AK-DG11: Purpose cards duration, module count, and zero-price UI", () 
     expect(screen.queryByText("Explore only · Review available")).toBeNull();
   });
 
-  it("distinguishes selected-mark SVG from Clock icon and updates Purpose intro", () => {
+  it("updates Purpose intro copy without cap wording", () => {
     render(
       <Purpose
         chosen="a"
@@ -170,5 +176,29 @@ describe("AK-DG11: Purpose cards duration, module count, and zero-price UI", () 
     expect(screen.queryByText(/how much of the cap/i)).toBeNull();
     expect(cardLabel("Alpha").querySelectorAll('[data-part="selected-mark"]')).toHaveLength(1);
     expect(cardLabel("Beta").querySelectorAll('[data-part="selected-mark"]')).toHaveLength(0);
+  });
+
+  it("distinguishes selected-mark SVG from Clock SVG when duration is shown", () => {
+    render(
+      <PurposeCards
+        label="Pathway"
+        value="a"
+        onChange={() => undefined}
+        purposes={[
+          { id: "a", title: "Alpha", description: "First", modules: "4 modules", time: "~25 min" },
+          {
+            id: "b",
+            title: "Beta",
+            description: "Second",
+            modules: "5 modules",
+            time: "Not yet timed",
+          },
+        ]}
+      />,
+    );
+    expect(cardLabel("Alpha").querySelectorAll('[data-part="selected-mark"]')).toHaveLength(1);
+    expect(cardLabel("Alpha").querySelectorAll("svg")).toHaveLength(2);
+    expect(cardLabel("Beta").querySelectorAll('[data-part="selected-mark"]')).toHaveLength(0);
+    expect(cardLabel("Beta").querySelectorAll("svg")).toHaveLength(1);
   });
 });

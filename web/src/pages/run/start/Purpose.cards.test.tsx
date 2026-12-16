@@ -7,9 +7,9 @@ afterEach(() => {
   cleanup();
 });
 
-const cards = (time?: (id: string) => string | undefined) =>
+const cards = (time: (id: string) => string | undefined) =>
   Object.entries(PATHWAYS).map(([id, p]) => {
-    const duration = time?.(id);
+    const duration = time(id);
     return {
       id,
       title: p.label,
@@ -76,7 +76,10 @@ describe("pathway cards", () => {
   });
 
   it("marks the selected card with the filled mark as well as colour", () => {
-    draw(cards(() => "~25 min"), "relative_value");
+    draw(
+      cards(() => "~25 min"),
+      "relative_value",
+    );
     const labelFor = (name: string) => screen.getByRole("radio", { name }).closest("label");
     const selected = screen.getByRole("radio", { name: PATHWAYS.relative_value?.label });
     const rvLabel = labelFor(PATHWAYS.relative_value?.label ?? "");
