@@ -155,7 +155,7 @@ function PerIssuerScores({ sector, rows }: { sector: string; rows: readonly Quer
         headers={["Issuer", ...active]}
         rows={scored.slice(0, 20).map((r) => [
           serviceText(r.name || r.key),
-          ...active.map((l) => (isScore(r.factors?.[l]) ? String(r.factors?.[l]) : "–")),
+          ...active.map((l) => (isScore(r.factors?.[l]) ? String(r.factors[l]) : "–")),
         ])}
       />
     </div>

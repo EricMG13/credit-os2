@@ -52,7 +52,7 @@ const monC = { outlooks: { Stable: 4 }, runStates: { Delivered: 4 } };
 const recs = { "Strong OW": 1, "Modest OW": 1, MW: 2 };
 const monitor = { ...monA, ...monB, ...monC, recommendations: recs };
 const query: Partial<QueryPayload> = { cohortStats, monitor };
-const rowBy = (tbl: ReturnType<typeof within>, name: RegExp) => tbl.getByRole("row", { name });
+const rowBy = (el: HTMLElement, name: RegExp) => within(el).getByRole("row", { name });
 
 describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
   it("AK-DG18: draws 1–5 dot strip, header count, partial counts, and 17 expanded", () => {
@@ -115,11 +115,11 @@ describe("Monitor design-grill answer key (AK-DG18 to AK-DG19)", () => {
     expect(heat.getByText(/Strong OW.*Modest OW/)).toBeVisible();
 
     click("Expand Sector fundamentals");
-    const sector = within(screen.getByRole("table", { name: "Sector dispersion" }));
+    const sector = screen.getByRole("table", { name: "Sector dispersion" });
     expect(rowBy(sector, /Technology/)).toHaveTextContent("Technology44.00x5.50x7.00x");
 
     click("Expand Ratings & index");
-    const buckets = within(screen.getByRole("table", { name: "Rating bucket breakdown" }));
+    const buckets = screen.getByRole("table", { name: "Rating bucket breakdown" });
     expect(rowBy(buckets, /^BB\b/)).toHaveTextContent("BB2Alpha Corp, Beta Labs");
     fireEvent.click(screen.getByRole("tab", { name: "Transitions" }));
     expect(screen.queryByText(/\bcomputed\b/i)).toBeNull();
