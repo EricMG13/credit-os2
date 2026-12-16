@@ -46,7 +46,7 @@ function countCells(rows: Props["rows"]) {
         row.finalRecommendation &&
         proposed !== row.finalRecommendation),
     );
-    const name = serviceText(row.name || row.key);
+    const name = serviceText(row.name?.trim() || "–");
     const rec = serviceText(row.finalRecommendation || proposed || "–");
     cell.issuers.push({ name, rec });
     cells.set(key, cell);
@@ -65,19 +65,21 @@ function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
       <WorkbenchTable
         label="Populated cell breakdown"
         headers={["Cell", "Issuers", "Recommendation"]}
+        wrapText
         rows={populated.map((c) => {
           const names = c.issuers.map((i) => i.name).join(", ");
           const recs = Array.from(new Set(c.issuers.map((i) => i.rec))).join(", ");
-          const recEl = (
-            <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
-              <span>{recs}</span>
-              {c.capped && <Badge size="sm" color="gray">Capped</Badge>}
-            </span>
-          );
           return [
             `C${String(c.credit)} × V${String(c.valuation)} (${String(c.count)})`,
-            <span key="n" className="wrap-anywhere whitespace-normal">{names}</span>,
-            recEl,
+            names,
+            <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
+              <span>{recs}</span>
+              {c.capped && (
+                <Badge size="sm" color="gray">
+                  Capped
+                </Badge>
+              )}
+            </span>,
           ];
         })}
       />
@@ -86,8 +88,6 @@ function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
 }
 
 const gridCls = "grid items-start gap-x-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]";
-const hdr = "pb-2 text-center text-small text-text-small-strong";
-const tableCls = "grid gap-1 text-center text-small";
 
 export function MonitorHeatmapCard({
   rows,
@@ -104,17 +104,16 @@ export function MonitorHeatmapCard({
       title={title}
       subtitle={showRec ? "Proposed · Issuer count · Select a cell to filter" : undefined}
       kind={showRec ? "chart" : "table"}
+      expandRevealsDetail
       expanded={expanded}
       onToggleExpand={onToggleExpand}
     >
       {showRec ? (
         <div className={expanded ? gridCls : undefined}>
-          <p className={expanded ? `${hdr} lg:col-start-1` : hdr}>Valuation score (1–5)</p>
-          <div
-            role="table"
-            aria-label={title}
-            className={expanded ? `${tableCls} lg:col-start-1` : tableCls}
-          >
+          <p className="pb-2 text-center text-small text-text-small-strong">
+            Valuation score (1–5)
+          </p>
+          <div role="table" aria-label={title} className="grid gap-1 text-center text-small">
             <div role="row" className="grid grid-cols-6 items-center gap-1">
               {["Credit score", ...levels].map((head, index) => (
                 <div

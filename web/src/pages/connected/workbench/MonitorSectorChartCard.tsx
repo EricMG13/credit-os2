@@ -23,7 +23,7 @@ const LI =
 export const fmtGrid = (v: string | number | null | undefined, u: string) =>
   serviceText(displayNumber(v == null ? null : String(v), u, "grid"));
 export const rowCcy = (r: QueryRow) =>
-  String(r.rv?.currency ?? r.rv?.Currency ?? r.currency ?? "")
+  String(r.rv?.Currency ?? r.rv?.currency ?? r.currency ?? "")
     .trim()
     .toUpperCase();
 const shift2 = (d: string) => {
@@ -31,19 +31,36 @@ const shift2 = (d: string) => {
   const [w = "0", f = ""] = b.split(".");
   return dec(`${s}${w}${f.padEnd(2, "0").slice(0, 2)}${f.slice(2) ? `.${f.slice(2)}` : ""}`);
 };
+const RATIO_KEYS = new Map([
+  ["net_debt_to_ebitda", ["net_lev", "net_leverage"]],
+  ["total_debt_to_ebitda", ["gross_lev", "gross_leverage"]],
+  ["ebitda_to_cash_interest", ["int_cov", "interest_cover"]],
+]);
+const dottedRatio = (key: string) => `cp1.ratio.${key}` as const;
 export function readRatio(
   r: QueryRow,
   p: string | null,
   ks: readonly string[],
   exp: "x" | "%",
 ): Item | null {
-  const src = p ? (r.ratios?.[p] ?? r.cp1?.ratios?.[p]) : r.cp1?.ratio;
-  const c = ks.map((k) => src?.[k]).find((x) => x?.value);
+  const [written = "", ...others] = ks;
+  const [metric = written, ...aliases] = RATIO_KEYS.get(written) ?? [written, ...others];
+  const keys = [written, metric, ...aliases];
+  const top = !p
+    ? [metric, written, ...aliases].map(dottedRatio).find((key) => Object.hasOwn(r, key))
+    : undefined;
+  const period = p ?? "null";
+  const fallback = p ? r.cp1?.ratios?.[p] : r.cp1?.ratio;
+  const src = r.ratios && Object.hasOwn(r.ratios, period) ? r.ratios[period] : fallback;
+  const nested = src && keys.find((key) => Object.hasOwn(src, key));
+  const c = top ? r[top] : nested ? src?.[nested] : undefined;
   const grain = c?.cohort_key;
   if (!c?.value || grain?.length !== 5 || !grain.every((part) => part?.trim())) return null;
+  const parts = p ? p.split(":") : null;
+  if (parts && (parts.length !== 2 || grain[0] !== parts[0] || grain[1] !== parts[1])) return null;
   const [raw, u] = [c.value.trim(), (c.unit ?? "").trim().toLowerCase()];
   const f = exp === "%" && fractionUnit(u);
-  const d = dec(f || u === "%" ? raw.replace(/%$/, "") : raw);
+  const d = dec(exp === "%" ? raw.replace(/%$/, "") : raw);
   const v = d === null ? null : f ? shift2(d) : !u || u === exp ? d : null;
   return { v, u: f ? "%" : u || exp, c: grain[4] ?? "", k: JSON.stringify(grain) };
 }
@@ -74,11 +91,13 @@ export function WorkbenchTable(p: {
   label: string;
   headers: readonly string[];
   rows?: readonly (readonly ReactNode[])[];
+  wrapText?: boolean;
   children?: ReactNode;
 }) {
+  const wrap = p.wrapText ? "[&_td]:wrap-anywhere [&_td]:whitespace-normal" : "";
   return (
     <div className="cs-cov-table-wrap" {...scrollRegion(true, p.label)}>
-      <table className="cs-cov-table tabular-nums" aria-label={p.label}>
+      <table className={`cs-cov-table tabular-nums ${wrap}`} aria-label={p.label}>
         <thead>
           <tr>
             {p.headers.map((h) => (
@@ -157,23 +176,30 @@ export function MonitorSectorChartCard(
   const eligible = p.rows.filter(isEligibleRun);
   const g = new Map<string, Item[]>();
   const groups = p.monitor?.sectors;
-  for (const r of eligible) {
+  for (const r of groups && !p.expanded ? [] : eligible) {
     const k = monitorSector(r, p.rvLoaded);
     const it = readItem(r, p.periodKey, active);
-    g.set(k, [...(g.get(k) ?? []), ...(it ? [it] : [])]);
+    const list = g.get(k) ?? [];
+    g.set(k, list);
+    if (it) list.push(it);
   }
   const items = (
     groups
       ? groups.map(({ sector, medians }) => {
           const cell = medians[active];
-          const rowStats = cohortMedian(g.get(sector) ?? [], unit);
+          const count = cell?.count ?? 0;
+          const rowStats = p.expanded ? cohortMedian(g.get(sector) ?? [], unit) : null;
+          const matched =
+            rowStats?.count === count &&
+            rowStats.median !== null &&
+            rowStats.median === dec(String(cell?.value).trim());
           return {
             sector,
-            count: cell?.count ?? 0,
+            count,
             median: cell?.value == null ? null : String(cell.value),
             display: fmtGrid(cell?.value, unit),
-            minDisplay: rowStats.minDisplay,
-            maxDisplay: rowStats.maxDisplay,
+            minDisplay: matched ? rowStats.minDisplay : "–",
+            maxDisplay: matched ? rowStats.maxDisplay : "–",
             traceId: cell?.traceId,
           };
         })
@@ -199,6 +225,9 @@ export function MonitorSectorChartCard(
   const n1 = !p.rvLoaded && "RV Book not loaded — grouped by run sector";
   const n2 = excl > 0 && `${String(excl)} unverified or preview excluded`;
   const note = [n1, n2].filter(Boolean).join(" · ");
+  const trace = (sector: string, id?: string, detail = "") => (
+    <MonitorTrace id={id} label={`${serviceText(sector)} ${label}${detail}`} onTrace={p.onTrace} />
+  );
   const lis = items.map(({ sector, count, median: mid, display, traceId }) => (
     <li key={sector} className={LI}>
       <span className="font-medium text-text-primary">{serviceText(sector)}</span>
@@ -207,7 +236,7 @@ export function MonitorSectorChartCard(
       </span>
       <span className={`flex items-center justify-end gap-1.5 text-right ${mid ? "" : M}`}>
         {mid ? serviceText(display) : "–"}
-        {mid && <MonitorTrace id={traceId} label={`${sector} ${label}`} onTrace={p.onTrace} />}
+        {mid && trace(sector, traceId)}
       </span>
       <span className={`min-w-14 text-right text-caption ${M}`}>
         {`n = ${String(count)}${count < 3 ? " (< 3)" : ""}`}
@@ -219,6 +248,7 @@ export function MonitorSectorChartCard(
       title="Sector fundamentals"
       subtitle={`${label} · n ≥ 3`}
       kind="chart"
+      expandRevealsDetail
       expanded={p.expanded}
       onToggleExpand={p.onToggleExpand}
     >
@@ -236,20 +266,16 @@ export function MonitorSectorChartCard(
               rows={items.map((item) => [
                 serviceText(item.sector),
                 String(item.count),
-                item.median ? serviceText(item.minDisplay) : "–",
+                serviceText(item.minDisplay),
                 item.median ? (
                   <span key="med" className="inline-flex items-center gap-1">
                     {serviceText(item.display)}
-                    <MonitorTrace
-                      id={item.traceId}
-                      label={`${item.sector} ${label}`}
-                      onTrace={p.onTrace}
-                    />
+                    {trace(item.sector, item.traceId, " dispersion median")}
                   </span>
                 ) : (
                   "–"
                 ),
-                item.median ? serviceText(item.maxDisplay) : "–",
+                serviceText(item.maxDisplay),
               ])}
             />
           </div>
