@@ -1,4 +1,6 @@
 import { Badge } from "@/components/base/badges/badges";
+import { serviceText } from "../api";
+import { WorkbenchTable } from "./MonitorSectorChartCard";
 import { isEligibleRun } from "./workbenchApi";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
 import type { HeatmapCell, QueryRow } from "./workbenchTypes";
@@ -19,12 +21,22 @@ type Props = {
 export const hasScorePair = ({ creditScore, valuationScore }: QueryRow) =>
   levels.includes(creditScore ?? 0) && levels.includes(valuationScore ?? 0);
 
+type CellInfo = {
+  credit: number;
+  valuation: number;
+  count: number;
+  capped: boolean;
+  issuers: { name: string; rec: string }[];
+};
+
 function countCells(rows: Props["rows"]) {
-  const cells = new Map<string, { count: number; capped: boolean }>();
+  const cells = new Map<string, CellInfo>();
   for (const row of rows) {
     if (!isEligibleRun(row) || !hasScorePair(row)) continue;
-    const key = `${String(row.creditScore)}:${String(row.valuationScore)}`;
-    const cell = cells.get(key) ?? { count: 0, capped: false };
+    const credit = row.creditScore as number;
+    const valuation = row.valuationScore as number;
+    const key = `${String(credit)}:${String(valuation)}`;
+    const cell = cells.get(key) ?? { credit, valuation, count: 0, capped: false, issuers: [] };
     const proposed = row.proposedRecommendation ?? row.rawCellRecommendation;
     cell.count += 1;
     cell.capped ||= Boolean(
@@ -34,10 +46,48 @@ function countCells(rows: Props["rows"]) {
         row.finalRecommendation &&
         proposed !== row.finalRecommendation),
     );
+    const name = serviceText(row.name?.trim() || "–");
+    const rec = serviceText(row.finalRecommendation || proposed || "–");
+    cell.issuers.push({ name, rec });
     cells.set(key, cell);
   }
   return cells;
 }
+
+const byCell = (a: CellInfo, b: CellInfo) => a.credit - b.credit || a.valuation - b.valuation;
+
+function HeatmapBreakdown({ cells }: { cells: Map<string, CellInfo> }) {
+  const populated = [...cells.values()].sort(byCell);
+  if (populated.length === 0) return null;
+  return (
+    <div className="mt-4 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
+      <h3 className="mb-2 text-small font-semibold text-text-primary">Populated cells</h3>
+      <WorkbenchTable
+        label="Populated cell breakdown"
+        headers={["Cell", "Issuers", "Recommendation"]}
+        wrapText
+        rows={populated.map((c) => {
+          const names = c.issuers.map((i) => i.name).join(", ");
+          const recs = Array.from(new Set(c.issuers.map((i) => i.rec))).join(", ");
+          return [
+            `C${String(c.credit)} × V${String(c.valuation)} (${String(c.count)})`,
+            names,
+            <span key="r" className="inline-flex flex-wrap items-center gap-1.5">
+              <span>{recs}</span>
+              {c.capped && (
+                <Badge size="sm" color="gray">
+                  Capped
+                </Badge>
+              )}
+            </span>,
+          ];
+        })}
+      />
+    </div>
+  );
+}
+
+const gridCls = "grid items-start gap-x-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]";
 
 export function MonitorHeatmapCard({
   rows,
@@ -54,11 +104,12 @@ export function MonitorHeatmapCard({
       title={title}
       subtitle={showRec ? "Proposed · Issuer count · Select a cell to filter" : undefined}
       kind={showRec ? "chart" : "table"}
+      expandRevealsDetail
       expanded={expanded}
       onToggleExpand={onToggleExpand}
     >
       {showRec ? (
-        <>
+        <div className={expanded ? gridCls : undefined}>
           <p className="pb-2 text-center text-small text-text-small-strong">
             Valuation score (1–5)
           </p>
@@ -130,7 +181,8 @@ export function MonitorHeatmapCard({
               </div>
             ))}
           </div>
-        </>
+          {expanded && <HeatmapBreakdown cells={cells} />}
+        </div>
       ) : (
         <p className="text-small text-text-small-strong">
           Select a recommendation reference to plot Credit Score × Valuation

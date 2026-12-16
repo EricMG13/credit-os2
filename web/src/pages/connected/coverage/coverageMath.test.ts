@@ -316,10 +316,10 @@ describe("a yield is read as written (R15-17)", () => {
     expect(g.median).toBe("6.02");
     expect(g.members.map((m) => m.distance)).toEqual(["-0.62", "0", "0.62"]);
     expect(marketTooltip("0.62", 3, "1L", "3 to 5 years", "B", "%")).toBe(
-      "+62bps vs median of 3 (1L · 3–5y · B), computed",
+      "+62bps vs median of 3 (1L · 3–5y · B)",
     );
     expect(marketTooltip("-0.62", 3, "1L", "3 to 5 years", "B", "%")).toBe(
-      "–62bps vs median of 3 (1L · 3–5y · B), computed",
+      "–62bps vs median of 3 (1L · 3–5y · B)",
     );
   });
   it("accepts one trailing percent sign and only for a percent measure", () => {
@@ -349,13 +349,13 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
     const a = g.members[0] as MarketGroup["members"][number];
     expect(a.distance).toBe("-0.25");
     expect(marketTooltip(a.distance, 3, "1L", "3 to 5 years", "B")).toBe(
-      "–<1bps vs median of 3 (1L · 3–5y · B), computed",
+      "–<1bps vs median of 3 (1L · 3–5y · B)",
     );
     expect(marketTooltip("0.25", 3, "1L", "3 to 5 years", "B")).toBe(
-      "+<1bps vs median of 3 (1L · 3–5y · B), computed",
+      "+<1bps vs median of 3 (1L · 3–5y · B)",
     );
     expect(marketTooltip("0", 3, "1L", "3 to 5 years", "B")).toBe(
-      "0bps vs median of 3 (1L · 3–5y · B), computed",
+      "0bps vs median of 3 (1L · 3–5y · B)",
     );
   });
   it("a fitted point 0.4bps off the line is worded as less than 1bps, a true zero stays on the line", () => {
@@ -386,7 +386,7 @@ describe("a distance that rounds to nothing is not drawn as zero (R15-19)", () =
 describe("plain-object lookups ignore Object.prototype (R15-19)", () => {
   it("a tenor named toString is printed as written", () => {
     expect(marketTooltip("5", 3, "1L", "toString", "B")).toBe(
-      "+5bps vs median of 3 (1L · toString · B), computed",
+      "+5bps vs median of 3 (1L · toString · B)",
     );
   });
 });

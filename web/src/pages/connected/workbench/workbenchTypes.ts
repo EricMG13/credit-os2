@@ -37,7 +37,7 @@ export type FilterNode =
   | { op: "is_missing"; field: string };
 export type SortSpec = { field: string; dir: "asc" | "desc" };
 type CohortKey = (string | null)[];
-type TypedCell = Record<"metric" | "period_label", string> & {
+export type TypedCell = Record<"metric" | "period_label", string> & {
   unit?: string | null;
   // The query carries Python's RatioValue projection, with Decimal serialized as text.
   value: string | null;
@@ -149,6 +149,7 @@ type RecCls = { class_name: string; recovery_pct: SN } & Partial<
 > &
   Partial<{ unit: string; is_fulcrum: boolean; stacked: boolean; gap_reason: S }>;
 export type QueryRow = {
+  [field: `cp1.ratio.${string}`]: TypedCell | null | undefined;
   key: string;
   issuerKey?: string;
   tranches?: QueryRow[];
