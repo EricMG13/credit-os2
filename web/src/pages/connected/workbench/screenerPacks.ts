@@ -238,16 +238,16 @@ export const DESK_RV_IDS: readonly string[] = [
 ];
 export function screenerColumnHelp({ id, unit }: ScreenerColumn, bands?: CreditBands) {
   if (DESK_RV_IDS.includes(id)) return DESK_RV_HELP;
-  if (id === "rating.rank") return "Composite of the agency ratings, computed.";
+  if (id === "rating.rank") return "Composite of the agency ratings.";
   if (id === "rv.Size") return "Size in the instrument’s currency and reported scale.";
   const metric = TEMP[id];
   const labels = metric && temperatureBandLabels(metric, bands);
   return (
     [
       unit && `Default unit: ${unit}.`,
-      labels && `A dot marks ${labels.warm} (amber) or ${labels.hot} (red).`,
+      labels && `Pastel shading marks ${labels.warm} (amber) or ${labels.hot} (red).`,
       id === "cp1.ratio.net_lev" &&
-        "△ above · ▽ below · ○ at the cohort median (computed; three or more issuers).",
+        "△ above · ▽ below · ○ at the cohort median (three or more issuers).",
     ]
       .filter(Boolean)
       .join(" ") || undefined

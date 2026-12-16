@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Interactive Credit Snapshot ICS-10 follow-up
+
+- **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.
+- **Fidelity checks.** Test-only commits `550f04941`, `9834006ff` and `ce4fdc555` on base `c44b7dcbb` pin the expected results. They check retained TransDigm and synthetic Northbridge instrument names at 1024, 1280 and 1440 px before and after a name edit, single-line names after a multiline paste, Mid provenance with one or two analyst quotes, the analyst Mid label in Reader, emulated print and reopened HTML, and a saved legacy blank with and without a populated baseline.
+- Not verified: the [pre-fix cloud run](https://github.com/EricMG13/credit-os2/actions/runs/49793500803), candidate CI, and candidate rendered critique are pending. The approved Codespace returned HTTP 402. The TransDigm fixture uses offline FY2024 evidence.
+
 ## 2026-12-16 — Section `app` both sweep (refactoring + optimization, branch `section_performance_optimization_sweep`, head `a8da3ed30`, base `a2bcef1fe`, `D-SW-1b`/`D-SW-2`/`D-SW-3`/`D-SW-4`)
 
 - **Scope:** Stage A (`REF-001` `70be2f79f` Python `module_outputs` provenance dedup; `REF-002` `00233487d` 11 TS/TSX clone cleanups across 12 `web/src/**` files) + Stage B (`PERF-001` `df10a90aa` `sources.py:enrich` targeted copy; `PERF-002` `7aa794292` `library.py` bulk `JOIN runs r` + content-addressed LRU + 7-predicate SQL CAS; `PERF-004` `7931e44c1` `run_activity.py` POSIX stat/descriptor-guarded cache with Windows bypass) + Stage C hardening (`c2c9c48a4`, `a8da3ed30`) + lean records (`docs/sweeps/both/runs/2026-12-16/*`). `PERF-003` (`EvidenceGaps` lazy split) blocked/deferred by synchronous answer keys (`answerKey.G6.test.tsx`, `gapReader.answerKey.test.tsx`). Folded PR slices: `REF-001` 560, `REF-002` 532, `PERF-001` 195, `PERF-002` 796, `PERF-004` 673 (all `<= 800`, 0 open-PR overlap with `#792–#809`, 0 answer-key edits, 0 new deps, USD 0 live spend).

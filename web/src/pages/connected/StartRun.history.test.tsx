@@ -69,10 +69,10 @@ async function reviewAndSubmit(submit: Promise<Response>) {
   await screen.findByRole("heading", { name: "Purpose" });
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   fireEvent.click(await screen.findByRole("button", { name: "Review run" }));
-  await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+  await screen.findByRole("button", { name: "Submit run" });
   fireEvent.click(screen.getByRole("checkbox", { name: /Approve: I have read this summary/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
 }
 
 const settle = () =>
@@ -95,7 +95,7 @@ it("keeps the review with Submit reachable when Back is pressed after an uncerta
   window.history.back();
   await settle();
   expect(screen.queryByRole("heading", { name: "More context" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Submit run" })).toBeInTheDocument();
 });
 
 const popTo = (place: string) => {
@@ -117,7 +117,7 @@ it("keeps the review when Back arrives after the lost reply but before the page 
   await settle();
   expect(screen.queryByRole("heading", { name: "More context" })).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent("Submitting again is safe.");
-  expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Submit run" })).toBeInTheDocument();
 });
 
 it("keeps the review when Back arrives after the run was started", async () => {
