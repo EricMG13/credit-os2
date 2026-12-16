@@ -163,6 +163,21 @@ export function CapitalStructureTable({
   const tdCell = (i: Instrument, f: CapField, p: string, b: string | null, w?: string) => (
     <td className="px-2">{cell(i, f, p, b, w)}</td>
   );
+  const instrumentName = (inst: Instrument) => {
+    const field = bindField(analyst.inputs, setAnalyst, capInstrumentKey(inst.id, "name"), inst.name);
+    return (
+      <EditableMultiline
+        label={`Instrument ${inst.name}`}
+        mode={mode}
+        rows={1}
+        displayClassName=""
+        {...field}
+        onChange={(next) => {
+          field.onChange(next.replace(/[\r\n]+/gu, " "));
+        }}
+      />
+    );
+  };
   const sharePct = (v: string | null) => <Share amount={parseNum(v)} ev={ev} />;
   const total = (label: string, value: ReactNode, share: ReactNode = "–") => (
     <tr key={label} className="border-t border-border-hairline font-medium">
@@ -272,18 +287,7 @@ export function CapitalStructureTable({
                   scope="row"
                   className={`py-1 pr-2 text-left font-normal ${edit ? "min-w-36" : ""}`}
                 >
-                  <EditableMultiline
-                    label={`Instrument ${inst.name}`}
-                    mode={mode}
-                    rows={1}
-                    displayClassName="wrap-anywhere"
-                    {...bindField(
-                      analyst.inputs,
-                      setAnalyst,
-                      capInstrumentKey(inst.id, "name"),
-                      inst.name,
-                    )}
-                  />
+                  {instrumentName(inst)}
                 </th>
                 {tdCell(inst, "currency", "Currency", inst.currency, "w-16")}
                 {tdCell(inst, "couponMargin", "Coupon / margin", inst.couponMargin)}
