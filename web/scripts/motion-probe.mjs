@@ -81,44 +81,80 @@ export async function withPrintMedia(page, readPrint) {
   }
 }
 
-export async function withDisclosurePrint(trigger, { fullHeight, open }, readPrint) {
+export function withDisclosurePrint(trigger, { fullHeight, open }, readPrint) {
+  return withMotionPrint(
+    trigger,
+    { kind: "disclosure", fullHeight, open, envelopeMs: ENVELOPE.duration * 1000 },
+    "Print did not catch two consecutive intermediate heights in the requested direction",
+    readPrint,
+  );
+}
+
+export function withTransformPrint(trigger, { selector, springMs }, readPrint) {
+  return withMotionPrint(
+    trigger,
+    { kind: "transform", selector, envelopeMs: springMs },
+    "Print did not catch two consecutive moving marker transforms",
+    readPrint,
+  );
+}
+
+async function withMotionPrint(trigger, target, missed, readPrint) {
   const page = trigger.page();
-  const limits = { fullHeight, open, envelopeMs: ENVELOPE.duration * 1000 };
-  const hold = await trigger.evaluateHandle((button, { fullHeight, open, envelopeMs }) => {
-    const id = button.getAttribute("aria-controls");
-    if (!id) throw new Error("Missing disclosure panel id for print");
+  const hold = await trigger.evaluateHandle((button, options) => {
+    const { kind, fullHeight, open, selector, envelopeMs } = options;
+    const id = kind === "disclosure" && button.getAttribute("aria-controls");
+    if (kind === "disclosure" && !id) throw new Error("Missing disclosure panel id for print");
     const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
     const nativeNow = performance.now.bind(performance);
-    const readHeight = () => document.getElementById(id)?.getBoundingClientRect().height;
     let startedAt;
     let lastNativeTime;
     let previousHeight;
+    let previousMarker;
+    let previousTransform;
     let now;
     let frame;
     let task;
     let outcome;
 
+    function moving() {
+      if (kind === "transform") {
+        const marker = button.querySelector(selector);
+        const transform = marker && getComputedStyle(marker).transform;
+        const displaced =
+          transform && transform !== "none" && !new DOMMatrixReadOnly(transform).isIdentity;
+        const changed =
+          displaced &&
+          marker === previousMarker &&
+          previousTransform !== undefined &&
+          transform !== previousTransform;
+        previousMarker = marker;
+        previousTransform = displaced ? transform : undefined;
+        return changed;
+      }
+      const height = document.getElementById(id)?.getBoundingClientRect().height;
+      const intermediate = height > 0.5 && height < fullHeight - 0.5;
+      const changed =
+        intermediate &&
+        previousHeight !== undefined &&
+        (open ? height > previousHeight : height < previousHeight);
+      previousHeight = intermediate ? height : undefined;
+      return changed;
+    }
+
     function nextFrame() {
       frame = requestAnimationFrame(() => {
         // Read after Motion's callbacks for this frame have applied their writes.
         task = setTimeout(() => {
-          const height = readHeight();
+          const changed = moving();
           const nativeTime = nativeNow();
           if (nativeTime - startedAt >= envelopeMs) {
             outcome = "missed";
             return;
           }
-          if (height > 0.5 && height < fullHeight - 0.5) {
-            if (
-              previousHeight !== undefined &&
-              (open ? height > previousHeight : height < previousHeight)
-            ) {
-              outcome = "held";
-              return;
-            }
-            previousHeight = height;
-          } else {
-            previousHeight = undefined;
+          if (changed) {
+            outcome = "held";
+            return;
           }
           const step = Math.min(1000 / 60, nativeTime - lastNativeTime);
           now = Math.min(now + step, nativeTime);
@@ -152,17 +188,13 @@ export async function withDisclosurePrint(trigger, { fullHeight, open }, readPri
         else delete performance.now;
       },
     };
-  }, limits);
+  }, target);
 
   try {
     await trigger.click();
     const outcome = await page.waitForFunction((sample) => sample.outcome, hold, { timeout: 1500 });
     try {
-      assert.equal(
-        await outcome.jsonValue(),
-        "held",
-        "Print did not catch two consecutive intermediate heights in the requested direction",
-      );
+      assert.equal(await outcome.jsonValue(), "held", missed);
     } finally {
       await outcome.dispose();
     }

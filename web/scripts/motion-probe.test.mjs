@@ -12,16 +12,24 @@ import {
   reducedState,
   sceneChecks,
   withDisclosurePrint,
+  withTransformPrint,
 } from "./motion-probe.mjs";
 
 const animationRoot = JSDOM.fragment("<section></section>").firstElementChild;
+const transformTarget = { selector: '[aria-current="page"] [data-motion]', springMs: 500 };
+const identity = "matrix(1, 0, 0, 1, 0, 0)";
 
 function disclosurePrintFixture(heightAt, screenError) {
+  return printFixture({ heightAt, screenError });
+}
+
+function printFixture({ heightAt, transformAt, screenError }) {
   const startedAt = 1000;
   let wall = startedAt;
   let listener;
   let frame;
   let task;
+  let handles = 0;
   const modes = [];
   const frames = [];
   const performance = Object.create({
@@ -35,13 +43,31 @@ function disclosurePrintFixture(heightAt, screenError) {
       height: heightAt(performance.now() - startedAt, wall - startedAt),
     }),
   };
-  const button = {
-    getAttribute: () => "panel",
+  const button = JSDOM.fragment(
+    '<button aria-controls="panel"><span data-motion></span></button>',
+  ).firstElementChild;
+  const marker = button.firstElementChild;
+  if (transformAt) marker.style.transform = transformAt(0);
+  const paintMarker = () => {
+    if (transformAt) marker.style.transform = transformAt(performance.now() - startedAt);
+  };
+  const getComputedStyle = (node) => {
+    assert.equal(node, marker);
+    return { transform: modes.at(-1) === "print" ? "none" : node.style.transform };
+  };
+  Object.assign(button, {
     addEventListener: (_, start) => (listener = start),
     removeEventListener: () => (listener = undefined),
-  };
+  });
   const sandbox = {
     document: { getElementById: () => panel },
+    DOMMatrixReadOnly: class {
+      constructor(value) {
+        assert.match(value, /^matrix\(1, 0, 0, 1, \d+, 0\)$/u);
+        this.isIdentity = value === identity;
+      }
+    },
+    getComputedStyle,
     performance,
     requestAnimationFrame: (next) => (frame = next),
     cancelAnimationFrame: () => (frame = undefined),
@@ -53,31 +79,42 @@ function disclosurePrintFixture(heightAt, screenError) {
     emulateMedia: async ({ media }) => {
       modes.push(media);
       wall += 500;
+      paintMarker();
       if (media === "screen" && screenError) throw screenError;
     },
-    waitForFunction: (read, hold) => ({ jsonValue: () => read(hold.sample), dispose() {} }),
+    waitForFunction: (read, hold) => {
+      handles += 1;
+      return { jsonValue: () => read(hold.sample), dispose: () => (handles -= 1) };
+    },
   };
   const trigger = {
     page: () => page,
     evaluateHandle: (setup, args) => {
       const sample = runInNewContext(`(${setup})(button, args)`, { ...sandbox, button, args });
-      return { sample, evaluate: (read) => read(sample), dispose() {} };
+      handles += 1;
+      return { sample, evaluate: (read) => read(sample), dispose: () => (handles -= 1) };
     },
     click: () => {
+      listener({ isTrusted: false });
+      assert.equal(Object.hasOwn(performance, "now"), false);
       listener({ isTrusted: true });
-      // One delayed frame, then 250 Hz native frames through the 200 ms deadline.
+      button.setAttribute("aria-current", "page");
+      // One delayed frame, then 250 Hz native frames through the sampling deadline.
       const firstIntervals = [0, 24];
-      for (let tick = 0; frame && tick < 60; tick++) {
+      const frameLimit = transformAt ? 125 : 60;
+      for (let tick = 0; frame && tick < frameLimit; tick++) {
         wall += firstIntervals[tick] ?? 4;
         const run = frame;
         frame = undefined;
         run();
         const before = performance.now();
-        const { height } = panel.getBoundingClientRect();
+        paintMarker();
+        const height = heightAt && panel.getBoundingClientRect().height;
+        const transform = transformAt && getComputedStyle(marker).transform;
         const read = task;
         task = undefined;
         read();
-        frames.push({ wall, height, before, after: performance.now() });
+        frames.push({ wall, height, transform, before, after: performance.now() });
       }
     },
   };
@@ -87,6 +124,10 @@ function disclosurePrintFixture(heightAt, screenError) {
     frames,
     modes,
     performance,
+    inlineTransform: () => marker.style.transform,
+    computedTransform: () => getComputedStyle(marker).transform,
+    paintMarker,
+    pendingHandles: () => handles,
     nativeNow: () => wall,
     pending: () => [listener, frame, task],
   };
@@ -176,6 +217,57 @@ test("still, wrong-way and interrupted height samples cannot start a print readi
     );
     assert.deepEqual(modes, []);
   }
+});
+
+test("transform print retains the second moving matrix through 500 ms of driver latency", async () => {
+  const transformAt = (elapsed) =>
+    elapsed === 0 || elapsed >= 500
+      ? identity
+      : `matrix(1, 0, 0, 1, ${500 - Math.floor(elapsed)}, 0)`;
+  const fixture = printFixture({ transformAt });
+  const { trigger, frames, modes, performance, nativeNow } = fixture;
+  assert.equal(fixture.computedTransform(), identity);
+  const printed = await withTransformPrint(trigger, transformTarget, () => {
+    assert.equal(nativeNow(), frames.at(-1).wall + 500);
+    assert.equal(
+      transformAt(nativeNow() - 1000),
+      identity,
+      "the spring would otherwise be at rest",
+    );
+    assert.equal(fixture.computedTransform(), "none", "print CSS suppresses the live transform");
+    return fixture.inlineTransform();
+  });
+  const first = "matrix(1, 0, 0, 1, 484, 0)";
+  const second = "matrix(1, 0, 0, 1, 480, 0)";
+  const transforms = frames.map(({ transform }) => transform);
+  assert.deepEqual(transforms, [identity, identity, first, second]);
+  assert.equal(printed, second);
+  assert.deepEqual(modes, ["print", "screen"]);
+  assert.equal(Object.hasOwn(performance, "now"), false);
+  assert.equal(performance.now(), frames.at(-1).wall + 1000);
+  assert.equal(performance.now(), nativeNow());
+  fixture.paintMarker();
+  assert.equal(fixture.computedTransform(), identity);
+  assert.deepEqual(fixture.pending(), [undefined, undefined, undefined]);
+  assert.equal(fixture.pendingHandles(), 0);
+});
+
+test("a permanently displaced marker cannot authorize print", async () => {
+  const resting = "matrix(1, 0, 0, 1, 12, 0)";
+  const fixture = printFixture({ transformAt: () => resting });
+  const { trigger, frames, modes, performance, nativeNow } = fixture;
+  assert.equal(fixture.computedTransform(), resting);
+  await assert.rejects(
+    withTransformPrint(trigger, transformTarget, () => assert.fail("Unexpected print reading")),
+    { actual: "missed", message: /Print did not catch two consecutive moving marker transforms/u },
+  );
+  assert.ok(frames.every(({ transform }) => transform === resting));
+  assert.equal(frames.at(-1).wall, 1500);
+  assert.deepEqual(modes, []);
+  assert.equal(Object.hasOwn(performance, "now"), false);
+  assert.equal(performance.now(), nativeNow());
+  assert.deepEqual(fixture.pending(), [undefined, undefined, undefined]);
+  assert.equal(fixture.pendingHandles(), 0);
 });
 
 test("the connected proof samples Start after its form is ready and before leaving it", async () => {
