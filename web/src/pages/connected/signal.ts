@@ -132,7 +132,7 @@ export function tone(
   const row = ruleOfKey(key);
   if (!row) return "none";
   // Without endpoints the two-argument form reads the fixed direction table alone.
-  // Display callers pass the pair; the three multiples need both at or above zero.
+  // Display callers pass the pair; the four multiples need both at or above zero.
   const alone = current === undefined && prior === undefined;
   return judge(
     row,

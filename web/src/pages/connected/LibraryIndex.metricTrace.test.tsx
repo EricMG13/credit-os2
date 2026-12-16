@@ -125,7 +125,7 @@ it("keeps the preview reason visible and offers no Start run on a read-only prev
   expect(screen.getByText("Retained test record.")).toBeVisible();
 });
 
-it("DG2-F1: Library numeric cells omit traces while HeadlineFigures keeps them", async () => {
+it("DG2-F1: Library numeric cells omit traces", async () => {
   const fetch = serve(fixture(), {
     securedLeverage: {
       key: "secured_leverage",

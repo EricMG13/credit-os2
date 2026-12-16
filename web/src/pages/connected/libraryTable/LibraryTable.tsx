@@ -107,7 +107,7 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
       currentPeriod: figure.period,
       priorValue: prior.value,
     }) ?? changeText(change, figure.unit);
-  const text = fullText.replace(/\s+YoY$/u, "");
+  const text = fullText.endsWith(" YoY") ? fullText.slice(0, -4) : fullText;
   const moved = tone(figure.key, change, figure.value, prior.value);
   const name = FIGURE_NAMES[figure.key] ?? figure.key;
   const verdict = moved === "better" || moved === "worse" ? `, ${moved}` : "";

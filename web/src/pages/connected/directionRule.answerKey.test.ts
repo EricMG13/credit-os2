@@ -6,7 +6,7 @@
 //
 //   export interface DirectionRule {
 //     direction: "lower" | "higher";
-//     endpointRule: boolean; // true only for the three multiples: both endpoints read, neither below zero
+//     endpointRule: boolean; // true only for the four multiples: both endpoints read, neither below zero
 //     keys: string[]; // every tone() key of the row
 //     fields: string[]; // every Coverage field id of the row (module ids and typed ids), [] for none
 //   }
@@ -286,7 +286,7 @@ const E: readonly [string, string, string | undefined, string | undefined, Tone]
   ["cash", "5", "10", "5", "none"],
 ];
 
-describe("E: movedColour takes the rule for the three multiples", () => {
+describe("E: movedColour takes the rule for the four multiples", () => {
   it.each(E)(
     "movedColour(%s, %s, %s, %s).tone is %s",
     (metric, change, current, prior, expected) => {

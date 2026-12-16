@@ -5,7 +5,7 @@
  */
 export interface DirectionRule {
   direction: "lower" | "higher";
-  /** True only for the three multiples: both endpoints read, neither below zero (zero is judged). */
+  /** True only for the four multiples: both endpoints read, neither below zero (zero is judged). */
   endpointRule: boolean;
   /** Every `tone()` key of the row. */
   keys: string[];
@@ -26,6 +26,7 @@ export const DIRECTION_RULES: readonly DirectionRule[] = [
     keys: ["net_leverage"],
     fields: ["cp-1/leverage/net-debt-ebitda", "cp-1/coverage-data/net-leverage"],
   },
+  // Library-only metric today; empty `fields` keeps exact Coverage/Python table parity.
   { direction: "lower", endpointRule: true, keys: ["secured_leverage"], fields: [] },
   {
     direction: "higher",
