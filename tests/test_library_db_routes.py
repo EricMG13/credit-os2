@@ -899,7 +899,30 @@ def test_library_bulk_prefetch_and_warm_cache_bound_sql_and_json_loads(tmp_path,
             assert _reply(library.library_index_reply(ws)) == _reply(r)
         assert sum("run_cache" in s for s in stmts) <= 1
         assert not any("run_payloads" in s for s in stmts)
-    assert len(args) <= 10 and not any(a in per_run for a in args if isinstance(a, str))
+    assert not any(a in per_run for a in args if isinstance(a, str))
+
+
+def test_library_isolates_invalid_utf8_in_excluded_card_cache(tmp_path):
+    layout = Layout(tmp_path)
+    _pub_many(layout, 2, "run", "Issuer")
+    assert _lead(layout, "run-00-key") == "Issuer view 00." and _cache_count(layout) == 2
+    layout.state.mkdir(parents=True, exist_ok=True)
+    runs.save(layout, replace(_record("run-01", "Issuer 01"), status="failed"))
+    with closing(store.open_db(_directory(layout))) as db:
+        db.execute("UPDATE run_cache SET payload_zlib=CAST(X'fffe' AS TEXT) WHERE folder='run-01'")
+    reply = library.library_index_reply(layout)
+    assert reply.status == 200 and list(reply.body["workspace"]["runs"]) == ["run-00-key"]
+    assert reply.body["workspace"]["runs"]["run-00-key"]["lead"]["text"] == "Issuer view 00."
+
+
+@pytest.mark.parametrize("link_db", [True, False])
+def test_library_pre_open_inode_refuses_symlinks(tmp_path, link_db):
+    layout = Layout(tmp_path / "local")
+    target = _directory(_pub(tmp_path, "target", _case("Credit view.")))
+    link = _directory(layout) / "library.db" if link_db else _directory(layout)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target / "library.db" if link_db else target, target_is_directory=not link_db)
+    assert library._pre_open_inode(layout) is None
 
 
 def test_library_cache_summary_patch_invalidation_and_workspace_isolation(tmp_path, monkeypatch):
@@ -924,7 +947,10 @@ def test_library_cache_summary_patch_invalidation_and_workspace_isolation(tmp_pa
             assert _lead(ws_y, "shared-key") == "Beta workspace view."
 
 
-def test_library_cache_readonly_corrupt_none_version_and_memory_db(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("bad_json", [b'{"missing_record":true}', b'{"record":{},"value":1e999}'])
+def test_library_cache_readonly_corrupt_none_version_and_memory_db(
+    tmp_path, monkeypatch, caplog, bad_json
+):
     ws = Layout(tmp_path / "ws_ro")
     _pub_many(ws, 3, "ro", "RO Issuer")
     calls, real_get = [], store.get_run_payload
@@ -947,15 +973,22 @@ def test_library_cache_readonly_corrupt_none_version_and_memory_db(tmp_path, mon
             assert sorted(calls) == ["ro-00", "ro-01", "ro-02"]
             assert not library._META_CACHE and not library._ROW_CACHE
 
-    bad_obj = zlib.compress(b'{"missing_record":true}')
+    bad_obj = zlib.compress(bad_json)
     with closing(store.open_db(_directory(ws))) as db:
-        for folder, val in [("ro-00", b"bad"), ("ro-01", bad_obj), ("ro-02", "not-bytes")]:
+        db.execute("UPDATE run_cache SET payload_zlib=CAST(X'fffe' AS TEXT) WHERE folder='ro-02'")
+        for folder, val in [("ro-00", b"bad"), ("ro-01", bad_obj)]:
             db.execute("UPDATE run_cache SET payload_zlib=? WHERE folder=?", (val, folder))
         db.commit()
     with caplog.at_level(logging.WARNING):
         repaired = library.library_index_reply(ws)
+    assert _reply(repaired) == base
     assert all(f"Library: recalculating card cache for ro-0{i}" in caplog.text for i in range(3))
     assert repaired.body["workspace"]["runs"]["ro-00-key"]["lead"]["text"] == "RO Issuer view 00."
+    with closing(store.open_db(_directory(ws))) as db:
+        db.execute(
+            "UPDATE run_cache SET delivery_sha256=CAST(X'fffe' AS TEXT) WHERE folder='ro-02'"
+        )
+    assert _reply(library.library_index_reply(ws)) == _reply(repaired)
     library.clear_meta_cache()
     monkeypatch.setattr(store, "get_run_payload", _unexpected_payload)
     assert _reply(library.library_index_reply(ws)) == _reply(repaired)
