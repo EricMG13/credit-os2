@@ -2,6 +2,7 @@
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { SnapshotApp } from "./SnapshotApp";
+import { hasForbiddenKey, isForbiddenKey } from "./engines/editableFields";
 import { DRIVER_IDS } from "./engines/modelEngine";
 import { MAX_CHECKPOINTS } from "./engines/modelHistory";
 import type { AnalystState, SnapshotPayload } from "./types";
@@ -41,7 +42,7 @@ const MAX_CHECKPOINT_NAME = 120;
 
 function validateDriverNumbers(map: unknown, path: string): Record<string, number> | undefined {
   if (map === undefined) return undefined;
-  if (!isPlainObject(map)) {
+  if (!isPlainObject(map) || hasForbiddenKey(map)) {
     throw new Error(`The saved analyst state has invalid ${path}`);
   }
   for (const [driver, value] of Object.entries(map)) {
@@ -57,11 +58,11 @@ function validateYearOverrides(
   path: string,
 ): Record<string, Record<string, number>> | undefined {
   if (map === undefined) return undefined;
-  if (!isPlainObject(map)) {
+  if (!isPlainObject(map) || hasForbiddenKey(map)) {
     throw new Error(`The saved analyst state has invalid ${path}`);
   }
   for (const [driver, years] of Object.entries(map)) {
-    if (!VALID_DRIVERS.has(driver) || !isPlainObject(years)) {
+    if (!VALID_DRIVERS.has(driver) || !isPlainObject(years) || hasForbiddenKey(years)) {
       throw new Error(`The saved analyst state has invalid ${path}.${driver}`);
     }
     for (const [yearKey, value] of Object.entries(years)) {
@@ -79,14 +80,14 @@ interface ForecastYearCounts {
 }
 
 function validateCaseAssumptions(side: unknown, path: string, yearCount: number): void {
-  if (!isPlainObject(side)) {
+  if (!isPlainObject(side) || hasForbiddenKey(side)) {
     throw new Error(`The saved analyst state has invalid ${path}`);
   }
   if (typeof side["cashSweep"] !== "boolean") {
     throw new Error(`The saved analyst state has invalid ${path}.cashSweep`);
   }
   const deltas = side["deltas"];
-  if (!isPlainObject(deltas)) {
+  if (!isPlainObject(deltas) || hasForbiddenKey(deltas)) {
     throw new Error(`The saved analyst state has invalid ${path}.deltas`);
   }
   for (const [driver, list] of Object.entries(deltas)) {
@@ -153,13 +154,17 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
 }
 
 function validateManualOverrides(value: unknown, path: string): void {
-  if (!isPlainObject(value) || !Object.values(value).every(isFiniteNumber)) {
+  if (
+    !isPlainObject(value) ||
+    hasForbiddenKey(value) ||
+    !Object.values(value).every(isFiniteNumber)
+  ) {
     throw new Error(`The saved analyst state has invalid ${path}`);
   }
 }
 
 function validateAssumptions(value: unknown, path: string, yearCounts: ForecastYearCounts): void {
-  if (!isPlainObject(value)) {
+  if (!isPlainObject(value) || hasForbiddenKey(value)) {
     throw new Error(`The saved analyst state has invalid ${path}`);
   }
   validateCaseAssumptions(value["base"], `${path}.base`, yearCounts.base);
@@ -173,7 +178,7 @@ function validateCheckpoints(checkpoints: unknown, yearCounts: ForecastYearCount
   const seenIds = new Set<string>();
   checkpoints.forEach((entry, index) => {
     const itemPath = `checkpoints[${String(index)}]`;
-    if (!isPlainObject(entry)) {
+    if (!isPlainObject(entry) || hasForbiddenKey(entry)) {
       throw new Error(`The saved analyst state has invalid ${itemPath}`);
     }
     const id = entry["id"];
@@ -200,6 +205,9 @@ function validateAnalystFields(
   data: Record<string, unknown>,
   yearCounts: ForecastYearCounts,
 ): void {
+  if (hasForbiddenKey(data)) {
+    throw new Error("The saved analyst state has invalid keys");
+  }
   if (
     data["initialMode"] !== undefined &&
     data["initialMode"] !== "edit" &&
@@ -217,7 +225,12 @@ function validateAnalystFields(
       throw new Error("The saved analyst state has invalid portfolios");
     }
     for (const [key, entry] of Object.entries(data["portfolios"])) {
-      if (!isPlainObject(entry) || typeof entry["confirmed"] !== "boolean") {
+      if (
+        isForbiddenKey(key) ||
+        !isPlainObject(entry) ||
+        hasForbiddenKey(entry) ||
+        typeof entry["confirmed"] !== "boolean"
+      ) {
         throw new Error(`The saved analyst state has invalid portfolios.${key}`);
       }
       const view = entry["view"];
@@ -233,6 +246,7 @@ function validateAnalystFields(
   if (data["inputs"] !== undefined) {
     if (
       !isPlainObject(data["inputs"]) ||
+      hasForbiddenKey(data["inputs"]) ||
       !Object.values(data["inputs"]).every((value) => typeof value === "string")
     ) {
       throw new Error("The saved analyst state has invalid inputs");
