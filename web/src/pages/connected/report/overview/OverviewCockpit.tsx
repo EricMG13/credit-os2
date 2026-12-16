@@ -75,7 +75,7 @@ type RailProps = {
 
 export function ResourcesRail({ workbookAvailable, options, recommendationReview }: RailProps) {
   const items = [
-    ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "XLSX" }] : []),
+    ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "HTML" }] : []),
     ...options.map((o) => ({ ...o, tag: "Print" })),
     { id: "", name: "Open Deliverables", tag: "→" },
   ];
