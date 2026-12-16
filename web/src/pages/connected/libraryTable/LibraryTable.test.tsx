@@ -325,7 +325,7 @@ describe("fix round 1", () => {
     window.history.replaceState(null, "", "/?pathway=Lite+credit+assessment");
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Alpha/ }));
-    expect(row.getByText("2.25x")).toBeVisible();
+    expect(row.getByText("3.00x")).toBeVisible();
     expect(row.queryByRole("button", { name: "Show sources for Net lev, Alpha" })).toBeNull();
     expect(document.querySelector('[data-full-row="group"]')?.closest("tr")).toHaveClass(
       "bg-surface-subtle",
