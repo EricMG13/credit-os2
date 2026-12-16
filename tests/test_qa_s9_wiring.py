@@ -40,9 +40,8 @@ def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch, layer
     out, run = _run(hybrid, "prepared")
     (out / "workflow.json").write_bytes(hybrid.manifest.read_bytes())
     assert run().is_file()
-    assert tuple(hybrid.calls) == (
-        ("CP-0", "CP-1", "CP-1A", "CP-5QL1", "CP-5") if layer else ORDER
-    )
+    expected_calls = ("CP-0", "CP-1", "CP-1A", "CP-5QL1", "CP-5") if layer else ORDER
+    assert tuple(hybrid.calls) == expected_calls
     done = json.loads(next(out.glob("completed-*.json")).read_text())
     assert set(done["modules"]) == {"CP-0", "CP-1", "CP-1A", "CP-5"}  # no audit is delivered
     assert set(done["module_execution"]) == set(done["modules"])
@@ -98,11 +97,15 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("high", "qa_and_cp5", "total", "cap"),
-    [((), "2.94", "4.20", 12), (("CP-5",), "3.64", "4.90", 13), (("CP-1A",), "3.48", "4.85", 13)],
+    ("high", "qa_and_cp5", "total_and_cap"),
+    [
+        ((), "2.94", ("4.20", 12)),
+        (("CP-5",), "3.64", ("4.90", 13)),
+        (("CP-1A",), "3.48", ("4.85", 13)),
+    ],
 )
 def test_layer_custom_estimate_rounds_after_pricing_one_audit(
-    tmp_path, monkeypatch, high, qa_and_cp5, total, cap
+    tmp_path, monkeypatch, high, qa_and_cp5, total_and_cap
 ):
     Hybrid(tmp_path, monkeypatch, layer=True)
     estimate = cpos_launch.prepare(
@@ -116,6 +119,7 @@ def test_layer_custom_estimate_rounds_after_pricing_one_audit(
         high_modules=high,
     ).estimate
     assert estimate is not None
+    total, cap = total_and_cap
     assert estimate.rows[-1].figure == Decimal(qa_and_cp5)
     assert (estimate.total, estimate.hold, estimate.cap) == (Decimal(total), Decimal("7.17"), cap)
 

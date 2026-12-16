@@ -1795,7 +1795,7 @@ def _validate_manifest_tasks(
         raise TypeError("launcher manifest has no instructions object")
     hybrid = record.get("cp5_hybrid", False)
     if not isinstance(hybrid, bool):
-        raise ValueError("launcher manifest has an invalid cp5_hybrid flag")
+        raise TypeError("launcher manifest has an invalid cp5_hybrid flag")
     mode = record.get("cp5_hybrid_mode")
     if mode is not None and (not hybrid or mode not in ("layer", "per_module")):
         raise ValueError("launcher manifest has an invalid cp5_hybrid_mode")

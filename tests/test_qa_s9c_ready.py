@@ -538,9 +538,7 @@ def test_live_binding_requires_exact_audit_check_for_cp5_hybrid(tmp_path, monkey
             cpos.run_handoffs(manifest, run_dir, execute=executor, check=hybrid.base)
 
 
-@pytest.mark.parametrize(
-    ("module", "expected"), [("CP-1A", "CP-5QL1"), ("CP-5", "CP-5QL1")]
-)
+@pytest.mark.parametrize(("module", "expected"), [("CP-1A", "CP-5QL1"), ("CP-5", "CP-5QL1")])
 def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(
     tmp_path, monkeypatch, capsys, module, expected
 ):
@@ -868,7 +866,7 @@ def test_layer_preset_initial_and_remaining_estimates(tmp_path, monkeypatch, cas
     high = tuple(BALANCED) if balanced else ()
     below = Decimal(total) - Decimal("0.01")
     monkeypatch.setattr(cpos_cp5_plan, "PATHWAY_CAP_USD", {pathway: below})
-    with pytest.raises(LaunchRefused, match=rf"USD {total} in all"):
+    with pytest.raises(cpos_launch.LaunchRefused, match=rf"USD {total} in all"):
         cpos_launch.prepare(context, sources, out, high_modules=high, **options)
     monkeypatch.setattr(cpos_cp5_plan, "PATHWAY_CAP_USD", {pathway: Decimal(total)})
     prepared = cpos_launch.prepare(context, sources, out, high_modules=high, **options)
