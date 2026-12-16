@@ -4030,10 +4030,9 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="at most N independent modules in flight at once, each one provider session: "
-        f"default {MODULE_WIDTH} (one at a time), or "
-        f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
-        "live provider",
+        help="at most N independent modules in flight at once (waiting requests count in host "
+        f"mode); default {MODULE_WIDTH} (one at a time), overridden by {PARALLEL_VARIABLE} "
+        "when no flag is given; widths above one have yet to be tested against a live provider",
     )
     parser.add_argument(
         "--no-library",
@@ -4196,7 +4195,6 @@ def _refuse_host_options(args: argparse.Namespace) -> None:
             "--web-lookup": args.web_lookup != "default",
             "--web-host": bool(args.web_host),
             "--signal-root": args.signal_root is not None,
-            "--parallel-modules": args.parallel_modules is not None,
             "--reading-notes": args.reading_notes is not None,
             "--approved-history": args.approved_history is not None,
             "--test-assume-distress": args.test_assume_distress,
@@ -4207,11 +4205,12 @@ def _refuse_host_options(args: argparse.Namespace) -> None:
 
 def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
     """``--config host``: prepare, then one step of the host loop (`cpos_launch_host.run_host`).
-    Reads no key, ruling or `PARALLEL_VARIABLE` and builds no adapter."""
+    Reads the module width, uses no provider credentials and builds no adapter."""
     try:
         if not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         _refuse_host_options(args)
+        width = module_width(args.parallel_modules, os.environ) or 1
         context = load_context(Path(args.context).expanduser().read_bytes())
         refuse_deactivated(context.run.pathway)
         prepared = prepare(
@@ -4230,11 +4229,14 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
         print(error, file=sys.stderr)
         return 2
     print(_readiness(prepared, HOST), flush=True)
+    if width > 1:
+        print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
     return run_host(
         prepared.manifest,
         prepared.directory,
         check=checker(prepared.layout),
         refresh_library=None if args.no_library else _refresh_library,
+        width=width,
     )
 
 
