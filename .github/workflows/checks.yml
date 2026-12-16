@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Scope the disposable macOS timing runners to the selected revision of the integration draft.
-  CREDIT_OS_W3_LOCAL_FRAMES: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_MAC_HEAD && vars.CREDIT_OS_W3_MAC_LABEL != '' }}
+  # Scope the disposable L4 timing runners to the selected revision of the integration draft.
+  CREDIT_OS_W3_L4_FRAMES: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_L4_HEAD && vars.CREDIT_OS_W3_L4_LABEL != '' }}
 
 jobs:
   changed-code:
@@ -157,7 +157,7 @@ jobs:
         if: steps.browser.outputs.connected == 'true'
         run: |
           mode=full
-          if [[ "$CREDIT_OS_W3_LOCAL_FRAMES" == "true" ]]; then mode=functional; fi
+          if [[ "$CREDIT_OS_W3_L4_FRAMES" == "true" ]]; then mode=functional; fi
           npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --mode "$mode" --out ../proof-artifacts/front
       - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
@@ -187,8 +187,8 @@ jobs:
 
   web-front-frames:
     name: signed-out frame timing (${{ matrix.browser }})
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_MAC_HEAD && vars.CREDIT_OS_W3_MAC_LABEL != '' }}
-    runs-on: ${{ format('{0}-{1}', vars.CREDIT_OS_W3_MAC_LABEL, matrix.browser) }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 793 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha == vars.CREDIT_OS_W3_L4_HEAD && vars.CREDIT_OS_W3_L4_LABEL != '' }}
+    runs-on: ${{ format('{0}-{1}', vars.CREDIT_OS_W3_L4_LABEL, matrix.browser) }}
     permissions:
       contents: read
     timeout-minutes: 15
@@ -204,7 +204,7 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix web ci
-      - name: Measure the signed-out page with live WebGL on Metal
+      - name: Measure the signed-out page with live WebGL on the NVIDIA L4
         run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --mode frames --out ../proof-artifacts/front
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -229,7 +229,7 @@ jobs:
         run: |
           echo "web-static: $STATIC, web-browser: $BROWSERS, web-front-frames: $FRAMES"
           [[ "$STATIC" == "success" && "$BROWSERS" == "success" ]]
-          if [[ "$CREDIT_OS_W3_LOCAL_FRAMES" == "true" ]]; then
+          if [[ "$CREDIT_OS_W3_L4_FRAMES" == "true" ]]; then
             [[ "$FRAMES" == "success" ]]
           else
             [[ "$FRAMES" == "skipped" ]]

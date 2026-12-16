@@ -1155,7 +1155,7 @@ const placeIn = (id) => {
 // Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
 // the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
 // cannot pass by keeping its canvas visible.
-async function proveFrames(browser, base, requireMetal) {
+async function proveFrames(browser, base, requireL4) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
     reducedMotion: "no-preference",
@@ -1172,7 +1172,7 @@ async function proveFrames(browser, base, requireMetal) {
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
-  if (requireMetal) {
+  if (requireL4) {
     const renderer = await page
       .locator("canvas.dotfield")
       .first()
@@ -1184,9 +1184,9 @@ async function proveFrames(browser, base, requireMetal) {
     console.log("Front proof WebGL renderer:", renderer);
     record(
       "1920x1080",
-      "frame sampling uses the Apple Metal GPU",
+      "frame sampling uses ANGLE Vulkan on the NVIDIA L4",
       true,
-      typeof renderer === "string" && /ANGLE.*Metal.*Apple/iu.test(renderer),
+      typeof renderer === "string" && /ANGLE.*Vulkan.*NVIDIA L4\b/iu.test(renderer),
       "",
     );
   }
@@ -1243,9 +1243,9 @@ async function proveFrames(browser, base, requireMetal) {
       "",
     );
     if (!valid.every(Boolean)) continue;
-    if (requireMetal) {
+    if (requireL4) {
       console.log(frameResult.words, `(${place})`);
-      record("1920x1080", `${place}: Metal timing sample is judged`, true, frameResult.judged, "");
+      record("1920x1080", `${place}: L4 timing sample is judged`, true, frameResult.judged, "");
     }
     record("1920x1080", `${place}: ${frameResult.words}`, true, frameResult.pass, "", {
       judged: frameResult.judged,
@@ -1618,7 +1618,10 @@ async function main() {
     browser = await chromium.launch({
       channel,
       ignoreDefaultArgs: ["--disable-back-forward-cache"],
-      args: mode === "frames" ? ["--enable-gpu", "--use-angle=metal"] : [],
+      args:
+        mode === "frames"
+          ? ["--enable-gpu", "--use-gl=angle", "--use-angle=vulkan", "--enable-features=Vulkan"]
+          : [],
     });
     const version = browser.version();
     const base = `http://127.0.0.1:${port}`;
