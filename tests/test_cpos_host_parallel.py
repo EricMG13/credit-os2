@@ -658,6 +658,21 @@ def test_waiting_requests_leave_room_for_a_later_recheck(graph_base, tmp_path, m
     assert announced == {"A", "G", "B", "C"}
 
 
+def test_waiting_producer_starts_before_its_consumer_can_recheck(
+    graph_base: cpos.HandoffPlan, tmp_path: Path
+) -> None:
+    loop = _failure_loop(graph_base, tmp_path, ("P", "X"), _park, execution="host-session")
+    loop.producers = {"P": set(), "X": {"P"}}
+    loop.host_waiting = frozenset({"P"})
+    loop.host_answered = frozenset({"X"})
+
+    with pytest.raises(ModulesParked) as raised:
+        loop.run(2)
+    assert raised.value.modules == ("P",)
+    assert set(loop.flights) == {"P"}
+    assert not loop.selected
+
+
 def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str | None = None):
     ordered, reads, asked = graph
     request = base.model_copy(

@@ -1623,7 +1623,10 @@ class _ModuleLoop:
 
     def _rechecks_left(self) -> bool:
         return any(
-            module not in self.flights and not (self._transitive_producers(module) & self.parked)
+            module not in self.flights
+            and self._transitive_producers(module).isdisjoint(
+                self.parked | (self.host_waiting - self.flights.keys())
+            )
             for module in self.host_answered
         )
 
