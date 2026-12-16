@@ -12,7 +12,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from deploy_vii.registry import dependencies, plan
 from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
@@ -25,14 +24,14 @@ from deploy_workflow.intel.news_pack import (
 from deploy_workflow.library_index import Refused, chain_execution, read_inside
 from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.pricing import money_text
-from deploy_workflow.owners.cpos import request_fingerprint
 from deploy_workflow.owners.cpos_launch import METHODS
 from deploy_workflow.run_events import EVENTS, CheckerReason, progress, read_events
 from deploy_workflow.run_start import submissions
 
 from . import run_metadata
-from .library_cards import response_assessment
 from .run_metadata import execution, library_admission, module_outputs
+
+_DEFAULT_MODULE_OUTPUTS = module_outputs
 
 _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected"})
 _RUN_EVENTS = frozenset(
@@ -528,138 +527,13 @@ def _expected_module_sources(
         for name, digest in run_metadata._source_hashes(workflow, code).items()
         if not is_news_pack_reserved(name)
     }
-    if code == "CP-8":
-        extra = req_sources.get("changes.json")
-        if isinstance(extra, str) and run_metadata._SHA.fullmatch(extra):
-            base["changes.json"] = extra
+    run_metadata._with_cp8_changes(base, code, req_sources)
     if code == "CP-NEWS" and _cpnews_has_view_pin(workflow):
         view_hash = _cpnews_view_hash(reader, workflow)
         if view_hash is None:
             return None
         base[NEWS_PACK_VIEW_NAME] = view_hash
     return base
-
-
-def _origin_for_module(
-    request: dict[str, Any],
-    workflow: dict[str, Any],
-    code: str,
-    digest: str,
-    expected_sources: dict[str, str],
-) -> str:
-    if "retained_response_sha256" not in request:
-        raise Refused("response provenance not recorded")
-    retained = workflow.get("retained_handoffs", {})
-    if not isinstance(retained, dict):
-        raise Refused("retained response pins invalid")
-    pin = retained.get(code)
-    recorded = request["retained_response_sha256"]
-    if pin is None and recorded is None:
-        return "new-response"
-    if not isinstance(pin, dict) or recorded != digest or pin.get("sha256") != digest:
-        raise Refused("retained response identity differs")
-    if pin.get("upstream") != request["handoffs"]:
-        raise Refused("retained upstream identities differ")
-    pin_sources = pin.get("source_hashes")
-    valid_sources = (
-        expected_sources,
-        run_metadata._source_hashes(workflow, "CP-8"),
-        run_metadata._source_hashes(workflow, code),
-    )
-    if pin_sources not in valid_sources:
-        raise Refused("retained source identities differ")
-    return "retained-response"
-
-
-def _validate_module_request(
-    reader: run_metadata._Reads,
-    path: str,
-    workflow: dict[str, Any],
-    code: str,
-    upstream: dict[str, str],
-) -> tuple[dict[str, Any], dict[str, str], str]:
-    match = run_metadata._RESPONSE.fullmatch(path)
-    if match is None:
-        raise Refused("response is not in a module request folder")
-    mod, fingerprint, attempt = match.groups()
-    stem = path.removesuffix(".response.md")
-    request = reader.object(f"{stem}.request.json")
-    inputs = {key: value for key, value in request.items() if key not in {"attempt", "feedback"}}
-    if type(request.get("attempt")) is not int or request["attempt"] != int(attempt):
-        raise Refused("request attempt differs")
-    if request_fingerprint(inputs) != fingerprint:
-        raise Refused("request fingerprint differs")
-    if request.get("module_id") != code or mod != code or request.get("run") != workflow["run"]:
-        raise Refused("request names another run or module")
-    instructions = request.get("instructions")
-    instr_pin = workflow["instructions"].get(code)
-    if not isinstance(instructions, str) or not isinstance(instr_pin, dict):
-        raise Refused("request instructions unavailable")
-    if run_metadata._sha(instructions.encode()) != instr_pin.get("sha256"):
-        raise Refused("request instructions differ from workflow")
-    expected_sources = _expected_module_sources(reader, workflow, code, request.get("sources"))
-    if (
-        expected_sources is None
-        or request.get("sources") != expected_sources
-        or request.get("handoffs") != upstream
-    ):
-        raise Refused("request source or upstream identities differ")
-    return request, expected_sources, stem
-
-
-def _checked_module_response(
-    reader: run_metadata._Reads,
-    path: str,
-    workflow: dict[str, Any],
-    code: str,
-    upstream: dict[str, str],
-) -> dict[str, str | None]:
-    request, expected_sources, stem = _validate_module_request(
-        reader, path, workflow, code, upstream
-    )
-    raw = reader.raw(path)
-    digest = run_metadata._sha(raw)
-    review = reader.object(f"{stem}.review.json")
-    if review.get("response_sha256") != digest or review.get("issues") != []:
-        raise Refused("response was not accepted by its recorded review")
-    return {
-        "module": code,
-        "assessment": response_assessment(raw),
-        "provenance": _origin_for_module(request, workflow, code, digest, expected_sources),
-        "response_sha256": digest,
-    }
-
-
-def _one_module_output(
-    reader: run_metadata._Reads,
-    workflow: dict[str, Any],
-    code: str,
-    context: dict[str, Any],
-) -> dict[str, str | None]:
-    unknown: dict[str, str | None] = {
-        "module": code,
-        "assessment": None,
-        "provenance": None,
-        "response_sha256": None,
-    }
-    try:
-        if context["latest"].get(code) in {"module_started", "draft_rejected"}:
-            return unknown
-        upstream = {module: context["hashes"][module] for module in context["producers"][code]}
-        pin = context["selected"].get(code)
-        paths = [pin["path"]] if pin else run_metadata._paths(reader, code)
-        checked = []
-        for path in paths:
-            try:
-                value = _checked_module_response(reader, path, workflow, code, upstream)
-            except (Refused, OSError, ValueError, RecursionError):
-                continue
-            if not pin or value["response_sha256"] == pin.get("sha256"):
-                checked.append(value)
-        return checked[0] if len(checked) == 1 else unknown
-    except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
-        _LOG.warning("response identity of %s unknown: %s: %s", code, type(error).__name__, error)
-        return unknown
 
 
 def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
@@ -677,57 +551,25 @@ def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
     return result
 
 
-def _module_outputs_with_sources(
-    reader: run_metadata._Reads, workflow: dict[str, Any]
-) -> list[dict[str, str | None]] | None:
-    selected = run_metadata._selection(reader, workflow)
-    events = run_metadata._events(reader)
-    if events is None and not selected:
-        return None
-    states = progress(events or []).modules
-    accepted = {code for code, state in states.items() if state == "done"}
-    accepted.update(code for code in selected if code not in states)
-    ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
-    producers = dependencies(
-        tuple(workflow["instructions"]), retained=_retained_dependency_map(workflow)
-    )
-    context: dict[str, Any] = {
-        "selected": selected,
-        "hashes": {},
-        "producers": producers,
-        "latest": {
-            event["module"]: event["event"]
-            for event in events or []
-            if event.get("event") in {"module_started", "module_accepted", "draft_rejected"}
-            and isinstance(event.get("module"), str)
-        },
-    }
-    result: list[dict[str, str | None]] = []
-    for code in ordered:
-        value = _one_module_output(reader, workflow, code, context)
-        result.append(value)
-        if value["response_sha256"] is not None:
-            context["hashes"][code] = value["response_sha256"]
-    return result
+_SOURCE_RESOLUTION_OPTIONS = run_metadata._ProvenanceOptions(
+    log=_LOG,
+    expected_sources=_expected_module_sources,
+    retained_dependencies=_retained_dependency_map,
+    allow_module_retained_sources=True,
+)
 
 
 def _module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str | None]] | None:
-    if not os.path.lexists(directory / "workflow.json"):
-        return None
-    reader = run_metadata._Reads(directory)
-    try:
-        workflow = run_metadata._workflow(reader, record)
+    def resolve(
+        reader: run_metadata._Reads, workflow: dict[str, Any]
+    ) -> list[dict[str, str | None]] | None:
         if not _needs_module_source_resolution(workflow):
-            return module_outputs(directory, record)
-        return _module_outputs_with_sources(reader, workflow)
-    except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
-        _LOG.warning(
-            "run %s module outputs unavailable: %s: %s",
-            record.id,
-            type(error).__name__,
-            error,
-        )
-        return None
+            if module_outputs is not _DEFAULT_MODULE_OUTPUTS:
+                return module_outputs(directory, record)
+            return run_metadata._resolve_module_outputs(reader, workflow)
+        return run_metadata._resolve_module_outputs(reader, workflow, _SOURCE_RESOLUTION_OPTIONS)
+
+    return run_metadata._module_outputs_with_policy(directory, record, resolve, log=_LOG)
 
 
 def reply(layout: Layout, run_id: str) -> http_base.Reply:
