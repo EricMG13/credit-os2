@@ -23,7 +23,10 @@ const copy = JSON.parse(
   await readFile(path.resolve(import.meta.dirname, "../src/front/keys/panel-copy.json"), "utf8"),
 );
 const explainer = JSON.parse(
-  await readFile(path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"), "utf8"),
+  await readFile(
+    path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"),
+    "utf8",
+  ),
 );
 const FOCUS = "3px rgb(143, 189, 255)";
 const HOVER = "rgb(47, 107, 240)";
@@ -443,7 +446,13 @@ async function tabOrder(page, name, mode, expected) {
     isWide(page),
   );
   record(name, `${mode}: tab order`, expected, seen, shot);
-  record(name, `${mode}: focus outline on every stop`, expected.map(() => FOCUS), outlines, shot);
+  record(
+    name,
+    `${mode}: focus outline on every stop`,
+    expected.map(() => FOCUS),
+    outlines,
+    shot,
+  );
   record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
   record(
     name,
@@ -1300,6 +1309,17 @@ async function proveSteps(browser, base, viewport) {
       for (const [i, step] of names.entries()) {
         const label = `explainer ${mode}: ${key} step ${i + 1}`;
         await page.getByRole("button", { name: step, exact: true }).click();
+        // A fixed canvas can be cropped at different scroll positions while the page is moving.
+        // Compare stills after the selected step has reached its place in the viewport.
+        await page.waitForFunction(
+          ({ chapter, fraction }) => {
+            const section = document.getElementById(`explainer-${chapter}`);
+            if (!section) return false;
+            const offset = (section.offsetHeight - innerHeight) * fraction;
+            return Math.abs(section.getBoundingClientRect().top + offset) <= 1;
+          },
+          { chapter: key, fraction: (i + 0.5) / names.length },
+        );
         await settle();
         const seen = await page.evaluate(
           ({ names: all, sentence, chapter }) => {
