@@ -76,16 +76,22 @@ def _is_due(last_used_at: object, now: datetime) -> bool:
 
 
 def refresh_due(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
-    """Whether ``token`` names a session whose last use is ``REFRESH_AFTER`` or more ago. A read:
-    it writes and locks nothing, and no session means not due. ``refresh`` decides for itself,
-    under the write lock, whether the session may be extended."""
+    """Whether ``token`` names a live session whose last use is ``REFRESH_AFTER`` or more ago. A
+    read: it writes and locks nothing, and an unknown, revoked, expired or disabled-account session
+    means not due. ``refresh`` decides for itself, under the write lock, whether the session may be
+    extended."""
     utc_text(now)  # rejects a naive time
     if not TOKEN.fullmatch(token):
         return False
     row = db.execute(
-        "SELECT last_used_at FROM sessions WHERE token_hash=?", (_hash(token),)
+        "SELECT s.last_used_at, s.expires_at FROM sessions AS s"
+        " JOIN accounts AS a ON a.id=s.account_id"
+        " WHERE s.token_hash=? AND a.disabled=0 AND s.expires_at != s.created_at",
+        (_hash(token),),
     ).fetchone()
-    return row is not None and _is_due(row["last_used_at"], now)
+    if row is None or datetime.fromisoformat(str(row["expires_at"])) <= now:
+        return False
+    return _is_due(row["last_used_at"], now)
 
 
 def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
