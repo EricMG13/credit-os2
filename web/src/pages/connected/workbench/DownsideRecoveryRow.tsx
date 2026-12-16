@@ -127,7 +127,6 @@ const scenarioNames = (row: QueryRow) =>
   new Map((row.downside?.scenarios ?? []).map((s) => [s.scenario_id, s.name]));
 const scenarioLabel = (names: ReadonlyMap<string, string>, db: DsRow["db"]) =>
   `${scenName(names, db.base_scenario)} → ${scenName(names, db.downside_scenario)}`;
-
 function dsRowEl({ row, db }: DsRow, b: [number, number, string], onI: OnIss, onT?: OnTrc) {
   const scen = scenarioLabel(scenarioNames(row), db);
   const rHdr = (
@@ -161,7 +160,6 @@ const findScenario = (row: QueryRow, active: string) =>
   Object.entries(row.recovery?.scenarios ?? {}).find(
     ([k]) => k.toLowerCase() === active.toLowerCase(),
   )?.[1];
-
 function downsideDelta(base: Val, down: Val, unit?: string) {
   if (base == null || down == null) return "–";
   const diff = exactDifference(String(down), String(base));
@@ -169,10 +167,13 @@ function downsideDelta(base: Val, down: Val, unit?: string) {
   const dec = readDecimal(diff);
   return fmtNum(dec && dec.n > 0n ? `+${diff}` : diff, unit, "table");
 }
-
 function shockText(row: QueryRow, scenarioId: string) {
   const scenarios = row.downside?.scenarios ?? [];
-  const key = (value: string) => value.trim().toLowerCase().replace(/\s+[—–-]\s+/u, " — ");
+  const key = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/\s+[—–-]\s+/u, " — ");
   const id = key(scenarioId);
   if (!id) return "–";
   const exact = scenarios.find((s) => s.scenario_id === scenarioId);
@@ -220,7 +221,6 @@ function BreakdownTable({
     </div>
   );
 }
-
 function recRowEl(row: QueryRow, active: string, onIssuer: OnIss, onTrace?: OnTrc) {
   const match = findScenario(row, active);
   const ful = match?.fulcrum_class || match?.classes.find((c) => c.is_fulcrum)?.class_name;
