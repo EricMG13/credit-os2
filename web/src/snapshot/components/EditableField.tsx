@@ -10,7 +10,7 @@ const QUIET_SURFACE =
   "hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card";
 
 export const QUIET_SELECT_CLASS =
-  `w-full border border-border-hairline ${QUIET_SURFACE} ${FOCUS_RING}`;
+  "w-full border border-border-hairline " + `${QUIET_SURFACE} ${FOCUS_RING}`;
 
 const RESET_BTN =
   "inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs " +
