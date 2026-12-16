@@ -561,7 +561,8 @@ export function OverlaidTrendsView(p: Props) {
       const deltaDisplay = anchored
         ? formatPercentChange(v1)
         : formatSummaryDelta(rawDelta, deltaUnit, percent ? p0 : undefined);
-      const sign = deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
+      const sign: -1 | 0 | 1 =
+        deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
       const toneKey = TONE_KEY[line.metric] ?? line.metric;
       const rowTone = sign ? tone(toneKey, move, p1, p0) : deltaDisplay === "–" ? "none" : "flat";
       const toneText = rowTone === "better" || rowTone === "worse" ? `, ${rowTone}` : "";
