@@ -52,7 +52,6 @@ function scoreBand(mean: number) {
   if (mean <= 4) return ["amber", "bg-pastel-amber-ink", "text-pastel-amber-ink"] as const;
   return ["red", "bg-pastel-red-ink", "text-pastel-red-ink"] as const;
 }
-
 export function sectorMeans(rows: readonly QueryRow[], classified: boolean) {
   return factors.map((label) => {
     let count = 0;
@@ -153,15 +152,16 @@ function PerIssuerScores({ sector, rows }: { sector: string; rows: readonly Quer
       <WorkbenchTable
         label={`${serviceText(sector)} per-issuer factor scores`}
         headers={["Issuer", ...active]}
-        rows={scored.slice(0, 20).map((r) => [
-          serviceText(r.name?.trim() || "–"),
-          ...active.map((l) => fmtScore(r.factors?.[l])),
-        ])}
+        rows={scored
+          .slice(0, 20)
+          .map((r) => [
+            serviceText(r.name?.trim() || "–"),
+            ...active.map((l) => fmtScore(r.factors?.[l])),
+          ])}
       />
     </div>
   );
 }
-
 const GRID_CLS = [
   "grid grid-cols-[minmax(8rem,1.2fr)_minmax(4.5rem,1fr)_5.25rem] items-center gap-2",
   "grid grid-cols-[minmax(8rem,1.2fr)_minmax(4.5rem,1fr)_5.25rem_3.5rem] items-center gap-2",
