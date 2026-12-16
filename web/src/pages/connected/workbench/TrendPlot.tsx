@@ -238,7 +238,7 @@ export function TrendPlot({
   const fmtBand = (v: string) => formatTrendValue(v, bandUnit ?? leftUnit, transform, "inline");
   const bandText =
     activeBand &&
-    `Median ${fmtBand(activeBand.median)} · Q1–Q3 ${fmtBand(activeBand.q1)} to ${fmtBand(activeBand.q3)} · n = ${String(activeBand.count)}`;
+    `Median ${fmtBand(activeBand.median)} · Q1–Q3 ${fmtBand(activeBand.q1)}–${fmtBand(activeBand.q3)} · n = ${String(activeBand.count)}`;
   const bandClass = "mt-2 border-t border-border-hairline pt-1.5 text-text-small-strong";
   const activeLabel = activePeriod && compactPeriodLabel(activePeriod, periods);
   const tooltip = activePeriod && (

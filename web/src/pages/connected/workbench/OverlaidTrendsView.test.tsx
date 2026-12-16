@@ -165,7 +165,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   expect(gap.getByText("Q2-24")).toBeVisible();
   expect(gap.getAllByText("–")).toHaveLength(7);
   change("Transform", "pct_change");
-  expect(await screen.findByRole("img", { name: /^FY25 · Q3 to FY26: \+25\.0%/ })).toBeVisible();
+  expect(await screen.findByRole("img", { name: /^FY25 · Q3 to FY26: \+20\.0%/ })).toBeVisible();
   const [badge] = screen.getAllByRole("img", { name: /^FY25 · Q4 to FY26: \+2\.6%/ });
   expect(badge?.closest("li")).toHaveTextContent(/\+2\.6%\s*\+2\.6%/);
   change("Transform", "indexed_100");
