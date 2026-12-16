@@ -342,7 +342,7 @@ function deriveRunView(
   const runProblem = problem && RUN_PROBLEMS[problem];
   const reportProblem = reportProblemOf(run, report);
   const mayRestart = canPrepare && (restartable || report === "ready" || report === "absent");
-  const stopped = restartable ? stoppedAt(steps) : undefined;
+  const stopped = restartable ? stoppedAt(steps, run?.stopped_by === "checker") : undefined;
   const finished = run ? finishedFigure(run) : undefined;
   const stages = run ? derivePipelineStages(run, steps) : [];
   // A key of one entry explains nothing the run's own state badge does not.

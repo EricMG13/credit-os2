@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from deploy_vii.registry import dependencies, plan
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
@@ -86,19 +86,23 @@ def _milestone(raw: dict[str, Any], modules: set[str]) -> dict[str, str] | None:
     return None
 
 
-def _feed(directory: Path, modules: set[str]) -> list[dict[str, str]] | None:
+def _event_fields(
+    directory: Path, modules: set[str]
+) -> dict[str, list[dict[str, str]] | str | None]:
     try:
-        events = read_events(directory / EVENTS)
+        events = [raw for raw in read_events(directory / EVENTS) if isinstance(raw, dict)]
     except FileNotFoundError:
-        return []
+        return {"events": []}
     except (OSError, ValueError):
-        return None
-    milestones = [
-        item
-        for raw in events
-        if isinstance(raw, dict) and (item := _milestone(raw, modules)) is not None
-    ]
-    return milestones[-_FEED_LIMIT:]
+        return {"events": None}
+    state = progress(events)
+    milestones = [item for raw in events if (item := _milestone(raw, modules)) is not None]
+    fields: dict[str, list[dict[str, str]] | str | None] = {"events": milestones[-_FEED_LIMIT:]}
+    if state.stopped_module_recorded:
+        module = state.stopped_module
+        valid = module in modules and module != "Report" and not is_audit_id(module)
+        fields["stopped_module"] = module if valid else None
+    return fields
 
 
 def _log_ended(directory: Path) -> bool:
@@ -643,7 +647,9 @@ def _one_module_output(
         "response_sha256": None,
     }
     try:
-        if context["latest"].get(code) in {"module_started", "draft_rejected"}:
+        audit_hash = context["audit_hashes"].get(code)
+        latest = context["latest"].get(code)
+        if audit_hash is None and latest in {"module_started", "draft_rejected"}:
             return unknown
         upstream = {module: context["hashes"][module] for module in context["producers"][code]}
         pin = context["selected"].get(code)
@@ -654,27 +660,14 @@ def _one_module_output(
                 value = _checked_module_response(reader, path, workflow, code, upstream)
             except (Refused, OSError, ValueError, RecursionError):
                 continue
-            if not pin or value["response_sha256"] == pin.get("sha256"):
+            digest = value["response_sha256"]
+            expected = pin.get("sha256") if pin else audit_hash or digest
+            if digest == expected:
                 checked.append(value)
         return checked[0] if len(checked) == 1 else unknown
     except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         _LOG.warning("response identity of %s unknown: %s: %s", code, type(error).__name__, error)
         return unknown
-
-
-def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
-    retained = workflow.get("retained_handoffs")
-    if not isinstance(retained, dict):
-        return {}
-    result: dict[str, list[str]] = {}
-    for code, pin in retained.items():
-        if (
-            isinstance(code, str)
-            and isinstance(pin, dict)
-            and isinstance(pin.get("upstream"), dict)
-        ):
-            result[code] = [dep for dep in pin["upstream"] if isinstance(dep, str)]
-    return result
 
 
 def _module_outputs_with_sources(
@@ -687,13 +680,13 @@ def _module_outputs_with_sources(
     states = progress(events or []).modules
     accepted = {code for code, state in states.items() if state == "done"}
     accepted.update(code for code in selected if code not in states)
-    ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
-    producers = dependencies(
-        tuple(workflow["instructions"]), retained=_retained_dependency_map(workflow)
-    )
+    order, producers = run_metadata._output_graph(workflow)
+    audit_hashes = run_metadata._unlogged_audit_hashes(reader, selected, producers, states)
+    ordered = tuple(code for code in order if code in accepted or code in audit_hashes)
     context: dict[str, Any] = {
         "selected": selected,
         "hashes": {},
+        "audit_hashes": audit_hashes,
         "producers": producers,
         "latest": {
             event["module"]: event["event"]
@@ -705,9 +698,10 @@ def _module_outputs_with_sources(
     result: list[dict[str, str | None]] = []
     for code in ordered:
         value = _one_module_output(reader, workflow, code, context)
-        result.append(value)
         if value["response_sha256"] is not None:
             context["hashes"][code] = value["response_sha256"]
+        if not is_audit_id(code):
+            result.append(value)
     return result
 
 
@@ -798,7 +792,7 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             if record.status == "queued" or (record.status == "running" and _log_ended(directory))
             else "",
             "modules": modules,
-            "events": _feed(directory, {code for code, _ in modules}),
+            **_event_fields(directory, {code for code, _ in modules}),
         },
         {"Cache-Control": "no-store"},
     )

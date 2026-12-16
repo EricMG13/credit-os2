@@ -8,12 +8,21 @@ import logging
 import os
 import re
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from deploy_vii.registry import dependencies, plan
+from deploy_vii.registry import (
+    HybridMode,
+    dependencies,
+    hybrid_dependencies,
+    hybrid_order,
+    is_audit_id,
+    is_layer_audit_id,
+    plan,
+)
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.source import regular_chunks
 from deploy_workflow.inbox import runs
@@ -315,7 +324,9 @@ def _one_output(
 ) -> dict[str, str | None]:
     unknown = {"module": code, "assessment": None, "provenance": None, "response_sha256": None}
     try:
-        if context["latest"].get(code) in {"module_started", "draft_rejected"}:
+        audit_hash = context.get("audit_hashes", {}).get(code)
+        latest = context["latest"].get(code)
+        if audit_hash is None and latest in {"module_started", "draft_rejected"}:
             return unknown
         upstream = {module: context["hashes"][module] for module in context["producers"][code]}
         pin = context["selected"].get(code)
@@ -326,14 +337,72 @@ def _one_output(
                 value = _checked_response(reader, path, workflow, upstream)
             except (Refused, OSError, ValueError, RecursionError):
                 continue
-            if value["module"] == code and (
-                not pin or value["response_sha256"] == pin.get("sha256")
-            ):
+            digest = value["response_sha256"]
+            expected = pin.get("sha256") if pin else audit_hash or digest
+            if value["module"] == code and digest == expected:
                 checked.append(value)
         return checked[0] if len(checked) == 1 else unknown
     except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         _LOG.warning("response identity of %s unknown: %s: %s", code, type(error).__name__, error)
         return unknown  # Optional display metadata: unavailable is explicit, not a module verdict.
+
+
+def _retained_dependencies(workflow: dict[str, Any]) -> dict[str, list[str]]:
+    retained = workflow.get("retained_handoffs")
+    if not isinstance(retained, dict):
+        return {}
+    return {
+        code: [dep for dep in pin["upstream"] if isinstance(dep, str) and not is_audit_id(dep)]
+        for code, pin in retained.items()
+        if not is_audit_id(code) and isinstance(pin, dict) and isinstance(pin.get("upstream"), dict)
+    }
+
+
+def _output_graph(workflow: dict[str, Any]) -> tuple[tuple[str, ...], dict[str, set[str]]]:
+    """Rebuild the execution graph so the displayed CP-5 can verify its audit inputs."""
+    instructions = workflow["instructions"]
+    analysts = tuple(code for code in instructions if not is_audit_id(code))
+    audits = {code for code in instructions if is_audit_id(code)}
+    retained = _retained_dependencies(workflow)
+    order = plan(analysts, retained=retained)
+    producers = dependencies(analysts, retained=retained)
+    if not audits:
+        return order, producers
+    layer_audits = {code for code in audits if is_layer_audit_id(code)}
+    if layer_audits and layer_audits != audits:
+        raise Refused("workflow mixes CP-5 audit modes")
+    mode: HybridMode = "layer" if layer_audits else "per_module"
+    full_order = hybrid_order(order, mode=mode)
+    if not set(full_order).issuperset(instructions):
+        raise Refused("workflow names an unplanned audit or module")
+    return full_order, hybrid_dependencies(producers, mode=mode)
+
+
+def _unlogged_audit_hashes(
+    reader: _Reads,
+    selected: dict[str, dict[str, Any]],
+    producers: dict[str, set[str]],
+    states: Mapping[str, str],
+) -> dict[str, str]:
+    """Find audit digests via the pinned CP-5 request, which is fully checked at CP-5."""
+    path = selected.get("CP-5", {}).get("path")
+    if states.get("CP-5", "done") != "done" or not isinstance(path, str):
+        return {}
+    audits = {m for m in producers["CP-5"] if is_audit_id(m) and states.get(m) != "done"}
+    if not audits or _RESPONSE.fullmatch(path) is None:
+        return {}
+    try:
+        hashes = reader.object(f"{path.removesuffix('.response.md')}.request.json").get("handoffs")
+    except (Refused, OSError, ValueError, RecursionError) as error:
+        _LOG.warning("selected CP-5 request unavailable: %s: %s", type(error).__name__, error)
+        return {}
+    if not isinstance(hashes, dict):
+        return {}
+    return {
+        code: digest
+        for code in audits
+        if isinstance(digest := hashes.get(code), str) and _SHA.fullmatch(digest)
+    }
 
 
 def module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str | None]] | None:
@@ -350,11 +419,14 @@ def module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str |
         states = progress(events or []).modules
         accepted = {code for code, state in states.items() if state == "done"}
         accepted.update(code for code in selected if code not in states)
-        ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
+        order, producers = _output_graph(workflow)
+        audit_hashes = _unlogged_audit_hashes(reader, selected, producers, states)
+        ordered = tuple(code for code in order if code in accepted or code in audit_hashes)
         context: dict[str, Any] = {
             "selected": selected,
             "hashes": {},
-            "producers": dependencies(tuple(workflow["instructions"])),
+            "audit_hashes": audit_hashes,
+            "producers": producers,
             "latest": {
                 event["module"]: event["event"]
                 for event in events or []
@@ -365,9 +437,10 @@ def module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str |
         result = []
         for code in ordered:
             value = _one_output(reader, workflow, code, context)
-            result.append(value)
             if value["response_sha256"] is not None:
                 context["hashes"][code] = value["response_sha256"]
+            if not is_audit_id(code):
+                result.append(value)
         return result
     except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         _LOG.warning(

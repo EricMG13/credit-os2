@@ -1183,6 +1183,16 @@ def test_progress_reads_two_running_modules():
     assert stopped.stop == "provider"
 
 
+@pytest.mark.parametrize("start", ["launch_started", "module_started", "delivery_started"])
+def test_ak9_a_relaunch_clears_the_previous_causal_module(start):
+    stop = {"event": "stopped", "reason": "checker", "module": "CP-1"}
+    assert progress([stop]).stopped_module == "CP-1"
+    relaunched = progress([stop, {"event": start, "module": "CP-1A"}])
+    assert relaunched.stop is None
+    assert relaunched.stopped_module is None
+    assert not relaunched.stopped_module_recorded
+
+
 def test_what_a_killed_launch_left_running_ends_at_the_next_launch_not_at_a_repeated_module():
     """A killed launch writes no `stopped`. The relaunch's `launch_started` ends the two modules
     it left running; the relaunch then starts modules the log already has, CP-1 and CP-1A both
@@ -3100,6 +3110,41 @@ def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeyp
         )
     )
     assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered
+
+
+def test_ak9_the_live_stop_names_the_earlier_cause_without_a_draft(tmp_path, monkeypatch):
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+
+    prepared, run_dir = _prepare_h02(tmp_path), tmp_path / "live-run"
+
+    def complete(self, request, **_identity):
+        context = json.loads(request.messages[1].text)
+        module = context["module_id"]
+        if module == "CP-1A":
+            return Priced.reply("# CP-1A\n\nnot a handoff\n")
+        if module == "CP-1":
+            _until(lambda: _events(run_dir, "draft_rejected"), "CP-1A's draft rejection")
+            return Priced.reply(None)
+        return Priced.reply(canned_handoff(context, case_text, gated=True))
+
+    run = prepared.plan.run
+    case_text = f"{run.issuer_name} as of {run.as_of}."
+    monkeypatch.setattr(CopilotAdapter, "complete", complete)
+    with pytest.raises(RuntimeError, match="cpos_live_not_accepted: CP-1 not accepted"):
+        _bounded(
+            lambda: cpos.run_live_handoffs(
+                prepared.manifest,
+                run_dir,
+                ruling=RULING,
+                check=cpos_launch.checker(prepared.layout),
+                config=CONFIG,
+                module_width=2,
+                environ={},
+            )
+        )
+    assert {item["module"] for item in _events(run_dir, "draft_rejected")} == {"CP-1A"}
+    [stop] = _events(run_dir, "stopped")
+    assert (stop.get("reason"), stop.get("module")) == ("checker", "CP-1")
 
 
 def test_a_whole_event_missing_only_its_newline_is_kept_when_appended_to(tmp_path: Path) -> None:

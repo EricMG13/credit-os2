@@ -1426,6 +1426,7 @@ class _ModuleLoop:
                 if isinstance(error, SignalAuthorityRevoked):
                     self.failures[module_id] = error
                 if not self._unaccepted(module_id, error):
+                    error.__dict__["causal_module"] = module_id
                     raise
                 break
             self.handoffs[module_id] = raw
@@ -1664,6 +1665,7 @@ class _ModuleLoop:
                 cause.add_note(f"{module_id} also stopped: {with_notes(self.failures[module_id])}")
         for module_id, halt in self._noted_halts():
             cause.add_note(f"{module_id} halted: {with_notes(halt)}")
+        cause.__dict__["causal_module"] = causes[0]
         return cause
 
     def _noted_halts(self) -> Iterator[tuple[str, ModuleHalted]]:

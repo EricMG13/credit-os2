@@ -7,6 +7,7 @@ import hashlib
 import json
 import threading
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -24,6 +25,87 @@ from deploy_workflow.model.run_lock import RunDirBusy
 from deploy_workflow.owners import cpos
 
 hc, hm, tr = handoff_contract, handoff, turn
+
+
+@pytest.mark.parametrize(("revoked", "tag"), [("CP-DR", "vd"), ("CP-NEWS", "v1")])
+def test_partial_layer_audit_inherits_both_producers_and_purges_consumers(
+    tmp_path: Path, revoked: str, tag: str
+) -> None:
+    from test_cpos_news_pack_isolation import AS_OF, ENT, _make_sealed
+    from test_qa_s9_hybrid import LAYER_ANSWER
+
+    from deploy_workflow.handoff_contract import LAYER_AUDIT_MARKER
+    from deploy_workflow.owners.cpos_launch_prompts import H2_RULE
+
+    root, out = tmp_path / "signal-root", tmp_path / "out"
+    ids, _, sealed, _ = _make_sealed(root)
+    manifest = _manifest(tmp_path / "in", ("CP-DR", "CP-NEWS", "CP-5"))
+    plan = json.loads(manifest.read_text())
+    plan["run"].update(issuer_id=ENT.issuer_id, issuer_name=ENT.canonical_name, as_of=str(AS_OF))
+    plan.update(cp5_hybrid=True, cp5_hybrid_mode="layer")
+    audit = f"{LAYER_AUDIT_MARKER}\n{H2_RULE}".encode()
+    (manifest.parent / "audit.md").write_bytes(audit)
+    name = cpos.NEWS_PACK_SEALED_NAME
+    (manifest.parent / name).write_bytes(sealed)
+    plan["instructions"]["CP-5QL1"] = {"path": "audit.md", "sha256": cpos._sha(audit)}
+    plan["sources"][name] = {"path": name, "sha256": cpos._sha(sealed)}
+    manifest.write_text(json.dumps(plan))
+    accepted: dict[str, set[int]] = {}
+    survivors = {"CP-0", "CP-1", "CP-DR", "CP-NEWS"} - {revoked}
+    before: dict[str, str] = {}
+
+    def answer(req, idx, _rid):
+        context = json.loads(req.messages[1].text)
+        module = context["module_id"]
+        if module == "CP-DR" and idx == 0:
+            # The sealed News Pack deselected this story. CP-DR admits it through Signal search.
+            return _ok(tr.ToolCall("s1", "signal_search", {"query": "drop"}))
+        if module == "CP-5QL1":
+            assert set(context["handoffs"]) == {"CP-0", "CP-1", "CP-DR", "CP-NEWS"}
+            assert set(context["sources"]) == {"s.txt"}
+            assert {tool.name for tool in req.tools} == {tool.name for tool in hm.TOOLS}
+            body = LAYER_ANSWER
+        else:
+            body = _md()
+        return _ok(tr.ToolCall("w", "write_handoff", {"markdown": body.decode()}))
+
+    def revoke_after_acceptance(task, _raw):
+        (seal,) = (out / "requests" / task.module_id).glob("*/1.signal_authority.json")
+        admitted = hc.AdmittedSignalSet.from_bytes(seal.read_bytes())
+        accepted[task.module_id] = {item.source_id for item in admitted.items}
+        if task.module_id == "CP-5QL1":
+            assert cpos.request_notices(task) == ()
+        if task.module_id == "CP-5":
+            before.update(_snapshot(out / "requests"))
+            _upd(
+                root / "signal" / "signal.db",
+                "UPDATE sources SET ai_permitted=0 WHERE id=?",
+                ids[tag],
+            )
+
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos.run_handoffs(
+            manifest,
+            out,
+            execute=_executor(root, out, answer, cutoff=AS_OF),
+            check=lambda *_: (),
+            on_handoff=revoke_after_acceptance,
+            signal_root=root,
+        )
+    assert accepted["CP-DR"] == {ids["vd"]}
+    assert ids["v1"] in accepted["CP-NEWS"] and ids["vd"] not in accepted["CP-NEWS"]
+    assert accepted["CP-5QL1"] == accepted["CP-5"] == accepted["CP-DR"] | accepted["CP-NEWS"]
+    assert {k.split("/")[0] for k in before if k.endswith("/1.response.md")} == {
+        *survivors,
+        revoked,
+        "CP-5QL1",
+        "CP-5",
+    }
+    after = _snapshot(out / "requests")
+    assert {k.split("/")[0] for k in after if k.endswith("/1.response.md")} == survivors
+    assert {k: v for k, v in after.items() if k.split("/")[0] in survivors} == {
+        k: v for k, v in before.items() if k.split("/")[0] in survivors
+    }
 
 
 def test_affected_digests_accepts_only_recorded_sha256_metadata(tmp_path: Path) -> None:
@@ -93,7 +175,7 @@ def _manifest(
     return mpath
 
 
-def _executor(root: Path, out: Path, fn: Any) -> hm.HandoffExecutor:
+def _executor(root: Path, out: Path, fn: Any, *, cutoff: date = CUTOFF) -> hm.HandoffExecutor:
     _, rt = _rt(root)
     return hm.HandoffExecutor(
         out / "live",
@@ -103,7 +185,7 @@ def _executor(root: Path, out: Path, fn: Any) -> hm.HandoffExecutor:
         events=out,
         web_lookup="on",
         host_web_search=True,
-        lookup_cutoff=CUTOFF,
+        lookup_cutoff=cutoff,
         lookup_runtime=rt,
         signal_authority_verifier=cpos.make_signal_authority_verifier(root),
     )

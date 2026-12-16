@@ -179,9 +179,10 @@ describe("Run progress layout", () => {
     ended_at: "2026-11-24T21:03:30Z",
   };
 
-  it("names the module whose drafts the record says were rejected, not an earlier one still in flight", async () => {
+  it("names the recorded cause and reports its rejected drafts", async () => {
     serve({
       ...stopped,
+      stopped_module: "CP-2A",
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -200,7 +201,6 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    // Fundamental credit is earlier in plan order and still open, but the record rejected Downside's drafts.
     expect(
       within(alert).getByText(
         "Where it stopped: Downside. The run stopped here after the checks rejected its draft 2 times.",
@@ -209,9 +209,10 @@ describe("Run progress layout", () => {
     expect(alert).not.toHaveTextContent("Fundamental credit");
   });
 
-  it("names the earliest module in plan order when the record names none it rejected", async () => {
+  it.each([undefined, null])("keeps the alert at run level for cause %s", async (cause) => {
     serve({
       ...stopped,
+      stopped_module: cause,
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -226,7 +227,9 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/Where it stopped: Fundamental credit\./)).toBeVisible();
+    expect(within(alert).getByText("Where it stopped: the run record does not say.")).toBeVisible();
+    expect(alert).not.toHaveTextContent("Fundamental credit");
+    expect(alert).not.toHaveTextContent("Downside");
   });
 
   it("draws the stop notice, with its action inside, when the record gives no reason", async () => {
@@ -642,6 +645,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
       ...run,
       status: "failed",
       stopped_by: "checker",
+      stopped_module: "CP-2",
       reason: "The checks rejected a draft.",
       ended_at: "2026-11-24T21:03:30Z",
       modules: [

@@ -84,7 +84,7 @@ describe("the module the checks stopped at", () => {
   const states = (events: Run["events"]) =>
     moduleSteps({ ...stopped, events }, false).map(({ state }) => state);
 
-  it("is the earliest open module in plan order when starts interleave", () => {
+  it("leaves interleaved legacy starts unattributed after an earlier rejection", () => {
     expect(
       states([
         { kind: "module_started", at: "2026-11-16T12:00:00Z", module: "CP-0" },
@@ -94,26 +94,36 @@ describe("the module the checks stopped at", () => {
         { kind: "draft_rejected", at: "2026-11-16T12:02:00Z", module: "CP-1" },
         { kind: "stopped", at: "2026-11-16T12:02:01Z" },
       ]),
-    ).toEqual(["Finished", "Not assessable", "Interrupted", "Not run"]);
+    ).toEqual(["Finished", "Interrupted", "Interrupted", "Not run"]);
   });
 
-  it("is the module the record says the checks rejected, even when an earlier one in plan order is still open", () => {
-    // CP-1 and CP-1A are both open; only CP-1A's drafts were rejected, so the run stopped at CP-1A.
-    expect(
-      states([
-        { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
-        { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
-        { kind: "draft_rejected", at: "2026-11-16T12:01:40Z", module: "CP-1A" },
-        { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
-        { kind: "stopped", at: "2026-11-16T12:02:01Z" },
-      ]),
-    ).toEqual(["Finished", "Interrupted", "Not assessable", "Not run"]);
+  const bystanderDrafts: NonNullable<Run["events"]> = [
+    { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
+    { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
+    { kind: "draft_rejected", at: "2026-11-16T12:01:40Z", module: "CP-1A" },
+    { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
+    { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+  ];
+
+  it("AK-9 names the authoritative module even when only the bystander had rejected drafts", () => {
+    const recorded = { ...stopped, stopped_module: "CP-1", events: bystanderDrafts };
+    const steps = moduleSteps(recorded, false);
+    expect(steps[1]).toMatchObject({ state: "Not assessable", detail: "The run stopped here." });
+    expect(steps[2]).toMatchObject({ state: "Interrupted", detail: null });
+    expect(states(bystanderDrafts)).toEqual(["Finished", "Interrupted", "Interrupted", "Not run"]);
   });
 
-  it("is the first rejected module in plan order, not the last rejected in the log", () => {
+  it.each([null, "CP-5QL1", "CP-INVALID"])("does not guess for an explicit %s stop", (module) => {
+    const events = bystanderDrafts.filter((event) => event.module !== "CP-1");
+    const steps = moduleSteps({ ...stopped, stopped_module: module, events }, false);
+    expect(steps[2]).toMatchObject({ state: "Interrupted", detail: null });
+  });
+
+  it("uses the authoritative module and its own draft history", () => {
     const steps = moduleSteps(
       {
         ...stopped,
+        stopped_module: "CP-1",
         events: [
           { kind: "module_started", at: "2026-11-16T12:01:01Z", module: "CP-1" },
           { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
@@ -161,7 +171,7 @@ describe("the module the checks stopped at", () => {
     ).toEqual(["Finished", "Interrupted", "Not assessable", "Not run"]);
   });
 
-  it("ignores an earlier recovered draft_rejected on an open sibling after relaunch", () => {
+  it("keeps a legacy stop ambiguous when a recovered sibling starts again", () => {
     const steps = moduleSteps(
       {
         ...stopped,
@@ -180,14 +190,22 @@ describe("the module the checks stopped at", () => {
     expect(steps.map(({ state }) => state)).toEqual([
       "Finished",
       "Interrupted",
-      "Not assessable",
+      "Interrupted",
       "Not run",
     ]);
     const [, sibling, stoppedAt] = steps.map((step) => (step.kind === "module" ? step : null));
     expect(sibling?.detail).toBeNull();
-    expect(stoppedAt?.detail).toBe(
-      "The run stopped here after the checks rejected its draft once.",
-    );
+    expect(stoppedAt?.detail).toBeNull();
+  });
+
+  it("leaves a legacy stop unattributed when a competing start has left the feed", () => {
+    expect(
+      states([
+        { kind: "module_started", at: "2026-11-16T12:01:02Z", module: "CP-1A" },
+        { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
+        { kind: "stopped", at: "2026-11-16T12:02:01Z" },
+      ]),
+    ).toEqual(["Finished", "Interrupted", "Interrupted", "Not run"]);
   });
 
   it("does not attribute a module whose final state in run.modules is done", () => {

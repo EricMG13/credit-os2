@@ -9,7 +9,8 @@ from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import _REBUILD_FAILED
 from deploy_workflow.model.budget import Budget
-from react_frontend.run_activity import _cap, _usage, listing, reply
+from deploy_workflow.run_events import EVENTS, append_event
+from react_frontend.run_activity import _FEED_LIMIT, _cap, _usage, listing, reply
 
 
 def test_usage_separates_settled_charges_and_unknown_or_open_holds(tmp_path):
@@ -196,6 +197,29 @@ def test_the_run_page_is_told_what_kind_of_stop_ended_a_run(tmp_path, stored, ki
     _save_ended(layout, "failed", stored)
 
     assert reply(layout, "ended").body["stopped_by"] == kind
+
+
+@pytest.mark.parametrize("module", ["CP-1", "CP-5QL1", "CP-INVALID", "Report", None, 42])
+def test_ak9_activity_projects_the_authoritative_stop_before_truncating_feed(tmp_path, module):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    directory = layout.runs / "ended"
+    fields = {} if module is None else {"module": module}
+    append_event(directory, "stopped", reason="checker", **fields)
+    draft = {"at": "2026-11-17T08:03:00Z", "event": "draft_rejected", "module": "CP-1"}
+    with (directory / EVENTS).open("a") as stream:
+        stream.write((json.dumps(draft) + "\n") * _FEED_LIMIT)
+    body = reply(layout, "ended").body
+    assert body["stopped_module"] == ("CP-1" if module == "CP-1" else None)
+    assert len(body["events"]) == _FEED_LIMIT
+    assert all(event["kind"] == "draft_rejected" for event in body["events"])
+
+
+def test_activity_omits_the_causal_module_for_a_legacy_stop(tmp_path):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    (layout.runs / "ended" / EVENTS).write_text('{"event":"stopped","reason":"checker"}\n')
+    assert "stopped_module" not in reply(layout, "ended").body
 
 
 @pytest.mark.parametrize("code", [2, 3221225786, -9, -1073741510])
