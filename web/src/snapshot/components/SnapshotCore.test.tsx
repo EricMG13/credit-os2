@@ -258,6 +258,9 @@ describe("risk rubric", () => {
     expect(rubric.querySelector("[aria-pressed]")).toBeNull();
     expect(rubric).not.toHaveTextContent("Scale rationale");
     expect(rubric).toHaveTextContent("Scale1");
+    expect(within(rubric).getByText("Scale factor: level 1")).toHaveClass("sr-only");
+    expect(within(rubric).getByText("Policy factor: not scored")).toHaveClass("sr-only");
+    expect(within(rubric).getByText("Scale")).toHaveAttribute("aria-hidden", "true");
   });
 });
 
@@ -466,20 +469,15 @@ describe("profile and narrative", () => {
     expect(box("Management")).toHaveValue("Adequate");
     expect(box("Sponsors")).toHaveValue("");
     expect(box("Fitch")).toHaveValue("");
-    const editFields: readonly (readonly [string, string])[] = [
-      ["Strengths 1", "Contracted revenue"],
-      ["Weaknesses 1", "High capital spend"],
-      ["Weaknesses 2", ""],
-      ["Recent performance", "Revenue rose in the quarter."],
-      ["Event 1 date", ""],
-      ["Event 1", "Refinancing"],
-      ["Event 1 relevance", "Maturity"],
-      ["Trigger 1", "Net leverage"],
-      ["Trigger 1 signal", "Above 5.5x"],
-    ];
-    for (const [label, expected] of editFields) {
+    const editFields =
+      "Strengths 1=Contracted revenue|Weaknesses 1=High capital spend|Weaknesses 2=|" +
+      "Recent performance=Revenue rose in the quarter.|Event 1 date=|Event 1=Refinancing|" +
+      "Event 1 relevance=Maturity|Trigger 1=Net leverage|Trigger 1 signal=Above 5.5x";
+    for (const entry of editFields.split("|")) {
+      const [label = "", expected = ""] = entry.split("=");
       expect(screen.getByRole("textbox", { name: label })).toHaveValue(expected);
     }
+    expect(screen.getByRole("textbox", { name: "Event 1 date" })).toHaveClass("min-w-0");
     click("Reader");
     const rp = region("Issuer profile");
     expect(rp.querySelector("input")).toBeNull();
@@ -494,19 +492,22 @@ describe("profile and narrative", () => {
 
   it("ICS-10: edits catalysts, strengths, weaknesses and recent performance cleanly", () => {
     draw();
-    const edits: readonly (readonly [string, string])[] = [
-      ["Event 1 date", "Q2 2027"],
-      ["Event 1", "Bond maturity"],
-      ["Event 1 relevance", ""],
-      ["Trigger 1", "EBITDA drop"],
-      ["Trigger 1 signal", "Below $350m"],
-      ["Strengths 1", "Long contracts"],
-      ["Weaknesses 2", "FX exposure"],
-      ["Recent performance", "Margins widened."],
-    ];
-    for (const [name, value] of edits) {
+    const perf = screen.getByRole("textbox", { name: "Recent performance" });
+    expect(perf).toHaveClass("overflow-hidden");
+    Object.defineProperties(perf, {
+      scrollHeight: { value: 64, configurable: true },
+      offsetHeight: { value: 66, configurable: true },
+      clientHeight: { value: 64, configurable: true },
+    });
+    const edits =
+      "Event 1 date=Q2 2027|Event 1=Bond maturity|Event 1 relevance=|Trigger 1=EBITDA drop|" +
+      "Trigger 1 signal=Below $350m|Strengths 1=Long contracts|Weaknesses 2=FX exposure|" +
+      "Recent performance=Margins widened.";
+    for (const entry of edits.split("|")) {
+      const [name = "", value = ""] = entry.split("=");
       fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
     }
+    expect(perf.style.height).toBe("66px");
     click("Reset Strengths 1 to run value");
     expect(screen.getByRole("textbox", { name: "Strengths 1" })).toHaveValue("Contracted revenue");
     expect(screen.getByRole("button", { name: "Reset text edits (7)" })).toBeInTheDocument();

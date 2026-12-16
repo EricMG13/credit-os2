@@ -85,9 +85,7 @@ export const narrativeKey = (field: "businessDescription" | "recentPerformance")
   `narrative:${field}`;
 export const narrativeItemKey = (kind: "strength" | "weakness", index: number): string =>
   `narrative:${kind}:${String(index)}`;
-export const catalystEventKey = (
-  index: number,
-  field: "date" | "event" | "relevance",
-): string => `catalyst:event:${String(index)}:${field}`;
+export const catalystEventKey = (index: number, field: "date" | "event" | "relevance"): string =>
+  `catalyst:event:${String(index)}:${field}`;
 export const catalystTriggerKey = (index: number, field: "trigger" | "signal"): string =>
   `catalyst:trigger:${String(index)}:${field}`;

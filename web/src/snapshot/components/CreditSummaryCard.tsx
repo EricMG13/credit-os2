@@ -39,7 +39,7 @@ export function CreditSummaryCard({
           {...bindField(inputs, setAnalyst, inputKey, item.value)}
         />
       </div>
-      {mode === "edit" && <TraceButton traceId={item.traceId} label={label} />}
+      <TraceButton traceId={item.traceId} label={label} />
     </div>
   );
   return (

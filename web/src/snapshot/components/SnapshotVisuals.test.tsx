@@ -261,27 +261,23 @@ describe("BusinessMixCard", () => {
         geoMix: [{ label: "UK", value: "100", traceId: "t.profile" }],
       };
     });
-    const card = screen.getByRole("region", { name: "Business and revenue mix" });
-    expect(within(card).queryByRole("button", { name: /More|Less/ })).toBeNull();
-    const box = within(card).getByRole("textbox", { name: "Business description" });
+    const w = within(screen.getByRole("region", { name: "Business and revenue mix" }));
+    expect(w.queryByRole("button", { name: /More|Less/ })).toBeNull();
+    const box = w.getByRole("textbox", { name: "Business description" });
     expect(box).toHaveValue(long);
     fireEvent.change(box, { target: { value: "Updated description" } });
     expect(box).toHaveValue("Updated description");
-    fireEvent.click(
-      within(card).getByRole("button", { name: "Reset Business description to run value" }),
-    );
+    fireEvent.click(w.getByRole("button", { name: "Reset Business description to run value" }));
     expect(box).toHaveValue(long);
-    expect(within(card).getByText("Fixed")).toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: "Geography" }));
-    expect(within(card).getByText("UK")).toBeInTheDocument();
+    expect(w.getByText("Fixed")).toBeInTheDocument();
+    fireEvent.click(w.getByRole("button", { name: "Geography" }));
+    expect(w.getByText("UK")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reader" }));
-    expect(within(card).queryByRole("textbox")).toBeNull();
-    expect(within(card).queryAllByRole("button")).toHaveLength(0);
-    expect(within(card).getByText(long)).toBeInTheDocument();
-    expect(within(card).getByText("By segment")).toBeInTheDocument();
-    expect(within(card).getByText("By geography")).toBeInTheDocument();
-    expect(within(card).getByText("Fixed")).toBeInTheDocument();
-    expect(within(card).getByText("UK")).toBeInTheDocument();
+    expect(w.queryByRole("textbox")).toBeNull();
+    expect(w.queryAllByRole("button")).toHaveLength(0);
+    for (const t of [long, "By segment", "By geography", "Fixed", "UK"]) {
+      expect(w.getByText(t)).toBeInTheDocument();
+    }
   });
 
   it("draws no donut when there is no mix", () => {

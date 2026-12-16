@@ -15,8 +15,9 @@ const QUIET_SURFACE =
   "transition-colors duration-150 motion-reduce:transition-none " +
   "hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card";
 
-export const QUIET_SELECT_CLASS =
-  "w-full border border-border-hairline " + `${QUIET_SURFACE} ${FOCUS_RING}`;
+const BASE = `${QUIET_SURFACE} ${FOCUS_RING}`;
+
+export const QUIET_SELECT_CLASS = `w-full border border-border-hairline ${BASE}`;
 
 const RESET_BTN =
   "inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs " +
@@ -84,7 +85,7 @@ export function EditableText({
     );
   }
   return (
-    <span className="inline-flex w-full items-center gap-1">
+    <span className="inline-flex w-full min-w-0 items-center gap-1">
       <input
         type="text"
         aria-label={label}
@@ -92,7 +93,7 @@ export function EditableText({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${QUIET_SURFACE} ${restingBorder(field)} ${FOCUS_RING} ${inputClassName}`}
+        className={`${BASE} ${restingBorder(field)} ${inputClassName}`}
       />
       {field.overridden && resetBtn(label, onReset)}
     </span>
@@ -113,13 +114,14 @@ export function EditableMultiline({
     const el = ref.current;
     if (mode !== "edit" || el === null || el.scrollHeight <= 0) return;
     el.style.height = "auto";
-    if (el.scrollHeight > 0) el.style.height = `${String(el.scrollHeight)}px`;
+    const border = el.offsetHeight - el.clientHeight;
+    el.style.height = `${String(el.scrollHeight + border)}px`;
   }, [field.value, mode]);
   if (mode === "reader") {
     return <p className={`whitespace-pre-wrap ${displayClassName}`}>{orDash(field.effective)}</p>;
   }
   return (
-    <div className="flex w-full items-start gap-1">
+    <div className="flex w-full min-w-0 items-start gap-1">
       <textarea
         ref={ref}
         aria-label={label}
@@ -128,7 +130,7 @@ export function EditableMultiline({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${QUIET_SURFACE} ${restingBorder(field)} ${FOCUS_RING} w-full resize-none`}
+        className={`${BASE} ${restingBorder(field)} w-full resize-none overflow-hidden`}
       />
       {field.overridden && resetBtn(label, onReset)}
     </div>

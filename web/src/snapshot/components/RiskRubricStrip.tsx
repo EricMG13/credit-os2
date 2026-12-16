@@ -37,24 +37,30 @@ export function RiskRubricStrip({
       >
         {factors.map((item) => {
           const tone = TONES[(item.level ?? 0) - 1] ?? "bg-surface-subtle text-text-secondary";
+          const label =
+            `${item.factor}: ` +
+            (item.level === null ? "not scored" : `level ${String(item.level)}`);
+          const hidden = mode === "reader" ? true : undefined;
           const inner = (
             <>
-              <span className="text-center text-xs leading-tight">{item.shortLabel}</span>
-              <span className="text-sm font-semibold">{item.level ?? "–"}</span>
+              <span aria-hidden={hidden} className="text-center text-xs leading-tight">
+                {item.shortLabel}
+              </span>
+              <span aria-hidden={hidden} className="text-sm font-semibold">
+                {item.level ?? "–"}
+              </span>
             </>
           );
           return mode === "reader" ? (
             <div key={item.factor} className={`${TILE} ${tone}`}>
+              <span className="sr-only">{label}</span>
               {inner}
             </div>
           ) : (
             <button
               key={item.factor}
               type="button"
-              aria-label={
-                `${item.factor}: ` +
-                (item.level === null ? "not scored" : `level ${String(item.level)}`)
-              }
+              aria-label={label}
               aria-pressed={item.factor === selected}
               className={`${TILE} ${PRESS} ${FOCUS_RING} ${tone}`}
               onClick={() => {

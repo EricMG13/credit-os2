@@ -20,11 +20,7 @@ export function TransactionSummaryCard({
   return (
     <Panel
       title="Transaction summary"
-      action={
-        mode === "edit" ? (
-          <TraceButton traceId={transaction.traceId} label="Transaction summary" />
-        ) : undefined
-      }
+      action={<TraceButton traceId={transaction.traceId} label="Transaction summary" />}
     >
       <dl className="grid grid-cols-2 gap-x-6 lg:grid-cols-4">
         {transaction.rows.map((row) => (
