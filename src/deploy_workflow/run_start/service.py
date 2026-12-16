@@ -272,6 +272,11 @@ _COST_REFUSAL_PATTERN = (
 _COST_REFUSAL = re.compile(_COST_REFUSAL_PATTERN, re.IGNORECASE)
 
 
+def visible_cost_error(message: str) -> str:
+    """Return a figure-free refusal when ``message`` exposes a cost or cap refusal."""
+    return _LIMIT_ERROR if _COST_REFUSAL.search(message) else message
+
+
 def requires_preparer(method: str, path: str) -> bool:
     """Whether this exact run-start route requires an Analyst or Admin."""
     if method == "POST" and path == "/api/submissions":
@@ -430,7 +435,12 @@ class Handler(http_base.Handler):
             pathway = answers["context"]["run"]["pathway"]
         except (KeyError, TypeError):
             return
-        if sid is None or pathway == submissions.CUSTOM or pathway in DEACTIVATED_PATHWAYS:
+        if (
+            sid is None
+            or not isinstance(pathway, str)
+            or pathway == submissions.CUSTOM
+            or pathway in DEACTIVATED_PATHWAYS
+        ):
             return
         if self._service.scheduler.record_of_submission(sid) is not None:
             return  # already taken: a repeat Submit returns that run (the folder is released)
@@ -504,7 +514,8 @@ class Handler(http_base.Handler):
         if action == "summary":
             answers = self._json_body()
             self._require_shown_cap(answers)
-            raise Reply(200, self._guarded(lambda: self._summary(sid, answers)))
+            summary = self._guarded(lambda: self._summary(sid, answers), hide_cost_error=True)
+            raise Reply(200, summary)
         if action == "submit":
             body = self._json_body()
             self._require_shown_cap(body.get("answers") if isinstance(body, dict) else None, sid)
@@ -633,11 +644,9 @@ class Handler(http_base.Handler):
             )
 
     def _visible_error(self, message: str) -> str:
-        if not self.may_see_costs() and _COST_REFUSAL.search(message):
-            return _LIMIT_ERROR
-        return message
+        return message if self.may_see_costs() else visible_cost_error(message)
 
-    def _guarded(self, action: Any) -> Any:
+    def _guarded(self, action: Any, *, hide_cost_error: bool = False) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
         standing portfolio), a standing portfolio that is busy a 409."""
         try:
@@ -652,7 +661,8 @@ class Handler(http_base.Handler):
                 _UNKNOWN_RUN,
                 standing_portfolios.UNKNOWN,
             )
-            raise refuse(404 if missing else 400, self._visible_error(str(refusal))) from None
+            message = self._visible_error(str(refusal)) if hide_cost_error else str(refusal)
+            raise refuse(404 if missing else 400, message) from None
 
     def _upload(self, sid: str, name: str) -> None:
         length = self.content_length()
@@ -769,7 +779,7 @@ class Handler(http_base.Handler):
                     "review the summary again"
                 ) from None
 
-        record = self._guarded(submit)
+        record = self._guarded(submit, hide_cost_error=True)
         raise Reply(200, {"run": record.id, "status": record.status})
 
     def _require_resume_shown_cap(
@@ -802,11 +812,12 @@ class Handler(http_base.Handler):
         preview = cast(
             dict[str, Any],
             self._guarded(
-                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor())
+                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor()),
+                hide_cost_error=True,
             ),
         )
         if isinstance(preview.get("reason"), str):
-            preview["reason"] = served_reason(self._layout, preview["reason"])
+            preview["reason"] = self._visible_error(served_reason(self._layout, preview["reason"]))
         if self.may_see_costs():
             return preview
         stripped = without_costs(preview)
@@ -831,7 +842,8 @@ class Handler(http_base.Handler):
                 digest,
                 actor=actor,
                 submitted_by=submitted_by,
-            )
+            ),
+            hide_cost_error=True,
         )
         answer = {
             "run": record.id,
@@ -859,7 +871,7 @@ class Handler(http_base.Handler):
         )
         answer = {key: shown[key] for key in _RUN_FIELDS if key in shown}
         if isinstance(answer.get("reason"), str):  # the stored text keeps the server's paths
-            answer["reason"] = served_reason(self._layout, answer["reason"])
+            answer["reason"] = self._visible_error(served_reason(self._layout, answer["reason"]))
         if record.status == "finished":
             answer["library_report"] = self._library_report(record.id)
         return answer if self.may_see_costs() else without_costs(answer)
