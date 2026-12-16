@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Parallel module remediation
+
+- **Base:** `c44b7dcbb` and stacked PRs [#854](https://github.com/EricMG13/credit-os2/pull/854), [#855](https://github.com/EricMG13/credit-os2/pull/855), [#856](https://github.com/EricMG13/credit-os2/pull/856) and [#859](https://github.com/EricMG13/credit-os2/pull/859). Codex Astra High and Claude Opus or Fable High reviewed the slices.
+- **Run Activity fidelity:** Real Chrome and Edge on `93ffcba86` showed the five analytical outputs with exact response provenance, then marked Financial foundation as the checker stop and Business & governance as interrupted. Impeccable's static detector reported zero findings on both Run Activity components at `318d68a1b`. [Final revision evidence](https://github.com/EricMG13/credit-os2/pull/859)
+- **Ledger:** `parallel-cp5-2026-12-16` records the Codex and Claude routes and fix attempts for shutdown, plan contracts, execution and Run Activity. The approved $10 screening cap accounts for the single updated golden manifest digest.
+- **Not verified:** Paid issuer execution and the wider browser motion suite.
+
 ## 2026-12-16 — Interactive HTML Credit Snapshot + Credit-OS Model Controls (`interactive_credit_snapshot_html`, candidate `b85f64b63`, base `origin/main` `a2bcef1fe`, rulings `ICS-1`..`ICS-9`)
 
 - **Scope:** Replaced generated `.xlsx` Credit Snapshot (`credit_snapshot_workbook.py` & `credit_snapshot_formulas.py` retired; `WORKBOOK_WRITERS_ALLOWED = frozenset()`) with a standalone interactive HTML Credit Snapshot (`/connected/deliverables/<folder>/credit-snapshot.html`, inline default, `?download=1` attachment, offline `file://` **Save HTML** round-trip), Hybrid v4 Unslopped + Impeccable visual design with Symbol B, and Credit-OS Model Controls (`ICS-9`: multi-column `All | Y1..Yn` horizontal-drag scrubber matrix with per-year pinning/clear and collapsible groups, toggleable `Cases` panel with illustrative `Best` upside disclosure / `Base` / `Worst` / 1-way Tornado + deterministic direction-neutral read on `Min cash` and negative multiples / 5 temporary stress presets with `Apply to Base`, 100-step atomic Undo/Redo + max-10 named checkpoints saved via `Save HTML`, RFC-4180 `.csv` export with formula-injection neutralization and UTF-8 BOM, two-step armed resets, and `ICS-D1` explicit `maturityWallMixed` / per-bucket `currency` root fix). Reconciled `origin/main` (`a2bcef1fe`) cleanly at `8425a8b4e` with zero conflicts.
