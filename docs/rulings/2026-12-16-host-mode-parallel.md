@@ -80,6 +80,13 @@ section holds.
   which spec 7.1 forbids (every launch rechecks every earlier answer). Source: the root-cause
   plan of PR #866's root-cause round (`mx-autonomous`), written after the Codex Astra review and
   `mx-invariants` both found that fix round 1 left a recheck unadmitted.
+- C4 (D-6 and Section 8's scoring) The per-launch record (`kind: "launch"`, `batch`, `exit`,
+  `blocks`, `accepted`, `at_seconds`) is written to its own file, `driver-launches.jsonl`, in the
+  same log folder, and never to `driver-log.jsonl`. `driver-log.jsonl` keeps exactly one row per
+  Codex call, which gains `batch`, `started_at_seconds` and `ended_at_seconds`. Reason: the
+  existing driver tests, which the plan keeps unedited, read every row of `driver-log.jsonl` as a
+  Codex call. The live-run scoring reads `blocks` and `accepted` from `driver-launches.jsonl` and
+  the call intervals from `driver-log.jsonl`. Ruled by the coordinator during S4a-T0.
 
 ## Decisions
 
