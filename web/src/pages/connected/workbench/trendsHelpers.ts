@@ -1,8 +1,11 @@
+import { readDecimal } from "@/utils/decimalText";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import { dec, roundedRatio, stats } from "../coverage/coverageMath";
+import { writtenUnit } from "../moneyUnits";
 import { plainDecimal } from "../report/forecastDrivers";
 import type { QueryRow, SeriesPayload } from "./workbenchTypes";
 
-const SHORT_YEAR_BODY = /^(\d{4})(E?)-Q([1-4])$/;
+const PERIOD_BODY = /^(\d{4})(?:(E?)-Q([1-4])(E?)|(E?))$/;
 const PREFIX_RANK: Record<string, number> = {
   FY: 0,
   LTM: 1,
@@ -15,21 +18,58 @@ const PREFIX_RANK: Record<string, number> = {
   FQ: 5,
 };
 
-export const periodLabel = (period: string) => {
+const parseBody = (body: string) => {
+  const m = PERIOD_BODY.exec(body);
+  return m ? { year: m[1] ?? "", q: m[3] ?? "", est: m[2] || m[4] || m[5] || "" } : null;
+};
+
+export function compactPeriodLabel(period: string, allPeriods: readonly string[] = []): string {
   const [kind = "", body] = period.split(":");
   if (!body) return period;
-  if (kind === "FY" || kind === "FQ") return body;
-  const match = SHORT_YEAR_BODY.exec(body);
-  if (!match) return `${kind} ${body}`;
-  const [, year = "", est = "", q = ""] = match;
+  const p = parseBody(body);
+  if (!p) return kind === "FY" || kind === "FQ" ? body : `${kind} ${body}`;
+  const yy = `${p.year.slice(2)}${p.est}`;
+  if (kind === "FY") {
+    const base = `FY${yy}`;
+    if (!p.q) return base;
+    const sameYear = (s: string) => {
+      const [k, b = ""] = s.split(":");
+      const o = k === "FY" ? parseBody(b) : null;
+      return o?.year === p.year && o.est === p.est;
+    };
+    return new Set([period, ...allPeriods].filter(sameYear)).size > 1 ? `${base} · Q${p.q}` : base;
+  }
+  if (kind === "FQ") return p.q ? `Q${p.q}-${yy}` : body;
   const prefix = kind === "TTM" ? "LTM" : kind;
-  return `${prefix} Q${q}-${year.slice(2)}${est}`;
-};
+  return p.q ? `${prefix} Q${p.q}-${yy}` : `${prefix} ${yy}`;
+}
+
+export function formatPercentChange(value: string, context: NumberContext = "inline"): string {
+  const plain = plainDecimal(value.trim());
+  if (context !== "inline") return displayNumber(plain, "%", context);
+  const parsed = readDecimal(plain);
+  const text = parsed && parsed.n > 0n && !plain.startsWith("+") ? `+${plain}` : plain;
+  return displayNumber(text, "%", "inline");
+}
+
+export function formatTrendValue(
+  value: string,
+  unit: string | null | undefined,
+  transform: string,
+  context: NumberContext = "table",
+): string {
+  if (transform === "pct_change") return formatPercentChange(value, context);
+  const plain = plainDecimal(value.trim());
+  const isIdx = transform === "indexed_100" || transform === "indexed";
+  if (isIdx) return displayNumber(plain, "Index", context);
+  const formatted = displayNumber(plain, unit, context);
+  return unit || formatted !== value ? formatted : writtenUnit(value, unit);
+}
 
 const quarter = (period: string) => {
   const body = period.split(":")[1] ?? period;
-  const match = SHORT_YEAR_BODY.exec(body);
-  if (match) return Number(match[1]) * 4 + Number(match[3]);
+  const parsed = parseBody(body);
+  if (parsed) return Number(parsed.year) * 4 + Number(parsed.q || 4);
   return Number(body.slice(0, 4)) * 4 + Number(body[6]);
 };
 

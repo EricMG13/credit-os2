@@ -102,20 +102,20 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   const datedRows = rows.map(({ key }) => observation(key, "USD"));
   act(deliver.bind(null, query("R2", datedRows)));
   const chart = within(await screen.findByRole("region", { name: "Overlaid trends chart" }));
-  expect(chart.getByText("2024-Q1")).toBeVisible();
+  expect(chart.getByText("FY24")).toBeVisible();
   expect(chart.getAllByTestId("cohort-iqr-band")).toHaveLength(3);
   expect(requests).toEqual(["R1", "R2"]);
-  click("Trace 2024-Q1");
+  click("Trace FY24");
   const dialog = await screen.findByRole("dialog", { name: "Trace" });
   expect(await within(dialog).findAllByText(/2024-Q1 · 5/)).toHaveLength(7);
   for (const { key } of rows)
     expect(within(dialog).getByText("Issuer " + key + " · " + metric)).toBeVisible();
   click("Close");
   click("Data Table");
-  expect(screen.getByRole("columnheader", { name: "2024-Q1" })).toBeVisible();
-  const earlyBand = /Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7.*Trace 2024-Q1/;
+  expect(screen.getByRole("columnheader", { name: "FY24" })).toBeVisible();
+  const earlyBand = /Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7.*Trace FY24/;
   expect(screen.getByRole("cell", { name: earlyBand })).toBeVisible();
-  expect(screen.getAllByText("5.00x · computed")).toHaveLength(2);
+  expect(screen.getAllByText("5.00x")).toHaveLength(2);
   click("Chart");
   fireEvent.click(screen.getByRole("button", { name: /^Issuers:/ }));
   const issuerPopover = screen.getByRole("group", { name: "Issuers" });
@@ -132,15 +132,15 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   const legend = within(screen.getByRole("list", { name: "Legend" }));
   expect(legend.getAllByRole("listitem")).toHaveLength(7);
   change("Transform", "indexed_100");
-  await screen.findByText("Anchor period 2025-Q4");
+  await screen.findByText("Base: FY25 = 100");
   expect(screen.getAllByTestId("cohort-iqr-band")).toHaveLength(3);
   click("Data Table");
   const region = screen.getByRole("region", { name: "Overlaid trends data table" });
   expect(region).toHaveAttribute("tabindex", "0");
   const first = within(within(region).getByRole("row", { name: /^Issuer A / }));
   for (const value of ["0.00", "100.00", "200.00"])
-    expect(first.getByText(value + " · Index · computed")).toBeVisible();
-  fireEvent.click(first.getByRole("button", { name: "Trace" }));
+    expect(first.getByText(value + " Index")).toBeVisible();
+  fireEvent.click(first.getByRole("button", { name: /^Trace/ }));
   const financial = await screen.findByRole("dialog", { name: "Trace" });
   expect(await within(financial).findByText("Published financial series")).toBeVisible();
   click("Close");
@@ -183,7 +183,7 @@ it("sends all five templates and the financial controls to series, and explains 
   });
   render(<CoverageWorkbench />);
   fireEvent.click(await screen.findByRole("button", { name: "Charts & compare" }));
-  expect(await screen.findByText("2024-Q1 · Cohort band hidden (n = 2 < 3)")).toBeVisible();
+  expect(await screen.findByText("FY24 · Cohort band hidden (n = 2 < 3)")).toBeVisible();
   expect(screen.queryByTestId("cohort-iqr-band")).toBeNull();
   for (const [name, metrics] of [
     ["Leverage Path", [metric]],
@@ -215,7 +215,7 @@ it("sends all five templates and the financial controls to series, and explains 
   expect(request?.clip).toBe(true);
   click("Hide controls");
   expect(screen.queryByRole("combobox", { name: "Period kind" })).toBeNull();
-  expect(screen.getByText("Display-only clip")).toBeVisible();
+  expect(screen.getByText("P5–P95 display clip active")).toBeVisible();
   click("Show controls");
   expect(screen.getByLabelText("Period kind")).toHaveValue("LTM");
 });
