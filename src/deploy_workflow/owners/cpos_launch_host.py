@@ -42,6 +42,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.handoff import HOST_SEARCH_TOOLS, LOOKUP_TOOLS, READ_HANDOFF_TOOL, TOOLS
 from deploy_workflow.owners import cpos_history
 from deploy_workflow.owners.cpos import (
+    AnswerPending,
     HandoffPlan,
     HandoffTask,
     run_handoffs,
@@ -135,7 +136,7 @@ HOST_USING = "a host session, with no provider call,"  # the run's scope sentenc
 CLOSING = "Automated checks only: review the handoffs against the sources before relying on this."
 
 
-class HostAnswerNeeded(Exception):
+class HostAnswerNeeded(AnswerPending):
     """CP-OS retained a module request that the host must answer. Not a ValueError, so it is not
     reported as a stopped run."""
 

@@ -366,6 +366,18 @@ class ModuleHalted(RuntimeError):
     reported. A plain failure of another module halts nobody."""
 
 
+class AnswerPending(Exception):
+    """The host will answer the retained module request after this launch exits."""
+
+
+class ModulesParked(Exception):
+    """The parallel host launch is waiting for these modules' answers, in plan order."""
+
+    def __init__(self, modules: tuple[str, ...]) -> None:
+        super().__init__(", ".join(modules))
+        self.modules = modules
+
+
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:
     result = {}
     for name, spec in entries.items():
@@ -1176,7 +1188,9 @@ class _ModuleLoop:
     at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
     upstream chain alone, at every width; a check never waits. CP-8 reads every other module,
     so it still runs last and alone. The failure raised is a revocation, then the module whose
-    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``)."""
+    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``).
+    In a parallel host launch a module waiting for an answer keeps its slot and blocks its own
+    consumers. If there is no failure, the loop reports the waiting modules in plan order."""
 
     request: HandoffPlan
     directory: Path
@@ -1207,6 +1221,7 @@ class _ModuleLoop:
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+    parked: set[str] = field(default_factory=set)  # written with the board held
     observer_stopped: bool = False  # on_handoff raised: nothing more is announced
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
@@ -1545,6 +1560,8 @@ class _ModuleLoop:
             pool.join()
         if self.failures:
             raise self._cause()
+        if self.parked:
+            raise ModulesParked(tuple(m for m in self.ordered if m in self.parked))
         if self.not_produced is None and set(self.selected) != set(self.ordered):
             raise ValueError("cpos_plan: a module was left with a producer that is not before it")
 
@@ -1563,6 +1580,7 @@ class _ModuleLoop:
                 module_id in self.failures
                 and isinstance(raised, Exception)
                 and not isinstance(raised, ModuleHalted)
+                and not self._answer_pending(raised)
                 and raised is not self.failures[module_id]
             ):
                 if _failure_rank(raised) >= _failure_rank(self.failures[module_id]):
@@ -1602,11 +1620,15 @@ class _ModuleLoop:
             self._start(board, pool, width)
 
     def _has_slot(self, width: int | None) -> bool:
-        """Room for one more module: the unfinished ones stay under the width (None: no limit).
-        Cost does not decide it; each call reserves under the cap on its own."""
-        return (
-            width is None or sum(not future.done() for _, future in self.flights.values()) < width
+        """Room for one more module, counting unfinished and parked modules with the board held.
+        None means no limit. Each call reserves under the cost cap on its own."""
+        if width is None:
+            return True
+        occupied = sum(
+            module_id in self.parked or not future.done()
+            for module_id, (_, future) in self.flights.items()
         )
+        return occupied < width
 
     def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
@@ -1636,12 +1658,24 @@ class _ModuleLoop:
             task = replace(task, failed=partial(self._report, board, module_id))
             self.flights[module_id] = task, pool.submit(self._flown, board, task)
 
+    def _answer_pending(self, error: BaseException) -> bool:
+        return self.request.execution == "host-session" and (
+            isinstance(error, AnswerPending)
+            or (isinstance(error, ValueError) and str(error).startswith("cpos_interrupted:"))
+        )
+
     def _flown(self, board: _Board, task: HandoffTask) -> tuple[bytes, str]:
-        """``_work`` on a module's thread; a failure is reported the moment it is raised."""
+        """``_work`` on a module's thread, reporting failures and reserving parked slots."""
         try:
             return self._work(task)
         except Exception as error:
-            self._report(board, task.module_id, error)
+            if self._answer_pending(error):
+                # Hold the slot before the future can finish, even if it finishes after _land.
+                with board:
+                    if task.module_id not in board.failed:
+                        self.parked.add(task.module_id)
+            else:
+                self._report(board, task.module_id, error)
             raise
 
     @staticmethod
@@ -1671,7 +1705,7 @@ class _ModuleLoop:
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
         found = future.exception() if future.done() else None
-        if found is None or isinstance(found, ModuleHalted):
+        if found is None or isinstance(found, ModuleHalted) or self._answer_pending(found):
             return None
         if not isinstance(found, Exception):
             raise found  # an interrupt raised on a module's thread is this launch's interrupt
