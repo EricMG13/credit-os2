@@ -15,6 +15,7 @@
     "scripts/motion-probe.mjs",
     "scripts/motion-probe.vite.config.mjs",
     "scripts/reporting-currency-pages.mjs",
+    "scripts/snapshot-proof.mjs",
     "src/motion/probe/main.tsx"
   ],
   "ignorePatterns": ["!src/pages/connected/coverage/**"],
