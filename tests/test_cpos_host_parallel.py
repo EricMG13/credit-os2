@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -15,13 +16,13 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_cpos_launch import context_file, issuer_folder
-from test_cpos_launch_host import offline  # noqa: F401 - autouse fixture
+from test_cpos_launch_host import KEYS
 
 from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos import AnswerPending, HandoffTask, ModulesParked, ResponseRefused
 from deploy_workflow.owners.cpos_launch import Prepared, prepare
 from deploy_workflow.owners.cpos_launch_prompts import H2_RULE
-from proof.launcher import canned_handoff
+from proof.launcher import canned_handoff, reject_network
 
 WAIT = 10
 ORDER = ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-2E", "CP-1D", "CP-5")
@@ -138,6 +139,19 @@ def _prepare(root: Path) -> Prepared:
     assert result.ordered == ORDER
     assert result.plan.execution == "host-session"
     return result
+
+
+def _guard_offline(patch: pytest.MonkeyPatch) -> None:
+    for key in (*KEYS, "CREDIT_OS_PARALLEL_MODULES", "DEPLOY_WORKFLOW_PID_FILE"):
+        patch.delenv(key, raising=False)
+    for name in ("connect", "connect_ex"):
+        patch.setattr(socket.socket, name, reject_network)
+    patch.setattr(socket, "getaddrinfo", reject_network)
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    _guard_offline(monkeypatch)
 
 
 @pytest.fixture
@@ -397,7 +411,7 @@ def test_k_same_fingerprints_and_accepted_response_hashes(prepared: Prepared, tm
 
 
 def test_i1_an_unanswered_non_host_request_at_width_two_is_still_a_failure(
-    prepared: Prepared, tmp_path: Path
+    prepared: Prepared, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     manifest = prepared.manifest.with_name("synthetic.json")
     plan = prepared.plan.model_copy(update={"execution": "synthetic"})
@@ -419,11 +433,61 @@ def test_i1_an_unanswered_non_host_request_at_width_two_is_still_a_failure(
     assert not run.accepted
     assert run.requests().keys() == {("CP-0", 1)}
 
+    def interrupt_siblings(task: HandoffTask) -> bytes:
+        assert task.module_id in {"CP-1", "CP-1A"}
+        raise RuntimeError(f"synthetic call interrupted before retaining {task.module_id}")
+
+    _answer(run.requests()["CP-0", 1])
+    with pytest.raises(RuntimeError, match=r"^synthetic call interrupted before retaining CP-1$"):
+        run.launch(execute=interrupt_siblings)
+    siblings = run.requests()
+    assert siblings.keys() == {("CP-0", 1), ("CP-1", 1), ("CP-1A", 1)}
+    _answer(siblings["CP-1A", 1])
+
+    checking = Event()
+    reported = Event()
+    report = cpos._ModuleLoop._report
+
+    def watch_report(board: cpos._Board, module: str, error: Exception) -> None:
+        if module == "CP-1":
+            assert checking.wait(WAIT), "CP-1A was not already checking when CP-1 failed"
+            report(board, module, error)
+            reported.set()
+        else:
+            report(board, module, error)
+
+    def check(task: HandoffTask, response: bytes) -> tuple[str, ...]:
+        if task.module_id == "CP-1A":
+            checking.set()
+            assert reported.wait(WAIT), "CP-1's interruption was not reported as a failure"
+        return _check(task, response)
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_report", staticmethod(watch_report))
+    with pytest.raises(ValueError, match=r"^cpos_interrupted: response not retained for CP-1$"):
+        run.launch(execute=do_not_execute, check=check)
+    assert set(run.accepted) == {"CP-0", "CP-1A"}
+    assert run.requests() == siblings
+
 
 @pytest.fixture(scope="module")
 def graph_base(tmp_path_factory: pytest.TempPathFactory) -> cpos.HandoffPlan:
     # Hypothesis reuses this validated plan; each example gets its own run directory.
-    return _prepare(tmp_path_factory.mktemp("host-graph-base")).plan
+    with pytest.MonkeyPatch.context() as patch:
+        _guard_offline(patch)
+        return _prepare(tmp_path_factory.mktemp("host-graph-base")).plan
+
+
+def test_i2_worker_that_parks_between_landing_and_dispatch_keeps_its_slot(
+    graph_base: cpos.HandoffPlan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ordered = ("TEST-0", "TEST-1", "TEST-2", "TEST-3")
+    first, parked, next_ready, other_ready = ordered
+    reads = {first: (), parked: (), next_ready: (first,), other_ready: (first,)}
+    graph = (ordered, reads, {parked, next_ready, other_ready})
+    assert _run_graph(graph_base, 2, graph, tmp_path, monkeypatch, park_after_landing=parked) == (
+        parked,
+        next_ready,
+    )
 
 
 @st.composite
@@ -446,7 +510,7 @@ def test_i2_i3_generated_acyclic_graphs(graph_base: cpos.HandoffPlan, width: int
         _run_graph(graph_base, width, graph, Path(root), patch)
 
 
-def _run_graph(base, width, graph, directory, patch):
+def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str | None = None):
     ordered, reads, asked = graph
     request = base.model_copy(
         update={
@@ -460,6 +524,7 @@ def _run_graph(base, width, graph, directory, patch):
     accepted: set[str] = set()
     started: set[str] = set()
     gates = {module: Event() for module in ordered if module not in asked}
+    park_gate = Event()
     released: list[str] = []
     landed: list[str] = []
     answer = (
@@ -469,6 +534,8 @@ def _run_graph(base, width, graph, directory, patch):
     )
 
     def execute(task: HandoffTask) -> bytes:
+        if task.module_id == park_after_landing:
+            assert park_gate.wait(WAIT), f"no module landed before {task.module_id} parked"
         if task.module_id in asked:
             return _park(task)
         return answer
@@ -483,6 +550,12 @@ def _run_graph(base, width, graph, directory, patch):
         assert task.module_id in started - accepted
         accepted.add(task.module_id)
         landed.append(task.module_id)
+        if park_after_landing is not None and not park_gate.is_set():
+            # Finish parking after acceptance and before the scheduler can dispatch again.
+            future = loop.flights[park_after_landing][1]
+            assert not future.done()
+            park_gate.set()
+            assert isinstance(future.exception(timeout=WAIT), AnswerPending)
 
     loop = cpos._ModuleLoop(
         request=request,
@@ -520,9 +593,9 @@ def _run_graph(base, width, graph, directory, patch):
                     assert not gates[module].is_set()
                     released.append(module)
                     gates[module].set()
-                    done, pending = wait((future,), timeout=WAIT)
+                    done, _ = wait((future,), timeout=WAIT)
                     assert done, f"{module} did not finish after its check was released"
-                    return done, pending
+                    return wait(futures, timeout=0, return_when=return_when)
         done, pending = wait(futures, timeout=WAIT, return_when=return_when)
         assert done, "the scheduler made no progress with only pending requests in flight"
         return done, pending
@@ -550,3 +623,4 @@ def _run_graph(base, width, graph, directory, patch):
         assert landed == released
     assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.request.json")} == started
     assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.review.json")} == accepted
+    return parked
