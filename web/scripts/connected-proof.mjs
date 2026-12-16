@@ -742,7 +742,8 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   const stopped = await activity();
   assert.equal(stopped.stopped_module, "CP-1");
   const drafts = stopped.events.filter(({ kind }) => kind === "draft_rejected");
-  assert.deepEqual(drafts.map((event) => event.module), ["CP-1A", "CP-1A"]);
+  const rejectedModules = drafts.map((event) => event.module);
+  assert.deepEqual(rejectedModules, ["CP-1A", "CP-1A"]);
   const cause = row("Financial foundation");
   const bystander = row("Business & governance");
   await cause.getByText("The run stopped here.", { exact: true }).waitFor({ state: "attached" });
@@ -758,7 +759,8 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   assert.equal(Object.hasOwn(legacy, "stopped_module"), false);
   assert.equal(legacy.events.length, 80);
   const starts = legacy.events.filter(({ kind }) => kind === "module_started");
-  assert.deepEqual(starts.map((event) => event.module), ["CP-1A"]);
+  const startedModules = starts.map((event) => event.module);
+  assert.deepEqual(startedModules, ["CP-1A"]);
   await alert.getByText("Where it stopped: the run record does not say.").waitFor();
   assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
 }

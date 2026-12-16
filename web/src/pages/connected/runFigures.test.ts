@@ -104,7 +104,6 @@ describe("the module the checks stopped at", () => {
     { kind: "draft_rejected", at: "2026-11-16T12:01:50Z", module: "CP-1A" },
     { kind: "stopped", at: "2026-11-16T12:02:01Z" },
   ];
-
   it("AK-9 names the authoritative module even when only the bystander had rejected drafts", () => {
     const recorded = { ...stopped, stopped_module: "CP-1", events: bystanderDrafts };
     const steps = moduleSteps(recorded, false);
@@ -197,7 +196,6 @@ describe("the module the checks stopped at", () => {
     expect(sibling?.detail).toBeNull();
     expect(stoppedAt?.detail).toBeNull();
   });
-
   it("leaves a legacy stop unattributed when a competing start has left the feed", () => {
     expect(
       states([
