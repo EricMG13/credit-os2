@@ -16,9 +16,12 @@ Plan: [`docs/superpowers/plans/2026-12-16-parallel-host-driver.md`](../superpowe
 
 ## The owner's choice (D1173)
 
-The owner chose to test CP-OS's start-when-ready scheduler
-([`2026-12-14-start-when-ready.md`](2026-12-14-start-when-ready.md)) with subscription Codex CLI
-and no paid provider. Host mode may keep more than one module request waiting at once,
+The owner chose: "Plan a parallel host driver: let host mode emit several request blocks at once
+and the Codex driver answer them concurrently (new feature, coordinator plan first)".
+
+As the spec scopes it: CP-OS's start-when-ready scheduler
+([`2026-12-14-start-when-ready.md`](2026-12-14-start-when-ready.md)) is tested with subscription
+Codex CLI and no paid provider. Host mode may keep more than one module request waiting at once,
 `tools/host_codex_driver.py` answers the waiting requests concurrently, and Codex CLI pathway
 runs are made at width 1 and at width 2 or more and compared.
 
@@ -51,18 +54,19 @@ runs.
 
 ## Decisions
 
-The owner's words for these were not given to the author of this record; each is recorded as the
-coordinator relayed it.
+The owner answered D1173, D1177, D1178, D1180 and D1182 by choosing the recommended option; the
+quoted text is the option accepted, as the coordinator relayed it. D1184's quote is the owner's
+own words. D1181 is a coordinator ruling.
 
-| ID | Decision |
-| :--- | :--- |
-| D1173 | Direction, above. |
-| D1182 | The spec and plan (Rev 3) are approved. |
-| D1181 | The plan's recommended answers to Q3, Q4 and Q5 are taken. Q3: host mode reads `CREDIT_OS_PARALLEL_MODULES` (P3). Q4: the live set is Caesars `earnings_update` at widths 1, 2 and 4. Q5: the mutation-testing gap on `cpos.py` is accepted while Codespaces are blocked, named in the PR body, and run when a Codespace starts. |
-| D1177 | A scoped exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md): the three live host runs of the plan's slice S5 may run on the owner's Mac, as one launcher process and at most 4 `codex exec` clients. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
-| D1178 | The live runs use the main Codex account from 2026-12-19, on `gpt-6.2-sol`, medium, ultrafast. Ceiling: 3 runs plus 1 spare, at most 108 Codex calls. |
-| D1180 | The driver's log folder (the resolved `--log-dir`) is added as a `deny` entry in Codex's permission map (spec D-2b). Nothing further is changed for the single-bundle exposure that predates this work. |
-| D1184 | Writers for this plan run on Codex `gpt-6.2-sol`, high. |
+| ID | By | Decision |
+| :--- | :--- | :--- |
+| D1173 | owner | Direction, quoted above. |
+| D1182 | owner | "Approve and dispatch S1 and S2 now". The spec and plan (Rev 3) are approved. |
+| D1181 | coordinator | The plan's recommended answers to Q3, Q4 and Q5 are taken. Q3: host mode reads `CREDIT_OS_PARALLEL_MODULES` (P3). Q4: the live set is Caesars `earnings_update` at widths 1, 2 and 4. Q5: the mutation-testing gap on `cpos.py` is accepted while Codespaces are blocked, named in the PR body, and run when a Codespace starts. |
+| D1177 | owner | "Scoped exception: allow these three host runs on the Mac (one launcher process, at most 4 codex exec clients), recorded in the S1 ruling". This is an exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md) for the three live host runs of the plan's slice S5 only. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
+| D1178 | owner | "Main account from 2026-12-19, driver default gpt-6.2-sol medium ultrafast; ceiling 3 runs plus 1 spare, at most 108 Codex calls". Coordinator ruling: the two calls of the plan's two-process smoke test count inside the 108. |
+| D1180 | owner | "Fix in S4b: add the driver's log folder as a deny entry in Codex's permission map (each call's own bundle stays readable)" (spec D-2b). |
+| D1184 | owner, route by coordinator | "use gpt implementers". The coordinator's route for this plan's writers is Codex `gpt-6.2-sol`, high. |
 
 Not verified: no test, gate or build was run for this record, and no run has been made with the
 change. Whether one subscription allows four concurrent `codex exec` sessions is not known; the
