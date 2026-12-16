@@ -2,13 +2,13 @@ import { createElement as h, useEffect, useEffectEvent, useId, useRef, useState 
 import { Alert } from "@/components/alert/Alert";
 import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
 import { Button } from "@/components/base/buttons/button";
-import { DeltaBadge, type DeltaTone } from "@/components/kit/DeltaBadge";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Segmented } from "@/components/kit/Segmented";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
-import { decimalText, readDecimal } from "@/utils/decimalText";
+import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
 import { displayNumber, fractionUnit } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import { difference } from "../coverage/coverageMath";
+import { difference, roundedRatio } from "../coverage/coverageMath";
 import { unitLabel } from "../moneyUnits";
 import { plainDecimal } from "../report/forecastDrivers";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -238,20 +238,28 @@ const TONE_KEY: Record<string, string> = {
   ebitda: "adjusted_ebitda",
 };
 const ARROW = <span aria-hidden="true" className="text-caption text-text-small-strong">→</span>;
-const MODES = [{ key: "chart", label: "Chart" }, { key: "table", label: "Data Table" }];
+const MODES = [
+  { key: "chart", label: "Chart" },
+  { key: "table", label: "Data Table" },
+];
 
-function formatSummaryDelta(rawDelta: string | null, unit: string | null | undefined, tx: string) {
+function formatSummaryDelta(rawDelta: string | null, unit?: string | null, start?: string) {
   if (rawDelta == null) return "–";
-  const signVal = (s: string) => (s.startsWith("-") || s === "0" ? s : `+${s}`);
-  if (tx === "pct_change") return formatPercentChange(rawDelta, "inline");
-  if (tx === "indexed_100" || tx === "indexed") {
-    return displayNumber(signVal(rawDelta), "Index", "inline");
-  }
   const decDelta = readDecimal(rawDelta);
-  const u = unit?.trim() ?? "";
-  const shift = fractionUnit(u) ? 4 : /^(?:%|percent|percentage)$/i.test(u) ? 2 : 0;
+  if (start !== undefined) {
+    const base = readDecimal(start);
+    if (!base || base.n <= 0n || !decDelta) return "–";
+    const num = decDelta.n * tenTo(base.places + 2);
+    const pct = roundedRatio(num, base.n * tenTo(decDelta.places), 1);
+    return pct === "0" && num !== 0n ? `${num < 0n ? "–" : "+"}<0.1%` : formatPercentChange(pct);
+  }
+  const trimmedUnit = unit?.trim() ?? "";
+  const pctUnit = /^(?:%|percent|percentage)$/i.test(trimmedUnit);
+  const shift = fractionUnit(trimmedUnit) ? 4 : pctUnit ? 2 : 0;
   const scaled = decDelta && shift ? decimalText(decDelta.n, decDelta.places - shift) : rawDelta;
-  return displayNumber(signVal(scaled), shift ? "bps" : unit, "inline");
+  const signed = scaled.startsWith("-") || scaled === "0" ? scaled : `+${scaled}`;
+  const value = unit === "Index" && !signed.includes(".") ? `${signed}.0` : signed;
+  return displayNumber(value, shift ? "bps" : unit, "inline");
 }
 
 const id = (line: { entity: string; metric: string }) => JSON.stringify([line.entity, line.metric]);
@@ -268,7 +276,8 @@ export function OverlaidTrendsView(p: Props) {
   const [clip, setClip] = useState(false);
   const [showForecast, setShowForecast] = useState(false);
   const [rvOverlay, setRvOverlay] = useState("None");
-  const [table, setTable] = useState(false);
+  const [current, setMode] = useState("chart");
+  const table = current === "table";
   const [recovery, setRecovery] = useState<{ from: string; to: string }>();
   const [trace, setTrace] = useState<Trace>();
   const revisionPending = snapshotRevision !== cohortRevision;
@@ -347,34 +356,31 @@ export function OverlaidTrendsView(p: Props) {
   });
   const bandPeriods = summary.flatMap(({ cohorts }) => [...cohorts.keys()]);
   const rawDomain = [...new Set(periods.concat(bandPeriods))].sort(comparePeriods);
-  const domain = rawDomain.filter((period) => {
-    if (periodKind !== "" || period.startsWith("FY:")) return true;
+  const active = rawDomain.map((period) => {
     const i = periods.indexOf(period);
     const hasPoint = i >= 0 && series.some((line) => line.transformedValues[i] != null);
     const hasCohort = summary.some(({ cohorts }) => Boolean(cohorts.get(period)?.bucket));
     return hasPoint || hasCohort;
   });
-  const domainSet = new Set(domain);
+  const [firstActive, lastActive] = [active.indexOf(true), active.lastIndexOf(true)];
+  const domain = rawDomain.filter(
+    (period, i) =>
+      (i >= firstActive && i <= lastActive) || periodKind !== "" || period.startsWith("FY:"),
+  );
   const offsets = domain.map((key) => periods.indexOf(key));
   const transformUnit = percent ? "%" : "Index";
-  const allPeriods = [...new Set([...domain, ...periods, ...(anchorPeriod ? [anchorPeriod] : [])])];
+  const allPeriods = rawDomain.concat(anchorPeriod ?? []);
+  const periodLabel = (p: string) => compactPeriodLabel(p, allPeriods);
   const renderCohort = (period: string, cohort: ReturnType<typeof trendCohort>) => {
     if (!cohort) return null;
     const { bucket, count, unit, operands } = cohort;
-    const label = compactPeriodLabel(period, allPeriods);
-    if (!bucket) {
+    const label = periodLabel(period);
+    if (!bucket)
       return h("span", { key: period }, `${label} · Cohort band hidden (n = ${String(count)} < 3)`);
-    }
     const fmt = (value: string) => formatTrendValue(value, unit, transform, "table");
-    const vals =
-      `Median ${fmt(bucket.median)} · Q1 ${fmt(bucket.q1)} · ` +
-      `Q3 ${fmt(bucket.q3)} · n = ${String(count)}`;
-    return h(
-      "span",
-      { key: period, className: "inline-flex items-center gap-1.5" },
-      table ? vals : label,
-      traceButton(period, `Trace ${label}`, operands),
-    );
+    const vals = `Median ${fmt(bucket.median)} · Q1 ${fmt(bucket.q1)} · Q3 ${fmt(bucket.q3)} · n = ${String(count)}`;
+    const props = { key: period, className: "inline-flex items-center gap-1.5" };
+    return h("span", props, table ? vals : label, traceButton(period, `Trace ${label}`, operands));
   };
   const plot = ({ metric, cohorts }: (typeof summary)[number]) => {
     const keys = combo ? metrics : [metric];
@@ -387,110 +393,93 @@ export function OverlaidTrendsView(p: Props) {
     const included = (line: (typeof series)[number]) =>
       keys.includes(line.metric) && !line.excludedFromTransform;
     const includedLines = series.filter(included);
-    const lines = includedLines.map((line) => {
-      const values = clip ? line.displayValues : line.transformedValues;
-      return {
-        key: id(line),
-        name: (combo ? labels[line.metric] : names.get(line.entity)) ?? "",
-        bars: combo && line.metric === "revenue",
-        values: offsets.map((i) => values[i] ?? null),
-        units: offsets.map((i) => line.units[i] ?? null),
-      };
+    const identity = (line: (typeof series)[number]) => ({
+      key: id(line),
+      name: (combo ? labels[line.metric] : names.get(line.entity)) ?? "",
+      bars: combo && line.metric === "revenue",
     });
+    const onDomain = (values: (string | null)[]) => offsets.map((i) => values[i] ?? null);
+    const lines = includedLines.map((line) => ({
+      ...identity(line),
+      values: onDomain(clip ? line.displayValues : line.transformedValues),
+      exactValues: onDomain(line.transformedValues),
+      units: onDomain(line.units),
+    }));
     const buckets = [...cohorts].flatMap(([p, c]) => (c.bucket ? [[p, c.bucket] as const] : []));
     const bands = new Map(buckets);
     const bandUnit = [...cohorts.values()].find((c) => c.unit)?.unit ?? null;
-    const noteItems = Array.from(cohorts, ([period, cohort]) =>
-      domainSet.has(period) ? renderCohort(period, cohort) : null,
-    ).filter(Boolean);
-    const notes = noteItems.length > 0 && (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-hairline pt-2.5 text-caption text-text-small-strong">
-        {noteItems}
-      </div>
-    );
-    const activeIndices = domain
-      .map((_, index) => index)
-      .filter(
-        (index) =>
-          lines.some((line) => line.values[index] != null) || bands.has(domain[index] ?? ""),
-      );
-    const lineIndices = activeIndices.filter((i) => lines.some((line) => line.values[i] != null));
-    const hasPoints = activeIndices.length > 0;
+    const noteItems = domain.map((p) => renderCohort(p, cohorts.get(p))).filter(Boolean);
+    const notes =
+      noteItems.length > 0
+        ? h(
+            "div",
+            {
+              "data-cohort-notes": "",
+              className:
+                "flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-hairline pt-2.5 text-caption text-text-small-strong",
+            },
+            ...noteItems,
+          )
+        : null;
+    const lineIndices = offsets.filter((_, i) => lines.some((l) => l.exactValues[i] != null));
+    const hasPoints = lineIndices.length > 0 || bands.size > 0;
     const singlePoint = lineIndices.length === 1;
-    const summaryList = (() => {
-      if (lineIndices.length === 0 || (mixed && !indexed)) return null;
-      const [j0, j1] = [lineIndices[0] ?? 0, lineIndices.at(-1) ?? 0];
-      const [o0, o1] = [offsets[j0] ?? -1, offsets[j1] ?? -1];
-      const startLabel = compactPeriodLabel(domain[j0] ?? "", allPeriods);
-      const endLabel = compactPeriodLabel(domain[j1] ?? "", allPeriods);
-      const pt = (p: string, val: string) => (
-        <span className="inline-flex items-baseline gap-1.5">
-          <span className="text-caption text-text-small-strong">{p}</span>
-          <span className="font-medium">{val}</span>
-        </span>
+    const pt = (label: string, val: string | null | undefined, unit?: string | null) => {
+      const date = h("span", { className: "text-caption text-text-small-strong" }, label);
+      const value = val == null ? "–" : formatTrendValue(val, unit, transform, "inline");
+      const figure = h("span", { className: "font-medium" }, value);
+      return h("span", { className: "inline-flex items-baseline gap-1.5" }, date, figure);
+    };
+    const summaryRow = (line: (typeof series)[number], i: number) => {
+      const observed = lineIndices.filter((j) => line.transformedValues[j] != null);
+      const ends = observed.length >= 2 ? observed : lineIndices;
+      const [o0, o1] = [ends[0] ?? -1, ends.at(-1) ?? -1];
+      const [v0, v1] = [o0, o1].map((j) => line.transformedValues[j]);
+      const [u0, u1] = [o0, o1].map((j) => line.units[j]);
+      const p0 = plainDecimal((indexed ? line.rawValues[o0] : v0) ?? "");
+      const p1 = plainDecimal((indexed ? line.rawValues[o1] : v1) ?? "");
+      const move = indexed || (u0 ?? "") === (u1 ?? "") ? difference(p1, p0) : null;
+      const ok = !singlePoint && v0 != null && v1 != null;
+      const anchored = ok && percent && periods[o0] === anchorPeriod;
+      const delta =
+        indexed && !percent && ok ? difference(plainDecimal(v1), plainDecimal(v0)) : move;
+      const rawDelta = anchored ? v1 : ok ? delta : null;
+      const deltaUnit = indexed ? transformUnit : (u1 ?? u0);
+      const deltaDisplay = anchored
+        ? formatPercentChange(v1)
+        : formatSummaryDelta(rawDelta, deltaUnit, percent ? p0 : undefined);
+      const sign = deltaDisplay !== "–" && rawDelta !== null ? (changeSign(rawDelta) ?? 0) : 0;
+      const toneKey = TONE_KEY[line.metric] ?? line.metric;
+      const rowTone = sign ? tone(toneKey, move, p1, p0) : deltaDisplay === "–" ? "none" : "flat";
+      const toneText = rowTone === "better" || rowTone === "worse" ? `, ${rowTone}` : "";
+      const tail = deltaDisplay === "–" ? "change unavailable" : deltaDisplay + toneText;
+      const [start, end] = [periodLabel(periods[o0] ?? ""), periodLabel(periods[o1] ?? "")];
+      const label = `${start} to ${end}: ${tail}`;
+      const props = { text: deltaDisplay, sign, tone: rowTone, label };
+      const { key, name, bars } = identity(line);
+      const sw = h(SeriesSwatch, { index: i, series: key, bars, showForecast, compact: true });
+      const who = h("span", { className: "truncate font-medium" }, name);
+      const seriesName = h("span", { className: "flex min-w-0 items-center gap-2" }, sw, who);
+      const badges = h(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        !anchored && pt(start, v0, u0),
+        !singlePoint && !anchored && ARROW,
+        !singlePoint && pt(end, v1, u1),
+        !singlePoint && h(DeltaBadge, props),
+        line.traceId && traceButton(line.traceId, `Trace ${name}`),
       );
-      const rows = includedLines.map((line, i) => {
-        const v0 = line.transformedValues[o0] ?? null;
-        const v1 = line.transformedValues[o1] ?? null;
-        const [u0, u1] = [line.units[o0], line.units[o1]];
-        const ok = !singlePoint && v0 != null && v1 != null;
-        const rawDelta =
-          ok && (indexed || (u0 ?? "") === (u1 ?? ""))
-            ? difference(plainDecimal(v1), plainDecimal(v0))
-            : null;
-        const deltaUnit = indexed ? transformUnit : (u1 ?? u0);
-        const deltaDisplay = formatSummaryDelta(rawDelta, deltaUnit, transform);
-        const sign = (rawDelta ? changeSign(rawDelta) : 0) ?? 0;
-        const [r0, r1] = [line.rawValues[o0] ?? v0, line.rawValues[o1] ?? v1];
-        const metricKey = TONE_KEY[line.metric] ?? line.metric;
-        const p0 = r0 != null ? plainDecimal(r0) : null;
-        const p1 = r1 != null ? plainDecimal(r1) : null;
-        const rowTone: DeltaTone =
-          rawDelta != null && p0 != null && p1 != null
-            ? tone(metricKey, difference(p1, p0), p1, p0)
-            : "none";
-        const dropZero = ok && percent && readDecimal(plainDecimal(v0))?.n === 0n;
-        const startVal = v0 == null ? "–" : formatTrendValue(v0, u0, transform, "inline");
-        const endVal = v1 == null ? "–" : formatTrendValue(v1, u1, transform, "inline");
-        const name = (combo ? labels[line.metric] : names.get(line.entity)) ?? "";
-        const toneText = rowTone === "better" || rowTone === "worse" ? `, ${rowTone}` : "";
-        const tail = deltaDisplay === "–" ? "change unavailable" : deltaDisplay + toneText;
-        const deltaLabel = `${startLabel} to ${endLabel}: ${tail}`;
-        const bars = combo && line.metric === "revenue";
-        const swProps = { index: i, series: id(line), bars, showForecast, compact: true };
-        return (
-          <li
-            key={id(line)}
-            className="flex flex-wrap items-center justify-between gap-3 py-2 text-small text-text-primary tabular-nums"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <SeriesSwatch {...swProps} />
-              <span className="truncate font-medium">{name}</span>
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {!dropZero && pt(startLabel, startVal)}
-              {!singlePoint && !dropZero && ARROW}
-              {!singlePoint && pt(endLabel, endVal)}
-              {!singlePoint && (
-                <DeltaBadge text={deltaDisplay} sign={sign} tone={rowTone} label={deltaLabel} />
-              )}
-              {line.traceId && traceButton(line.traceId, `Trace ${name}`)}
-            </div>
-          </li>
-        );
-      });
-      return (
-        <ul
-          aria-label={summary.length > 1 ? `${caption} series summary` : "Series summary"}
-          className="divide-y divide-border-hairline border-t border-border-hairline"
-        >
-          {rows}
-        </ul>
-      );
-    })();
-    const primaryUnit = (indexed ? undefined : [...units(keys[0] ?? "")][0]) ?? undefined;
-    const secondaryUnit =
-      (combo && !indexed ? [...units(keys[1] ?? "")][0] : undefined) ?? undefined;
+      const className =
+        "flex flex-wrap items-center justify-between gap-3 py-2 text-small text-text-primary tabular-nums";
+      return h("li", { key, className }, seriesName, badges);
+    };
+    const strip = {
+      "aria-label": summary.length > 1 ? `${caption} series summary` : "Series summary",
+      className: "divide-y divide-border-hairline border-t border-border-hairline",
+    };
+    const showSummary = lineIndices.length > 0 && (!mixed || indexed);
+    const summaryList = showSummary && h("ul", strip, includedLines.map(summaryRow));
+    const [leftUnit, rightUnit] = indexed ? [] : keys.map((key) => [...units(key)][0] ?? undefined);
     const chart =
       mixed && !indexed
         ? h("p", null, caption + " · Mixed units. See Data Table.")
@@ -508,20 +497,19 @@ export function OverlaidTrendsView(p: Props) {
               showForecast,
               transform,
               precision: indexed && !percent ? 1 : undefined,
-              leftUnit: primaryUnit,
-              rightUnit: secondaryUnit,
+              leftUnit,
+              rightUnit,
               bandUnit,
             });
     const mixedNote =
-      indexed && mixed && !series.some((line) => included(line) && line.note)
+      indexed && mixed && !includedLines.some((line) => line.note)
         ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
         : null;
-    const cardProps = { key: metric, className: "grid min-w-0 gap-3" };
-    return h("div", cardProps, mixedNote, chart, summaryList, notes);
+    const props = { key: metric, className: "grid min-w-0 gap-3" };
+    return h("div", props, mixedNote, chart, summaryList, notes);
   };
-  const pCols = domain.map((p) => compactPeriodLabel(p, allPeriods));
-  const cols = ["Issuer", "Metric", ...pCols, "Trace"];
-  const head = cols.map((key, i) => h("th", { key: `${key}-${String(i)}`, scope: "col" }, key));
+  const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];
+  const head = columns.map((key, i) => h("th", { key: i, scope: "col" }, key));
   const row = (key: string, name: string | undefined, values: React.ReactNode[]) => {
     const cells = values.map((v, i) => h("td", { key: i }, v));
     return h("tr", { key }, h("th", { scope: "row" }, name), cells);
@@ -530,9 +518,8 @@ export function OverlaidTrendsView(p: Props) {
     const values = offsets.map((i) => {
       const value = line.transformedValues[i];
       if (value == null) return "–";
-      if (indexed) return formatTrendValue(value, transformUnit, transform, "table");
-      const origin = line.origins[i] && line.origins[i] !== "computed" ? line.origins[i] : null;
-      return [formatTrendValue(value, line.units[i], "raw", "table"), origin]
+      const origin = !indexed && line.origins[i] !== "computed" ? line.origins[i] : null;
+      return [formatTrendValue(value, line.units[i], transform), origin]
         .filter(Boolean)
         .join(" · ");
     });
@@ -570,7 +557,7 @@ export function OverlaidTrendsView(p: Props) {
     if (next.length) setMetrics(next.slice(0, 6));
   };
   const dates = new Set(periods.concat(anchor).filter(Boolean));
-  const anchors: Options = Array.from(dates, (p) => [p, compactPeriodLabel(p, allPeriods)]);
+  const anchors: Options = Array.from(dates, (p) => [p, periodLabel(p)]);
   const flipClip = setClip.bind(null, !clip);
   const clipInput = h("input", { type: "checkbox", checked: clip, onChange: flipClip });
   const grid = "cs-cov-card col-span-12 grid min-w-0 gap-3";
@@ -629,20 +616,17 @@ export function OverlaidTrendsView(p: Props) {
     single("RV overlay", rvOverlay, choices(RV_OPTIONS), setRvOverlay),
   ];
   const regionName = table ? "Overlaid trends data table" : "Overlaid trends chart";
-  const region: React.HTMLAttributes<HTMLDivElement> = scrollRegion(true, regionName);
-  const scroll = {
-    ...region,
-    className: table ? "cs-cov-table-wrap grid gap-4" : "grid min-w-0 gap-6",
-  };
+  const region = { role: "region", "aria-label": regionName, ...scrollRegion(table, regionName) };
+  const scrollClass = table ? "cs-cov-table-wrap grid gap-4" : "grid min-w-0 gap-6";
   const retry = setAttempt.bind(null, attempt + 1);
   const onClick = setControls.bind(null, !controls);
   const collapse = { type: "button", className: field, "aria-expanded": controls, onClick };
   const close = setTrace.bind(null, undefined);
   const detail = data && trace?.snapshotRevision === cohortRevision ? trace : null;
   const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(detail);
-  const anchorSub = anchorPeriod
-    ? `Base: ${compactPeriodLabel(anchorPeriod, allPeriods)} = ${percent ? "0.0%" : "100"}`
-    : null;
+  const anchorSub =
+    anchorPeriod && `Base: ${periodLabel(anchorPeriod)} = ${percent ? "0.0%" : "100"}`;
+  const mode = { label: "Chart presentation", segments: MODES, current, onSelect: setMode };
   return (
     <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       <div className={grid + " @4xl:col-span-3"}>
@@ -654,14 +638,7 @@ export function OverlaidTrendsView(p: Props) {
           {anchorSub ? <p className="text-small text-text-small-strong">{anchorSub}</p> : <span />}
           <div className="flex flex-wrap items-center gap-2">
             {clip && <span className="cs-cov-flag">P5–P95 display clip active</span>}
-            <Segmented
-              label="Chart presentation"
-              segments={MODES}
-              current={table ? "table" : "chart"}
-              onSelect={(next) => {
-                setTable(next === "table");
-              }}
-            />
+            {h(Segmented, mode)}
           </div>
         </header>
         {error && <Button onPress={retry}>{serviceText(error)} Retry</Button>}
@@ -676,7 +653,7 @@ export function OverlaidTrendsView(p: Props) {
           </p>
         )}
         {seriesNotes}
-        {data && h("div", scroll, table ? exact : summary.map(plot))}
+        {data && h("div", { ...region, className: scrollClass }, table ? exact : summary.map(plot))}
         {data && rvOverlay !== "None" && <RvHistoryPanel history={rvHistory} table={table} />}
         {shownTrace && (
           <TraceDrawer

@@ -122,7 +122,7 @@ it("includes LTM/Q3-26 by default, formats 2-dp ratios via displayNumber while k
   expect(within(svg).getByText("LTM Q3-26")).toBeVisible();
   expect(within(svg).queryAllByText("2026-Q3")).toHaveLength(0);
 
-  // Quiet in-card cohort caption with n < 3 gate preserved
+  // Quiet inline cohort caption with n < 3 gate preserved
   const cohortNote = screen.getByText(/LTM Q3-26 · Cohort band hidden \(n = 1 < 3\)/);
   expect(cohortNote.parentElement).toHaveClass("text-caption");
   expect(screen.queryByTestId("cohort-iqr-band")).toBeNull();
@@ -191,12 +191,12 @@ it("renders a 2-point overlay line chart with an in-card summary strip instead o
 
   expect(await screen.findByTestId("series-path")).toBeVisible();
   expect(screen.queryByTestId("paired-delta-card")).toBeNull();
-  const strip = within(screen.getByRole("list", { name: "Series summary" }));
-  expect(strip.getByText("FY24")).toBeVisible();
-  expect(strip.getByText("1.46x")).toBeVisible();
-  expect(strip.getByText("FY25")).toBeVisible();
-  expect(strip.getByText("1.37x")).toBeVisible();
-  expect(strip.getByText("–0.09x")).toBeVisible();
+  const card = screen.getByRole("list", { name: "Series summary" });
+  expect(within(card).getByText("FY24")).toBeVisible();
+  expect(within(card).getByText("1.46x")).toBeVisible();
+  expect(within(card).getByText("FY25")).toBeVisible();
+  expect(within(card).getByText("1.37x")).toBeVisible();
+  expect(within(card).getByText("–0.09x")).toBeVisible();
 });
 
 it("replaces native <select multiple> with keyboard-accessible token-styled checkbox popovers", async () => {
@@ -329,11 +329,11 @@ it("keeps missing-endpoint issuers in summary strip, uses inline minus & bps del
     target: { value: "Gross & EBITDA Margin Progression" },
   });
 
-  const strip = within(await screen.findByRole("list", { name: /series summary/i }));
+  const card = await screen.findByRole("list", { name: /series summary/i });
   expect(screen.queryByTestId("paired-delta-card")).toBeNull();
-  expect(strip.getByText("Dana Incorporated")).toBeVisible();
-  expect(strip.getByText("–1.5%")).toBeVisible();
-  expect(strip.getByText("+250bps")).toBeVisible();
+  expect(within(card).getByText("Dana Incorporated")).toBeVisible();
+  expect(within(card).getByText("–1.5%")).toBeVisible();
+  expect(within(card).getByText("+250bps")).toBeVisible();
   expect(screen.queryByText(/9M Q1-26/)).toBeNull();
 });
 
@@ -460,14 +460,10 @@ it("returns a dash delta instead of subtracting a unitless endpoint from a unit-
   const metricsBtn = screen.getByRole("button", { name: /Metrics/ });
   fireEvent.click(metricsBtn);
   const popover = screen.getByRole("group", { name: "Metrics" });
-  const ebitdaBox = within(popover).getByRole("checkbox", { name: "EBITDA" });
-  const fcfBox = within(popover).getByRole("checkbox", { name: "Free cash flow" });
-  const convBox = within(popover).getByRole("checkbox", { name: "FCF conversion" });
-  if ((fcfBox as HTMLInputElement).checked) fireEvent.click(fcfBox);
-  if ((convBox as HTMLInputElement).checked) fireEvent.click(convBox);
-  if (!(ebitdaBox as HTMLInputElement).checked) fireEvent.click(ebitdaBox);
+  for (const name of ["EBITDA", "Free cash flow", "FCF conversion"])
+    fireEvent.click(within(popover).getByRole("checkbox", { name }));
 
-  const strip = within(await screen.findByRole("list", { name: "Series summary" }));
-  expect(strip.getByText("–")).toBeVisible();
-  expect(strip.queryByText(/140/)).toBeNull();
+  const card = await screen.findByRole("list", { name: "Series summary" });
+  expect(within(card).getByText("–")).toBeVisible();
+  expect(within(card).queryByText(/140/)).toBeNull();
 });
