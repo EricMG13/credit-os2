@@ -81,10 +81,10 @@ export async function withPrintMedia(page, readPrint) {
   }
 }
 
-export function withDisclosurePrint(trigger, { fullHeight, open }, readPrint) {
+export function withDisclosurePrint(trigger, { fullHeight, open, space = false }, readPrint) {
   return withMotionPrint(
     trigger,
-    { kind: "disclosure", fullHeight, open, envelopeMs: ENVELOPE.duration * 1000 },
+    { kind: "disclosure", fullHeight, open, space, envelopeMs: ENVELOPE.duration * 1000 },
     "Print did not catch two consecutive intermediate heights in the requested direction",
     readPrint,
   );
@@ -102,7 +102,10 @@ export function withTransformPrint(trigger, { selector, springMs }, readPrint) {
 async function withMotionPrint(trigger, target, missed, readPrint) {
   const page = trigger.page();
   const hold = await trigger.evaluateHandle((button, options) => {
-    const { kind, fullHeight, open, selector, envelopeMs } = options;
+    const { kind, fullHeight, open, selector, envelopeMs, space } = options;
+    // React Aria toggles the disclosure on keyboard press start, before keyup.
+    const inputEvent = space ? "keydown" : "click";
+    const inputTarget = space ? window : button;
     const id = kind === "disclosure" && button.getAttribute("aria-controls");
     if (kind === "disclosure" && !id) throw new Error("Missing disclosure panel id for print");
     const originalNow = Object.getOwnPropertyDescriptor(performance, "now");
@@ -178,6 +181,15 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
 
     function start(event) {
       if (!event.isTrusted || startedAt !== undefined) return;
+      if (
+        space &&
+        (event.key !== " " ||
+          event.repeat ||
+          event.target !== button ||
+          document.activeElement !== button)
+      ) {
+        return;
+      }
       // As in S1, Motion reads performance.now() on native frames. Keep the last tick
       // fixed while the driver switches media and takes the print reading.
       startedAt = lastNativeTime = now = nativeNow();
@@ -185,7 +197,7 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
       nextFrame();
     }
 
-    button.addEventListener("click", start, true);
+    inputTarget.addEventListener(inputEvent, start, true);
     return {
       get outcome() {
         return outcome;
@@ -201,7 +213,7 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
         return now - startedAt;
       },
       stop() {
-        button.removeEventListener("click", start, true);
+        inputTarget.removeEventListener(inputEvent, start, true);
         cancelAnimationFrame(frame);
         clearTimeout(task);
         if (startedAt === undefined) return;
@@ -212,7 +224,8 @@ async function withMotionPrint(trigger, target, missed, readPrint) {
   }, target);
 
   try {
-    await trigger.click();
+    if (target.space) await trigger.press("Space");
+    else await trigger.click();
     const outcome = await page.waitForFunction((sample) => sample.outcome, hold, { timeout: 1500 });
     try {
       assert.equal(await outcome.jsonValue(), "held", missed);
