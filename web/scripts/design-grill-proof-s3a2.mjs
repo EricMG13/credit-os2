@@ -9,15 +9,15 @@ const NO_OPS_PRICE = /USD|spend(?:s|ing)?|spent|\b(?:caps?|prices?)\b|cost-cappe
 const NO_SETTINGS_PRICE =
   /USD|\p{Sc}\s*\d|\b(?:caps?|budgets?|pricing|prices?|spend\w*|spent|costs?|paid)\b/iu;
 
+const FIT_BOXES = "section, nav, label:not(.sr-only), .overflow-x-auto";
 const fits = (page) =>
   page
     .locator("main")
     .evaluate(
-      (main) =>
+      (main, boxes) =>
         document.documentElement.scrollWidth <= window.innerWidth &&
-        [main, ...main.querySelectorAll("section, nav, label:not(.sr-only), .overflow-x-auto")].every(
-          (element) => element.scrollWidth <= element.clientWidth + 1,
-        ),
+        [main, ...main.querySelectorAll(boxes)].every((el) => el.scrollWidth <= el.clientWidth + 1),
+      FIT_BOXES,
     );
 
 async function shot(page, artifacts, channel, theme, width, name) {
