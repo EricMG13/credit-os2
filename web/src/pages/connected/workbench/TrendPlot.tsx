@@ -249,22 +249,24 @@ export function TrendPlot({
     const l = i === 0 ? Math.max(0, padL - 14) : (x(i - 1) + x(i)) / 2;
     const r = i === periods.length - 1 ? width - padR + 14 : (x(i) + x(i + 1)) / 2;
     const act = set(i);
-    return svg("button", {
-      key: period,
-      ref: (el: HTMLButtonElement | null) => {
-        colRefs.current[i] = el;
-      },
-      type: "button",
-      "data-testid": `hit-column-${String(i)}`,
-      "aria-label": `Inspect ${compactPeriodLabel(period, periods)}`,
-      style: { left: l, width: Math.max(20, r - l) },
-      className: hitCls,
-      onMouseEnter: act,
-      onFocus: act,
-      onClick: act,
-      onBlur: onHitBlur,
-      onKeyDown: onHitKey(i),
-    });
+    return (
+      <button
+        key={period}
+        ref={(el) => {
+          colRefs.current[i] = el;
+        }}
+        type="button"
+        data-testid={`hit-column-${String(i)}`}
+        aria-label={`Inspect ${compactPeriodLabel(period, periods)}`}
+        style={{ left: l, width: Math.max(20, r - l) }}
+        className={hitCls}
+        onMouseEnter={act}
+        onFocus={act}
+        onClick={act}
+        onBlur={onHitBlur}
+        onKeyDown={onHitKey(i)}
+      />
+    );
   });
   const guide = (id: string, x1: number, x2: number, y1: number, y2: number, dash?: string) =>
     svg("line", { "data-testid": id, x1, x2, y1, y2, stroke: ctrl, strokeDasharray: dash });
