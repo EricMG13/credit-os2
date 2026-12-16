@@ -155,5 +155,9 @@ describe("typicalTime", () => {
     expect(typicalTime(125)).toBe("~2 h 5 min");
     expect(typicalTime(null)).toBeNull();
     expect(typicalTime(undefined)).toBeNull();
+    expect(typicalTime(0)).toBeNull();
+    expect(typicalTime(-5)).toBeNull();
+    expect(typicalTime(Number.NaN)).toBeNull();
+    expect(typicalTime(Number.POSITIVE_INFINITY)).toBeNull();
   });
 });
