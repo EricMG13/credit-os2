@@ -1,6 +1,6 @@
 // D-WCV-001: the temperature bands an admin saves reach the report pages. The report reply carries
 // them as `creditBands`; the expected marks and band words are worked by hand from the pairs here.
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
 import { Coverage } from "./Coverage";
@@ -225,18 +225,20 @@ describe("ql F-WCV-040", () => {
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
     expect(within(monitorRow).getByText("3.50x")).toBeVisible();
     expect(monitorRow.querySelector("[data-temperature]")).toBeNull();
-    const band = { name: "warm: 3.0x to 4.0x band" };
-
     fireEvent.click(screen.getByRole("button", { name: "Screener" }));
     const screener = await screen.findByRole("table", { name: "Screener table" });
     const screenerRow = await within(screener).findByRole("row", { name: /Acme/ });
-    expect(within(screenerRow).getByRole("button", band)).toHaveAttribute(
-      "data-band",
-      "3.0x–4.0x warm band",
-    );
+    expect(screenerRow.querySelector("[data-temperature]")).toBeNull();
+    const netLev = within(screener).getByRole("button", { name: "Net leverage" });
+    expect(netLev).toHaveAccessibleDescription(/3\.0x–4\.0x \(amber\).*4\.0x and above \(red\)/);
+    const cell = within(screenerRow).getByText("3.50x").closest('[role="cell"]');
+    expect(cell).not.toHaveClass("bg-pastel-amber-fill");
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
+    expect(cell).toHaveClass("bg-pastel-amber-fill");
   });
 
-  it("updates Screener's dot and tooltip on the first reply after an inline 410 revision hint", async () => {
+  it("updates Screener pastel shading and bands after a 410 revision hint", async () => {
     const fetcher = mockCoverageBands("6.0");
     render(<Coverage readOnly />);
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
@@ -244,13 +246,14 @@ describe("ql F-WCV-040", () => {
     expect(monitorRow.querySelector("[data-temperature]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Screener" }));
     const screener = within(await screen.findByRole("table", { name: "Screener table" }));
-    const hot = await screener.findByRole("button", { name: /^hot:/ });
-    fireEvent.keyDown(document.body, { key: "Tab" });
-    act(() => {
-      hot.focus();
-    });
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("4.0x and above: hot band");
-    expect(hot.querySelector(".bg-pastel-red-ink")).toBeVisible();
+    const cell = () => screener.getByText("6.00x").closest('[role="cell"]');
+    expect(cell()?.querySelector("[data-temperature]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
+    expect(cell()).toHaveClass("bg-pastel-red-fill");
+    expect(screener.getByRole("button", { name: "Net leverage" })).toHaveAccessibleDescription(
+      /4\.0x and above \(red\)/,
+    );
 
     fetcher.mockClear();
     fetcher.mockImplementationOnce(() =>
@@ -260,14 +263,11 @@ describe("ql F-WCV-040", () => {
     );
     fireEvent.click(screener.getByRole("button", { name: "Net leverage" }));
     await screen.findByText("Coverage snapshot refreshed");
-    const warm = screener.getByRole("button", { name: "warm: 5.5x to 7.0x band" });
-    expect(warm).toHaveAttribute("data-band", "5.5x–7.0x warm band");
-    expect(warm.querySelector(".bg-pastel-amber-ink")).toBeVisible();
-    fireEvent.keyDown(document.body, { key: "Tab" });
-    act(() => {
-      warm.focus();
-    });
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("5.5x–7.0x warm band");
+    expect(cell()).toHaveClass("bg-pastel-amber-fill");
+    expect(cell()).not.toHaveClass("bg-pastel-red-fill");
+    expect(screener.getByRole("button", { name: "Net leverage" })).toHaveAccessibleDescription(
+      /5\.5x–7\.0x \(amber\)/,
+    );
     expect(
       fetcher.mock.calls.map(([address, init]) => [address, init?.method, init?.body]),
     ).toEqual([
