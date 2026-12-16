@@ -1,4 +1,6 @@
 // Pure override state helpers and slot key builders for editable Credit Snapshot text/term fields.
+import type { SnapshotPayload } from "../types";
+
 export interface ResolvedField {
   readonly value: string;
   readonly effective: string | null;
@@ -6,6 +8,8 @@ export interface ResolvedField {
 }
 
 type InputMap = Readonly<Record<string, string>>;
+type RelativeValue = SnapshotPayload["relativeValue"];
+type RvRow = RelativeValue["issuerRows"][number];
 type CoreProfile = "company" | "sector" | "country" | "sponsors";
 type RatingProfile = "moodys" | "sp" | "fitch" | "issuerFigi";
 
@@ -71,8 +75,6 @@ function copyCanonical(entries: InputMap, omit?: (key: string) => boolean): Reco
   return out;
 }
 
-export const canonicalInputs = (map: InputMap): Record<string, string> => copyCanonical(map);
-
 export function resolveField(
   inputs: InputMap,
   key: string,
@@ -135,6 +137,32 @@ const rvLegacyQuoteKey = (side: "bid" | "ask", meta: RvLegacyMeta): string =>
 const legacyKey = (side: "bid" | "ask", meta: RvLegacyMeta | null): string | null =>
   meta === null ? null : rvLegacyQuoteKey(side, meta);
 
+export const rvLegacyMeta = (row: RvRow, legacyIndex: number): RvLegacyMeta => ({
+  name: row.name,
+  figi: row.figures["FIGI"] ?? "",
+  legacyIndex,
+});
+
+const isInertLegacyQuote = (saved: string | undefined, baseline: string | null): boolean =>
+  saved !== undefined && saved.trim() === "" && (baseline ?? "").trim() === "";
+
+export function canonicalInputs(
+  inputs: InputMap,
+  rv?: Pick<RelativeValue, "issuerRows" | "peerRows">,
+): Record<string, string> {
+  if (rv === undefined) return copyCanonical(inputs);
+  const inert = new Set<string>();
+  // Old RV keys used a shared issuer/peer ordinal. Keep a blank that cleared a run quote.
+  [...rv.issuerRows, ...rv.peerRows].forEach((row, index) => {
+    const meta = rvLegacyMeta(row, index);
+    for (const side of ["bid", "ask"] as const) {
+      const key = rvLegacyQuoteKey(side, meta);
+      if (isInertLegacyQuote(inputs[key], row[side])) inert.add(key);
+    }
+  });
+  return copyCanonical(inputs, (key) => inert.has(key));
+}
+
 export function resolveRvQuote(
   inputs: InputMap,
   group: RvGroup,
@@ -146,9 +174,7 @@ export function resolveRvQuote(
   const key = rvFieldKey(group, index, side);
   const legacy = legacyKey(side, legacyMeta);
   if (!Object.hasOwn(inputs, key) && legacy !== null && Object.hasOwn(inputs, legacy)) {
-    const legacyRaw = inputs[legacy] ?? "";
-    const blankBase = baseline === null || baseline.trim() === "";
-    if (legacyRaw.trim() !== "" || !blankBase) return resolveField(inputs, legacy, baseline);
+    if (!isInertLegacyQuote(inputs[legacy], baseline)) return resolveField(inputs, legacy, baseline);
   }
   return resolveField(inputs, key, baseline);
 }

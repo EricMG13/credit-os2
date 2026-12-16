@@ -8,7 +8,7 @@ import {
 } from "../engines/recommendationEngine";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import { fmtNum, parseNum, ScrollRegion } from "./ChartPrimitives";
-import { bindField, EditableText } from "./EditableField";
+import { bindField, EditableMultiline, EditableText } from "./EditableField";
 import { BUTTON, FIELD_BASE, orDash, Panel } from "./Panel";
 import { TraceButton } from "./TraceButton";
 
@@ -268,8 +268,22 @@ export function CapitalStructureTable({
           <tbody>
             {capital.instruments.map((inst) => (
               <tr key={inst.id} className="border-t border-border-hairline">
-                <th scope="row" className="py-1 pr-2 text-left font-normal">
-                  {cell(inst, "name", "Instrument", inst.name, "w-36")}
+                <th
+                  scope="row"
+                  className={`py-1 pr-2 text-left font-normal ${edit ? "min-w-36" : ""}`}
+                >
+                  <EditableMultiline
+                    label={`Instrument ${inst.name}`}
+                    mode={mode}
+                    rows={1}
+                    displayClassName="wrap-anywhere"
+                    {...bindField(
+                      analyst.inputs,
+                      setAnalyst,
+                      capInstrumentKey(inst.id, "name"),
+                      inst.name,
+                    )}
+                  />
                 </th>
                 {tdCell(inst, "currency", "Currency", inst.currency, "w-16")}
                 {tdCell(inst, "couponMargin", "Coupon / margin", inst.couponMargin)}

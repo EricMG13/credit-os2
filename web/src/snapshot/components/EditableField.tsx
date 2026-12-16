@@ -134,7 +134,7 @@ export function EditableMultiline({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${BASE} ${restingBorder(field)} w-full resize-none overflow-hidden`}
+        className={`${BASE} ${restingBorder(field)} w-full min-w-0 resize-none overflow-hidden`}
       />
       {field.overridden && resetBtn(label, onReset)}
     </div>
