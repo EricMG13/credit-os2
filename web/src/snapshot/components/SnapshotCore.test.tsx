@@ -531,7 +531,7 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
     click("Confirm CLO");
     click("Reader");
     expect(strip).toHaveTextContent("Analyst view: Pass");
-    expect(strip.textContent?.match(/Analyst view:/g)).toHaveLength(1);
+    expect(strip.textContent.match(/Analyst view:/g)).toHaveLength(1);
     expect(within(strip).queryByText("Analyst name")).toBeNull();
     expect(within(strip).queryByText("Review date")).toBeNull();
   });
@@ -560,7 +560,14 @@ describe("ICS-10 reader, print parity, disclosure and text reset", () => {
         () => window.dispatchEvent(new Event("beforeprint")),
         () => window.dispatchEvent(new Event("afterprint")),
       ],
-      [() => fireMedia(true), () => fireMedia(false)],
+      [
+        () => {
+          fireMedia(true);
+        },
+        () => {
+          fireMedia(false);
+        },
+      ],
     ] as const) {
       click("Trace Chart (source)");
       act(() => {
