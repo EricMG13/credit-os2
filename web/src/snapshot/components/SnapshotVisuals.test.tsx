@@ -653,6 +653,8 @@ describe("CapitalStructureTable", () => {
     expect(instrument.tagName).toBe("TEXTAREA");
     expect(instrument).toHaveValue(original);
     fireEvent.change(instrument, { target: { value: edited } });
+    fireEvent.change(instrument, { target: { value: `${original},\nsecond tranche` } });
+    expect(instrument).toHaveValue(edited);
     fireEvent.click(screen.getByRole("button", { name: "Reader" }));
     expect(within(tableRegion()).getByRole("rowheader", { name: edited })).toBeInTheDocument();
   });
