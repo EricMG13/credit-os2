@@ -138,12 +138,12 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   for (const { key } of rows)
     expect(within(dialog).getByText("Issuer " + key + " · " + metric)).toBeVisible();
   click("Close");
-  click("Data Table");
+  click("Table");
   expect(screen.getByRole("columnheader", { name: "FY24" })).toBeVisible();
   const earlyCell = screen.getByRole("button", { name: "Trace FY24" }).closest("td");
   expect(earlyCell).toHaveTextContent(/^Median 5\.00x · Q1 5\.00x · Q3 5\.00x · n = 7$/);
   expect(screen.getAllByText("5.00x")).toHaveLength(2);
-  click("Chart");
+  click("Figure");
   fireEvent.click(screen.getByRole("button", { name: /^Issuers:/ }));
   const issuerPopover = screen.getByRole("group", { name: "Issuers" });
   for (const checkbox of within(issuerPopover).getAllByRole<HTMLInputElement>("checkbox")) {
@@ -176,7 +176,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   expect(flat).toHaveAttribute("data-tone", "flat");
   expect(flat.querySelector("[data-arrow]")).toBeNull();
   expect(screen.getAllByTestId("cohort-iqr-band")).toHaveLength(3);
-  click("Data Table");
+  click("Table");
   const region = screen.getByRole("region", { name: "Overlaid trends data table" });
   expect(region).toHaveAttribute("tabindex", "0");
   const first = within(within(region).getByRole("row", { name: /^Issuer A / }));

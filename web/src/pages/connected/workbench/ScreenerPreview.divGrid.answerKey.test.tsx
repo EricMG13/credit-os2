@@ -92,7 +92,8 @@ it("D645 renders explicit div table roles and exact row and column metadata", ()
   for (const [role, count] of [
     ["row", 4],
     ["columnheader", 3],
-    ["cell", 9],
+    ["cell", 6],
+    ["rowheader", 3],
   ] as const) {
     const elements = within(grid).getAllByRole(role);
     expect(elements).toHaveLength(count);

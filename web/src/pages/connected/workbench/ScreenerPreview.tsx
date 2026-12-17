@@ -154,6 +154,7 @@ export function ScreenerLens(
   const [toast, setToast] = useState<string | null>(null);
   const [prevRev, setPrevRev] = useState(p.snapshotRevision);
   const [busy, setBusy] = useState(false);
+  const [inspected, setInspected] = useState<{ row: string; issuer: string } | null>(null);
   const [err, setErr] = useState<ReturnType<typeof A.exportAlertInfo> | null>(null);
   const { sort, onViewStateChange } = p;
   if (p.snapshotRevision !== prevRev) {
@@ -266,8 +267,12 @@ export function ScreenerLens(
   };
   const firstSelected = sorted.find((r) => selectedIds.has(r.key));
   const inspectKey = firstSelected && issuerTarget(firstSelected, p.mode);
+  const openRow = (r: QueryRow, issuer: string, target: Element) => {
+    setInspected({ row: r.key, issuer });
+    p.onIssuer(issuer, { target });
+  };
   const inspect: Tap = (e) => {
-    if (inspectKey) p.onIssuer(inspectKey, { target: e.currentTarget });
+    if (firstSelected && inspectKey) openRow(firstSelected, inspectKey, e.currentTarget);
   };
   const flip = (k: keyof typeof flags) => () => {
     setFlags((f) => ({ ...f, [k]: !f[k] }));
@@ -283,7 +288,7 @@ export function ScreenerLens(
     const rec = c.id === "rec.final";
     const issuerKey = issuerTarget(r, p.mode);
     return (
-      <GridCell key={c.id} className={cls}>
+      <GridCell key={c.id} className={cls} role={c.id === "issuer.name" ? "rowheader" : undefined}>
         {c.id === "issuer.name" ? (
           <>
             <span className="inline-flex items-center gap-1">
@@ -293,7 +298,7 @@ export function ScreenerLens(
                   name={caption ? `${name} · ${caption}` : name}
                   disabled={off}
                   onOpen={(e) => {
-                    p.onIssuer(issuerKey, { target: e.currentTarget });
+                    openRow(r, issuerKey, e.currentTarget);
                   }}
                 />
               )}
@@ -375,6 +380,7 @@ export function ScreenerLens(
         totalCount={p.totalCount}
         mode={p.mode}
         activeIds={activeIds}
+        custom={customIds !== null}
         onMode={switchMode}
         onToggleCol={toggleCol}
         displayOptions={[
@@ -466,6 +472,11 @@ export function ScreenerLens(
                         disabled={unavailable.has(c.id)}
                       >
                         {c.label}
+                        {P.SCALE_1_5.has(c.id) && (
+                          <span aria-hidden="true" className="font-normal text-text-small-strong">
+                            (1–5)
+                          </span>
+                        )}
                         {on && <span aria-hidden="true">{sDir === "asc" ? "▲" : "▼"}</span>}
                       </button>
                     </GridCell>
@@ -477,7 +488,11 @@ export function ScreenerLens(
               <GridSpacer height={paddingTop} />
               {sorted.slice(visibleStart, visibleEnd).map((r, i) => {
                 const issuerKey = issuerTarget(r, p.mode);
-                const sel = Boolean(issuerKey) && issuerKey === p.selectedIssuer;
+                // Tranches share an issuer key; the mark follows the one row that was opened.
+                const sel =
+                  Boolean(issuerKey) &&
+                  issuerKey === p.selectedIssuer &&
+                  (inspected?.issuer !== issuerKey || inspected.row === r.key);
                 const name = P.comparisonName(r);
                 const caption = captions?.get(r.key);
                 return (
@@ -497,7 +512,7 @@ export function ScreenerLens(
                         return;
                       // A drag-select across the row is not a request to open the drawer.
                       if (window.getSelection()?.toString()) return;
-                      p.onIssuer(issuerKey, { target: e.currentTarget });
+                      openRow(r, issuerKey, e.currentTarget);
                     }}
                   >
                     <GridCell>

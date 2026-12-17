@@ -137,7 +137,7 @@ describe("screenerPacks", () => {
     };
     expect([cell(s1, "rv.Size"), cell(s2, "rv.Size")]).toEqual(["$40m", "€500m"]);
     expect(cell(cov, "covenant.headroom_x")).toBe("0.45x");
-    expect(cell(cov, "covenant.headroom_pct")).toBe("12.3%");
+    expect(cell(cov, "covenant.headroom_pct")).toBe("12.3 pp");
     expect(cell({ key: "1", composite: null, ratingRank: 23 }, "rating.rank")).toBe("–");
     expect(cell({ key: "2", composite: "NR", ratingRank: 23 }, "rating.rank")).toBe("–");
     expect(sort(r, "rating.rank", "asc")).toBe("AAA,B2*+,C,SD/RD,D,NR,");
@@ -332,7 +332,7 @@ describe("useVirtualRows & Screener live lens", () => {
       vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       render(h(CoverageWorkbench));
       fireEvent.click(await screen.findByRole("button", { name: "Screener" }));
-      const heading = await screen.findByRole("button", { name: "Proposed rec" });
+      const heading = await screen.findByRole("button", { name: "Recommendation" });
       expect(heading).toHaveProperty("disabled", !supplied);
       await settle("Export CSV");
       expect(exported[0]?.columns).toContain("rec.credit_score");
@@ -515,8 +515,8 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
     expect(spark.querySelectorAll("circle")).toHaveLength(2);
     fireEvent.click(screen.getByRole("tab", { name: "Risk, Covenants & Posture" }));
-    await settle("Covenant headroom (×)");
-    expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
+    await settle("Minimum covenant headroom (x)");
+    expect(hdr(/headroom \(x\)/)).toHaveAttribute("aria-sort", "ascending");
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
     expect(screen.getByText("0.00x")).toBeVisible();
     await act(() =>

@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const MAT_ALL =
-  "USD millions · Unstacked annual bars|EUR millions · Unstacked annual bars|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
+  "USD millions|EUR millions|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
 
 it("U14-R01 reports empty eligibility once without listing missing Risk inputs", () => {
   const excluded = [

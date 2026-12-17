@@ -180,9 +180,9 @@ export function buildQualitativeView(data: QueryPayload, search: string, showRec
   const totalPassages = all.reduce((n, { entry }) => n + entry.passages.length, 0);
   const countHits = (f: string) => matchSpans(f, terms).length;
   const hits = terms.length
-    ? shown.reduce((s, { entry }) => s + entry.fields.reduce((a, f) => a + countHits(f), 0), 0)
+    ? shown.reduce((s, { entry }) => s + entry.passages.filter((p) => countHits(p) > 0).length, 0)
     : 0;
-  const hitLabel = countWord(hits, "literal match", "literal matches");
+  const hitLabel = countWord(hits, "matching passage");
   const status = terms.length
     ? `${String(shown.length)} of ${String(all.length)} issuers · ${hitLabel}`
     : `${countWord(all.length, "issuer")} · ${countWord(totalPassages, "passage")}`;

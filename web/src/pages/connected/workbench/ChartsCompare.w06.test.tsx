@@ -127,8 +127,8 @@ it("includes LTM/Q3-26 by default, formats 2-dp ratios via displayNumber while k
   expect(cohortNote.parentElement).toHaveClass("text-caption");
   expect(screen.queryByTestId("cohort-iqr-band")).toBeNull();
 
-  // Data Table formats via displayNumber (1.46x, 1.37x, 2.90x) while Trace keeps exact 1.460
-  fireEvent.click(screen.getByRole("button", { name: "Data Table" }));
+  // Table formats via displayNumber (1.46x, 1.37x, 2.90x) while Trace keeps exact 1.460
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
   const row = within(screen.getByRole("row", { name: /^Allison Transmission / }));
   expect(row.getByText("1.46x · stated")).toBeVisible();
   expect(row.getByText("1.37x · stated")).toBeVisible();

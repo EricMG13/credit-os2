@@ -88,13 +88,13 @@ async function openQual() {
   const { container } = render(<CoverageWorkbench />);
   const nav = await screen.findByRole("navigation", { name: "Coverage lenses" });
   fireEvent.click(within(nav).getByRole("button", { name: "Qualitative" }));
-  await screen.findByRole("region", { name: "Structured research grid" });
+  await screen.findByRole("region", { name: "Research passages" });
   return container;
 }
 
 it("scrubs CP-* methodology labels while keeping CP-10 and zero AI chrome", async () => {
   const container = await openQual();
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   for (const s of [
     "CP-10 Holdings",
     "Financial foundation cash",
@@ -115,8 +115,8 @@ it("filters literally with maxLength=200, highlights <mark>, and handles regex m
   const input = screen.getByLabelText("Search passages");
   expect(input).toHaveAttribute("maxLength", "200");
   fireEvent.change(input, { target: { value: "(test)+[a-z]*$" } });
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
-  expect(within(grid).getByText("1 of 2 issuers · 1 literal match")).toBeVisible();
+  const grid = screen.getByRole("region", { name: "Research passages" });
+  expect(within(grid).getByText("1 of 2 issuers · 1 matching passage")).toBeVisible();
   expect(within(grid).queryByText("Beta Ltd")).toBeNull();
   expect(grid.querySelector("mark")).toHaveTextContent("(test)+[a-z]*$");
   fireEvent.click(within(grid).getByRole("button", { name: "Clear search" }));
@@ -147,7 +147,7 @@ it("opens WorkbenchTraceDrawer from Trace button and IssuerInspector from issuer
   const trace = await screen.findByRole("dialog", { name: "Trace" });
   expect(await within(trace).findByText("Published handoffs")).toBeVisible();
   fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   fireEvent.click(within(grid).getByRole("button", { name: "Open details for CP-10 Holdings" }));
   const dlg = await screen.findByRole("dialog", { name: "Issuer inspector" });
   expect(await within(dlg).findByRole("heading", { name: "CP-10 Holdings" })).toBeVisible();
@@ -178,7 +178,7 @@ it("folds Unicode case accurately and guards empty terms in matchSpans and searc
     { key: "de", name: "De Corp", qualitativeText: "Groß margin" },
   ]);
   const input = screen.getByLabelText("Search passages");
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   for (const [q, expected] of [
     ["liquidity", /^liquidity$/],
     ["İ", /^İ$/],
@@ -214,7 +214,7 @@ it("handles unverified badges, issue 368 combined reasons, nullish event cells, 
     ],
     2,
   );
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   expect(within(grid).getAllByText("Unverified")).toHaveLength(2);
   const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
   const alert = within(tl).getByRole("alert");
@@ -266,7 +266,7 @@ it("caps unsearched passages at 5 with accessible toggle, strips **bold**, and a
       qualitativeText: passages.join("\n"),
     },
   ]);
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   expect(within(grid).getByText("1 issuer · 7 passages")).toBeVisible();
   const issuerTh = within(grid).getByText("Allison Transmission Holdings, Inc.").closest("th");
   expect(issuerTh).not.toBeNull();
@@ -309,10 +309,10 @@ it("strips inline markdown in search haystack so terms spanning bold boundaries 
       qualitativeText: "**We view** **Alli**son as cash-generative.",
     },
   ]);
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   const input = screen.getByLabelText("Search passages");
   fireEvent.change(input, { target: { value: "view Allison" } });
-  expect(within(grid).getByText("1 of 1 issuers · 2 literal matches")).toBeVisible();
+  expect(within(grid).getByText("1 of 1 issuers · 1 matching passage")).toBeVisible();
   expect(Array.from(grid.querySelectorAll("mark"), (m) => m.textContent)).toEqual([
     "view",
     "Allison",
@@ -340,10 +340,10 @@ it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline
     ],
   }));
   renderLens(rows);
-  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  const grid = screen.getByRole("region", { name: "Research passages" });
   const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
   expect(
-    within(grid).getByRole("heading", { level: 2, name: "Structured research grid" }),
+    within(grid).getByRole("heading", { level: 2, name: "Research passages" }),
   ).toBeVisible();
   expect(
     within(tl).getByRole("heading", { level: 2, name: "Catalyst & decision timeline" }),
@@ -351,7 +351,7 @@ it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline
 
   // Grid paginates 10 issuers per page with crisp accessible Previous / Next controls.
   const gridNav = within(grid).getByRole("navigation", {
-    name: "Structured research grid pagination",
+    name: "Research passages pagination",
   });
   expect(within(gridNav).getByText("Page 1 of 2 · 1–10 of 12")).toBeVisible();
   const gridPrev = within(gridNav).getByRole("button", { name: /Previous/i });
@@ -387,7 +387,7 @@ it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline
   fireEvent.change(input, { target: { value: "" } });
   expect(
     within(
-      within(grid).getByRole("navigation", { name: "Structured research grid pagination" }),
+      within(grid).getByRole("navigation", { name: "Research passages pagination" }),
     ).getByText("Page 1 of 2 · 1–10 of 12"),
   ).toBeVisible();
   expect(

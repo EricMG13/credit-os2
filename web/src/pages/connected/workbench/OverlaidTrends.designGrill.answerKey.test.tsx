@@ -195,7 +195,7 @@ it("AK-DG4: % Change baseline, 1-dp no-space %, directional badges, Segmented", 
   expect(strip.textContent).not.toMatch(/ %|computed/i);
   const worse = within(strip).getByRole("img", { name: /–4\.2%, worse/ });
   expect(worse).toHaveAttribute("data-tone", "worse");
-  fireEvent.click(btn("Data Table"));
+  fireEvent.click(btn("Table"));
   const tableEl = screen.getByRole("table", { name: "Financial series" });
   const tbl = within(tableEl);
   expect(tbl.getAllByText("0.0%")).toHaveLength(2);

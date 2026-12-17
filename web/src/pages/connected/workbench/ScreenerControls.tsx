@@ -44,7 +44,17 @@ type DisplayOption = {
 type ColumnProps = {
   mode: ScreenerMode;
   activeIds: readonly string[];
+  /** True when the columns no longer match a named pack. */
+  custom?: boolean;
   onToggleCol: (id: string) => void;
+};
+
+const columnGroups = (columns: readonly P.ScreenerColumn[]) => {
+  const groups = new Map<string, P.ScreenerColumn[]>();
+  for (const column of columns) {
+    groups.set(column.group, [...(groups.get(column.group) ?? []), column]);
+  }
+  return [...groups];
 };
 
 type ChooserState = "closed" | "open" | "closing";
@@ -159,6 +169,11 @@ export function ScreenerControls(
           {p.totalCount}{" "}
           {p.totalCount === 1 ? (p.mode === "issuers" ? "issuer" : "instrument") : p.mode}
         </span>
+        {p.custom && (
+          <span className="rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption font-semibold text-text-small-strong">
+            Custom columns
+          </span>
+        )}
         <Segmented
           label="Screener mode"
           current={p.mode}
@@ -188,18 +203,33 @@ export function ScreenerControls(
             </>
           }
         >
-          {P.availableColumnsForMode(p.mode).map((column) => (
-            <li key={column.id}>
-              <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
-                <input
-                  type="checkbox"
-                  checked={p.activeIds.includes(column.id)}
-                  onChange={() => {
-                    p.onToggleCol(column.id);
-                  }}
-                />
-                {column.label}
-              </label>
+          {columnGroups(P.availableColumnsForMode(p.mode)).map(([group, columns]) => (
+            <li key={group}>
+              <div
+                aria-hidden="true"
+                className="px-1 pt-1 text-caption font-semibold text-text-small-strong"
+              >
+                {group}
+              </div>
+              <ul role="group" aria-label={group}>
+                {columns.map((column) => (
+                  <li key={column.id}>
+                    <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
+                      <input
+                        type="checkbox"
+                        checked={p.activeIds.includes(column.id)}
+                        onChange={() => {
+                          p.onToggleCol(column.id);
+                        }}
+                      />
+                      {column.label}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+              </div>
             </li>
           ))}
         </PopoverMenu>
