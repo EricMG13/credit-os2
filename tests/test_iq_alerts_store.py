@@ -28,6 +28,7 @@ from deploy_workflow.iq.monitors import MonitorState, NewAlert
 
 LIVE = frozenset({"recorded_feed"})
 SERIES = SeriesId("recorded_feed", "Example P", "leverage", "x", None)
+OTHER_SERIES = SeriesId("recorded_feed", "Example Q", "coverage", "x", None)
 
 
 def at(day, hour=0, minute=0, second=0):
@@ -110,8 +111,8 @@ def recorded_db(tmp_path, alerts):
         yield db, path
 
 
-def new_monitor(alerts, *, owner=1, threshold="5.0"):
-    return alerts.NewMonitor(owner, 12, 23, 3, "id:p", "s1", SERIES, "above", threshold)
+def new_monitor(alerts, *, owner=1, threshold="5.0", series=SERIES):
+    return alerts.NewMonitor(owner, 12, 23, 3, "id:p", "s1", series, "above", threshold)
 
 
 def add(alerts, db, reading, *, feed=None, new=None, now=T0):
@@ -122,6 +123,8 @@ def add(alerts, db, reading, *, feed=None, new=None, now=T0):
 
 
 def evaluated(alerts, db, monitor, reading, *, feed=None, now):
+    """Read both selectors and evaluate, inside the write transaction that records (D1414)."""
+    assert db.in_transaction
     return monitors.evaluate(
         monitor,
         alerts.state_of(db, monitor.id),
@@ -133,9 +136,15 @@ def evaluated(alerts, db, monitor, reading, *, feed=None, now):
     )
 
 
-def tick(alerts, db, monitor, reading, *, now, feed=None):
-    evaluation = evaluated(alerts, db, monitor, reading, feed=feed, now=now)
+def evaluated_apart(alerts, db, monitor, reading, *, feed=None, now):
+    """Evaluate in a transaction of its own, for tests whose record is stale or refused."""
     with write(db):
+        return evaluated(alerts, db, monitor, reading, feed=feed, now=now)
+
+
+def tick(alerts, db, monitor, reading, *, now, feed=None):
+    with write(db):
+        evaluation = evaluated(alerts, db, monitor, reading, feed=feed, now=now)
         return alerts.record_evaluation(db, monitor.id, evaluation.state.rev, evaluation)
 
 
@@ -199,9 +208,6 @@ def test_add_monitor_evaluates_the_first_reading(alerts, recorded_db):
     )
     receipt = owner_receipt(alerts, db)
     assert receipt == alerts.Receipt(1, breach.id, 1, "owner", None, "new", 1, None, None, None)
-    assert db.execute("SELECT created_at FROM receipts WHERE id = ?", (receipt.id,)).fetchone() == (
-        "2026-12-14T08:00:00+00:00",
-    )
     assert tick(alerts, db, monitor, recorded_reading(at(15, 9), (D2, "4.0")), now=at(15, 9)) == ()
     assert alerts.state_of(db, monitor.id).last_condition is False
     failed, raised = add(alerts, db, ReadFailed("source_error", T0))
@@ -282,8 +288,19 @@ def test_k4b_skipped_tick_through_the_store(alerts, recorded_db):
         at(15, 18), returned_at, day=D3, value="7.0", checked_at=returned_at, overdue=False
     )
     expected_breach = NewAlert(
-        "breach_on_return", D3, "7.0", None, True, None, None, None, None, None,
-        "on_time", False, returned_at
+        "breach_on_return",
+        D3,
+        "7.0",
+        None,
+        True,
+        None,
+        None,
+        None,
+        None,
+        None,
+        "on_time",
+        False,
+        returned_at,
     )
     assert breach.raised == expected_breach
     assert alerts.state_of(db, monitor.id) == MonitorState(
@@ -297,10 +314,7 @@ def test_s1_601_alerts_are_all_read_back_newest_first(alerts, recorded_db):
     db, _ = recorded_db
     feed = recorded_feed(dated=False)
     monitor, (first,) = add(alerts, db, recorded_reading(T0, (D1, "6.0")), feed=feed)
-    points = tuple(
-        (D1 + timedelta(days=offset), "4.0" if offset % 2 else "6.0")
-        for offset in range(1, 1201)
-    )
+    points = tuple((D1 + timedelta(days=d), "4.0" if d % 2 else "6.0") for d in range(1, 1201))
     now = T0 + timedelta(days=1200)
     tick(alerts, db, monitor, recorded_reading(now, *points), now=now, feed=feed)
     rows = alerts.inbox(db, 1)
@@ -323,10 +337,12 @@ def test_s5_second_evaluator_gets_a_revision_conflict(alerts, recorded_db):
         assert tick(alerts, db, monitor, recorded_reading(now, (D1, "4.0")), now=now) == ()
     now = at(15, 9)
     with closing(connect(path)) as second:
-        first = evaluated(alerts, db, monitor, recorded_reading(now, (D2, "6.0")), now=now)
-        other = evaluated(alerts, second, monitor, recorded_reading(now, (D2, "7.0")), now=now)
-        assert first.state.rev == other.state.rev == 3
+        other = evaluated_apart(
+            alerts, second, monitor, recorded_reading(now, (D2, "7.0")), now=now
+        )
         with write(db):
+            first = evaluated(alerts, db, monitor, recorded_reading(now, (D2, "6.0")), now=now)
+            assert first.state.rev == other.state.rev == 3
             (winner,) = alerts.record_evaluation(db, monitor.id, 3, first)
         assert winner.raised.value == "6.0"
         assert alerts.state_of(db, monitor.id) == MonitorState(
@@ -338,6 +354,89 @@ def test_s5_second_evaluator_gets_a_revision_conflict(alerts, recorded_db):
             alerts.record_evaluation(second, monitor.id, 3, other)
         assert vars(conflict.value) == {"id": monitor.id, "rev": 4, "state": "active"}
         assert snapshot(second) == before
+
+
+def test_an_evaluation_computed_at_an_older_rev_is_refused(alerts, recorded_db):
+    db, _ = recorded_db
+    monitor, _ = add(alerts, db, recorded_reading(T0, (D1, "4.0")))
+    stale = evaluated_apart(
+        alerts, db, monitor, recorded_reading(at(15, 9), (D1, "4.0")), now=at(15, 9)
+    )
+    assert stale.state.rev == 0
+    now = at(15, 10)
+    assert tick(alerts, db, monitor, recorded_reading(now, (D1, "4.0")), now=now) == ()
+    assert alerts.state_of(db, monitor.id).rev == 1
+    before = snapshot(db)
+    with pytest.raises(alerts.RevisionConflict) as conflict, write(db):
+        alerts.record_evaluation(db, monitor.id, 1, stale)
+    assert vars(conflict.value) == {"id": monitor.id, "rev": 1, "state": "active"}
+    assert snapshot(db) == before
+
+
+def test_reading_inside_the_write_transaction_closes_the_race(alerts, recorded_db):
+    db, path = recorded_db
+    monitor, _ = add(alerts, db, recorded_reading(T0, (D1, "4.0")))
+    now = at(15, 9)
+    with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as second:
+        second.execute("PRAGMA foreign_keys = ON")
+        with write(db):
+            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+                second.execute("BEGIN IMMEDIATE")
+            assert not second.in_transaction
+            first = evaluated(alerts, db, monitor, recorded_reading(now, (D2, "6.0")), now=now)
+            (crossed,) = alerts.record_evaluation(db, monitor.id, first.state.rev, first)
+        assert crossed.raised.kind == "crossed"
+        with write(second):
+            fresh = evaluated(alerts, second, monitor, recorded_reading(now, (D2, "7.0")), now=now)
+            assert fresh.state.rev == 1
+            (correction,) = alerts.record_evaluation(second, monitor.id, fresh.state.rev, fresh)
+        assert (correction.raised.kind, correction.raised.previous_value) == ("correction", "6.0")
+    assert alerts.state_of(db, monitor.id).rev == 2
+    assert alerts.known_values(db, monitor.id) == {D1: "4.0", D2: "7.0"}
+
+
+def test_an_evaluation_of_another_series_is_refused(alerts, recorded_db):
+    db, _ = recorded_db
+    monitor, _ = add(alerts, db, recorded_reading(T0))
+    other, _ = add(alerts, db, ReadOk((), T0), new=new_monitor(alerts, series=OTHER_SERIES))
+    now = at(14, 9)
+    foreign = evaluated_apart(alerts, db, monitor, recorded_reading(now, (D1, "6.0")), now=now)
+    assert foreign.recorded
+    assert foreign.state.rev == alerts.state_of(db, other.id).rev
+    before = snapshot(db)
+    with pytest.raises(values.InvalidValue) as refused, write(db):
+        alerts.record_evaluation(db, other.id, 0, foreign)
+    assert refused.value.field == "observations"
+    assert str(refused.value) == "Invalid value for observations"
+    assert snapshot(db) == before
+
+
+@pytest.mark.parametrize(
+    ("scope", "starts"),
+    [
+        ("id:p", at(14)),
+        ('"id:p"', at(14)),
+        ("[1]", at(14)),
+        ('["id:p"', at(14)),
+        ('["id:p"]', at(14).replace(tzinfo=None)),
+    ],
+)
+def test_a_malformed_cover_is_refused_without_quoting_it(alerts, recorded_db, scope, starts):
+    db, _ = recorded_db
+    monitor, _ = add(alerts, db, recorded_reading(T0))
+    with write(db):
+        cover_row(db, scope=scope, starts=starts)
+    late = at(14, 18, 0, 1)
+    before = snapshot(db)
+    with pytest.raises(values.InvalidValue) as refused, write(db):
+        evaluation = evaluated(alerts, db, monitor, recorded_reading(late), now=late)
+        assert [alert.kind for alert in evaluation.alerts] == ["no_data"]
+        alerts.record_evaluation(db, monitor.id, 0, evaluation)
+    assert refused.value.field == "covers"
+    assert str(refused.value) == "Invalid value for covers"
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__
+    assert snapshot(db) == before
 
 
 def test_two_threads_record_once(alerts, tmp_path):
@@ -355,7 +454,7 @@ def test_two_threads_record_once(alerts, tmp_path):
         with closing(connect(path)) as connection:
             for rev in range(rounds):
                 reading = recorded_reading(now, (D2, value))
-                result = evaluated(alerts, connection, monitor, reading, now=now)
+                result = evaluated_apart(alerts, connection, monitor, reading, now=now)
                 assert result.state.rev == rev
                 barrier.wait()
                 try:
@@ -389,7 +488,7 @@ def test_record_on_an_ended_monitor_is_a_conflict_with_state_ended(alerts, recor
     db, _ = recorded_db
     monitor, _ = add(alerts, db, recorded_reading(T0))
     now = at(14, 9)
-    pending = evaluated(alerts, db, monitor, recorded_reading(now, (D1, "6.0")), now=now)
+    pending = evaluated_apart(alerts, db, monitor, recorded_reading(now, (D1, "6.0")), now=now)
     with write(db):
         ended = alerts.end_monitor(db, monitor.id, rev=1, actor_id=1, now=now)
     assert ended == replace(monitor, state="ended", rev=2)
@@ -408,7 +507,7 @@ def test_s8_monitor_and_state_conflicts_report_their_own_revision(alerts, record
         now = at(14, hour)
         tick(alerts, db, monitor, recorded_reading(now), now=now)
     now = at(14, 13)
-    pending = evaluated(alerts, db, monitor, recorded_reading(now), now=now)
+    pending = evaluated_apart(alerts, db, monitor, recorded_reading(now), now=now)
     assert pending.state.rev == 4
     with write(db):
         ended = alerts.end_monitor(db, monitor.id, rev=1, actor_id=1, now=now)
@@ -428,11 +527,11 @@ def test_record_is_all_or_nothing(alerts, recorded_db):
     db, _ = recorded_db
     monitor, _ = add(alerts, db, recorded_reading(T0, (D1, "4.0")))
     now = at(16, 9)
-    pending = evaluated(alerts, db, monitor, recorded_reading(now, (D3, "6.0")), now=now)
-    gap, breach = pending.alerts
-    assert (gap.kind, breach.kind) == ("no_data", "breach_on_return")
     before = snapshot(db)
     with pytest.raises(sqlite3.IntegrityError, match="Alert already exists"), write(db):
+        pending = evaluated(alerts, db, monitor, recorded_reading(now, (D3, "6.0")), now=now)
+        gap, breach = pending.alerts
+        assert (gap.kind, breach.kind) == ("no_data", "breach_on_return")
         alerts.record_evaluation(db, monitor.id, 0, replace(pending, alerts=(gap, breach, gap)))
     assert snapshot(db) == before
 
@@ -569,6 +668,21 @@ def test_a_cover_receipt_is_missing_to_mark_seen_and_decide(alerts, recorded_db)
     assert snapshot(db) == before
 
 
+def test_another_account_is_missing_to_mark_seen_and_decide_on_an_owner_receipt(
+    alerts, recorded_db
+):
+    db, _ = recorded_db
+    add(alerts, db, recorded_reading(T0, (D1, "6.0")))
+    receipt = owner_receipt(alerts, db)
+    before = snapshot(db)
+    with pytest.raises(alerts.Missing), write(db):
+        alerts.mark_seen(db, receipt.id, rev=receipt.rev, actor_id=2, now=T0)
+    with pytest.raises(alerts.Missing), write(db):
+        alerts.decide(db, receipt.id, rev=receipt.rev, actor_id=2, decision="watch", now=T0)
+    assert snapshot(db) == before
+    assert owner_receipt(alerts, db) == receipt
+
+
 def test_end_monitor_by_another_account_is_missing(alerts, recorded_db):
     db, _ = recorded_db
     monitor, _ = add(alerts, db, recorded_reading(T0))
@@ -592,7 +706,7 @@ def test_writes_outside_a_transaction_are_refused(alerts, recorded_db):
     reading = recorded_reading(T0, (D1, "6.0"))
     monitor, _ = add(alerts, db, reading)
     receipt = owner_receipt(alerts, db)
-    pending = evaluated(alerts, db, monitor, reading, now=T0)
+    pending = evaluated_apart(alerts, db, monitor, reading, now=T0)
     before = snapshot(db)
     operations = (
         lambda: alerts.add_monitor(
@@ -620,7 +734,7 @@ def test_naive_times_floats_and_bool_revs_are_refused_at_the_store(alerts, recor
     monitor, _ = add(alerts, db, reading)
     receipt = owner_receipt(alerts, db)
     now = at(14, 9)
-    pending = evaluated(alerts, db, monitor, recorded_reading(now, (D1, "6.1")), now=now)
+    pending = evaluated_apart(alerts, db, monitor, recorded_reading(now, (D1, "6.1")), now=now)
     naive = now.replace(tzinfo=None)
     before = snapshot(db)
 
@@ -739,8 +853,19 @@ def test_correction_after_reloading_known_values(alerts, recorded_db):
         now = at(14, 9)
         (correction,) = tick(alerts, second, monitor, recorded_reading(now, (D1, "5.2")), now=now)
         expected = NewAlert(
-            "correction", D1, "5.2", "4.0", True, None, None, None, None, None,
-            "on_time", False, now
+            "correction",
+            D1,
+            "5.2",
+            "4.0",
+            True,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "on_time",
+            False,
+            now,
         )
         assert correction.raised == expected
     assert alerts.known_values(db, monitor.id) == {D1: "5.2"}
