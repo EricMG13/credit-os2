@@ -1,14 +1,27 @@
 """Evaluate sheet claims and bind the inventory to the sheet's content."""
 
+import decimal
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Literal, Protocol
 
-Status = Literal["sourced", "accepted", "unresolved"]
+Status = Literal["sourced", "recomputed", "accepted", "unresolved"]
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
+_NUMBER = re.compile(r"-?\d{1,15}(\.\d{1,12})?")
+_OUTPUT_RULE_FAILURES = frozenset(
+    (
+        "operand_count",
+        "operands_not_one_issuer",
+        "operands_not_one_metric",
+        "operands_not_one_unit",
+        "operand_periods",
+        "period_unordered",
+    )
+)
 
 
 @dataclass(frozen=True)
@@ -45,17 +58,53 @@ class Sourced:
 
 
 @dataclass(frozen=True)
+class Derived:
+    id: str
+    operation: str
+    operands: tuple[str, ...]
+    issuer: str
+    metric: str
+    periods: tuple[str, ...]
+    unit: str
+    result: str
+
+
+@dataclass(frozen=True)
 class Accepted:
     id: str
     statement: str
     accepted_by: int | None
 
 
-Claim = Sourced | Accepted
+Claim = Sourced | Derived | Accepted
+
+
+@dataclass(frozen=True)
+class Operand:
+    issuer: str
+    metric: str
+    periods: tuple[str, ...]
+    unit: str
+    value: Decimal
+
+
+@dataclass(frozen=True)
+class Output:
+    issuer: str
+    metric: str
+    periods: tuple[str, ...]
+    unit: str
+
+
+@dataclass(frozen=True)
+class Operation:
+    compute: Callable[[Sequence[Decimal]], Decimal]
+    output_rule: Callable[[Sequence[Operand]], Output | str] | None
 
 
 @dataclass(frozen=True)
 class Policy:
+    operations: Mapping[str, Operation]
     quantity_words: tuple[str, ...]
     approved: bool
 
@@ -123,11 +172,174 @@ def _source_failure(claim: Sourced, pinned: PinnedRun | None, resolver: RowResol
     return None
 
 
+def _dependency_order(graph: Mapping[str, tuple[str, ...]]) -> list[str]:
+    """List vertices by depth-first finish time, with prerequisites first outside cycles."""
+    seen: set[str] = set()
+    order: list[str] = []
+    for root in graph:
+        pending = [(root, False)]
+        while pending:
+            node, finished = pending.pop()
+            if finished:
+                order.append(node)
+            elif node not in seen:
+                seen.add(node)
+                pending.append((node, True))
+                pending.extend((operand, False) for operand in graph[node])
+    return order
+
+
+def _cycle_members(graph: Mapping[str, tuple[str, ...]], order: Sequence[str]) -> set[str]:
+    """Find strongly connected components by visiting reversed edges in reverse finish order."""
+    dependents: dict[str, list[str]] = {node: [] for node in graph}
+    for node, operands in graph.items():
+        for operand in operands:
+            dependents[operand].append(node)
+
+    seen: set[str] = set()
+    cycles: set[str] = set()
+    for root in reversed(order):
+        if root in seen:
+            continue
+        component: set[str] = set()
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            if node not in seen:
+                seen.add(node)
+                component.add(node)
+                pending.extend(dependents[node])
+        if len(component) > 1 or root in graph[root]:
+            cycles.update(component)
+    return cycles
+
+
+def _operand_reference_failure(
+    claim: Derived, claim_ids: Collection[str], cycles: set[str]
+) -> str | None:
+    if not claim.operands:
+        return "no_operands"
+    if any(operand not in claim_ids for operand in claim.operands):
+        return "operand_missing"
+    if claim.id in cycles:
+        return "operand_cycle"
+    return None
+
+
+def _as_operand(claim: Claim) -> Operand | None:
+    periods: tuple[str, ...]
+    if isinstance(claim, Sourced):
+        value, periods = claim.value, (claim.period,)
+    elif isinstance(claim, Derived):
+        value, periods = claim.result, claim.periods
+    else:
+        raise ValueError("An unchecked claim cannot be an operand")
+    if _NUMBER.fullmatch(value) is None:
+        return None
+    return Operand(claim.issuer, claim.metric, periods, claim.unit, Decimal(value))
+
+
+def _output_failure(claim: Derived, output: Output | str) -> str | None:
+    if isinstance(output, str):
+        if output not in _OUTPUT_RULE_FAILURES:
+            raise ValueError("Unknown output rule failure code")
+        return output
+    for actual, expected, reason in (
+        (claim.issuer, output.issuer, "output_issuer"),
+        (claim.metric, output.metric, "output_metric"),
+        (claim.periods, output.periods, "period_relation"),
+        (claim.unit, output.unit, "output_unit"),
+    ):
+        if actual != expected:
+            return reason
+    return None
+
+
+def _comparison_failure(
+    compute: Callable[[Sequence[Decimal]], Decimal],
+    values: Sequence[Decimal],
+    result: str,
+    context: decimal.Context,
+) -> str | None:
+    """Apply the draft comparison in OD-3 and D1247. No owner has approved it."""
+    if _NUMBER.fullmatch(result) is None:
+        return "not_numeric"
+    written = Decimal(result)
+    places = len(result.partition(".")[2])
+    try:
+        context.clear_flags()
+        computed = compute(values)
+        exact = not context.flags[decimal.Inexact]
+        if exact and computed == computed.quantize(Decimal("0.01")):
+            matches = written == computed
+        else:
+            matches = places >= 2 and written == computed.quantize(written)
+    except ZeroDivisionError:
+        return "division_by_zero"
+    except decimal.InvalidOperation:
+        return "not_computable"
+    return None if matches else "recomputed_differs"
+
+
+def _recompute(
+    claim: Derived,
+    operands: Sequence[Evaluated],
+    compute: Callable[[Sequence[Decimal]], Decimal],
+    output_rule: Callable[[Sequence[Operand]], Output | str],
+) -> str | None:
+    if any(item.status == "unresolved" for item in operands):
+        return "operand_unresolved"
+    if any(item.status == "accepted" for item in operands):
+        return "operand_not_checked"
+    arithmetic = decimal.Context(prec=50, rounding=decimal.ROUND_HALF_EVEN)
+    with decimal.localcontext(arithmetic) as context:
+        checked = []
+        for item in operands:
+            operand = _as_operand(item.claim)
+            if operand is None:
+                return "not_numeric"
+            checked.append(operand)
+        reason = _output_failure(claim, output_rule(checked))
+        if reason is not None:
+            return reason
+        return _comparison_failure(compute, [item.value for item in checked], claim.result, context)
+
+
+def _derived_failure(
+    claim: Derived,
+    operations: Mapping[str, Operation],
+    inventory: Mapping[str, Evaluated],
+    claim_ids: Collection[str],
+    cycles: set[str],
+) -> str | None:
+    operation = operations.get(claim.operation)
+    if operation is None:
+        return "unsupported_operation"
+    output_rule = operation.output_rule
+    if output_rule is None:
+        return "no_output_rule"
+    reason = _operand_reference_failure(claim, claim_ids, cycles)
+    if reason is not None:
+        return reason
+    operands = tuple(inventory[operand] for operand in claim.operands)
+    return _recompute(claim, operands, operation.compute, output_rule)
+
+
 def evaluate(
     sheet: Sheet, policy: Policy, signer_id: int, resolver: RowResolver
 ) -> tuple[Evaluated, ...]:
-    """Evaluate each claim in sheet order. Policy approval is checked at sign-off."""
-    inventory = []
+    """Evaluate dependencies first and return claims in sheet order."""
+    claim_ids = {claim.id for claim in sheet.claims}
+    derived = {claim.id: claim for claim in sheet.claims if isinstance(claim, Derived)}
+    # Failed operations and missing operands do not remove a claim's other edges.
+    graph = {
+        node: tuple(operand for operand in claim.operands if operand in derived)
+        for node, claim in derived.items()
+    }
+    order = _dependency_order(graph)
+    cycles = _cycle_members(graph, order)
+
+    inventory: dict[str, Evaluated] = {}
     for claim in sheet.claims:
         if isinstance(claim, Sourced):
             reason = _source_failure(claim, sheet.pinned, resolver)
@@ -137,10 +349,18 @@ def evaluate(
                 item = Evaluated(claim, "accepted", None)
             else:
                 item = Evaluated(claim, "unresolved", "not_accepted")
+        elif isinstance(claim, Derived):
+            continue
         else:
             raise ValueError("Unsupported claim type")
-        inventory.append(item)
-    return tuple(inventory)
+        inventory[claim.id] = item
+
+    for node in order:
+        derived_claim = derived[node]
+        reason = _derived_failure(derived_claim, policy.operations, inventory, claim_ids, cycles)
+        status: Status = "recomputed" if reason is None else "unresolved"
+        inventory[node] = Evaluated(derived_claim, status, reason)
+    return tuple(inventory[claim.id] for claim in sheet.claims)
 
 
 def _word_quantities(token: str, offset: int, words: set[str]) -> Iterator[Quantity]:
@@ -189,6 +409,17 @@ def _claim_body(claim: Claim) -> dict[str, object]:
             "unit": claim.unit,
             "value": claim.value,
         }
+    elif isinstance(claim, Derived):
+        body = {
+            "kind": "derived",
+            "operation": claim.operation,
+            "operands": claim.operands,
+            "issuer": claim.issuer,
+            "metric": claim.metric,
+            "periods": claim.periods,
+            "unit": claim.unit,
+            "result": claim.result,
+        }
     elif isinstance(claim, Accepted):
         body = {"kind": "accepted", "statement": claim.statement, "accepted_by": claim.accepted_by}
     else:
@@ -218,6 +449,48 @@ def content_digest(sheet: Sheet, inventory: Sequence[Evaluated]) -> str:
             {**_claim_body(item.claim), "status": item.status, "reason": item.reason}
             for item in items
         ],
+    }
+    return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
+
+
+def _binding_audience(label: str, audience: str | Sequence[int]) -> str | list[int]:
+    if label == "public" and isinstance(audience, str) and audience == "public":
+        return "public"
+    if (
+        label != "private"
+        or isinstance(audience, str)
+        or not isinstance(audience, Sequence)
+        or not audience
+    ):
+        raise ValueError("Audience does not match the sheet label")
+    if any(type(account_id) is not int or account_id < 1 for account_id in audience):
+        raise ValueError("Audience account ids must be positive integers")
+    return sorted(set(audience))
+
+
+def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
+    content: str,
+    signer_id: int,
+    kind: str,
+    label: str,
+    audience: str | Sequence[int],
+    destinations: Iterable[str],
+) -> str:
+    """Hash the versioned binding of sheet content to its signer and distribution."""
+    if not isinstance(kind, str) or not kind:
+        raise ValueError("Sheet kind must be non-empty text")
+    readers = _binding_audience(label, audience)
+    names = tuple(destinations)
+    if any(not isinstance(name, str) for name in names):
+        raise ValueError("Destinations must be text")
+    body: dict[str, object] = {
+        "v": 1,
+        "content": content,
+        "signer": signer_id,
+        "kind": kind,
+        "label": label,
+        "audience": readers,
+        "destinations": sorted(set(names)),
     }
     return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
 
