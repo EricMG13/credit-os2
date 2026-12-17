@@ -108,6 +108,7 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   const reduceMotion = useReducedMotionConfig();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
   const linkRefs = useRef(new Map<string, HTMLAnchorElement>());
   const wasOpen = useRef(false);
@@ -215,6 +216,12 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
       aria-modal="true"
       className="cs-dialog"
       onKeyDown={(event) => {
+        if (event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          const next = event.target === inputRef.current ? closeRef : inputRef;
+          next.current?.focus();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -251,6 +258,7 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
             className="cs-palette-input"
           />
           <button
+            ref={closeRef}
             type="button"
             onClick={close}
             aria-label="Close command palette"
@@ -299,6 +307,10 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
                     role="option"
                     aria-selected={index === clampedIndex}
                     href={safeHref(item.href)}
+                    tabIndex={-1}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                    }}
                     onMouseEnter={() => {
                       setActiveIndex(index);
                     }}
