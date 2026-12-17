@@ -358,8 +358,8 @@ def test_writer_rejects_origin_main_moving_after_approval(
         _cwd: Path, *args: str, check: bool, timeout: int | None = None
     ) -> subprocess.CompletedProcess[str]:
         shas = {
-            "refs/remotes/origin/main^{commit}": current_sha,
-            "refs/remotes/origin/iq/all^{commit}": "2123456789abcdef0123456789abcdef01234567",
+            "refs/remotes/origin/main": current_sha,
+            "refs/remotes/origin/iq/all": "2123456789abcdef0123456789abcdef01234567",
         }
         sha = shas.get(args[-1])
         return subprocess.CompletedProcess(
@@ -375,16 +375,23 @@ def test_writer_rejects_origin_main_moving_after_approval(
 _MAIN_SHA = "1123456789abcdef0123456789abcdef01234567"
 _IQ_ALL_SHA = "2123456789abcdef0123456789abcdef01234567"
 _OTHER_SHA = "3123456789abcdef0123456789abcdef01234567"
-_MAIN_REF = "refs/remotes/origin/main^{commit}"
-_IQ_ALL_REF = "refs/remotes/origin/iq/all^{commit}"
+_MAIN_REF = "refs/remotes/origin/main"
+_IQ_ALL_REF = "refs/remotes/origin/iq/all"
 _REFS = {_MAIN_REF: _MAIN_SHA, _IQ_ALL_REF: _IQ_ALL_SHA}
 _REFS_NO_IQ = {_MAIN_REF: _MAIN_SHA, _IQ_ALL_REF: None}
 
 
 def _patch_base_refs(
-    monkeypatch: pytest.MonkeyPatch, root: Path, refs: dict[str, str | None]
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    refs: dict[str, str | None],
+    short_names: dict[str, str] | None = None,
 ) -> None:
-    """Patch git so each ref resolves to its SHA, or fails (None); root is the primary worktree."""
+    """Patch git so each exact ref resolves to its SHA, or fails (None); root is the primary one.
+
+    `show-ref --verify` answers only exact names in `refs`. `rev-parse` also answers `short_names`,
+    as git does when a tag or branch is named like the missing ref.
+    """
     from tools import dev_dispatch
 
     def output(command: list[str], **_kwargs: object) -> str:
@@ -396,19 +403,23 @@ def _patch_base_refs(
             return "/shared/credit-os2/.git"
         if "worktree" in command:
             return f"worktree {root}\n"
+        if "origin/main" in command:
+            return f"{refs[_MAIN_REF]}\n"
         return ""
 
     def run_git(
         _cwd: Path, *args: str, check: bool, timeout: int | None = None
     ) -> subprocess.CompletedProcess[str]:
-        ref = args[-1]
-        sha = refs.get(ref)
-        if args[0] == "rev-parse" and ref in refs:
-            result = subprocess.CompletedProcess(
-                list(args), 0 if sha else 1, f"{sha}\n" if sha else "", ""
-            )
+        if args[0] == "show-ref":
+            sha = refs.get(args[-1])
+        elif args[0] == "rev-parse":
+            name = args[-1].removesuffix("^{commit}")
+            sha = refs.get(name) or (short_names or {}).get(name)
         else:
-            result = subprocess.CompletedProcess(list(args), 1, "", "")
+            sha = None
+        result = subprocess.CompletedProcess(
+            list(args), 0 if sha else 1, f"{sha}\n" if sha else "", ""
+        )
         if check and result.returncode != 0:
             raise subprocess.CalledProcessError(result.returncode, list(args), "", "")
         return result
@@ -461,6 +472,19 @@ def test_shadowed_short_name_does_not_stand_in_for_the_remote_tracking_ref(
     _patch_base_refs(monkeypatch, root, refs)
     with pytest.raises(ValueError, match="origin/main moved"):
         dev_dispatch.validate_worktree(root, _OTHER_SHA)
+
+
+def test_absent_remote_tracking_ref_is_not_replaced_by_a_same_named_tag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """refs/tags/refs/remotes/origin/iq/all must not satisfy the check when the real ref is gone."""
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    shadow = {_IQ_ALL_REF: _IQ_ALL_SHA}
+    _patch_base_refs(monkeypatch, root, _REFS_NO_IQ, short_names=shadow)
+    with pytest.raises(ValueError, match="origin/main moved"):
+        dev_dispatch.validate_worktree(root, _IQ_ALL_SHA)
 
 
 def test_base_equal_to_origin_main_passes_when_iq_all_does_not_resolve(
