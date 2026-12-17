@@ -110,6 +110,23 @@ describe("Signal companions & master-detail split", () => {
     expect(screen.getByText("No stories in this scope")).toBeInTheDocument();
   });
 
+  it("U21-02 shows an active covenant filter in the feed with its own Clear, apart from the run-changes rail", async () => {
+    service();
+    render(<SignalLive />);
+    const rail = await screen.findByRole("complementary", { name: "Recent run changes" });
+    fireEvent.click(await within(rail).findByRole("button", { name: "Tight headroom" }));
+    const outside = () =>
+      screen
+        .getAllByRole("button", { name: /^Clear .*Tight headroom/i })
+        .filter((button) => !rail.contains(button));
+    expect(outside()).toHaveLength(1);
+    fireEvent.click(outside()[0] as HTMLElement);
+    expect(
+      within(rail).getByRole("button", { name: "Tight headroom", pressed: false }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Clear .*Tight headroom/i })).toBeNull();
+  });
+
   it.each([true, false])("hides unavailable watchlists (readOnly=%s)", async (readOnly) => {
     const svc = service();
     svc.replies.set("GET /connected/watchlists", () => new Response(null, { status: 404 }));
