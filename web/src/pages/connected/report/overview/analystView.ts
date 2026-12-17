@@ -1,4 +1,4 @@
-import { errorText } from "../../useResource";
+import { errorText, isUnreachable, REQUEST_FAILED } from "../../useResource";
 
 /** What a write came to: saved, refused as a stale write, or refused with its own sentence. */
 export type Outcome = { kind: "saved" } | { kind: "stale" } | { kind: "refused"; text: string };
@@ -24,6 +24,6 @@ export async function settle(send: () => Promise<object>): Promise<Outcome> {
     return { kind: "refused", text: text ?? "The service could not complete this request." };
   } catch (error) {
     console.error("An analyst view write failed", error);
-    return { kind: "refused", text: errorText(error) };
+    return { kind: "refused", text: isUnreachable(error) ? errorText(error) : REQUEST_FAILED };
   }
 }

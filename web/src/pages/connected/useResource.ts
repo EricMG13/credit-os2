@@ -8,10 +8,13 @@ export function isUnreachable(error: unknown) {
   );
 }
 
+/** The generic sentence for a request that failed without a message of its own. */
+export const REQUEST_FAILED = "The request failed. Try again.";
+
 export function errorText(error: unknown) {
   if (isUnreachable(error))
     return "The service cannot be reached. Try again, or ask whoever runs the service to check it.";
-  return error instanceof Error ? error.message : "The request failed. Try again.";
+  return error instanceof Error ? error.message : REQUEST_FAILED;
 }
 
 /** A service message as one sentence: it starts with a capital and ends with a full stop. */

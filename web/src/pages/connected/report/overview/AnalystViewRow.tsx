@@ -136,8 +136,7 @@ function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawCo
 }
 
 function Block({ folder }: { folder: string }) {
-  const [version, setVersion] = useState(0);
-  const load = useCallback((signal: AbortSignal) => getInputs(folder, signal), [folder, version]);
+  const load = useCallback((signal: AbortSignal) => getInputs(folder, signal), [folder]);
   const inputs = useResource(load, { keepPreviousValue: true });
   const account = useResource(readAccount);
   const [notice, setNotice] = useState<string | null>(null);
@@ -153,7 +152,7 @@ function Block({ folder }: { folder: string }) {
   const done = (outcome: Outcome) => {
     setOpen(null);
     setNotice(outcome.kind === "stale" ? STALE_WRITE : null);
-    setVersion((current) => current + 1);
+    inputs.retry();
   };
   const review = () => {
     setNotice(null);
