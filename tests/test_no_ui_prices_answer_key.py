@@ -428,6 +428,36 @@ def test_ak_dg9_activity_keeps_legacy_named_source_failure(app, reason, expected
     assert payload["runs"][0]["reason"] == expected
 
 
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("damaged PDF", "--sources: cannot read USD 500 Notes.pdf: damaged PDF"),
+        ("the provider reserved USD 6.00", _LIMIT_ERR),
+    ],
+)
+def test_legacy_source_error_checks_the_detail_for_costs(app, monkeypatch, detail, expected) -> None:
+    server, accounts = app
+    _role(accounts, "analyst")
+    sid = _draft(server)
+    message = f"--sources: cannot read USD 500 Notes.pdf: {detail}"
+    monkeypatch.setattr(server.scheduler, "issue_summary", lambda *_: {"error": message})
+    assert _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for()) == (
+        200,
+        {"error": expected},
+    )
+
+
+def test_summary_hides_a_launcher_reservation_that_exceeds_the_limit(app, monkeypatch) -> None:
+    server, accounts = app
+    _role(accounts, "admin")
+    sid = _draft(server)
+    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *_a, **_kw: Decimal("31"))
+    assert _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for()) == (
+        200,
+        {"error": _LIMIT_ERR},
+    )
+
+
 @pytest.mark.parametrize("name", ["USD 500 Notes.pdf", "Market Cap 2025 Review.pdf"])
 def test_ak_dg9_resume_keeps_named_source_failure(app, monkeypatch, name) -> None:
     server, accounts = app
