@@ -494,7 +494,9 @@ export function ScreenerLens(
                 const sel =
                   Boolean(issuerKey) &&
                   issuerKey === p.selectedIssuer &&
-                  (openedRow?.issuer !== issuerKey || openedRow.row === r.key);
+                  (openedRow === null ||
+                    openedRow.issuer !== issuerKey ||
+                    openedRow.row === r.key);
                 const name = P.comparisonName(r);
                 const caption = captions?.get(r.key);
                 return (

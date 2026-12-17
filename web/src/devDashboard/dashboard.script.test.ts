@@ -2,6 +2,7 @@
 // the markup tools/dev_dashboard.py writes. Rows U21-18 of the Unslop repair audit.
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SOURCE = readFileSync(
@@ -27,7 +28,8 @@ const text = (selector: string) => document.querySelector(selector)?.textContent
 
 function start() {
   document.body.innerHTML = PAGE;
-  new Function(SOURCE)();
+  // A function wrapper keeps the script's top-level `const`s from clashing across runs of the page.
+  vm.runInThisContext(`(function () {\n${SOURCE}\n})();`);
 }
 
 beforeEach(() => {

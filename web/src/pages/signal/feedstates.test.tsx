@@ -317,6 +317,7 @@ describe("a loading feed has no list controls", () => {
         propose: null,
         noneFollowed: false,
         topics: [],
+        issuers: [],
         onFollow: () => undefined,
       },
       topic: null,
@@ -365,10 +366,10 @@ describe("U21-01 For you with nothing followed and no topic to follow", () => {
     // The reader requires Settings to list the channel list's topics and no others, and a group to post only listed topics.
     scene.snapshot.settings.topics.length = 0;
     for (const group of scene.snapshot.settings.groups) {
-      if (group.topics !== null) group.topics = [];
+      if ("topics" in group && group.topics !== null) group.topics = [];
     }
     for (const key of Object.keys(feed.topics)) Reflect.deleteProperty(feed.topics, key);
-    for (const issuer of channels.issuers) issuer.followed = false;
+    for (const issuer of channels.issuers ?? []) issuer.followed = false;
     const forYou = feed.views["for-you"];
     forYou.top.length = 0;
     forYou.latest.length = 0;

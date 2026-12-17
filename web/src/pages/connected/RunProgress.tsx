@@ -614,9 +614,7 @@ function RunStatusNotices({
           </Alert>
         )
       )}
-      {now && (
-        <p className="reading-copy text-body text-text-secondary">{`Now running: ${now}`}</p>
-      )}
+      {now && <p className="reading-copy text-body text-text-secondary">{`Now running: ${now}`}</p>}
       {live && run.held_reason && (
         <Alert tone="warning" title="Held by the service">
           <span className="wrap-anywhere">{serviceText(run.held_reason, run.pathway)}</span>

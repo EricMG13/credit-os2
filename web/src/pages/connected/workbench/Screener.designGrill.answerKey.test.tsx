@@ -210,8 +210,8 @@ describe("U14 Screener vocabulary and chooser", () => {
     const table = within(screen.getByRole("table", { name: "Screener table" }));
     const header = table.getByRole("columnheader", { name: /credit score/i });
     const row = table.getByRole("row", { name: /Capped Co/ });
-    const scaleInHeader = /1\s*[–-]\s*5/u.test(header.textContent ?? "");
-    const scaleInCell = /\b3\s*(?:\/|of|out of)\s*5\b/u.test(row.textContent ?? "");
+    const scaleInHeader = /1\s*[–-]\s*5/u.test(header.textContent);
+    const scaleInCell = /\b3\s*(?:\/|of|out of)\s*5\b/u.test(row.textContent);
     expect(scaleInHeader || scaleInCell).toBe(true);
   });
 
@@ -231,9 +231,7 @@ describe("U14 Screener vocabulary and chooser", () => {
     const panel = document.getElementById(columns.getAttribute("aria-controls") ?? "");
     if (!panel) throw new Error("Missing Columns panel");
     const groups = within(panel).getAllByRole("group");
-    const names = groups.map(
-      (group) => group.getAttribute("aria-label") ?? group.textContent ?? "",
-    );
+    const names = groups.map((group) => group.getAttribute("aria-label") ?? group.textContent);
     for (const expected of ["Issuer", "Financials", "Market & RV", "Scorecard", "Risk & Posture"])
       expect(names.some((name) => name.startsWith(expected))).toBe(true);
     const currency = within(panel).getByRole("checkbox", { name: "Currency" });
@@ -245,7 +243,7 @@ describe("U14 Screener vocabulary and chooser", () => {
     // "Customize columns" is the chooser's own heading; the state word is Custom on its own.
     const state = screen
       .queryAllByText(/\bcustom\b/i)
-      .filter((el) => !panel.contains(el) && !/customize/i.test(el.textContent ?? ""));
+      .filter((el) => !panel.contains(el) && !/customize/i.test(el.textContent));
     expect(state.length).toBeGreaterThan(0);
   });
 

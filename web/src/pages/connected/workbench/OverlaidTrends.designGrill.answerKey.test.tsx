@@ -401,9 +401,7 @@ it("U14-T02 the RV history chart states its observation window without infrastru
   const figure = (await screen.findByRole("img", { name: /Stored RV history/ })).closest("figure");
   if (!figure) throw new Error("Missing RV history figure");
   expect(figure.textContent).not.toMatch(/cohort snapshot|elapsed-day|snapshot/i);
-  const prose = Array.from(figure.querySelectorAll("figcaption, p")).map(
-    (el) => el.textContent ?? "",
-  );
+  const prose = Array.from(figure.querySelectorAll("figcaption, p")).map((el) => el.textContent);
   const window = /2026-11-01\s*(?:to|–|—|-)\s*2026-11-05/u;
   expect(prose.some((text) => window.test(text))).toBe(true);
 });

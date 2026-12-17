@@ -130,7 +130,7 @@ export function RunGroup({
 }
 
 /** Every module the run is on now, as its record states it; the report's own row is its delivery. */
-export function nowRunning(run: LiveRun) {
+export function nowRunning(run: Pick<LiveRun, "modules" | "pathway">) {
   const names = run.modules
     .filter(([, state]: [string, ConnectedModuleState]) => state === "running")
     .map(([code]) => (code === "Report" ? "Report delivery" : moduleName(code, run.pathway)));

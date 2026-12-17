@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactElement,
 } from "react";
 import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
@@ -299,26 +298,28 @@ function StageBadgeLegend() {
   const legendId = useId();
   // One tab stop for the five triggers (roving): the grid stays within a few Tab presses of the view control.
   const [stop, setStop] = useState(0);
-  const step = (event: KeyboardEvent<HTMLElement>) => {
+  const group = useRef<HTMLDivElement | null>(null);
+  /** Moves the one tab stop for a roving key; false where the key is not one of them. */
+  const step = (key: string) => {
     const move =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
+      key === "ArrowRight" || key === "ArrowDown"
         ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        : key === "ArrowLeft" || key === "ArrowUp"
           ? -1
           : 0;
-    const edge = event.key === "Home" ? 0 : event.key === "End" ? STAGE_LEGEND.length - 1 : null;
-    if (move === 0 && edge === null) return;
-    event.preventDefault();
+    const edge = key === "Home" ? 0 : key === "End" ? STAGE_LEGEND.length - 1 : null;
+    if (move === 0 && edge === null) return false;
     const next = edge ?? Math.min(STAGE_LEGEND.length - 1, Math.max(0, stop + move));
     setStop(next);
-    event.currentTarget.querySelectorAll<HTMLElement>("button")[next]?.focus();
+    group.current?.querySelectorAll<HTMLElement>("button")[next]?.focus();
+    return true;
   };
   return (
     <div
+      ref={group}
       role="group"
       aria-label="Stage badge legend"
       aria-describedby={`${legendId}-keys`}
-      onKeyDown={step}
       className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
       <span id={`${legendId}-keys`} className="sr-only">
@@ -328,6 +329,10 @@ function StageBadgeLegend() {
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
             excludeFromTabOrder={index !== stop}
+            onKeyDown={(event) => {
+              if (step(event.key)) event.preventDefault();
+              else event.continuePropagation();
+            }}
             onFocus={() => {
               setStop(index);
             }}
