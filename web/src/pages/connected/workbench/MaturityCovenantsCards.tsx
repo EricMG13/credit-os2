@@ -165,18 +165,12 @@ function reportedLeverage(row: QueryRow, t: CovTest) {
     ? { v: fmtNum(c?.value, "x"), lbl }
     : null;
 }
-const COMP_TAG = <span className="cs-cov-computed">computed</span>;
 const humanizeGap = (raw?: string | null) =>
   serviceText((raw || "Not supplied").replace(/\bas_of\b/gi, "as-of"));
 
 function liqCell(m: QueryRow["maturities"]) {
   if (m?.coverage_24m_status === "computed" && m.coverage_24m_ratio != null)
-    return (
-      <span className={INL}>
-        {fmtNum(m.coverage_24m_ratio, "x")}
-        {COMP_TAG}
-      </span>
-    );
+    return fmtNum(m.coverage_24m_ratio, "x");
   if (m?.coverage_24m_status === "No maturities due within 24M") return m.coverage_24m_status;
   const gap = humanizeGap(m?.coverage_24m_gap);
   return (
@@ -289,7 +283,6 @@ function wallCol(i: WallItem, max: number, unit: string, onTrace?: OnTrc) {
   return (
     <li key={i.period} className="flex min-w-20 flex-col items-center gap-1.5">
       <span className="font-medium text-text-primary">{fmtNum(i.total, unit, "inline")}</span>
-      {computed && COMP_TAG}
       {gap && badge("gap", gap)}
       {i.operands.length > 0 &&
         traceBtn(
@@ -420,10 +413,7 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
   const matBody = matRows.map((r) => (
     <tr key={r.key}>
       {linkTh(r, onIssuer)}
-      {wrapTd(
-        fmtNum(r.maturities?.total_liquidity, r.maturities?.liquidity_unit),
-        r.maturities?.total_liquidity != null && COMP_TAG,
-      )}
+      <td>{fmtNum(r.maturities?.total_liquidity, r.maturities?.liquidity_unit)}</td>
       <td className={WRAP}>{liqCell(r.maturities)}</td>
       <td className={W_MUT}>{noteOf(r)}</td>
       <td>{traceBtn(r.traceId, `Trace ${written(r.name)} maturities`, onTrace) ?? "–"}</td>

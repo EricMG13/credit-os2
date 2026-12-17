@@ -68,4 +68,8 @@ it("E-ST-11: the general synthetic note agrees with the four-case list", () => {
   expect(document.body.textContent).toContain(
     "The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files",
   );
+  const customCard = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
+  expect(customCard).toHaveTextContent("Four documented walkthroughs");
+  expect(customCard).toHaveTextContent("Time varies");
+  expect(document.body.textContent).not.toMatch(/USD 0\.00/);
 });
