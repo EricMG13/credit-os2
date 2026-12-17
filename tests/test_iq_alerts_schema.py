@@ -50,10 +50,11 @@ SEED = {
     """,
     "covers": """
         INSERT INTO covers (
-            id, owner_id, cover_id, topic_ids, issuer_keys, starts, ends, set_by, set_at, state, rev
+            id, owner_id, cover_id, topic_ids, issuer_keys, starts, ends, set_by, set_at,
+            state, rev, reason
         ) VALUES
-            (1, 10, 11, '[1]', '["id:p"]', ?, ?, 10, ?, 'active', 1),
-            (2, 10, 12, '[2]', '["id:q"]', ?, ?, 10, ?, 'active', 1)
+            (1, 10, 11, '[1]', '["id:p"]', ?, ?, 10, ?, 'active', 1, NULL),
+            (2, 10, 13, '[2]', '["id:q"]', ?, ?, 12, ?, 'active', 1, 'Owner away')
     """,
     "receipts": """
         INSERT INTO receipts (id, alert_id, recipient_id, role, cover_ref, state, rev, created_at)
@@ -61,11 +62,22 @@ SEED = {
     """,
     "cover_access": """
         INSERT INTO cover_access (id, cover_ref, actor_id, action, subject, at)
-        VALUES (1, 1, 11, 'list_alerts', 'alerts', ?), (2, 2, 12, 'view_thesis', 'thesis:21', ?)
+        VALUES (1, 1, 11, 'list_alerts', 'alerts', ?), (2, 2, 13, 'view_thesis', 'thesis:21', ?)
     """,
 }
 END = "state = 'ended', ended_by = 10, ended_at = ?, rev = 2"
 SEEN = "state = 'seen', seen_at = ?, rev = 2"
+INSERT_OWNER_RECEIPT = """
+    INSERT INTO receipts (alert_id, recipient_id, role, state, rev, created_at)
+    VALUES (2, 10, 'owner', 'new', 1, ?)
+"""
+KEY_COLLISIONS = (
+    (f"UPDATE OR REPLACE monitors SET {END}, id = 2 WHERE id = 1", (LATER,)),
+    (f"UPDATE OR REPLACE covers SET {END}, id = 2 WHERE id = 1", (LATER,)),
+    ("UPDATE OR REPLACE monitor_state SET rev = 1, monitor_id = 2 WHERE monitor_id = 1", ()),
+    (f"UPDATE OR REPLACE receipts SET {SEEN}, id = 2 WHERE id = 1", (LATER,)),
+    (f"UPDATE OR REPLACE receipts SET {SEEN}, alert_id = 2 WHERE id = 1", (LATER,)),
+)
 
 
 @pytest.fixture(params=[0, 1], ids=["recursive-off", "recursive-on"])
@@ -199,16 +211,90 @@ def test_s3_fresh_insert_still_passes(recorded_db: sqlite3.Connection) -> None:
     assert inserted == (4, "6.00", "text")
 
 
+def test_negative_id_is_refused_and_auto_ids_still_work(recorded_db: sqlite3.Connection) -> None:
+    db = recorded_db
+    insert = """
+        INSERT INTO observations (monitor_id, as_of, value, recorded_at)
+        VALUES (1, ?, '6.00', ?)
+        RETURNING id
+    """
+    assert db.execute(insert, ("2026-12-15", LATER)).fetchone() == (3,)
+    _refused(
+        db,
+        "INSERT INTO observations VALUES (-1, 1, '2026-12-16', '6.00', ?)",
+        (LATER,),
+    )
+    assert db.execute(insert, ("2026-12-16", LATER)).fetchone() == (4,)
+
+
+@pytest.mark.parametrize(
+    ("cover_id", "rev"), [(11, "invalid revision"), (b"12", 1)], ids=["text-rev", "blob-cover"]
+)
+def test_numeric_checks_refuse_text_rev_and_blob_cover_id(
+    recorded_db: sqlite3.Connection, cover_id: int | bytes, rev: int | str
+) -> None:
+    _refused(
+        recorded_db,
+        """
+        INSERT INTO covers (
+            owner_id, cover_id, topic_ids, issuer_keys, starts, ends, set_by, set_at,
+            state, rev
+        )
+        SELECT owner_id, ?, topic_ids, issuer_keys, starts, ends, set_by, set_at, state, ?
+        FROM covers WHERE id = 1
+        """,
+        (cover_id, rev),
+    )
+
+
 def test_s4_immutable_columns(recorded_db: sqlite3.Connection) -> None:
     db = recorded_db
     for change in ("threshold = '6.0'", "owner_id = 12", "issuer_key = 'id:q'"):
         _refused(db, f"UPDATE monitors SET {END}, {change} WHERE id = 1", (LATER,))
-    for change in ("owner_id = 12", "issuer_keys = '[1]'", f"ends = '{LATER}'"):
+    _refused(db, f"UPDATE covers SET {END}, owner_id = 12, set_by = 12 WHERE id = 2", (LATER,))
+    for change in ("issuer_keys = '[1]'", f"ends = '{LATER}'"):
         _refused(db, f"UPDATE covers SET {END}, {change} WHERE id = 1", (LATER,))
     for table in ("alerts", "observations"):
         _refused(db, f"UPDATE {table} SET value = '6.0' WHERE id = 1")
     _refused(db, f"UPDATE receipts SET {SEEN}, recipient_id = 12 WHERE id = 1", (LATER,))
     _refused(db, "UPDATE cover_access SET subject = 'alert:2' WHERE id = 1")
+
+
+@pytest.mark.parametrize(
+    ("table", "rowid", "column", "value"),
+    [
+        ("monitors", 1, "sheet_id", 21),
+        ("monitors", 1, "idea_id", 31),
+        ("monitors", 1, "version_n", 2),
+        ("monitors", 1, "claim_id", "s2"),
+        ("monitors", 1, "feed_id", "other_feed"),
+        ("monitors", 1, "instrument", "q"),
+        ("monitors", 1, "measure", "yield"),
+        ("monitors", 1, "unit", "percent"),
+        ("monitors", 1, "currency", None),
+        ("monitors", 1, "op", "below"),
+        ("monitors", 1, "set_at", LATER),
+        ("covers", 1, "cover_id", 12),
+        ("covers", 1, "topic_ids", "[2]"),
+        ("covers", 1, "starts", LATER),
+        ("covers", 2, "set_by", 10),
+        ("covers", 1, "set_at", LATER),
+        ("covers", 1, "reason", "Owner away"),
+        ("receipts", 1, "role", "cover"),
+        ("receipts", 2, "cover_ref", 2),
+        ("receipts", 1, "created_at", LATER),
+    ],
+)
+def test_transition_refuses_each_other_immutable_column(
+    recorded_db: sqlite3.Connection, table: str, rowid: int, column: str, value: object
+) -> None:
+    db = recorded_db
+    if column == "role":
+        # Isolate the trigger from the CHECK that couples role to cover_ref.
+        db.execute("PRAGMA ignore_check_constraints = ON")
+    transition = SEEN if table == "receipts" else END
+    sql = f"UPDATE {table} SET {transition}, {column} = ? WHERE id = ?"
+    _refused(db, sql, (LATER, value, rowid))
 
 
 def test_s4_allowed_transitions_only(recorded_db: sqlite3.Connection) -> None:
@@ -221,6 +307,13 @@ def test_s4_allowed_transitions_only(recorded_db: sqlite3.Connection) -> None:
         query = f"SELECT state, ended_by, ended_at, rev FROM {table} WHERE id = 1"
         changed = db.execute(query).fetchone()
         assert changed == ("ended", 10, LATER, 2)
+        _refused(
+            db,
+            f"""
+            UPDATE {table} SET state = 'ended', ended_by = 12, ended_at = ?, rev = 3 WHERE id = 1
+            """,
+            (DUE,),
+        )
         _refused(
             db,
             f"""
@@ -252,14 +345,16 @@ def test_s4_allowed_transitions_only(recorded_db: sqlite3.Connection) -> None:
     _refused(db, "UPDATE receipts SET decision = NULL, decided_at = NULL, rev = 3 WHERE id = 1")
     _refused(db, "UPDATE receipts SET decided_at = ?, rev = 3 WHERE id = 1", (DUE,))
 
-    db.execute(
-        """
-        INSERT INTO receipts (alert_id, recipient_id, role, state, rev, created_at)
-        VALUES (2, 10, 'owner', 'new', 1, ?)
-        """,
-        (SET_AT,),
-    )
+    db.execute(INSERT_OWNER_RECEIPT, (SET_AT,))
     db.execute(f"UPDATE receipts SET {SEEN} WHERE id = 3", (LATER,))
+    _refused(
+        db,
+        """
+        UPDATE receipts SET seen_at = ?, decision = 'no_change', decided_at = ?, rev = 3
+        WHERE id = 3
+        """,
+        (DUE, DUE),
+    )
     db.execute(
         "UPDATE receipts SET decision = 'no_change', decided_at = ?, rev = 3 WHERE id = 3",
         (DUE,),
@@ -347,11 +442,19 @@ def test_update_or_replace_cannot_collide(recorded_db: sqlite3.Connection) -> No
         f"UPDATE OR REPLACE receipts SET {SEEN}, recipient_id = 10 WHERE id = 2",
         (LATER,),
     )
+    db.execute(INSERT_OWNER_RECEIPT, (SET_AT,))
+    for sql, params in KEY_COLLISIONS:
+        _refused(db, sql, params)
 
 
 @pytest.mark.usefixtures("recorded_db")
 def test_modules_hold_no_delete_replace_or_drop() -> None:
-    directory = Path(__file__).resolve().parents[1] / "src" / "deploy_workflow" / "iq"
+    root = Path(__file__).resolve().parents[1]
+    modules = sorted((root / "src" / "deploy_workflow" / "iq").rglob("*.py"))
+    assert modules
+    adapter = root / "react_frontend" / "iq_feeds.py"
+    if adapter.is_file():
+        modules.append(adapter)
     prohibited = re.compile(
         r"""
         \b(?:DELETE\s+FROM|INSERT\s+OR\s+REPLACE|REPLACE\s+INTO|
@@ -359,18 +462,5 @@ def test_modules_hold_no_delete_replace_or_drop() -> None:
         """,
         re.IGNORECASE | re.VERBOSE,
     )
-    names = (
-        "values",
-        "feeds",
-        "monitors",
-        "offers",
-        "alerts_schema",
-        "alerts",
-        "covers",
-        "cover_store",
-        "morning",
-    )
-    for name in names:
-        module = directory / f"{name}.py"
-        if module.is_file():
-            assert prohibited.search(module.read_text(encoding="utf-8")) is None, name
+    for module in modules:
+        assert prohibited.search(module.read_text(encoding="utf-8")) is None, module
