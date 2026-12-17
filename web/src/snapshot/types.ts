@@ -172,6 +172,8 @@ interface BridgeStep {
   value: Exact;
 }
 
+export const NEEDS_ADD_BACK_IDS = "needs add-back ids in the bridge";
+
 interface EbitdaBridge {
   period: string | null;
   unit: string | null;
