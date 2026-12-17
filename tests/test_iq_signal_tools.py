@@ -226,6 +226,20 @@ def test_each_item_carries_its_source_as_signal_records_it(
     assert result.sources == (item.carried,)
 
 
+def test_whitespace_summary_matches_signals_excerpt_entitlement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        vendor = _vendor(db, monkeypatch)
+        store.set_source_policy(db, vendor, ai_permitted=True, shared_excerpt_permitted=True)
+        story_id = _story(db, vendor, "Example Q covenant", NOW, "   ")
+        source = next(s for s in ai_pass.pending(db, NOW) if s.id == story_id).as_admitted()
+
+    assert source.used_excerpt is False
+    item = signal_tools.item(tmp_path, story_id, now=NOW)
+    assert item.carried.used_excerpt == source.used_excerpt
+
+
 def test_a_revocation_between_retrieval_and_release_withholds(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as db, iq_db() as iq:
         source = _source(db, "approved")
@@ -303,11 +317,18 @@ def test_withheld_tools_are_exactly_these_modules_tools() -> None:
 
     modules = {"signal_tools", "rv_tools"}
     root = Path(__file__).resolve().parents[1]
+    rv_source = root / "src/deploy_workflow/iq/rv_tools.py"
     for directory in ("src", "react_frontend"):
         for path in (root / directory).rglob("*.py"):
             tree = ast.parse(path.read_bytes(), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
+                    if (
+                        path == rv_source
+                        and node.module == "deploy_workflow.iq.signal_tools"
+                        and [alias.name for alias in node.names] == ["ToolRefused"]
+                    ):
+                        continue
                     assert node.module.rsplit(".", 1)[-1] not in modules, path
                 if isinstance(node, ast.Import | ast.ImportFrom):
                     imported = {name.name.rsplit(".", 1)[-1] for name in node.names}

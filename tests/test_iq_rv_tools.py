@@ -10,7 +10,7 @@ import pytest
 from rv_book_workbook import V4_LOANS_HEADERS, v4_book
 
 from deploy_workflow import rv_book
-from deploy_workflow.iq import rv_tools
+from deploy_workflow.iq import rv_tools, signal_tools
 
 NOW = datetime(2026, 3, 2, 12, tzinfo=UTC)
 
@@ -76,6 +76,17 @@ def test_rv_rows_are_private_and_leave_out_the_desk_columns(tmp_path: Path) -> N
     excluded_fields = ("Peer 3Y DM", "Peer Basis", "DM vs Peer", "RV Signal")
     for excluded in (*excluded_fields, "410", "Sector", "Cheap"):
         assert excluded not in result.text
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"), [({}, "bad_ask"), ({"tab": "Loans"}, "rv_unavailable")]
+)
+def test_rv_refusals_use_the_signal_tool_exception(
+    tmp_path: Path, arguments: object, code: str
+) -> None:
+    with pytest.raises(signal_tools.ToolRefused) as refused:
+        rv_tools.handle_rows(tmp_path / "missing.xlsx", arguments, now=NOW)
+    assert refused.value.code == code
 
 
 def test_rv_arguments_read_time_and_refusals(
