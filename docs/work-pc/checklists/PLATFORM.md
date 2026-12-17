@@ -45,7 +45,7 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 | P16 | Invite and passcode sign-in works from a colleague's PC | `CREDIT_OS_ACCOUNTS_DIR` set by name; the owner runs `accounts invite-admin` on the host, sets a passcode in the browser, invites a colleague; the colleague redeems the code via the test address, which shows a trusted certificate | Person, on a colleague's PC | 2 | |
 | P17 | Roles are enforced by the server | Reader reads and cannot submit; Analyst prepares and reviews a summary; Admin sees account and Signal controls; invites and resets by an Admin only ([ruling](../../rulings/2026-12-14-front-page-and-invite-passcodes.md)) | Person | | |
 | P18 | A signed-out, expired or disabled session gets nothing | After sign-out, a report, a source download and a protected write are each refused | Automated browser, then person | | |
-| P19 | The open sign-in decisions are settled | Owner answers the three "Open decisions" in [the open list](../../TODO.md); answers recorded | Owner | 1 | |
+| P19 | The accounts folder is selected | Owner names the private accounts folder on the work PC and records it in [the open list](../../TODO.md) | Owner | 1 | |
 
 ## Go-live and the share
 
@@ -61,7 +61,7 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 | P27 | The next update has a baseline | `manifest.json` and the changed-file list with hashes saved in `<RECORD>` | Assistant | 5 | |
 | P28 | Legacy data is migrated safely | On a copy, reconcile issuer IDs, case kind, as-of date, source hashes and quarantine status, and check old publications, before promoting anything | Assistant | 4 | |
 | P29 | The gates and input validators pass on this PC | `npm run gates` with `CI=true`; `deploy-vii validate-input <kind> <file|folder>...` with kind `portfolio`, `portfolio-exports` (alias `portfolio-export`) or `rv`; `--as-of YYYY-MM-DD` for `portfolio` and `portfolio-exports` (checks dates against the run's as-of); `--json` prints the report as JSON; one good and one invalid fixture per kind; exits 0 on a good fixture, 1 on an invalid input and 2 on a usage error; exit codes kept | Assistant | | |
-| P30 | Parallel execution stays off and IT's limits are known | Parallel execution off until separately authorised and proven; IT's Entra deadlines and request limits checked and recorded | Assistant, IT | 2 | |
+| P30 | Parallel execution stays off and IT's limits are known | Parallel execution off until separately authorised and proven; IT checks and records the proxy connection deadline and request limits | Assistant, IT | 2 | |
 | P36 | Packaging and operational tools work on this PC | Windows package checksum and readback, source delta and old-baseline tests, local publish and rebuild on copied state, the input validator, OCR diagnostics, and refusal to mutate an invalid or unverified state; list which legacy and development-only tools were exercised and the supported context of each | Assistant | | |
 
 ## Prove Windows PDF resource limits
