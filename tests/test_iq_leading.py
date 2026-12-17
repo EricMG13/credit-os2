@@ -40,7 +40,7 @@ def test_latest_wins():
 
 
 def test_tie_on_time_takes_the_higher_id():
-    result = leading([Row(7, 1), Row(8, 1)])
+    result = leading([Row(7, 1), Row(8, 1, author_id=2)])
     assert result.leader.id == 8
     assert _followers(result) == [(7, 1, "MW", True)]
 

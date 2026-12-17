@@ -95,6 +95,8 @@ def test_6_2_example_starter_position():
 
 
 def test_compare_every_grade_with_every_mapped_value():
+    from deploy_workflow.iq.direction import model_direction
+
     expected = {
         "Strong OW": ("OW", 2),
         "Modest OW": ("OW", 2),
@@ -125,6 +127,7 @@ def test_compare_every_grade_with_every_mapped_value():
     for grade, (direction, agrees_count) in expected.items():
         agrees = 0
         for value, model_side in action_bias_directions.items():
+            assert model_direction(ModelCall("Action bias", value)) == model_side
             result = compare(grade, ModelCall("Action bias", value))
             if direction == model_side:
                 assert result == Agrees(direction)
