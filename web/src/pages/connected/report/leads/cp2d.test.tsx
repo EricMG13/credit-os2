@@ -97,6 +97,9 @@ it("draws the bridge from opening to closing with each step as written, and its 
   expect(within(tile).getByText("Synthetic.")).toBeVisible();
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   expect(within(tile).getByRole("cell", { name: "-450" })).toBeVisible();
+  fireEvent.click(within(tile).getByRole("button", { name: "Expand Liquidity bridge" }));
+  expect(within(tile).getByRole("img")).toBeVisible();
+  expect(within(tile).getByRole("cell", { name: "-450" })).toBeVisible();
   const head = within(tile)
     .getAllByRole("columnheader")
     .map((item) => item.textContent);
