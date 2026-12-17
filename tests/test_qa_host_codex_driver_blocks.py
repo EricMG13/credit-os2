@@ -249,20 +249,6 @@ def test_answers_each_block_and_logs_each_launch(case, launcher, first_batch, ca
     assert not list(case.run.rglob("*.events.jsonl"))
 
 
-def test_s4a_calls_run_one_at_a_time(case, launcher, capsys):
-    modules = ("CP-0", "CP-1")
-    blocks = [request_block(case.run, module)[0] for module in modules]
-    prefix = readiness(case.run, modules)
-    replies = {module: {"answer": "# Answer\n"} for module in modules}
-
-    code = launcher(waiting_step(prefix, *blocks), (0, prefix), replies=replies)
-
-    assert code == 0, capsys.readouterr()
-    # S4a only: S4b-T0 supersedes this test in place (D-2).
-    first, second = sorted(case.records, key=lambda row: row["started_at_seconds"])
-    assert first["ended_at_seconds"] <= second["started_at_seconds"]
-
-
 def test_codex_failure_leaves_only_the_successful_answer(case, launcher, capsys):
     first, first_answer = request_block(case.run, "CP-0")
     second, second_answer = request_block(case.run, "CP-1")
