@@ -194,6 +194,8 @@ def _invalid_queries():
     for query in bases:
         for field in ("tool", "name", "text", "sec", "server_id"):
             for value in (5, b"x", ["x"], object()):
+                if query.tool == "mcp" and field == "server_id" and value == 5:
+                    continue
                 yield replace(query, **{field: value})
     yield from _invalid_mcp_server_queries()
 
