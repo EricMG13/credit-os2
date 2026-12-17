@@ -1,5 +1,7 @@
 """Synthetic regressions for IQ topic keys and expansion, from key A."""
 
+from typing import cast
+
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -200,3 +202,35 @@ def test_r_11_expansion_label_matches_picks_and_yielded_issuers_synthetic_regres
         or ("id:q" in members and q_label == "private")
     )
     assert result.label == ("private" if expected_private else "public")
+
+
+def test_m1_label_not_exactly_public_is_private_synthetic_regression() -> None:
+    """M1, synthetic regression. A label that is not exactly public makes the expansion private."""
+    public_pick = (Pick("issuer", "id:p", "public"),)
+    public_label: dict[str, Label] = {"id:p": "public"}
+    expected = Expansion(("id:p",), "private")
+    for value in ("", "Private", "PRIVATE", "unrecognised", "synthetic", 0, False):
+        label = cast(Label, value)
+        assert topic_keys.expand(public_pick, {}, {"id:p": label}) == expected
+        assert topic_keys.expand((Pick("issuer", "id:p", label),), {}, public_label) == expected
+        assert topic_keys.expand((Pick("watchlist", "W1", label),), {"W1": ()}, {}) == Expansion(
+            (), "private"
+        )
+
+    missing = cast(Label, None)
+    assert topic_keys.expand((Pick("issuer", "id:p", missing),), {}, public_label) == expected
+    with pytest.raises(KeyError, match="^'missing issuer label'$"):
+        topic_keys.expand(public_pick, {}, {"id:p": missing})
+    assert topic_keys.expand(public_pick, {}, public_label) == Expansion(("id:p",), "public")
+
+
+def test_l1_bloomberg_key_text_checked_on_parse_synthetic_regression() -> None:
+    """L1, synthetic regression. Parsing validates the text of Bloomberg keys."""
+    for key in ("sector:", "industry:", "sector:\x00", "sector:A\nB", "industry:A\x7f"):
+        with pytest.raises(ValueError):
+            topic_keys.parse(key)
+        with pytest.raises(ValueError):
+            topic_keys.kind_of(key)
+
+    for key in ("sector:Sector A1", "industry:Industry A ", "sector:A:B"):
+        assert topic_keys.key_for(*topic_keys.parse(key)) == key
