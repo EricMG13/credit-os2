@@ -523,3 +523,76 @@ def test_approved_licences_is_apache_only() -> None:
     import deploy_workflow.iq.third_party
 
     assert deploy_workflow.iq.third_party.APPROVED_LICENCES == ("Apache-2.0",)
+
+
+@pytest.mark.parametrize("field", ("file", "notice_file"))
+def test_a_physical_duplicate_precedes_hash(register_files: RegisterFiles, field: str) -> None:
+    import deploy_workflow.iq.third_party
+
+    third_party = deploy_workflow.iq.third_party
+    alias_text(register_files, "hard-link", field)
+    (register_files.folder / "reference.md").write_bytes(b"Changed fixture text.\n")
+    with pytest.raises(third_party.RegisterRefused) as caught:
+        third_party.load(register_files.folder, approvals=register_files.approvals)
+    assert caught.value.code == "duplicate"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), (("licence", "MIT"), ("approved_by", "D-other"), ("origin", ""))
+)
+def test_a_physical_duplicate_precedes_the_entry_checks(
+    register_files: RegisterFiles, field: str, value: str
+) -> None:
+    import deploy_workflow.iq.third_party
+
+    third_party = deploy_workflow.iq.third_party
+    alias_text(register_files, "hard-link", "file")
+    register_files.update(field, value)
+    with pytest.raises(third_party.RegisterRefused) as caught:
+        third_party.load(register_files.folder, approvals=register_files.approvals)
+    assert caught.value.code == "duplicate"
+
+
+@pytest.mark.parametrize("variant", ("own-notice", "earlier-notice"))
+def test_an_aliased_notice_is_a_duplicate_before_the_entry_checks(
+    register_files: RegisterFiles, variant: str
+) -> None:
+    import deploy_workflow.iq.third_party
+
+    third_party = deploy_workflow.iq.third_party
+    register_files.update("licence", "MIT")
+    folder = register_files.folder
+    if variant == "own-notice":
+        notice = folder / "notices/reference.md"
+        notice.unlink()
+        notice.hardlink_to(folder / "reference.md")
+    else:
+        register_files.add_entry("supplement")
+        supplement = folder / "supplement.md"
+        supplement.unlink()
+        supplement.hardlink_to(folder / "notices/reference.md")
+    with pytest.raises(third_party.RegisterRefused) as caught:
+        third_party.load(folder, approvals=register_files.approvals)
+    assert caught.value.code == "duplicate"
+
+
+@pytest.mark.parametrize(
+    ("invalid_licence", "code", "entry"),
+    ((False, "path", "supplement"), (True, "licence", "reference")),
+)
+def test_a_linked_alias_is_a_path_breach_in_its_own_turn(
+    register_files: RegisterFiles, invalid_licence: bool, code: str, entry: str
+) -> None:
+    import deploy_workflow.iq.third_party
+
+    third_party = deploy_workflow.iq.third_party
+    register_files.add_entry("supplement")
+    supplement = register_files.folder / "supplement.md"
+    supplement.unlink()
+    supplement.symlink_to(register_files.folder / "reference.md")
+    if invalid_licence:
+        register_files.update("licence", "MIT")
+    with pytest.raises(third_party.RegisterRefused) as caught:
+        third_party.load(register_files.folder, approvals=register_files.approvals)
+    assert caught.value.code == code
+    assert caught.value.entry == entry
