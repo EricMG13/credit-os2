@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from test_passcode_store import NON_ASCII, V2Account, V2Session, build_v2
+from test_passcode_store import v3_migrations as v3_migrations
 
 from deploy_workflow.accounts import store
 
@@ -34,6 +35,7 @@ def test_account_reads_email_key_and_passcode_set_at(tmp_path: Path) -> None:
         assert (after.email_key, after.passcode_set_at) == ("cy@example.org", SET_AT)
 
 
+@pytest.mark.usefixtures("v3_migrations")
 def test_a_session_whose_account_is_gone_is_dropped_by_the_upgrade(tmp_path: Path) -> None:
     accounts = [V2Account(n, "t-1", f"o-{n}", f"{n}@example.org") for n in (1, 2)]
     sessions = (V2Session(secrets.token_urlsafe(32), 1, "live"),

@@ -258,7 +258,11 @@ def db(tmp_path: Path):
 def test_accounts_flow(db: sqlite3.Connection) -> None:
     a = _reg(db)
     assert (a.id, a.display_name, a.email, a.given_name, a.family_name) == (
-        1, "A. Kovac", "a.kovac@example.org", "A.", "Kovac"
+        1,
+        "A. Kovac",
+        "a.kovac@example.org",
+        "A.",
+        "Kovac",
     )
     assert (a.profile_type, a.created_at, a.disabled) == ("reader", T0, False)
     b = _reg(db, email="a.kovac2@example.org")

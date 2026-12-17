@@ -249,10 +249,9 @@ def _account(
 ) -> tuple[store.Account, str]:
     db, now = store.open_db(accts), datetime.now(UTC)
     try:
-        kw: dict[str, Any] = {"given_name": None, "family_name": None, "now": now}
         tid = "00000000-0000-4000-8000-000000000001"
         acc = legacy_account(
-            db, tenant_id=tid, object_id=name, name=name, email=f"{name}@example.org", **kw
+            db, identity=(tid, name), name=name, email=f"{name}@example.org", now=now
         )
         if role != "reader":
             store.set_profile_type(db, acc.id, role)

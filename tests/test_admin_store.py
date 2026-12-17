@@ -37,9 +37,12 @@ ADMIN_KEYS = PUBLIC_KEYS | {"email", "state", "invite_expires_at"}
 def legacy_reader(db: sqlite3.Connection, number: int = 1) -> store.Account:
     """An account of today's kind: no sign-in email, no passcode."""
     return legacy_account(
-        db, tenant_id="t-1", object_id=f"o-{number}", name=f"Reader {number}",
-        email=f"reader{number}@example.org", given_name=None, family_name=None, now=NOW,
-    )  # fmt: skip
+        db,
+        identity=("t-1", f"o-{number}"),
+        name=f"Reader {number}",
+        email=f"reader{number}@example.org",
+        now=NOW,
+    )
 
 
 def busy(db: sqlite3.Connection, name: str, email: str) -> tuple[store.Account, list[str], str]:

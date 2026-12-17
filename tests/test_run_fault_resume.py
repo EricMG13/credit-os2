@@ -1333,8 +1333,12 @@ def _mint_account(
     try:
         now = datetime.now(UTC)
         acct = make_account(
-            db, f"{given_name} {family_name}", f"{object_id}@example.com",
-            given_name=given_name, family_name=family_name, now=now,
+            db,
+            f"{given_name} {family_name}",
+            f"{object_id}@example.com",
+            given_name=given_name,
+            family_name=family_name,
+            now=now,
         )
         if profile_type != "reader":
             store.set_profile_type(db, acct.id, profile_type)

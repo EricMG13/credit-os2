@@ -196,10 +196,7 @@ def test_an_unauthorised_actor_is_refused_as_such_whatever_else_is_wrong(tmp_pat
     ann = make_active(db, "Ann Example", "ann@example.org")
     gone = make_active(db, "Dee Disabled", "dee@example.org")
     store.disable_account(db, gone.id)
-    old = legacy_account(
-        db, tenant_id="t", object_id="o", name="Old One", email="old@example.org",
-        given_name=None, family_name=None, now=NOW,
-    )  # fmt: skip
+    old = legacy_account(db, identity=("t", "o"), name="Old One", email="old@example.org", now=NOW)
     before = snapshot_rows(db)
     with pytest.raises(store.NotAdmin):  # the email is in use
         invites.create_account_as_admin(

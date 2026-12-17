@@ -409,9 +409,12 @@ def test_k1_7_legacy_reader_and_local_admin_keep_their_identity(tmp_path: Path) 
             db.execute("SELECT email_key FROM accounts WHERE id=?", (one.id,)).fetchone()[0] is None
         )
         assert store.account_by_id(db, one.id) == one
-        assert db.execute(
-            "SELECT id FROM accounts WHERE identity_key=?", ('["t-1","o-2"]',)
-        ).fetchone() is None
+        assert (
+            db.execute(
+                "SELECT id FROM accounts WHERE identity_key=?", ('["t-1","o-2"]',)
+            ).fetchone()
+            is None
+        )
         quoted = _reader(db, 'q"t', "b\\o", "Quoted", "q@example.org")
         assert store.account_by_id(db, quoted.id) == quoted
         assert account_key(quoted) == signal_key('q"t', "b\\o")
@@ -440,10 +443,7 @@ def test_k1_7_ensure_local_admin_finds_a_migrated_local_row(tmp_path: Path) -> N
 
 
 def _reader(db: sqlite3.Connection, tenant: str, obj: str, name: str, email: str) -> store.Account:
-    return legacy_account(
-        db, tenant_id=tenant, object_id=obj, name=name, email=email,
-        given_name=None, family_name=None, now=NOW,
-    )  # fmt: skip
+    return legacy_account(db, identity=(tenant, obj), name=name, email=email, now=NOW)
 
 
 @pytest.mark.parametrize(

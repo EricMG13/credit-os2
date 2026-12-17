@@ -240,9 +240,7 @@ def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_id_and_email(
 ):
     db = open_store(tmp_path)
     held, *_ = loaded_reader(db, "Ada.Held@Example.org", "Held Person")
-    made = make_account(
-        db, "Erin P", "Erin.P@Example.org", now=now(), tenant_id="t", object_id="o"
-    )
+    made = make_account(db, "Erin P", "Erin.P@Example.org", now=now(), tenant_id="t", object_id="o")
     write(db, "UPDATE accounts SET email_key=? WHERE id=?", key_of(made.email), made.id)
     db.close()  # `made` is a migrated identity with its email key
     for typed, who in (("  ADA.held@example.ORG ", held), ("  erin.p@EXAMPLE.org", made)):
@@ -265,12 +263,9 @@ def test_an_email_held_only_by_an_account_without_a_key_is_a_new_email(tmp_path,
     # Historical rows can have a null email key.
     old = legacy_account(
         db,
-        tenant_id="t",
-        object_id="o",
+        identity=("t", "o"),
         name="Erin P",
         email="Erin.P@Example.org",
-        given_name=None,
-        family_name=None,
         now=now(),
     )
     assert old.email_key is None
