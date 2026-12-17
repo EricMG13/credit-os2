@@ -47,9 +47,14 @@ function resolvedUnit(unit = "") {
   const text = unit.trim().toLowerCase().replace(/\s+/g, " ");
   if (/^(bp|basis points)$/.test(text)) return "bps";
   if (/^(×|multiples?)$/.test(text)) return "x";
-  if (/^(pct|percent|pp)$/.test(text)) return "%";
-  if (/^(x|%|bps|pts|score points)$/.test(text)) return text;
+  if (/^(pct|percent)$/.test(text)) return "%";
+  if (/^(x|%|pp|bps|pts|score points)$/.test(text)) return text;
 }
+// Percentage points keep a percentage's one-decimal table precision, under their own unit ("12.3 pp").
+const tableFigure = (value: string, unit: string) =>
+  unit === "pp"
+    ? displayNumber(value, "%", "table").replace("%", " pp")
+    : displayNumber(value, unit, "table");
 // A label that already names its unit, such as "(pp)", is not given a second one.
 const axisLabel = (label: string, unit?: string) =>
   unit && !/\([^)]*\)$/.test(label) ? `${label} (${unit})` : label;
@@ -115,15 +120,16 @@ function Plot({ points, labels, curve, fitState, index, onIssuer, empty }: PlotP
   );
   const y = scale(points.map((p) => Number(p.y)).concat(indexY ?? []), 240, 20);
   const formatX = (p: Point) =>
-    curve ? dateText(Number(p.x)) : p.units?.[0] ? displayNumber(p.x, p.units[0], "table") : p.x;
+    curve ? dateText(Number(p.x)) : p.units?.[0] ? tableFigure(p.x, p.units[0]) : p.x;
   const formatY = (p: Point) => {
     const unitForY = p.units?.[1] ?? fitState?.unit;
-    return unitForY ? displayNumber(p.y, unitForY, "table") : p.y;
+    return unitForY ? tableFigure(p.y, unitForY) : p.y;
   };
   const tick = (v: number) => Number(v.toPrecision(5)).toLocaleString("en-US");
   const distinct = [...new Map(points.map((p) => [p.issuer, p])).values()];
   const unit = fitState?.unit;
-  const mode = unit === "%" ? "percent" : "bps";
+  const percent = unit === "%" || unit === "pp";
+  const mode = percent ? "percent" : "bps";
   const fit = fitState?.show && fitState.comparable && fitLine(distinct, mode, true);
   const fitted = (v: number) =>
     fit ? y.at(fraction(fit.slopeExact) * v + fraction(fit.interceptExact)) : 0;
@@ -181,7 +187,7 @@ function Plot({ points, labels, curve, fitState, index, onIssuer, empty }: PlotP
   const gap = fitState?.comparable ? hint : "matching currencies and resolved units";
   const items = (fit ? fit.distances : []).map(({ key, exact }, i) => {
     const direction = exact?.startsWith("-") ? "below" : "above";
-    const residualUnit = unit === "%" ? "bps" : unit;
+    const residualUnit = percent ? "bps" : unit;
     const distance =
       exact && exact !== "0"
         ? [exact.replace(/^-/, ""), residualUnit, direction, "line"].join(" ")

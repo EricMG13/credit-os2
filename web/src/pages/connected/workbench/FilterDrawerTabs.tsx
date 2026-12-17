@@ -45,7 +45,7 @@ const market = {
 };
 const covenantHeadroom = {
   "covenant.headroom_x": "Covenant headroom (×)",
-  "covenant.headroom_pct": "Covenant headroom (%)",
+  "covenant.headroom_pct": "Covenant headroom (pp)",
 };
 const score = { "rec.credit_score": "Overall credit score" };
 const labels: Record<string, string> = {
