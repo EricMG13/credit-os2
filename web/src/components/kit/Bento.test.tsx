@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { BentoCard, BentoGrid } from "./Bento";
+import { BentoCard, BentoGrid, useBentoExpanded } from "./Bento";
 
 afterEach(cleanup);
 
@@ -113,4 +113,30 @@ it("pairs list, chart and explicit six-column cards at the desktop breakpoint", 
   expect(chart).not.toHaveClass("lg:col-span-6");
   fireEvent.click(screen.getByRole("button", { name: "Collapse Refinancing dates" }));
   expect(chart).toHaveClass("lg:col-span-6");
+});
+
+function ExpandedReadout() {
+  return <span data-testid="bento-expanded">{String(useBentoExpanded())}</span>;
+}
+
+it("provides BentoExpandedContext to chart card children and defaults to false outside", () => {
+  render(
+    <>
+      <ExpandedReadout />
+      <BentoGrid>
+        <BentoCard size="chart" title="Leverage path" expandable>
+          <ExpandedReadout />
+        </BentoCard>
+        <BentoCard size="metric" title="Net leverage" expandable>
+          <ExpandedReadout />
+        </BentoCard>
+      </BentoGrid>
+    </>,
+  );
+  const readouts = screen.getAllByTestId("bento-expanded");
+  expect(readouts.map((el) => el.textContent)).toEqual(["false", "false", "false"]);
+  fireEvent.click(screen.getByRole("button", { name: "Expand Leverage path" }));
+  expect(readouts.map((el) => el.textContent)).toEqual(["false", "true", "false"]);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Leverage path" }));
+  expect(readouts.map((el) => el.textContent)).toEqual(["false", "false", "false"]);
 });
