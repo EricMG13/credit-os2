@@ -260,7 +260,7 @@ function ScreenTile({
         headers: screen.headers,
         rows: screen.rows,
         rowSources: screen.rows.map(([topic = ""], at) => (
-          <Trace key={topic} href={href(screen.lines[at])} name={topic} />
+          <Trace key={screen.lines[at]} href={href(screen.lines[at])} name={topic} />
         )),
       }}
     >
