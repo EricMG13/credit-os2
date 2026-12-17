@@ -28,7 +28,6 @@ import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
 import {
   comparisonForRun,
   getSnapshot,
-  outputEntries,
   publishedNewsPack,
   publishedRunForFolder,
   runLabels,
@@ -68,6 +67,7 @@ import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
 import { overviewView, retainedPreviewLead } from "./report/overview/decision";
+import type { RowProps } from "./report/overview/read";
 import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
@@ -392,6 +392,33 @@ function ReportNav({ tab }: { tab: Tab }) {
   );
 }
 
+/** These tiles use the report inputs. The entrance flag and sidebar updates need no new pass. */
+const OverviewTiles = memo(function OverviewTiles({
+  snapshot,
+  run,
+  view,
+  animate,
+}: RowProps & { animate: boolean }) {
+  // The Overview's lead is the run's published credit view, never a decision module's passage.
+  const reading = overviewView(view, run);
+  const preview = Boolean(snapshot.preview);
+  const previewLead = retainedPreviewLead(reading, run, preview);
+  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
+  const props = { snapshot, run, view: reading };
+  return (
+    <Bento animate={animate}>
+      <CallRow {...props} retainedPreview={preview} />
+      <OverviewCreditGauges {...props} />
+      <JudgementRow {...props} view={judgementView} />
+      <StructureRow {...props} />
+      <StressRow {...props} />
+      <ModuleViewsRow {...props} view={judgementView} />
+      <DatesRow {...props} />
+      <NewsStrip run={run} view={reading} />
+    </Bento>
+  );
+});
+
 /** The credit view, its evidence, and key dates in the Redo reading order. */
 function Overview({
   snapshot,
@@ -414,11 +441,6 @@ function Overview({
   useEffect(() => {
     onEntered(run.folder);
   }, [onEntered, run.folder]);
-  // The Overview's lead is the run's published credit view, never a decision module's passage.
-  const reading = useMemo(() => overviewView(view, run), [view, run]);
-  const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
-  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
-  const props = { snapshot, run, view: reading };
   const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
@@ -430,16 +452,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento animate={animate}>
-            <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
-            <OverviewCreditGauges {...props} />
-            <JudgementRow {...props} view={judgementView} />
-            <StructureRow {...props} />
-            <StressRow {...props} />
-            <ModuleViewsRow {...props} view={judgementView} />
-            <DatesRow {...props} />
-            <NewsStrip run={run} view={reading} />
-          </Bento>
+          <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
           aria-label="Resources and Signal"
@@ -539,7 +552,7 @@ const ReportPage = memo(function ReportPage({
       .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
       ?.focus();
   }, [tab]);
-  const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  const labels = useMemo(() => runLabels(view.entries, run), [view, run]);
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(true);

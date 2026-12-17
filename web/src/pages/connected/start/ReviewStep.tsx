@@ -218,7 +218,6 @@ export function ReviewConfirmation({
             </h2>
           ),
           mode: <ModeChip synthetic={synthetic} />,
-          cost: null,
           notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
           submit: (
             <div className="grid gap-3">

@@ -729,6 +729,10 @@ the bundle. Nothing is fetched. The trace table is labelled "Illustrative figure
 names no issuer, user, cost, cap or AI vendor, and no module identifier of the `CP-` form (owner
 ruling "no module IDs"); a test scans the built files for those.
 
+The owner approved one W3 copy amendment on 2026-12-17 for #793. The AI chapter says
+“Approve the run summary.” It tells readers that a person reviews the pathway and modules,
+approves the summary, and selects Submit to start the run. [Start Run ruling](../../rulings/2026-11-11-run-start-submit.md)
+
 **Real text.** Every heading, label, step and sentence is a DOM text node, never drawn in the
 canvas. The canvas is `aria-hidden`.
 
@@ -871,7 +875,8 @@ Messages, in one `role="alert"` line under the fields. The fields keep what was 
 | Signed in but `/auth/me` shows no account | Your browser did not keep the sign-in. Allow cookies for this address, then try again. |
 | Scripts off (`noscript`) | Credit OS needs JavaScript to sign in. |
 
-**Front page, explainer.** The words of `mock/v2.jsx`, unchanged. No empty state: the content is fixed.
+**Front page, explainer.** The words of `mock/v2.jsx` apply with the approved summary-step amendment
+in §11. The content is fixed and has no empty state.
 
 **Settings, Accounts** (`web/src/pages/signal/settings/AccountsSection.tsx`, where the directory
 already is; the brief named `AdminConsole.tsx`, which only describes it).

@@ -24,6 +24,13 @@ export function Purpose({
 }) {
   const headingId = useId();
   const [selected, setSelected] = useState<string | null>(chosen);
+  const savedPurposeCards = purposes.map((purpose) => ({
+    ...purpose,
+    description: purpose.description.replace(
+      /(?:^|\s+)The fullest library, and the most spend\.\s*$/u,
+      "",
+    ),
+  }));
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -34,7 +41,12 @@ export function Purpose({
           The purpose decides which modules run.
         </p>
       </div>
-      <PurposeCards label="Purpose" value={selected} onChange={setSelected} purposes={purposes} />
+      <PurposeCards
+        label="Purpose"
+        value={selected}
+        onChange={setSelected}
+        purposes={savedPurposeCards}
+      />
     </div>
   );
 }

@@ -35,10 +35,14 @@ import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkDesignGrillS2 } from "./design-grill-proof-s2.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
-import { checkDesignGrillS3a1a } from "./design-grill-proof-s3a1a.mjs";
+import {
+  checkDesignGrillCustomPicker,
+  checkDesignGrillS3a1a,
+} from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
 import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
 import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
+import { checkDesignGrillS3a2 } from "./design-grill-proof-s3a2.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -2432,7 +2436,16 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     path: path.join(artifacts, `${channel}-evidence.png`),
     fullPage: true,
   });
+  const beforeCoverage = publicationRequests.length;
   const coverage = await checkCoveragePage(page, service.endpoint, channel);
+  const initialReads = publicationRequests
+    .slice(beforeCoverage)
+    .filter((url) => url === "/connected/coverage/meta" || url === "/connected/coverage/query");
+  assert.deepEqual(
+    initialReads,
+    ["/connected/coverage/meta", "/connected/coverage/query"],
+    "The cold Coverage route reads metadata once and sends one initial query",
+  );
   const coverageMotion = await checkMotionProof(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(
@@ -2442,7 +2455,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   );
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
-    coverage,
+    coverage: { ...coverage, initial_reads: initialReads },
     motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
 }
@@ -2472,17 +2485,35 @@ async function checkStartRunRepairs(page, endpoint, run, channel) {
   const date = page.getByLabel("As-of date", { exact: true });
   await date.waitFor();
   assert.equal(await date.inputValue(), "");
-  await page.getByLabel("Issuer name", { exact: true }).waitFor();
+  const issuerName = page.getByLabel("Issuer name", { exact: true });
+  await issuerName.waitFor();
   await shot("reused-inputs");
+  const issuerBeforeReset = await issuerName.inputValue();
+  assert.ok(issuerBeforeReset);
+  const carriedFile = page.getByRole("button", {
+    name: "Remove northbridge-filing.txt",
+    exact: true,
+  });
+  await carriedFile.click();
+  await carriedFile.waitFor({ state: "hidden" });
+  const differentIssuer = page.getByRole("button", {
+    name: "This is a different issuer",
+    exact: true,
+  });
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.equal(await issuerName.inputValue(), issuerBeforeReset);
+  assert.equal(await carriedFile.count(), 0);
+  await shot("carried-exclusion-reset-cancelled");
 
   await page.goto(new URL("/start", endpoint).href);
   await uploadRunDocuments(page);
   await date.fill("2025-06-30");
   const replace = page.getByRole("button", { name: "Use inputs from latest run", exact: true });
-  const differentIssuer = page.getByRole("button", {
-    name: "This is a different issuer",
-    exact: true,
-  });
   await answerDraftConfirmation(page, replace, /Replace the current run inputs/u, false);
   assert.equal(await date.inputValue(), "2025-06-30");
   const documents = page.getByRole("list", { name: "Documents added", exact: true });
@@ -2568,8 +2599,13 @@ async function checkCoveragePage(page, endpoint, channel) {
   const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
   assert.equal(metaResult.status(), 200, "Coverage metadata responds successfully");
   assert.equal(queryResult.status(), 200, "Coverage query responds successfully");
-  const { data: meta } = await metaResult.json();
+  const { data: meta, snapshotRevision } = await metaResult.json();
   const { data } = await queryResult.json();
+  assert.equal(
+    queryResult.request().postDataJSON().snapshotRevision,
+    snapshotRevision,
+    "The initial query uses the revision returned by Coverage metadata",
+  );
   const manifestResponse = await page.request.get(
     new URL("/connected-assets/source-provenance.json", endpoint).href,
   );
@@ -3487,11 +3523,17 @@ for (const [channel, brand, envName] of browserCases) {
         artifacts,
         channel,
       });
+      const customPicker = await checkDesignGrillCustomPicker({
+        context,
+        endpoint: service.endpoint,
+        artifacts,
+        channel,
+      });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-dg-s3a1a.json`),
         JSON.stringify(
-          { ...provenance, browser: brand, version: browser.version(), dgS3a1a },
+          { ...provenance, browser: brand, version: browser.version(), dgS3a1a, customPicker },
           null,
           2,
         ) + "\n",
@@ -3505,6 +3547,9 @@ for (const [channel, brand, envName] of browserCases) {
   );
   test(`${brand} DG-S1 trends proof`, { timeout: 300000 }, () =>
     checkMotionWithFinishedRun(channel, envName, "dg-s1", checkDesignGrillS1),
+  );
+  test(`${brand} DG S3a-2 Purpose cards and ops no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a2", checkDesignGrillS3a2),
   );
 }
 

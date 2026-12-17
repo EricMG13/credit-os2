@@ -1,17 +1,31 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedLoadBoundary } from "../../ConnectedLoadBoundary";
 import { askAhead, LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
-import { ConnectedApp, preloadPage } from "./ConnectedApp";
-import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
+import { ConnectedApp } from "./ConnectedApp";
+import { preloadPage } from "./connectedRoutes";
+import {
+  COVERAGE_META_ADDRESS,
+  fetchCoverageMeta,
+  monitorQuerySpec,
+  queryWithRevisionRecovery,
+} from "./workbench/workbenchApi";
 
 const INDEX = { catalogue: { real: [] }, workspace: { runs: {} } };
+const coverageChunk = vi.hoisted(() => {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+});
 
 // The run activity and coverage pages' files cannot be loaded; every other page loads.
 vi.mock("./RunActivity", () => {
   throw new Error("page file unavailable");
 });
-vi.mock("./Coverage", () => {
+vi.mock("./Coverage", async () => {
+  await coverageChunk.promise;
   throw new Error("coverage file unavailable");
 });
 
@@ -71,16 +85,42 @@ it("asks ahead for a report's snapshot in parallel before the report page finish
   expect(snapshotAddress()).toBe("/connected/snapshot");
 });
 
-it("evicts the ahead request when the preloaded page chunk fails to load", async () => {
-  const fetch = serve();
-  await preloadPage("/coverage", false);
-  expect(fetch).toHaveBeenCalledOnce();
+it("evicts the metadata and aborts its in-flight query when the Coverage chunk fails", async () => {
+  let deliverQuery!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    deliverQuery = resolve;
+  });
+  const fetch = vi
+    .fn<(address: string, init?: RequestInit) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ snapshotRevision: "first" }))
+    .mockImplementationOnce(() => held)
+    .mockResolvedValueOnce(Response.json({ snapshotRevision: "second" }))
+    .mockResolvedValueOnce(Response.json({ data: { rows: [], totalCount: 0 } }));
+  vi.stubGlobal("fetch", fetch);
+  const loading = preloadPage("/coverage", false);
+  await waitFor(() => {
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   expect(fetch.mock.calls[0]?.[0]).toBe(COVERAGE_META_ADDRESS);
   expect(fetch.mock.calls[0]?.[1]?.cache).toBe("no-store");
   expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
-  expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-  await requestAhead(COVERAGE_META_ADDRESS, new AbortController().signal);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1]?.[0]).toBe("/connected/coverage/query");
+  const signal = fetch.mock.calls[1]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  coverageChunk.release();
+  await loading;
+  expect(signal?.aborted).toBe(true);
+  deliverQuery(Response.json({ data: { rows: [], totalCount: 0 } }));
+
+  const meta = await fetchCoverageMeta();
+  expect(meta.snapshotRevision).toBe("second");
+  await queryWithRevisionRecovery(monitorQuerySpec("second"), null, () => false);
+  expect(fetch.mock.calls.map(([address]) => address)).toEqual([
+    COVERAGE_META_ADDRESS,
+    "/connected/coverage/query",
+    COVERAGE_META_ADDRESS,
+    "/connected/coverage/query",
+  ]);
 });
 
 it("fails in the first drawing when the page asked for ahead could not be loaded, and reads nothing", async () => {

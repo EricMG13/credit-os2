@@ -25,6 +25,7 @@ from test_cpos_launch import launch as live_argv
 from test_cpos_launch_host import host_argv
 from test_qa_s8a_scope_writer import MODULE_ID, written_by
 
+from deploy_vii.contracts import PATHWAY_CAP_USD
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.owners import cpos
@@ -119,13 +120,18 @@ def _continue_run(folder, origin, plan, **changes):
     return {m: w for w, modules in written_by(receipt(folder)["scope"]) for m in modules}
 
 
-@pytest.mark.parametrize("depth", [1, 2])
-def test_scope_follows_inbox_resume(tmp_path, provider, depth):  # noqa: F811
+@pytest.mark.parametrize(("depth", "legacy_over_cap"), [(1, False), (2, False), (1, True)])
+def test_scope_follows_inbox_resume(tmp_path, provider, depth, legacy_over_cap):  # noqa: F811
     runs = tmp_path / "engine/runs"
     state = runs.parent / "state"
     state.mkdir(parents=True)
     origin = previous = runs / "a"
     plan = _writer_case(tmp_path, provider, origin)
+    if legacy_over_cap:
+        old_manifest = origin / "workflow.json"
+        old_plan = json.loads(old_manifest.read_text())
+        old_plan["provider_cap_usd"] = str(PATHWAY_CAP_USD[plan.run.pathway] + 1)
+        old_manifest.write_text(json.dumps(old_plan))
     (state / "a.json").write_text('{"id":"a"}')
     for index in range(depth):
         resumed = runs / f"resume-{index}"

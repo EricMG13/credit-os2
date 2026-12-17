@@ -75,8 +75,8 @@
    "Code tests the files first, so a gap is known before any money is spent."
   ],
   [
-   "Approve scope and cost",
-   "Nothing starts until a person has read the summary and approved its limit."
+   "Approve the run summary",
+   "A person reviews the pathway and modules, approves the summary, and selects Submit to start the run."
   ],
   [
    "Analyse, one module at a time",
