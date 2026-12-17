@@ -105,7 +105,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(f.mock.lastCall?.[0]).toBe(`${url}?snapshotRevision=rev&${qs}`);
   expect(d.getAllByText("B+")).toHaveLength(2);
   expect(d.getByTitle("on watch *-")).toBeVisible();
-  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
+  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating"]);
   expect(d.getAllByText("–")).toHaveLength(9);
   const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
   expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
