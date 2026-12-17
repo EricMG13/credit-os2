@@ -21,7 +21,7 @@ from tools import ocr_benchmark
 APPROVED_CAP = Decimal("8")
 CONFIG = "copilot-sol-medium"
 MODULES = ("CP-1",)
-CAP_REFUSAL = re.compile(r"cap|budget|approval|authority", re.IGNORECASE)
+CAP_REFUSAL = re.compile(r"(?<![a-z])(?:cap|budget|approv\w*|authority)(?![a-z])", re.I)
 
 
 class ProviderBoundaryReached(Exception):

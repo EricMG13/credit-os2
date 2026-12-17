@@ -31,13 +31,19 @@ it.each([false, true])(
 
 it("has no explainer key values that promise viewing or approving run prices", () => {
   const userAction =
-    /\b(?:see|view|show\w*|display\w*|review\w*|approv\w*|confirm\w*|preview)\b/i;
-  const money = /\b(?:caps?|limits?|budgets?|costs?|prices?|pricing|spend(?:ing)?|usd)\b|\$\s*\d/i;
-  const promises = Object.values(copy)
-    .flat(2)
-    .filter((value) =>
-      value.split(/[.!?;]\s+/).some((sentence) => userAction.test(sentence) && money.test(sentence)),
-    );
+    /\b(?:see|view|show\w*|display\w*|review\w*|approv\w*|confirm\w*|preview|set\w*|choos\w*|enter\w*|agree\w*)\b/i;
+  const money =
+    /\b(?:caps?|limits?|budgets?|costs?|prices?|pricing|spend\w*|spent|charg\w*|fees?|amounts?|money|dollars?|usd)\b|\$\s*\d/i;
+  const values: string[] = Object.values(copy).flat(3);
+  expect(values.every((v) => typeof v === "string")).toBe(true);
+  // A negative sentence that names a price alongside a user action is flagged too.
+  const promises = values.filter((value) =>
+    value.split(/[.!?;]\s+/).some((sentence) => {
+      // This opening describes when the review happens.
+      const claim = sentence.replace(/^before anything is spent,\s*/i, "");
+      return userAction.test(claim) && money.test(claim);
+    }),
+  );
 
   expect(promises).toEqual([]);
 });
