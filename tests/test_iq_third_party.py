@@ -79,9 +79,7 @@ class RefusalCase:
 
 
 class RegisterLoader(Protocol):
-    def __call__(
-        self, folder: Path, *, approvals: dict[str, tuple[str, str]] = ...
-    ) -> object: ...
+    def __call__(self, folder: Path, *, approvals: dict[str, tuple[str, str]] = ...) -> object: ...
 
 
 def field_case(name: str, code: str, field: str, value: str) -> RefusalCase:
@@ -188,9 +186,7 @@ OUTSIDE_PATHS = tuple(
     for variant in ("parent", "absolute", "symlink", "linked-directory", "wrong-suffix")
 )
 REGISTER_LOCATIONS = tuple(
-    RefusalCase(
-        variant, "path", partial(replace_register_location, variant=variant)
-    )
+    RefusalCase(variant, "path", partial(replace_register_location, variant=variant))
     for variant in (
         "linked-folder",
         "linked-register",
@@ -281,7 +277,9 @@ def test_t2_a_fixture_approval_is_not_a_shipped_one(register_files: RegisterFile
 
 
 @pytest.mark.parametrize("case", LICENCES, ids=lambda case: case.name)
-def test_t3_a_licence_not_approved_is_refused(register_files: RegisterFiles, case: RefusalCase) -> None:
+def test_t3_a_licence_not_approved_is_refused(
+    register_files: RegisterFiles, case: RefusalCase
+) -> None:
     import deploy_workflow.iq.third_party
 
     third_party = deploy_workflow.iq.third_party
@@ -361,7 +359,9 @@ def test_t7_a_file_in_no_entry_is_refused(register_files: RegisterFiles, case: R
 
 
 @pytest.mark.parametrize("case", DUPLICATES, ids=lambda case: case.name)
-def test_t8_two_entries_with_one_id_are_refused(register_files: RegisterFiles, case: RefusalCase) -> None:
+def test_t8_two_entries_with_one_id_are_refused(
+    register_files: RegisterFiles, case: RefusalCase
+) -> None:
     import deploy_workflow.iq.third_party
 
     third_party = deploy_workflow.iq.third_party

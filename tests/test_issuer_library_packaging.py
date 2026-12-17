@@ -213,9 +213,7 @@ def test_the_package_ships_the_signal_code_and_no_signal_page(
     assert not (target / "engine/credit_os/web").exists()
 
 
-def test_the_package_ships_the_iq_third_party_register(
-    tmp_path: Path, offline: list[str]
-) -> None:
+def test_the_package_ships_the_iq_third_party_register(tmp_path: Path, offline: list[str]) -> None:
     import deploy_workflow.iq.third_party
 
     third_party = deploy_workflow.iq.third_party
