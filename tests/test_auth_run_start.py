@@ -19,7 +19,6 @@ from deploy_workflow.accounts import store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
-
 from react_frontend.auth_gate import COOKIE
 
 app = test_auth_admin_accounts.app

@@ -42,8 +42,8 @@ from test_passcode_cutover import (
 
 import react_frontend
 from deploy_workflow.accounts import attempts, invites, sessions, store
-from react_frontend import make_server, serve
 from react_frontend import __main__ as launcher
+from react_frontend import make_server, serve
 
 paths = test_passcode_cutover.paths
 

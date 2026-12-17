@@ -360,9 +360,7 @@ def test_without_a_front_page_the_server_starts_and_sign_in_is_404(
     tmp_path: Path, root: Path
 ) -> None:
     web = write_web(tmp_path / "web", front=False)
-    with serving(
-        root, web, sign_in=True, accounts_dir=tmp_path / "a"
-    ) as server:
+    with serving(root, web, sign_in=True, accounts_dir=tmp_path / "a") as server:
         assert get(server, "/sign-in")[0] == 404
         assert get(server, "/auth/me")[0] == 200
 

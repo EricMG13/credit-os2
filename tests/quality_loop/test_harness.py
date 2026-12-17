@@ -87,7 +87,9 @@ def test_an_account_accepts_an_invite_signs_out_and_signs_back_in(web: Path) -> 
         admin = app.sign_in(app.account("Ada", "Admin", "admin"))
         email = "reader@example.org"
         status, _, body = app.call(
-            "POST", "/auth/accounts", cookie=admin,
+            "POST",
+            "/auth/accounts",
+            cookie=admin,
             body={"name": "A. Kovac", "email": email, "profile_type": "reader"},
         )
         assert status == 201
@@ -148,7 +150,9 @@ def test_an_admin_lists_disables_enables_and_changes_accounts_through_the_server
         renamed = changed(app, admin, "analyst-name", {"analyst_name": "Tess T"})
         assert (renamed["id"], renamed["analyst_name_override"]) == (2, "Tess T")
         assert (renamed["email"], renamed["state"], renamed["invite_expires_at"]) == (
-            target.email, "active", None
+            target.email,
+            "active",
+            None,
         )
         theirs = app.sign_in(target)
         status, _, body = app.call("GET", "/connected/context", cookie=theirs)

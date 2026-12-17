@@ -27,6 +27,7 @@ from deploy_workflow.accounts import attempts, invites
 
 BUSY = {"error": "busy"}
 LOCKED = {"error": "locked"}
+SIGN_IN_FIRST = {"error": "sign in first"}
 NEEDS = "SELECT bucket, failed_count, locked_until IS NOT NULL FROM sign_in_attempts"
 
 

@@ -414,9 +414,7 @@ class PasscodeRoutes:
                 sessions.end_session(db, token)
             finally:
                 db.close()
-        cleared = _cookie(
-            name=name, value="", path="/", max_age=0, secure=_is_secure(handler)
-        )
+        cleared = _cookie(name=name, value="", path="/", max_age=0, secure=_is_secure(handler))
         return http_base.Reply(204, b"", _security_headers(), cookies=(cleared,))
 
     def _sign_in(
