@@ -115,13 +115,13 @@ CONFIG_RULINGS = frozenset(
 
 # Paths no web test or browser proof checks: IQ (docs/superpowers/specs/2026-12-14-iq.md) and the
 # Python import contracts. A change made only of these and documentation skips the web suite
-# (D1332), IQ only while no module outside it imports IQ: main() checks on every run and, once
-# one does, IQ changes run everything. The application's digests (source provenance, the publisher
-# digest, the Coverage extractor version) hash IQ files, but no skipped job tests them (D1336).
+# (D1332), IQ only while no module outside it mentions IQ: main() checks when an IQ path changes
+# and, once one does, IQ changes run everything. The application's digests (source provenance, the
+# publisher digest, the Coverage extractor version) hash IQ files, but no skipped job tests them
+# (D1336).
 WEB_UNREAD_FOLDERS = ("src/deploy_workflow/iq/",)
 WEB_UNREAD_TEST_PREFIXES = ("tests/test_iq_", "tests/iq_")
 WEB_UNREAD_FILES = frozenset({".importlinter"})
-IQ_PACKAGE = "deploy_workflow.iq"
 # Where a module could import IQ, and the IQ-owned files there.
 IQ_IMPORT_ROOTS = ("src", "apps", "react_frontend", "proof")
 IQ_OWNED_PREFIXES = ("src/deploy_workflow/iq/", "proof/iq_")
@@ -166,54 +166,44 @@ def scope(changes: Iterable[tuple[str, str]], *, exempt_iq: bool = True) -> tupl
     return python, web
 
 
-def _names(node: ast.AST, package: tuple[str, ...]) -> list[str]:
-    """The dotted names an import, or a string constant, can refer to. `package` is the
-    importing module's package, for relative imports."""
-    if isinstance(node, ast.Import):
-        return [alias.name for alias in node.names]
+def _parts(node: ast.AST) -> list[str]:
+    """The dot-separated parts of the name, imported name or string a node holds."""
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, ast.alias):
+        return [*node.name.split("."), node.asname or ""]
     if isinstance(node, ast.ImportFrom):
-        if node.level - 1 > len(package):
-            return []
-        parts = list(package[: len(package) - node.level + 1]) if node.level else []
-        if node.module:
-            parts.append(node.module)
-        base = ".".join(parts)
-        return [base, *(f"{base}.{alias.name}" for alias in node.names)]
+        return (node.module or "").split(".")
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return [node.value]
+        return node.value.split(".")
     return []
 
 
+def _mentions_iq(path: Path, name: str) -> bool:
+    """Whether the module names IQ anywhere: an identifier, attribute or imported name `iq`, or a
+    string with a dot-separated part `iq` (so `".iq"` for a relative `import_module`). Broad on
+    purpose: a false match only runs the web suite. A file that mentions "iq" in its text but
+    cannot be read or parsed counts too."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text, filename=name) if "iq" in text else None
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        print(f"ci_scope: cannot parse {name!a}; IQ changes run everything", file=sys.stderr)
+        return True
+    return tree is not None and any("iq" in _parts(node) for node in ast.walk(tree))
+
+
 def iq_importers(root: Path) -> list[str]:
-    """Files under IQ_IMPORT_ROOTS, outside IQ, that import IQ or name it in a string. A file
-    that cannot be read or parsed counts, so IQ changes then run everything."""
-    found: list[str] = []
-    for top in IQ_IMPORT_ROOTS:
-        base = root / top
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.py")):
-            name = path.relative_to(root).as_posix()
-            if name.startswith(IQ_OWNED_PREFIXES):
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-                if "iq" not in text:
-                    continue
-                tree = ast.parse(text, filename=name)
-            except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
-                message = f"ci_scope: cannot parse {name!a}; IQ changes run everything"
-                print(message, file=sys.stderr)
-                found.append(name)
-                continue
-            package = path.relative_to(base if top == "src" else root).parent.parts
-            if any(
-                n == IQ_PACKAGE or n.startswith(f"{IQ_PACKAGE}.")
-                for node in ast.walk(tree)
-                for n in _names(node, package)
-            ):
-                found.append(name)
-    return found
+    """Files under IQ_IMPORT_ROOTS, outside IQ, that mention IQ (see `_mentions_iq`)."""
+    names = [
+        path.relative_to(root).as_posix()
+        for top in IQ_IMPORT_ROOTS
+        if (root / top).is_dir()
+        for path in sorted((root / top).rglob("*.py"))
+    ]
+    return [n for n in names if not n.startswith(IQ_OWNED_PREFIXES) and _mentions_iq(root / n, n)]
 
 
 def parse(diff: str) -> list[tuple[str, str]]:
@@ -238,9 +228,12 @@ def main(argv: list[str] | None = None) -> int:
     changes = parse(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     for status, path in changes:
         print(f"ci_scope: {status} {path!a}", file=sys.stderr)
-    importers = iq_importers(ROOT)
+    iq_changed = any(
+        _is_web_unread(path, iq=True) and path not in WEB_UNREAD_FILES for _, path in changes
+    )
+    importers = iq_importers(ROOT) if iq_changed else []
     for name in importers:
-        print(f"ci_scope: {name!a} imports IQ; IQ changes run the web suite", file=sys.stderr)
+        print(f"ci_scope: {name!a} mentions IQ; IQ changes run the web suite", file=sys.stderr)
     python, web = scope(changes, exempt_iq=not importers)
     print(f"python={str(python).lower()}\nweb={str(web).lower()}")
     return 0
