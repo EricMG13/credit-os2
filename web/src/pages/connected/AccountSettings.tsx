@@ -122,9 +122,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
                 requires Analyst or Admin access.
               </p>
               {account.local && (
-                <p className={copy}>
-                  This device’s profile is set by whoever starts the service.
-                </p>
+                <p className={copy}>This device’s profile is set by whoever starts the service.</p>
               )}
             </>
           ) : (

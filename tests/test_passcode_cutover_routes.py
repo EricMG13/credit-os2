@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import test_passcode_cutover
 from account_fixtures import make_account
 from test_passcode_cutover import (
     ACCOUNTS,
@@ -38,12 +39,13 @@ from test_passcode_cutover import (
     version_three,
     write_front,
 )
-from test_passcode_cutover import paths as paths
 
 import react_frontend
 from deploy_workflow.accounts import attempts, invites, sessions, store
-from react_frontend import make_server, serve
 from react_frontend import __main__ as launcher
+from react_frontend import make_server, serve
+
+paths = test_passcode_cutover.paths
 
 LOCAL_NAME = "Fixture Operator"
 KEEP_ADMIN = "keep at least one enabled Admin"

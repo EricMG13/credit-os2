@@ -350,9 +350,7 @@ def test_local_user_mode_does_not_renew_sessions(accounts_dir: Path, tmp_path: P
         assert row_of(accounts_dir, token) == before
 
 
-def test_local_user_mode_refuses_the_https_origin(
-    accounts_dir: Path, tmp_path: Path
-) -> None:
+def test_local_user_mode_refuses_the_https_origin(accounts_dir: Path, tmp_path: Path) -> None:
     with (
         pytest.raises(ValueError),
         running(

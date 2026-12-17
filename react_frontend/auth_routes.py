@@ -20,9 +20,7 @@ _ANALYST_NAME_MUTATION = re.compile(r"/auth/accounts/([1-9][0-9]{0,17})/analyst-
 class AuthRoutes:
     """Route interactive sign-in and account management for one account store."""
 
-    def __init__(
-        self, accounts: Path, page: bytes | None, assets: dict[str, Path]
-    ) -> None:
+    def __init__(self, accounts: Path, page: bytes | None, assets: dict[str, Path]) -> None:
         self.accounts = accounts
         self._passcodes = PasscodeRoutes(accounts, page, assets)
 

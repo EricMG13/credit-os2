@@ -198,9 +198,7 @@ def test_ordinary_live_make_server_refuses_both_old_settings(
     assert not (root / "accounts.db").exists()
 
 
-def test_sign_in_off_preserves_routes_and_has_no_store(
-    root: Path, web: Path
-) -> None:
+def test_sign_in_off_preserves_routes_and_has_no_store(root: Path, web: Path) -> None:
     with serving(root, web, environ={}) as server:
         assert server.accounts is None
         assert send(server, "/auth/me")[0] == 404

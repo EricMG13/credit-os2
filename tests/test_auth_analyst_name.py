@@ -12,15 +12,16 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import test_auth_admin_accounts
 from account_fixtures import make_account
-from test_auth_admin_accounts import Browser, app as app
-from test_auth_admin_accounts import assert_no_auth_material, sign_in
+from test_auth_admin_accounts import Browser, assert_no_auth_material, sign_in
 
 from deploy_workflow.accounts import sessions, store
 from react_frontend import make_server
 from react_frontend.auth_gate import COOKIE
 from react_frontend.auth_routes import AuthRoutes
 
+app = test_auth_admin_accounts.app
 NOW = datetime.now(UTC)
 
 

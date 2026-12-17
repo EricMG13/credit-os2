@@ -134,10 +134,13 @@ def test_v1_store_upgrade_preserves_rows_and_pinned_migration_one(tmp_path: Path
             "last-used",
             "created",
         )
-        assert db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('passcodes', 'registration_attempts')"
-        ).fetchall() == []
+        assert (
+            db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('passcodes', 'registration_attempts')"
+            ).fetchall()
+            == []
+        )
     finally:
         db.close()
 

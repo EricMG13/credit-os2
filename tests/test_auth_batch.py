@@ -10,14 +10,17 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+import test_auth_admin_accounts
 import test_auth_gate
+from test_auth_admin_accounts import Browser
 from test_auth_gate import INSIDE, _refused, cookie, mint, send
-from test_auth_admin_accounts import Browser, app as app
 
 import react_frontend
 from deploy_workflow.accounts import store
 from deploy_workflow.run_start import service
 from react_frontend import Server, auth_gate
+
+app = test_auth_admin_accounts.app
 
 # The gate module's fixtures, bound to this module only: registering it as a plugin would let its
 # ``root`` replace ``inbox_fixtures.root`` for every later test in a whole-suite run.

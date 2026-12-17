@@ -7,8 +7,8 @@ import logging
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterator
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.client import HTTPConnection
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from account_fixtures import PASSCODE, make_account
+
 from deploy_workflow.accounts import sessions, store
 from react_frontend import make_server
 from react_frontend.auth_gate import COOKIE

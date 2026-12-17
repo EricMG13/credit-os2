@@ -10,17 +10,19 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
+import test_auth_admin_accounts
 from account_fixtures import get_or_make_account, make_account
-from test_auth_admin_accounts import Browser, app as app
-from test_auth_admin_accounts import assert_no_auth_material, sign_in
+from test_auth_admin_accounts import Browser, assert_no_auth_material, sign_in
 from test_run_start_service import answers_for
 
 from deploy_workflow.accounts import store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
-
 from react_frontend.auth_gate import COOKIE
+
+app = test_auth_admin_accounts.app
+
 
 @pytest.fixture(autouse=True)
 def _local_gpt_seat(monkeypatch):
