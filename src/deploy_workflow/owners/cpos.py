@@ -364,7 +364,7 @@ def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
 
 
 class CustomCapRefused(ValueError):
-    """A Custom manifest does not match the independently approved cap."""
+    """A supplied cap approval is contradicted or a required approval is missing."""
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
@@ -3201,7 +3201,8 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
 
-    Custom calls also supply ``approved_cap_usd`` from the approved launch plan.
+    Launchers supply ``approved_cap_usd`` from the approved plan for comparison on any pathway.
+    Direct Custom calls require that approval.
 
     ``module_width`` is how many independent modules may be in flight at once, each one provider
     session (``run_handoffs``); 1, the default here and in the launcher, runs one module at a time,
@@ -3235,9 +3236,11 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
     _require_pathway_cap(request.run.pathway, request.provider_cap_usd)
-    if request.run.pathway == "custom" and request.provider_cap_usd != approved_cap_usd:
+    if request.provider_cap_usd != approved_cap_usd and (
+        approved_cap_usd is not None or request.run.pathway == "custom"
+    ):
         raise CustomCapRefused(
-            "cpos_provider_cap: Custom execution must match its independently approved cap"
+            "cpos_provider_cap: execution must match its independently approved cap"
         )
     # A live executor writes state during construction, before run_handoffs takes over.
     _retained_origins(manifest.parent, request, directory)

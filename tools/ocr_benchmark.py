@@ -1132,9 +1132,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         run_live_benchmark(_live_from_args(args))
-    except cpos.CustomCapRefused as exc:
-        print(f"Stopped: {exc}", file=sys.stderr)
-        return 1
     except (LaunchRefused, ValueError, OSError, LivePauseInForce) as exc:
         print(exc, file=sys.stderr)
         return 2
