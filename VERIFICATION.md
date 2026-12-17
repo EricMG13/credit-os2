@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — IQ Slice 3 topic keys and cited input changes (#933)
+
+- **Scope.** Combined #876 and #877 on base `492361f4ef22cb511473d95e4ad29576ca330248`. The four implementation and test files in `af07661a55b4f691a50bb4970950fa4a46283a34` match the respective reviewed source heads byte for byte. There is no web route or browser consumer.
+- **Combined review.** The native mx-architect reviewer using GPT-6.2 Astra passed the combined candidate against [Slice 3 Key A and decisions](docs/rulings/2026-12-17-iq-slice-3.md). The review checked first-seen issuer order, explicit public labels, the disabled market flag and refusal of invalid current citation rows.
+- **Source ledger.** Task 3-2 used mx-feature, Codex GPT-6.2 Sol high, ultrafast, with two fix rounds. Task 3-4 used the same route with zero fix rounds. First-pass gate results were ungraded for both.
+- **Not verified:** Key B retained-data acceptance and downstream authorization are outside these tasks. The [PR checklist](https://github.com/EricMG13/credit-os2/pull/933) records the targeted execution and gates on the landing candidate.
+
 ## 2026-12-17 — Avoid repeat Overview tile rendering
 
 - **Scope.** The prior verified app tree is `424f5b55f6` on Git base `a2f974b923`. Overview keeps its tile rendering stable when the entrance flag or sidebar changes. Before the change, repeated tile and trace-preview work accounted for a median 143 ms in source-mapped pre-LCP profiles. The real Chromium probe counted three calls to each of CallRow and DatesRow before and one after. Overview itself still rendered three times.
