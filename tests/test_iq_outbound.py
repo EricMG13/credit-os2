@@ -195,6 +195,13 @@ def _invalid_queries():
         for field in ("tool", "name", "text", "sec", "server_id"):
             for value in (5, b"x", ["x"], object()):
                 yield replace(query, **{field: value})
+    yield from _invalid_mcp_server_queries()
+
+
+def _invalid_mcp_server_queries():
+    for query in (_query("mcp_tools", {"server_id": 7}), _query("mcp_call", MCP)):
+        for value in ("\ud800", "Example Q holdings", True, 2**63, 1.5):
+            yield replace(query, server_id=value)
 
 
 @pytest.mark.parametrize("query", list(_invalid_queries()))
@@ -202,6 +209,13 @@ def test_hand_built_query_check_and_notice_are_total(query):
     assert isinstance(iq.shown(query), str)
     with pytest.raises(iq.OutboundRefused):
         iq.check("public", query, iq.Guard())
+
+
+@pytest.mark.parametrize("query", list(_invalid_mcp_server_queries()))
+def test_invalid_mcp_server_id_has_a_fixed_refusal_and_notice(query):
+    _refuses("bad_ask", iq.check, "public", query, iq.Guard())
+    assert iq.notice_kind(query) == "malformed"
+    assert iq.shown(query) == MALFORMED
 
 
 @pytest.mark.parametrize(

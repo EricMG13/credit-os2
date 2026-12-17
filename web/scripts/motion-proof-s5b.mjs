@@ -159,7 +159,7 @@ async function loadScene(page, scene, { endpoint, run, fixture }) {
     await page
       .getByRole("combobox", { name: "X axis", exact: true })
       .selectOption("rec.credit_score");
-    await page.getByRole("checkbox", { name: "Show OLS fit (computed)", exact: true }).check();
+    await page.getByRole("checkbox", { name: "Show OLS fit", exact: true }).check();
   }
 }
 
