@@ -348,6 +348,15 @@ def test_s0_7_missing_case_kind_is_public():
     assert inputs.run_marks([n1, u1], snap)["U1"] == REVIEW_A
 
 
+def test_reviewed_input_on_a_latest_run_now_private_is_not_counted():
+    n1 = replace(P2, folder="N1", issuer_id="XN", name="Example N", case_kind=None)
+    topic = Topic(1, "id:xn", 2)
+    snap = snapshot(input_row(n1, topic=topic, kind="reviewed"), topics=(topic,))
+    private = replace(n1, label="private")
+    assert inputs.issuer_marks([private], snap) == {"id:xn": IssuerMark("N1", BLANK, False, True)}
+    assert inputs.run_marks([private], snap) == {"N1": BLANK}
+
+
 def test_s0_28_mixed_history():
     m1 = replace(P1, folder="M1", issuer_id="XM", name="Example M")
     m2 = replace(Q1, folder="M2", issuer_id="XM", name="Example M")

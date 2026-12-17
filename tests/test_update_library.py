@@ -156,9 +156,13 @@ def test_writes_static_library(tmp_path):
 
 def test_every_publication_is_marked_checked(tmp_path):
     make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P")
-    for rebuild in (False, False, True):
+    library = tmp_path / "library"
+    for attempt, rebuild in enumerate((False, False, True)):
+        if attempt:
+            with closing(library_store.open_db(library)) as db:
+                db.execute("UPDATE meta SET value=? WHERE key='case_kind_checked_by'", ("x" * 64,))
         update_library.update_library(tmp_path, rebuild=rebuild)
-        with closing(library_store.open_db(tmp_path / "library", read_only=True)) as db:
+        with closing(library_store.open_db(library, read_only=True)) as db:
             meta = library_store.read_meta(db)
         assert meta["case_kind_checked_by"] == meta["publisher_code_digest"]
         assert re.fullmatch(r"[0-9a-f]{64}", meta["publisher_code_digest"])

@@ -4,28 +4,29 @@ from dataclasses import replace
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_iq_inputs import P0, P1, P2, P3, Q1, input_row, private_mark, snapshot
+from test_iq_inputs import P0, P1, P2, P3, Q1, X2, input_row, private_mark, snapshot
 
 from deploy_workflow.iq import inputs
 from deploy_workflow.iq.store import Topic
 
 M2 = replace(Q1, folder="M2", issuer_id="XP", name="Example P")
-TOPICS = (Topic(1, "id:xp", 2), Topic(2, "id:xq", 3), Topic(3, "name:Example N", 4))
+TOPICS = (
+    Topic(1, "id:xp", 2),
+    Topic(2, "id:xq", 3),
+    Topic(3, "name:Example N", 4),
+    Topic(4, "id:x2", 1),
+)
+KINDS = st.sampled_from(("research", "recommendation", "note", "reviewed"))
+STATES = st.sampled_from(("published", "withdrawn", "replaced"))
 
 
 @st.composite
 def cases(draw):
-    runs = st.sampled_from((P0, P1, P2, P3, Q1, M2))
+    runs = st.sampled_from((P0, P1, P2, P3, Q1, M2, X2))
     library = draw(st.lists(runs, unique_by=lambda run: run.folder))
     descriptions = draw(
         st.lists(
-            st.tuples(
-                st.sampled_from((P1, P2, P3, Q1)),
-                st.sampled_from(TOPICS),
-                st.integers(1, 4),
-                st.sampled_from(("research", "recommendation", "note", "reviewed")),
-                st.sampled_from(("published", "withdrawn")),
-            ),
+            st.tuples(runs, st.sampled_from(TOPICS), st.integers(1, 4), KINDS, STATES),
             max_size=12,
         )
     )
@@ -33,33 +34,55 @@ def cases(draw):
         input_row(run, id=n, topic=topic, author=author, kind=kind, state=state)
         for n, (run, topic, author, kind, state) in enumerate(descriptions, 1)
     )
-    return library, snapshot(*rows, topics=TOPICS)
+    reviewers = st.tuples(st.sampled_from((Q1, M2)), st.integers(1, 4))
+    marks = tuple(
+        private_mark(run, author, n)
+        for n, (run, author) in enumerate(draw(st.lists(reviewers, unique=True, max_size=5)), 1)
+    )
+    return library, snapshot(*rows, topics=TOPICS, marks=marks)
 
 
 @settings(max_examples=150)
-@given(cases(), st.sampled_from((P1, Q1, M2)), st.sampled_from(TOPICS), st.integers(1, 5))
-def test_private_changes_leave_other_projections_equal(case, run, topic, author):
+@given(
+    cases(),
+    st.sampled_from((P1, Q1, M2)),
+    st.sampled_from(TOPICS),
+    st.integers(1, 5),
+    KINDS,
+    STATES,
+)
+def test_private_changes_leave_other_projections_equal(case, run, topic, author, kind, state):
     library, snap = case
     public_groups = inputs.issuers(library)
     public_issuers = inputs.issuer_marks(library, snap)
     public_admin = inputs.unmatched(library, snap)
     public_lines = inputs.run_marks(library, snap)
-    row = input_row(run, id=100, topic=topic, author=author, label="private")
-    mark = private_mark(run, author)
+    row = input_row(
+        run, id=100, topic=topic, author=author, kind=kind, state=state, label="private"
+    )
+    mark = private_mark(run, author=author + 5, n=99)
+    withdrawn_mark = replace(mark, state="withdrawn")
     variants = [
-        replace(snap, inputs=(*snap.inputs, row)),
-        replace(snap, inputs=(*snap.inputs, replace(row, state="withdrawn"))),
-        replace(snap, run_marks=(mark,)),
-        replace(snap, run_marks=(replace(mark, state="withdrawn"),)),
+        (replace(snap, inputs=(*snap.inputs, row)), None),
+        (replace(snap, inputs=(*snap.inputs, replace(row, state="withdrawn"))), None),
+        (replace(snap, run_marks=(*snap.run_marks, mark)), run.folder),
+        (replace(snap, run_marks=(*snap.run_marks, withdrawn_mark)), None),
     ]
-    for changed in [*variants, snap]:
+    if snap.run_marks:
+        first, *remaining = snap.run_marks
+        withdrawn = replace(first, state="withdrawn")
+        variants.append((replace(snap, run_marks=tuple(remaining)), first.run_id))
+        variants.append((replace(snap, run_marks=(withdrawn, *remaining)), first.run_id))
+    for changed, affected_folder in variants:
         assert inputs.issuers(library) == public_groups
         assert inputs.issuer_marks(library, changed) == public_issuers
         assert inputs.unmatched(library, changed) == public_admin
         lines = inputs.run_marks(library, changed)
         assert lines.keys() == public_lines.keys()
         assert all(
-            lines[folder] == value for folder, value in public_lines.items() if folder != run.folder
+            lines[folder] == value
+            for folder, value in public_lines.items()
+            if folder != affected_folder
         )
 
 
@@ -97,15 +120,26 @@ def test_inputs_count_only_on_the_issuer_whose_key_their_topic_holds(case):
 
 
 @settings(max_examples=150)
-@given(st.booleans(), st.integers(1, 5), st.integers(6, 10))
-def test_a_counted_note_takes_precedence_over_reviewed(latest, note_id, review_id):
-    run = P2 if latest else P1
-    reviewed = input_row(run, id=review_id, kind="reviewed")
-    note = input_row(P1, id=note_id, author=2)
-    library = [P1, P2]
-    assert inputs.run_marks(library, snapshot(reviewed))[run.folder].kind == "reviewed"
-    assert inputs.run_marks(library, snapshot(reviewed, note))[run.folder].kind == "note"
-    assert inputs.issuer_marks(library, snapshot(reviewed, note))["id:xp"].mark.kind == "note"
+@given(cases())
+def test_a_counted_note_takes_precedence_over_reviewed(case):
+    library, snap = case
+    issuer_marks = inputs.issuer_marks(library, snap)
+    lines = inputs.run_marks(library, snap)
+    for key, group in inputs.issuers(library).items():
+        topic = snap.topics.get(key)
+        note_runs = {
+            row.run_id
+            for row in snap.inputs
+            if topic is not None
+            and row.topic_id == topic.id
+            and row.label == "public"
+            and row.state == "published"
+            and row.kind in ("note", "research")
+        }
+        assert (issuer_marks[key].mark.kind == "note") == bool(note_runs)
+        for index, run in enumerate(group.runs):
+            counted = run.folder in note_runs if index else bool(note_runs)
+            assert (lines[run.folder].kind == "note") == counted
 
 
 @settings(max_examples=150)
@@ -113,7 +147,11 @@ def test_a_counted_note_takes_precedence_over_reviewed(latest, note_id, review_i
 def test_projections_ignore_input_and_library_order(case, data):
     library, snap = case
     shuffled = data.draw(st.permutations(library))
-    changed = replace(snap, inputs=tuple(data.draw(st.permutations(snap.inputs))))
+    changed = replace(
+        snap,
+        inputs=tuple(data.draw(st.permutations(snap.inputs))),
+        run_marks=tuple(data.draw(st.permutations(snap.run_marks))),
+    )
     assert inputs.issuers(library) == inputs.issuers(shuffled)
     assert inputs.latest_runs(library) == inputs.latest_runs(shuffled)
     for project in (inputs.issuer_marks, inputs.run_marks, inputs.unmatched):
@@ -121,13 +159,13 @@ def test_projections_ignore_input_and_library_order(case, data):
 
 
 @settings(max_examples=150)
-@given(cases(), st.integers(1, 5))
-def test_withdrawing_all_inputs_leaves_no_marks_or_views(case, author):
+@given(cases())
+def test_withdrawing_all_inputs_leaves_no_marks_or_views(case):
     library, snap = case
     withdrawn = replace(
         snap,
         inputs=tuple(replace(row, state="withdrawn") for row in snap.inputs),
-        run_marks=(replace(private_mark(M2, author), state="withdrawn"),),
+        run_marks=tuple(replace(mark, state="withdrawn") for mark in snap.run_marks),
     )
     issuer_marks = inputs.issuer_marks(library, withdrawn)
     assert all(mark.mark.kind is None and not mark.has for mark in issuer_marks.values())

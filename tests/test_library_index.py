@@ -60,7 +60,9 @@ def test_a_missing_or_null_case_kind_is_listed_with_none(tmp_path, omit_key):
     assert run["case_kind"] is None
 
 
-@pytest.mark.parametrize("case_kind", ["public", "private", "synthetic", "Public", "unrecognised", ""])
+@pytest.mark.parametrize(
+    "case_kind", ["public", "private", "synthetic", "Public", "unrecognised", ""]
+)
 def test_a_text_case_kind_is_listed_as_written(tmp_path, case_kind):
     make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P", case_kind=case_kind)
     library = listed(tmp_path)
