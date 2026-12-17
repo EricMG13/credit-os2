@@ -5,15 +5,23 @@ import { ease } from "./symbol";
 export function traceGeo({ width, height, margin, cell }: Dims) {
   const w = width - 2 * margin;
   const fs = Math.min(height * 0.3, w * 0.185);
+  const tx = margin + w * 0.47;
+  const tw = Math.min(320, w * 0.25);
+  const room = Math.max(0, width - margin - tx - tw);
+  // Leave at least one dot cell or 12 CSS pixels, plus room for layout rounding at 12.
+  const gap = Math.min(Math.max(13, cell), room / 2);
+  const filingUnit = Math.min(cell, (room - gap) / 40);
+  const pw = 40 * filingUnit;
   return {
     fs,
     numW: fs * 2.1,
     y: height * 0.6,
-    tx: margin + w * 0.47,
-    tw: Math.min(320, w * 0.25),
-    px: width - margin - 40 * cell,
-    pw: 40 * cell,
-    ph: 54 * cell,
+    tx,
+    tw,
+    px: width - margin - pw,
+    pw,
+    ph: 54 * filingUnit,
+    filingUnit,
     row: 38,
   };
 }
@@ -81,15 +89,16 @@ function glyph(g: ReturnType<typeof grid>, d: Dims, fs: number, y: number) {
 
 function filing(g: ReturnType<typeof grid>, q: ReturnType<typeof traceGeo>, cell: number) {
   const top = q.y - q.ph / 2;
+  const unit = q.filingUnit;
   for (const y of [top, top + q.ph]) g.rect(q.px, y, q.pw + cell, cell, 0.4);
   for (const x of [q.px, q.px + q.pw]) g.rect(x, top, cell, q.ph + cell, 0.4);
   for (let row = 5; row < 50; row += 3) {
     if (row >= 16 && row <= 23) continue;
     const length = row % 9 === 2 ? 16 : 24 + Math.floor(hash(row) * 10);
-    g.rect(q.px + 4 * cell, top + row * cell, (length - 4) * cell, cell, 0.3);
+    g.rect(q.px + 4 * unit, top + row * unit, (length - 4) * unit, cell, 0.3);
   }
   for (const row of [16, 23])
-    g.rect(q.px + 2 * cell, top + row * cell, 37 * cell, cell, 1.2, () => 0.88);
+    g.rect(q.px + 2 * unit, top + row * unit, 37 * unit, cell, 1.2, () => 0.88);
 }
 
 export function traceDots(d: Dims): Float32Array {
@@ -106,7 +115,14 @@ export function traceDots(d: Dims): Float32Array {
   };
   glyph(g, d, q.fs, q.y);
   link([d.margin + 1.91 * q.fs + 2 * d.cell, q.y], [q.tx - 18, q.y + 2 * q.row], 0.3, 0.5);
-  link([q.tx + q.tw + 14, q.y + q.row], [q.px - 2 * d.cell, q.y - 7.5 * d.cell], 0.62, 0.85);
+  const tableRight = q.tx + q.tw;
+  const inset = (q.px - tableRight) / 3;
+  link(
+    [tableRight + Math.min(14, inset), q.y + q.row],
+    [q.px - Math.min(2 * d.cell, inset), q.y - 7.5 * q.filingUnit],
+    0.62,
+    0.85,
+  );
   filing(g, q, d.cell);
   return g.done(0.03);
 }

@@ -815,7 +815,8 @@ button:disabled {
 
 @media (width < 1024px) {
   .banner {
-    position: static;
+    position: relative;
+    inset: auto;
     min-height: 84px;
     height: auto;
     padding: 18px 24px;
