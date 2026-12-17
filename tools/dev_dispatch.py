@@ -900,13 +900,14 @@ def _run_git(
     )
 
 
-BASE_REFS = ("origin/main", "origin/iq/all")
+BASE_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/iq/all")
 
 
 def _ref_sha(root: Path, ref: str) -> str | None:
     """Lower-case SHA a ref resolves to, or None when it does not resolve."""
-    result = _run_git(root, "rev-parse", "--verify", "--quiet", ref, check=False)
-    return result.stdout.strip().lower() if result.returncode == 0 else None
+    result = _run_git(root, "show-ref", "--verify", "--hash", ref, check=False)
+    lines = result.stdout.strip().lower().splitlines()
+    return lines[0] if result.returncode == 0 and lines else None
 
 
 def validate_worktree(cwd: Path, approved_base: str, *, coordinator_only: bool = False) -> Path:

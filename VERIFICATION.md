@@ -957,3 +957,18 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
 - **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
 - Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.
+
+## 2026-12-17 — AK-DG9 answer key fix (#887, merged `36697ca6e`, head `08d60c02b`, fix commits `c8f0382c0`, `7edf5c74f` on base `a2f974b92`)
+- **Scope:** `react_frontend/__init__.py` `_form_template` no longer sends `run.reporting_currency` (it leaked "USD" through `/connected/context`, against the 2026-11-16 reporting-currency ruling and AK-DG9); `tests/test_react_frontend.py` mirrors it; `tests/test_no_ui_prices_answer_key.py` corrected under D1289 (valid analyst name; a reader resume expects 403 with no USD or spending-cap text). D1290: native `mx-scaffold` writers, no approved dev run existed.
+- **Reviews:** `mx-precise` task review of `c8f0382c0` PASS, no findings. Not run before merge: a review of `7edf5c74f`, slot A, `/code-review`, combined passes 1 and 2, the pre-merge review.
+- **Gates:** none completed on the head before merge (`checks` 49967097943 pending; fast tests 49951929823 failed at checkout, `not our ref`; 49947238884 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ak-dg9-1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- task=ak-dg9-2 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- Not verified: no run of `tests/test_no_ui_prices_answer_key.py` or `tests/test_react_frontend.py` has passed on any revision yet; no browser check (the front end already dropped the field in `intake.ts`).
+
+## 2026-12-17 — IQ-only pull requests skip the web suite (#911, merged `65e04873f`, head `e2b821e6c`, base `f2946a91a`, D1332)
+- **Scope:** `tools/ci_scope.py` prints `web=false` when every changed file is documentation, `src/deploy_workflow/iq/`, `tests/test_iq_*.py`, `tests/iq_*.py` or `.importlinter` (D1335). When an IQ path changes it parses the Python files under `src`, `apps`, `react_frontend` and `proof` (outside IQ) and, if any mentions IQ, IQ changes run everything; an unparseable file that mentions `iq` counts (logged). D1336: application digests hash IQ files but no skipped job tests them. `tests/test_ci_scope.py` holds the answer key.
+- **Reviews:** task review slot A (Codex `gpt-6.2-sol` xhigh) FAIL, 2 Mediums; slot B (Opus, `mx-precise`) spec PASS, 1 Medium; fix round 1; scoped Opus re-review PASS (1 Low, fixed); `/code-review` 2 nits; combined pass 1 (Codex `gpt-6.3-astra` high, standard) 1 Medium, 1 Low; pre-merge Claude seat (`mx-architect`, Fable 5.2) PASS (Low L1 on `docs/QUALITY-GATE.md` parked in the end batch); fix round 2; scoped Astra re-review PASS. Combined pass 2: no route (Gemini credits out), named gap.
+- **Gates:** none completed before merge (`checks` 49966373047 pending; fast tests 49966368972 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ci-scope-iq agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n/a
+- Not verified: `tests/test_ci_scope.py`, ruff, format, complexipy and mypy on the changed functions (no run on the head); a real IQ-only pull request's scope step showing `web=false`; no ledger run covered the dispatch (native subagents under D1332).

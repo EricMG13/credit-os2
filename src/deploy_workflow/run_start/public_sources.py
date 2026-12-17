@@ -69,13 +69,16 @@ __all__ = [
     "Desk",
     "Wiring",
     "documents",
+    "fetch_document",
     "fetch_into",
     "filings_of",
     "kept_for_run",
     "listed",
+    "origin_of",
     "record",
     "search",
     "status",
+    "stored_name",
 ]
 
 log = logging.getLogger(__name__)
@@ -193,6 +196,10 @@ class Desk:
                 oldest = min(self._cache, key=lambda key: self._cache[key][0])
                 del self._cache[oldest]
 
+    def report_store_error(self, action: str, error: Exception) -> None:
+        """The Start run diagnostic when Signal cannot provide contact or pacing."""
+        log.warning("public filings: Signal's store could not be %s (%s)", action, error)
+
 
 @dataclass(frozen=True)
 class _Kind:
@@ -245,6 +252,15 @@ class Ask:
     as_of: date
 
 
+@dataclass(frozen=True)
+class Fetched:
+    cik: str
+    filing: Filing
+    row: Document
+    url: str
+    body: bytes
+
+
 def _plain(text: object, limit: int = _TEXT_LIMIT) -> str:
     """Server text as one printable line of at most ``limit`` characters."""
     shown = " ".join(str(text).split())
@@ -273,7 +289,7 @@ def _contact(desk: Desk) -> str:
     try:
         db = store.open_db(desk.root)
     except (OSError, sqlite3.Error, store.StoreError) as error:
-        log.warning("public filings: Signal's store could not be opened (%s)", error)
+        desk.report_store_error("opened", error)
         raise Refused(NO_STORE) from None
     try:
         agent = filings.contact(db)
@@ -282,7 +298,7 @@ def _contact(desk: Desk) -> str:
         filings.claim_slot(db, desk.wiring.pace)
         return agent
     except sqlite3.Error as error:  # a store Signal holds locked past its wait
-        log.warning("public filings: Signal's store could not be used (%s)", error)
+        desk.report_store_error("used", error)
         raise Refused(NO_STORE) from None
     finally:
         db.close()
@@ -675,7 +691,7 @@ def documents(desk: Desk, cik: object, accession: object, as_of: date) -> dict[s
 # --- fetching one document into a submission -------------------------------------------------
 
 
-def _stored_name(filing: Filing, row: Document) -> str:
+def stored_name(filing: Filing, row: Document) -> str:
     """``SEC <form> <filed> [<type> ]<document>``: the prefix and the form keep the files together
     and in order; the document's own name keeps its suffix. A bare file name, never a folder: the
     Evidence page opens and cites a supplied file only by one (``credit_os_chips.is_file_name``)."""
@@ -692,9 +708,8 @@ def _open_submission(layout: Layout, sid: str) -> Path:
     return files.parent
 
 
-def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]:
-    """Fetch one document of a listed filing into the submission; its stored name and origin."""
-    _open_submission(layout, sid)
+def fetch_document(desk: Desk, ask: Ask) -> Fetched:
+    """Fetch the bytes of a document listed in the requested filing's index."""
     ten = _ten(ask.cik)
     filing = _filed_by(desk, ten, _accession(ask.accession), ask.as_of)
     row = next((item for item in _index(desk, ten, filing) if item.document == ask.document), None)
@@ -706,22 +721,32 @@ def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]
     accept = ", ".join(sorted(media))
     kind = _Kind("filing document", accept, DOCUMENT_BYTES, DOCUMENT_SECONDS, media, False, True)
     body = _get(desk, url, kind)
-    stored = submissions.add_file(
-        layout, sid, _stored_name(filing, row), io.BytesIO(body), len(body)
-    )
-    origin = Origin(
-        name=stored,
-        sha256=hashlib.sha256(body).hexdigest(),
+    return Fetched(ten, filing, row, url, body)
+
+
+def origin_of(desk: Desk, got: Fetched, name: str) -> Origin:
+    return Origin(
+        name=name,
+        sha256=hashlib.sha256(got.body).hexdigest(),
         provider=public_origin.PROVIDER_SEC,
-        url=url,
-        cik=ten,
-        accession=filing.accession,
-        form=filing.form,
-        filed=filing.filed,
-        document=row.document,
-        document_type=row.type,
+        url=got.url,
+        cik=got.cik,
+        accession=got.filing.accession,
+        form=got.filing.form,
+        filed=got.filing.filed,
+        document=got.row.document,
+        document_type=got.row.type,
         fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
+
+
+def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]:
+    """Fetch one document of a listed filing into the submission; its stored name and origin."""
+    _open_submission(layout, sid)
+    got = fetch_document(desk, ask)
+    name = stored_name(got.filing, got.row)
+    stored = submissions.add_file(layout, sid, name, io.BytesIO(got.body), len(got.body))
+    origin = origin_of(desk, got, stored)
     record(layout, sid, origin)
     return {"name": stored, "origin": origin.shown()}
 
