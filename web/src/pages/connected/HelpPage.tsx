@@ -63,9 +63,10 @@ type HelpSection = {
 export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: boolean }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const glossary = !needle || needle === GLOSSARY_TITLE.toLowerCase()
-    ? GLOSSARY
-    : GLOSSARY.filter(({ term, detail }) => `${term} ${detail}`.toLowerCase().includes(needle));
+  const glossary =
+    !needle || needle === GLOSSARY_TITLE.toLowerCase()
+      ? GLOSSARY
+      : GLOSSARY.filter(({ term, detail }) => `${term} ${detail}`.toLowerCase().includes(needle));
 
   const sections: HelpSection[] = [
     {
