@@ -253,20 +253,30 @@ def _check_text(text: str, guard: Guard) -> None:
 
 
 def _strings(value: object) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from _strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            yield current
+        elif isinstance(current, dict):
+            for key, item in reversed(current.items()):
+                pending.extend((item, key))
+        elif isinstance(current, list):
+            pending.extend(reversed(current))
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate MCP object key")
+        result[key] = value
+    return result
 
 
 def _check_mcp_strings(text: str, guard: Guard) -> None:
     try:
-        decoded = json.loads(text)
+        decoded = json.loads(text, object_pairs_hook=_unique_object)
     except _CONVERSION_ERRORS:
         decoded = None
     match decoded:
@@ -322,9 +332,12 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
     savepoint = f"iq_notify_{token_hex(8)}"
     try:
         db.execute(f"SAVEPOINT {savepoint}")
+        changes_before = db.total_changes
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
+        if db.total_changes == changes_before:
+            raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
     except BaseException as error:
         # Callback errors can include the sentence. Log only the type and frames.
@@ -343,6 +356,29 @@ def authorise(
     return row_id
 
 
+def _check_replay(db: sqlite3.Connection, call_key: str) -> None:
+    prior = db.execute("SELECT outcome FROM outbound_log WHERE call_key = ?", (call_key,))
+    row = prior.fetchone()
+    if row is not None:
+        raise OutboundRefused("replayed" if row[0] == "allowed" else row[0])
+
+
+def _notice_details(
+    db: sqlite3.Connection,
+    label: Label,
+    query: Query,
+    context: _DecisionContext,
+    *,
+    write_on_allow: bool,
+) -> tuple[str, str, str] | None:
+    if context.malformed_inbound:
+        return "bad_ask", "malformed", _MALFORMED
+    outcome = _outcome(db, label, query, context.policy.guard)
+    if outcome == "allowed" and not write_on_allow:
+        return None
+    return outcome, notice_kind(query), shown(query)
+
+
 def _authorise(
     db: sqlite3.Connection,
     turn: Turn,
@@ -356,22 +392,16 @@ def _authorise(
     policy = context.policy
     try:
         db.execute("BEGIN IMMEDIATE")
-        replay = "SELECT outcome FROM outbound_log WHERE call_key = ?"
-        prior = db.execute(replay, (turn.call_key,)).fetchone()
-        if prior is not None:
-            raise OutboundRefused("replayed" if prior[0] == "allowed" else prior[0])
+        _check_replay(db, turn.call_key)
         row = db.execute("SELECT label FROM sessions WHERE id = ?", (turn.session_id,)).fetchone()
         if row is None:
             _LOG.warning("no_session %s", turn.session_id)
             raise OutboundRefused("no_session")
         label: Label = "public" if row[0] == "public" else "private"
-        if context.malformed_inbound:
-            outcome, kind, sentence = "bad_ask", "malformed", _MALFORMED
-        else:
-            outcome = _outcome(db, label, query, policy.guard)
-            if outcome == "allowed" and not write_on_allow:
-                return None
-            kind, sentence = notice_kind(query), shown(query)
+        details = _notice_details(db, label, query, context, write_on_allow=write_on_allow)
+        if details is None:
+            return None
+        outcome, kind, sentence = details
         at = context.now.isoformat()
         tool = query.tool if query.tool in TOOLS else "unknown"
         name = _bounded(query.name, MAX_NAME_CHARS) if _text(query.name) else UNENCODABLE
@@ -422,6 +452,7 @@ def hook_decision(
             query = query_of(name, arguments)
         if query is None:
             if type(arguments) is dict and json_value(arguments):
+                _check_replay(db, turn.call_key)
                 return "allow"
             query = unknown_query(name, arguments)
             malformed_inbound = True

@@ -169,7 +169,7 @@ def test_no_stored_value_is_ever_cut(store, notify):
     exact_name = "a" * 200
     for number, name in enumerate((exact_name + "b", exact_name + "c" * 60, exact_name)):
         assert _hook(db, Call(name, {}, REGISTERED), str(number), policy=policy) == "deny"
-    args = {"extra": "a" * (16385 - len('{"extra":""}'))}
+    args = {**SEARCH, "extra": "a" * (16385 - len('{"extra":"","query":"Example P covenant"}'))}
     assert _hook(db, Call("web_search", args, REGISTERED), policy=policy) == "deny"
     db.close()
     with closing(sqlite3.connect(path)) as reader:
@@ -210,6 +210,19 @@ def test_hook_decision(store):
         ("malformed", "web_search", "bad_ask"),
         ("invalid-inbound", "find_issuer", "bad_ask"),
     ]
+
+
+def test_a_refused_key_cannot_allow_a_registered_inbound_tool(store):
+    db, _ = store
+    assert _hook(db, Call("find_issuer", [], REGISTERED)) == "deny"
+    (row,) = _rows(db)
+    assert (row["call_key"], row["outcome"]) == ("hook", "bad_ask")
+    notices = _notices(db)
+
+    assert _hook(db, Call("find_issuer", {}, REGISTERED)) == "deny"
+    assert _rows(db) == [row]
+    assert _notices(db) == notices
+    assert not db.in_transaction
 
 
 @pytest.mark.parametrize("notify", [None, _notify])
