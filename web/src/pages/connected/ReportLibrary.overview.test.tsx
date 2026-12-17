@@ -170,7 +170,32 @@ const ORDER = [
 ]; // G-8: "What this run could not do" is removed
 
 it("assembles the Overview from its tile rows in the mockup's order, under one hidden h2", async () => {
-  open("#overview");
+  const snap = snapshot();
+  const run = snap.workspace.runs.acmeKey;
+  if (!run) throw new Error("Expected the Acme fixture");
+  const digest = "1".repeat(64);
+  const id = "acme/cp1";
+  run.modules["CP-1"] = { outputs: [id], default: id };
+  snap.workspace.outputs[id] = {
+    id,
+    run: "acmeKey",
+    module: "CP-1",
+    sha256: digest,
+    label: "CP-1",
+    href: "",
+    charts: [{ title: "Debt maturities", table: 10, unit: "US$m", columns: [1] }],
+  };
+  snap.workspace.handoffs[digest] = [
+    h("Chart data: debt maturities", 3, 9, [
+      {
+        type: "table",
+        line: 10,
+        headers: ["Period", "Debt maturing", "Reporting unit", "Basis and limitation"],
+        rows: [{ line: 12, cells: ["FY2026", "500", "US$m", ""] }],
+      },
+    ]),
+  ];
+  open("#overview", snap);
   const page = await screen.findByRole("region", { name: "Overview" });
   const heading = within(page).getByRole("heading", { level: 2, name: "Overview" });
   expect(heading).toHaveClass("sr-only");
@@ -181,6 +206,58 @@ it("assembles the Overview from its tile rows in the mockup's order, under one h
   expect(names).toEqual(ORDER);
   // The page's own h2 only: every tile head, the pipeline's included, is an h3 under it.
   expect(within(page).getAllByRole("heading", { level: 2 })).toHaveLength(1);
+});
+
+it("U17-02 omits wholly uncollected Structure frames and preserves the written credit view", async () => {
+  open("#overview");
+  const overview = within(await screen.findByRole("region", { name: "Overview" }));
+  expect(within(overview.getByRole("region", { name: "The call" })).getByText(LEAD)).toBeVisible();
+  const findings = within(overview.getByRole("region", { name: "Key findings" }));
+  expect(findings.getByText("Cover is thin at 2.1x.", { exact: true })).toBeVisible();
+  expect(findings.getByRole("button", { name: "Show sources for Key findings 1" })).toBeVisible();
+  const contrary = within(
+    overview.getByRole("region", { name: "Contrary evidence and what would change the view" }),
+  );
+  expect(contrary.getByText("Cash flow held.", { exact: true })).toBeVisible();
+  expect(
+    overview.queryAllByRole("region", { name: /^(?:Maturity wall|Capital structure by rank)$/u }),
+  ).toHaveLength(0);
+});
+
+it("U17-02 retains a collected maturity zero and distinguishes the missing stack", async () => {
+  const snap = snapshot();
+  const run = snap.workspace.runs.acmeKey;
+  if (!run) throw new Error("Expected the Acme fixture");
+  const digest = "1".repeat(64);
+  const id = "acme/cp1";
+  run.modules["CP-1"] = { outputs: [id], default: id };
+  snap.workspace.outputs[id] = {
+    id,
+    run: "acmeKey",
+    module: "CP-1",
+    sha256: digest,
+    label: "CP-1",
+    href: "",
+    charts: [{ title: "Debt maturities", table: 10, unit: "US$m", columns: [1] }],
+  };
+  snap.workspace.handoffs[digest] = [
+    h("Chart data: debt maturities", 3, 9, [
+      {
+        type: "table",
+        line: 10,
+        headers: ["Period", "Debt maturing", "Reporting unit", "Basis and limitation"],
+        rows: [{ line: 12, cells: ["FY2027", "0", "US$m", "Unaudited."] }],
+      },
+    ]),
+  ];
+  open("#overview", snap);
+  const wall = within(await screen.findByRole("region", { name: "Maturity wall" }));
+  expect(wall.getByRole("img", { name: "Debt maturing by period, $m: FY27 0." })).toBeVisible();
+  expect(wall.getByText("Unaudited.")).toBeVisible();
+  expect(wall.getByRole("button", { name: "Show sources for the maturity wall" })).toBeVisible();
+  const stack = within(screen.getByRole("region", { name: "Capital structure by rank" }));
+  expect(stack.getByText("Financial foundation's output has no debt stack table.")).toBeVisible();
+  expect(stack.queryByRole("img")).toBeNull();
 });
 
 it("renders the Overview call once when recording the completed entrance", async () => {

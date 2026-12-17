@@ -48,7 +48,7 @@ import {
   type Mode,
   type ConnectedRun,
 } from "./api";
-import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+import { buildReportView, moduleOrder, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
 import { CreditSnapshotReview, useRecommendationReview } from "./export/recommendationReview";
@@ -406,12 +406,15 @@ const OverviewTiles = memo(function OverviewTiles({
   const previewLead = retainedPreviewLead(reading, run, preview);
   const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
   const props = { snapshot, run, view: reading };
+  const structureInScope =
+    moduleOrder(run).includes("CP-1") ||
+    (Array.isArray(run.requested) && run.requested.includes("CP-1"));
   return (
     <Bento animate={animate}>
       <CallRow {...props} retainedPreview={preview} />
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />
-      <StructureRow {...props} />
+      {structureInScope && <StructureRow {...props} />}
       <StressRow {...props} />
       <ModuleViewsRow {...props} view={judgementView} />
       <DatesRow {...props} />

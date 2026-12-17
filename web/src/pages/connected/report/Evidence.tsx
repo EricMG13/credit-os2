@@ -738,6 +738,33 @@ type EvidenceProps = {
   view?: ReportView;
 };
 
+function AuditIndex({ module }: { module?: string }) {
+  const scope = module ? `/${module}` : "";
+  const destinations = [
+    [`#evidence/checks${scope}`, "Script checks"],
+    [`#evidence/record${scope}/run`, "Run record"],
+    [`#evidence/record${scope}/files`, "Model and calculation files"],
+  ] as const;
+  return (
+    <nav aria-label="Audit destinations" className="min-w-0 lg:col-span-12">
+      <ul className="flex flex-wrap gap-x-5 gap-y-1">
+        {destinations.map(([href, label]) => (
+          <li key={href}>
+            <Button
+              href={href}
+              color="link-gray"
+              size="sm"
+              className="min-h-8 underline max-[480px]:min-h-11"
+            >
+              {label}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 function AuditRecord({
   run,
   entries,
@@ -941,6 +968,7 @@ export function ReportEvidence(props: EvidenceProps) {
               view={props.view}
             />
           )}
+          {tab === "audit" && <AuditIndex module={module} />}
           {tab === "audit" && (
             <EvidenceAuditDetails
               key={JSON.stringify([run.folder, target])}
