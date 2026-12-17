@@ -3,12 +3,10 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { periodLabel } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
 import { displayNumber } from "@/utils/displayNumber";
-import { PublishedTable } from "../../ReportContent";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
-import { traceKey } from "../../reportView";
 import { changeText, exactDifference } from "../../signal";
 import { PublishedSource } from "../PublishedTrace";
-import { financialCell, financialTable, slotSections } from "./foundation/financialSlots";
+import { FinancialPublishedTable, financialTable, slotSections } from "./foundation/financialSlots";
 import { PagePeriods, followingKind, type Page } from "./foundation/periodKind";
 import { tableUnder } from "./kit/tables";
 import { GapNote } from "../overview/Tile";
@@ -722,18 +720,11 @@ function resultsSlot(lead: LeadProps) {
               {sec.label && (
                 <h4 className="text-caption font-semibold text-text-secondary">{sec.label}</h4>
               )}
-              <PublishedTable
+              <FinancialPublishedTable
+                lead={lead}
                 table={sectionTable}
-                heading={`${sec.label ?? RESULTS} table`}
-                pathway={lead.run.pathway}
+                heading={sec.label ?? RESULTS}
                 numeric={numeric}
-                region
-                traceAt={(line) => traceKey(lead.entry, line)}
-                rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
-                drawCell={(_column, cell) => {
-                  const drawn = financialCell(cell);
-                  return drawn === cell ? undefined : drawn;
-                }}
               />
             </div>
           );
