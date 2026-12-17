@@ -19,37 +19,88 @@ NEW = registry.NewServer("Example P", URL, "public")
 
 
 @pytest.mark.parametrize(
-    "url",
+    "case",
     [
-        "http://mcp.example.test/tools",
-        "https://mcp.example.test:8443/tools",
-        "https://user:secret@mcp.example.test/tools",
-        "https://mcp.example.test/tools?token=example",
-        "https://mcp.example.test/tools#example",
-        "https://mcp.example.test/tools?",
-        "https://mcp.example.test/tools#",
-        "https:///tools",
-        "https://mcp.example.test:invalid/tools",
-        "https://mcp.example.test:/tools",
-        "https://[2001:db8::1]suffix/tools",
-        "https://mcp.example.test/\ud800",
-        "https://mcp.example.test/\npath",
-        None,
+        *(
+            (replace(NEW, url=url), "bad_url")
+            for url in (
+                "http://mcp.example.test/tools",
+                "https://mcp.example.test:8443/tools",
+                "https://user:secret@mcp.example.test/tools",
+                "https://mcp.example.test/tools?token=example",
+                "https://mcp.example.test/tools#example",
+                "https://mcp.example.test/tools?",
+                "https://mcp.example.test/tools#",
+                "https:///tools",
+                "https://mcp.example.test:invalid/tools",
+                "https://mcp.example.test:/tools",
+                "https://[2001:db8::1]suffix/tools",
+                "https://mcp.example.test/\ud800",
+                "https://mcp.example.test/\npath",
+                None,
+            )
+        ),
+        *((replace(NEW, label=label), "bad_label") for label in (None, "", "internal")),
     ],
 )
-def test_only_https_on_the_default_port_with_no_secret(url: Any) -> None:
-    with iq_db() as db, pytest.raises(registry.Refused) as exc:
-        registry.approve(db, ADMIN, replace(NEW, url=url), now=NOW)
-    assert (exc.value.code, str(exc.value), exc.value.args) == ("bad_url", "bad_url", ("bad_url",))
-    assert exc.value.__cause__ is None
-
-
-@pytest.mark.parametrize("label", [None, "", "internal"])
-def test_a_label_must_be_stated_and_recognised(label: Any) -> None:
+def test_only_https_on_the_default_port_with_no_secret(
+    case: tuple[registry.NewServer, str],
+) -> None:
+    new, code = case
     with iq_db() as db:
-        with pytest.raises(registry.Refused, match="^bad_label$"):
-            registry.approve(db, ADMIN, replace(NEW, label=label), now=NOW)
-        assert registry.approved(db) == ()
+        with pytest.raises(registry.Refused) as exc:
+            registry.approve(db, ADMIN, new, now=NOW)
+        assert (exc.value.code, str(exc.value), exc.value.args) == (code, code, (code,))
+        assert exc.value.__cause__ is None
+        assert exc.value.__context__ is None
+        assert db.execute("SELECT * FROM mcp_servers").fetchall() == []
+
+
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "[v1.example.test]",
+        "[::1]",
+        "[fe80::1%25eth0]",
+        "127.0.0.1",
+        "2130706433",
+        "0x7f.1",
+        "localhost",
+        "xn--zz.example.test",
+        "example%2etest",
+        "mcp.example.test.",
+        "MCP.example.test",
+        "mcp.example.test,evil.example",
+        "mcp.example.test;x",
+        "mcp.example.test:0443",
+        "-mcp.example.test",
+        "mcp-.example.test",
+        "mcp.example.te-st",
+        "mcp.example.t3st",
+        "a" * 64 + ".test",
+        ".".join(["a" * 63] * 3 + ["a" * 62]),
+    ],
+)
+def test_approval_requires_a_canonical_dns_authority(authority: str) -> None:
+    with iq_db() as db:
+        with pytest.raises(registry.Refused, match="^bad_url$"):
+            registry.approve(db, ADMIN, replace(NEW, url=f"https://{authority}/tools"), now=NOW)
+        assert db.execute("SELECT * FROM mcp_servers").fetchall() == []
+
+
+def test_dns_authority_accepts_default_port_and_dns_length_limits() -> None:
+    boundary = ".".join(["a" * 63] * 3 + ["a" * 61])
+    for host, authority in (
+        ("mcp.example.test", "mcp.example.test"),
+        ("mcp.example.test", "mcp.example.test:443"),
+        (boundary, boundary),
+        ("mcp-1.t", "mcp-1.t"),
+    ):
+        url = f"https://{authority}/tools"
+        with iq_db() as db:
+            server = registry.approve(db, ADMIN, replace(NEW, url=url), now=NOW)
+            assert (server.host, server.url) == (host, url)
+            assert registry.get(db, server.id) == server
 
 
 @pytest.mark.parametrize("actor", ["analyst", "reader", "disabled"])
@@ -71,10 +122,13 @@ def test_only_an_active_admin_approves_or_removes(actor: str) -> None:
             None,
         )
 
-        with pytest.raises(registry.RevisionConflict) as exc:
-            registry.remove(db, server.id, ADMIN, replace(change, rev=0), now=LATER)
-        assert (exc.value.server_id, exc.value.rev, exc.value.state) == (server.id, 1, "approved")
-        assert exc.value.args == ("revision_conflict",)
+        for stale_rev in (0, 2):
+            with pytest.raises(registry.RevisionConflict) as exc:
+                registry.remove(db, server.id, ADMIN, replace(change, rev=stale_rev), now=LATER)
+            current = (exc.value.server_id, exc.value.rev, exc.value.state)
+            assert current == (server.id, 1, "approved")
+            assert exc.value.args == ("revision_conflict",)
+            assert registry.get(db, server.id) == server
         with pytest.raises(registry.Refused, match="^reason_required$"):
             registry.remove(db, server.id, ADMIN, replace(change, reason=""), now=LATER)
         assert registry.get(db, server.id) == server
@@ -125,13 +179,13 @@ def test_url_and_label_are_never_updated() -> None:
 
 
 def test_approval_preserves_url_and_reserves_name_after_removal() -> None:
-    new = registry.NewServer("Example Q", "https://MCP.example.test:443/tools", "private")
+    new = registry.NewServer("Example Q", "https://mcp.example.test:443/tools", "private")
     with iq_db() as db:
         result = registry.approve(db, ADMIN, new, now=NOW)
         assert result == registry.Server(
             1,
             "Example Q",
-            "https://MCP.example.test:443/tools",
+            "https://mcp.example.test:443/tools",
             "mcp.example.test",
             "private",
             "approved",
@@ -170,3 +224,80 @@ def test_hand_built_values_are_refused_before_binding() -> None:
             registry.remove(db, 1, ADMIN, registry.Removal(1, "\ud800"), now=NOW)
         assert registry.get(db, 1) == server
         assert not db.in_transaction
+
+
+@pytest.mark.parametrize("value", ["A\u202eB", "A\nB", "Example P ", "Example  P", "Cafe\u0301"])
+def test_name_and_removal_reason_require_canonical_text(value: str) -> None:
+    with iq_db() as db:
+        with pytest.raises(registry.Refused, match="^bad_name$"):
+            registry.approve(db, ADMIN, replace(NEW, name=value), now=NOW)
+        assert db.execute("SELECT * FROM mcp_servers").fetchall() == []
+        server = registry.approve(db, ADMIN, NEW, now=NOW)
+        assert server.name == "Example P"
+        before = db.execute("SELECT * FROM mcp_servers").fetchone()[:]
+        with pytest.raises(registry.Refused, match="^reason_required$"):
+            registry.remove(db, server.id, ADMIN, registry.Removal(1, value), now=LATER)
+        assert db.execute("SELECT * FROM mcp_servers").fetchone()[:] == before
+        removed = registry.remove(db, server.id, ADMIN, registry.Removal(1, "Example P"), now=LATER)
+        assert removed.state == "removed"
+
+
+def test_name_and_removal_reason_accept_joiners_and_nfc() -> None:
+    name = "Caf\u00e9 A\u200cB\u200dC"
+    with iq_db() as db:
+        server = registry.approve(db, ADMIN, replace(NEW, name=name), now=NOW)
+        assert server.name == name
+        registry.remove(db, server.id, ADMIN, registry.Removal(1, name), now=LATER)
+        assert db.execute("SELECT removed_reason FROM mcp_servers").fetchone()[0] == name
+
+
+def test_invalid_write_arguments_are_refused_before_sql() -> None:
+    no_actor: Any = None
+    wrong_new: Any = {}
+    no_change: Any = None
+    naive = NOW.replace(tzinfo=None)
+    with iq_db() as db:
+        server = registry.approve(db, ADMIN, NEW, now=NOW)
+        before = db.execute("SELECT * FROM mcp_servers").fetchone()[:]
+        change = registry.Removal(1, "Example reason")
+        statements: list[str] = []
+        db.set_trace_callback(statements.append)
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.approve(db, no_actor, NEW, now=NOW)
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.remove(db, server.id, no_actor, change, now=LATER)
+        for call in (
+            lambda: registry.approve(db, ADMIN, wrong_new, now=NOW),
+            lambda: registry.remove(db, server.id, ADMIN, no_change, now=LATER),
+            lambda: registry.approve(db, ADMIN, NEW, now=naive),
+            lambda: registry.remove(db, server.id, ADMIN, change, now=naive),
+        ):
+            with pytest.raises(ValueError) as exc:
+                call()
+            assert type(exc.value) is ValueError
+        db.set_trace_callback(None)
+        assert statements == []
+        assert not db.in_transaction
+        assert db.execute("SELECT * FROM mcp_servers").fetchone()[:] == before
+
+
+def test_writes_preserve_the_callers_open_transaction() -> None:
+    with iq_db() as db:
+        server = registry.approve(db, ADMIN, NEW, now=NOW)
+        before = db.execute("SELECT * FROM mcp_servers").fetchone()[:]
+        db.execute("INSERT INTO sessions VALUES (1, 1, NULL, 'public', NULL, 'm', 1, 'open')")
+        statements: list[str] = []
+        db.set_trace_callback(statements.append)
+        with pytest.raises(ValueError) as approval:
+            registry.approve(db, ADMIN, replace(NEW, name="Example Q"), now=NOW)
+        assert type(approval.value) is ValueError
+        with pytest.raises(ValueError) as removal:
+            registry.remove(db, server.id, ADMIN, registry.Removal(1, "Example reason"), now=LATER)
+        assert type(removal.value) is ValueError
+        db.set_trace_callback(None)
+        assert statements == []
+        assert db.in_transaction
+        assert db.execute("SELECT id FROM sessions").fetchone()[0] == 1
+        db.rollback()
+        assert db.execute("SELECT id FROM sessions").fetchall() == []
+        assert [row[:] for row in db.execute("SELECT * FROM mcp_servers")] == [before]
