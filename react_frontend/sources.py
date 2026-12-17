@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import logging
@@ -700,15 +699,51 @@ def _refresh(snapshot: dict[str, Any], key: str, record: dict[str, Any], root: P
                 chips[f"{oid}:{row.line}"] = found
 
 
+def _copy_chip_for_enrich(chip: Any) -> Any:
+    """Shallow-copy a dict chip while omitting derived source link fields."""
+    if not isinstance(chip, dict):
+        return chip
+    copied = dict(chip)
+    copied.pop("href", None)
+    copied.pop("pageHref", None)
+    return copied
+
+
+def _copy_run_for_enrich(record: dict[str, Any]) -> dict[str, Any]:
+    """Shallow-copy a run record and the evidence groups that enrichment mutates."""
+    copied = dict(record)
+    evidence = copied.get("evidence")
+    if isinstance(evidence, dict):
+        evidence_copy = dict(evidence)
+        for group in GROUPS:
+            items = evidence_copy.get(group)
+            if isinstance(items, list):
+                evidence_copy[group] = [
+                    dict(item) if isinstance(item, dict) else item for item in items
+                ]
+        copied["evidence"] = evidence_copy
+    return copied
+
+
 def enrich(snapshot: dict[str, Any], root: Path) -> dict[str, Any]:
-    """Rebuild native citation chips against originals, without editing retained artifacts."""
-    result = copy.deepcopy(snapshot)
-    for chips in result.get("chips", {}).values():
-        for chip in chips:
-            if isinstance(chip, dict):
-                chip.pop("href", None)
-                chip.pop("pageHref", None)
-    for key, record in result["workspace"]["runs"].items():
+    """Rebuild native citation chips against originals, without editing retained artifacts.
+
+    Callers must treat catalogue, activity, preview, handoffs, outputs, inputs, models,
+    visuals, record["modules"] and record["evidence"]["record"] as read-only references
+    shared with snapshot.
+    """
+    result = dict(snapshot)
+    workspace = dict(snapshot["workspace"])
+    result["workspace"] = workspace
+    workspace["runs"] = {
+        key: _copy_run_for_enrich(record) for key, record in workspace["runs"].items()
+    }
+    if "chips" in snapshot:
+        result["chips"] = {
+            chip_key: [_copy_chip_for_enrich(chip) for chip in chip_list]
+            for chip_key, chip_list in snapshot["chips"].items()
+        }
+    for key, record in workspace["runs"].items():
         if "modules" in record or "evidence" in record:
             _refresh(result, key, record, root)
     return result
