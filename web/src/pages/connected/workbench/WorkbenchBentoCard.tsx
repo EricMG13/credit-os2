@@ -40,6 +40,7 @@ type Props = {
   expanded: boolean;
   onToggleExpand: () => void;
   minPlotWidth?: number;
+  expandRevealsDetail?: boolean;
   headerActions?: ReactNode;
   children: ReactNode;
 };
@@ -53,6 +54,7 @@ export function WorkbenchBentoCard({
   expanded,
   onToggleExpand,
   minPlotWidth = 460,
+  expandRevealsDetail = false,
   headerActions,
   children,
 }: Props) {
@@ -62,7 +64,9 @@ export function WorkbenchBentoCard({
   const singleRow = useContext(SingleRowContext);
   const stacked = defaultSpan === 6 && width > 0 && width < minPlotWidth;
   const canExpand =
-    kind !== "table" && activeView !== "table" && defaultSpan === 6 && !stacked && !singleRow;
+    kind !== "table" &&
+    activeView !== "table" &&
+    (expandRevealsDetail || (defaultSpan === 6 && !stacked && !singleRow));
   const isExpanded = expanded && canExpand;
   const Icon = isExpanded ? ArrowDownLeft : ArrowUpRight;
 
@@ -83,7 +87,7 @@ export function WorkbenchBentoCard({
   return (
     <section
       aria-labelledby={heading}
-      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || isExpanded ? "col-span-12" : "col-span-6"}`}
+      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || (isExpanded && !singleRow) ? "col-span-12" : "col-span-6"}`}
     >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="mr-auto">
@@ -97,7 +101,8 @@ export function WorkbenchBentoCard({
           <Button
             ref={trigger}
             size="sm"
-            color="secondary"
+            color="tertiary"
+            className="min-h-8 py-1.5"
             aria-expanded={isExpanded}
             aria-label={`${isExpanded ? "Collapse" : "Expand"} ${serviceText(title)}`}
             iconTrailing={Icon}

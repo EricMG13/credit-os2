@@ -243,11 +243,13 @@ export function ModelTab({
     }, 3500);
   }, []);
 
+  const effectiveScenario = editable ? scenario : "both";
+  const effectiveQuarters = editable ? showQuarters : quarters <= 4;
   const periods = model.periods.filter(
     (period) =>
-      (period.group !== "quarterly" || showQuarters) &&
-      (period.group !== "base" || scenario !== "downside") &&
-      (period.group !== "downside" || scenario !== "base"),
+      (period.group !== "quarterly" || effectiveQuarters) &&
+      (period.group !== "base" || effectiveScenario !== "downside") &&
+      (period.group !== "downside" || effectiveScenario !== "base"),
   );
   const rows = model.sections.flatMap((section) => section.rows);
   const selectedRow = rows.find((row) => row.id === selected?.rowId);
@@ -387,6 +389,34 @@ export function ModelTab({
   const last = evaluated.leverageSeries.at(-1);
   const scenarioLabel = SCENARIOS.find((s) => s.id === scenario)?.text ?? "Base + Downside";
 
+  if (!editable) {
+    return (
+      <section aria-label="Model and forecast" className="space-y-3">
+        <ModelSheet
+          model={model}
+          evaluated={evaluated}
+          periods={periods}
+          editable={false}
+          selected={null}
+          onSelect={setSelected}
+          highlighted={EMPTY_KEYS}
+          folded={EMPTY_KEYS}
+          onToggleFold={toggleFold}
+          flashed={EMPTY_KEYS}
+          onCommit={commit}
+          onClear={clear}
+          onPaste={override}
+          onPasteStatus={showPasteStatus}
+        />
+        {changed && (
+          <p data-testid="model-reader-edits-note" className="text-xs text-pastel-amber-ink">
+            Highlighted amber figures reflect analyst edits layered over the run baseline.
+          </p>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section aria-label="Model and forecast" className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 snap-no-print print:hidden">
@@ -451,7 +481,7 @@ export function ModelTab({
         <ModelHistoryControls
           canUndo={canUndo}
           canRedo={canRedo}
-          readOnly={!editable}
+          readOnly={false}
           modalDisabled={historyOpenModalDisabled}
           checkpoints={analyst.checkpoints ?? []}
           onUndo={onUndo}
@@ -478,8 +508,7 @@ export function ModelTab({
           <Download01 className="h-4 w-4" aria-hidden="true" />
           Export CSV
         </button>
-        {editable &&
-          changed &&
+        {changed &&
           (resetAllArmed ? (
             <button
               type="button"
@@ -531,7 +560,7 @@ export function ModelTab({
             model={model}
             evaluated={evaluated}
             selected={selected}
-            canEdit={editable && selectedRow?.editable === true}
+            canEdit={selectedRow?.editable === true}
             resetNonce={formulaResetNonce}
             onCommit={(text) => {
               if (selected !== null) commit(selected, text);

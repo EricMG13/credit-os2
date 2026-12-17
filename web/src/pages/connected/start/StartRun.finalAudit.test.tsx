@@ -107,6 +107,7 @@ describe("final audit: connected intake", () => {
           "discards your browser draft",
         );
       await purpose();
+      expect(screen.getByText("The purpose decides which modules run.")).toBeVisible();
       if (advanced) chooseControl("Run form level", "advanced");
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));

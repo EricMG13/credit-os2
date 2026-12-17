@@ -10,21 +10,19 @@ import {
 import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { Segmented } from "@/components/kit/Segmented";
 import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
-import { TextLink, textLinkClass } from "@/pages/run/TextLink";
 import { asOfDate } from "../runFigures";
-import { evidenceHref, evidenceToken, reportPath } from "../publishedReport";
+import { reportPath } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
-import type { DirectSource } from "../libraryRows/figureTrace";
 import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
-import { libraryColumns, type LibraryCellRender } from "./columns";
+import { inView, libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
 import { CompletenessChips } from "./CompletenessChips";
 import type { CompletenessRecord } from "./adapter";
 import { FigureTrace } from "./FigureTrace";
 import { qualifierSentences } from "./qualifiers";
-import { openName } from "./openName";
 import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
 import {
@@ -65,23 +63,21 @@ const FIGURE_NAMES: Readonly<Record<string, string>> = {
 /** The column a gap's `field` is drawn in. */
 const GAP_FIELDS: Readonly<Record<string, string>> = {
   securedLev: "Secured lev",
-  sectorL1: "Sector L1",
-  sectorL2: "Sector L2",
   rating: "Rating",
 };
 
 const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
-  Delivered: "blue",
   Partial: "amber",
   Unverified: "amber",
+  Failed: "red",
+  Blocked: "red",
+  Running: "blue",
   "Test preview": "blue",
   "No report published": "grey",
 };
 
 const SORT_COLUMNS: readonly LibrarySortColumn[] = [
   "issuer",
-  "sectorL1",
-  "sectorL2",
   "report",
   "totalLev",
   "securedLev",
@@ -102,13 +98,14 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
   if (change === undefined || prior === undefined) return null;
   const sign = changeSign(change);
   if (sign === null) return null;
-  // The reader's YoY notation (§1.9.2); a change it cannot word keeps the exact written value.
-  const text =
+  // The reader's YoY notation (§1.9.2); header states YoY once, keeping full text in aria-label.
+  const fullText =
     changeText(change, figure.unit, {
       priorPeriod: prior.period,
       currentPeriod: figure.period,
       priorValue: prior.value,
     }) ?? changeText(change, figure.unit);
+  const text = fullText.endsWith(" YoY") ? fullText.slice(0, -4) : fullText;
   const moved = tone(figure.key, change, figure.value, prior.value);
   const name = FIGURE_NAMES[figure.key] ?? figure.key;
   const verdict = moved === "better" || moved === "worse" ? `, ${moved}` : "";
@@ -117,7 +114,7 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
       text={text}
       sign={sign}
       tone={moved}
-      label={`${name} change, ${prior.period} to ${figure.period}: ${text}${verdict}`}
+      label={`${name} change, ${prior.period} to ${figure.period}: ${fullText}${verdict}`}
     />
   );
 }
@@ -138,47 +135,21 @@ function groupFor(context: RenderContext, row: LibraryTableRow): IssuerGroup {
   return group;
 }
 
-function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup }) {
-  const linked = group.linked;
-  return (
-    <span className="inline-flex items-center gap-3">
-      {linked && (
-        <a
-          href={reportPath(linked.id)}
-          aria-label={openName(row.issuer, group)}
-          className={textLinkClass()}
-        >
-          <span data-text>Open</span>
-        </a>
-      )}
-      {row.coverageKey && (
-        <TextLink href={`/coverage?issuer=${encodeURIComponent(row.coverageKey)}`}>
-          View in Coverage
-        </TextLink>
-      )}
-    </span>
-  );
-}
-
-/** The evidence address of a row the reply names: the same address `evidencePath` writes. */
-const directSource = (
-  folder: string,
-  source: { output: string; sha256: string },
-  line: number,
-): DirectSource => ({
-  href: evidenceHref(
-    folder,
-    evidenceToken({ output: { id: source.output, sha256: source.sha256 } }, line),
-  ),
-});
-
 function cellRender(
   context: RenderContext,
   load: ReturnType<typeof useScopedSnapshots>,
 ): LibraryCellRender {
   return {
     delta: (figure) => <Delta figure={figure} />,
-    state: (row) => <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>,
+    state: (row) =>
+      row.state === "Delivered" ? null : (
+        <StatusChip
+          role={STATE_ROLE[row.state] ?? null}
+          className="max-2xl:h-auto max-2xl:gap-1 max-2xl:px-1 max-2xl:text-caption max-2xl:leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+        >
+          {row.state}
+        </StatusChip>
+      ),
     ...(context.completeness
       ? {
           completeness: (row) => {
@@ -204,27 +175,6 @@ function cellRender(
     ),
     reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
     pin: context.pin,
-    open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
-    trace: (figure, row) =>
-      figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
-        // The reply names no source line for this Secured lev (O-19, proposed words).
-        <NoteMark
-          state="note"
-          label={`Show sources for Secured lev, ${row.issuer}`}
-          text="Source line not carried yet"
-        />
-      ) : (
-        <FigureTrace
-          catalogue={groupFor(context, row).newest}
-          load={load}
-          metricKey={figure.key}
-          name={FIGURE_NAMES[figure.key] ?? figure.key}
-          issuer={row.issuer}
-          {...(figure.source && figure.line !== undefined
-            ? { direct: directSource(groupFor(context, row).newest.id, figure.source, figure.line) }
-            : {})}
-        />
-      ),
     gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
@@ -285,7 +235,7 @@ function fullRowOf(
 ) {
   if (display.kind === "group") {
     return (
-      <div data-full-row="group">
+      <div data-full-row="group" className="bg-surface-subtle">
         <GroupHeader
           l1={display.l1}
           count={display.count}
@@ -302,6 +252,9 @@ function fullRowOf(
       <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
           runs={runsOf(display.row, groupFor(context, display.row))}
+          {...(display.row.coverageKey
+            ? { coverageHref: `/coverage?issuer=${encodeURIComponent(display.row.coverageKey)}` }
+            : {})}
           {...(display.row.runSector === undefined ? {} : { runSector: display.row.runSector })}
           {...(qualifierSentences(display.row.nextEvent).length > 0
             ? {
@@ -339,11 +292,6 @@ const STAGE_LEGEND = [
   ["M", "Market", "Secondary market pricing match"],
   ["S", "Signal", "Recent issuer news signal updates"],
 ] as const;
-
-const readScrollEdges = (el: HTMLElement | null) =>
-  el
-    ? { left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 }
-    : { left: false, right: false };
 
 function StageBadgeLegend() {
   return (
@@ -394,25 +342,19 @@ export function LibraryTable({
   signalState?: "ok" | "empty" | "unavailable";
   pin?: LibraryCellRender["pin"];
 }): ReactElement {
+  const [view, setView] = useState<LibraryView>("metrics");
   const [sort, setSort] = useState<LibrarySort | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
   const [runsHeights, setRunsHeights] = useState<Record<string, number>>({});
   const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
-  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const load = useScopedSnapshots();
   const hasSignal = useHasSignal();
 
   const fullDisplay = useMemo(
     () =>
-      libraryDisplayRows(
-        groupLibraryRows(
-          sortLibraryRows(rows, sort),
-          sort?.column === "sectorL1" ? sort.direction : "ascending",
-        ),
-        { collapsed, expanded },
-      ),
+      libraryDisplayRows(groupLibraryRows(sortLibraryRows(rows, sort)), { collapsed, expanded }),
     [rows, sort, collapsed, expanded],
   );
   // The window refuses more than MAX_WINDOW_ROWS (deliberate); the page draws the first rows and says so.
@@ -430,13 +372,14 @@ export function LibraryTable({
           runsHeights[shown.id] ??
           measured.runsPad +
             (shown.runs.length +
+              (shown.row.coverageKey !== undefined || hasSignal ? 1 : 0) +
               qualifierSentences(shown.row.nextEvent).length +
               (shown.row.runSector === undefined ? 0 : 1)) *
               RUN_LINE_HEIGHT
         );
       return ISSUER_ROW_HEIGHT;
     },
-    [display, measured, runsHeights],
+    [display, measured, runsHeights, hasSignal],
   );
   const rowWindow = useRowWindow({ count: display.length, heightOf, offset: measured.header });
   const box = useRef<HTMLDivElement | null>(null);
@@ -469,11 +412,6 @@ export function LibraryTable({
     }
   }, [measured, runsHeights, expanded.size, display, rowWindow.start, rowWindow.end, capped]);
 
-  const syncScrollEdges = useCallback(() => {
-    const next = readScrollEdges(box.current);
-    setScrollEdges((held) => (held.left === next.left && held.right === next.right ? held : next));
-  }, []);
-
   // The box follows window resizes and height changes of bars above it (the initial fit ran above).
   useLayoutEffect(() => {
     const fit = () => {
@@ -481,9 +419,7 @@ export function LibraryTable({
       if (!element) return;
       const next = readBoxHeight(element, BOTTOM_GAP, MIN_BOX_HEIGHT);
       setBoxHeight((held) => (held === next ? held : next));
-      syncScrollEdges();
     };
-    syncScrollEdges();
     window.addEventListener("resize", fit);
     // Anything drawn above the wrapper (legend, notice, filter bar as it wraps) moves its top.
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
@@ -501,15 +437,7 @@ export function LibraryTable({
       window.removeEventListener("resize", fit);
       resizes?.disconnect();
     };
-  }, [capped, completeness, display.length, syncScrollEdges]); // track layout, filter bar, and scroll width changes
-
-  const scrollColumns = (delta: number) => {
-    const element = box.current;
-    if (!element) return;
-    const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth);
-    element.scrollLeft = Math.max(0, Math.min(maxScroll, element.scrollLeft + delta));
-    syncScrollEdges();
-  };
+  }, [capped, completeness, display.length, view]); // track layout, filter bar, and view changes
 
   useEffect(() => {
     const element = box.current;
@@ -553,7 +481,10 @@ export function LibraryTable({
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));
   };
-  const columns = useMemo(() => libraryColumns(cellRender(context, load)), [context, load]);
+  const columns = useMemo(
+    () => libraryColumns(cellRender(context, load), view),
+    [context, load, view],
+  );
   const slice = display.slice(rowWindow.start, rowWindow.end);
   /** `aria-rowindex`: 1 is the header, so the first display row is 2. */
   const indexOf = useMemo(() => new Map(display.map((shown, i) => [shown.id, i + 2])), [display]);
@@ -570,9 +501,6 @@ export function LibraryTable({
     drawn: `${String(rowWindow.start)}:${String(rowWindow.end)}`,
   });
 
-  const hasOverflow = scrollEdges.left || scrollEdges.right;
-  const showToolbar = Boolean(completeness) || hasOverflow;
-
   return (
     <>
       {capped ? (
@@ -581,51 +509,31 @@ export function LibraryTable({
           see the rest.
         </p>
       ) : null}
-      {showToolbar ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {completeness ? <StageBadgeLegend /> : <span />}
-          {hasOverflow ? (
-            <div
-              className="flex items-center gap-1.5"
-              role="group"
-              aria-label="Horizontal columns scroll"
-            >
-              <button
-                type="button"
-                aria-label="Scroll columns left"
-                disabled={!scrollEdges.left}
-                onClick={() => {
-                  scrollColumns(-320);
-                }}
-                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                ← Left
-              </button>
-              <button
-                type="button"
-                aria-label="Scroll columns right"
-                disabled={!scrollEdges.right}
-                onClick={() => {
-                  scrollColumns(320);
-                }}
-                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                More columns →
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      <div
-        data-scroll-left={String(scrollEdges.left)}
-        data-scroll-right={String(scrollEdges.right)}
-        className="relative min-w-0"
-      >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          label="Library table view"
+          current={view}
+          onSelect={(next) => {
+            if (next !== "metrics" && next !== "status") return;
+            setView(next);
+            if (sort && !inView(next, sort.column)) setSort(null);
+          }}
+          segments={[
+            { key: "metrics", label: "Credit metrics" },
+            { key: "status", label: "Status & schedule" },
+          ]}
+        />
+        {view === "metrics" ? (
+          <p className="m-0 text-caption text-text-small-strong">Metric changes are YoY</p>
+        ) : completeness ? (
+          <StageBadgeLegend />
+        ) : null}
+      </div>
+      <div className="relative min-w-0">
         <div
           ref={setBox}
           role="region"
           aria-label="Library"
-          onScroll={syncScrollEdges}
           // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
           style={{
             height: boxHeight,
@@ -653,18 +561,6 @@ export function LibraryTable({
           />
           <div aria-hidden="true" style={{ height: rowWindow.after }} />
         </div>
-        {scrollEdges.left ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-[var(--cs-surface)] to-transparent"
-          />
-        ) : null}
-        {scrollEdges.right ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--cs-surface)] to-transparent"
-          />
-        ) : null}
       </div>
     </>
   );

@@ -1,8 +1,8 @@
 // What the Snapshot's chart blocks share: the Figure | Table switch, a plain data table and the
 // number rules. A figure is exact decimal text; missing stays missing, never zero.
-import { useState, type ReactNode } from "react";
-import { BUTTON, Panel } from "./Panel";
-import { TraceButton } from "./TraceButton";
+import { useContext, useState, type ReactNode } from "react";
+import { BUTTON, FOCUS_RING, Panel } from "./Panel";
+import { TraceButton, TraceContext } from "./TraceButton";
 
 export const parseNum = (text: string | null): number | null => {
   if (text === null || text.trim() === "") return null;
@@ -43,13 +43,21 @@ function FigureTableToggle({
   onChange: (t: boolean) => void;
 }) {
   return (
-    <div role="group" aria-label="View" className="inline-flex print:hidden">
+    <div
+      role="group"
+      aria-label="View"
+      className="inline-flex rounded-ds-sm bg-surface-subtle p-0.5 print:hidden"
+    >
       {([false, true] as const).map((isTable) => (
         <button
           key={String(isTable)}
           type="button"
           aria-pressed={table === isTable}
-          className={`${BUTTON} border border-border-control ${table === isTable ? "bg-surface-selected text-action" : "text-text-secondary"}`}
+          className={`${BUTTON} ${
+            table === isTable
+              ? "rounded-ds-xs border border-border-hairline bg-surface-card text-text-primary"
+              : "border border-transparent text-text-secondary hover:text-text-primary"
+          }`}
           onClick={() => {
             onChange(isTable);
           }}
@@ -78,19 +86,23 @@ export function ChartPanel({
   table: ReactNode;
   footer?: ReactNode;
 }) {
+  const { mode = "edit" } = useContext(TraceContext);
   const [showTable, setShowTable] = useState(false);
+  const reader = mode === "reader";
   return (
     <Panel
       title={title}
       action={
-        <span className="flex items-center gap-1">
-          <FigureTableToggle table={showTable} onChange={setShowTable} />
-          <TraceButton traceId={traceId} label={title} />
-        </span>
+        reader ? undefined : (
+          <span className="flex items-center gap-1">
+            <FigureTableToggle table={showTable} onChange={setShowTable} />
+            <TraceButton traceId={traceId} label={title} />
+          </span>
+        )
       }
     >
       {subtitle !== undefined && <div className="mb-2 flex items-center gap-2">{subtitle}</div>}
-      {showTable ? table : figure}
+      {!reader && showTable ? table : figure}
       {footer}
     </Panel>
   );
@@ -106,7 +118,7 @@ export function ScrollRegion({
   className?: string;
   children: ReactNode;
 }) {
-  const classes = `relative overflow-x-auto ${className}`;
+  const classes = `relative overflow-x-auto print:overflow-visible ${FOCUS_RING} ${className}`;
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div className={classes} tabIndex={0} role="region" aria-label={label}>
@@ -114,6 +126,8 @@ export function ScrollRegion({
     </div>
   );
 }
+
+const TH_BASE = "py-1 text-xs font-medium text-text-secondary";
 
 export function DataTable({
   caption,
@@ -134,7 +148,7 @@ export function DataTable({
               <th
                 key={h}
                 scope="col"
-                className={`py-1 text-xs font-medium text-text-secondary ${i === 0 ? "text-left" : "text-right"}`}
+                className={`${TH_BASE} ${i === 0 ? "text-left" : "text-right"}`}
               >
                 {h}
               </th>

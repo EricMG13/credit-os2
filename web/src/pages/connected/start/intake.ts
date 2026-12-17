@@ -72,7 +72,7 @@ const PLACES: readonly Place[] = [...FORM_STEP_KEYS, "review"];
 export const STEP_GUIDANCE: Record<FormStep, string> = {
   documents:
     "Add annual and interim reports, the credit agreement and any other material the analysis should read.",
-  purpose: "The purpose determines which modules run.",
+  purpose: "The purpose decides which modules run.",
   context: "Optional. You can continue if the documents provide all the context.",
 };
 

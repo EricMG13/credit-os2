@@ -191,7 +191,7 @@ function PausedNotice({
         action={
           writer ? (
             <a href={sceneHref(scene, "settings/ai")} className={`text-small ${LINK}`}>
-              Open AI and cost
+              Open AI settings
             </a>
           ) : undefined
         }
@@ -251,7 +251,7 @@ export function DigestPage({
   none,
 }: {
   scene: SignalScene;
-  /** A reader's Settings has no AI and cost section, so only a writer is sent there. */
+  /** A reader's Settings has no AI section, so only a writer is sent there. */
   writer: boolean;
   digest: SignalDigest;
   none: ReactNode;
