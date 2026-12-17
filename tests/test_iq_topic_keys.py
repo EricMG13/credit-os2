@@ -1,7 +1,7 @@
 """Synthetic regressions for IQ topic keys and expansion, from key A."""
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from deploy_workflow.iq import topic_keys
@@ -37,7 +37,9 @@ def test_t5_01_catalogue_bloomberg_rows_only_synthetic_regression() -> None:
         mapped,
         _row(8, {"Industry": "#N/A", "Sector": "Error Row Sector"}),
     )
-    assert topic_keys.catalogue(iter(rows)) == Catalogue(("Industry A",), ("Sector A1", "Sector A2"))
+    assert topic_keys.catalogue(iter(rows)) == Catalogue(
+        ("Industry A",), ("Sector A1", "Sector A2")
+    )
 
 
 def test_t5_02_text_kept_as_written_synthetic_regression() -> None:
@@ -73,9 +75,12 @@ def test_t5_05_market_refused_synthetic_regression() -> None:
     market_key = "market:IDX1"
     for operation in (
         lambda: topic_keys.key_for("market", "IDX1"),
+        lambda: topic_keys.key_for(market_key, "IDX1"),
         lambda: topic_keys.kind_of(market_key),
         lambda: topic_keys.parse(market_key),
         lambda: topic_keys.expand((Pick("market", market_key, "public"),), {}, {}),
+        lambda: topic_keys.expand((Pick("sector", market_key, "public"),), {}, {}),
+        lambda: topic_keys.expand((Pick("market", "sector:Sector A1", "public"),), {}, {}),
     ):
         with pytest.raises(TopicRefused) as refused:
             operation()
@@ -147,8 +152,10 @@ def test_t5_11_no_picks_synthetic_regression() -> None:
     assert topic_keys.expand((), {}, {}) == Expansion((), "public")
 
 
-def test_r_09_market_still_unsupported_with_flag_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """R-9. Changing the flag makes market an unknown topic kind."""
+def test_r_9_market_still_unsupported_with_flag_on_synthetic_regression(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-9, synthetic regression. Changing the flag makes market an unknown topic kind."""
     monkeypatch.setattr(topic_keys, "MARKET_TOPICS_ENABLED", True)
     with pytest.raises(ValueError):
         topic_keys.key_for("market", "IDX1")
@@ -158,8 +165,8 @@ def test_r_09_market_still_unsupported_with_flag_on(monkeypatch: pytest.MonkeyPa
         topic_keys.parse("market:IDX1")
 
 
-def test_r_10_unknown_pick_kind_raises() -> None:
-    """R-10. An unknown kind is refused even when its key has members."""
+def test_r_10_unknown_pick_kind_raises_synthetic_regression() -> None:
+    """R-10, synthetic regression. An unknown kind is refused even when its key has members."""
     picks = (Pick("bics", "bics:x", "public"),)
     with pytest.raises(ValueError):
         topic_keys.expand(picks, {"bics:x": ("id:p",)}, {"id:p": "public"})
@@ -167,19 +174,28 @@ def test_r_10_unknown_pick_kind_raises() -> None:
 
 @settings(max_examples=100)
 @given(
-    pick_label=st.sampled_from(("public", "private")),
+    pick_labels=st.lists(st.sampled_from(("public", "private")), min_size=2, max_size=5),
     p_label=st.sampled_from(("public", "private")),
     q_label=st.sampled_from(("public", "private")),
     members=st.lists(st.sampled_from(("id:p", "id:q")), max_size=5),
 )
-def test_r_11_expansion_label_matches_picks_and_yielded_issuers(
-    pick_label: Label, p_label: Label, q_label: Label, members: list[str]
+@example(
+    pick_labels=["private", "public", "public"],
+    p_label="public",
+    q_label="public",
+    members=["id:p", "id:q"],
+)
+def test_r_11_expansion_label_matches_picks_and_yielded_issuers_synthetic_regression(
+    pick_labels: list[Label], p_label: Label, q_label: Label, members: list[str]
 ) -> None:
-    """R-11. A private pick or yielded issuer makes the whole expansion private."""
-    picks = (Pick("watchlist", "W1", pick_label),)
-    result = topic_keys.expand(picks, {"W1": members}, {"id:p": p_label, "id:q": q_label})
+    """R-11, synthetic regression. Any private pick or yielded issuer makes it private."""
+    picks = tuple(
+        Pick("watchlist", f"W{number}", label) for number, label in enumerate(pick_labels, start=1)
+    )
+    members_by_pick = {pick.key: members for pick in picks}
+    result = topic_keys.expand(picks, members_by_pick, {"id:p": p_label, "id:q": q_label})
     expected_private = (
-        pick_label == "private"
+        "private" in pick_labels
         or ("id:p" in members and p_label == "private")
         or ("id:q" in members and q_label == "private")
     )
