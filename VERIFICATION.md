@@ -4,10 +4,10 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-17 — Unslop Access, Invite and Help
+## 2026-12-17 — Unslop access, Invite and Help
 
-- The application on `f35d721d6aaad52c5299d891f83603afbcc46ee8` against `cf0590139a961af010efa28b8ca59012439b79ea` passed 292 targeted tests, 185 Chromium interactions, 33 default-motion checks, hosted Help at both widths, and scoped format, lint, TypeScript and Python checks.
-- Not verified: Integrated review, full branded Chrome and Edge motion scenes, and the hosted invite and reset lifecycle.
+- Application `0b384648aa7f6ce17e8f6c8a813c313d00ac73cc` against `f42bc9a8cc6306d6349a8eff665cd7c392c37a51` passed 326 targeted tests and 33 default-motion Chromium checks. Work email remains the focused field and stays fully visible after switching at 320×256, 390×844 and 1024×500. The prior integrated candidate passed 185 front interactions, hosted Help in both widths and the same default-motion cases.
+- Not verified: Final Sol and Opus reviews and comprehensive branded browser scenes.
 
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
@@ -989,7 +989,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
 - Not verified: runs with several deliveries or several request folders per module (none retained).
 
-[Archived QA root-cause S2: search fallback, tool text, unlisted-model context guard verification](https://github.com/EricMG13/credit-os2/blob/93a2a8c3a293ff3bea2cac57cbb61554d12afd52/VERIFICATION.md#L987)
+[Archived verification entry](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L987)
 
 [Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
