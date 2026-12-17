@@ -11,6 +11,53 @@ afterEach(cleanup);
 // The synthetic proof handoff (proof/handoffs/CP-2A.md): written to the readers' exact shapes.
 const proof = () => fixtureEntry("CP-2A", retained("..", "..", "proof", "handoffs", "CP-2A.md"));
 
+function scenarioComparison(source = proof()) {
+  render(modulePage(source, "CP-2A", "Downside"));
+  const card = within(screen.getByRole("region", { name: "Downside scenarios" }));
+  return within(card.getByRole("table", { name: "Scenario comparison" }));
+}
+
+it.each([
+  ["Cost Shock", "Sensitivity", "Downside"],
+  ["Cost and Rate Shock", "Downside", "Sensitivity"],
+])("CP-2A designation appears on the column for %s", (name, designation, otherDesignation) => {
+  const heading = scenarioComparison().getByRole("columnheader", { name: new RegExp(name, "u") });
+  expect(heading).toBeVisible();
+  expect(heading).toHaveTextContent(designation);
+  expect(heading).not.toHaveTextContent(otherDesignation);
+});
+
+it("CP-2A designation is absent from older case columns while figures and source stay bound", () => {
+  const older = proof();
+  const register = older.sections
+    .find(({ heading }) => heading === "T2DS.1 Scenarios")
+    ?.blocks.find((block) => block.type === "table");
+  if (!register) throw new Error("proof scenario register missing");
+  const at = register.headers.indexOf("Designation");
+  if (at === -1) throw new Error("proof designation column missing");
+  register.headers.splice(at, 1);
+  for (const row of register.rows) row.cells.splice(at, 1);
+  // Reorder stress cases to separate register order from the stressed results register's columns.
+  register.rows.reverse();
+
+  const comparison = scenarioComparison(older);
+  expect(comparison.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+    "Measure",
+    "Cost and Rate Shock",
+    "Cost Shock",
+    "Control (Unstressed)",
+    "Source",
+  ]);
+  const cover = within(comparison.getByRole("row", { name: /^Cover/ }));
+  expect(
+    cover.getAllByRole("cell").slice(0, 3).map((cell) => cell.textContent),
+  ).toEqual(["1.40x", "2.00x", "3.10x"]);
+  expect(comparison.getByRole("link", { name: "Source for Assumptions" })).toHaveAttribute(
+    "href",
+    "/report/run#evidence/fixture%2FCP-2A~hash-CP-2A-85",
+  );
+});
+
 it("draws the break-point ladder in authored order on the fall-in-EBITDA axis, with the basis choice", () => {
   render(<DownsideLead {...leadProps(proof())} />);
   const ladder = screen.getByRole("region", { name: "EBITDA break points" });
@@ -241,4 +288,44 @@ it("never leaks tableError diagnostics or tableWarnings onto Findings while rend
   expect(screen.getByText("Cash covers interest across mild shocks.")).toBeVisible();
   expect(screen.getByRole("region", { name: "Downside scenarios" })).toBeVisible();
   expect(document.body.textContent).not.toMatch(/Malformed table|Broken \| Header|only-one-cell/);
+});
+
+describe("CP-2A independent scenario absence and result provenance", () => {
+  it("omits the card when neither scenario input nor a stressed result was written", () => {
+    const made = proof();
+    made.sections = made.sections.filter(({ heading }) => !/^T2DS\.[14]\b/.test(heading));
+    render(modulePage(made, "CP-2A", "Downside pathway"));
+    expect(screen.queryByRole("region", { name: "Downside scenarios" })).toBeNull();
+    expect(screen.getByRole("region", { name: "EBITDA break points" })).toBeVisible();
+  });
+
+  it.each(["written gap", "corrupt register"] as const)(
+    "keeps the distinct case trace and the measured results with a %s",
+    (state) => {
+      const made = proof();
+      const scenarios = made.sections.find(({ heading }) => /^T2DS\.1\b/.test(heading));
+      if (!scenarios) throw new Error("fixture T2DS.1 missing");
+      const line = 990;
+      scenarios.blocks = [
+        state === "written gap"
+          ? { type: "text", line, end: line, text: "Not supplied: no source" }
+          : { type: "tableError", line, raw: "| different widths |", message: "Parser found different widths" },
+      ];
+      render(modulePage(made, "CP-2A", "Downside pathway"));
+      const card = within(screen.getByRole("region", { name: "Downside scenarios" }));
+      expect(card.getAllByRole("link").map((link) => link.getAttribute("href"))).toContainEqual(
+        expect.stringMatching(/#evidence\/.*-990$/),
+      );
+      if (state === "written gap") {
+        expect(card.getByText(/no source/i)).toBeVisible();
+      } else {
+        expect(card.queryByText(/Parser found different widths|\| different widths \|/)).toBeNull();
+      }
+      const tableSwitch = card.queryByRole("button", { name: "Table", exact: true });
+      if (tableSwitch) fireEvent.click(tableSwitch);
+      const results = card.getByRole("table");
+      expect(results).toHaveTextContent(/(?:All-in cover|Cover)/i);
+      expect(results).toHaveTextContent(/1\.40(?:x)?/);
+    },
+  );
 });

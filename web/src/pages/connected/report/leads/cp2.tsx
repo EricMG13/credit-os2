@@ -13,6 +13,7 @@ import { Bullets, leadTests } from "./bullet";
 import { withDraws } from "./draws";
 import {
   Beside,
+  CompactGap,
   GapCell,
   LeadFigure,
   LeadGap,
@@ -887,40 +888,46 @@ function rankedSlot(lead: LeadProps) {
   const places = [...strengths, ...weaknesses];
   const showEffects = places.some(({ item }) => Boolean(presentText(item?.effect)));
   const selected = places.flatMap(({ item }) => item?.line ?? []);
+  const hasRanks = selected.length > 0;
   const unshown = ledger?.table.rows.filter(({ line }) => !selected.includes(line)) ?? [];
-  const fallback = selected.length
+  const fallback = hasRanks
     ? []
     : findingBlocks(lead.entry.sections, lead.entry)
         .filter(({ heading }) => heading === LEDGER)
         .flatMap(({ blocks }) => blocks.filter((block) => block.type === "text"));
   const scoreLines = hasRiskScores(lead.entry) ? riskScoreSectionLines(lead.entry) : [];
+  if (!hasRanks && !fallback.length && !unshown.length && !scoreLines.length) return null;
+  const href = leadHref(lead);
   return {
     sectionLines: [
       ...slotSections(lead.entry, [...selected, ...fallback.map(({ line }) => line)]),
       ...scoreLines,
     ],
-    indicator: selected.length ? undefined : ("gap" as const),
+    indicator: hasRanks ? undefined : ("gap" as const),
     unshownRows: ledger && unshown.length ? [{ ...ledger.table, rows: unshown }] : undefined,
     content: (
       <div className="grid gap-4">
-        <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
-          <RankedColumn
-            title="Strengths"
-            places={strengths}
-            showEffects={showEffects}
-            href={leadHref(lead)}
-          />
-          <RankedColumn
-            title="Weaknesses"
-            places={weaknesses}
-            showEffects={showEffects}
-            href={leadHref(lead)}
-            weakness
-          />
-        </div>
+        {hasRanks && (
+          <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
+            <RankedColumn title="Strengths" places={strengths} showEffects={showEffects} href={href} />
+            <RankedColumn
+              title="Weaknesses"
+              places={weaknesses}
+              showEffects={showEffects}
+              href={href}
+              weakness
+            />
+          </div>
+        )}
         {fallback.map((block) => (
           <CreditPassage key={block.line} lead={lead} block={block} heading="Unranked findings" />
         ))}
+        {!hasRanks && ledger && unshown.length > 0 && (
+          <div data-trace-item className="flex min-w-0 flex-wrap items-center gap-2">
+            <CompactGap>This page could not place the written findings in the ranking.</CompactGap>
+            <Trace href={href(ledger.table.line)} name="Ranked findings" written />
+          </div>
+        )}
         {scoreLines.length > 0 && (
           <section
             aria-label="Risk score gauges"
@@ -1013,36 +1020,39 @@ function outlookSlot(lead: LeadProps) {
   }
   const horizons = HORIZONS.map(({ label }) => ({ label, blocks: buckets.get(label) ?? [] }));
   const placed = horizons.flatMap(({ blocks }) => blocks.map(({ line }) => line));
+  const hasHorizons = placed.length > 0;
+  if (!hasHorizons && !others.length) return null;
   return {
     sectionLines: slotSections(lead.entry, [...placed, ...others.map(({ line }) => line)]),
-    indicator: horizons.some(({ blocks }) => blocks.length) ? undefined : ("gap" as const),
+    indicator: hasHorizons ? undefined : ("gap" as const),
     content: (
       <div className="grid min-w-0 gap-3 md:grid-cols-2">
-        {horizons.map(({ label, blocks }) => (
-          <section
-            key={label}
-            aria-label={label}
-            className="grid min-w-0 content-start gap-2 rounded-ds-sm border border-border-subtle p-3"
-          >
-            <h4 className="text-small font-medium text-text-primary">{label}</h4>
-            {blocks.length ? (
-              blocks.map((block) => (
-                <CreditPassage
-                  key={block.line}
-                  lead={lead}
-                  block={block}
-                  heading="Read the outlook"
+        {hasHorizons &&
+          horizons.map(({ label, blocks }) => (
+            <section
+              key={label}
+              aria-label={label}
+              className="grid min-w-0 content-start gap-2 rounded-ds-sm border border-border-subtle p-3"
+            >
+              <h4 className="text-small font-medium text-text-primary">{label}</h4>
+              {blocks.length ? (
+                blocks.map((block) => (
+                  <CreditPassage
+                    key={block.line}
+                    lead={lead}
+                    block={block}
+                    heading="Read the outlook"
+                  />
+                ))
+              ) : (
+                <MissingValue
+                  subject={label}
+                  reason="not in this run"
+                  evidenceHref={leadHref(lead)()}
                 />
-              ))
-            ) : (
-              <MissingValue
-                subject={label}
-                reason="not in this run"
-                evidenceHref={leadHref(lead)()}
-              />
-            )}
-          </section>
-        ))}
+              )}
+            </section>
+          ))}
         {others.length > 0 && (
           <div className="grid min-w-0 gap-2 md:col-span-2">
             {others.map((block) => (
