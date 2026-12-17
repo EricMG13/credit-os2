@@ -23,23 +23,27 @@ class NoLookup(Mapping[int, Row]):
         raise AssertionError("Current rows must not be looked up")
 
     def __iter__(self) -> Iterator[int]:
-        return iter(())
+        return iter((0,))
 
     def __len__(self) -> int:
-        return 0
+        return 1
 
 
 def test_t4_01_withdrawn_synthetic_regression():
     """T4-1 synthetic regression for withdrawal without content."""
     cited = Cited(21, "published", "public", 1)
-    assert changes([cited], {21: Row(21, "withdrawn", 2)}) == (Change(21, "withdrawn", 1, 2),)
+    result = changes([cited], {21: Row(21, "withdrawn", 2)})
+    assert result == (Change(21, "withdrawn", 1, 2),)
+    assert all(type(item) is Change for item in result)
     assert Change._fields == ("input_id", "kind", "was_rev", "rev")
 
 
 def test_t4_02_replaced_synthetic_regression():
     """T4-2 synthetic regression for replacement."""
     cited = Cited(22, "published", "public", 1)
-    assert changes([cited], {22: Row(22, "replaced", 2)}) == (Change(22, "replaced", 1, 2),)
+    result = changes([cited], {22: Row(22, "replaced", 2)})
+    assert result == (Change(22, "replaced", 1, 2),)
+    assert all(type(item) is Change for item in result)
 
 
 def test_t4_03_unchanged_synthetic_regression():
@@ -74,7 +78,9 @@ def test_t4_07_citation_order_synthetic_regression():
         Cited(25, "replaced", "public", 2),
     ]
     current = {23: Row(23, "published", 1), 22: Row(22, "replaced", 2), 21: Row(21, "withdrawn", 2)}
-    assert changes(cited, current) == (Change(21, "withdrawn", 1, 2), Change(22, "replaced", 1, 2))
+    result = changes(cited, current)
+    assert result == (Change(21, "withdrawn", 1, 2), Change(22, "replaced", 1, 2))
+    assert all(type(item) is Change for item in result)
     with pytest.raises(ValueError):
         changes(
             [*cited, Cited(26, "published", "public", 1)],
@@ -86,7 +92,9 @@ def test_t4_08_duplicates_after_the_filter_synthetic_regression():
     """T4-8 synthetic regression for duplicate checks after eligibility filtering."""
     cited = Cited(21, "published", "public", 1)
     current = {21: Row(21, "withdrawn", 2)}
-    assert changes([cited, cited], current) == (Change(21, "withdrawn", 1, 2),)
+    result = changes([cited, cited], current)
+    assert result == (Change(21, "withdrawn", 1, 2),)
+    assert all(type(item) is Change for item in result)
     with pytest.raises(ValueError):
         changes([cited, Cited(21, "published", "public", 2)], NoLookup())
     public = Cited(27, "published", "public", 1)
@@ -127,4 +135,6 @@ def test_r8_ineligible_citations_do_not_change_result_synthetic_regression(
     cited = [Cited(22, "published", "public", 1), Cited(21, "published", "public", 1)]
     cited.insert(position, Cited(input_id, state, label, rev))
     current = {21: Row(21, "withdrawn", 2), 22: Row(22, "replaced", 2)}
-    assert changes(cited, current) == (Change(22, "replaced", 1, 2), Change(21, "withdrawn", 1, 2))
+    result = changes(cited, current)
+    assert result == (Change(22, "replaced", 1, 2), Change(21, "withdrawn", 1, 2))
+    assert all(type(item) is Change for item in result)
