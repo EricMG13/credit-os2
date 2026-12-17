@@ -178,8 +178,8 @@ def test_a_refusal_keeps_another_connections_write_lock(path):
         writer.executescript("CREATE TABLE x (id INTEGER); BEGIN IMMEDIATE")
         path.chmod(0o600)
         assert pytest.raises(StoreRefused, Store, path.parent).value.reason == "not_this_build"
-        other = subprocess.run([sys.executable, "-c", claim, str(path)], capture_output=True)
-    assert b"database is locked" in other.stderr
+        out = subprocess.run([sys.executable, "-c", claim, path], capture_output=True, check=False)
+    assert b"database is locked" in out.stderr
 
 
 def test_failed_schema_creation_can_retry(path, monkeypatch):
@@ -415,7 +415,7 @@ def test_snapshot_never_straddles_a_move(store, monkeypatch):
 
     def trace(sql):
         nonlocal moved
-        if not moved and re.search(r"^SELECT\b.+\bFROM\s+inputs\b", sql, re.I | re.S):
+        if not moved and re.search(r"(?is)^SELECT\b.+\bFROM\s+inputs\b", sql):
             moved = True
             _move(store, rev=2)
 
