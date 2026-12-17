@@ -31,7 +31,7 @@ const reason = (source: unknown): string => {
 };
 
 it("keeps issuer evidence in saved prose and removes provider pricing and spend", () => {
-  const explanation = "USD 500 Notes.pdf did not list bond prices.";
+  const explanation = "The filing did not list bond prices.";
   const saved = `The model price was unavailable. ${explanation} USD 3.10 spent.`;
   expect(withoutRunPricing(saved)).toBe(explanation);
 });

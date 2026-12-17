@@ -56,7 +56,6 @@ from deploy_workflow.handoff_contract import (
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.filing import safe_name
 from deploy_workflow.inbox.layout import MAX_ISSUER_ID, Layout
-from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.runs import EFFORTS, MODELS, approved_summary_limits, config_for
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.intel.grounding import IssuerEntity, issuer_key, issuer_slug
@@ -1062,14 +1061,14 @@ def _without_path(text: str, root: Path) -> str:
     return text
 
 
-def _preparation_error(layout: Layout, refusal: Exception, files: Path, work: Path) -> str:
+def _preparation_error(refusal: Exception, files: Path, work: Path) -> str:
     """Keep the launcher's classification alongside the same path-safe refusal message."""
     message = _without_path(_without_path(str(refusal), files), work)
     if isinstance(refusal, LaunchCostRefused):
         return PreparationError(message)
     if isinstance(refusal, SourceReadRefused):
         detail = _without_path(_without_path(refusal.detail, files), work)
-        return PreparationError(served_reason(layout, message), cost_check=detail)
+        return PreparationError(message, cost_check=detail)
     return message
 
 
@@ -1780,7 +1779,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _preparation_error(layout, refusal, files, work)}
+                return {"error": _preparation_error(refusal, files, work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(approval_source_digest, chosen)
             web_lookup_on = (
@@ -2967,7 +2966,7 @@ def _prepare_resume_candidate(
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
-        raise Refused(_preparation_error(layout, err, layout.runs / old_record.id, drop)) from err
+        raise Refused(_preparation_error(err, layout.runs / old_record.id, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 

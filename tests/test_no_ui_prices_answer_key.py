@@ -435,7 +435,9 @@ def test_ak_dg9_activity_keeps_legacy_named_source_failure(app, reason, expected
         ("the provider reserved USD 6.00", _LIMIT_ERR),
     ],
 )
-def test_legacy_source_error_checks_the_detail_for_costs(app, monkeypatch, detail, expected) -> None:
+def test_legacy_source_error_checks_the_detail_for_costs(
+    app, monkeypatch, detail, expected
+) -> None:
     server, accounts = app
     _role(accounts, "analyst")
     sid = _draft(server)

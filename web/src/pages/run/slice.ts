@@ -8,33 +8,19 @@ import { type StartDraft, draft } from "./slice-start";
 export type { Readiness, Row, StartDraft } from "./slice-start";
 export type RunSlice = { drafts: StartDraft[]; runs: ActivityRecord[]; current: string | null };
 
-const AMOUNT = String.raw`(?:\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*|\p{Sc}\s*)\d+(?:,\d{3})*(?:\.\d+)?(?!\w|[.,]\d)`;
-const RUN_PRICING = [
-  /^(?:cap|budget|spend|costs?|cost estimate|prices?)[.:]?$/iu,
-  /\b(?:spending cap|own cap|budget limit|spend(?:s|ing)? (?:money|nothing|stops|up to)|(?:nothing|anything) (?:has been|was|is) spent)\b/iu,
-  /\b(?:(?:run|provider|model)(?: call)?(?:'s)? (?:costs?|pric(?:es?|ing))|(?:costs?|pric(?:es?|ing)) per (?:call|(?:million )?tokens?)|paid (?:run|model calls?))\b/iu,
-  new RegExp(
-    String.raw`^(?:(?:estimated )?(?:cost|price): )?${AMOUNT}(?: of ${AMOUNT})?[.!?]?$`,
-    "iu",
-  ),
-  new RegExp(
-    String.raw`\b(?:capped at|(?:this run|the run|it) (?:spent|costs?|used)|provider (?:charged|billed)|holds? up to) ${AMOUNT}|${AMOUNT} (?:spent|cap|per (?:call|(?:million )?tokens?))\b`,
-    "iu",
-  ),
-];
-const PRICE_SUFFIX = new RegExp(
-  String.raw`, (?:cap ${AMOUNT}|${AMOUNT} spent)(?=[.!?](?:\s|$)|\s*$)`,
-  "giu",
-);
+const PRICE =
+  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent(?! waiting\b)|costs?|(?:provider|run|model)(?: call)?(?:['’]s)? pric(?:es?|ing)|paid)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
+const PRICE_SUFFIX =
+  /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=\.?\s|\.?$)/gu;
 const PRICE_CLAUSE =
   / when the run reached its cap| at the cap| and nothing was spent|, not in the spend| or change what it spends; the cap still applies/gu;
-/** Hide pricing in legacy saved prose while retaining module timings and reporting currencies. */
+/** Hide pricing in legacy saved prose while retaining module timings. */
 export function withoutRunPricing(text: string) {
   return text
     .replace(PRICE_SUFFIX, "")
     .replace(PRICE_CLAUSE, "")
     .split(/(?<=[.!?])\s+/u)
-    .filter((sentence) => !RUN_PRICING.some((pattern) => pattern.test(sentence)))
+    .filter((sentence) => !PRICE.test(sentence))
     .join(" ");
 }
 
