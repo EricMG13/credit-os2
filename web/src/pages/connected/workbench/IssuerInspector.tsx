@@ -156,7 +156,7 @@ function Drawer(p: DP) {
       dialogRef={dialog}
       className="max-w-[580px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
-      dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums"
+      dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums [&:focus-visible]:outline-2 [&:focus-visible]:outline-solid [&:focus-visible]:outline-focus-ring [&:focus-visible]:-outline-offset-2"
     >
       <Header className="shrink-0 border-b border-border-hairline pb-4">
         <h2 className="mr-8 text-h4 font-semibold wrap-anywhere text-text-primary">
