@@ -8048,6 +8048,28 @@ def test_live_execution_enforces_the_pathway_ceiling(tmp_path, monkeypatch, path
         )
 
 
+def test_credit_screening_resume_reads_the_legacy_ceiling_without_authorizing_it(tmp_path):
+    from deploy_workflow.owners import cpos
+    from deploy_workflow.run_start import submissions
+
+    prepared = prepare(
+        context_file(tmp_path, "credit_screening"),
+        issuer_folder(tmp_path),
+        tmp_path / "retained",
+        config="copilot-sol-medium",
+        cap="10",
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    plan["provider_cap_usd"] = "20"
+    raw = json.dumps(plan)
+    prepared.manifest.write_text(raw)
+
+    old_plan = submissions._read_old_plan(prepared.manifest.parent)
+    assert old_plan.provider_cap_usd == Decimal(20)
+    with pytest.raises(ValueError, match=r"credit_screening.*10"):
+        cpos.HandoffPlan.model_validate_json(raw)
+
+
 def test_run_live_handoffs_refuses_unverifiable_signal_archive_but_keeps_legacy_reader(
     tmp_path, monkeypatch
 ):
