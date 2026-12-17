@@ -45,7 +45,7 @@ export function ModuleViewsRow({ run, view }: RowProps) {
           className={cx(
             "inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border px-3 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
             activeStage === ALL_STAGE
-              ? "border-pastel-blue-ink bg-surface-selected text-text-link"
+              ? "border-success-edge bg-surface-selected text-pastel-blue-ink"
               : "border-border-subtle bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
           )}
         >
@@ -64,7 +64,7 @@ export function ModuleViewsRow({ run, view }: RowProps) {
               className={cx(
                 "inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border px-3 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                 active
-                  ? "border-pastel-blue-ink bg-surface-selected text-text-link"
+                  ? "border-success-edge bg-surface-selected text-pastel-blue-ink"
                   : "border-border-subtle bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
               )}
             >
