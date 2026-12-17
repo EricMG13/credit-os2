@@ -245,6 +245,9 @@ export function DigestsSection({
             form={form}
           />
         )}
+        <h3 className="text-h4 font-medium text-text-primary">
+          {editing === null ? "New digest" : `Edit digest: ${edited?.name ?? value.name}`}
+        </h3>
         <Input
           ref={nameRef}
           label="Name"
@@ -286,7 +289,9 @@ export function DigestsSection({
         </div>
         <TextArea
           label="Brief (optional)"
-          hint="Plain text. Tell the model what matters to this group."
+          hint={`Plain text. Tell the model what matters ${
+            value.covers === "All stories" ? "across all stories" : "to this group"
+          }.`}
           rows={3}
           value={value.brief}
           onChange={(text) => {

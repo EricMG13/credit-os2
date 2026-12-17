@@ -120,6 +120,7 @@ function Row({
         <small className="block text-small text-text-tertiary">{topic.weekly}</small>
       </div>
       <div className="grid min-w-48 flex-1 gap-2">
+        <span className="text-caption font-medium text-text-tertiary">Keywords</span>
         {topic.keywords.length === 0 ? (
           <span className="text-small text-text-tertiary">
             No keywords: every story of this kind
@@ -127,6 +128,7 @@ function Row({
         ) : (
           <Tags tags={topic.keywords} label={`Keywords: ${topic.name}`} />
         )}
+        <span className="text-caption font-medium text-text-tertiary">Kinds</span>
         <Tags tags={topic.kinds} label={`Kinds: ${topic.name}`} />
       </div>
       {writer ? (
