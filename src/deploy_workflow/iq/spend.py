@@ -5,8 +5,8 @@ from __future__ import annotations
 import decimal
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import reduce
@@ -33,31 +33,37 @@ Recorded = Literal["charge", "counted", "replay", "late", "reopened", "unattribu
 @dataclass(frozen=True)
 class Usage:
     request_id: str | None
-    usd: Decimal | None
-    nano_aiu: int | None
+    usd: Decimal | None = field(repr=False)
+    nano_aiu: int | None = field(repr=False)
     input_tokens: int | None
     output_tokens: int | None
     finish: str | None
 
 
-def _usage(data: Any, *, lost_float: bool = False) -> Usage:
-    if not isinstance(data, dict):
-        data = {}
-    copilot_usage = data.get("copilotUsage")
-    raw_nano = copilot_usage.get("totalNanoAiu") if isinstance(copilot_usage, dict) else None
-    usd = None if lost_float else copilot._billed_usd(data)
-    if isinstance(raw_nano, Decimal) and raw_nano.is_finite() and raw_nano == raw_nano.to_integral_value():
-        nano = int(raw_nano)
-    else:
-        nano = raw_nano if isinstance(raw_nano, int) and not isinstance(raw_nano, bool) else None
-    request_id = copilot._request_id(data)
+def _reported_nano(data: Mapping[str, Any]) -> object:
+    usage = data.get("copilotUsage")
+    return usage.get("totalNanoAiu") if isinstance(usage, Mapping) else None
+
+
+def _usage(data: Mapping[str, Any], raw_nano: object) -> Usage:
+    # Bound exact integers before the shared parser converts them to digit strings.
+    if isinstance(raw_nano, int) and not 0 <= raw_nano < 10**copilot._MAX_NANO_DIGITS:
+        raw_nano = None
+    usd = copilot._billed_usd(
+        {
+            "copilotUsage": {"totalNanoAiu": raw_nano},
+            "aiCreditsStatus": data.get("aiCreditsStatus", "complete"),
+        }
+    )
+    nano = int(raw_nano) if usd is not None and isinstance(raw_nano, int | Decimal) else None
+    finish = data.get("finishReason")
     return Usage(
-        None if request_id == "" else request_id,
+        copilot._request_id(data) or None,
         usd,
         nano,
         _token_count(data.get("inputTokens")),
         _token_count(data.get("outputTokens")),
-        data.get("finishReason") if isinstance(data.get("finishReason"), str) else None,
+        finish if isinstance(finish, str) else None,
     )
 
 
@@ -65,23 +71,23 @@ def _token_count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def usage_of(data: Any) -> Usage:
+def usage_of(data: Mapping[str, Any]) -> Usage:
     """Read an exact usage mapping, ignoring the experimental cost field."""
-    return _usage(data)
+    return _usage(data, _reported_nano(data))
 
 
 def usage_of_event(event: Any) -> Usage:
     """Normalize the live SDK event without trusting a precision-losing float."""
-    record = copilot.event_record(event)
-    raw_data = record.get("data")
-    raw_usage = raw_data.get("copilotUsage") if isinstance(raw_data, dict) else None
-    raw_nano = raw_usage.get("totalNanoAiu") if isinstance(raw_usage, dict) else None
-    lost_float = isinstance(raw_nano, float) and (
-        not raw_nano.is_integer() or abs(raw_nano) >= 2**53
-    )
-    parsed = load_json(dump_json(record))
-    data = parsed.get("data") if isinstance(parsed, dict) else None
-    return _usage(data, lost_float=lost_float)
+    raw_data = copilot.event_record(event).get("data")
+    data: Mapping[str, Any] = raw_data if isinstance(raw_data, Mapping) else {}
+    raw_nano = _reported_nano(data)
+    if isinstance(raw_nano, float):
+        # Only the charge needs the JSON round-trip. Other numeric fields may be non-finite.
+        if 0 <= raw_nano < 2**53 and raw_nano.is_integer():
+            raw_nano = load_json(dump_json(raw_nano))
+        else:
+            raw_nano = None
+    return _usage(data, raw_nano)
 
 
 class BudgetTooLow(ValueError):
