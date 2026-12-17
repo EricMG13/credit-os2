@@ -560,3 +560,30 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(box("Beta Corp")).toBeChecked();
   });
 });
+
+describe("U14-S03 minimum covenant headroom", () => {
+  const tests = [
+    { name: "Net leverage", applies: true, unit: "x", headroom: "0.80" },
+    { name: "Gross leverage", applies: true, unit: "x", headroom: "-0.50" },
+    { name: "Interest cover", applies: false, unit: "x", headroom: "-99" },
+    { name: "Equity cure", applies: true, unit: "pp", headroom: "4.0" },
+    { name: "Liquidity", applies: true, unit: "pp", headroom: "-5.0" },
+  ];
+  const row: QueryRow = { key: "min", name: "Minimum fixture", covenants: { tests } };
+
+  it("U14-S03 draws the minimum applicable headroom in its own unit, never the inapplicable one", () => {
+    const multiple = cell(row, "covenant.headroom_x");
+    expect(multiple).toMatch(/0\.50\s?[x×]/u);
+    expect(multiple).not.toMatch(/99|0\.80/u);
+    const points = cell(row, "covenant.headroom_pct");
+    expect(points).toMatch(/5\.0\s?pp/u);
+    expect(points).not.toMatch(/99|4\.0|%/u);
+  });
+
+  it("U14-S03 headings say minimum and keep the multiple apart from percentage points", () => {
+    expect(col("covenant.headroom_x").label).toMatch(/minimum/i);
+    expect(col("covenant.headroom_x").label).toMatch(/\(\s*[x×]\s*\)/u);
+    expect(col("covenant.headroom_pct").label).toMatch(/minimum/i);
+    expect(col("covenant.headroom_pct").label).toMatch(/\(\s*pp\s*\)/u);
+  });
+});

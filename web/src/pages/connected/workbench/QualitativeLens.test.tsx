@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import { QualitativeLens } from "./QualitativeLens";
 import { matchSpans } from "./qualitativeModel";
@@ -395,4 +395,59 @@ it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline
       within(tl).getByRole("navigation", { name: "Catalyst and decision timeline pagination" }),
     ).getByText("Page 1 of 2 · 1–20 of 36"),
   ).toBeVisible();
+});
+
+describe("U14-Q01 reader-facing scope and evidence", () => {
+  const literal = "(test)+[a-z]*$";
+  const data: QueryPayload = {
+    portfolioSummary: null,
+    signalState: "ok",
+    totalCount: 2,
+    excludedCounts: { unverified: 1, preview: 0, missing: 1 },
+    cohortStats: null,
+    cohortTraceId: null,
+    cohortQualifyingCount: 0,
+    cohortExcluded: empty,
+    signalStories: stories,
+    rows: [cp10, beta],
+  };
+  const open = () =>
+    render(<QualitativeLens data={data} showRec={false} onIssuer={vi.fn()} onTrace={vi.fn()} />);
+  const dates = () =>
+    Array.from(
+      screen.getByRole("region", { name: "Catalyst and decision timeline" }).querySelectorAll("time"),
+      (t) => t.textContent,
+    );
+
+  it("U14-Q01 drops the jargon labels for the grid, the filter and the passages column", () => {
+    open();
+    expect(screen.queryByRole("region", { name: "Structured research grid" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Structured research grid" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Authorized passages" })).toBeNull();
+    expect(screen.getByLabelText("Search passages")).not.toHaveAttribute(
+      "placeholder",
+      expect.stringMatching(/literal filter/i),
+    );
+  });
+
+  it("U14-Q01 a literal search reports 1 of 2 issuers and 1 matching passage, and the timeline says it follows matching issuers", () => {
+    open();
+    fireEvent.change(screen.getByLabelText("Search passages"), { target: { value: literal } });
+    expect(screen.getByText(/1 of 2 issuers/)).toBeVisible();
+    expect(screen.getByText(/\b1 matching passage\b/)).toBeVisible();
+    expect(screen.queryByText("Beta Ltd")).toBeNull();
+    expect(document.querySelector("mark")).toHaveTextContent(literal);
+    const timeline = screen.getByRole("region", { name: "Catalyst and decision timeline" });
+    expect(timeline).toHaveTextContent(/milestones of matching issuers/i);
+    expect(dates()).toEqual(["2025-02-14", "2025-03-15", "2025-03-31", "2025-04-01", "2025-06-30"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(dates()).toEqual([
+      "2025-01-15",
+      "2025-02-14",
+      "2025-03-15",
+      "2025-03-31",
+      "2025-04-01",
+      "2025-06-30",
+    ]);
+  });
 });
