@@ -265,6 +265,8 @@ export function ScreenerLens(
       })
       .finally(setBusy.bind(null, false));
   };
+  // The row mark follows the opened row only while that row is still drawn; else its issuer.
+  const openedRow = inspected && sorted.some((r) => r.key === inspected.row) ? inspected : null;
   const firstSelected = sorted.find((r) => selectedIds.has(r.key));
   const inspectKey = firstSelected && issuerTarget(firstSelected, p.mode);
   const openRow = (r: QueryRow, issuer: string, target: Element) => {
@@ -492,7 +494,7 @@ export function ScreenerLens(
                 const sel =
                   Boolean(issuerKey) &&
                   issuerKey === p.selectedIssuer &&
-                  (inspected?.issuer !== issuerKey || inspected.row === r.key);
+                  (openedRow?.issuer !== issuerKey || openedRow.row === r.key);
                 const name = P.comparisonName(r);
                 const caption = captions?.get(r.key);
                 return (

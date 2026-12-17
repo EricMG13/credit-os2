@@ -690,12 +690,6 @@ export function OverlaidTrendsView(p: Props) {
     onChange: flipClip,
     className: `size-4 accent-[var(--color-action)] ${focusRing}`,
   });
-  const choosePrompt = h(
-    "p",
-    { className: "text-small text-text-small-strong" },
-    "Choose issuers to plot.",
-  );
-  const figure = () => (entities.length ? summary.map(plot) : choosePrompt);
   const grid = "cs-cov-card col-span-12 grid min-w-0 gap-3";
   const rails = { disabled: revisionPending, className: "grid min-w-0 grid-cols-1 gap-3" };
   const issuerControl = combo
@@ -772,6 +766,28 @@ export function OverlaidTrendsView(p: Props) {
     restoreToggleFocusRef.current = true;
     setControls((was) => !was);
   };
+  const viewRef = useRef<HTMLDivElement>(null);
+  const focusPickerRef = useRef(false);
+  const pickerTrigger = 'button[aria-label^="Issuers:"]';
+  useEffect(() => {
+    if (!focusPickerRef.current || !controls) return;
+    focusPickerRef.current = false;
+    viewRef.current?.querySelector<HTMLButtonElement>(pickerTrigger)?.focus();
+  }, [controls]);
+  const openPicker = () => {
+    if (controls) viewRef.current?.querySelector<HTMLButtonElement>(pickerTrigger)?.focus();
+    else {
+      focusPickerRef.current = true;
+      setControls(true);
+    }
+  };
+  const choosePrompt = (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="text-small text-text-small-strong">Choose issuers to plot.</p>
+      <Button onPress={openPicker}>Open issuer picker</Button>
+    </div>
+  );
+  const figure = () => (entities.length ? summary.map(plot) : choosePrompt);
   const close = setTrace.bind(null, undefined);
   const detail = data && trace?.snapshotRevision === cohortRevision ? trace : null;
   const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(detail);
@@ -805,7 +821,10 @@ export function OverlaidTrendsView(p: Props) {
     </button>
   );
   return (
-    <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
+    <div
+      ref={viewRef}
+      className="@container grid grid-cols-12 items-start gap-4 tabular-nums"
+    >
       {controls && (
         <div className={`${grid} @4xl:col-span-3 @4xl:@max-5xl:col-span-4`}>
           <div className="flex items-center justify-between gap-2">

@@ -184,7 +184,9 @@ export function buildQualitativeView(data: QueryPayload, search: string, showRec
     : 0;
   const hitLabel = countWord(hits, "matching passage");
   const status = terms.length
-    ? `${String(shown.length)} of ${String(all.length)} issuers · ${hitLabel}`
+    ? [`${String(shown.length)} of ${String(all.length)} issuers`, hits > 0 && hitLabel]
+        .filter(Boolean)
+        .join(" · ")
     : `${countWord(all.length, "issuer")} · ${countWord(totalPassages, "passage")}`;
   const items = shown.flatMap(({ row }) => rowMilestones(row, data.signalStories, showRec));
   items.sort(

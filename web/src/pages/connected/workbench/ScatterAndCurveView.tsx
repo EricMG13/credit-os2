@@ -50,7 +50,9 @@ function resolvedUnit(unit = "") {
   if (/^(pct|percent|pp)$/.test(text)) return "%";
   if (/^(x|%|bps|pts|score points)$/.test(text)) return text;
 }
-const axisLabel = (label: string, unit?: string) => (unit ? `${label} (${unit})` : label);
+// A label that already names its unit, such as "(pp)", is not given a second one.
+const axisLabel = (label: string, unit?: string) =>
+  unit && !/\([^)]*\)$/.test(label) ? `${label} (${unit})` : label;
 function numeric(value: string | number | null | undefined) {
   const text = String(value ?? "").trim();
   const [mantissa = "", exponent = "0"] = text.split(/e/i);

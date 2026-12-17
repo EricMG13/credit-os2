@@ -282,7 +282,11 @@ export function screenerCell(
   const num = sci ? decimalText(sci.n, sci.places) : sRaw;
   const cell = col.field.startsWith("cp1.ratio.") ? ratioCell(row, col.field, pk) : undefined;
   const u = screenerUnit(row, col, pk);
-  const text = serviceText(col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–");
+  // Percentage points keep the one-decimal grid precision of a percentage, under their own unit.
+  const shown = u === "pp" ? displayNumber(num, "%", "grid").replace("%", " pp") : undefined;
+  const text = serviceText(
+    shown ?? (col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–"),
+  );
   const tk = TEMP[col.id];
   const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "pp" : "x");
   const mark = okT ? temperatureMark(tk, num, bands) : null;
