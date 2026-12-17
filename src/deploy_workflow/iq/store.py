@@ -56,6 +56,7 @@ CREATE UNIQUE INDEX one_run_mark ON run_marks(run_id, author_id) WHERE state = '
 _SCHEMA_HASH = hashlib.sha256(_SCHEMA.encode()).hexdigest()
 RefusalReason = Literal["not_this_build", "unknown_version", "not_private", "cannot_open"]
 _OPEN_ERRORS = {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
+_OPEN_ERRORS |= {sqlite3.SQLITE_READONLY}  # also a journal or WAL a reader cannot replay
 
 
 class StoreRefused(accounts.StoreError):
@@ -160,14 +161,13 @@ def _check_folder(folder: Path) -> None:
 
 
 def _verify(db: sqlite3.Connection, path: Path) -> bool:
-    found = db.execute(
+    (has_meta,) = db.execute(
         "SELECT max(type = 'table' AND name = 'meta' AND sql LIKE 'CREATE TABLE %')"
         " FROM sqlite_master"
-    )
-    (has_meta,) = found.fetchone()
+    ).fetchone()
     if has_meta is None:
         return False
-    columns = {row[0] for row in db.execute("PRAGMA table_info(meta)")} if has_meta else set()
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(meta)")} if has_meta else set()
     meta = dict(db.execute("SELECT key, value FROM meta")) if {"key", "value"} <= columns else {}
     version = meta.get("schema_version")
     if version is not None and version != str(SCHEMA_VERSION):
@@ -216,17 +216,17 @@ class Store:
         _check_folder(folder)
         if not self._path.exists() and not self._path.is_symlink():
             accounts._create_file(self._path)
+        # A writable reader removes the -wal/-shm it made; beside a journal, read only (no replay).
+        journal = any(Path(f"{self._path}{end}").exists() for end in ("-wal", "-shm", "-journal"))
         try:
-            with self._db(mode="ro") as db:
+            with self._db(mode="ro" if journal else "rw") as db:
                 made = accounts._retry_locked(lambda: _verify(db, self._path))
             if not made:
                 self._initialize()
             with self._db() as db:
                 accounts._enable_wal(db)
         except sqlite3.DatabaseError as error:
-            code = getattr(error, "sqlite_errorcode", 0)
-            recovery = (code & 0xFFFF) == sqlite3.SQLITE_READONLY_RECOVERY
-            if (code & 0xFF) not in _OPEN_ERRORS and not recovery:
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) not in _OPEN_ERRORS:
                 raise
             message = f"Could not open the IQ store {self._path}."
             raise StoreRefused("cannot_open", message) from error
@@ -250,26 +250,10 @@ class Store:
         if not accounts._IS_WINDOWS:
             _check_private(self._path, "the IQ store")
         uri = f"{self._path.as_uri()}?mode={mode}"
-        if mode == "ro" and self._clean_wal():
-            uri += "&immutable=1"
         with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             yield db
-
-    def _clean_wal(self) -> bool:
-        # Keep locking during rollback-mode creation. A WAL reader may update an existing -shm.
-        if not self._path.is_file():
-            return False
-        try:
-            with self._path.open("rb") as file:
-                wal = file.read(20)[18:20] == b"\x02\x02"  # SQLite header write/read versions
-        except OSError:
-            # Let SQLite report the open failure with its database error code.
-            return False
-        return wal and not any(
-            self._path.with_name(FILE + suffix).exists() for suffix in ("-wal", "-shm")
-        )
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
