@@ -181,21 +181,19 @@ function BottomLine({
   // The page's matched handoff, read the same way every tile reads a module: unreadable and
   // blocked handoffs say so.
   const source = moduleSource(view, "CP-2G", name);
-  const found = handoff
+  const { entry, reason } = handoff
     ? handoff.output.parseError
       ? { entry: handoff, reason: `${name}'s output could not be read; it is in Evidence.` }
       : { entry: handoff, reason: blocked(handoff) ? blockedReason(handoff) : undefined }
     : source;
   // A withheld model is the reason there is nothing here, and the page states it below: that
   // the forward module is not among the run's modules would read as the cause.
-  if (!found.entry && withheld) return null;
-  if (!found.entry || found.reason)
+  if (!entry && withheld) return null;
+  if (!entry || reason)
     return (
-      <ModuleGap entry={found.entry}>
-        {found.reason ?? `${name} did not run in this run.`}
-      </ModuleGap>
+      <ModuleGap entry={entry}>{reason ?? `${name} did not run in this run.`}</ModuleGap>
     );
-  const [first, ...rest] = bottomLine(found.entry);
+  const [first, ...rest] = bottomLine(entry);
   if (!first) return <ModuleGap>{`${name} wrote no bottom line.`}</ModuleGap>;
   const cited = "The forward view cites its sources by name; read it in Evidence.";
   const headline = first.lead ?? first.text ?? cited;
@@ -211,21 +209,28 @@ function BottomLine({
           {body && <p className={READING_COPY}>{body}</p>}
         </div>
         <PublishedSource
-          href={evidencePath(folder, found.entry, first.line)}
+          href={evidencePath(folder, entry, first.line)}
           name="the forward view"
           linkLabel="Source for the forward view"
         >
           View source
         </PublishedSource>
       </div>
-      {rest.map((passage) => {
-        const text = passage.text === null ? cited : passage.text;
-        const line = [passage.lead, text].filter(Boolean).join(" ");
+      {rest.map(({ line, lead, text }, index) => {
+        const words = [lead, text ?? cited].filter(Boolean).join(" ");
+        const subject = `paragraph ${String(index + 2)} of the forward view`;
         return (
-          line && (
-            <p key={passage.line} className={READING_COPY}>
-              {line}
-            </p>
+          words && (
+            <div key={line} data-trace-item className="flex items-start justify-between gap-3">
+              <p className={READING_COPY}>{words}</p>
+              <PublishedSource
+                href={evidencePath(folder, entry, line)}
+                name={subject}
+                linkLabel={`Source for ${subject}`}
+              >
+                View source
+              </PublishedSource>
+            </div>
           )
         );
       })}

@@ -77,7 +77,7 @@ it("leads with the forward model's bottom line in its words, with one trace", ()
   expect(tile.getByText("Forward credit model, delivered")).toBeInTheDocument();
 });
 
-it("tints the forward view's lead without tinting its continuation", () => {
+function twoParagraphs() {
   const entry = forward("Net leverage falls to 3.05x.");
   entry.sections[1]?.blocks.push({
     type: "text",
@@ -85,6 +85,11 @@ it("tints the forward view's lead without tinting its continuation", () => {
     end: 23,
     text: "Cover stays above 3.01x.",
   });
+  return entry;
+}
+
+it("tints the forward view's lead without tinting its continuation", () => {
+  const entry = twoParagraphs();
   const snapshot: Snapshot = {
     catalogue: { real: [] },
     workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
@@ -116,6 +121,30 @@ it("tints the forward view's lead without tinting its continuation", () => {
   const owner = source.closest('[data-trace-item]:has([aria-expanded="true"])');
   expect(owner).toContainElement(tile.getByText("Net leverage falls to 3.05x."));
   expect(owner).not.toContainElement(tile.getByText("Cover stays above 3.01x."));
+});
+
+it("U17-06 traces each authored Forecast paragraph at its written line", () => {
+  header([twoParagraphs()]);
+  const tile = within(screen.getByRole("region", { name: "Forecast" }));
+  const lead = tile.getByText("Net leverage falls to 3.05x.", { exact: true });
+  const continuation = tile.getByText("Cover stays above 3.01x.", { exact: true });
+  expect(lead).toBeVisible();
+  expect(continuation).toBeVisible();
+  expect(tile.getByText("USD millions")).toBeVisible();
+  expect(tile.getByRole("radio", { name: "Base case" })).toHaveAttribute("aria-checked", "true");
+
+  const prefix = `/report/current#evidence/forward~${"b".repeat(64)}`;
+  const sources = tile.getAllByRole("link");
+  const leadSource = sources.find((link) => link.getAttribute("href") === `${prefix}-21`);
+  expect(leadSource?.closest("[data-trace-item]")).toContainElement(lead);
+  expect(leadSource?.closest("[data-trace-item]")).not.toContainElement(continuation);
+
+  expect(sources.map((link) => link.getAttribute("href"))).toContain(`${prefix}-23`);
+  const continuationSource = sources.find((link) => link.getAttribute("href") === `${prefix}-23`);
+  expect(continuationSource).toBeVisible();
+  expect(continuationSource).toHaveAccessibleName();
+  expect(continuationSource?.closest("[data-trace-item]")).toContainElement(continuation);
+  expect(continuationSource?.closest("[data-trace-item]")).not.toContainElement(lead);
 });
 
 it("switches case from the header and marks a case with no leverage path", () => {
