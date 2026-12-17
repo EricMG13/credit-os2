@@ -126,11 +126,9 @@ it("U17-01 links each written confidence score to its own inputs", () => {
     line: headingLine,
     blocks: [{ type: "text", line: inputLine, end: inputLine, text: written }],
   });
-  const credit = entry(
-    "CP-2",
-    [text("Bottom line", "The view."), inputs(30, 32, "Inputs.")],
-    { confidence: { value: 53, band: "Low" } },
-  );
+  const credit = entry("CP-2", [text("Bottom line", "The view."), inputs(30, 32, "Inputs.")], {
+    confidence: { value: 53, band: "Low" },
+  });
   const selection = entry(
     "CP-3",
     [text("Bottom line", "Pick."), inputs(70, 72, "Inputs for selection.")],

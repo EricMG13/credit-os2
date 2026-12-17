@@ -489,7 +489,10 @@ it("U16-07 expands exact long challenge passages once and keeps the row source",
     selected: true,
   });
   const row = region("Challenged points").getByRole("listitem");
-  for (const [key, words] of [["for", evidenceFor], ["against", challenge]] as const) {
+  for (const [key, words] of [
+    ["for", evidenceFor],
+    ["against", challenge],
+  ] as const) {
     const cell = row.querySelector(`[data-cell="${key}"]`);
     if (!cell) throw new Error(`Missing evidence ${key} the challenged point`);
     const content = within(cell as HTMLElement);

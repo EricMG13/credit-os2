@@ -12,7 +12,10 @@ import type { LeadProps, ModuleSlot } from "./types";
 
 export { leadPath } from "./cp2gPath";
 
-function forwardWorkspace(lead: LeadProps, state: NonNullable<ReturnType<typeof forwardSlotState>>) {
+function forwardWorkspace(
+  lead: LeadProps,
+  state: NonNullable<ReturnType<typeof forwardSlotState>>,
+) {
   const { entry, view, run } = lead;
   const key = JSON.stringify([run.folder, entry.output.id, entry.output.sha256]);
   const reason = state.withheld

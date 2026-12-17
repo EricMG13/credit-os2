@@ -33,22 +33,24 @@ it.each([
 ] as const)("U21-06 matches the %s run badge and its explanation", async (status, label, copy) => {
   const server = serve(currentWith());
   server.replies.set(LIST, listed);
-  server.replies.set(DETAIL, () => Response.json({
-    ...record,
-    runs: [
-      {
-        id: "201",
-        briefing_id: record.id,
-        triggered_by: "Mara L",
-        status,
-        created_at: "2026-12-05T10:01:00Z",
-        finished_at: null,
-        error_code: null,
-        withheld: false,
-        result: null,
-      },
-    ],
-  }));
+  server.replies.set(DETAIL, () =>
+    Response.json({
+      ...record,
+      runs: [
+        {
+          id: "201",
+          briefing_id: record.id,
+          triggered_by: "Mara L",
+          status,
+          created_at: "2026-12-05T10:01:00Z",
+          finished_at: null,
+          error_code: null,
+          withheld: false,
+          result: null,
+        },
+      ],
+    }),
+  );
   showLive("#/signal/main/briefings");
   await screen.findByRole("heading", { name: record.name });
   const active = panel();

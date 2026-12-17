@@ -371,7 +371,9 @@ it("U11-M01 puts the failed read and exact zero above staged settings and re-rea
   expect(await market.findByText("Market file status refreshed.")).toBeVisible();
   expect(market.queryByText("Stale")).toBeNull();
   expect(market.queryByText("Last read failed. " + failure)).toBeNull();
-  expect(market.getByText(/^(?:469(?: instrument rows)?|instrument rows\s*469)$/iu, { selector: "dd" })).toBeVisible();
+  expect(
+    market.getByText(/^(?:469(?: instrument rows)?|instrument rows\s*469)$/iu, { selector: "dd" }),
+  ).toBeVisible();
   const history = market.getByRole("button", { name: "Read history" });
   if (history.getAttribute("aria-expanded") !== "true") fireEvent.click(history);
   const historyDate = await market.findByText(

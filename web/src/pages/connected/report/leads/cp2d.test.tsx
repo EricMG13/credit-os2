@@ -401,10 +401,7 @@ it("U15-10 keeps typed zero and its required gap compact beside the expandable b
   fireEvent.click(gap.getByRole("button", { name: /Sources/ }));
   const drawer = within(screen.getByRole("dialog"));
   expect(drawer.getByText("No minimum cash assessment")).toBeVisible();
-  expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-    "href",
-    source,
-  );
+  expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute("href", source);
 });
 
 it("keeps a financing event whose date could not be placed, with its source", () => {

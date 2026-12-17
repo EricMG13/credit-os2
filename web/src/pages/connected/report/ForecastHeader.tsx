@@ -190,9 +190,7 @@ function BottomLine({
   // the forward module is not among the run's modules would read as the cause.
   if (!entry && withheld) return null;
   if (!entry || reason)
-    return (
-      <ModuleGap entry={entry}>{reason ?? `${name} did not run in this run.`}</ModuleGap>
-    );
+    return <ModuleGap entry={entry}>{reason ?? `${name} did not run in this run.`}</ModuleGap>;
   const [first, ...rest] = bottomLine(entry);
   if (!first) return <ModuleGap>{`${name} wrote no bottom line.`}</ModuleGap>;
   const cited = "The forward view cites its sources by name; read it in Evidence.";

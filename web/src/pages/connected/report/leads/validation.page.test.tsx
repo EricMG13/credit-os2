@@ -269,8 +269,8 @@ it.each([false, true])(
   (statedZero) => {
     const entry = proof();
     const kept = ["Findings", "Bottom line", "Key findings", "Clearance verdict"];
-    entry.sections = entry.sections.filter(({ heading }) =>
-      kept.includes(heading) || (statedZero && heading === "Gaps"),
+    entry.sections = entry.sections.filter(
+      ({ heading }) => kept.includes(heading) || (statedZero && heading === "Gaps"),
     );
     renderValidationPage(entry);
     const clearance = within(region("Clearance"));
@@ -282,7 +282,9 @@ it.each([false, true])(
       const counts = within(severities);
       expect(counts.getAllByRole("button")).toHaveLength(4);
       for (const severity of ["Critical", "Material", "Minor", "Scope limit"]) {
-        expect(counts.getByRole("button", { name: new RegExp(`^${severity}\\s*0$`, "u") })).toBeVisible();
+        expect(
+          counts.getByRole("button", { name: new RegExp(`^${severity}\\s*0$`, "u") }),
+        ).toBeVisible();
       }
     } else {
       expect(severities).toBeNull();

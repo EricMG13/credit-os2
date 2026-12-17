@@ -200,8 +200,8 @@ export function RunHistory({
       <Tile span={12} as="h2" label={`Runs of ${issuer}`} title={`Runs of ${issuer}`}>
         <p className="text-caption text-text-tertiary">
           Finished runs, newest first. For runs with the same as-of date, those with a recorded
-          first model-call time come first, latest to earliest, followed by runs without one, in
-          a fixed order that does not show which ran first. A run’s scope is the standard pathway
+          first model-call time come first, latest to earliest, followed by runs without one, in a
+          fixed order that does not show which ran first. A run’s scope is the standard pathway
           scope unless its row says otherwise.
         </p>
         <p className="text-caption text-gap-text">

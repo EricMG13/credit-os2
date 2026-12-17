@@ -381,7 +381,9 @@ it("U16-01 leads with the typed instrument recommendation before its comparisons
   publish(COMPARISONS);
   const recommendation = screen.getByRole("heading", { name: /^Recommendation by instrument$/u });
   const support = regionNamed("Comparables");
-  expect(recommendation.compareDocumentPosition(support) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    recommendation.compareDocumentPosition(support) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   const decisions = within(screen.getByRole("grid", { name: /^Instrument decisions$/u }));
   const reference = within(decisions.getByRole("row", { name: /^Reference loan\b/u }));
   expect(reference.getByText("Requires More Work", { exact: true })).toBeVisible();

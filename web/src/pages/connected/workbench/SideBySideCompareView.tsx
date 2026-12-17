@@ -140,19 +140,17 @@ export function SideBySideCompareView(props: Props) {
     const attrs = { "aria-label": `Benchmark ${name}`, "aria-pressed": isBenchmark, onClick };
     const action = pillButton(isBenchmark ? "Benchmark" : "Pin benchmark", attrs);
     // Tranches can share the same underlying issuer Trace. Name all columns it serves.
-    const trace =
-      traceId &&
-      result.findIndex((row) => row.traceId === traceId) === index && (
-        <TraceButton
-          label={`Trace for ${result
-            .filter((row) => row.traceId === traceId)
-            .map((row) => label(row.key))
-            .join(", ")}`}
-          open={() => {
-            onTrace(traceId);
-          }}
-        />
-      );
+    const trace = traceId && result.findIndex((row) => row.traceId === traceId) === index && (
+      <TraceButton
+        label={`Trace for ${result
+          .filter((row) => row.traceId === traceId)
+          .map((row) => label(row.key))
+          .join(", ")}`}
+        open={() => {
+          onTrace(traceId);
+        }}
+      />
+    );
     return (
       <th key={key} scope="col">
         <div className="flex items-center gap-1.5">

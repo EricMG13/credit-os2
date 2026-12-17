@@ -32,9 +32,11 @@ function compare(onEntityTrace?: (id: string) => void) {
         snapshotRevision: revision,
         warnings: [],
         data: {
-          columns: columns.filter(({ key }) => request.ids.includes(key)).map((column) =>
-            onEntityTrace ? { ...column, traceId: `own-entity-${column.key}` } : column,
-          ),
+          columns: columns
+            .filter(({ key }) => request.ids.includes(key))
+            .map((column) =>
+              onEntityTrace ? { ...column, traceId: `own-entity-${column.key}` } : column,
+            ),
         },
       }),
     );
@@ -50,9 +52,12 @@ function compare(onEntityTrace?: (id: string) => void) {
       reloadRevision={() => {
         throw new Error("The pinned snapshot must not be reloaded");
       }}
-      onTrace={onEntityTrace ?? (() => {
-        throw new Error("An entity chip must not open the trace drawer");
-      })}
+      onTrace={
+        onEntityTrace ??
+        (() => {
+          throw new Error("An entity chip must not open the trace drawer");
+        })
+      }
       periodKey={null}
       revisionPending={false}
     />,
@@ -111,12 +116,22 @@ it("U14-C03 exposes one labelled trace per entity and retains the field delta pr
   compare(touched);
   const table = within(await screen.findByRole("table", { name: "Side-by-side comparison" }));
   expect(table.queryAllByRole("button", { name: /^Trace$/u })).toHaveLength(0);
-  for (const [name, key] of [["Alpha Telecom", "alpha"], ["Beta Telecom", "beta"], ["Gamma Telecom", "gamma"]]) {
-    const trace = table.getByRole("button", { name: new RegExp(`(?:Trace|sources).*${name}|${name}.*(?:Trace|sources)`, "i") });
+  for (const [name, key] of [
+    ["Alpha Telecom", "alpha"],
+    ["Beta Telecom", "beta"],
+    ["Gamma Telecom", "gamma"],
+  ]) {
+    const trace = table.getByRole("button", {
+      name: new RegExp(`(?:Trace|sources).*${name}|${name}.*(?:Trace|sources)`, "i"),
+    });
     fireEvent.click(trace);
     expect(touched).toHaveBeenLastCalledWith(`own-entity-${key}`);
   }
-  expect(touched.mock.calls).toEqual([["own-entity-alpha"], ["own-entity-beta"], ["own-entity-gamma"]]);
+  expect(touched.mock.calls).toEqual([
+    ["own-entity-alpha"],
+    ["own-entity-beta"],
+    ["own-entity-gamma"],
+  ]);
   const row = within(table.getByRole("row", { name: /^Credit score/u }));
   const beta = within(row.getByRole("cell", { name: /^2.*Δ vs Benchmark/u }));
   fireEvent.click(beta.getByRole("button", { name: /^Delta Trace$/u }));
