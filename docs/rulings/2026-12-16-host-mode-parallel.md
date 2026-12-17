@@ -153,6 +153,18 @@ section holds.
   for up to 45 minutes and leave copies of issuer inputs in temporary bundles (confidence-review
   CR-2), and a second Ctrl-C could skip the gate (CR-1). Ruled by the coordinator. Implemented on
   branch `claude/parallel-host-s4b`.
+- C9 (Codex reconnects and the terminal launch log) Ruled by the coordinator, following the
+  owner's "Fix driver first" during live run L-W1:
+  - The driver counts Codex "Reconnecting... n/m" error events as reconnects rather than failing
+    on them, and requires a completed turn after the last reconnect.
+  - Five reconnect tests added to `tests/test_qa_host_codex_driver.py` are a permitted addition
+    to that answer-key file. They are pure insertions; no existing assertion changes.
+  - This sits outside D-1, D-3 and D-6. It shipped in PR #898 (commits `f4e8e75540` and
+    `6b8534065a`).
+  - On a terminal launch, a failure to write the launch log makes the driver exit 2 even when the
+    launcher exited 0. This is deliberate, and
+    `test_terminal_launch_prints_stdout_even_if_log_write_fails` pins it. A wrapper must read
+    exit 2 as possibly "delivered, launch log failed".
 
 ## Decisions
 
