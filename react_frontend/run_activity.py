@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import re
+import stat
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -28,8 +33,241 @@ from deploy_workflow.owners.cpos_launch import METHODS
 from deploy_workflow.run_events import EVENTS, CheckerReason, progress, read_events
 from deploy_workflow.run_start import submissions
 
-from . import run_metadata
+from . import admission, run_metadata
+from .admission import _is_link
+from .admission import _open_regular_reader as _open_record_file
 from .run_metadata import execution, library_admission, module_outputs
+
+_DEFAULT_LOAD_READABLE = runs.load_readable
+_DEFAULT_RUN_LOAD = runs._load
+
+_MAX_STATE_DIRS = 64
+_MAX_RECORDS_PER_DIR = 2048
+
+type _StatToken = tuple[int | None, ...]
+type _DirKey = tuple[str, int, int]
+type _Candidate = tuple[str, os.stat_result | None]
+type _CachedRecord = tuple[_StatToken, runs.Record]
+
+
+@dataclass
+class _DirCache:
+    generation: int
+    records: OrderedDict[str, _CachedRecord]
+
+
+type _CacheVersion = tuple[_DirCache | None, int]
+
+
+_RECORD_LOCK = threading.Lock()
+_RECORD_CACHE: OrderedDict[_DirKey, _DirCache] = OrderedDict()
+# Invalidates scans that observed no directory entry before a structural removal.
+_CACHE_EPOCH: int = 0
+
+
+def clear_record_cache() -> None:
+    """Discard cached run records and stat tokens."""
+    global _CACHE_EPOCH
+    with _RECORD_LOCK:
+        _RECORD_CACHE.clear()
+        _CACHE_EPOCH += 1
+
+
+def _stat_token(i: os.stat_result) -> _StatToken:
+    base = (i.st_dev, i.st_ino, i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns)
+    return base
+
+
+def _clone_record(record: runs.Record) -> runs.Record | None:
+    cloned = copy.copy(record)
+    limits = record.approved_summary_limits
+    if limits is not None:
+        try:
+            cloned.approved_summary_limits = copy.deepcopy(limits) if limits else []
+        except RecursionError:
+            return None
+    return cloned
+
+
+def _is_record_name(name: str) -> bool:
+    if name == runs._REGISTRY or name.startswith("."):
+        return False
+    return name.endswith(".json")
+
+
+def _scan_state_entries(state: Path) -> list[_Candidate]:
+    candidates: list[_Candidate] = []
+    with os.scandir(state) as entries:
+        for entry in entries:
+            name = entry.name
+            if not _is_record_name(name):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                candidates.append((name, None))
+                continue
+            plain = stat.S_ISREG(info.st_mode) and not _is_link(info)
+            candidates.append((name, info if plain else None))
+    return candidates
+
+
+def _plain_state_identity(state: Path) -> tuple[int, int] | None:
+    try:
+        for folder in (*reversed(state.parents), state):
+            info = folder.lstat()
+            if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+                return None
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _scan_plain_state(state: Path) -> tuple[_DirKey, _CacheVersion, list[_Candidate]] | None:
+    identity = _plain_state_identity(state)
+    if identity is None:
+        return None
+    try:
+        dir_key: _DirKey = (str(state.resolve()), *identity)
+        with _RECORD_LOCK:
+            entry = _RECORD_CACHE.get(dir_key)
+            version: _CacheVersion = (
+                entry,
+                entry.generation if entry is not None else _CACHE_EPOCH,
+            )
+        candidates = _scan_state_entries(state)
+    except OSError:
+        return None
+    return (dir_key, version, candidates) if _plain_state_identity(state) == identity else None
+
+
+def _same_record(info: os.stat_result, opened: os.stat_result) -> bool:
+    expected, actual = _stat_token(info), _stat_token(opened)
+    return expected == actual
+
+
+def _read_guarded_record(path: Path, info: os.stat_result) -> runs.Record | None:
+    try:
+        reader = _open_record_file(path)
+        if reader is None:
+            return None
+        with reader:
+            opened = os.fstat(reader.fileno())
+            if not _same_record(info, opened):
+                return None
+            raw = reader.read()
+            if _stat_token(os.fstat(reader.fileno())) != _stat_token(opened):
+                return None
+    except OSError:
+        # The original loader decides readability when the guarded read cannot be used.
+        return None
+    return admission._decode_record(raw)
+
+
+def _load_record_miss(
+    path: Path, info: os.stat_result | None
+) -> tuple[runs.Record | None, _CachedRecord | None]:
+    try:
+        if info is not None and (record := _read_guarded_record(path, info)) is not None:
+            cloned = _clone_record(record)
+            return record, (_stat_token(info), cloned) if cloned is not None else None
+        record = runs._load(path)
+    except (ValueError, TypeError, AttributeError):
+        return None, None
+    return (record if isinstance(record.id, str) else None), None
+
+
+def _lookup_cached_records(
+    dir_key: _DirKey, candidates: Sequence[_Candidate]
+) -> tuple[dict[str, runs.Record], bool]:
+    hits: dict[str, runs.Record] = {}
+    with _RECORD_LOCK:
+        entry = _RECORD_CACHE.get(dir_key)
+        if entry is None:
+            return hits, False
+        _RECORD_CACHE.move_to_end(dir_key)
+        for name, info in candidates:
+            cached = entry.records.get(name)
+            if info is not None and cached is not None and cached[0] == _stat_token(info):
+                entry.records.move_to_end(name)
+                hits[name] = cached[1]
+        return hits, len(entry.records) != len(hits)
+
+
+def _update_dir_cache(
+    dir_key: _DirKey,
+    version: _CacheVersion,
+    hits: Mapping[str, runs.Record],
+    newly_loaded: dict[str, _CachedRecord],
+) -> None:
+    """Prune deleted entries and commit records if the cache version still matches."""
+    global _CACHE_EPOCH
+    with _RECORD_LOCK:
+        current = _RECORD_CACHE.get(dir_key)
+        expected_entry, expected_version = version
+        if current is None:
+            if expected_entry is not None or _CACHE_EPOCH != expected_version or not newly_loaded:
+                return
+            current = _DirCache(generation=0, records=OrderedDict())
+            _RECORD_CACHE[dir_key] = current
+        elif current is not expected_entry or current.generation != expected_version:
+            return
+        for stale in [k for k in current.records if k not in hits and k not in newly_loaded]:
+            del current.records[stale]
+        for name, item in newly_loaded.items():
+            current.records[name] = item
+            current.records.move_to_end(name)
+            if len(current.records) > _MAX_RECORDS_PER_DIR:
+                current.records.popitem(last=False)
+        if not current.records:
+            _RECORD_CACHE.pop(dir_key, None)
+            _CACHE_EPOCH += 1
+            return
+        current.generation += 1
+        _RECORD_CACHE.move_to_end(dir_key)
+        if len(_RECORD_CACHE) > _MAX_STATE_DIRS:
+            _RECORD_CACHE.popitem(last=False)
+            _CACHE_EPOCH += 1
+
+
+def _load_readable_cached(layout: Layout) -> tuple[list[runs.Record], list[str]]:
+    """Stat-validated per-workspace cache preserving runs.load_readable(layout) semantics."""
+    # Windows file ctime is creation time and cannot detect an in-place edit with restored mtime.
+    if os.name == "nt":
+        return runs.load_readable(layout)
+    if runs.load_readable is not _DEFAULT_LOAD_READABLE or runs._load is not _DEFAULT_RUN_LOAD:
+        return runs.load_readable(layout)
+    state = layout.state.absolute()
+    scan = _scan_plain_state(state)
+    if scan is None:
+        return runs.load_readable(layout)
+
+    dir_key, version, candidates = scan
+    hits, has_stale = _lookup_cached_records(dir_key, candidates)
+    records: list[runs.Record] = []
+    bad_files: list[str] = []
+    newly_loaded: dict[str, _CachedRecord] = {}
+    for name, info in candidates:
+        if (cached := hits.get(name)) is not None:
+            if (cloned := _clone_record(cached)) is not None:
+                records.append(cloned)
+                continue
+            del hits[name]
+            has_stale = True
+            info = None
+        record, cache_entry = _load_record_miss(state / name, info)
+        if record is None:
+            bad_files.append(name)
+        else:
+            records.append(record)
+            if cache_entry is not None:
+                newly_loaded[name] = cache_entry
+    if (len(hits) != len(candidates) or has_stale) and _plain_state_identity(state) != dir_key[1:]:
+        return runs.load_readable(layout)
+    if newly_loaded or has_stale:
+        _update_dir_cache(dir_key, version, hits, newly_loaded)
+    return sorted(records, key=lambda r: r.id), sorted(bad_files)
+
 
 _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected"})
 _RUN_EVENTS = frozenset(
@@ -392,7 +630,7 @@ def listing(layout: Layout) -> http_base.Reply:
     # are not strings, is left out of the list and counted in ``unreadable``. The scheduler skips a
     # file it cannot read (one slot, one daily start, a ``held`` note); a record whose text fields
     # are not strings it tracks like any other.
-    readable, bad_files = runs.load_readable(layout)
+    readable, bad_files = _load_readable_cached(layout)
     saved = [item for item in readable if _texts_are_strings(item)]
     unreadable = len(bad_files) + len(readable) - len(saved)
     records = [item for item in saved if item.status in ("running", "queued")]
@@ -569,7 +807,7 @@ def _module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str 
 
 
 def reply(layout: Layout, run_id: str) -> http_base.Reply:
-    readable, bad_files = runs.load_readable(layout)
+    readable, bad_files = _load_readable_cached(layout)
     if f"{run_id}.json" in bad_files:
         # A run whose own record cannot be read is an error, not an answer: the page is told in
         # words, and the cause (the exception's class, not its text or path) goes to the log.
