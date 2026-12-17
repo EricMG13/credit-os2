@@ -23,6 +23,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Not verified:** The weekly full repository suite and browser configurations outside the scoped proof.
 - W4 adds Tracing a figure, The parts, What you get, and narrow text. The [W4 landing record](https://github.com/EricMG13/credit-os2/pull/944) records Chrome and Edge browser coverage, the NVIDIA L4 comparison with main, and the scoped rendering review.
 - B4 switches interactive sign-in to invite codes and personal passcodes. The [B4 landing record](https://github.com/EricMG13/credit-os2/pull/945) records migration, renewal, route and live browser checks on disposable account stores. The office rollout and physical Windows work-PC check remain separate.
+- B5 adds the Admin Accounts screen for issuing invites and resets, changing profile types, and enabling or disabling an account. See the [B5 landing record](https://github.com/EricMG13/credit-os2/pull/946) for browser and scoped test coverage.
 
 ## 2026-12-17 — Parallel host driver (#937)
 
