@@ -13,6 +13,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from account_fixtures import make_account
 from test_passcode_store import NOW
 
 from deploy_workflow.accounts import store
@@ -30,10 +31,7 @@ def scrypt(passcode: str, salt: bytes) -> bytes:
 
 
 def reader(db: sqlite3.Connection, number: int) -> store.Account:
-    return store.register_reader(
-        db, tenant_id=f"t-{number}", object_id=f"o-{number}", name=f"Reader {number}",
-        email=f"reader{number}@example.org", given_name=None, family_name=None, now=NOW,
-    )  # fmt: skip
+    return make_account(db, f"Reader {number}", f"reader{number}@example.org", now=NOW)
 
 
 def files_bytes(folder: Path) -> bytes:
