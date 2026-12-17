@@ -149,23 +149,32 @@ def _sanitized_rows(rows: Any) -> list[dict[str, Any]]:
     return [row for row in map(_sanitize_activity_row, rows) if row is not None]
 
 
-def _strip_call_costs(calls: Any) -> None:
-    if not isinstance(calls, list):
-        return
-    for call in calls:
-        if isinstance(call, dict):
-            call.pop("settled_usd", None)
+def _calls_without_costs(calls: list[Any]) -> list[Any]:
+    return [
+        {key: value for key, value in call.items() if key != "settled_usd"}
+        if isinstance(call, dict)
+        else call
+        for call in calls
+    ]
 
 
 def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
+    """Replace the shared execution record in each enriched evidence mapping."""
     for record in runs.values():
         if not isinstance(record, dict):
             continue
         evidence = record.get("evidence")
-        run_record = evidence.get("record") if isinstance(evidence, dict) else None
-        if isinstance(run_record, dict):
-            run_record.pop("cap", None)
-            _strip_call_costs(run_record.get("calls"))
+        if not isinstance(evidence, dict):
+            continue
+        run_record = evidence.get("record")
+        if not isinstance(run_record, dict):
+            continue
+        visible = dict(run_record)
+        visible.pop("cap", None)
+        calls = visible.get("calls")
+        if isinstance(calls, list):
+            visible["calls"] = _calls_without_costs(calls)
+        evidence["record"] = visible
 
 
 def _strip_activity_js_payload(raw: bytes) -> bytes | None:

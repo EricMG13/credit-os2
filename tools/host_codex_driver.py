@@ -31,6 +31,8 @@ from threading import Event, Lock, current_thread, main_thread
 from types import FrameType
 from typing import Any, BinaryIO, overload
 
+from deploy_vii import registry
+
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
 VISIBLE_BYTES = 4096
@@ -215,7 +217,6 @@ DISABLED_FEATURES = (
     "workspace_dependencies",
 )
 SCOPE_FILE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
-_NOT_CP5_FAN_IN = frozenset({"CP-5", "CP-6", "CP-8", "CP-MEMO", "CP-MODEL", "CP-OS"})
 KNOWN_EVENTS = {
     "thread.started",
     "turn.started",
@@ -2164,18 +2165,18 @@ def _validate_manifest_tasks(
     tasks = record.get("instructions")
     if not isinstance(tasks, dict):
         raise TypeError("launcher manifest has no instructions object")
-    expected_audits = (
-        {
-            "CP-5Q" + m.removeprefix("CP-").replace("-", "")
-            for m in modules
-            if m not in _NOT_CP5_FAN_IN
-        }
-        if record.get("cp5_hybrid") is True and "CP-5" in modules
-        else set()
+    hybrid = record.get("cp5_hybrid", False)
+    if not isinstance(hybrid, bool):
+        raise TypeError("launcher manifest has an invalid cp5_hybrid flag")
+    mode = record.get("cp5_hybrid_mode")
+    if mode is not None and (not hybrid or mode not in ("layer", "per_module")):
+        raise ValueError("launcher manifest has an invalid cp5_hybrid_mode")
+    expected = (
+        registry.hybrid_order(modules, mode="layer" if mode == "layer" else "per_module")
+        if hybrid
+        else modules
     )
-    non_audit = {k for k in tasks if not k.startswith("CP-5Q")}
-    audit_keys = set(tasks) - non_audit
-    if non_audit != set(modules) or audit_keys != expected_audits:
+    if any(map(registry.is_audit_id, modules)) or set(tasks) != set(expected):
         raise ValueError("launcher manifest instructions differ from the Modules: line")
     return tasks
 
@@ -2281,11 +2282,12 @@ def _launch_batches(
         directory = manifest.parent.resolve()
         if run_directory is not None and directory != run_directory:
             raise ValueError(f"Manifest folder differs from --out: {directory} != {run_directory}")
-        if limit is None:
-            record = _read_record(manifest, "Launcher manifest")
-            tasks = _validate_manifest_tasks(modules, record)
-            limit = len(tasks) * 3
+        tasks = _validate_manifest_tasks(modules, _read_record(manifest, "Launcher manifest"))
         requests = _requests(lines, directory)
+        if any(request.module not in tasks for request in requests):
+            raise ValueError("launcher answer request names a task outside the manifest")
+        if limit is None:
+            limit = len(tasks) * 3
         if driver.answer_batch(requests, limit, batch):
             return 2
 

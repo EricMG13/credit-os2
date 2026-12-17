@@ -16,10 +16,19 @@ from test_qa_s9_hybrid import ORDER, Hybrid
 
 from deploy_vii import registry
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, ModuleEstimate, Run
+from deploy_workflow import handoff_contract
 from deploy_workflow.credit_os.evidence import run_hashes
 from deploy_workflow.handoff_contract import HEADINGS, HandoffTask
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_cp5_plan, cpos_custom, cpos_launch
+from deploy_workflow.model import handoff as live_handoff
+from deploy_workflow.owners import (
+    cpos,
+    cpos_cp5_audit,
+    cpos_cp5_plan,
+    cpos_custom,
+    cpos_launch,
+    cpos_launch_prompts,
+)
 from deploy_workflow.owners.cpos_launch_host import LIVE_READING
 from deploy_workflow.owners.cpos_launch_prompts import (
     CP5_AUDIT_TEXT,
@@ -29,6 +38,8 @@ from deploy_workflow.owners.cpos_launch_prompts import (
 )
 
 HEAD = "| # | Severity | Finding | Quoted text |\n| --- | --- | --- | --- |"
+LAYER_HEAD = "| # | Module | Severity | Finding | Quoted text |\n| --- | --- | --- | --- | --- |"
+LAYER_MARK = b"CP-5 layer audit contract v1"
 LIMIT = "The margin view rests on group figures only, which changes the margin conclusion."
 TABLE_ISSUE = (
     "Write `### Audit findings` as a table: the header `| # | Severity | Finding | Quoted text |`, "
@@ -84,6 +95,110 @@ def test_audit_id_predicate_requires_a_string_with_the_audit_prefix():
     assert not registry.is_audit_id(None)
     assert not registry.is_audit_id("CP-5")
     assert not registry.is_audit_id("source-CP-5Q2A")
+
+
+def test_layer_registry_accounts_for_each_selected_cp5_producer_once():
+    expected = (  # D-02
+        (
+            "CP-5QL1",
+            {"CP-0", "CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-DR", "CP-NEWS", "CP-L10"},
+        ),
+        ("CP-5QL2", {"CP-2", "CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-2H"}),
+        ("CP-5QL3", {"CP-3", "CP-3C", "CP-3D"}),
+        ("CP-5QL4", {"CP-4", "CP-4C"}),
+    )
+    assert registry.CP5_AUDIT_LAYERS == expected
+    assert registry.LAYER_AUDIT_IDS == frozenset(audit for audit, _ in expected)
+    registered = [module for _, layer in registry.CP5_AUDIT_LAYERS for module in layer]
+    catalog = tuple(module.module_id for module in registry.modules())
+    assert sorted(registered) == sorted(registry.audited(catalog))
+    assert registry.layer_audits(("CP-0",)) == ()
+    with pytest.raises(ValueError, match="CP-UNKNOWN"):
+        registry.layer_audits(("CP-UNKNOWN", "CP-5"))
+
+
+def test_layer_audits_follow_the_last_selected_producer_and_skip_empty_layers():
+    planned = ("CP-0", "CP-2G", "CP-L10", "CP-NEWS", "CP-2D", "CP-4C", "CP-5", "CP-6", "CP-8")
+    assert registry.layer_audits(planned) == (
+        ("CP-5QL1", ("CP-0", "CP-L10", "CP-NEWS")),
+        ("CP-5QL2", ("CP-2G", "CP-2D")),
+        ("CP-5QL4", ("CP-4C",)),
+    )
+    assert registry.hybrid_order(planned, mode="layer") == (
+        "CP-0",
+        "CP-2G",
+        "CP-L10",
+        "CP-NEWS",
+        "CP-5QL1",
+        "CP-2D",
+        "CP-5QL2",
+        "CP-4C",
+        "CP-5QL4",
+        "CP-5",
+        "CP-6",
+        "CP-8",
+    )
+    assert registry.hybrid_order(planned) == registry.hybrid_order(planned, mode="per_module")
+
+
+def test_layer_dependencies_only_put_audits_on_the_cp5_fan_in():
+    producers = {
+        "CP-0": set(),
+        "CP-1": {"CP-0"},
+        "CP-2": {"CP-1"},
+        "CP-4": {"CP-2"},
+        "CP-5": {"CP-0", "CP-1", "CP-2", "CP-4"},
+        "CP-6": {"CP-5"},
+    }
+    assert registry.hybrid_dependencies(producers, mode="layer") == {
+        **producers,
+        "CP-5QL1": {"CP-0", "CP-1"},
+        "CP-5QL2": {"CP-2"},
+        "CP-5QL4": {"CP-4"},
+        "CP-5": {"CP-0", "CP-1", "CP-2", "CP-4", "CP-5QL1", "CP-5QL2", "CP-5QL4"},
+    }
+    assert registry.hybrid_dependencies(producers) == registry.hybrid_dependencies(
+        producers, mode="per_module"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "marker", "layer", "audit"),
+    [
+        ("CP-5QL1", LAYER_MARK, True, True),
+        ("CP-5QL1", CP5_AUDIT_TEXT.encode(), False, False),
+        ("CP-5QL10", LAYER_MARK, False, False),
+        ("CP-5QL10", CP5_AUDIT_TEXT.encode(), False, True),
+        ("CP-1", LAYER_MARK, False, False),
+    ],
+)
+def test_audit_markers_are_versioned_by_exact_task_id(module, marker, layer, audit):
+    assert registry.audit_id("CP-L10") == "CP-5QL10"
+    assert registry.is_audit_id("CP-5QL10")
+    assert not registry.is_layer_audit_id("CP-5QL10")
+    assert handoff_contract.is_layer_audit_task(module, marker) is layer
+    assert handoff_contract.is_audit_task(module, marker) is audit
+    system = live_handoff._module_system(
+        marker, searching=False, looking=False, compact=False, module_id=module
+    )
+    assert ("Answer with `### Audit findings` only" in system) is audit
+
+
+def test_live_efforts_accept_layer_and_legacy_audit_ids():
+    executor = live_handoff.HandoffExecutor.__new__(live_handoff.HandoffExecutor)
+    executor.config = live_handoff.CONFIGS[CONFIG]
+    efforts = {"CP-5QL1": "high", "CP-5QL10": "medium"}
+    assert executor._validate_efforts(efforts) == efforts
+
+
+def test_layer_prompts_use_the_layer_contract_and_preserve_the_limitation_rule():
+    audit = cpos_launch_prompts.CP5_LAYER_AUDIT_TEXT
+    cp5 = cpos_launch_prompts.CP5_LAYER_HYBRID_BLOCK
+    assert audit.startswith(LAYER_MARK.decode() + ".\n\n")
+    assert all(line in audit for line in LAYER_HEAD.splitlines())
+    assert audit.endswith(cpos_launch_prompts.DECLARED_LIMITATION_RULE)
+    assert all(term in cp5 for term in ("CP-5QL1", "CP-5QL4", "## Sources", "across layers"))
+    assert cp5.endswith(cpos_launch_prompts.DECLARED_LIMITATION_RULE)
 
 
 def test_audit_prefix_in_a_source_name_does_not_hide_its_hash(tmp_path):
@@ -417,6 +532,99 @@ def test_judged_refuses_a_response_that_is_not_utf8_and_a_task_not_sent_one_hand
             cpos_cp5_audit.judged(_task("CP-5Q0", handoffs=handoffs), good)
 
 
+def _layer_table(*rows: str) -> str:
+    return "\n".join(("### Audit findings", "", LAYER_HEAD, *rows, ""))
+
+
+@pytest.mark.parametrize("preamble", ["---\nvalue: true\n---", "## Findings", "Summary."])
+def test_layer_table_rejects_content_before_findings(preamble):
+    issues = cpos_cp5_audit.layer_audit_issues({"CP-0": "Ready."}, preamble + "\n" + _layer_table())
+    assert issues
+
+
+@pytest.mark.parametrize("severity", ["Critical", "Major", "Minor"])
+def test_layer_audit_grades_the_limitations_of_the_named_module(severity):
+    handoffs = {"CP-0": _handoff(f"- {LIMIT}"), "CP-1": _handoff("None.", LIMIT)}
+    row = f"| 1 | CP-0 | {severity} | Narrow scope. | {LIMIT} |"
+    issues = cpos_cp5_audit.layer_audit_issues(handoffs, _layer_table(row))
+    if severity == "Minor":
+        assert issues == ()
+    else:
+        assert any("limitation" in issue.lower() for issue in issues)
+    other_row = row.replace("CP-0", "CP-1")
+    assert cpos_cp5_audit.layer_audit_issues(handoffs, _layer_table(other_row)) == ()
+
+
+@pytest.mark.parametrize("severity", ["Critical", "Major"])
+@pytest.mark.parametrize("quote", ["covenant data. No lease", "Stable ... covenant data. No lease"])
+def test_layer_audit_rejects_fault_quotes_crossing_declared_limitations(severity, quote):
+    handoffs = {"CP-0": _handoff("- No covenant data.\n- No lease data.")}
+    row = f"| 1 | CP-0 | {severity} | Check the scope. | {quote} |"
+    (issue,) = cpos_cp5_audit.layer_audit_issues(handoffs, _layer_table(row))
+    assert "declared limitation" in issue
+    minor = _layer_table(row.replace(severity, "Minor"))
+    assert cpos_cp5_audit.layer_audit_issues(handoffs, minor) == ()
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| 1 | CP-0 | Minor | Check the leverage. | Leverage was 4.2x. |",
+        "| 1 | CP-2 | Minor | Check the leverage. | Ready. |",
+        "| 1 |  | Minor | Check the leverage. | Ready. |",
+        "| 1 | CP-0 | Severe | Check the leverage. | Ready. |",
+        "| 1 | CP-0 | Minor | | Ready. |",
+        "| 1 | CP-0 | Minor | Check the leverage. | |",
+        "| 1 | CP-0 | Minor | Check the leverage. | Ready. | Extra |",
+    ],
+)
+def test_layer_audit_rejects_invalid_row_cells_and_quotes_from_another_module(row):
+    handoffs = {"CP-0": "Ready.", "CP-1": "Leverage was 4.2x."}
+    assert cpos_cp5_audit.layer_audit_issues(handoffs, _layer_table(row))
+
+
+def test_layer_audit_accepts_escaped_pipes_and_exact_passages_with_gaps():
+    handoffs = {"CP-0": "Net leverage | 4.2x\nNet debt was $300m at close."}
+    row = r"| 1 | CP-0 | Major | Check these figures. | Net leverage \| 4.2x ... $300m |"
+    assert cpos_cp5_audit.layer_audit_issues(handoffs, _layer_table(row)) == ()
+
+
+@pytest.mark.parametrize("severity", ["Major", "Minor"])
+def test_layer_audit_requires_forward_gaps_between_quote_fragments(severity):
+    handoffs = {"CP-0": "Debt was $10m. Cash was $5m."}
+    forward = _layer_table(f"| 1 | CP-0 | {severity} | Check the units. | Debt was ... $5m |")
+    assert cpos_cp5_audit.layer_audit_issues(handoffs, forward) == ()
+    for quote in ("Cash was ... $10m", "$5m ... Debt was"):
+        audit = _layer_table(f"| 1 | CP-0 | {severity} | Check the units. | {quote} |")
+        (issue,) = cpos_cp5_audit.layer_audit_issues(handoffs, audit)
+        assert "source order" in issue
+
+
+def test_live_draft_validation_uses_the_layer_contract_even_for_one_handoff(tmp_path):
+    task = _task("CP-5QL1", LAYER_MARK, handoffs={"CP-0": b"Ready."})
+
+    def analytical_check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
+        raise AssertionError("audit draft reached the analytical handoff checker")
+
+    tools = live_handoff.ModuleTools(
+        task, tmp_path, analytical_check, audit_check=cpos_cp5_audit.judged
+    )
+    assert tools._checked_task_issues(_layer_table().encode()) == ()
+    assert tools._checked_task_issues(_table().encode())
+    bad_divider = f"### Audit findings\n{LAYER_HEAD.splitlines()[0]}\n{HEAD.splitlines()[1]}\n"
+    assert tools._checked_task_issues(bad_divider.encode())
+
+
+def test_layer_judge_decodes_each_handoff_and_requires_at_least_one():
+    task = _task("CP-5QL1", LAYER_MARK, handoffs={"CP-0": b"Ready.", "CP-1": b"Leverage was 4.2x."})
+    row = "| 1 | CP-1 | Major | Check the leverage. | Leverage was 4.2x. |"
+    response = _layer_table(row).encode()
+    assert cpos_cp5_audit.judged(task, response) == ()
+    assert cpos_cp5_audit.judged(task, b"\xff") == ("The response must be UTF-8 Markdown.",)
+    with pytest.raises(ValueError, match="CP-5QL1.*at least one handoff"):
+        cpos_cp5_audit.judged(replace(task, handoffs={}), response)
+
+
 # ---------------------------------------------------------------- cpos_cp5_plan
 
 
@@ -455,7 +663,9 @@ def _texts(head: str) -> dict[str, bytes]:
 def test_with_audits_layout(run, scoped):
     head = "CP-5 head\n"
     note = UPSTREAM_SCOPE_NOTE.format(lines="- CP-1: T1.4.") if scoped else ""
-    got = cpos_cp5_plan.with_audits(run, _texts(head), ("CP-0", "CP-1", "CP-5"), note)
+    got = cpos_cp5_plan.with_audits(
+        run, _texts(head), ("CP-0", "CP-1", "CP-5"), note, mode="per_module"
+    )
     assert list(got) == ["CP-0", "CP-1", "CP-5", "CP-5Q0", "CP-5Q1"]
     assert got["CP-0"] == b"zero"
     assert got["CP-5"] == f"{head}{CP5_HYBRID_BLOCK}{METHOD_MARK}METHOD TEXT".encode()
@@ -537,7 +747,9 @@ def test_a_custom_estimate_adds_audit_cost_only_to_the_cp5_row(
     base = cpos_custom.estimate(done, compared=False, high={"CP-1"}, hold=Decimal("1.20"))
     *other_rows, cp5 = base.rows
     assert cp5.measured
-    got = cpos_cp5_plan.audited_estimate(base, ordered, run, ({"CP-1"}, Decimal("1.20")), _Refused)
+    got = cpos_cp5_plan.audited_estimate(
+        base, ordered, run, ({"CP-1"}, Decimal("1.20")), _Refused, mode="per_module"
+    )
     extra, expected_added = expected
     assert got is not None
     assert got.rows == (*other_rows, replace(cp5, figure=cp5.figure + extra, added=expected_added))
@@ -556,10 +768,13 @@ def test_a_preset_is_priced_like_a_custom_selection_then_only_checked(run, monke
     preset = _preset(run)
     sent = ({"CP-0"}, Decimal("0.50"))
     _caps(monkeypatch, exact)  # a sum equal to the cap fits
-    assert cpos_cp5_plan.audited_estimate(None, ordered, preset, sent, _Refused) is None
+    assert (
+        cpos_cp5_plan.audited_estimate(None, ordered, preset, sent, _Refused, mode="per_module")
+        is None
+    )
     _caps(monkeypatch, exact - Decimal("0.01"))
     with pytest.raises(_Refused) as refused:
-        cpos_cp5_plan.audited_estimate(None, ordered, preset, sent, _Refused)
+        cpos_cp5_plan.audited_estimate(None, ordered, preset, sent, _Refused, mode="per_module")
     assert str(refused.value) == (
         f"CP-5 hybrid: the modules and 2 audits are estimated at USD {base.total + audits} and "
         f"one call holds USD {base.hold}, USD {exact} in all, over the "
