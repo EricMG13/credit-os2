@@ -678,11 +678,7 @@ export function AccountsSection({
                 label="Account"
                 className={admin ? "w-[17%]" : undefined}
               />
-              <Table.Head
-                id="profile"
-                label="Profile"
-                className={admin ? "w-[20%]" : undefined}
-              />
+              <Table.Head id="profile" label="Profile" className={admin ? "w-[20%]" : undefined} />
               {admin ? <Table.Head id="email" label="Email" className="w-[21%]" /> : null}
               <Table.Head
                 id="status"
