@@ -429,6 +429,9 @@ class _HostedSession:
         self._host = host
         self.session_id = raw.session_id
 
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._raw, name)
+
     def on(self, handler: Callable[[Any], None], /) -> Callable[[], None]:
         return self._raw.on(handler)
 
@@ -443,17 +446,14 @@ class _HostedSession:
     async def disconnect(self) -> None:
         with self._host.operation():
             await self._raw.disconnect()
-            if self._host.sessions.get(self.session_id) is self:
-                del self._host.sessions[self.session_id]
 
 
-@dataclass
+@dataclass(eq=False)
 class _HostedClient:
     client: IqClient
     starting: asyncio.Task[None]
     last_used: float = field(default_factory=lambda: monotonic())
     users: set[asyncio.Task[Any]] = field(default_factory=set)
-    sessions: dict[str, _HostedSession] = field(default_factory=dict)
     calls: int = 0
     retirement: asyncio.Future[bool] | None = None
     stopping: asyncio.Task[None] | None = None
@@ -463,7 +463,7 @@ class _HostedClient:
         return getattr(self.client, name)
 
     def idle(self, now: float, idle_s: float) -> bool:
-        if not self.starting.done() or self.sessions or self.calls:
+        if not self.starting.done() or self.calls:
             return False
         if any(not task.done() for task in self.users):
             return False
@@ -509,9 +509,7 @@ class _HostedClient:
             return self._opened(await self.client.resume_session(session_id, **options))
 
     def _opened(self, raw: IqSession) -> _HostedSession:
-        session = _HostedSession(raw, self)
-        self.sessions[session.session_id] = session
-        return session
+        return _HostedSession(raw, self)
 
     def use(self, task: asyncio.Task[Any]) -> None:
         if task not in self.users:
@@ -526,7 +524,7 @@ class _HostedClient:
 class Runtime:
     """Own the IQ client processes on a single event loop.
 
-    An account's client is active while an acquiring task, session or SDK call is live.
+    An account's client is active while an acquiring task or SDK call is live.
     Client state belongs to the loop. Admission to the loop and the unusable-account
     set are also read from request threads and use the thread lock.
     """
