@@ -1,12 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type ComponentType,
-} from "react";
+import { Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -18,65 +10,27 @@ import { LandingPage } from "../../clean-sheet/LandingPage";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { AdminConsole } from "../../clean-sheet/AdminConsole";
 import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
-import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
-import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
 import { CostRolePending, CostVisibility } from "./costVisibility";
 import { useGlobalPaletteItems } from "./paletteBridge";
+import {
+  AccountSettings,
+  Coverage,
+  HelpPage,
+  ReportLibrary,
+  ReportReader,
+  RunActivity,
+  RunProgress,
+  SignalLive,
+  StartRun,
+  routeOf,
+  type Route,
+} from "./connectedRoutes";
 
-type PageFile<P> = { default: ComponentType<P> };
-
-/**
- * A page kept in its own file, asked for once. Asked for ahead and already answered when first
- * drawn, it is drawn in that drawing, or fails in it, with no loading state between; React keeps a
- * loading state it has shown on screen for 300 ms however soon the file arrives. Drawn before the
- * answer, it waits on that same request as any lazy page does.
- */
-function page<P extends object>(load: () => Promise<ComponentType<P>>) {
-  type Answer = (file: (file: PageFile<P>) => void, failed: (failure: unknown) => void) => void;
-  let asked: Promise<PageFile<P>> | undefined;
-  let answered: Promise<PageFile<P>> | undefined;
-  // React draws an answer already given only when `then` answers as it is called.
-  const answer = (then: Answer) => {
-    answered = { then } as unknown as Promise<PageFile<P>>;
-  };
-  const ask = () => {
-    if (asked) return asked;
-    asked = load().then((component) => ({ default: component }));
-    asked.then(
-      (file) => {
-        answer((loaded) => {
-          loaded(file);
-        });
-      },
-      (failure: unknown) => {
-        answer((_, failed) => {
-          failed(failure);
-        });
-      },
-    );
-    return asked;
-  };
-  return Object.assign(
-    lazy(() => answered ?? ask()),
-    { ask },
-  );
-}
-
-const ReportLibrary = page(() => import("./LibraryIndex").then((file) => file.ReportLibrary));
-const AccountSettings = page(() =>
-  import("./AccountSettings").then((file) => file.AccountSettings),
-);
-const HelpPage = page(() => import("./HelpPage").then((file) => file.HelpPage));
-const Coverage = page(() => import("./Coverage").then((file) => file.Coverage));
-const ReportReader = page(() => import("./ReportLibrary").then((file) => file.ReportReader));
-const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
-const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
-const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
-const SignalLive = page(() => import("../signal/live/SignalLive").then((file) => file.SignalLive));
+export { preloadPage } from "./connectedRoutes";
 
 /** `bleed`: the page is drawn edge to edge, so the loading state takes the padding the shell left out. */
 function LoadingPage({ bleed = false }: { bleed?: boolean }) {
@@ -117,84 +71,6 @@ const START_ACTION = { href: "/start", label: "Start run" };
 
 function assign(path: string) {
   window.location.assign(path);
-}
-
-function reportFolder(path: string) {
-  const segment = /^\/report\/([^/]+)\/?$/.exec(path)?.[1];
-  if (!segment) return null;
-  try {
-    const folder = decodeURIComponent(segment);
-    return !/[^\p{Letter}\p{Number}_. -]/u.test(folder) && folder !== "." && folder !== ".."
-      ? folder
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
-
-type Route =
-  | { kind: "workspace" | "settings" | "help"; signal: boolean }
-  | { kind: "landing" }
-  | { kind: "admin" }
-  | { kind: "library" }
-  | { kind: "coverage" }
-  | { kind: "run-list" }
-  | { kind: "run"; id: string }
-  | { kind: "report"; id: string }
-  | { kind: "start" }
-  | { kind: "signal" }
-  | { kind: "missing" };
-
-/** `signal`: the server hosts Signal and this is not a read-only preview; without it /signal is no page. */
-function routeOf(path: string, signal: boolean, signedIn = false): Route {
-  if (signedIn && (path === "/workspace" || path === "/workspace/"))
-    return { kind: "workspace", signal };
-  if (path === "/landing" || path === "/landing/") return { kind: "landing" };
-  if (path === "/admin" || path === "/admin/") return { kind: "admin" };
-  if (path === "/settings" || path === "/settings/") return { kind: "settings", signal };
-  if (path === "/help" || path === "/help/") return { kind: "help", signal };
-  if (path === "/" || path === "/index.html") return { kind: "library" };
-  if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
-  if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
-  if (path === "/start" || path === "/start/") return { kind: "start" };
-  if (signal && (path === "/signal" || path === "/signal/")) return { kind: "signal" };
-  const run = RUN.exec(path)?.[1];
-  if (run) return { kind: "run", id: run };
-  const report = reportFolder(path);
-  return report ? { kind: "report", id: report } : { kind: "missing" };
-}
-
-function preloadWithData(chunk: { ask: () => Promise<unknown> }, address: string) {
-  const drop = trackAhead(address);
-  return chunk.ask().then(
-    () => undefined,
-    () => {
-      drop();
-    },
-  );
-}
-
-/**
- * Ask for the file that draws this route. For the library, reports, and coverage, start their
- * first data request in parallel with loading the page file, evicting it if the chunk fails.
- */
-export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
-  watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
-  const route = routeOf(path, signal && !readOnly);
-  const unloaded = () => undefined;
-  if (route.kind === "library") return preloadWithData(ReportLibrary, LIBRARY_ADDRESS);
-  if (route.kind === "report") return preloadWithData(ReportReader, snapshotAddress(route.id));
-  if (route.kind === "coverage") return preloadWithData(Coverage, COVERAGE_META_ADDRESS);
-  if (route.kind === "settings") return AccountSettings.ask().catch(unloaded);
-  if (route.kind === "help") return HelpPage.ask().catch(unloaded);
-  if (readOnly) return Promise.resolve();
-  if (route.kind === "start") return StartRun.ask().catch(unloaded);
-  if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
-  if (route.kind === "run") return RunProgress.ask().catch(unloaded);
-  if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
-  return Promise.resolve();
 }
 
 /**

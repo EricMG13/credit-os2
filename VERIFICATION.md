@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Connected startup and Coverage first paint
+
+- **Scope.** Base `a2f974b923`, measured combined tree `35531044e26fb96b7ed04e648d8cb3d5a6a8a55e`. Route code and initial data now start alongside the shell. Coverage starts its default query from the metadata revision and transfers it once to the matching Monitor request.
+- **Matched Chromium traces.** Codex Cloud, Chromium `156.0.8078.79`, warmed synthetic Northbridge, 1440×900, three cold samples per route and profile at both revisions. In the combined run, Coverage and Library desktop LCP medians were 420→408 and 508→504 ms. Fast 3G with 4× CPU medians were 5,356→4,680 and 5,544→4,664 ms. Coverage's throttled metadata-to-query initiation gap fell from 1,997 to 10 ms, with one initial POST in every candidate navigation. Traces are in `bench.BiZ2rUJV` and `final/bench.m8P7wBTv` in the [Codex Cloud session](codex://threads/6b2323d4-b0e0-83ed-bd53-a02213143067).
+- **Cloud checks.** The production build, 483 focused Vitest cases, four bundle-split checks, the scoped quality gate, and the synthetic Chromium journey passed on the measured combined tree. The base failed the early-query regression. Reinstating unconditional cancellation reproduced the adopted-query `AbortError`. The confidence review checked query identity, revision recovery, session end and failed route imports. Populated Coverage and Library screenshots matched at 1440×900 and 390×844.
+- **Not verified:** Standalone timings for this slice, checks on the latest target revision, the full repository suite, branded Chrome, the Impeccable launcher and production performance. The combined build also contains the stacked Overview changes.
+
 ## 2026-12-16 — Interactive Credit Snapshot ICS-10 follow-up
 
 - **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.

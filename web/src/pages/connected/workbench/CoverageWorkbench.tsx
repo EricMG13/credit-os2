@@ -38,6 +38,7 @@ import {
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
   listViews,
+  monitorQuerySpec,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
 import type {
@@ -239,16 +240,14 @@ function buildQuerySpec(
   queryMode: "issuers" | "instruments",
   activeSort: ViewState["screener"]["sort"] | undefined,
 ) {
-  return {
-    snapshotRevision,
+  return monitorQuerySpec(snapshotRevision, {
     scope: selection.scope.selector,
     recommendationReference: selection.reference.selector,
     periodKey,
-    ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
-    ...(activeSort ? { sort: activeSort } : {}),
-    cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
+    mode: queryMode === "instruments" ? queryMode : undefined,
+    sort: activeSort,
     filter: filterAst({ ...selection.filters, heatmap: undefined }),
-  };
+  });
 }
 
 function derivePendingFlags(
