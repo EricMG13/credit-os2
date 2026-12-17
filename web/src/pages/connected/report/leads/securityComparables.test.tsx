@@ -137,7 +137,9 @@ it("draws the signed reference delta once at whole-bp precision and traces the w
   const limitations = within(trace).getByRole("region", { name: "Limitations" });
   const gap = within(limitations).getByText("Reference loan · Δ vs reference").closest("li");
   if (!gap) throw new Error("Missing issuer reference delta gap");
-  expect(within(gap).getByText("Not supplied: reference observation", { exact: true })).toBeVisible();
+  expect(
+    within(gap).getByText("Not supplied: reference observation", { exact: true }),
+  ).toBeVisible();
 });
 
 it("switches the pinned issuer, its table rows, deltas and scatter to the exact reference", () => {

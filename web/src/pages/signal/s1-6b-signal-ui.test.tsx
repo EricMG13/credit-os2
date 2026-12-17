@@ -166,7 +166,8 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     );
     const time = within(screen.getByRole("combobox", { name: "Time window" }));
     expect(time.getByRole("option", { name: "All" })).toBeInTheDocument();
-    for (const w of SIGNAL_WINDOWS) expect(time.getByRole("option", { name: w })).toBeInTheDocument();
+    for (const w of SIGNAL_WINDOWS)
+      expect(time.getByRole("option", { name: w })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Filters", expanded: false }));
     const market = within(screen.getByRole("group", { name: "Market filter" }));
     for (const m of SIGNAL_MARKETS) expect(market.getByRole("button", { name: m })).toBeVisible();

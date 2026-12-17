@@ -472,7 +472,9 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   await dialog.waitFor();
   if (paidPreview) {
     await dialog
-      .getByText(/\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu)
+      .getByText(
+        /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+      )
       .waitFor();
     await dialog.getByRole("button", { name: "Start run", exact: true }).waitFor();
     assert.doesNotMatch(await dialog.innerText(), /USD/);

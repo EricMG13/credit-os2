@@ -359,7 +359,9 @@ it("U20-02 gives one missing-document instruction and preserves the ready transi
   expect(inspect).toHaveAccessibleDescription(/documents?|files?/iu);
   expect(advance).toHaveAccessibleDescription(/documents?|files?/iu);
   expect(
-    screen.getAllByText(/\b(?:no documents yet|(?:add|choose|upload) at least one(?: issuer)? (?:document|file))\b/iu),
+    screen.getAllByText(
+      /\b(?:no documents yet|(?:add|choose|upload) at least one(?: issuer)? (?:document|file))\b/iu,
+    ),
   ).toHaveLength(1);
 
   await fillDocuments(new File(["filing"], "a.txt", { type: "text/plain" }), "2025-03-31");

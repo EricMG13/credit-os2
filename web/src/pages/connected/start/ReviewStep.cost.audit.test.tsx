@@ -82,7 +82,9 @@ describe("E-ST-05 cost line", () => {
     const { submit, cost } = show({});
     expect(submit).toBeEnabled();
     expect(cost).toContain("Submit opens a confirmation.");
-    expect(cost).toMatch(/\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu);
+    expect(cost).toMatch(
+      /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+    );
     expect(cost).not.toMatch(/starts and stops at its run limit/iu);
     expect(cost).not.toMatch(/USD/);
   });

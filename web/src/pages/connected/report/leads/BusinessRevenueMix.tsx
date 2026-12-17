@@ -49,7 +49,13 @@ function GrowthBadge({ change }: { change: Movement }) {
   );
 }
 
-function GrowthBar({ change: { growth, difference }, maximum }: { change: Movement; maximum: number }) {
+function GrowthBar({
+  change: { growth, difference },
+  maximum,
+}: {
+  change: Movement;
+  maximum: number;
+}) {
   const sign = changeSign(difference);
   return (
     <span className={cx("block", track.divergingTrack)} aria-hidden="true">

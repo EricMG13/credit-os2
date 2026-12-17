@@ -403,7 +403,9 @@ function Group({
                   )}
                   <Strip row={row} axis={axis} width={width} />
                   {row.drawing.kind === "strip" && row.drawing.issuer === null && (
-                    <p className="text-small wrap-anywhere text-text-secondary">{issuerWords(row)}</p>
+                    <p className="text-small wrap-anywhere text-text-secondary">
+                      {issuerWords(row)}
+                    </p>
                   )}
                 </li>
               ))}

@@ -116,7 +116,9 @@ describe("Signal selection indicators", () => {
     expect(choice).toHaveClass("border-border-control", "text-text-primary");
     chooseKind("News");
     expect(choice).toHaveDisplayValue("News");
-    expect(within(choice).getByRole("option", { name: "News", selected: true })).toBeInTheDocument();
+    expect(
+      within(choice).getByRole("option", { name: "News", selected: true }),
+    ).toBeInTheDocument();
   });
 
   it("marks pressed reading controls and moves the leading edge with the selected story", () => {
@@ -389,14 +391,11 @@ describe("Top or Latest", () => {
 describe("the kind filter", () => {
   it("offers All, Regulatory cases, News, Rating actions, Research and Filings, All selected", () => {
     show("/signal/main/feed/for-you");
-    expect(within(kindChoice()).getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "All",
-      "Regulatory cases",
-      "News",
-      "Rating actions",
-      "Research",
-      "Filings",
-    ]);
+    expect(
+      within(kindChoice())
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["All", "Regulatory cases", "News", "Rating actions", "Research", "Filings"]);
     expect(kindChoice()).toHaveDisplayValue("All");
   });
 

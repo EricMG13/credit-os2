@@ -152,9 +152,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
       const root = document.querySelector(mounting ? "#root" : "#signal-content");
       const activePanel = () => root.querySelector('section[aria-label="Feed results"]');
       const sampleRoot =
-        stage === "search" || stage === "clear search" || stage === "order"
-          ? activePanel()
-          : root;
+        stage === "search" || stage === "clear search" || stage === "order" ? activePanel() : root;
       if (!sampleRoot) throw new Error(`Missing sample root for ${stage}`);
       const listSelector = "#signal-content .cs-sig-tile.divide-y";
       const liveSelector = '#signal-content [aria-live="polite"]';

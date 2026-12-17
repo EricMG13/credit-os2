@@ -20,8 +20,7 @@ const MARKETS = [
   "Distressed & LME",
 ];
 
-const filters = (expanded: boolean) =>
-  page().getByRole("button", { name: "Filters", expanded });
+const filters = (expanded: boolean) => page().getByRole("button", { name: "Filters", expanded });
 const headlines = () =>
   page()
     .getAllByRole("article")

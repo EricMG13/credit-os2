@@ -84,8 +84,9 @@ it.each(["Reader", "print"] as const)(
 it("preserves maturity years, basis points, zero and unpriced rows in relative value", () => {
   draw(withRelativeValue);
   const chart = within(screen.getByRole("region", { name: "Relative value" }));
-  const peerWithoutPrice = within(chart.getByRole("table", { name: "Relative value table" }))
-    .getByRole("row", { name: /Peer B/ });
+  const peerWithoutPrice = within(
+    chart.getByRole("table", { name: "Relative value table" }),
+  ).getByRole("row", { name: /Peer B/ });
   expect(within(peerWithoutPrice).getByRole("textbox", { name: "Maturity Peer B" })).toHaveValue(
     "30-Jun-33",
   );
@@ -112,11 +113,13 @@ it("labels the unconverted maturity wall scale near its figure and preserves all
 
   const wall = within(screen.getByRole("region", { name: /^Maturity wall(?! chart$)/i }));
   const figure = wall.getByRole("region", { name: "Maturity wall chart" });
-  const basis = wall.queryAllByText(/(?:native|original) currenc(?:y|ies)|unconverted/i).find(
-    (label) =>
-      figure.contains(label) ||
-      (label.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-  );
+  const basis = wall
+    .queryAllByText(/(?:native|original) currenc(?:y|ies)|unconverted/i)
+    .find(
+      (label) =>
+        figure.contains(label) ||
+        (label.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    );
   expect.soft(basis).toBeVisible();
 
   fireEvent.click(wall.getByRole("button", { name: "Table" }));
