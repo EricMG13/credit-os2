@@ -198,12 +198,15 @@ describe("LeverageChart", () => {
   it.each(["reader", "print"] as const)(
     "omits unwritten Downside from the historical figure in %s",
     (view) => {
-      draw((payload) => {
-        withLeverage(payload, "adj_ebitda");
-        payload.model.periods = payload.model.periods.filter(
-          ({ group }) => group === "historic" || group === "ltm",
-        );
-      }, view === "reader" ? "reader" : "edit");
+      draw(
+        (payload) => {
+          withLeverage(payload, "adj_ebitda");
+          payload.model.periods = payload.model.periods.filter(
+            ({ group }) => group === "historic" || group === "ltm",
+          );
+        },
+        view === "reader" ? "reader" : "edit",
+      );
       if (view === "print") {
         act(() => {
           window.dispatchEvent(new Event("beforeprint"));
