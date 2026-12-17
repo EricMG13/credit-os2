@@ -18,6 +18,7 @@ import { copilotEfforts, copilotPairVerified, refusalLines } from "./plain";
 import {
   PREFLIGHT_GUIDANCE,
   type FormStep,
+  type IntakeEditTarget,
   STEPPER_STEPS,
   STEP_TOTAL,
   FORM_STEP_KEYS,
@@ -73,7 +74,7 @@ type IntakePanelsProps = {
   focusHeading: boolean;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onApprove: (value: boolean) => void;
-  onEdit: (step: FormStep) => void;
+  onEdit: (step: IntakeEditTarget) => void;
   onModules: (modules: string[]) => void;
   onSubmit: () => void;
   onAdvance: (event: SubmitEvent<HTMLFormElement>) => void;

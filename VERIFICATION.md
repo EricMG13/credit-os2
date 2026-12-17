@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Start Run draft preservation (#896)
+
+- Start Run counts a carried-file exclusion as an input edit and uses the existing issuer-field comparison before a different-issuer reset. Cancelling preserves the draft in both reproduced cases. No draft or paid submission is created by the confirmation.
+- The independent review and the scoped Chrome, Edge and test results are recorded in the [landing checklist](https://github.com/EricMG13/credit-os2/pull/896).
+- **Not verified:** Live or paid issuer runs and the full weekly suite.
+
 ## 2026-12-17 — W3 front-page explainer (#793)
 
 - The owner approved landing W3 through #793 under a 2,900-line cap and updating the AI chapter to say “Approve the run summary.” The Start Run ruling supplies the pathway, modules and Submit wording.
@@ -986,14 +992,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
 - Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
 
-## 2026-12-16 — Interactive Credit Snapshot ICS-10 / F-1 stack (#810, #812, #817, #823, #826, #832, #835; on #809)
-- **Scope:** `ICS-10` ruling and taste rules (F1-S0); Reader and print parity with an Edit-only trace layer, managed text-edit keys, schema guard (F1-S1); editable Tab 1 cards, Capital structure and Relative value with exact `Mid` (F1-S2a/b); Tabs 2-4 Reader purity, rubric Basis edit, print pagination (F1-S3); retained-data pytest and the `proof:snapshot` browser proof in `checks.yml` (F1-S4); review defects and rendered-pixel polish (F1-S5). Heads: #810 `73db5dede`, #812 `36155e8e1`, #817 `a657305fc`, #823 `710fd5bf4`, #826 `2f2524733`, #832 `7330a5c53`, #835 `91916fd2e`; each PR's base is the PR before it, #810 on #809 (`911d046b1`).
-- **Real-data scope:** `tests/test_credit_snapshot_retained_tdg.py` and the retained page in `proof:snapshot` assemble retained FY2024 TransDigm handoffs (`CP-0`, `CP-1`, `CP-2`, `CP-2G`) offline. This is outdated evidence, not a live run, provider cost USD 0. The synthetic Northbridge case is separate and labelled synthetic.
-- **Gates:** `checks.yml` 12 of 12 on #809, #810, #812, #817, #823 (Edge motion flake rerun), #826 and #832, including Chrome and Edge `proof:snapshot` on #832; cloud `fast-tests.yml` 11 of 11 on #809 and on the #832 tip. #835 gates pending at the time of writing.
-- **Reviews:** per-slice Gemini `mx-precise` plus Claude Opus task reviews, one fix round each (F1-S1 two); `/security-review` on the `checks.yml` and proof-script change: pass. Cumulative confidence review and sweep discovery (Gemini `mx-autonomous`): four confirmed defects, repaired in F1-S5. F1-S5 was written by Claude after the Gemini writer quota failed six times, then reviewed by Claude (1 Medium Prettier, fixed). Whole-branch review by Gemini `mx-architect`: pending at the time of writing.
-- [Archived per-slice F1 task records](https://github.com/EricMG13/credit-os2/blob/d6066574432a59a618d89c86a4791c572ce06d93/VERIFICATION.md)
-- **Named gap:** no Codex seat (owner routed Claude and Gemini only).
-- **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
-- Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
+[Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
 
 [Archived verification for #868](https://github.com/EricMG13/credit-os2/blob/bb1cf7bb370eb9e0b72ce407355294cdfcb9d3d6/VERIFICATION.md) remains in the prior ledger revision.
