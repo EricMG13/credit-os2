@@ -459,7 +459,7 @@ export function DocumentFields({
               : "Optional. Continue reads the documents too."}
           </p>
         </div>
-        <p role="status" className="text-small text-text-small-strong empty:hidden">
+        <p role="status" className="text-small text-text-small-strong empty:sr-only">
           {view.read && view.documentRows.length > 0 ? (
             <span key={view.inspections}>
               {documentsRead(view.shownDocs.length, view.ignored.size, unreadShown(view))}
