@@ -124,17 +124,26 @@ def test_compare_every_grade_with_every_mapped_value():
     }
     assert GRADE_DIRECTIONS == grade_directions
     assert ACTION_BIAS_DIRECTIONS == action_bias_directions
+    pairs = 0
+    agree_total = 0
+    differ_total = 0
     for grade, (direction, agrees_count) in expected.items():
         agrees = 0
         for value, model_side in action_bias_directions.items():
+            pairs += 1
             assert model_direction(ModelCall("Action bias", value)) == model_side
             result = compare(grade, ModelCall("Action bias", value))
             if direction == model_side:
                 assert result == Agrees(direction)
                 agrees += 1
+                agree_total += 1
             else:
                 assert result == Differs(direction, value)
+                differ_total += 1
         assert agrees == agrees_count
+    assert pairs == 45
+    assert agree_total == 15
+    assert differ_total == 30
 
 
 def test_no_model_call_for_a_sizing_line_none_and_unmapped():
