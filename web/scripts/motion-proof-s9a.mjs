@@ -35,7 +35,7 @@ function installScreenerProbe(installProbe, animationCounts, motionState) {
   if (!window.__motionProbe) installProbe(animationCounts, motionState);
   const ready = new MutationObserver(() => {
     const table = document.querySelector(':is(table, [role="table"])[aria-label="Screener table"]');
-    if (!table?.querySelector('input[aria-label="Select all visible rows"]:enabled')) return;
+    if (!table?.querySelector('input[aria-label="Select all matching rows"]:enabled')) return;
     ready.disconnect();
     window.__s9aMountAnimationCount = animationCounts(
       document.getAnimations(),
@@ -60,7 +60,7 @@ async function screener(page, theme) {
   await page.locator("html[data-theme=" + theme + "]").waitFor();
   const workspace = page.getByRole("region", { name: "Screener workspace", exact: true });
   const table = workspace.getByRole("table", tableName);
-  await table.getByRole("checkbox", { name: "Select all visible rows" }).waitFor();
+  await table.getByRole("checkbox", { name: "Select all matching rows" }).waitFor();
   assert.equal(
     await workspace.locator("table, thead, tbody, tr, th, td").count(),
     0,
@@ -139,7 +139,7 @@ async function checkWindow(page, table, frame) {
   assert.match(key, /table "Screener table":/);
   const accessibleRows = key.split("\n").filter((line) => /^\s*- row /.test(line));
   assert.equal(accessibleRows.length, initiallyRendered + 1);
-  assert.match(accessibleRows[0], /Select all visible rows.*Issuer.*Sector/);
+  assert.match(accessibleRows[0], /Select all matching rows.*Issuer.*Sector/);
   for (let i = 1; i <= initiallyRendered; i++)
     assert.match(accessibleRows[i], new RegExp("Select Issuer " + String(i).padStart(3, "0")));
 
@@ -241,7 +241,7 @@ async function readExport(page, label) {
 }
 
 async function checkLiveActions(page, table, frame, issuerName, issuerKey) {
-  const selectAll = table.getByRole("checkbox", { name: "Select all visible rows" });
+  const selectAll = table.getByRole("checkbox", { name: "Select all matching rows" });
   const firstRow = table.getByRole("row").nth(1);
   await frame.focus();
   for (const control of [

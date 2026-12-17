@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -294,6 +295,7 @@ const STAGE_LEGEND = [
 ] as const;
 
 function StageBadgeLegend() {
+  const legendId = useId();
   return (
     <div
       role="group"
@@ -303,20 +305,17 @@ function StageBadgeLegend() {
       {STAGE_LEGEND.map(([letter, meaning, detail]) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
-            aria-label={`${letter}: ${meaning} — ${detail}`}
+            aria-describedby={`${legendId}-${letter}`}
             className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-small-strong outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
-            <span
-              title={`${letter}: ${meaning} — ${detail}`}
-              className="inline-flex items-center gap-1"
-            >
-              <span
-                aria-hidden="true"
-                className="inline-flex min-w-5 items-center justify-center rounded-ds-xs border border-border-hairline bg-surface-subtle px-1 text-caption font-semibold text-text-primary"
-              >
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-flex min-w-5 items-center justify-center rounded-ds-xs border border-border-hairline bg-surface-subtle px-1 text-caption font-semibold text-text-primary">
                 {letter}
-              </span>
+              </span>{" "}
               <span>{meaning}</span>
+            </span>
+            <span id={`${legendId}-${letter}`} hidden>
+              {detail}
             </span>
           </TooltipTrigger>
         </Tooltip>
@@ -424,9 +423,8 @@ export function LibraryTable({
     // Anything drawn above the wrapper (legend, notice, filter bar as it wraps) moves its top.
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     if (box.current) resizes?.observe(box.current);
-    if (box.current?.firstElementChild?.nextElementSibling) {
-      resizes?.observe(box.current.firstElementChild.nextElementSibling);
-    }
+    const table = box.current?.querySelector("table");
+    if (table) resizes?.observe(table);
     for (
       let above = box.current?.parentElement?.previousElementSibling;
       above;
@@ -498,7 +496,8 @@ export function LibraryTable({
     box,
     count: display.length,
     scrollToIndex: rowWindow.scrollToIndex,
-    drawn: `${String(rowWindow.start)}:${String(rowWindow.end)}`,
+    start: rowWindow.start,
+    end: rowWindow.end,
   });
 
   return (
@@ -543,23 +542,26 @@ export function LibraryTable({
           className='min-w-0 overflow-auto outline-focus-ring [overflow-anchor:none] [&_tbody_tr:has([role="rowheader"]_button[aria-expanded])]:cursor-pointer [&_tbody_tr:has([role="rowheader"]_button[aria-expanded]):hover]:bg-surface-subtle/50 [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring'
           {...keys}
         >
-          <div aria-hidden="true" style={{ height: rowWindow.before }} />
-          <DataTable
-            label="Library"
-            columns={columns}
-            rows={slice}
-            rowId={(shown) => shown.id}
-            sort={sort}
-            onSortChange={(next) => {
-              setSort(toLibrarySort(next));
-            }}
-            rowHeight={36}
-            stickyHeader
-            fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
-            rowCount={display.length + 1}
-            rowIndex={ariaIndex}
-          />
-          <div aria-hidden="true" style={{ height: rowWindow.after }} />
+          {/* Keep the scroll range while the spacers and React Aria's rows commit separately. */}
+          <div style={{ minHeight: rowWindow.contentHeight }}>
+            <div aria-hidden="true" style={{ height: rowWindow.before }} />
+            <DataTable
+              label="Library"
+              columns={columns}
+              rows={slice}
+              rowId={(shown) => shown.id}
+              sort={sort}
+              onSortChange={(next) => {
+                setSort(toLibrarySort(next));
+              }}
+              rowHeight={36}
+              stickyHeader
+              fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+              rowCount={display.length + 1}
+              rowIndex={ariaIndex}
+            />
+            <div aria-hidden="true" style={{ height: rowWindow.after }} />
+          </div>
         </div>
       </div>
     </>
