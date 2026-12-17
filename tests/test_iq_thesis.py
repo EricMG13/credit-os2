@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 
@@ -155,16 +156,33 @@ def test_non_owner_is_forbidden_and_writes_nothing(db, draft):
     assert rows(db) == before
 
 
-def test_unknown_idea_is_a_lookup_error(db, draft):
+@pytest.mark.parametrize("idea_id", (99, 2**63, "1"))
+def test_unknown_idea_is_a_lookup_error(db, draft, idea_id):
     before = rows(db)
     for read in (thesis.idea, thesis.versions):
         with pytest.raises(LookupError):
-            read(db, 99)
+            read(db, idea_id)
     for rev in (1, 99, "1"):
-        for change in writes(db, 99, rev=rev, actor_id=8).values():
+        for change in writes(db, idea_id, rev=rev, actor_id=8).values():
             with pytest.raises(LookupError), write(db):
                 change()
             assert rows(db) == before
+
+
+@pytest.mark.parametrize("operation", ("version", "publish"))
+def test_adaptable_idea_id_is_refused(db, draft, operation):
+    other = create(db, owner_id=8)
+    if operation == "publish":
+        with write(db):
+            writes(db, other.id, rev=1, actor_id=8)["version"]()
+    ids = iter((draft.id, other.id, other.id))
+    idea_id = SimpleNamespace(__conform__=lambda protocol: next(ids))
+    before = rows(db)
+    with pytest.raises(LookupError), write(db):
+        writes(db, idea_id, rev=1)[operation]()
+    assert rows(db) == before
+    if operation == "version":
+        assert thesis.versions(db, other.id) == ()
 
 
 def test_checks_run_in_one_order(db, draft):
@@ -290,14 +308,15 @@ def test_issuer_limits(db, draft):
     assert [list(version.issuers) for version in thesis.versions(db, draft.id)] == list(valid)
 
 
-def test_topic_limits(db, draft):
+@pytest.mark.parametrize("invalid_owners", ((0, True, "7"), (2**63,)), ids=("type", "range"))
+def test_topic_limits(db, draft, invalid_owners):
     before = rows(db)
     invalid = ([], list(range(1, 52)), [3, 3], [0], [-1], [True], ["3"])
     for topic_ids in invalid:
         with pytest.raises(thesis.InvalidValue, match="topic_ids"), write(db):
             writes(db, draft.id, rev=1)["topics"](topic_ids=topic_ids)
         assert rows(db) == before
-    for owner_id in (0, True, "7"):
+    for owner_id in invalid_owners:
         with pytest.raises(thesis.InvalidValue, match="owner_id"):
             create(db, owner_id=owner_id)
         assert rows(db) == before
