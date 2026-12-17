@@ -17,6 +17,7 @@ from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
 from deploy_workflow.model import copilot
 from deploy_workflow.model.budget import BudgetError
+from deploy_workflow.model.copilot_adapter import _TOOL_FINISH
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.model.turn import dump_json, load_json
 
@@ -214,6 +215,72 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
         (hold_id, late),
     )
     return _sum_money(Decimal(row[0]) for row in rows)
+
+
+def _hold(row: sqlite3.Row) -> Hold:
+    settled = row["settled_usd"]
+    first_at = row["first_settled_at"]
+    return Hold(
+        id=row["id"],
+        account_id=row["account_id"],
+        message_id=row["message_id"],
+        month=row["month"],
+        model=row["model"],
+        cap=row["cap"],
+        allowance=row["allowance"],
+        context_tokens=row["context_tokens"],
+        usd=Decimal(row["usd"]),
+        settled_usd=Decimal(settled) if settled is not None else None,
+        first_settled_at=datetime.fromisoformat(first_at) if first_at is not None else None,
+        state=row["state"],
+        forced=bool(row["forced"]),
+    )
+
+
+def _all_requests_priced(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
+    if turn["unkeyed_usage"] or turn["last_finish"] in _TOOL_FINISH:
+        return False
+    events = turn["usage_events"]
+    charge_count, priced_count = db.execute(
+        "SELECT count(*), count(usd) FROM charges WHERE hold_id = ?", (turn["id"],)
+    ).fetchone()
+    if charge_count != events or priced_count != events:
+        return False
+
+    # Retries can add several events to one request. Every interval must contain usage.
+    previous = -1
+    count = 0
+    for number, before in db.execute(
+        "SELECT n, usage_before FROM authorisations WHERE hold_id = ? ORDER BY n",
+        (turn["id"],),
+    ):
+        count += 1
+        if number != count or before <= previous:
+            return False
+        previous = before
+    return count == turn["host_requests"] and previous < events
+
+
+def _settle_hold(
+    db: sqlite3.Connection, turn: sqlite3.Row, at: str, *, forced: bool
+) -> sqlite3.Row:
+    amount = None
+    if turn["host_requests"] == 0:
+        state = "released"
+    elif forced or not _all_requests_priced(db, turn):
+        state = "unknown"
+    else:
+        state = "settled"
+        amount = money_text(_charge_amount(db, turn["id"], late=False))
+
+    updated: sqlite3.Row = db.execute(
+        """UPDATE holds
+           SET state = ?, settled_usd = ?, first_settled_at = coalesce(first_settled_at, ?),
+               forced = ?
+           WHERE id = ? RETURNING *""",
+        (state, amount, at if amount is not None else None, forced, turn["id"]),
+    ).fetchone()
+    return updated
 
 
 def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> sqlite3.Row | None:
@@ -468,17 +535,18 @@ class Spend:
         db: sqlite3.Connection,
         target: sqlite3.Row,
         at: str,
-        previous: tuple[str, Decimal],
+        previous: tuple[str, Decimal | None],
     ) -> None:
         account_id = target["account_id"]
         if self.cumulative(db, target["id"]) > Decimal(target["usd"]):
             _open_stop(db, account_id, ABOVE_HOLD, None, at)
 
+        # A terminal transition checks the hold's month even if its total did not rise.
         month, before = previous
         budget = self.budget(db, account_id, month)
         if budget is not None:
             after = self.month_total(db, account_id, month)
-            if after > before and after >= budget[0]:
+            if after >= budget[0] and (before is None or after > before):
                 _open_stop(db, account_id, BUDGET, month, at)
 
     def open_stops(self, db: sqlite3.Connection, account_id: int | None = None) -> tuple[Stop, ...]:
@@ -586,3 +654,45 @@ class Spend:
                 forced=False,
             )
             return Sent(analyst, replace(answer, hold_id=hold_id), hold)
+
+    def finish(  # noqa: PLR0913 - signature fixed by plan Task 17
+        self,
+        db: sqlite3.Connection,
+        message_id: int,
+        state: str,
+        *,
+        cause: str | None = None,
+        forced_unknown: bool = False,
+        now: datetime,
+    ) -> Hold:
+        """End an answer and settle its hold inside the caller's write transaction."""
+        if state not in chat._ANSWER_ENDS:
+            raise ValueError("A finished answer requires a terminal state.")
+        with chat._savepoint(db):
+            turn = db.execute(
+                """SELECT h.*, m.state AS message_state, m.host_requests,
+                          m.usage_events, m.unkeyed_usage, m.last_finish
+                   FROM holds AS h JOIN messages AS m
+                       ON m.hold_id = h.id AND m.id = h.message_id
+                   WHERE m.id = ?""",
+                (message_id,),
+            ).fetchone()
+            if turn is None:
+                raise chat.Missing("Hold not found.")
+            if turn["state"] != "held":
+                return _hold(turn)
+
+            # Recovery writes the terminal event before asking us to settle the hold.
+            if turn["message_state"] != state:
+                chat.set_state(db, message_id, state, cause=cause, now=now)
+            at = utc_text(now)
+            forced = turn["host_requests"] > 0 and (
+                forced_unknown or state == "interrupted" or bool(turn["forced"])
+            )
+            updated = _settle_hold(db, turn, at, forced=forced)
+            self._check_charge(db, updated, at, (updated["month"], None))
+            return _hold(updated)
+
+    def stop(self, db: sqlite3.Connection, session_id: str, *, now: datetime) -> chat.Message | None:
+        """Request Stop inside the caller's write transaction."""
+        return chat.request_stop(db, session_id)
