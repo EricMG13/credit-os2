@@ -31,6 +31,26 @@ export function financialCell(cell: string) {
     .join("; ");
 }
 
+type TableProps = { lead: LeadProps; table: Table; heading: string; numeric: ReadonlySet<number> };
+
+export function FinancialPublishedTable({ lead, table, heading, numeric }: TableProps) {
+  return (
+    <PublishedTable
+      table={table}
+      heading={`${heading} table`}
+      pathway={lead.run.pathway}
+      numeric={numeric}
+      region
+      traceAt={(line) => traceKey(lead.entry, line)}
+      rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
+      drawCell={(_column, cell) => {
+        const drawn = financialCell(cell);
+        return drawn === cell ? undefined : drawn;
+      }}
+    />
+  );
+}
+
 export function financialTable(
   lead: LeadProps,
   table: Table,
@@ -42,19 +62,7 @@ export function financialTable(
   return {
     sectionLines: slotSections(lead.entry, lines),
     content: (
-      <PublishedTable
-        table={table}
-        heading={`${heading} table`}
-        pathway={lead.run.pathway}
-        numeric={numeric}
-        region
-        traceAt={(line) => traceKey(lead.entry, line)}
-        rowHref={(line) => evidencePath(lead.run.folder, lead.entry, line)}
-        drawCell={(_column, cell) => {
-          const drawn = financialCell(cell);
-          return drawn === cell ? undefined : drawn;
-        }}
-      />
+      <FinancialPublishedTable lead={lead} table={table} heading={heading} numeric={numeric} />
     ),
   };
 }

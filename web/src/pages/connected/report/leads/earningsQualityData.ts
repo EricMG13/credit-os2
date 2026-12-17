@@ -187,6 +187,17 @@ function explicitMoney(cell: string): ExplicitMoney | null {
   };
 }
 
+function basisNotesOf(table: Table, basisAt: number): string[] {
+  return [
+    ...new Set(
+      table.rows.flatMap((row) => {
+        const text = basisAt < 0 ? "" : (row.cells[basisAt] ?? "").trim();
+        return text && !namesSource(text) ? [readerText(text)] : [];
+      }),
+    ),
+  ];
+}
+
 /** An exact CP-1D typed bridge: signed USD changes move the total; explicit not-credited amounts do not. */
 function readExplicitBridge(entry: OutputEntry, table: Table, heading: string): Bridge | BridgeGap {
   const amountAt = table.headers.indexOf("Amount");
@@ -314,14 +325,7 @@ function readExplicitBridge(entry: OutputEntry, table: Table, heading: string): 
       stated,
       heading,
     );
-  const notes = [
-    ...new Set(
-      table.rows.flatMap((row) => {
-        const text = basisAt < 0 ? "" : (row.cells[basisAt] ?? "").trim();
-        return text && !namesSource(text) ? [readerText(text)] : [];
-      }),
-    ),
-  ];
+  const notes = basisNotesOf(table, basisAt);
   return {
     state: "ready",
     unit,
@@ -505,12 +509,7 @@ export function readBridge(entry: OutputEntry): Bridge | BridgeGap {
     };
   });
   const notes = [
-    ...new Set(
-      table.rows.flatMap((row) => {
-        const text = basisAt < 0 ? "" : (row.cells[basisAt] ?? "").trim();
-        return text && !namesSource(text) ? [readerText(text)] : [];
-      }),
-    ),
+    ...basisNotesOf(table, basisAt),
     ...subtotalNotes,
     // A step stated after the closing amount (a sensitivity) is not drawn; it is written as the module wrote it.
     ...after.map((step) => `${step.label} ${step.text}`),
@@ -654,12 +653,7 @@ export function readLeverage(entry: OutputEntry): Leverage {
   };
 }
 
-/** The chart title the store publishes for a `Chart data:` heading ("Add-back share"), or null. */
-export function chartTitleOf(heading: string) {
-  if (!heading.startsWith("Chart data: ")) return null;
-  const name = heading.slice("Chart data: ".length).trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
+export { chartTitleOf } from "./kit/tables";
 
 /** Remove internal AB-<n> references and polish [Insufficient Information] markers on reader surfaces. */
 export function polishQualityLabel(text: string): string {
