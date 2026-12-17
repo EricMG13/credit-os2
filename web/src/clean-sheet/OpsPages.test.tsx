@@ -360,7 +360,7 @@ describe("NotificationsBell screen notifications", () => {
 });
 
 describe("AdminConsole", () => {
-  it("omits pathway USD caps and renders configured models from /connected/context", async () => {
+  it("shows configured pathways without USD caps and renders models from context", async () => {
     stubRoutes({
       "/auth/me": () =>
         Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
@@ -383,10 +383,12 @@ describe("AdminConsole", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     const shortcut = await screen.findByRole("link", { name: "RV book settings" });
     expect(shortcut).toHaveClass("min-h-8 text-text-link");
-    const caps = screen.getByRole("region", { name: "Pathway spending caps" });
-    expect((await within(caps).findAllByText("Unavailable")).length).toBeGreaterThanOrEqual(5);
-    expect(within(caps).queryByText(/USD \d/)).toBeNull();
-    expect(within(caps).getByText("Full credit assessment")).toBeVisible();
+    const pathways = screen.getByRole("region", { name: "Configured pathways" });
+    expect(within(pathways).getByRole("columnheader", { name: "Pathway" })).toBeVisible();
+    expect(within(pathways).getByRole("columnheader", { name: "Base modules" })).toBeVisible();
+    expect(within(pathways).queryByRole("columnheader", { name: /Spending cap/i })).toBeNull();
+    expect(within(pathways).queryByText(/USD|Unavailable/i)).toBeNull();
+    expect(within(pathways).getByText("Full credit assessment")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
   });
