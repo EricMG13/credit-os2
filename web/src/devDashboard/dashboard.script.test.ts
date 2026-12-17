@@ -1,11 +1,11 @@
 // The development dashboard's page script (tools/dev_dashboard/dashboard.js), run in jsdom against
 // the markup tools/dev_dashboard.py writes. Rows U21-18 of the Unslop repair audit.
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SOURCE = readFileSync(
-  fileURLToPath(new URL("../../../tools/dev_dashboard/dashboard.js", import.meta.url)),
+  path.join(import.meta.dirname, "../../../tools/dev_dashboard/dashboard.js"),
   "utf8",
 );
 
