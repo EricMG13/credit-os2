@@ -77,6 +77,19 @@ class Policy:
     notify: Notify | None
 
 
+@dataclass(frozen=True)
+class Call:
+    tool_name: str
+    arguments: object
+    registered: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _DecisionContext:
+    now: datetime
+    policy: Policy
+
+
 class OutboundRefused(Exception):
     def __init__(self, code: str) -> None:
         self.code = code
@@ -319,8 +332,23 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
 def authorise(
     db: sqlite3.Connection, turn: Turn, query: Query, *, now: datetime, policy: Policy
 ) -> int:
+    row_id = _authorise(db, turn, query, _DecisionContext(now, policy), write_on_allow=True)
+    if row_id is None:
+        raise RuntimeError("authorise must record an allowed call")
+    return row_id
+
+
+def _authorise(
+    db: sqlite3.Connection,
+    turn: Turn,
+    query: Query,
+    context: _DecisionContext,
+    *,
+    write_on_allow: bool,
+) -> int | None:
     if db.in_transaction:
         raise ValueError("authorise requires its own transaction")
+    policy = context.policy
     try:
         db.execute("BEGIN IMMEDIATE")
         replay = "SELECT outcome FROM outbound_log WHERE call_key = ?"
@@ -333,8 +361,10 @@ def authorise(
             raise OutboundRefused("no_session")
         label: Label = "public" if row[0] == "public" else "private"
         outcome = _outcome(db, label, query, policy.guard)
+        if outcome == "allowed" and not write_on_allow:
+            return None
         sentence = shown(query)
-        at = now.isoformat()
+        at = context.now.isoformat()
         tool = query.tool if query.tool in TOOLS else "unknown"
         name = _bounded(query.name, MAX_NAME_CHARS) if _text(query.name) else UNENCODABLE
         server = query.server_id if _integer(query.server_id) else None
@@ -367,3 +397,28 @@ def authorise(
         if db.in_transaction:
             db.execute("ROLLBACK")
     raise OutboundRefused("not_recorded")
+
+
+def hook_decision(
+    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, policy: Policy
+) -> Literal["allow", "deny"]:
+    """Fail closed even on unexpected errors, which the SDK would treat as no answer."""
+    try:
+        if type(call.registered) is not frozenset:
+            return "deny"
+        name = call.tool_name
+        if not _text(name) or name not in call.registered:
+            query = unknown_query(name, call.arguments)
+        else:
+            query = query_of(name, call.arguments)
+        if query is None:
+            if type(call.arguments) is dict and json_value(call.arguments):
+                return "allow"
+            return "deny"
+        _authorise(db, turn, query, _DecisionContext(now, policy), write_on_allow=False)
+    except OutboundRefused:
+        return "deny"
+    except BaseException as error:
+        safelog.error_frames(_LOG, "hook_decision", error)
+        return "deny"
+    return "allow"
