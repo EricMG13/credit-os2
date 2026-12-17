@@ -11,7 +11,7 @@ from threading import Barrier, Event
 import pytest
 
 from deploy_workflow.accounts.store import StoreError
-from deploy_workflow.iq import chat_backup
+from deploy_workflow.iq import chat_backup, chat_store
 from deploy_workflow.iq.chat_backup import BACKUP, CopyFailed, table_digests
 from deploy_workflow.iq.chat_schema import DDL_SHA256
 from deploy_workflow.iq.chat_store import ChatStore
@@ -144,14 +144,18 @@ def test_the_copy_is_made_under_the_write_lock_before_any_table(folder, store, m
     live = folder / FILE
     copy = chat_backup.verified_copy
     calls = []
+    statements = []
 
     def check_then_copy(path):
         calls.append(path)
+        assert "BEGIN IMMEDIATE" in statements
+        assert not any(sql.lstrip().upper().startswith(("CREATE", "INSERT")) for sql in statements)
         _no_chat_schema(path)
         with pytest.raises(sqlite3.OperationalError, match="database is locked"):
             _sql(path, "BEGIN IMMEDIATE")
         return copy(path)
 
+    _trace(monkeypatch, statements.append)
     monkeypatch.setattr(chat_backup, "verified_copy", check_then_copy)
     ChatStore(folder)
     assert calls == [live]
@@ -289,6 +293,21 @@ def test_second_open_writes_nothing(folder, store, monkeypatch):
     assert _file_image(backup) == original
 
 
+def test_valid_chat_schema_accepts_a_second_open(folder, store):
+    ChatStore(folder)
+    ChatStore(folder)
+
+
+def test_chat_schema_is_keyed_by_object_name():
+    assert {
+        ("index", "one_running"),
+        ("index", "one_generation"),
+        ("index", "one_charge_per_request"),
+        ("index", "one_open_stop"),
+    } <= set(chat_store._CHAT_SCHEMA)
+    assert chat_store._CHAT_SCHEMA["table", "messages"][1].startswith("CREATE TABLE messages")
+
+
 def _refused_and_kept(folder, reason):
     live = folder / FILE
     original = _file_image(live)
@@ -296,6 +315,43 @@ def _refused_and_kept(folder, reason):
         ChatStore(folder)
     assert refused.value.reason == reason
     assert _file_image(live) == original
+
+
+def test_a_planted_meta_trigger_cannot_change_slice_0_rows_during_the_install(folder, store):
+    live = folder / FILE
+    _note(store)
+    _sql(
+        live,
+        "CREATE TRIGGER planted AFTER INSERT ON meta "
+        "BEGIN UPDATE inputs SET text = 'planted'; END",
+    )
+    before = _sql(live, "SELECT id, text FROM inputs")
+
+    _refused_and_kept(folder, "not_this_build")
+
+    assert _sql(live, "SELECT id, text FROM inputs") == before
+    assert not (folder / BACKUP).exists()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE TRIGGER t BEFORE UPDATE ON holds BEGIN SELECT RAISE(IGNORE); END",
+        "CREATE INDEX extra_hold ON holds (account_id)",
+        "CREATE VIEW slice_0_view AS SELECT id FROM inputs",
+    ],
+    ids=["trigger", "index", "view"],
+)
+def test_an_extra_schema_object_is_refused(folder, store, statement):
+    ChatStore(folder)
+    _sql(folder / FILE, statement)
+    _refused_and_kept(folder, "not_this_build")
+
+
+def test_a_foreign_object_with_a_chat_index_name_is_refused_before_any_backup(folder, store):
+    _sql(folder / FILE, "CREATE TABLE one_running (id INTEGER)")
+    _refused_and_kept(folder, "not_this_build")
+    assert not (folder / BACKUP).exists()
 
 
 @pytest.mark.parametrize("partial_schema", ["table", "key", "missing_index"])
@@ -350,8 +406,10 @@ def test_reopening_through_both_stores(folder):
 
 def test_a_failed_copy_stops_with_a_plain_store_error(folder, store, monkeypatch):
     failure = CopyFailed("The copy could not be verified.")
+    calls = []
 
-    def fail(_path):
+    def fail(path):
+        calls.append(path)
         raise failure
 
     monkeypatch.setattr(chat_backup, "verified_copy", fail)
@@ -362,6 +420,7 @@ def test_a_failed_copy_stops_with_a_plain_store_error(folder, store, monkeypatch
     assert isinstance(caught.value, StoreError)
     assert not isinstance(caught.value, StoreRefused)
     live = folder / FILE
+    assert calls == [live]
     _no_chat_schema(live)
     _sql(live, "BEGIN IMMEDIATE")
 
@@ -378,6 +437,29 @@ def test_an_existing_copy_that_differs_from_the_live_file_stops_the_install(fold
 
     assert (_file_image(live), _file_image(backup)) == original
     _no_chat_schema(live)
+
+
+def test_mismatched_copy_preserves_live_bytes_with_pending_wal(folder, store, monkeypatch):
+    live = folder / FILE
+    verify = chat_backup.verified_copy
+    backup = verify(live)
+
+    with closing(sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True)) as reader:
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT count(*) FROM inputs").fetchone() == (0,)
+        _note(store)
+        assert live.with_name(FILE + "-wal").stat().st_size > 32
+        before = (_file_image(live), _file_image(backup))
+
+        def verify_after_reader_closes(path):
+            reader.close()
+            return verify(path)
+
+        monkeypatch.setattr(chat_backup, "verified_copy", verify_after_reader_closes)
+        with pytest.raises(CopyFailed, match="does not match"):
+            ChatStore(folder)
+
+        assert (_file_image(live), _file_image(backup)) == before
 
 
 def test_write_is_one_begin_immediate_and_rolls_back(folder, store, monkeypatch):
