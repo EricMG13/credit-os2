@@ -49,6 +49,7 @@ body {
 }
 
 .ground {
+  --banner-height: 84px;
   --motion-toggle-bottom: 112px;
   --motion-toggle-height: 36px;
   --front-gutter: max(40px, calc((100% - 1320px) / 2));
@@ -82,8 +83,15 @@ body {
   transition: z-index 0s 250ms;
 }
 
+.motion-toggle-rail {
+  position: absolute;
+  inset: 0 0 var(--banner-height);
+  pointer-events: none;
+}
+
 .motion-toggle {
   display: none;
+  pointer-events: auto;
   position: fixed;
   z-index: 2;
   inset: calc(var(--motion-toggle-bottom) - var(--motion-toggle-height)) var(--front-gutter) auto
@@ -108,7 +116,10 @@ body {
 }
 
 .ground[data-panel-at-toggle="true"] .motion-toggle {
-  inset-inline: var(--front-gutter) auto;
+  /* Keep the left control above the banner even before the observer moves it right. */
+  position: sticky;
+  inset-inline: auto;
+  margin-inline-start: var(--front-gutter);
 }
 
 .motion-toggle:hover {
@@ -329,7 +340,7 @@ button:disabled {
    canvas behind is fixed; each chapter is a tall section with a pinned window, and the scroll moves through it. */
 @media (min-width: 1024px) {
   .ground {
-    padding-bottom: 84px;
+    padding-bottom: var(--banner-height);
   }
 
   .form :is(h1, .lead, label, .hint, .link) {
@@ -341,7 +352,7 @@ button:disabled {
   position: absolute;
   z-index: 1;
   inset: auto 0 0;
-  height: 84px;
+  height: var(--banner-height);
   display: flex;
   align-items: center;
   gap: 24px;
@@ -861,7 +872,7 @@ button:disabled {
   .banner {
     position: relative;
     inset: auto;
-    min-height: 84px;
+    min-height: var(--banner-height);
     height: auto;
     padding: 18px 24px;
     display: grid;

@@ -110,15 +110,17 @@ function Page() {
         </div>
         <Banner />
         {wide && !signedIn && (
-          <button
-            type="button"
-            className="motion-toggle"
-            onClick={() => {
-              setAnimationPaused((paused) => !paused);
-            }}
-          >
-            {animationPaused ? "Resume animation" : "Pause animation"}
-          </button>
+          <div className="motion-toggle-rail">
+            <button
+              type="button"
+              className="motion-toggle"
+              onClick={() => {
+                setAnimationPaused((paused) => !paused);
+              }}
+            >
+              {animationPaused ? "Resume animation" : "Pause animation"}
+            </button>
+          </div>
         )}
       </main>
       {!signedIn && <Explainer narrow={!wide} onSignIn={toSignIn} onPicture={setPicture} />}
