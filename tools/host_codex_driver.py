@@ -1786,6 +1786,7 @@ class Driver:
     writer: str | None = None
     sources_folder: Path | None = None
     started: float = field(default_factory=time.monotonic, init=False)
+    _call_limit: int = field(default=3, init=False)  # One module's allowance before a batch.
     _lock: Lock = field(default_factory=Lock, init=False)
     _children: set[subprocess.Popen[bytes]] = field(default_factory=set, init=False)
     _interrupted: bool = field(default=False, init=False)
@@ -1822,7 +1823,9 @@ class Driver:
             },
         )
 
-    def call(self, request: Request, *, retry: bool, started: Event, batch: int = 1) -> None:
+    def call(
+        self, request: Request, *, retry: bool, batch: int = 1, started: Event | None = None
+    ) -> None:
         name = f"{request.module}-{request.attempt}"
         if retry:
             name += ".retry"
@@ -1840,6 +1843,7 @@ class Driver:
         if request.previous_answer is not None:
             record["previous_answer_sha256"] = request.previous_answer.digest
         result = Telemetry()
+        start_process = None if started is None else partial(self._start_process, started, result)
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="host-", dir=self.logs) as temp:
@@ -1848,6 +1852,10 @@ class Driver:
                 record["bundle_root"] = str(bundle)
                 _clear_answer_partials(request.answer.parent)
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
+                if started is None:
+                    reserved, limit = self._reserve(1)
+                    if not reserved:
+                        raise ValueError(f"max calls ({limit}) reached")
                 answer = call_codex(
                     self.route,
                     bundle,
@@ -1857,7 +1865,7 @@ class Driver:
                         allow_truncated=retry,
                         module_retry=request.attempt > 1,
                         log_dir=self.logs.resolve(),
-                        start_process=partial(self._start_process, started, result),
+                        start_process=start_process,
                     ),
                 )
             with self._lock:
@@ -1981,25 +1989,28 @@ class Driver:
                 except KeyboardInterrupt:
                     continue
 
-    def _reserve(self, count: int, limit: int) -> int:
+    def _reserve(self, count: int, limit: int | None = None) -> tuple[int, int]:
         with self._lock:
             self._check_interrupted()
-            reserved = min(count, max(0, limit - self.calls))
+            if limit is not None:
+                self._call_limit = limit
+            reserved = min(count, max(0, self._call_limit - self.calls))
             self.calls += reserved
-            return reserved
+            return reserved, self._call_limit
 
     def answer(self, request: Request, limit: int, started: Event, *, batch: int) -> None:
         try:
             self.call(request, retry=False, batch=batch, started=started)
         except TruncatedRead:
-            if not self._reserve(1, limit):
+            reserved, _ = self._reserve(1, limit)
+            if not reserved:
                 raise ValueError(f"max calls ({limit}) reached") from None
             self.call(request, retry=True, batch=batch, started=started)
         finally:
             started.set()  # A call can fail while preparing its bundle or starting Codex.
 
     def answer_batch(self, requests: Sequence[Request], limit: int, batch: int) -> bool:
-        reserved = self._reserve(len(requests), limit)
+        reserved, _ = self._reserve(len(requests), limit)
         workers = ThreadPoolExecutor(max_workers=MAX_BLOCKS)
         futures: list[Future[None]] = []
         starts: list[Event] = []

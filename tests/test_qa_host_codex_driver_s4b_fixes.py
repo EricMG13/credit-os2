@@ -1,6 +1,5 @@
 """Causal regressions for the concurrent driver at 4cf202a74."""
 
-import inspect
 import io
 import os
 import subprocess
@@ -254,6 +253,19 @@ def test_unlisted_error_has_type_and_message_in_log_and_stderr(pending, monkeypa
     assert capsys.readouterr().err == "host Codex driver: CP-1: LookupError: bundle index missing\n"
 
 
-def test_call_requires_started_event():
-    started = inspect.signature(driver.Driver.call).parameters["started"]
-    assert started.default is inspect.Parameter.empty
+def test_direct_call_at_batch_cap_starts_no_codex(pending, monkeypatch):
+    d, request = pending
+    calls = []
+
+    def fake_codex(*args):
+        calls.append(True)
+        return b"answer"
+
+    monkeypatch.setattr(driver, "call_codex", fake_codex)
+    assert d.answer_batch([request], 1, 1) is False
+
+    with pytest.raises(ValueError, match=r"^max calls \(1\) reached$"):
+        d.call(request, retry=False, started=None)
+
+    assert calls == [True]
+    assert d.calls == 1
