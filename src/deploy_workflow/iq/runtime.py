@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import Lock, Thread, current_thread
 from time import monotonic
 from types import MappingProxyType, ModuleType
-from typing import Any, Final, Literal, Protocol, TypeVar, cast
+from typing import Any, Final, Literal, Protocol, cast
 
 from deploy_workflow.model import adapter, pricing
 from deploy_workflow.model.configs import CONFIGS
@@ -277,8 +277,14 @@ class _SdkIqClient:
         self._transport = _Transport(process_exited)
         self._rpc: Any = None
         self._close_handlers: list[Callable[[], None]] = []
+        self._retired = False
+
+    def _require_active(self) -> None:
+        if self._retired:
+            raise RuntimeDied("The IQ runtime client was retired.")
 
     async def start(self) -> None:
+        self._require_active()
         try:
             await self._sdk.start()
         except (RuntimeUnavailable, SeatUnavailable, SessionNotFound):
@@ -286,6 +292,7 @@ class _SdkIqClient:
         except Exception:
             # The SDK also flattens process loss into RuntimeError with raw stderr in it.
             raise RuntimeDied("The IQ runtime could not start.") from None
+        self._require_active()
         rpc = self._raw._client
         if rpc is None:
             raise RuntimeDied("The IQ runtime connection closed.")
@@ -351,6 +358,7 @@ class _SdkIqClient:
         raise RuntimeUnavailable("pause_in_force")
 
     async def create_session(self, **options: Any) -> IqSession:
+        self._require_active()
         self._check_session(options)
         if self._raw._client is None:
             await self.start()
@@ -358,15 +366,18 @@ class _SdkIqClient:
         transport = self._transport
         with transport.classify():
             raw = cast(IqSession, await self._sdk.create_session(**options))
-            return _SdkSession(raw, transport)
+        self._require_active()
+        return _SdkSession(raw, transport)
 
     async def resume_session(self, session_id: str, **options: Any) -> IqSession:
+        self._require_active()
         self._check_session(options)
         rpc, transport = self._rpc, self._transport
         if rpc is None or self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
         with transport.classify():
             metadata = await self._raw.get_session_metadata(session_id)
+        self._require_active()
         if self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
         if metadata is None:
@@ -375,13 +386,16 @@ class _SdkIqClient:
         sdk_options = self._sdk._session_options(options)
         with transport.classify():
             raw: IqSession = await self._raw.resume_session(session_id, **sdk_options)
-            return _SdkSession(raw, transport)
+        self._require_active()
+        return _SdkSession(raw, transport)
 
     async def stop(self) -> None:
+        self._retired = True
         with self._transport.classify():
             await self._sdk.stop()
 
     async def force_stop(self) -> None:
+        self._retired = True
         with self._transport.classify():
             await self._sdk.force_stop()
 
@@ -409,18 +423,95 @@ def seat(models: list[dict[str, Any]], config_id: str) -> Seat:
     return Seat(_positive_limit(limits, "max_prompt_tokens") if isinstance(limits, dict) else None)
 
 
-T = TypeVar("T")
+class _HostedSession:
+    def __init__(self, raw: IqSession, host: _HostedClient) -> None:
+        self._raw = raw
+        self._host = host
+        self.session_id = raw.session_id
+
+    def on(self, handler: Callable[[Any], None], /) -> Callable[[], None]:
+        return self._raw.on(handler)
+
+    async def send(self, text: str, /) -> str:
+        with self._host.operation():
+            return await self._raw.send(text)
+
+    async def abort(self) -> None:
+        with self._host.operation():
+            await self._raw.abort()
+
+    async def disconnect(self) -> None:
+        with self._host.operation():
+            await self._raw.disconnect()
+            if self._host.sessions.get(self.session_id) is self:
+                del self._host.sessions[self.session_id]
 
 
 @dataclass
 class _HostedClient:
     client: IqClient
     starting: asyncio.Task[None]
-    last_used: float = field(default_factory=monotonic)
+    last_used: float = field(default_factory=lambda: monotonic())
     users: set[asyncio.Task[Any]] = field(default_factory=set)
+    sessions: dict[str, _HostedSession] = field(default_factory=dict)
+    calls: int = 0
     retirement: asyncio.Future[bool] | None = None
     stopping: asyncio.Task[None] | None = None
     forcing: bool = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.client, name)
+
+    def idle(self, now: float, idle_s: float) -> bool:
+        if not self.starting.done() or self.sessions or self.calls:
+            return False
+        if any(not task.done() for task in self.users):
+            return False
+        # The acquirer's waiter can resume before our done callback runs.
+        if self.users:
+            self.last_used = now
+        return self.last_used <= now - idle_s
+
+    @contextmanager
+    def operation(self) -> Iterator[None]:
+        if self.retirement is not None:
+            raise RuntimeDied("The IQ runtime client was retired.")
+        self.calls += 1
+        try:
+            yield
+        finally:
+            self.calls -= 1
+            self.last_used = monotonic()
+
+    async def start(self) -> None:
+        with self.operation():
+            await self.client.start()
+
+    async def stop(self) -> None:
+        await self.client.stop()
+
+    async def force_stop(self) -> None:
+        await self.client.force_stop()
+
+    def on_close(self, handler: Callable[[], None]) -> None:
+        self.client.on_close(handler)
+
+    async def list_models(self) -> list[dict[str, Any]]:
+        with self.operation():
+            return await self.client.list_models()
+
+    async def create_session(self, **options: Any) -> IqSession:
+        with self.operation():
+            return self._opened(await self.client.create_session(**options))
+
+    async def resume_session(self, session_id: str, **options: Any) -> IqSession:
+        with self.operation():
+            return self._opened(await self.client.resume_session(session_id, **options))
+
+    def _opened(self, raw: IqSession) -> _HostedSession:
+        session = _HostedSession(raw, self)
+        self.sessions[session.session_id] = session
+        return session
 
     def use(self, task: asyncio.Task[Any]) -> None:
         if task not in self.users:
@@ -435,7 +526,7 @@ class _HostedClient:
 class Runtime:
     """Own the IQ client processes on a single event loop.
 
-    An account's client is active while a task that acquired it is still running.
+    An account's client is active while an acquiring task, session or SDK call is live.
     Client state belongs to the loop. Admission to the loop and the unusable-account
     set are also read from request threads and use the thread lock.
     """
@@ -461,7 +552,7 @@ class Runtime:
         self._thread = Thread(target=self._run_loop, daemon=True, name="iq-runtime")
         self._thread.start()
 
-    def run(self, coro: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
+    def run[T](self, coro: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
         with self._lock:
             if self._closed:
                 coro.close()
@@ -471,9 +562,15 @@ class Runtime:
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self._loop)
         self._loop.set_exception_handler(self._loop_failure)
-        with asyncio.Runner(loop_factory=lambda: self._loop) as runner:
-            runner.run(self._serve())
-        asyncio.set_event_loop(None)
+        try:
+            self._loop.run_until_complete(self._serve())
+        finally:
+            # Give cooperative cancellation a turn. SDK cleanup may ignore it.
+            for task in asyncio.all_tasks(self._loop):
+                task.cancel()
+            self._loop.run_until_complete(asyncio.sleep(0))
+            self._loop.close()
+            asyncio.set_event_loop(None)
 
     @staticmethod
     def _loop_failure(_loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
@@ -493,7 +590,7 @@ class Runtime:
         self._clients.clear()
 
     def _home(self, account_id: int) -> Path:
-        return self._folder / str(account_id)
+        return self._folder / int.__repr__(account_id)
 
     def _start(self, account_id: int, config_id: str) -> _HostedClient:
         home = self._home(account_id)
@@ -527,7 +624,7 @@ class Runtime:
                 lost()
 
         starting.add_done_callback(started)
-        client.on_close(notify_close)
+        hosted.on_close(notify_close)
         return hosted
 
     async def client_for(self, account_id: int, config_id: str) -> IqClient:
@@ -553,7 +650,7 @@ class Runtime:
             raise
         if hosted.retirement is not None:
             raise RuntimeDied("The IQ runtime closed during startup.")
-        return hosted.client
+        return hosted
 
     async def seat(self, account_id: int, config_id: str) -> Seat:
         if self.unusable(account_id):
@@ -563,11 +660,11 @@ class Runtime:
         return seat(await client.list_models(), config_id)
 
     async def release_idle(self) -> None:
-        cutoff = monotonic() - self._idle_s
+        now = monotonic()
         retirements = [
             self._retire(account, hosted)
             for account, hosted in self._clients.items()
-            if hosted.starting.done() and not hosted.users and hosted.last_used <= cutoff
+            if hosted.idle(now, self._idle_s)
         ]
         await asyncio.gather(*(asyncio.shield(task) for task in retirements))
 
@@ -592,14 +689,14 @@ class Runtime:
     ) -> None:
         note = None
         if not hosted.forcing:
-            note = await _attempt("stop", hosted.client.stop(), _STOP_S)
+            note = await self._stop_within("stop", hosted.stop(), _STOP_S)
             if asyncio.current_task() is not hosted.stopping:
                 return
             if note is not None:
                 log.warning("IQ runtime stop failed for account %s (%s).", account_id, note)
                 hosted.forcing = True
         if hosted.forcing:
-            note = await self._force_stop(hosted.client)
+            note = await self._stop_within("force_stop", hosted.force_stop(), _FORCE_S)
         if note is None:
             del self._clients[account_id]
         else:
@@ -608,8 +705,10 @@ class Runtime:
             log.warning("IQ runtime is unusable for account %s.", account_id)
         pending.set_result(note is None)
 
-    async def _force_stop(self, client: IqClient) -> str | None:
-        task = self._loop.create_task(client.force_stop())
+    async def _stop_within(
+        self, name: str, operation: Coroutine[Any, Any, None], bound: float
+    ) -> str | None:
+        task = self._loop.create_task(operation)
 
         def drain(done: asyncio.Task[None]) -> None:
             if not done.cancelled():
@@ -619,7 +718,12 @@ class Runtime:
         task.add_done_callback(drain)
         try:
             # Waiting out the deadline must not depend on the SDK taking cancellation.
-            return await _attempt("force_stop", asyncio.shield(task), _FORCE_S)
+            return await _attempt(name, asyncio.shield(task), bound)
+        except asyncio.CancelledError:
+            caller = asyncio.current_task()
+            if task.cancelled() and caller is not None and not caller.cancelling():
+                return f"{name} failed: CancelledError"
+            raise
         finally:
             task.cancel()
 
@@ -632,12 +736,16 @@ class Runtime:
         return await asyncio.shield(self._retire(account_id, hosted, force=True))
 
     def unusable(self, account_id: int) -> bool:
+        if not isinstance(account_id, int) or isinstance(account_id, bool):
+            raise TypeError("An IQ account id must be an integer.")
+        if account_id <= 0:
+            raise ValueError("An IQ account id must be positive.")
         with self._lock:
             return account_id in self._unusable
 
     async def _close_client(self, account_id: int, hosted: _HostedClient) -> None:
         if not await self._retire(account_id, hosted):
-            note = await _attempt("stop", hosted.client.stop(), _STOP_S)
+            note = await self._stop_within("stop", hosted.stop(), _STOP_S)
             if note is not None:
                 log.warning("IQ runtime shutdown failed for account %s (%s).", account_id, note)
 
@@ -648,6 +756,7 @@ class Runtime:
             if not self._closed:
                 self._closed = True
                 self._loop.call_soon_threadsafe(self._shutdown.set)
-        self._thread.join(timeout=2 * _STOP_S + _FORCE_S + _JOIN_S)
+        # An in-flight idle retirement can precede shutdown's stop, force and retry.
+        self._thread.join(timeout=3 * _STOP_S + 2 * _FORCE_S + _JOIN_S)
         if self._thread.is_alive():
             raise RuntimeError("The IQ runtime event loop did not stop.")
