@@ -116,8 +116,7 @@ def offer_at_signing(
     return Offer(tuple(names), tuple(accepted))
 
 
-# Task 4 fixes the signature shared with the future monitor route.
-def check_monitor(  # noqa: PLR0913
+def check_monitor(  # noqa: PLR0913 - plan Task 4 signature (seven arguments)
     sheet: SignedSheet,
     actor_id: int,
     issuer_key: str,
