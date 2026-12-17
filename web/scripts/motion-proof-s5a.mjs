@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { ENVELOPE } from "../src/motion/tokens.ts";
-import { reducedState } from "./motion-probe.mjs";
+import { reducedState, withDisclosurePrint } from "./motion-probe.mjs";
 
 const envelopeMs = ENVELOPE.duration * 1000;
 const appearances = [
@@ -266,30 +266,7 @@ async function checkFocusRing(control) {
 async function checkPrint(scene, open, fullHeight) {
   const { trigger, panel } = scene;
   const page = trigger.page();
-  const id = await panel.getAttribute("id");
-  await trigger.evaluate((button) => {
-    button.addEventListener(
-      "click",
-      () => {
-        button.dataset.s5aPressedAt = String(performance.now());
-      },
-      { once: true },
-    );
-    button.click();
-  });
-  const midFlight = await page.waitForFunction(
-    ({ id, fullHeight }) => {
-      const height = document.getElementById(id).getBoundingClientRect().height;
-      return height > 0.5 && height < fullHeight - 0.5;
-    },
-    { id, fullHeight },
-  );
-  await midFlight.dispose();
-  await page.emulateMedia({ media: "print" });
-  try {
-    const elapsed = await trigger.evaluate(
-      (button) => performance.now() - Number(button.dataset.s5aPressedAt),
-    );
+  const reading = await withDisclosurePrint(trigger, { fullHeight, open }, async (elapsed) => {
     assert.ok(elapsed <= envelopeMs, "Print must be sampled inside the height transition");
     const printed = await panel.evaluate((node) => ({
       height: node.getBoundingClientRect().height,
@@ -304,14 +281,13 @@ async function checkPrint(scene, open, fullHeight) {
       assert.equal(printed.height, 0, "Print hides the closing panel");
     }
     return { open, elapsed, ...printed };
-  } finally {
-    await page.emulateMedia({ media: "screen" });
-    await checkState(scene, open);
-    const rested = await page.evaluate(() =>
-      window.__motionProbe.sample(document.body, undefined, { markedOnly: true }),
-    );
-    assert.deepEqual(rested.atRest, []);
-  }
+  });
+  await checkState(scene, open);
+  const rested = await page.evaluate(() =>
+    window.__motionProbe.sample(document.body, undefined, { markedOnly: true }),
+  );
+  assert.deepEqual(rested.atRest, []);
+  return reading;
 }
 
 async function findText(page, target, phrase) {
