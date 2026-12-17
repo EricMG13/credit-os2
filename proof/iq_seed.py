@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 from deploy_workflow import update_library
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.credit_os.store import issuer_groups
+from deploy_workflow.credit_os.store import issuer_groups, visual_catalogue
 from deploy_workflow.inbox import runs as scheduler_runs
 from deploy_workflow.inbox.layout import Layout
 
@@ -88,7 +88,7 @@ _SCENARIOS = {
 
 def _write(run: _Run, key: str, heading: str, *, latest: bool) -> library_store.RunWrite:
     catalogue = {"id": run.folder, "name": heading, "date": run.as_of, "latest": latest}
-    record = {
+    record: dict[str, object] = {
         "folder": run.folder,
         "runKey": run.folder,
         "runId": run.folder,
@@ -105,8 +105,9 @@ def _write(run: _Run, key: str, heading: str, *, latest: bool) -> library_store.
         "modules": {},
     }
     summary = json.dumps({field: value for field, value in record.items() if field != "modules"})
+    run_content = json.dumps({**asdict(run), "pathway": PATHWAY})
     hashes = [
-        hashlib.sha256(f"{purpose}:{summary}".encode()).hexdigest()
+        hashlib.sha256(f"{purpose}:{run_content}".encode()).hexdigest()
         for purpose in ("delivery", "workflow", "completion", "fingerprint")
     ]
     row: library_store.RunRow = {
@@ -171,9 +172,7 @@ def publish(layout: Layout, scenario: str) -> library_store.PublicationState:
     legacy = scenario.endswith("-legacy")
     if legacy and library_store.db_path(directory).exists():
         raise ValueError("A legacy fixture requires a fresh Library store.")
-    digests = update_library._build_digests(
-        update_library._method_inputs(), update_library.visual_catalogue()
-    )
+    digests = update_library._build_digests(update_library._method_inputs(), visual_catalogue())
     meta = {**digests, "runs_digest": update_library._runs_digest(layout.engine)}
     if not legacy:
         meta["case_kind_checked_by"] = digests["publisher_code_digest"]

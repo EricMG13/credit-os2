@@ -19,7 +19,8 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import inputs, store as iq_store
+from deploy_workflow.iq import inputs
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot
 

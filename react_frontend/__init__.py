@@ -1592,6 +1592,16 @@ def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
         logging.getLogger(__name__).exception("Could not bootstrap the library publication")
 
 
+def _open_iq(accounts: Path | None, layout: Layout) -> iq_routes.Deps | iq_routes.Off | None:
+    if accounts is None:
+        return None
+    try:
+        return iq_routes.Deps(iq_store.Store(accounts), layout, accounts)
+    except iq_store.StoreRefused as error:
+        logging.getLogger(__name__).error("IQ store refused: %s", error)
+        return iq_routes.Off(error.reason)
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1670,13 +1680,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
-        iq_deps: iq_routes.Deps | iq_routes.Off | None = None
-        if accounts is not None:
-            try:
-                iq_deps = iq_routes.Deps(iq_store.Store(accounts), scheduler.layout, accounts)
-            except iq_store.StoreRefused as error:
-                logging.getLogger(__name__).error("IQ store refused: %s", error)
-                iq_deps = iq_routes.Off(error.reason)
+        iq_deps = _open_iq(accounts, scheduler.layout)
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None
