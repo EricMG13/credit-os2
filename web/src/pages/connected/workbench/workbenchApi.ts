@@ -122,8 +122,9 @@ async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T>
   return readError(response);
 }
 const read = <T>(res: Response, signal?: AbortSignal) => readJson<CoverageEnvelope<T>>(res, signal);
-const readMeta = (signal: AbortSignal) =>
-  requestAhead(COVERAGE_META_ADDRESS, signal).then((res) => read<MetaPayload>(res, signal));
+async function readMeta(signal: AbortSignal) {
+  return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
+}
 
 export async function fetchCoverageMeta(signal = new AbortController().signal) {
   signal.throwIfAborted();
@@ -141,7 +142,7 @@ export async function fetchCoverageMeta(signal = new AbortController().signal) {
   }
 }
 
-function postCoverageBody(
+async function postCoverageBody(
   path: "query" | "export" | "series" | "compare",
   body: string,
   signal?: AbortSignal,
