@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import decimal
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
@@ -13,7 +14,7 @@ from typing import Any
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
-from deploy_workflow.model.budget import exact_sum
+from deploy_workflow.model.budget import BudgetError, exact_sum
 from deploy_workflow.model import copilot
 from deploy_workflow.model.turn import dump_json, load_json
 from deploy_workflow.model.pricing import money_text
@@ -212,7 +213,7 @@ class Spend:
     ) -> tuple[Decimal, str] | None:
         row = db.execute(
             """SELECT limit_usd, model FROM budgets WHERE account_id = ? AND month <= ?
-               ORDER BY month DESC, id DESC LIMIT 1""",
+               ORDER BY id DESC LIMIT 1""",
             (account_id, month),
         ).fetchone()
         if row is None:
@@ -280,7 +281,22 @@ class Spend:
         budget = self.budget(db, account_id, month)
         if budget is None:
             return BUDGET
-        total_with_hold = exact_sum((self.month_total(db, account_id, month), amount))
+        total = self.month_total(db, account_id, month)
+        total_exponent = total.as_tuple().exponent
+        hold_exponent = amount.as_tuple().exponent
+        if not isinstance(total_exponent, int) or not isinstance(hold_exponent, int):
+            raise BudgetError("money sum not exact")
+        # Cover the full range of decimal places in both amounts, plus a carry digit.
+        highest_place = max(total.adjusted(), amount.adjusted())
+        lowest_place = min(total_exponent, hold_exponent)
+        context = decimal.Context(
+            prec=highest_place - lowest_place + 2,
+            Emin=decimal.MIN_EMIN,
+            Emax=decimal.MAX_EMAX,
+            traps=[decimal.InvalidOperation, decimal.Overflow, decimal.Inexact, decimal.Rounded],
+        )
+        with decimal.localcontext(context):
+            total_with_hold = total + amount
         if total_with_hold > budget[0]:
             return BUDGET
         return None
@@ -300,9 +316,12 @@ class Spend:
     ) -> Sent | Refused:
         """Reserve a turn inside the caller's BEGIN IMMEDIATE transaction."""
         chat.check_turn(db, s, rev=rev)
+        if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
+            raise TypeError("The private pick and acceptance flags must be booleans.")
         # The label and context can change without a revision change.
         current = chat.session(db, s.id)
-        raise_private = private_pick and current.label == "public"
+        private = private_pick or any(pin.label == "private" for pin in pins)
+        raise_private = private and current.label == "public"
         if raise_private and not accept_private:
             raise LabelWouldRise("Reading this would turn the chat private.")
 

@@ -59,14 +59,14 @@ def _seed_hold(db, state, *, account=1, settled=None, first_settled_at=None):
     return session.id, hold_id
 
 
-def _seed_charge(db, hold, request_id, amount, *, late_month=None):
+def _seed_charge(db, hold, request_id, amount, *, late_month=None, reported_at=None):
     session_id, hold_id = hold
     month = late_month or (JAN if hold_id is not None and amount is not None else None)
-    at = ({JAN: NOW, FEB: NEXT}[late_month] if late_month else CREATED).isoformat()
+    at = reported_at or ({JAN: NOW, FEB: NEXT}[late_month] if late_month else CREATED)
     db.execute(
         """INSERT INTO charges (session_id, hold_id, request_id, usd, reported_at, late, month)
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (session_id, hold_id, request_id, amount, at, late_month is not None, month),
+        (session_id, hold_id, request_id, amount, at.isoformat(), late_month is not None, month),
     )
 
 
@@ -101,8 +101,15 @@ def test_reopened_hold_keeps_late_postings_in_their_arrival_month(store, spend):
         reopened = _seed_hold(db, "unknown", first_settled_at=FIRST_SETTLED)
         _seed_charge(db, reopened, "original", "15.00")
         _seed_charge(db, reopened, "same-month", "2.00", late_month=JAN)
+        _seed_charge(db, reopened, "unreadable", None, reported_at=NOW)
         _seed_charge(db, reopened, "next-month", "3.00", late_month=FEB)
-        _seed_charge(db, reopened, "unreadable", None)
+        (reported_after_settlement,) = db.execute(
+            """SELECT c.reported_at > h.first_settled_at
+               FROM charges AS c JOIN holds AS h ON h.id = c.hold_id
+               WHERE h.id = ? AND c.request_id = 'unreadable'""",
+            (reopened[1],),
+        ).fetchone()
+        assert reported_after_settlement == 1
         other_account = _seed_hold(
             db, "settled", account=2, settled="7.00", first_settled_at=FIRST_SETTLED
         )
@@ -168,6 +175,14 @@ def test_settings_default_and_bounds(store, spend):
         ]
 
 
+@pytest.mark.parametrize(("cap", "allowance"), [(2**63, 2), (8, 2**63)])
+def test_settings_above_sqlite_integer_limit_append_nothing(store, spend, cap, allowance):
+    with store.write() as db:
+        with pytest.raises(ValueError):
+            spend.set_settings(db, cap, allowance, actor_id=7, now=NOW)
+        assert db.execute("SELECT COUNT(*) FROM iq_settings").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize(
     ("model", "cap", "too_low", "accepted"),
     [(LUNA, 8, "5.73", "5.74"), (OPUS, 8, "175.35", "175.36"), (LUNA, 16, "11.47", "11.48")],
@@ -210,7 +225,7 @@ def test_budget_changes_are_appended(store, spend):
 
     with store.read() as db:
         assert spend.budget(db, 1, JAN) == (Decimal("130.00"), OPUS)
-        assert spend.budget(db, 1, FEB) == (Decimal("150.00"), LUNA)
+        assert spend.budget(db, 1, FEB) == (Decimal("130.00"), OPUS)
         rows = db.execute("SELECT month, limit_usd, model, actor_id, at FROM budgets ORDER BY id")
         assert [tuple(row) for row in rows] == [
             (JAN, "100.00", LUNA, 7, "2026-01-31T23:59:59+00:00"),
@@ -218,6 +233,13 @@ def test_budget_changes_are_appended(store, spend):
             (FEB, "150.00", LUNA, 7, "2026-02-01T00:00:00+00:00"),
             (JAN, "130.00", OPUS, 8, "2026-01-31T23:59:59+00:00"),
         ]
+
+
+def test_the_last_appended_row_is_in_force_after_a_clock_step_back(store, spend):
+    with store.write() as db:
+        spend.set_budget(db, 1, Decimal("150.00"), LUNA, actor_id=7, now=NEXT)
+        spend.set_budget(db, 1, Decimal("130.00"), OPUS, actor_id=8, now=NOW)
+        assert spend.budget(db, 1, FEB) == (Decimal("130.00"), OPUS)
 
 
 def test_blocking_is_by_cause_and_month(store, spend):
@@ -240,6 +262,13 @@ def test_blocking_is_by_cause_and_month(store, spend):
         assert spend.blocking(db, 1, FEB) is None
         assert {row.id for row in spend.open_stops(db, 1)} == {january}
         assert {row.id for row in spend.open_stops(db)} == {january, over_hold}
+
+
+def test_charge_above_hold_takes_precedence_over_monthly_budget_stop(store, spend):
+    with store.write() as db:
+        _seed_stop(db, 1, "monthly budget", JAN)
+        over_hold = _seed_stop(db, 1, "charge above its hold", None)
+        assert spend.blocking(db, 1, JAN).id == over_hold
 
 
 def test_amounts_are_money_text_in_the_store_and_decimal_out(store, spend):

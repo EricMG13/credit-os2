@@ -1,5 +1,6 @@
 """Task 14 acceptance examples for IQ turn reservations."""
 
+import json
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -100,10 +101,10 @@ def _assert_refused(db, session, result, status, cause):
         session.label,
     )
     (event,) = chat.events_after(db, session.id, 0).events
-    assert (event.message_id, event.kind, event.body) == (
+    assert (event.message_id, event.kind, json.loads(event.body)) == (
         result.answer.id,
         "state",
-        '{"state":"refused","rev":2,"cause":"' + cause + '"}',
+        {"state": "refused", "rev": 2, "cause": cause},
     )
 
 
@@ -129,6 +130,17 @@ def test_1a_2_budget_100_spent_90_refuses(store, spend):
         assert _held(db) == []
         assert db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 1
         assert tuple(db.execute("SELECT id FROM stops")) == ()
+
+
+def test_refusal_check_accepts_equivalent_event_json(store, spend, monkeypatch):
+    dumps = chat.json.dumps
+
+    def with_spaces(value, *args, **kwargs):
+        kwargs.pop("separators", None)
+        return dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(chat.json, "dumps", with_spaces)
+    test_1a_2_budget_100_spent_90_refuses(store, spend)
 
 
 def test_1a_3_two_tabs_one_hold(store, spend):
@@ -179,6 +191,19 @@ def test_total_plus_hold_equal_to_the_budget_passes(store, spend, spent, fits):
             assert _held(db) == []
             assert spend.month_total(db, 1, JAN) == Decimal("84.01")
         assert tuple(db.execute("SELECT id FROM stops")) == ()
+
+
+def test_large_exhausted_budget_still_refuses(store):
+    spend = Spend()
+    spent = "1" + "0" * 117 + ".00"
+    with store.write() as db:
+        _budget(spend, db, limit=spent)
+        _seed_spent(db, 1, spent)
+        assert spend.month_total(db, 1, JAN) == Decimal(spent)
+        session = _session(db)
+        result = _send(spend, db, session)
+        _assert_refused(db, session, result, 402, "monthly budget")
+        assert _held(db) == []
 
 
 def test_no_budget_refuses(store, spend):
@@ -303,10 +328,10 @@ def test_a_hold_records_what_it_was_made_with(store, spend):
             0,
         )
         (event,) = chat.events_after(db, session.id, 0).events
-        assert (event.message_id, event.kind, event.body) == (
+        assert (event.message_id, event.kind, json.loads(event.body)) == (
             result.answer.id,
             "state",
-            '{"state":"saved","rev":2}',
+            {"state": "saved", "rev": 2},
         )
 
 
@@ -336,6 +361,13 @@ def test_a_chat_too_long_is_refused_413(store, spend, starting_bytes, seat_token
     with store.read() as db:
         _assert_refused(db, session, result, 413, "too long for its model")
         assert tuple(db.execute("SELECT id FROM holds")) == ()
+
+
+def test_the_seat_limit_boundary_sends_at_395_904(store, spend):
+    with store.write() as db:
+        _budget(spend, db)
+        session = _session(db, model=OPUS, context=395_903)
+        assert isinstance(_send(spend, db, session, text="x", seat_tokens=400_000), Sent)
 
 
 def test_a_first_send_counts_the_starting_context(store, spend):
@@ -371,6 +403,38 @@ def test_a_private_pick_needs_the_accept(store, spend):
     with store.read() as db:
         current = chat.session(db, session.id)
         assert (current.label, current.rev) == ("private", 2)
+
+
+def test_a_private_pin_needs_the_accept_even_without_the_flag(store, spend):
+    pin = chat.Pin("id:xp", "P2", "digest", "private")
+    with store.write() as db:
+        _budget(spend, db)
+        session = _session(db)
+        with pytest.raises(LabelWouldRise):
+            _send(spend, db, session, pins=(pin,))
+        assert chat.transcript(db, session.id) == ()
+        with pytest.raises(TypeError):
+            _send(spend, db, session, private_pick=True, accept_private="false")
+        with pytest.raises(TypeError):
+            _send(spend, db, session, private_pick=1, accept_private=True)
+        assert chat.session(db, session.id) == session
+        assert session.label == "public"
+        assert chat.transcript(db, session.id) == ()
+        assert chat.events_after(db, session.id, 0).events == ()
+        assert _held(db) == []
+
+        result = _send(spend, db, session, pins=(pin,), accept_private=True)
+        assert isinstance(result, Sent)
+        assert result.answer.pins == (pin,)
+        assert chat.session(db, session.id).label == "private"
+
+
+def test_a_private_pick_refuses_before_pricing(store, spend):
+    with store.write() as db:
+        session = _session(db, model="copilot-terra-high")
+        with pytest.raises(LabelWouldRise):
+            _send(spend, db, session, private_pick=True)
+        assert chat.transcript(db, session.id) == ()
 
 
 def test_send_saves_message_and_hold_together(store, spend):
