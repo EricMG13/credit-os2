@@ -8,7 +8,7 @@ import { PageHeader } from "@/shell/PageHeader";
 import { useSource } from "../../source";
 import { RunEmptyState } from "../RunEmptyState";
 import { TextLink } from "../TextLink";
-import { readSlice } from "../slice";
+import { readSlice, withoutRunPricing } from "../slice";
 import type { StartDraft } from "../slice-start";
 import type { ActivityRecord, RunRecord } from "../slice-activity";
 import { Feed } from "./Feed";
@@ -132,7 +132,11 @@ function Modules({ run, live }: { run: RunRecord; live: boolean }) {
           </div>
         ) : null}
         {modules.kind === "none" ? (
-          <RunEmptyState title={modules.title} titleAs="h3" description={modules.text} />
+          <RunEmptyState
+            title={modules.title}
+            titleAs="h3"
+            description={withoutRunPricing(modules.text)}
+          />
         ) : null}
       </Card>
     </section>
@@ -161,7 +165,7 @@ function Run({ run }: { run: RunRecord }) {
         }
       />
       {run.line === null ? null : (
-        <p className="max-w-2xl text-body text-text-secondary">{run.line}</p>
+        <p className="max-w-2xl text-body text-text-secondary">{withoutRunPricing(run.line)}</p>
       )}
       {run.alert === null ? null : <RunAlert state={run.state} alert={run.alert} />}
       <Summary run={run} />
@@ -172,7 +176,12 @@ function Run({ run }: { run: RunRecord }) {
             <h2 id="run-feed" className="mb-6 font-display text-h3 text-text-primary">
               Activity
             </h2>
-            <Feed lines={run.feed} />
+            <Feed
+              lines={run.feed.map((line) => ({
+                ...line,
+                text: withoutRunPricing(line.text) || line.state,
+              }))}
+            />
           </Card>
         </section>
       </div>

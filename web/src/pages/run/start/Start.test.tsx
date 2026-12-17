@@ -7,7 +7,7 @@ afterEach(() => {
   cleanup();
 });
 
-const SUBMIT = "Submit, spend up to USD 25.00";
+const SUBMIT = "Submit run";
 
 describe("Start (frame 06)", () => {
   beforeEach(() => {
@@ -17,7 +17,7 @@ describe("Start (frame 06)", () => {
   it("draws the heading, the sentence and the recap", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Start" })).toBeVisible();
     expect(
-      screen.getByText("Everything is ready. This is the only step that spends money."),
+      screen.getByText("Everything is ready. Review the recap below before starting the run."),
     ).toBeVisible();
     const expected: [string, string][] = [
       ["Issuer", "TransDigm Group Incorporated"],
@@ -31,40 +31,11 @@ describe("Start (frame 06)", () => {
     }
   });
 
-  it("says Submit starts a paid run, under its own h3", () => {
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Submit starts a paid run" }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Submit starts a paid run" }).parentElement,
-    ).toHaveTextContent(
-      "Submit starts a paid runIt can spend up to USD 25.00 and stops there. You confirm once more before anything is spent.",
-    );
-  });
-
-  it("draws the amount in the paid sentence in bold, and the sentence whole", () => {
-    const strong = screen.getByText("USD 25.00", { selector: "strong" });
-    expect(strong).not.toHaveClass("text-text-primary"); // keeps the sentence's colour
-    expect(strong.parentElement).toHaveTextContent(
-      "It can spend up to USD 25.00 and stops there. You confirm once more before anything is spent.",
-    );
-  });
-
-  it("draws the paid text unchanged when it lacks the amount", () => {
-    cleanup();
-    const slice = JSON.parse(JSON.stringify(fixture.slice)) as {
-      drafts: { id: string; paid?: { amount: string } }[];
-    };
-    const paid = slice.drafts.find((d) => d.id === "start")?.paid;
-    if (paid === undefined) throw new Error("fixture has no start draft");
-    paid.amount = "USD 99.00";
-    show("/run/start/start", slice);
-    // The page's design-reference note has a bold title of its own, so look in the sentence only.
-    const sentence = screen.getByText(
-      "It can spend up to USD 25.00 and stops there. You confirm once more before anything is spent.",
-    );
-    expect(sentence.querySelector("strong")).toBeNull();
-    expect(sentence).toBeVisible();
+  it("omits paid-amount and spending-cap prose from Start", () => {
+    expect(screen.queryByRole("heading", { name: "Submit starts a paid run" })).toBeNull();
+    const startCard = screen.getByRole("heading", { level: 2, name: "Start" }).closest(".shadow-1");
+    expect(startCard).not.toBeNull();
+    expect(startCard).not.toHaveTextContent(/USD|spends money|spends nothing/i);
   });
 
   it("draws Submit as the one button with the exact label and no Next link", () => {
@@ -75,23 +46,17 @@ describe("Start (frame 06)", () => {
 
   it("opens a dialog named by its title, with the text and both buttons", () => {
     fireEvent.click(screen.getByRole("button", { name: SUBMIT }));
-    const dialog = screen.getByRole("dialog", { name: "Start a paid run?" });
-    expect(
-      within(dialog).getByText(
-        "This run can spend up to USD 25.00 and stops when it reaches that cap. Once it starts, what it has spent cannot be taken back.",
-      ),
-    ).toBeVisible();
+    const dialog = screen.getByRole("dialog", { name: "Start this run?" });
+    expect(within(dialog).getByText("Review the approved summary.")).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
-    expect(
-      within(dialog).getByRole("button", { name: "Start run, up to USD 25.00" }),
-    ).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Start run" })).toBeEnabled();
   });
 
   it("stacks the two dialog buttons in one column at the plain md size (probe: label must fit)", () => {
     fireEvent.click(screen.getByRole("button", { name: SUBMIT }));
     const dialog = screen.getByRole("dialog");
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
-    const start = within(dialog).getByRole("button", { name: "Start run, up to USD 25.00" });
+    const start = within(dialog).getByRole("button", { name: "Start run" });
     const actions = start.parentElement;
     expect(actions).toBe(cancel.parentElement);
     expect(actions).toHaveClass("flex-col");
@@ -135,7 +100,7 @@ describe("Start (frame 06)", () => {
 
   it("navigates to the started draft on confirm", () => {
     fireEvent.click(screen.getByRole("button", { name: SUBMIT }));
-    fireEvent.click(screen.getByRole("button", { name: "Start run, up to USD 25.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(window.location.hash).toBe("#/run/start/started");
   });
 
@@ -153,14 +118,15 @@ describe("Run started (frame 08)", () => {
     showFixture("/run/start/started");
   });
 
-  it("draws the alert with its title and text", () => {
+  it("draws the alert with its title and text without cap text", () => {
     const alert = screen.getByRole("status");
     expect(within(alert).getByText("Run started")).toBeVisible();
     expect(
       within(alert).getByText(
-        "13 modules will read 4 documents for a full credit review of TransDigm Group. Spending stops at USD 25.00.",
+        "13 modules will read 4 documents for a full credit review of TransDigm Group.",
       ),
     ).toBeVisible();
+    expect(alert).not.toHaveTextContent(/USD|Spending stops|nothing was spent/i);
   });
 
   it("names the run started once, in the alert, with no hidden heading", () => {
@@ -174,9 +140,9 @@ describe("Run started (frame 08)", () => {
     expect(link).not.toHaveClass("text-brand-secondary");
   });
 
-  it("draws the cap bar and the two links", () => {
+  it("omits the cap bar and keeps the two links", () => {
     const alert = screen.getByRole("status");
-    expect(within(alert).getByRole("progressbar", { name: "USD 0.00 of USD 25.00" })).toBeVisible();
+    expect(within(alert).queryByRole("progressbar")).toBeNull();
     expect(within(alert).getByRole("link", { name: "Watch run activity" })).toHaveAttribute(
       "href",
       "#/run/activity/running",
@@ -233,7 +199,7 @@ describe("Start with a blocked draft", () => {
     show("/run/start/start", slice);
     const submit = screen.getByRole("button", { name: SUBMIT });
     expect(submit).toBeDisabled();
-    const reason = screen.getByText("The spending cap is used up.");
+    const reason = screen.getByText("This draft cannot continue.");
     expect(submit.getAttribute("aria-describedby")).toBe(reason.id);
     fireEvent.click(submit);
     expect(screen.queryByRole("dialog")).toBeNull();

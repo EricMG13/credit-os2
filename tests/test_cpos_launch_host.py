@@ -18,13 +18,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 
 import pytest
 from cash_bridge_helper import B, C
 from test_cpos_cash_bridge_record import answer_of, splice, workspace
 
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cpos_launch
+from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_host
 from deploy_workflow.owners.cpos_launch import LaunchRefused, main, prepare
 from deploy_workflow.owners.cpos_launch_tables import cash_bridge_flags
 from proof.launcher import canned_handoff, reject_network
@@ -55,9 +56,10 @@ LIVE_TEXT = (
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """No provider key, no network, no inherited width or pid file."""
-    for key in (*KEYS, "CREDIT_OS_PARALLEL_MODULES", "DEPLOY_WORKFLOW_PID_FILE"):
+    """Disable provider access and default the existing host answer key to serial width."""
+    for key in (*KEYS, "DEPLOY_WORKFLOW_PID_FILE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     for name in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, name, reject_network)
     monkeypatch.setattr(socket, "getaddrinfo", reject_network)
@@ -301,7 +303,6 @@ def test_ak06_a_host_prepare_refuses_every_provider_setting(tmp_path, setting, n
         pytest.param(("--web-lookup", "off"), id="web-lookup-off"),
         pytest.param(("--web-host", "ir.example.com"), id="web-host"),
         pytest.param(("--signal-root", "TMP"), id="signal-root"),
-        pytest.param(("--parallel-modules", "2"), id="parallel-modules"),
         pytest.param(("--reading-notes", "TMP"), id="reading-notes"),
         pytest.param(("--approved-history", "abc"), id="approved-history"),
         pytest.param(("--test-assume-distress",), id="test-assume-distress"),
@@ -358,10 +359,7 @@ def test_ak09_a_custom_or_deactivated_pathway_is_refused(tmp_path, capsys, pathw
     assert not (tmp_path / "out").exists()
 
 
-def test_ak10_the_first_launch_asks_for_cp0_and_records_a_host_manifest(
-    tmp_path, capsys, monkeypatch
-):
-    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "not-a-number")
+def test_ak10_the_first_launch_asks_for_cp0_and_records_a_host_manifest(tmp_path, capsys):
     out = tmp_path / "out"
     step = launch(host_argv(tmp_path, "--modules", "layer1-cp2"), capsys)
     assert step.code == 3, step.err
@@ -658,3 +656,306 @@ def test_ak24_the_existing_replay_into_a_delivered_folder_test_passes_unedited()
     assert "3 passed" in result.stdout
     assert "skipped" not in result.stdout
     assert "failed" not in result.stdout
+
+
+# Parallel host launcher answer key (D1173, spec sections 4 and 7.2).
+
+SERIAL_BATCHES = (
+    ("CP-0",),
+    ("CP-1",),
+    ("CP-1A",),
+    ("CP-1B",),
+    ("CP-1C",),
+    ("CP-1D",),
+    ("CP-2",),
+    (),
+)
+PARALLEL_BATCHES = (("CP-0",), ("CP-1", "CP-1A"), ("CP-1B", "CP-1C"), ("CP-1D",), ("CP-2",), ())
+ANSWER_CLOSING = "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
+
+
+def waiting_blocks(step: Step, out: Path, expected: tuple[str, ...]) -> list[Ask]:
+    # An uncaught ModulesParked also fails: launch calls main without trapping exceptions.
+    assert step.code == 3, step.err
+    assert "Traceback" not in step.err
+    headers = list(ASKED.finditer(step.out))
+    assert [match[1] for match in headers] == list(expected), step.out
+    blocks = step.out[headers[0].start() :].removesuffix("\n").split("\n\n")
+    assert len(blocks) == len(expected), step.out
+    out = out.resolve()
+    asks = []
+    for module, block in zip(expected, blocks, strict=True):
+        lines = block.splitlines()
+        assert lines[0] == f"Answer needed: {module}, attempt 1/3"
+        assert lines[-1] == ANSWER_CLOSING
+        assert [line.partition(":")[0] for line in lines[1:4]] == ["Method", "Request", "Answer"]
+        assert printed(block, "Method:") == [str(out / "instructions" / f"{module}.md")]
+        ask = asked_of(Step(step.code, block, step.err), out)
+        assert ask.request["module_id"] == module
+        assert ask.request_path.relative_to(out).parts[:2] == ("requests", module)
+        assert ask.answer == ask.request_path.with_name("1.response.md")
+        assert {name: digest for name, digest, _ in ask.sources} == ask.request["sources"]
+        assert {name: digest for name, digest, _ in ask.handoffs} == ask.request["handoffs"]
+        for name, digest, path in (*ask.sources, *ask.handoffs):
+            assert path.is_file(), (name, path)
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, (name, path)
+        assert ask.feedback == ask.request["feedback"]
+        asks.append(ask)
+    return asks
+
+
+def launch_batches(
+    argv: list[str], out: Path, capsys, batches: tuple[tuple[str, ...], ...], parallel: list[str]
+) -> dict[str, tuple[str, str]]:
+    prior: set[str] = set()
+    previous_batch: set[str] = set()
+    for batch in batches:
+        step = launch(argv, capsys)
+        if batch:
+            for ask in waiting_blocks(step, out, batch):
+                ask.answer.write_text(canned(ask), encoding="utf-8")
+        else:
+            assert step.code == 0, step.err
+            assert not ASKED.search(step.out)
+            (report,) = printed(step.out, "Delivery:")
+            assert Path(report).is_file()
+        assert printed(step.out, "Parallel:") == parallel
+        accepted = set(printed(step.out, "Accepted:"))
+        assert accepted - prior == previous_batch
+        prior.update(previous_batch)
+        assert accepted == prior
+        previous_batch = set(batch)
+    (manifest,) = out.glob("delivery-*.json")
+    handoffs = json.loads(manifest.read_text())["handoffs"]
+    assert set(handoffs) == set(SEVEN)
+    signatures = {}
+    for module, pin in handoffs.items():
+        response = out / pin["path"]
+        digest = hashlib.sha256(response.read_bytes()).hexdigest()
+        assert digest == pin["sha256"]
+        signatures[module] = (response.parent.name, digest)
+    return signatures
+
+
+def test_s3_width_two_by_flag_matches_the_serial_fingerprints_and_answers(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--no-library")
+    serial = launch_batches(argv, tmp_path / "out", capsys, SERIAL_BATCHES, [])
+    parallel_out = tmp_path / "parallel"
+    argv[argv.index("--out") + 1] = str(parallel_out)
+    parallel = launch_batches(
+        [*argv, "--parallel-modules", "2"],
+        parallel_out,
+        capsys,
+        PARALLEL_BATCHES,
+        ["up to 2 at once, as asked"],
+    )
+    assert parallel == serial
+
+
+@pytest.mark.parametrize("width", (2, 3, 4))
+def test_s3_environment_width_delivers_in_six_launches(tmp_path, capsys, monkeypatch, width):
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", str(width))
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--no-library")
+    launch_batches(
+        argv, tmp_path / "out", capsys, PARALLEL_BATCHES, [f"up to {width} at once, as asked"]
+    )
+
+
+def test_relaunch_with_no_answer_at_full_width_rechecks_every_earlier_answer(tmp_path, capsys):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (cp0,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    cp0.answer.write_text(canned(cp0), encoding="utf-8")
+    for ask in waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A")):
+        ask.answer.write_text(canned(ask), encoding="utf-8")
+    waiting_blocks(launch(argv, capsys), out, ("CP-1B", "CP-1C"))
+
+    step = launch(argv, capsys)
+
+    waiting_blocks(step, out, ("CP-1B", "CP-1C"))
+    assert set(printed(step.out, "Accepted:")) == {"CP-0", "CP-1", "CP-1A"}
+
+
+def test_s3_partial_relaunch_reserves_a_request_while_its_producer_rechecks(
+    tmp_path, capsys, monkeypatch
+):
+    out = tmp_path / "out"
+    argv = host_argv(
+        tmp_path,
+        "--modules",
+        "CP-1A",
+        "CP-DR",
+        "CP-1C",
+        "CP-2E",
+        "CP-4",
+        "--parallel-modules",
+        "2",
+        "--no-library",
+    )
+    gate_recheck = Event()
+    cp_dr_checking = Event()
+    cp_1a_dispatch_done = Event()
+    take_off = cpos._ModuleLoop._take_off
+
+    def check(task, _raw):
+        if gate_recheck.is_set() and task.module_id == "CP-1A":
+            assert cp_dr_checking.wait(10), "CP-DR never started its recheck"
+        if gate_recheck.is_set() and task.module_id == "CP-DR":
+            cp_dr_checking.set()
+            assert cp_1a_dispatch_done.wait(10), "CP-1A did not land before CP-DR"
+        return ()
+
+    def release_after_dispatch(loop, board, pool, width):
+        # Let the scheduler make one dispatch decision after CP-1A lands,
+        # with CP-DR still checking and CP-1C blocked on that check.
+        take_off(loop, board, pool, width)
+        if "CP-1A" in loop.handoffs:
+            cp_1a_dispatch_done.set()
+
+    monkeypatch.setattr(cpos_launch, "checker", lambda _layout: check)
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    cp_1, _ = waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    cp_1.answer.write_text(canned(cp_1), encoding="utf-8")
+    _, cp_dr = waiting_blocks(launch(argv, capsys), out, ("CP-1A", "CP-DR"))
+    cp_dr.answer.write_text(canned(cp_dr), encoding="utf-8")
+    cp_1a, cp_1c = waiting_blocks(launch(argv, capsys), out, ("CP-1A", "CP-1C"))
+    cp_1a.answer.write_text(canned(cp_1a), encoding="utf-8")
+    requests = set(out.glob("requests/*/*/*.request.json"))
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", release_after_dispatch)
+    gate_recheck.set()
+
+    step = launch(argv, capsys)
+
+    cp_2e, still_waiting = waiting_blocks(step, out, ("CP-2E", "CP-1C"))
+    assert still_waiting.request_path == cp_1c.request_path
+    assert set(out.glob("requests/*/*/*.request.json")) - requests == {cp_2e.request_path}
+    assert set(printed(step.out, "Accepted:")) == {"CP-0", "CP-1", "CP-1A", "CP-DR"}
+
+
+def test_s3_rejected_answer_retries_alongside_unanswered_sibling(tmp_path, capsys):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    cp_1, cp_1a = waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    cp_1.answer.write_text("## Request\n\nNot a handoff.", encoding="utf-8")
+
+    step = launch(argv, capsys)
+
+    assert step.code == 3, step.err
+    assert [(match[1], match[2]) for match in ASKED.finditer(step.out)] == [
+        ("CP-1", "2"),
+        ("CP-1A", "1"),
+    ]
+    retry, sibling = step.out[step.out.index("Answer needed:") :].strip().split("\n\n")
+    assert printed(retry, "Feedback:")
+    assert asked_of(Step(step.code, sibling, step.err), out).request_path == cp_1a.request_path
+    assert set(printed(step.out, "Accepted:")) == {"CP-0"}
+
+
+@pytest.mark.parametrize("environment", ("1", "x"))
+def test_s3_width_flag_beats_even_an_invalid_environment(
+    tmp_path, capsys, monkeypatch, environment
+):
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", environment)
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    step = launch(argv, capsys)
+    waiting_blocks(step, out, ("CP-1", "CP-1A"))
+    assert set(printed(step.out, "Accepted:")) == {"CP-0"}
+    assert printed(step.out, "Parallel:") == ["up to 2 at once, as asked"]
+
+
+@pytest.mark.parametrize("value", ("0", "5", "x"))
+@pytest.mark.parametrize("setting", ("flag", "environment"))
+def test_s3_invalid_width_is_refused_before_writing(tmp_path, capsys, monkeypatch, value, setting):
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2")
+    if setting == "flag":
+        argv.extend(("--parallel-modules", value))
+    else:
+        monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", value)
+    before = snapshot(tmp_path)
+    try:
+        code = main(argv)
+    except SystemExit as error:
+        code = error.code
+    assert code == 2, capsys.readouterr()
+    assert not (tmp_path / "out").exists()
+    assert snapshot(tmp_path) == before
+
+
+def test_s3_unbounded_default_width_is_refused_before_writing(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CREDIT_OS_PARALLEL_MODULES")
+    monkeypatch.setattr(cpos_launch, "MODULE_WIDTH", None)
+    monkeypatch.setattr(cpos_launch, "HOST_MODULE_WIDTH", None)
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2")
+
+    step = launch(argv, capsys)
+
+    assert step.code == 2, step.err
+    assert step.err.strip() == "host mode needs a bounded module width"
+    assert not (tmp_path / "out").exists()
+
+
+def test_s3_second_block_render_failure_prints_no_blocks(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "2", "--no-library")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+
+    host_request = cpos_launch_host.host_request
+    rendered = []
+
+    def fail_second_block(plan, directory, manifest, path):
+        block = host_request(plan, directory, manifest, path)
+        module = path.parent.parent.name
+        rendered.append(module)
+        if module == "CP-1A":
+            raise OSError("second request cannot be rendered")
+        return block
+
+    monkeypatch.setattr(cpos_launch_host, "host_request", fail_second_block)
+    step = launch(argv, capsys)
+    assert rendered == ["CP-1", "CP-1A"]
+    assert step.code == 1, step.err
+    assert "cpos_host_state:" in step.err
+    assert not printed(step.out, "Answer needed:")
+
+
+def test_s3_extra_unanswered_request_is_refused_even_within_width(tmp_path, capsys):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2", "--parallel-modules", "3")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    # Simulate an unanswered CP-1 request on disk while CP-0 still blocks it.
+    extra = out / "requests" / "CP-1" / first.request_path.parent.name / first.request_path.name
+    extra.parent.mkdir(parents=True)
+    extra.write_text(json.dumps({**first.request, "module_id": "CP-1"}), encoding="utf-8")
+    step = launch(argv, capsys)
+    assert step.code == 1, step.err
+    assert not printed(step.out, "Answer needed:")
+    (diagnostic,) = [line for line in step.err.splitlines() if "cpos_host_state:" in line]
+    diagnostic = diagnostic.replace(str(out.resolve()), "")
+    assert re.search(r"\b2\b", diagnostic), diagnostic
+    assert re.search(r"\b3\b", diagnostic), diagnostic
+    assert str(out.resolve()) in step.err
+
+
+def test_s3_serial_relaunch_refuses_two_waiting_requests(tmp_path, capsys, monkeypatch):
+    out = tmp_path / "out"
+    argv = host_argv(tmp_path, "--modules", "layer1-cp2")
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "2")
+    (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
+    first.answer.write_text(canned(first), encoding="utf-8")
+    waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
+    before = snapshot(out)
+    step = launch(argv, capsys)
+    assert step.code == 1, step.err
+    assert not printed(step.out, "Answer needed:")
+    assert "cpos_host_state:" in step.err
+    assert snapshot(out) == before

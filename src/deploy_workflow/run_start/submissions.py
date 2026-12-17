@@ -2864,7 +2864,7 @@ def _read_old_plan(old_run_dir: Path) -> cpos.HandoffPlan:
     if workflow_path.is_symlink():
         raise Refused("The earlier run's workflow.json is a symbolic link.")
     try:
-        old_plan = cpos.HandoffPlan.model_validate_json(_read_regular_bytes(workflow_path))
+        old_plan = cpos.HandoffPlan.validate_historical_json(_read_regular_bytes(workflow_path))
     except (ValueError, Refused) as err:
         raise Refused("The earlier run's workflow.json could not be read.") from err
     if (

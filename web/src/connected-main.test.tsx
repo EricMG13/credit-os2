@@ -28,6 +28,9 @@ vi.mock("./pages/connected/ConnectedApp", () => ({
     drawn.app.push({ signal, signIn });
     return <p>Application drawn</p>;
   },
+}));
+
+vi.mock("./pages/connected/connectedRoutes", () => ({
   preloadPage: (_path: string, _readOnly: boolean, signal: boolean) => {
     drawn.preload.push(signal);
     return Promise.resolve();
