@@ -183,7 +183,7 @@ function AccountActions({
       />
       <Popover
         placement="bottom end"
-        className="min-w-40 rounded-ds-md border border-border-subtle bg-surface-card p-1 shadow-md"
+        className="min-w-40 rounded-ds-md border border-border-subtle bg-surface-card p-1"
       >
         <Menu aria-label={label} className="text-text-primary outline-hidden">
           <MenuItem
