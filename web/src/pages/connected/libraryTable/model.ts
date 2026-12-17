@@ -28,7 +28,9 @@ export type LibraryRunEntry = {
   period: string;
 };
 
-export type LibraryTableRow = {
+type ReportSummary = { pathway: string; period: string; asOf: string; state: string };
+
+export type LibraryTableRow = ReportSummary & {
   id: string;
   issuer: string;
   /** BICS Sector; "Unclassified" when the RV book does not hold the issuer (O-22 default). */
@@ -37,13 +39,10 @@ export type LibraryTableRow = {
   sectorL2: string | null;
   /** The drawn run's catalogue sector, carried only when the RV book does not hold the issuer (C-O22); drawn as "Run sector". */
   runSector?: string;
-  pathway: string;
-  period: string;
   /** The key `/coverage?issuer=` accepts, from the reply's last run record of the drawn run's folder; absent draws no link. */
   coverageKey?: string;
-  state: string;
-  /** ISO date of the drawn report's as-of; the Report column sorts by it. */
-  asOf: string;
+  /** The latest report, when different from the selected credit metrics run. */
+  latestRun?: ReportSummary;
   totalLev: FigureCell | null;
   /** Financial foundation's "secured leverage"; drawn under the header "Secured lev" (O-18 revised). */
   securedLev: FigureCell | null;
@@ -211,14 +210,13 @@ function ratingComparator(sign: 1 | -1): Comparator {
 }
 
 function reportComparator(sign: 1 | -1): Comparator {
-  return withMissingLast<LibraryTableRow>(
-    (row) => row,
+  return withMissingLast<ReportSummary>(
+    (row) => row.latestRun ?? (row.state === "No report published" ? null : row),
     (a, b) =>
-      sign *
-      (compareIso(a.asOf, b.asOf) ||
-        compareText(a.pathway, b.pathway) ||
-        compareText(a.period, b.period)),
-    1,
+      compareIso(a.asOf, b.asOf) ||
+      compareText(a.pathway, b.pathway) ||
+      compareText(a.period, b.period),
+    sign,
   );
 }
 

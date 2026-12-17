@@ -124,6 +124,12 @@ function ordered(entries: IssuerRun[]) {
   });
 }
 
+/** A verified report takes precedence; retained unverified reports remain visible with their state. */
+export function latestIssuerReport(entries: IssuerRun[]) {
+  const verified = entries.filter(({ run }) => run?.publicationVerified === true);
+  return ordered(verified.length ? verified : entries.filter(({ run }) => run))[0];
+}
+
 function standardView(run?: LibraryRun) {
   return run?.assessmentScope === "standard" && Boolean(publishedLead(run));
 }

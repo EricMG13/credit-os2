@@ -7,7 +7,8 @@ import type { CompletenessChip, CompletenessRecord } from "./adapter";
 type Key = "R" | "F" | "C" | "M" | "S";
 type Tone = "green" | "amber" | "blue" | "muted" | "unavailable";
 type Sig = "ok" | "empty" | "unavailable";
-const KEYS: readonly Key[] = ["R", "F", "C", "M", "S"];
+const ASSESSMENT_KEYS = ["R", "F", "C"] as const;
+const DESK_KEYS = ["M", "S"] as const;
 const CP = /\bCP-(?:[0-8][A-Z]?|DR|L10|MODEL|MEMO)(?:-[A-Z0-9]+)*\b:?\s*/gi;
 const TONES: Record<Tone, string> = {
   green: "bg-pastel-green-fill text-pastel-green-ink",
@@ -73,29 +74,30 @@ export function CompletenessChips({
   record: CompletenessRecord;
   signalState?: Sig;
 }): ReactElement {
+  const chip = (k: Key) => {
+    const d = DESC[k](record[k], signalState);
+    return (
+      <Tooltip key={k} title={d.label} description={STAGE_DESC[k]} placement="top">
+        <TooltipTrigger
+          aria-label={d.label}
+          data-chip={k}
+          data-chip-state={d.state}
+          data-chip-tone={d.tone}
+          className={cx(CHIP, TONES[d.tone])}
+        >
+          <span title={d.label} className="inline-flex h-full w-full items-center justify-center">
+            {k}
+          </span>
+        </TooltipTrigger>
+      </Tooltip>
+    );
+  };
   return (
     <span className="inline-flex items-center whitespace-nowrap xl:gap-1">
-      {KEYS.map((k) => {
-        const d = DESC[k](record[k], signalState);
-        return (
-          <Tooltip key={k} title={d.label} description={STAGE_DESC[k]} placement="top">
-            <TooltipTrigger
-              aria-label={d.label}
-              data-chip={k}
-              data-chip-state={d.state}
-              data-chip-tone={d.tone}
-              className={cx(CHIP, TONES[d.tone])}
-            >
-              <span
-                title={d.label}
-                className="inline-flex h-full w-full items-center justify-center"
-              >
-                {k}
-              </span>
-            </TooltipTrigger>
-          </Tooltip>
-        );
-      })}
+      <span role="group" aria-label="Representative assessment" className="inline-flex xl:gap-1">
+        {ASSESSMENT_KEYS.map(chip)}
+      </span>
+      {DESK_KEYS.map(chip)}
     </span>
   );
 }
