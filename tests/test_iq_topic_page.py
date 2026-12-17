@@ -111,6 +111,20 @@ def test_t3_03_unfolded_cards_leader_agrees_differs_synthetic_regression() -> No
     assert _page(written=True) == Page("sector", PUBLIC_CALLS, 0, PUBLIC_TIMELINE)
 
 
+def test_fix1_cards_order_by_committed_at_before_id_synthetic_regression() -> None:
+    """fix round 1, synthetic regression"""
+    rows = (
+        _Row(22, "recommendation", A, _at("09:00"), "earliest call", "Modest UW"),
+        _Row(20, "recommendation", B, _at("11:00"), "latest call", "Modest OW"),
+        _Row(21, "recommendation", C, _at("10:00"), "middle call", "Strong OW"),
+    )
+    assert _page(rows, written=True).calls == (
+        Call(20, B, "Modest OW", _at("11:00"), "latest call", True, None, False),
+        Call(21, C, "Strong OW", _at("10:00"), "middle call", False, "agrees", False),
+        Call(22, A, "Modest UW", _at("09:00"), "earliest call", False, "differs", False),
+    )
+
+
 def test_t3_04_own_card_is_mine_synthetic_regression() -> None:
     """T3-4 synthetic regression for the viewer's own call card."""
     expected = (*PUBLIC_CALLS[:2], replace(PUBLIC_CALLS[2], mine=True))
@@ -209,6 +223,20 @@ def test_t3_11_timeline_tie_synthetic_regression() -> None:
     assert _page((*ROWS, row)).timeline == expected
 
 
+def test_fix1_timeline_order_by_committed_at_before_id_synthetic_regression() -> None:
+    """fix round 1, synthetic regression"""
+    rows = (
+        _Row(22, "note", A, _at("09:00"), "earliest note"),
+        _Row(20, "note", B, _at("11:00"), "latest note"),
+        _Row(21, "note", C, _at("10:00"), "middle note"),
+    )
+    assert _page(rows).timeline == (
+        Entry(20, "note", B, _at("11:00"), "latest note", None),
+        Entry(21, "note", C, _at("10:00"), "middle note", None),
+        Entry(22, "note", A, _at("09:00"), "earliest note", None),
+    )
+
+
 def test_t3_12_notes_only_topic_synthetic_regression() -> None:
     """T3-12 synthetic regression for a topic with Notes and Research only."""
     rows = tuple(row for row in ROWS if row.id in (12, 13))
@@ -231,6 +259,10 @@ def test_t3_13_topic_kinds_synthetic_regression(monkeypatch: pytest.MonkeyPatch)
         with pytest.raises(topic_keys.TopicRefused, match="^market_topics_disabled$") as refused:
             build(kind, unreadable, viewer_id=E, own_view_written=False)
         assert refused.value.code == "market_topics_disabled"
+    for kind in ("issuer", "id:p", "other"):
+        with pytest.raises(topic_keys.TopicRefused, match="^not_a_topic_page$") as refused:
+            build(kind, unreadable, viewer_id=E, own_view_written=False)
+        assert refused.value.code == "not_a_topic_page"
     monkeypatch.setattr(topic_keys, "MARKET_TOPICS_ENABLED", True)
     for kind in ("market", "market:IDX1", "issuer", "id:p", "other"):
         with pytest.raises(topic_keys.TopicRefused, match="^not_a_topic_page$") as refused:
@@ -263,15 +295,15 @@ def test_t3_15_folded_page_is_equal_whatever_is_folded_synthetic_regression() ->
 
 
 @pytest.mark.parametrize("written", (False, True))
-def test_r4_build_and_fold_share_calls_and_count(written: bool) -> None:
-    """R-4 checks the page against the shared fold."""
+def test_r4_build_and_fold_share_calls_and_count_synthetic_regression(written: bool) -> None:
+    """R-4 synthetic regression for the page and shared fold."""
     page = _page(written=written)
     folded = fold_calls(ROWS, viewer_id=E, own_view_written=written)
     assert (page.calls, page.hidden) == (folded.calls, folded.hidden)
 
 
-def test_r5_direction_maps_the_five_analyst_grades() -> None:
-    """R-5 checks the complete analyst direction table."""
+def test_r5_direction_maps_the_five_analyst_grades_synthetic_regression() -> None:
+    """R-5 synthetic regression for the complete analyst direction table."""
     grades = ("Strong OW", "Modest OW", "MW", "Modest UW", "Strong UW")
     assert tuple(map(direction, grades)) == ("OW", "OW", "MW", "UW", "UW")
     with pytest.raises(ValueError):
@@ -299,10 +331,10 @@ def _outcome(
         max_size=5,
     ),
 )
-def test_r6_order_and_other_authors_private_rows_preserve_outcome(
+def test_r6_order_and_other_authors_private_rows_preserve_outcome_synthetic_regression(
     shuffled: list[_Row], extra: list[tuple[str, str, str]]
 ) -> None:
-    """R-6 checks row permutations and private rows for every viewer in both fold states."""
+    """R-6 synthetic regression for row permutations and private rows in both fold states."""
     for viewer in (A, B, C, D, E):
         private = tuple(
             _Row(
@@ -329,8 +361,8 @@ def test_r6_order_and_other_authors_private_rows_preserve_outcome(
             assert _outcome((*private, *shuffled), viewer, written) == expected
 
 
-def test_r7_exception_messages_omit_input_content() -> None:
-    """R-7 checks exception messages for text, grade and withdrawal reason."""
+def test_r7_exception_messages_omit_input_content_synthetic_regression() -> None:
+    """R-7 synthetic regression for text, grade and withdrawal reason in exceptions."""
     row = _Row(
         17,
         "recommendation",
@@ -350,8 +382,10 @@ def test_r7_exception_messages_omit_input_content() -> None:
 
 
 @pytest.mark.parametrize("written", (False, True))
-def test_r31_fold_ignores_reviewed_rows_on_issuer_topics(written: bool) -> None:
-    """R-31 checks that the shared fold can also serve issuer topics with Reviewed marks."""
+def test_r31_fold_ignores_reviewed_rows_on_issuer_topics_synthetic_regression(
+    written: bool,
+) -> None:
+    """R-31 synthetic regression for Reviewed marks in the shared fold on issuer topics."""
     marks = (
         _Row(17, "reviewed", A, _at("15:15"), "reviewed A"),
         _Row(18, "reviewed", E, _at("16:00"), "reviewed E", label="private"),
