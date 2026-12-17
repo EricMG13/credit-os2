@@ -190,7 +190,16 @@ export function postInput(body: NoteBody | ReviewedBody) {
   );
 }
 
-export function withdrawInput(id: InputId, body: { rev: number; reason?: string; run?: string }) {
+type WithdrawBody = { rev: number; reason?: string; run?: string };
+
+export async function withdrawInput(
+  ...[id, body]:
+    | [id: number, body: WithdrawBody]
+    | [id: InputId, body: WithdrawBody & { run: string }]
+) {
+  if (typeof id === "string" && !body.run) {
+    throw new Error("A run is required to withdraw a private Reviewed mark.");
+  }
   return requestIq<WithdrawnInput, InputRevision>(
     `/inputs/${encodeURIComponent(id)}/withdraw`,
     postJson(body),
@@ -217,6 +226,7 @@ function readCapability() {
     .catch((error: unknown) => {
       console.error("Could not load the analyst inputs capability", error);
       capabilityRead = undefined;
+      // The failure is logged above and undefined keeps the IQ block hidden.
       return undefined;
     });
   return capabilityRead;

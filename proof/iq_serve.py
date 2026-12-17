@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sqlite3
 import threading
@@ -16,7 +17,7 @@ from deploy_workflow.accounts import sessions, store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import service
 from proof import iq_seed
-from react_frontend import make_server
+from react_frontend import _is_inside, make_server
 
 _MARKER = ".iq-proof-root"
 _ACCOUNTS = (
@@ -67,7 +68,6 @@ def _prepare(
 ) -> dict[str, object]:
     layout = Layout(root)
     runs = [item.row["folder"] for item in iq_seed.runs(scenario)]
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     (root / _MARKER).touch(mode=0o600, exist_ok=False)
     iq_seed.publish(layout, scenario)
     tokens = _mint(accounts_dir)
@@ -79,6 +79,15 @@ def _prepare(
 def _serve(
     root: Path, accounts_dir: Path, web: Path | None, port: int, announcement: dict[str, object]
 ) -> None:
+    for key in (
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "COPILOT_USE_GH_LOGIN",
+    ):
+        os.environ.pop(key, None)
+    # The synthetic launcher installs its own dummy token. Remove any inherited token here.
+    os.environ.pop("COPILOT_GITHUB_TOKEN", None)
     with make_server(
         root, web=web, port=port, environ={}, sign_in=True, accounts_dir=accounts_dir
     ) as server:
@@ -116,12 +125,19 @@ def main() -> None:
     if args.accounts_dir is None:
         parser.error("--accounts-dir is required when serving")
     accounts = args.accounts_dir.resolve()
-    if accounts.is_relative_to(root) or root.is_relative_to(accounts):
-        parser.error("the proof run root and account folder must be separate")
     if not _empty(root) or not _empty(accounts):
         parser.error("IQ proof requires an empty run root and account folder")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
+
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    accounts.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if _is_inside(accounts, root) or _is_inside(root, accounts):
+        parser.error("the proof run root and account folder must be separate")
+    try:
+        (accounts / ".iq-proof-accounts").touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        parser.error("the IQ proof account folder is already claimed")
 
     signal.signal(signal.SIGTERM, _interrupt)
     try:

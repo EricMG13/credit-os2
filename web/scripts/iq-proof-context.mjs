@@ -4,7 +4,8 @@ import { chromium } from "playwright";
 import { createIqArtifacts, startIqService, startSyntheticService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 
-const submitPath = /\/api\/submissions\/[^/]+\/submit$/u;
+const submitPath = /^\/api\/submissions\/[^/]+\/submit$/u;
+const matchesSubmit = (url) => submitPath.test(url.pathname);
 const summaryPath = /\/api\/submissions\/[^/]+\/summary$/u;
 const source = new URL("../../proof/northbridge-filing.txt", import.meta.url);
 
@@ -47,7 +48,7 @@ async function checkSummary(context, endpoint, signedIn, artifacts) {
     submits += 1;
     await route.abort("blockedbyclient");
   };
-  await context.route(submitPath, preventSubmit);
+  await context.route(matchesSubmit, preventSubmit);
   const page = await context.newPage();
   try {
     await prepare(page, endpoint, signedIn);
@@ -78,7 +79,7 @@ async function checkSummary(context, endpoint, signedIn, artifacts) {
     );
   } finally {
     await page.close();
-    await context.unroute(submitPath, preventSubmit);
+    await context.unroute(matchesSubmit, preventSubmit);
   }
 }
 
