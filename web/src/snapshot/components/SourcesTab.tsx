@@ -43,6 +43,7 @@ function registerRows(sources: Sources) {
 
 export function SourcesTab({
   sources,
+  bridgeGapReason,
   d666,
   asOf,
   runKind,
@@ -51,6 +52,7 @@ export function SourcesTab({
   onClearHighlight,
 }: {
   sources: Sources;
+  bridgeGapReason: string | null;
   d666: SnapshotPayload["recommendations"]["d666Review"];
   asOf: string;
   runKind: string;
@@ -97,6 +99,12 @@ export function SourcesTab({
           </p>
         ))}
         <ul className="pt-2">
+          {bridgeGapReason !== null && (
+            <li className="border-t border-border-hairline py-1 text-sm text-text-primary">
+              <span className="font-medium">EBITDA bridge</span>
+              <span className="block">{bridgeGapReason}</span>
+            </li>
+          )}
           {sources.limitations.map((line, index) => (
             <li
               key={`${line}-${String(index)}`}

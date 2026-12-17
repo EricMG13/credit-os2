@@ -19,6 +19,10 @@
       "expectedReaderRowsCap": 100, "expectedTotalRows": 837
     },
     "a1": {"blankThesisHeading": "Investment thesis", "modelRevenueDisplay": "1,234.5"},
+    "ebitdaBridgeGap": {
+      "reader": "The split between realised and unrealised add-backs is unavailable.",
+      "reason": "needs add-back ids in the bridge"
+    },
     "a3": {
       "profileField": {
         "region": "Issuer profile", "label": "Company",
