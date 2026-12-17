@@ -387,9 +387,7 @@ def test_mark_seen_logs_under_the_lowest_authorising_cover(kit, recorded_db):
     name_cover(kit, db, starts=at(16), ends=at(23))
     raise_alert(kit, db, monitor, at(16, 10))
     mark_seen(kit, db, 2, at(16, 11))
-    assert db.execute(ACCESS).fetchall() == [
-        (1, 2, "mark_seen", "alert:1", at(16, 11).isoformat())
-    ]
+    assert db.execute(ACCESS).fetchall() == [(1, 2, "mark_seen", "alert:1", at(16, 11).isoformat())]
     end(kit, db, 1, at(17))
     log(kit, db, at(18), cover_ref=2, action="open_session")
     assert db.execute(ACCESS).fetchall()[-1][:3] == (2, 2, "open_session")
@@ -473,6 +471,9 @@ def test_end_cover_permissions(kit, recorded_db):
         with pytest.raises(kit.alerts.Missing), write(db):
             kit.store.end_cover(db, 1, rev=7, actor=actor, now=at(17))
         assert snapshot(db) == before
+        with pytest.raises(kit.alerts.Missing), write(db):
+            kit.store.end_cover(db, 1, rev=1, actor=actor, now=at(17))
+        assert snapshot(db) == before
     with pytest.raises(kit.alerts.Missing), write(db):
         kit.store.end_cover(db, 99, rev=1, actor=kit.people[4], now=at(17))
     with pytest.raises(kit.alerts.RevisionConflict) as stale, write(db):
@@ -495,9 +496,7 @@ def test_access_log_is_append_only_and_bound_to_the_actor(kit, recorded_db):
     db, _ = recorded_db
     name_cover(kit, db)
     log(kit, db, at(16, 9))
-    assert db.execute(ACCESS).fetchall() == [
-        (1, 2, "view_thesis", "thesis", at(16, 9).isoformat())
-    ]
+    assert db.execute(ACCESS).fetchall() == [(1, 2, "view_thesis", "thesis", at(16, 9).isoformat())]
     for when, actor, cover_ref in (
         (at(16, 9), 3, 1),
         (at(16, 9), 4, 1),
@@ -592,4 +591,57 @@ def test_naive_times_floats_and_bool_revs_are_refused_at_the_store(kit, recorded
     ):
         with pytest.raises(InvalidValue), write(db):
             call()
+    assert snapshot(db) == before
+
+
+def test_a_people_entry_must_carry_its_own_key(kit, recorded_db):
+    db, _ = recorded_db
+    kit.people[3] = kit.covers.Person(1, "analyst", False)
+    before = snapshot(db)
+    with pytest.raises(InvalidValue) as mismatched, write(db):
+        add_cover(kit, db, actor=3)
+    assert mismatched.value.field == "people"
+    assert snapshot(db) == before
+
+
+def test_a_cover_is_refused_per_row_not_per_person(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    name_cover(kit, db, starts=at(18), ends=at(23))
+    raise_alert(kit, db, monitor, at(16))
+    end(kit, db, 1, at(17))
+    assert cover_list(kit, db, at(19)) == ()
+    with pytest.raises(kit.alerts.Missing):
+        mark_seen(kit, db, 2, at(19))
+    assert db.execute(RECEIPTS).fetchall()[1] == (1, 2, "cover", 1, "new", 1)
+
+
+def test_receipt_cover_ref_is_the_lowest_authorising_cover(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    raise_alert(kit, db, monitor, at(15, 10))
+    first = name_cover(kit, db, now=at(15, 9), starts=at(15, 9, 30))
+    assert db.execute(RECEIPTS).fetchall() == [(1, 1, "owner", None, "new", 1)]
+    second = name_cover(kit, db, now=at(16), starts=at(15))
+    assert (first.id, second.id) == (1, 2)
+    assert db.execute(RECEIPTS).fetchall() == [
+        (1, 1, "owner", None, "new", 1),
+        (1, 2, "cover", 1, "new", 1),
+    ]
+
+
+def test_account_ids_above_the_database_range_are_invalid_values(kit, recorded_db):
+    db, _ = recorded_db
+    huge = 2**63
+    kit.people[huge] = kit.covers.Person(huge, "analyst", False)
+    with pytest.raises(InvalidValue) as named, write(db):
+        add_cover(kit, db, cover=huge)
+    assert named.value.field == "cover_id"
+    name_cover(kit, db)
+    before = snapshot(db)
+    giant = kit.covers.Person(huge, "analyst", False)
+    with pytest.raises(InvalidValue) as ended, write(db):
+        kit.store.end_cover(db, 1, rev=1, actor=giant, now=at(17))
+    assert ended.value.field == "people"
     assert snapshot(db) == before

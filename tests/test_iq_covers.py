@@ -38,7 +38,7 @@ def request(covers, **given):
         "actor": given.get("actor", person(covers, 1)),
         "owner": given.get("owner", person(covers, 1)),
         "cover": given.get("cover", person(covers, 2)),
-        "issuer_topics": ISSUERS,
+        "issuer_topics": given.get("issuer_topics", ISSUERS),
         "owner_topics": given.get("owner_topics", OWN_TOPICS),
         "now": given.get("now", NOW),
     }
@@ -170,3 +170,14 @@ def test_is_active_is_half_open_and_needs_state_active(covers):
 
     with pytest.raises(InvalidValue):
         covers.is_active(cover, datetime(2026, 12, 16))
+
+
+def test_issuer_topic_values_are_validated_before_any_refusal(covers):
+    from deploy_workflow.iq.values import InvalidValue
+
+    reader = person(covers, 1, "reader")
+    for bad in ({10: 5}, {10: ""}):
+        new, people = request(covers, actor=reader, issuer_topics=bad)
+        with pytest.raises(InvalidValue) as malformed:
+            covers.check_cover(new, **people)
+        assert malformed.value.field == "issuer_topics"
