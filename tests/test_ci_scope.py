@@ -340,7 +340,6 @@ def test_an_iq_only_pull_request_runs_everything_once_iq_is_imported(tmp_path):
     assert done.stdout == EVERYTHING
 
 
-
 def _docs_commit(repo: Path) -> None:
     (repo / "VERIFICATION.md").write_text("x\n")
     _commit(repo, "docs")
