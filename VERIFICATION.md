@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Parallel host driver (#937)
+
+- S2, S3, S4a, S4b and width two combine #862, #866, #898, #899 and #904. The source PRs carry the per-slice writer and review ledger. The owner approved up to 4,050 changed lines for the integrated stack.
+- Combined architecture and defensive driver reviews passed on source head `b3e165c19`. The [landing checklist](https://github.com/EricMG13/credit-os2/pull/937) records the cloud checks and final target. Browser journeys have no changed consumer.
+- **Not verified:** Linux nested sandbox enforcement, live execution on the integrated head or repeated interrupts during the documented handler-restoration window.
+
 ## 2026-12-17 — Credit Snapshot instrument names in Edit
 
 - On `main` at `492361f4e`, Edge left a wrapped instrument name in a one-line box at 1024 px. The candidate uses content sizing for the compact fields and retains measured sizing where the style does not apply. [Baseline diagnostics](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-xnrgw?project=586536784663)
@@ -990,10 +996,4 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
 - Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
 
-## 2026-12-16 — IQ spec rev 9 and slice 0 plan rev 9 (#868, merged `204f93736`, head `840546613`, base `11cf5fa61`, D1212)
-- **Scope:** docs only: `docs/superpowers/specs/2026-12-14-iq.md` and `docs/superpowers/plans/2026-12-14-iq-slice-0.md`. No code; nothing built or run.
-- **Reviews:** Astra (`gpt-6.3-astra`, high, standard speed) adversarial review of rev 3, then re-reviews of each revision; the final scoped re-review (AW-1) passed with no High or Medium. Fix round 1 was rev 4; the root-cause round (Codex Sol xhigh plan, after Neon quota failed, D1185) was rev 5. Revs 6-9 applied owner grill answers D1187-D1211, not further fix rounds. Owner-accepted risk AV-1 (D1210) is recorded in spec section 18.
-- **Gates:** `checks.yml` 12 of 12 on `840546613`.
-- task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
-- **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
-- Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.
+[Archived verification for #868](https://github.com/EricMG13/credit-os2/blob/bb1cf7bb370eb9e0b72ce407355294cdfcb9d3d6/VERIFICATION.md) remains in the prior ledger revision.
