@@ -42,7 +42,7 @@ it("shows loan terms in the name cell and supplied identifiers in their own colu
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
   const nameCells = screen
     .getAllByRole("button", { name: new RegExp(`^Open details for ${name} · `) })
-    .map((button) => button.closest('[role="cell"]')); // D645
+    .map((button) => button.closest('[role="rowheader"]')); // D645
   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
     expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*Bond · EUR$/),
     expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*Alder term loan · GBP$/),
@@ -54,7 +54,7 @@ it("shows loan terms in the name cell and supplied identifiers in their own colu
   view.rerender(
     <ScreenerLens {...props} mode="issuers" rows={[{ ...rows[0], key: "alder" }]} totalCount={1} />,
   );
-  expect(screen.getByRole("cell", { name: new RegExp(`^${name}`) })).toHaveTextContent(
+  expect(screen.getByRole("rowheader", { name: new RegExp(`^${name}`) })).toHaveTextContent(
     /^Alder Fabrication Inc\s*No report yet\s*$/,
   );
 });

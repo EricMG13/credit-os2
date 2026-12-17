@@ -92,7 +92,8 @@ it("D645 renders explicit div table roles and exact row and column metadata", ()
   for (const [role, count] of [
     ["row", 4],
     ["columnheader", 3],
-    ["cell", 9],
+    ["cell", 6],
+    ["rowheader", 3],
   ] as const) {
     const elements = within(grid).getAllByRole(role);
     expect(elements).toHaveLength(count);
@@ -456,4 +457,56 @@ it("keeps the Monitor Summary Table native for S10", async () => {
   expect(summary.tagName).toBe("TABLE");
   expect(summary.querySelector("thead tr th")).not.toBeNull();
   expect(summary.querySelector("tbody tr td")).not.toBeNull();
+});
+
+it("U14-S01 marks each tranche's identity cell as a row header and inspects one tranche, not its whole issuer", () => {
+  const issuer = "Northbridge Holdings";
+  const common: Omit<QueryRow, "key"> = {
+    name: issuer,
+    issuerKey: "nb",
+    maturity: { text: "2031-11-15", value: "2031-11-15" },
+  };
+  const tranches: QueryRow[] = [
+    { ...common, key: "nb-gbp", currency: "GBP", rv: { "Loan Name": "NB TL B GBP", bid: 99 } },
+    { ...common, key: "nb-usd", currency: "USD", rv: { "Loan Name": "NB TL B USD", bid: 98 } },
+  ];
+  function Inspecting() {
+    const [inspected, setInspected] = useState<string | null>(null);
+    return (
+      <ScreenerLens
+        rows={tranches}
+        totalCount={2}
+        columns={["issuer.name", "rv.bid"]}
+        mode="instruments"
+        sort={[{ field: "issuer.name", dir: "asc" }]}
+        selectedIssuer={inspected}
+        onModeChange={vi.fn()}
+        onViewStateChange={vi.fn()}
+        onIssuer={(key) => {
+          setInspected(key);
+        }}
+      />
+    );
+  }
+  render(<Inspecting />);
+
+  // Identity must survive horizontal panning: the identity cell is the row's header.
+  const heads = within(table()).getAllByRole("rowheader");
+  expect(heads).toHaveLength(2);
+  expect(heads[0]).toHaveTextContent("NB TL B GBP");
+  expect(heads[1]).toHaveTextContent("NB TL B USD");
+  expect(heads[0]).toHaveTextContent("GBP");
+  expect(heads[1]).toHaveTextContent("USD");
+
+  // Check GBP only, inspect USD: the check and the inspector mark stay on different rows.
+  const gbpBox = within(table()).getByRole("checkbox", { name: /NB TL B GBP/ });
+  fireEvent.click(gbpBox);
+  const usdDetails = within(table()).getByRole("button", { name: /Open details for .*NB TL B USD/ });
+  fireEvent.click(usdDetails);
+  const gbpRow = gbpBox.closest('[role="row"]');
+  const usdRow = usdDetails.closest('[role="row"]');
+  expect(usdRow).toHaveAttribute("aria-current", "true");
+  expect(gbpRow).not.toHaveAttribute("aria-current");
+  expect(gbpBox).toBeChecked();
+  expect(screen.getByRole("region", { name: "Selection actions" })).toHaveTextContent("1 selected");
 });

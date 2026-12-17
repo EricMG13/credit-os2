@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const MAT_ALL =
-  "USD millions · Unstacked annual bars|EUR millions · Unstacked annual bars|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
+  "USD millions|EUR millions|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
 
 it("U14-R01 reports empty eligibility once without listing missing Risk inputs", () => {
   const excluded = [
@@ -386,4 +386,41 @@ it("formats comma-formatted covenant headroom with a unit suffix", () => {
   const covCard = reg("Covenants & headroom");
   expect(within(covCard).getByText("1,200bps")).toBeVisible();
   expect(within(covCard).getByText("(1,200bps)")).toBeVisible();
+});
+
+it("U14-R02 names the annual-bar convention once, not on every unit group", () => {
+  render(
+    <CreditRiskLens
+      snapshotRevision="rev"
+      onIssuer={vi.fn()}
+      onTrace={vi.fn()}
+      rows={rows.slice(0, 2)}
+    />,
+  );
+  const card = reg("Maturity & liquidity wall");
+  for (const unit of ["USD millions", "EUR millions"])
+    expect(within(card).getAllByText(new RegExp(unit))[0]).toBeVisible();
+  const repeats = within(card).queryAllByText(/Unstacked annual bars/);
+  expect(repeats.length).toBeLessThanOrEqual(1);
+});
+
+it("U14-R02 draws no positive fill for a current 0x against a 5.0x limit, and keeps the limit marker", () => {
+  const zero: QueryRow = {
+    key: "zero",
+    name: "Zero Current Co",
+    runState: "Delivered",
+    covenants: {
+      tests: [cov("Net leverage", "x", "5.0", { current: "0", threshold: "5.0" })],
+    },
+  };
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={[zero]} />,
+  );
+  const covCard = reg("Covenants & headroom");
+  const track = covCard.querySelector('[aria-hidden="true"].relative');
+  expect(track).not.toBeNull();
+  expect(track?.querySelector(".border-l-2")).not.toBeNull();
+  const fill = track?.querySelector<HTMLElement>(".bg-chart-1");
+  const drawn = fill ? parseFloat(fill.style.width) > 0 || fill.style.minWidth !== "" : false;
+  expect(drawn).toBe(false);
 });
