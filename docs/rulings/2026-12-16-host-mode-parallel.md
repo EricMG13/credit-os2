@@ -93,6 +93,12 @@ section holds.
   S4b-T0 updates that one expected dictionary in place, adding the entry and keeping every other
   entry. This is the only edit S4b makes to that file; it narrows the spec's and the plan's
   statement that the file stays unedited. Ruled by the coordinator during S4b-T0.
+- C6 (D-4b and Section 8's simulated interrupt) The driver waits for a launch's calls through one
+  named module function, `_wait_batch`, in `tools/host_codex_driver.py`. It returns when every
+  call of the batch has ended. The S4b answer key interrupts the driver by patching that function
+  to raise `KeyboardInterrupt` once. Reason: D-4b does not fix how the driver waits, so a test
+  that hooks library internals could fail on a correct driver. Ruled by the coordinator during
+  S4b-T0.
 
 ## Decisions
 
