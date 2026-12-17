@@ -54,10 +54,10 @@ import {
   type InputGroup,
 } from "./reviewInputs";
 import { hasPinnedAssumptions, readAssumptions } from "./assumptions";
-import type { EditedSections } from "./intake";
+import type { EditedSections, IntakeEditTarget } from "./intake";
 import { hasModuleOptions, hasNonDefaultValuation, readValuation } from "./valuation";
 
-type EditStep = "documents" | "purpose" | "context";
+type EditStep = IntakeEditTarget;
 type SheetReview = {
   answers: Answers;
   summary: Summary;
@@ -89,6 +89,7 @@ function Facts({ rows }: { rows: readonly (readonly [string, string | number | u
 function Block({
   title,
   edit,
+  editLabel,
   onEdit,
   disabled,
   notGiven,
@@ -96,6 +97,7 @@ function Block({
 }: {
   title: string;
   edit?: EditStep;
+  editLabel?: string;
   onEdit: (step: EditStep) => void;
   disabled: boolean;
   /** When every input the block holds is not given: their names, and the block is one line. */
@@ -113,7 +115,7 @@ function Block({
         onEdit(edit);
       }}
     >
-      {`Edit ${title.toLowerCase()}`}
+      {editLabel ?? `Edit ${title.toLowerCase()}`}
     </Button>
   );
   return (
@@ -836,7 +838,7 @@ function EverythingSubmitSends({
                 )}
               />
             </Block>
-            <Block title="Purpose and modules" edit="purpose" {...block}>
+            <Block title="Purpose and modules" edit="purpose" editLabel="Edit purpose" {...block}>
               <Facts
                 rows={[
                   ["Pathway", pathwayName(run.pathway)],
@@ -898,7 +900,12 @@ function EverythingSubmitSends({
                 <GroupBody group={group} depth={0} />
               </Block>
             ))}
-            <Block title="Advanced choices" {...block}>
+            <Block
+              title="Advanced choices"
+              edit={advanced ? "model" : "purpose"}
+              editLabel={advanced ? "Edit model and modules" : "Edit form level"}
+              {...block}
+            >
               <Facts
                 rows={[
                   ["Model and effort", modelAndEffort(summary)],

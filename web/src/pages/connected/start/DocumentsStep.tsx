@@ -655,11 +655,21 @@ export function DocumentFields({
         />
       </div>
       {view.copy ? (
-        <Button color="secondary" className={TARGET} onPress={view.resetIssuer}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.resetIssuer}
+        >
           This is a different issuer
         </Button>
       ) : (
-        <Button color="secondary" className={TARGET} onPress={view.carryLatest}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.carryLatest}
+        >
           Use inputs from latest run
         </Button>
       )}

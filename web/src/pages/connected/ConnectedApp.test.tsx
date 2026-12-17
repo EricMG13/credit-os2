@@ -543,7 +543,7 @@ describe("connected run start", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     expect(screen.queryByRole("button", { name: "Edit inputs" })).toBeNull();
     openSection(/^Everything Submit sends\b/u);
-    fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit purpose" }));
     expect(screen.getByRole("heading", { name: "Purpose" })).toHaveFocus();
   });
 

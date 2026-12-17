@@ -381,10 +381,11 @@ export function openContextSection(page, name) {
   return page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") }).click();
 }
 
-async function approveRunInputs(page) {
+async function approveRunInputs(page, walkthrough) {
   const current = page
     .getByRole("list", { name: "Steps in this run" })
     .locator('[aria-current="step"]');
+  await walkthrough?.captureStep("documents-inspected");
   await page.getByRole("button", { name: "Continue to purpose", exact: true }).click();
   await page.getByRole("heading", { name: "Purpose", exact: true }).waitFor();
   assert.match(await current.innerText(), /Purpose/u);
@@ -396,6 +397,12 @@ async function approveRunInputs(page) {
   await page.getByRole("radio", { name: "Deep credit assessment", exact: true }).waitFor();
   await page.getByText("21 base modules", { exact: true }).waitFor();
   await page.getByRole("radio", { name: "Full credit assessment", exact: true }).waitFor();
+  if (walkthrough)
+    await page
+      .getByRole("group", { name: "Run form level", exact: true })
+      .getByRole("button", { name: "Advanced", exact: true })
+      .click();
+  await walkthrough?.captureStep("purpose");
   await page.getByRole("button", { name: "Continue to context", exact: true }).click();
   assert.match(await current.innerText(), /More context/u);
   // More context is an accordion of closed sections, one open at a time: open each before its fields.
@@ -423,13 +430,23 @@ async function approveRunInputs(page) {
   await ratings.getByLabel("Rating", { exact: true }).fill("B1");
   await ratings.getByLabel("Outlook", { exact: true }).selectOption("Negative");
   await ratings.getByLabel("As-of", { exact: true }).fill("2025-02-28");
+  await walkthrough?.captureStep("context");
   await page.getByRole("button", { name: "Review run", exact: true }).click();
   const submitButton = page.getByRole("button", { name: "Submit run", exact: true });
   await submitButton.waitFor();
   assert.match(await current.innerText(), /Review and start/u);
+  await acceptRunLimits(page);
+  if (walkthrough) {
+    await checkAdvancedEdit(page, walkthrough);
+    await acceptRunLimits(page);
+  }
+  await walkthrough?.captureStep("review");
+  return submitButton;
+}
+
+async function acceptRunLimits(page) {
   const limits = page.getByRole("region", { name: "Limits to decide" });
   for (const checkbox of await limits.getByRole("checkbox").all()) await checkbox.check();
-  return submitButton;
 }
 
 async function checkRunConfirmation(page, channel, paidPreview, consent, submitButton) {
@@ -464,7 +481,7 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   return dialog;
 }
 
-async function submit(page, channel, paidPreview = false) {
+async function submit(page, channel, paidPreview = false, walkthrough) {
   const shownCaps = [];
   page.on("request", (request) => {
     if (/\/api\/submissions\/[^/]+\/(?:summary|submit)$/u.test(new URL(request.url()).pathname))
@@ -474,7 +491,7 @@ async function submit(page, channel, paidPreview = false) {
   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
   if (!paidPreview) await checkStandingNoFetch(page);
   await uploadRunDocuments(page);
-  const submitButton = await approveRunInputs(page);
+  const submitButton = await approveRunInputs(page, walkthrough);
   const consent = page.getByRole("checkbox", {
     name: "Approve: I have read this summary and want this run started",
     exact: true,
@@ -497,10 +514,13 @@ async function submit(page, channel, paidPreview = false) {
   const activity = page.waitForURL(/\/run\/\d{8}-\d{6}-\d{2}$/u);
   await submitButton.click();
   await dialog.getByRole("button", { name: "Start no-cost test", exact: true }).click();
-  assert.equal((await submitted).status(), 200);
+  const accepted = await submitted;
+  assert.equal(accepted.status(), 200);
+  if (walkthrough)
+    assert.equal(accepted.request().postDataJSON().answers.max_turns, walkthrough.maxTurns);
   await activity;
   assert.equal(submitRequests, 1);
-  assert.equal(shownCaps.length, 2);
+  assert.equal(shownCaps.length, walkthrough ? 3 : 2);
   assert.ok(shownCaps.every((value) => value === undefined));
   return new URL(page.url()).pathname.split("/").at(-1);
 }
@@ -2425,6 +2445,97 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   };
 }
 
+async function checkStartRunRepairs(page, endpoint, run, channel) {
+  const shot = (name) =>
+    page.screenshot({ path: path.join(artifacts, `${channel}-start-${name}.png`) });
+  let reportsUnavailable = true;
+  await page.route(new URL("/connected/reports", endpoint).href, (route) =>
+    reportsUnavailable ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  await page.goto(new URL("/runs", endpoint).href);
+  const warning = page.getByRole("alert").filter({ hasText: "Completed runs could not be loaded" });
+  await warning.waitFor();
+  assert.equal(await page.getByText("No run in progress", { exact: true }).count(), 0);
+  await shot("listing-unavailable");
+  reportsUnavailable = false;
+  const completed = page.getByRole("region", { name: "Completed", exact: true });
+  const details = completed.getByRole("link", { name: "Run details", exact: true });
+  await details.waitFor();
+  assert.equal(await details.getAttribute("href"), `/run/${run}`);
+  await warning.waitFor({ state: "hidden" });
+  await shot("listing-recovered");
+  await details.click();
+  await page.getByRole("link", { name: "Use this run's inputs", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/start" && url.searchParams.get("from") === run);
+  const date = page.getByLabel("As-of date", { exact: true });
+  await date.waitFor();
+  assert.equal(await date.inputValue(), "");
+  await page.getByLabel("Issuer name", { exact: true }).waitFor();
+  await shot("reused-inputs");
+
+  await page.goto(new URL("/start", endpoint).href);
+  await uploadRunDocuments(page);
+  await date.fill("2025-06-30");
+  const replace = page.getByRole("button", { name: "Use inputs from latest run", exact: true });
+  const differentIssuer = page.getByRole("button", {
+    name: "This is a different issuer",
+    exact: true,
+  });
+  await answerDraftConfirmation(page, replace, /Replace the current run inputs/u, false);
+  assert.equal(await date.inputValue(), "2025-06-30");
+  const documents = page.getByRole("list", { name: "Documents added", exact: true });
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await shot("replacement-cancelled");
+  await answerDraftConfirmation(page, replace, /Replace the current run inputs/u, true);
+  await differentIssuer.waitFor();
+  assert.equal(await date.inputValue(), "");
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    true,
+  );
+  await replace.waitFor();
+  assert.equal(await documents.count(), 0);
+  await shot("issuer-reset");
+}
+
+async function checkAdvancedEdit(page, { captureStep, maxTurns }) {
+  const review = page.getByRole("button", { name: "Review run", exact: true });
+  const approval = page.getByRole("checkbox", { name: /^Approve: I have read this summary/u });
+  await approval.check();
+  const inputs = page.getByRole("button", { name: /^Everything Submit sends\b/u });
+  await inputs.click();
+  await page.getByRole("button", { name: "Edit model and modules", exact: true }).click();
+  const turns = page.getByRole("spinbutton", { name: "Turns per module", exact: true });
+  await turns.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-field") === "turns");
+  await captureStep("advanced-edit");
+  await turns.fill(String(maxTurns));
+  const summary = response(page, /\/api\/submissions\/[^/]+\/summary$/u, "POST");
+  await review.click();
+  assert.equal((await summary).request().postDataJSON().max_turns, maxTurns);
+  await approval.waitFor();
+  assert.equal(await approval.isChecked(), false);
+}
+
+async function answerDraftConfirmation(page, button, expected, accept) {
+  const answered = page.waitForEvent("dialog", { timeout: 10000 }).then(async (dialog) => {
+    const message = dialog.message();
+    await (accept ? dialog.accept() : dialog.dismiss());
+    assert.match(message, expected);
+  });
+  await Promise.all([button.click(), answered]);
+}
+
 export async function checkCoverageWorkbench(page, workbench) {
   const table = workbench.getByRole("table", { name: "Monitor Summary Table", exact: true });
   await table.locator("tbody tr").first().waitFor();
@@ -3301,6 +3412,51 @@ for (const [channel, brand, envName] of browserCases) {
     } finally {
       await resources.disposeAsync();
     }
+  });
+  test(`${brand} Start Run repair walkthrough`, { timeout: 180000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const workspace = await mkdtemp(
+      path.join(process.platform === "win32" ? artifacts : "/tmp", "sr-"),
+    );
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const service = await startService(workspace);
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      viewport: { width: 1440, height: 950 },
+    });
+    resources.defer(() => context.close());
+    const guard = await installOfflineGuard(context);
+    await context.addInitScript(() => localStorage.setItem("credit-os:theme", "light"));
+    const page = await context.newPage();
+    const captureStep = (name) =>
+      page.screenshot({ path: path.join(artifacts, `${channel}-start-${name}.png`) });
+    await page.goto(service.endpoint);
+    await page.locator('html[data-theme="light"]').waitFor();
+    await page
+      .locator("main footer")
+      .getByRole("link", { name: "Start run", exact: true })
+      .waitFor();
+    await captureStep("fresh-library");
+    const run = await submit(page, channel, false, { captureStep, maxTurns: 23 });
+    const open = await waitForFinishedRun(page, service.endpoint, workspace, channel, run);
+    const reportUrl = await open.getAttribute("href");
+    assert.equal(reportUrl, `/report/${run}`);
+    await open.click();
+    await page.waitForURL(new URL(reportUrl, service.endpoint).href);
+    await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    await captureStep("finished-report");
+    await checkStartRunRepairs(await context.newPage(), service.endpoint, run, channel);
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${channel}-start-run-walkthrough.json`),
+      JSON.stringify({ ...provenance, version: browser.version(), run, offline: true }, null, 2) +
+        "\n",
+    );
   });
   test(`${brand} DG S3a-1a Start run no-prices proof`, { timeout: 300000 }, async () => {
     const resources = new AsyncDisposableStack();

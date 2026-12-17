@@ -466,13 +466,40 @@ describe("final audit: connected intake", () => {
     await purpose();
     await reviewAndApprove();
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit purpose" }));
     chooseControl("Market view", "secondary");
     expect(
       screen.getByText(
         "You changed the market view, so the approval and your decisions were cleared. Decide again.",
       ),
     ).toBeVisible();
+  });
+
+  it("opens the editable Advanced settings from Review and clears approval after editing", async () => {
+    const fetchMock = setup();
+    await filledDocuments();
+    await purpose();
+    chooseControl("Run form level", "advanced");
+    await reviewAndApprove();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit model and modules" }));
+
+    expect(await screen.findByRole("heading", { name: "More context" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Model and modules\b/u })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const turns = screen.getByRole("spinbutton", { name: "Turns per module" });
+    expect(turns).toBeVisible();
+    fireEvent.change(turns, { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    const approval = await screen.findByRole("checkbox", { name: /^Approve:/ });
+    expect(approval).not.toBeChecked();
+    const body = fetchMock.mock.calls
+      .filter(([path]) => path.endsWith("/summary"))
+      .at(-1)?.[1]?.body;
+    if (typeof body !== "string") throw new Error("Missing reviewed answers");
+    expect(JSON.parse(body)).toMatchObject({ max_turns: 23 });
   });
 
   it("J1-006 names the chosen portfolio workbook without changing its sent boolean", async () => {

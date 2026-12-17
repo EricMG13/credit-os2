@@ -136,7 +136,7 @@ describe("ReviewSheet", () => {
     const context = within(inputs).getByRole("group", { name: "Context" });
     expect(within(context).getAllByText("Not given").length).toBeGreaterThan(0);
     expect(within(inputs).getByText("Documents read")).toBeInTheDocument();
-    expect(within(inputs).getAllByRole("button", { name: /^Edit / })).toHaveLength(5);
+    expect(within(inputs).getAllByRole("button", { name: /^Edit / })).toHaveLength(6);
     expect(
       within(screen.getByRole("region", { name: "Limits to decide" })).getByRole("checkbox", {
         name: "I accept this limit",
@@ -173,7 +173,9 @@ describe("ReviewSheet", () => {
       const group = within(inputs).getByRole("group", { name });
       const title = within(group).getByRole("heading", { level: 4, name });
       expect(title.parentElement).toHaveClass("flex", "flex-wrap");
-      const edit = within(group).getByRole("button", { name: `Edit ${name.toLowerCase()}` });
+      const edit = within(group).getByRole("button", {
+        name: name === "Purpose and modules" ? "Edit purpose" : `Edit ${name.toLowerCase()}`,
+      });
       expect(edit.parentElement).toBe(title.parentElement);
     }
   });
