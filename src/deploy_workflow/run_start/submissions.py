@@ -859,17 +859,23 @@ def _check_carry(root: Path, sid: str, wanted: dict[str, int]) -> tuple[list[str
     return names, kept
 
 
-def _roll_back(layout: Layout, sid: str, made: list[tuple[str, int]]) -> None:
-    """Remove the files this carry created, each only while it still has the size it wrote."""
+def _identity(path: Path) -> tuple[int, int, int, int]:
+    """Device, inode, size and modification time of the regular file at ``path``, as it is now."""
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _roll_back(layout: Layout, sid: str, made: list[tuple[str, tuple[int, int, int, int]]]) -> None:
+    """Remove the files this carry created, each only while it is still the very file it wrote."""
     try:
         root = files_folder(layout, sid)
     except Refused as error:
         log.warning("carry %s: the files could not be rolled back (%s)", sid, error)
         return
-    for stored, size in made:
+    for stored, written in made:
         path = root.joinpath(*stored.split("/"))
         try:
-            if path.is_symlink() or not path.is_file() or path.lstat().st_size != size:
+            if path.is_symlink() or not path.is_file() or _identity(path) != written:
                 continue  # replaced since: no longer this call's file
             remove_file(layout, sid, stored)
         except (Refused, OSError) as error:  # logged; the caller sees the original failure
@@ -965,17 +971,15 @@ def carry(
     # re-checks the limits, and a failure removes only what this call created. A seal landing
     # between two copies leaves the earlier ones in the sealed folder with their records
     # (``before_copy`` wrote them first).
-    made: list[tuple[str, int]] = []
+    made: list[tuple[str, tuple[int, int, int, int]]] = []
     try:
         for name in names:
             _refuse_links(source, name.split("/"))
             with open_regular(source / name, wanted[name]) as handle:
                 try:
+                    stored = add_file(layout, sid, name, handle, wanted[name])
                     made.append(
-                        (
-                            add_file(layout, sid, name, handle, wanted[name]),
-                            wanted[name],
-                        )
+                        (stored, _identity(files_folder(layout, sid).joinpath(*stored.split("/"))))
                     )
                 except _Taken:
                     kept.append("/".join(_parts(name)))
