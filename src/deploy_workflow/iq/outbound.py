@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from secrets import token_hex
 from typing import Literal, TypeGuard
 
 from deploy_workflow.intel.leak_guard import check_outbound_text
@@ -304,12 +305,13 @@ def _bounded(value: str, limit: int) -> str:
 
 
 def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -> None:
+    savepoint = f"iq_notify_{token_hex(8)}"
     try:
-        db.execute("SAVEPOINT iq_notify")
+        db.execute(f"SAVEPOINT {savepoint}")
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
-        db.execute("RELEASE iq_notify")
+        db.execute(f"RELEASE {savepoint}")
     except BaseException as error:
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
