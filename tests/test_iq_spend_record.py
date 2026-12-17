@@ -246,6 +246,15 @@ def test_a_charge_on_an_ended_unknown_hold_runs_the_checks(store, spend):
         _replay(spend, db, session, generation, usage)
 
 
+def test_an_unkeyed_event_on_an_ended_unknown_hold(store, spend):
+    with store.write() as db:
+        session = _session(db)
+        hold, generation = _ended(db, session)
+        assert _post(spend, db, session, generation, _usage(None)) == "charge"
+        assert _hold(db, hold) == ("unknown", None, None)
+        assert _charges(db) == []
+
+
 def test_the_exception_ends_at_the_next_generation(store, spend):
     with store.write() as db:
         _budget(spend, db)
@@ -321,6 +330,15 @@ def test_an_unkeyed_reopening_runs_the_checks(store, spend):
         assert spend.blocking(db, 1, JAN) == stop
 
 
+def test_an_ended_unkeyed_event_keeps_unkeyed_within_usage_events(store, spend):
+    with store.write() as db:
+        session = _session(db)
+        hold, generation = _settled(db, session)
+        assert _post(spend, db, session, generation, _usage(None), now=FEBRUARY) == "reopened"
+        usage_events, unkeyed, _ = _counts(db, hold)
+        assert (usage_events, unkeyed) == (1, 1)
+
+
 def test_a_readable_charge_after_a_reopening_is_late_in_its_arrival_month(store, spend):
     with store.write() as db:
         _budget(spend, db)
@@ -365,6 +383,18 @@ def test_a_charge_on_a_released_hold_makes_it_unknown(store, spend):
         assert _post(spend, db, session, generation, _usage()) == "charge"
         assert _hold(db, hold) == ("unknown", None, None)
         assert spend.month_total(db, 1, JAN) == Decimal("16.00")
+
+
+def test_an_unkeyed_event_on_a_released_hold_makes_it_unknown(store, spend):
+    with store.write() as db:
+        _budget(spend, db, "16.00")
+        session = _session(db)
+        hold, generation = _ended(db, session, state="released")
+        assert _post(spend, db, session, generation, _usage(None)) == "charge"
+        assert _hold(db, hold) == ("unknown", None, None)
+        assert spend.month_total(db, 1, JAN) == Decimal("16.00")
+        assert _stops(spend, db) == [("monthly budget", JAN)]
+        assert _charges(db) == []
 
 
 def test_an_unattributed_charge_is_in_no_month(store, spend):
