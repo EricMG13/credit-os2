@@ -105,7 +105,8 @@ def module_writers(
     def workflow(folder: Path) -> tuple[Path, HandoffPlan]:
         if folder == directory:
             return initial
-        return folder, HandoffPlan.model_validate_json(read_inside(folder, "workflow.json"))
+        raw = read_inside(folder, "workflow.json")
+        return folder, HandoffPlan.validate_historical_json(raw)
 
     @cache
     def live(folder: Path) -> dict[str, str] | None:
