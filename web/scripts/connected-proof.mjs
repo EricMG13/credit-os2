@@ -19,6 +19,7 @@ import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
+import { checkDesignGrillS1 } from "./design-grill-proof-s1.mjs";
 import { checkDesignGrillS5 } from "./design-grill-proof-s5.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
@@ -3340,6 +3341,9 @@ for (const [channel, brand, envName] of browserCases) {
   });
   test(`${brand} DG S3a-1b Run progress and Record no-prices proof`, { timeout: 300000 }, () =>
     checkMotionWithFinishedRun(channel, envName, "dg-s3a1b", checkDesignGrillS3a1b),
+  );
+  test(`${brand} DG-S1 trends proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s1", checkDesignGrillS1),
   );
 }
 
