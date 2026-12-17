@@ -6,12 +6,16 @@ import hashlib
 import json
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
 
 from deploy_workflow import update_library
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.store import issuer_groups, visual_catalogue
 from deploy_workflow.inbox import runs as scheduler_runs
 from deploy_workflow.inbox.layout import Layout
+from tests.library_fixtures import make_run
 
 PATHWAY = "credit_snapshot"
 JUNE = "2025-06-30"
@@ -86,8 +90,21 @@ _SCENARIOS = {
 }
 
 
-def _write(run: _Run, key: str, heading: str, *, latest: bool) -> library_store.RunWrite:
-    catalogue = {"id": run.folder, "name": heading, "date": run.as_of, "latest": latest}
+_Real = tuple[dict[str, Any], dict[str, Any]]
+
+
+def _write(
+    run: _Run, key: str, heading: str, real: _Real, *, latest: bool
+) -> library_store.RunWrite:
+    real_catalogue, real_payload = real
+    catalogue = {
+        **real_catalogue,
+        "id": run.folder,
+        "name": heading,
+        "date": run.as_of,
+        "latest": latest,
+        "issuer": (run.issuer_id or run.folder).upper(),
+    }
     record: dict[str, object] = {
         "folder": run.folder,
         "runKey": run.folder,
@@ -102,9 +119,8 @@ def _write(run: _Run, key: str, heading: str, *, latest: bool) -> library_store.
         "pathway": PATHWAY,
         "assessmentScope": "standard",
         "publicationVerified": True,
-        "modules": {},
     }
-    summary = json.dumps({field: value for field, value in record.items() if field != "modules"})
+    summary = json.dumps(record)
     run_content = json.dumps({**asdict(run), "pathway": PATHWAY})
     hashes = [
         hashlib.sha256(f"{purpose}:{run_content}".encode()).hexdigest()
@@ -136,19 +152,50 @@ def _write(run: _Run, key: str, heading: str, *, latest: bool) -> library_store.
         "updated_at": OCTOBER,
     }
     payload = {
-        "run": record,
+        **real_payload,
+        "run": {**real_payload["run"], **record},
         "catalogue": catalogue,
-        "outputs": {},
-        "handoffs": {},
-        "inputs": {},
-        "chips": {},
     }
     return library_store.RunWrite(row, payload)
+
+
+def _real_publication(selected: tuple[_Run, ...]) -> dict[str, _Real]:
+    """Publish the runs through the real publisher in a scratch workspace; read each back."""
+    if not selected:
+        return {}
+    with TemporaryDirectory() as name:
+        scratch = Path(name).resolve()
+        for run in selected:
+            # A unique issuer id per run keeps run ids distinct (P2 and P3 share issuer and date).
+            make_run(
+                scratch,
+                run.folder,
+                issuer_id=f"t{run.folder.lower()}",
+                issuer_name=run.name,
+                as_of=run.as_of,
+            )
+        published = update_library.update_library(scratch)
+        if published.excluded or {row["id"] for row in published.runs} != {
+            run.folder for run in selected
+        }:
+            raise ValueError(f"The scratch publication differs from the seed: {published.excluded}")
+        found: dict[str, _Real] = {}
+        with closing(library_store.open_db(scratch / "library", read_only=True)) as db:
+            for run in selected:
+                payload = library_store.get_run_payload(db, run.folder)
+                row = db.execute(
+                    "SELECT catalogue_json FROM runs WHERE folder=?", (run.folder,)
+                ).fetchone()
+                if payload is None or row is None:
+                    raise ValueError(f"The scratch publication has no run {run.folder}.")
+                found[run.folder] = json.loads(row["catalogue_json"]), payload
+        return found
 
 
 def runs(scenario: str) -> tuple[library_store.RunWrite, ...]:
     """Build complete publication rows for one named scenario."""
     selected = _SCENARIOS[scenario]
+    real = _real_publication(selected)
     groups, _ = issuer_groups({run.folder: (run.name, run.issuer_id) for run in selected})
     latest: dict[str, str] = {}
     identities: dict[str, tuple[str, str]] = {}
@@ -160,7 +207,7 @@ def runs(scenario: str) -> tuple[library_store.RunWrite, ...]:
         identities[run.folder] = key, fields["issuerHeading"] or run.name
         latest[key] = max(latest.get(key, ""), run.as_of)
     return tuple(
-        _write(run, key, heading, latest=run.as_of == latest[key])
+        _write(run, key, heading, real[run.folder], latest=run.as_of == latest[key])
         for run in selected
         for key, heading in (identities[run.folder],)
     )
