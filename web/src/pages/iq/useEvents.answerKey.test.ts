@@ -42,7 +42,9 @@ it("draws an event delivered twice only once", async () => {
     .mockResolvedValueOnce(batch([delta(2)], 2));
   const onEvent = vi.fn();
   renderHook(() => useEvents("s1", 1, { onEvent }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   expect(onEvent).toHaveBeenCalledExactlyOnceWith(delta(2));
   expect(fetchMock.mock.calls[0]?.[0]).toContain("after=1&wait=25");
   expect(fetchMock.mock.calls[2]?.[0]).toContain("after=2&wait=25");
@@ -54,7 +56,9 @@ it.each(["complete", "stopped", "capped", "failed", "interrupted", "refused"])(
     const fetchMock = fetcher().mockResolvedValueOnce(batch([state(2, terminal, 4)], 2));
     const onReload = vi.fn();
     renderHook(() => useEvents("s1", 1, { onReload }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
     expect(onReload).toHaveBeenCalledTimes(1);
   },
 );
@@ -63,7 +67,9 @@ it("reloads once on a gap without a terminal state event", async () => {
   const fetchMock = fetcher().mockResolvedValueOnce(batch([delta(3)], 3));
   const onReload = vi.fn();
   renderHook(() => useEvents("s1", 1, { onReload }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
   expect(onReload).toHaveBeenCalledTimes(1);
 });
 
@@ -74,7 +80,9 @@ it("reloads once for a terminal event with a gap and once for the next gap", asy
   const onReload = vi.fn();
   const onEvent = vi.fn();
   renderHook(() => useEvents("s1", 1, { onReload, onEvent }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   expect(onEvent).toHaveBeenCalledTimes(2);
   expect(onReload).toHaveBeenCalledTimes(2);
 });
@@ -88,11 +96,15 @@ it("keeps the highest drawn sequence after a stale transcript for the same sessi
   const { rerender } = renderHook(({ seq }) => useEvents("s1", seq, { onEvent }), {
     initialProps: { seq: 1 },
   });
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
   expect(onEvent).toHaveBeenCalledTimes(2);
   rerender({ seq: 2 });
   replay.release(batch([delta(3)], 3));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   expect(fetchMock.mock.calls[1]?.[0]).toContain("after=3&wait=25");
   expect(fetchMock.mock.calls[2]?.[0]).toContain("after=3&wait=25");
   expect(onEvent.mock.calls).toEqual([[delta(2)], [delta(3)]]);

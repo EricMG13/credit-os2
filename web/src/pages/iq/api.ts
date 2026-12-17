@@ -51,6 +51,8 @@ type ContinueReply =
 class IqApiError extends Error implements Failure {
   declare readonly status: number;
   declare readonly error: string;
+  // ES2022 types Error.cause as unknown; Failure.cause is the 402 text. declare emits no field.
+  declare readonly cause?: string;
 
   constructor(failure: Failure) {
     super();
@@ -311,12 +313,17 @@ export function useEvents(
 
     function poll() {
       if (!active()) return;
-      // Only request failures feed the retry path. Drawing failures stop the poller.
+      // Request failures feed the retry path; a callback exception stops polling, reported once.
       void getEvents(sessionId, cursor.highest, 25, controller.signal)
         .then(deliver, failed)
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (!active()) throw error;
           stop();
-          reportError(new Error("Could not process IQ events."));
+          callbacksRef.current.onError?.({
+            status: 0,
+            error: "event_failed",
+            message: "Could not process IQ events.",
+          });
         });
     }
 
