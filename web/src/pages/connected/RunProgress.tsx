@@ -574,6 +574,13 @@ function StoppedRunAlert({
   );
 }
 
+/** The modules a run is in now, named as its record states them; Report is its delivery. */
+function currentStages(run: RunWithResume) {
+  return run.modules
+    .filter(([, state]) => state === "running")
+    .map(([code]) => (code === "Report" ? "Report delivery" : moduleName(code, run.pathway)));
+}
+
 function RunStatusNotices({
   id,
   run,
@@ -611,6 +618,11 @@ function RunStatusNotices({
             <span className="wrap-anywhere">{serviceText(run.reason, run.pathway)}</span>
           </Alert>
         )
+      )}
+      {run.status === "running" && currentStages(run).length > 0 && (
+        <p className="reading-copy text-body text-text-secondary">
+          {`Now running: ${currentStages(run).join(", ")}`}
+        </p>
       )}
       {live && run.held_reason && (
         <Alert tone="warning" title="Held by the service">
