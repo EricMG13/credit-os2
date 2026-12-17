@@ -151,7 +151,9 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
     return (
       <Alert
         tone="error"
-        title={`Briefing run failed${run.error_code ? ` (${run.error_code})` : ""}.`}
+        title={`Briefing run failed. Run it again; if it keeps failing, report ${
+          run.error_code ? `the code ${run.error_code}` : "this run"
+        }.`}
       />
     );
   }
@@ -202,11 +204,11 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <LanesStatusRow lanes={result.lanes_status} />
       {result.headline ? (
         <h3 className="text-h4 font-medium text-text-primary">{result.headline}</h3>
       ) : null}
       {summary ? <p className="max-w-[72ch] text-body text-text-secondary">{summary}</p> : null}
+      <LanesStatusRow lanes={result.lanes_status} />
       <ThemeList themes={themes} />
       {citations.length > 0 ? (
         <div>

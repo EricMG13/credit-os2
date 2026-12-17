@@ -208,3 +208,24 @@ it("does not let an earlier accepted submission clear a newer refused submission
   expect(nameBox()).toHaveValue(NAME);
   expect(service.writes()).toEqual([CREATE, CREATE]);
 });
+
+const formHeading = () => screen.getByRole("heading", { level: 3, name: /^(New digest|Create digest|Edit\b)/u });
+
+it("U21-13 titles the inline form New digest until an Edit opens it as Edit with that digest's name", async () => {
+  serve(currentWith());
+  showLive(DIGESTS);
+  const edit = (await screen.findAllByRole("button", { name: /^Edit: / }))[0];
+  if (edit === undefined) throw new Error("the service has a digest to edit");
+  const name = (edit.getAttribute("aria-label") ?? "").replace(/^Edit: /u, "");
+  expect(formHeading()).toHaveTextContent(/^(New|Create) digest/u);
+  fireEvent.click(edit);
+  expect(formHeading()).toHaveTextContent(new RegExp(`^Edit\\b.*${name}`, "u"));
+});
+
+it("U21-13 does not call an All stories digest's brief a group's", async () => {
+  serve(currentWith());
+  showLive(DIGESTS);
+  await screen.findByRole("button", { name: "Save digest" });
+  expect(screen.getAllByText("All stories").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/what matters to this group/u)).toBeNull();
+});
