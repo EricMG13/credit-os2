@@ -133,7 +133,11 @@ def evaluate(
             reason = _source_failure(claim, sheet.pinned, resolver)
             item = Evaluated(claim, "sourced" if reason is None else "unresolved", reason)
         elif isinstance(claim, Accepted):
-            if type(claim.accepted_by) is int and claim.accepted_by == signer_id:
+            if (
+                type(claim.accepted_by) is int
+                and type(signer_id) is int
+                and claim.accepted_by == signer_id
+            ):
                 item = Evaluated(claim, "accepted", None)
             else:
                 item = Evaluated(claim, "unresolved", "not_accepted")
