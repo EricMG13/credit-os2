@@ -1955,7 +1955,9 @@ async function proveMovingInvite(browser, base, viewport) {
           return [...range.getClientRects()].some(intersects);
         })
         .map((label) => label.textContent);
-      const buttons = document.querySelectorAll(".form input, .form button, .banner .q, .banner svg");
+      const buttons = document.querySelectorAll(
+        ".form input, .form button, .banner .q, .banner svg",
+      );
       for (const button of buttons) {
         const { x, y, width, height } = button.getBoundingClientRect();
         const hit = document.elementFromPoint(x + width / 2, y + height / 2);

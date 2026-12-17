@@ -86,8 +86,8 @@ body {
   display: none;
   position: fixed;
   z-index: 2;
-  inset: calc(var(--motion-toggle-bottom) - var(--motion-toggle-height)) var(--front-gutter)
-    auto auto;
+  inset: calc(var(--motion-toggle-bottom) - var(--motion-toggle-height)) var(--front-gutter) auto
+    auto;
   min-height: var(--motion-toggle-height);
   padding: 0 12px;
   border: 1px solid var(--field-border);
