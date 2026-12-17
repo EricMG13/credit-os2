@@ -506,6 +506,8 @@ def test_d680_codex_argv_environment_and_bundle_cleanup(case, monkeypatch, tier,
         "/tmp": "deny",
         "/private/var/folders": "deny",
         "/var/folders": "deny",
+        # D-2b denies the log directory to isolate sibling bundles.
+        str(case.logs.resolve()): "deny",
         str(bundle): "read",
         str(bundle / ".tmp"): "write",
     }
