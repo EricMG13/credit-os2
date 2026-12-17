@@ -54,7 +54,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     expect(within(region).getByRole("heading", { level: 2, name })).toBeVisible();
     const headers = await within(region).findAllByRole("columnheader");
     expect(headers.map((cell) => cell.textContent.trim())).toEqual(["Pathway", "Base modules"]);
-    expect(await screen.findByRole("link", { name: "RV book settings" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Market file settings" })).toBeVisible();
     expect(
       screen.getByText("Review run access, configured pathways, and model routing."),
     ).toBeVisible();

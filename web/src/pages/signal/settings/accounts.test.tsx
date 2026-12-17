@@ -75,27 +75,38 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function useRowAction(row: HTMLElement, action: string) {
+  fireEvent.click(within(row).getByRole("button", { name: /^Actions for / }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 describe("Accounts settings", () => {
   it("shows a read-only directory with explicit sign-in time and null state", async () => {
     const { calls } = api(
       [
         account(1, "Alex Reader", "reader", false, signedInAt),
         account(2, "No Login Yet", "analyst"),
+        account(3, "Unreadable Sign-in", "analyst", false, "2026-02-30T10:00:00Z"),
       ],
       1,
     );
     render(<AccountsSection profileType="reader" />);
 
     expect(await screen.findByText("Alex Reader")).toBeInTheDocument();
-    expect(screen.getByText("2026-11-26T10:00:00+00:00")).toBeInTheDocument();
+    expect(screen.getByText("26 Nov 2026, 10:00:00 UTC")).toHaveAttribute(
+      "datetime",
+      signedInAt,
+    );
+    const malformed = within(screen.getByRole("row", { name: /Unreadable Sign-in/ }));
+    expect(malformed.getByText("Sign-in time unavailable")).toBeVisible();
+    expect(malformed.queryByText("No recorded sign-in")).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Last recorded sign-in" })).toBeInTheDocument();
     expect(screen.getByText("No recorded sign-in")).toBeInTheDocument();
     expect(
       within(await screen.findByRole("row", { name: /Alex Reader/ })).getByText("Enabled"),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
     expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
     expect(calls).toEqual([
       { path: "/auth/me", method: "GET", body: null },
       { path: "/auth/accounts", method: "GET", body: null },
@@ -114,9 +125,8 @@ describe("Accounts settings", () => {
 
     expect(await screen.findByText(/Eric Green \(Admin\)/)).toBeInTheDocument();
     expect(screen.getByText(/Local work-PC mode/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
     expect(screen.queryByRole("button", { name: /Profile:/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
     expect(calls).toEqual(["/auth/me"]);
   });
 
@@ -135,7 +145,7 @@ describe("Accounts settings", () => {
         "The account service returned unreadable account data.",
       );
       expect(screen.queryByText(/Local work-PC mode/i)).toBeNull();
-      expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
       expect(calls).toEqual(["/auth/me"]);
       unmount();
     }
@@ -161,7 +171,7 @@ describe("Accounts settings", () => {
     });
 
     const refreshedRow = await screen.findByRole("row", { name: /Casey Analyst/ });
-    fireEvent.click(within(refreshedRow).getByRole("button", { name: "Disable" }));
+    await useRowAction(refreshedRow, "Disable");
     await waitFor(() => {
       expect(calls).toContainEqual({
         path: "/auth/accounts/2/disable",
@@ -171,7 +181,7 @@ describe("Accounts settings", () => {
     });
     const disabledRow = await screen.findByRole("row", { name: /Casey Analyst/ });
     expect(within(disabledRow).getByText("Disabled")).toBeInTheDocument();
-    fireEvent.click(within(disabledRow).getByRole("button", { name: "Re-enable" }));
+    await useRowAction(disabledRow, "Re-enable");
     expect(
       await screen.findByText("Casey Analyst can sign in again with their Reader profile."),
     ).toBeInTheDocument();
@@ -186,7 +196,7 @@ describe("Accounts settings", () => {
     const { fetchMock } = api(accounts, 1);
     render(<AccountsSection profileType="admin" />);
     const row = await screen.findByRole("row", { name: /Ana Reyes/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Set analyst name" }));
+    await useRowAction(row, "Set analyst name");
     const field = screen.getByRole("textbox", { name: /Analyst name/i });
     fireEvent.change(field, { target: { value: "Ana Reyes" } });
     fetchMock.mockResolvedValueOnce(
@@ -213,8 +223,7 @@ describe("Accounts settings", () => {
     api([account(1, "Former Admin", "analyst"), account(2, "Disabled Reader", "reader", true)], 1);
     render(<AccountsSection profileType="admin" />);
     await screen.findByRole("row", { name: /Former Admin/ });
-    expect(screen.queryByRole("button", { name: "Re-enable" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Set analyst name" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   });
 
   it("keeps the last Admin and reports the fixed refusal without changing the row", async () => {
@@ -236,7 +245,7 @@ describe("Accounts settings", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Keep at least one Admin who can sign in.",
     );
-    expect(within(row).getByText("admin")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: /Profile: Only Admin/ })).toHaveTextContent("Admin");
     expect(accounts[0]?.profile_type).toBe("admin");
   });
 
@@ -272,7 +281,7 @@ describe("Accounts settings", () => {
     const navigate = vi.fn();
     render(<AccountsSection profileType="admin" navigate={navigate} />);
     const row = await screen.findByRole("row", { name: /Admin One/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Disable" }));
+    await useRowAction(row, "Disable");
     await waitFor(() => {
       expect(navigate).toHaveBeenCalledWith("/sign-in");
     });

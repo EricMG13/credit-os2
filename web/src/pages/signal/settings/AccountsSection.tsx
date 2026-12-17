@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { DotsHorizontal } from "@untitledui/icons";
+import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { RequestError, postJson, request } from "@/pages/connected/api";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Table } from "@/components/application/table/table";
@@ -88,8 +90,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isDate(value: unknown): value is string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
+const dateInUTC = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const clockInUTC = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const accountInstant =
+  /^(\d{4}-\d{2}-\d{2})T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(\.\d+)?(Z|[+-]\d{2}:\d{2})$/u;
+
+function formatAccountTime(value: string): string | null {
+  const match = accountInstant.exec(value);
+  if (!match) return null;
+  const [, day = "", clock = "", fraction = "", zone = ""] = match;
+  const calendarDate = new Date(`${day}T00:00:00Z`);
+  if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== day)
+    return null;
+  // Convert the whole seconds with the stated offset and retain the source's fractional digits.
+  const instant = Date.parse(`${day}T${clock}${zone}`);
+  if (!Number.isFinite(instant)) return null;
+  return `${dateInUTC.format(instant)}, ${clockInUTC.format(instant)}${fraction} UTC`;
 }
 
 function readDetails(value: Record<string, unknown>): AdminDetails | null {
@@ -100,17 +127,75 @@ function readDetails(value: Record<string, unknown>): AdminDetails | null {
     (state !== "active" && state !== "invited" && state !== "needs_invite" && state !== "disabled")
   )
     throw new UnreadableAccounts();
-  if (state === "invited" ? !isDate(expires) : expires !== null) throw new UnreadableAccounts();
+  if (
+    state === "invited"
+      ? typeof expires !== "string" || formatAccountTime(expires) === null
+      : expires !== null
+  )
+    throw new UnreadableAccounts();
   return { email, state, expires: typeof expires === "string" ? expires : null };
 }
 
-function inviteDate(date: string, year = false) {
-  return new Date(date).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: year ? "numeric" : undefined,
-    timeZone: "UTC",
-  });
+function LastSignIn({ at }: { at: string | null }) {
+  if (at === null) return <span className="text-text-tertiary">No recorded sign-in</span>;
+  const display = formatAccountTime(at);
+  return display === null ? (
+    <span className="text-text-secondary">Sign-in time unavailable</span>
+  ) : (
+    <time className="tabular-nums" dateTime={at}>
+      {display}
+    </time>
+  );
+}
+
+const actionItem =
+  "flex min-h-8 cursor-pointer items-center rounded-ds-sm px-3 text-small outline-hidden data-focused:bg-surface-subtle data-hovered:bg-surface-subtle";
+
+function AccountActions({
+  account,
+  disabled,
+  onAccessChange,
+  onEditName,
+  onReset,
+}: {
+  account: Account;
+  disabled: boolean;
+  onAccessChange: () => void;
+  onEditName: (trigger: HTMLButtonElement | null) => void;
+  onReset?: (trigger: HTMLButtonElement | null) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const label = `Actions for ${account.display_name}`;
+  return (
+    <MenuTrigger>
+      <Button
+        ref={trigger}
+        aria-label={label}
+        color="secondary"
+        size="sm"
+        iconLeading={DotsHorizontal}
+        isDisabled={disabled}
+      />
+      <Popover
+        placement="bottom end"
+        className="min-w-40 rounded-ds-md border border-border-subtle bg-surface-card p-1 shadow-md"
+      >
+        <Menu aria-label={label} className="text-text-primary outline-hidden">
+          <MenuItem className={actionItem} onAction={() => onEditName(trigger.current)}>
+            Set analyst name
+          </MenuItem>
+          <MenuItem className={actionItem} onAction={onAccessChange}>
+            {account.disabled ? "Re-enable" : "Disable"}
+          </MenuItem>
+          {onReset && (
+            <MenuItem className={actionItem} onAction={() => onReset(trigger.current)}>
+              Reset passcode
+            </MenuItem>
+          )}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
 }
 
 function InviteCode({
@@ -148,8 +233,8 @@ function InviteCode({
             {invite.code}
           </p>
           <p className="text-small text-text-secondary">
-            Valid until {inviteDate(invite.expires, true)}. It works once and cannot be shown again.
-            Pass it to {invite.name} yourself: Credit OS sends no email.
+            Valid until {formatAccountTime(invite.expires)}. It works once and cannot be shown
+            again. Pass it to {invite.name} yourself: Credit OS sends no email.
           </p>
           {copied !== null && (
             <p role="status" className="text-small">
@@ -302,7 +387,10 @@ export function AccountsSection({
   const [resetting, setResetting] = useState<Account | null>(null);
   const [issued, setIssued] = useState<Invite | null>(null);
   const inviteButton = useRef<HTMLButtonElement>(null);
-  const opener = useOpener(() => inviteButton.current);
+  const rowActionButton = useRef<HTMLButtonElement | null>(null);
+  const opener = useOpener(() =>
+    rowActionButton.current?.isConnected ? rowActionButton.current : inviteButton.current,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -443,7 +531,8 @@ export function AccountsSection({
   return (
     <Section
       title="Accounts"
-      hint="Account access and profile are controlled by an Admin."
+      wide={currentDirectory?.kind === "directory"}
+      hint={admin ? undefined : "Account access and profile are controlled by an Admin."}
       action={
         admin && (
           <Button
@@ -451,6 +540,7 @@ export function AccountsSection({
             size="sm"
             isDisabled={busy !== null}
             onPress={() => {
+              rowActionButton.current = null;
               opener.remember();
               setInviting(true);
             }}
@@ -558,38 +648,85 @@ export function AccountsSection({
           aria-label="Accounts table"
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="@container/directory max-w-full overflow-x-auto rounded-ds-lg bg-surface-card outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 [&>div]:overflow-x-visible"
+          className="max-w-full overflow-x-auto rounded-ds-lg border border-border-subtle bg-surface-card outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 [&>div]:overflow-x-visible"
         >
-          <Table aria-label="Accounts" size="sm" className="min-w-190">
+          <Table
+            aria-label="Accounts"
+            size="sm"
+            className={admin ? "min-w-156 table-fixed [&_td]:px-2 [&_th]:px-2" : "min-w-120"}
+          >
             <Table.Header>
-              <Table.Head id="account" isRowHeader label="Account" />
-              <Table.Head id="profile" label="Profile" />
-              {admin ? <Table.Head id="email" label="Email" /> : null}
-              <Table.Head id="status" label={admin ? "Status" : "Access"} />
+              <Table.Head
+                id="account"
+                isRowHeader
+                label="Account"
+                className={admin ? "w-[18%]" : undefined}
+              />
+              <Table.Head id="profile" label="Profile" className={admin ? "w-29" : undefined} />
+              {admin ? <Table.Head id="email" label="Email" className="w-[21%]" /> : null}
+              <Table.Head
+                id="status"
+                label={admin ? "Status" : "Access"}
+                className={admin ? "w-[14%]" : undefined}
+              />
               <Table.Head id="signed-in" label="Last recorded sign-in" />
-              {admin ? <Table.Head id="actions" label="Admin actions" /> : null}
+              {admin ? <Table.Head id="actions" label="Actions" className="w-13" /> : null}
             </Table.Header>
             <Table.Body items={currentDirectory.accounts} dependencies={[admin, busy]}>
               {(account) => (
                 <Table.Row id={String(account.id)}>
-                  <Table.Cell className="wrap-anywhere">
-                    <span className="font-medium text-text-primary">{account.display_name}</span>
-                    {account.id === currentDirectory.self ? (
-                      <span className="ml-2 text-caption text-text-tertiary">You</span>
-                    ) : null}
+                  <Table.Cell>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="min-w-0 font-medium wrap-anywhere text-text-primary">
+                        {account.display_name}
+                      </span>
+                      {account.id === currentDirectory.self ? (
+                        <span className="text-caption whitespace-nowrap text-text-tertiary">You</span>
+                      ) : null}
+                    </span>
                   </Table.Cell>
-                  <Table.Cell className="capitalize">{account.profile_type}</Table.Cell>
+                  <Table.Cell>
+                    {admin ? (
+                      <Select
+                        aria-label={`Profile: ${account.display_name}`}
+                        isDisabled={busy !== null}
+                        items={profiles}
+                        value={account.profile_type}
+                        onChange={(key) => {
+                          const profile = String(key);
+                          if (isProfileType(profile))
+                            void mutate(account, { profile_type: profile });
+                        }}
+                      >
+                        {(item) => <Select.Item id={item.id} label={item.label} />}
+                      </Select>
+                    ) : (
+                      profileName(account.profile_type)
+                    )}
+                  </Table.Cell>
                   {admin ? (
                     <Table.Cell className="wrap-anywhere">
-                      {account.details?.email || "—"}
+                      {account.details?.email || (
+                        <span className="text-text-tertiary">Email unavailable</span>
+                      )}
                     </Table.Cell>
                   ) : null}
                   <Table.Cell>
                     {admin && account.details ? (
-                      <Badge color={account.details.state === "active" ? "brand" : "gray"}>
+                      <Badge
+                        size="sm"
+                        color={
+                          account.details.state === "active"
+                            ? "brand"
+                            : account.details.state === "needs_invite"
+                              ? "warning"
+                              : "gray"
+                        }
+                        className="max-w-full rounded-ds-sm wrap-anywhere whitespace-normal"
+                      >
                         {account.details.expires === null
                           ? statusLabel[account.details.state]
-                          : `Invited · until ${inviteDate(account.details.expires)}`}
+                          : `Invited · until ${formatAccountTime(account.details.expires)}`}
                       </Badge>
                     ) : account.disabled ? (
                       "Disabled"
@@ -597,72 +734,32 @@ export function AccountsSection({
                       "Enabled"
                     )}
                   </Table.Cell>
-                  <Table.Cell className="wrap-anywhere">
-                    {account.signed_in_at === null ? (
-                      <span className="text-text-tertiary">No recorded sign-in</span>
-                    ) : (
-                      <time dateTime={account.signed_in_at}>{account.signed_in_at}</time>
-                    )}
+                  <Table.Cell>
+                    <LastSignIn at={account.signed_in_at} />
                   </Table.Cell>
                   {admin ? (
                     <Table.Cell>
-                      <div className="flex min-w-48 flex-wrap items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="w-full text-small font-medium text-text-primary @min-[48rem]/directory:hidden"
-                        >
-                          {account.display_name}
-                        </span>
-                        <Select
-                          aria-label={`Profile: ${account.display_name}`}
-                          className="w-36"
-                          isDisabled={busy !== null}
-                          items={profiles}
-                          value={account.profile_type}
-                          onChange={(key) => {
-                            const profile = String(key);
-                            if (isProfileType(profile)) {
-                              void mutate(account, { profile_type: profile });
-                            }
-                          }}
-                        >
-                          {(item) => <Select.Item id={item.id} label={item.label} />}
-                        </Select>
-                        <Button
-                          color="secondary"
-                          size="sm"
-                          isDisabled={busy !== null}
-                          onPress={() => {
-                            void mutate(account, account.disabled ? "enable" : "disable");
-                          }}
-                        >
-                          {account.disabled ? "Re-enable" : "Disable"}
-                        </Button>
-                        <Button
-                          color="secondary"
-                          size="sm"
-                          isDisabled={busy !== null}
-                          onPress={() => {
-                            opener.remember();
-                            setEditingName(account);
-                          }}
-                        >
-                          Set analyst name
-                        </Button>
-                        {account.id !== currentDirectory.self && (
-                          <Button
-                            color="secondary"
-                            size="sm"
-                            isDisabled={busy !== null}
-                            onPress={() => {
-                              opener.remember();
-                              setResetting(account);
-                            }}
-                          >
-                            Reset passcode
-                          </Button>
-                        )}
-                      </div>
+                      <AccountActions
+                        account={account}
+                        disabled={busy !== null}
+                        onAccessChange={() => {
+                          void mutate(account, account.disabled ? "enable" : "disable");
+                        }}
+                        onEditName={(trigger) => {
+                          opener.forget();
+                          rowActionButton.current = trigger;
+                          setEditingName(account);
+                        }}
+                        onReset={
+                          account.id === currentDirectory.self
+                            ? undefined
+                            : (trigger) => {
+                                opener.forget();
+                                rowActionButton.current = trigger;
+                                setResetting(account);
+                              }
+                        }
+                      />
                     </Table.Cell>
                   ) : null}
                 </Table.Row>
