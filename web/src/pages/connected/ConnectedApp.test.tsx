@@ -442,7 +442,7 @@ describe("connected run start", () => {
     expect(retry.getByRole("button", retryAction)).toBeEnabled();
     expect(attempts).toBe(1);
 
-    fireEvent.click(retry.getByRole("button", { name: "Cancel", exact: true }));
+    fireEvent.click(retry.getByRole("button", { name: /^Cancel$/u }));
     await waitFor(() => expect(reopened).not.toBeInTheDocument());
     expect(attempts).toBe(1);
     expect(approval).toBeChecked();
@@ -467,8 +467,8 @@ describe("connected run start", () => {
       ["/api/submissions/sub-1/submit", "POST"],
     ]);
     const body = requests[0]?.[1]?.body;
-    expect(typeof body).toBe("string");
-    expect(JSON.parse(String(body))).toStrictEqual({
+    if (typeof body !== "string") throw new Error("Expected a JSON string request body");
+    expect(JSON.parse(body)).toStrictEqual({
       answers: sentSummary(fetchMock),
       digest: "server-approved",
     });
