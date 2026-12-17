@@ -69,13 +69,14 @@ async function choose(label: string, option: string) {
 }
 
 describe("Library batch findings", () => {
-  it("C1-008 shows delivery state and sector instead of the raw issuer ID", async () => {
+  it("C1-008 shows delivery state and sector group instead of the raw issuer ID", async () => {
     reply(library);
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Northbridge/ }));
     expect(row.getByText("Unverified")).toBeVisible();
-    // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
-    expect(row.getByText("Sector not known")).toBeVisible();
+    // G-19: the sector header is the RV book's, not the run's; this reply carries no RV book.
+    expect(screen.getByRole("button", { name: "Sector not known (1)" })).toBeVisible();
     expect(document.body).not.toHaveTextContent("raw-north-key");
   });
 
@@ -177,7 +178,7 @@ describe("Run activity batch findings", () => {
 });
 
 describe("Run progress batch findings", () => {
-  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
+  it("J2-009 says Use this run's inputs opens a new draft", async () => {
     reply(run);
     render(<RunProgress id={run.id} mode="synthetic" />);
     expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
@@ -185,7 +186,7 @@ describe("Run progress batch findings", () => {
       "/start?from=north-run",
     );
     expect(
-      screen.getByText("Review the inputs in a new draft. The new run has its own spending cap."),
+      screen.getByText("Review the inputs in a new draft before starting a fresh run."),
     ).toBeVisible();
   });
 
