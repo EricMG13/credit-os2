@@ -283,7 +283,7 @@ def _record_unattributed(db: sqlite3.Connection, session_id: str, usage: Usage, 
 
 def _count_message_usage(db: sqlite3.Connection, target: sqlite3.Row, usage: Usage) -> None:
     unkeyed = not usage.request_id
-    if target["message_state"] in ("sending", "streaming"):
+    if target["message_state"] in chat.RUNNING:
         db.execute(
             """UPDATE messages SET usage_events = usage_events + 1,
                       unkeyed_usage = unkeyed_usage + ?, last_finish = ?
@@ -292,7 +292,8 @@ def _count_message_usage(db: sqlite3.Connection, target: sqlite3.Row, usage: Usa
         )
     elif unkeyed:
         db.execute(
-            "UPDATE messages SET unkeyed_usage = unkeyed_usage + 1 WHERE id = ?",
+            """UPDATE messages SET usage_events = usage_events + 1,
+                      unkeyed_usage = unkeyed_usage + 1 WHERE id = ?""",
             (target["message_id"],),
         )
 
@@ -441,10 +442,10 @@ class Spend:
         priced = keyed and usage.usd is not None
         late = priced and target["first_settled_at"] is not None
         reopen = target["hold_state"] == "settled" and not priced
-        restore = target["hold_state"] == "released" and keyed
+        restore = target["hold_state"] == "released"
         _count_message_usage(db, target, usage)
-        if not (keyed or reopen):
-            return "counted"
+        if not (keyed or reopen or restore):
+            return "counted" if target["message_state"] in chat.RUNNING else "charge"
 
         # One event can change one month: the hold's month or the late posting's month.
         month = at[:7] if late else target["month"]
