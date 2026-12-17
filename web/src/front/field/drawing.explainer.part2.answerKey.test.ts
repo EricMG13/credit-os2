@@ -284,17 +284,18 @@ it("trace has the left-hand glyph with blank pixels and with no 2D context", () 
   expectTrace(litDots(withoutContext), WIDTH, HEIGHT);
 });
 
-it("keeps the Trace calculation and filing apart at 1024 × 1366", () => {
+it.each([1366, 500])("keeps the Trace calculation and filing apart at 1024 × %i", (height) => {
   const width = 1024;
-  const height = 1366;
   const cell = height / 150;
   const contentRight = width - 40;
   const { tx, tw, px, pw, ph, y } = traceGeo(dims(width, height));
   const tableRight = tx + tw;
 
   expect(px - tableRight).toBeGreaterThanOrEqual(cell - 1e-6);
+  if (height === 1366) expect(px - tableRight).toBeGreaterThanOrEqual(36);
   expect(px).toBeGreaterThanOrEqual(40);
   expect(pw).toBeGreaterThan(0);
+  if (height === 500) expect(pw).toBeGreaterThanOrEqual(160);
   expect(ph).toBeGreaterThan(0);
   expect(px + pw).toBeCloseTo(contentRight, 5);
   expect(y - ph / 2).toBeGreaterThanOrEqual(0);
