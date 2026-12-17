@@ -270,10 +270,10 @@ def test_t2_18_metric_must_be_exact_synthetic_regression():
     ("claim_issuer", "claim_metric"), [("id:p", "net leverage"), ("id:q", "Net leverage")]
 )
 @pytest.mark.parametrize("claim_status", ["sourced", "checked"])
-def test_fix1_out_of_scope_claim_status_is_not_read(
+def test_fix1_out_of_scope_claim_status_is_not_read_synthetic_regression(
     claim_issuer: str, claim_metric: str, claim_status: str
 ):
-    """M1 regression for both ways a claim falls outside the sheet's scope."""
+    """Cover both out-of-scope cases (fix round 1, synthetic regression)."""
     status_reads: list[str] = []
 
     class ObservedClaim:
