@@ -3,8 +3,9 @@
 Reads `git diff --name-status -z` on stdin (`tools/ci_scope.sh` runs it) and prints two step
 outputs, `python=` (the Python test shards) and `web=` (the web test shards, the
 web checks, the build and the browser proofs). A suite is skipped only when every changed file is
-in the allow-list below. Anything else runs both: an unnamed path, a rename or copy, an empty
-diff, which is also what the shell script passes on any event but a pull request and when the
+in its allow-list below (for `web=`, documentation and `WEB_UNREAD_*`). Anything else runs both:
+an unnamed path, a rename or copy, an empty diff, which is also what the shell script passes on
+any event but a pull request and when the
 checkout is not the request's merge commit with both parents.
 
 The workflow no longer runs Python tests (docs/rulings/2026-12-15-fast-tests-outside-ci.md), so it
@@ -108,6 +109,14 @@ CONFIG_RULINGS = frozenset(
     }
 )
 
+# Paths no web test or browser proof reads: IQ (docs/superpowers/specs/2026-12-14-iq.md), which
+# no application module imports yet, and the Python import contracts. A change made only of these
+# and documentation skips the web suite (D1332); the Python fast tests still cover it.
+# test_ci_scope.py fails once an application module imports IQ: remove IQ from here then.
+WEB_UNREAD_FOLDERS = ("src/deploy_workflow/iq/",)
+WEB_UNREAD_TEST_PREFIXES = ("tests/test_iq_", "tests/iq_")
+WEB_UNREAD_FILES = frozenset({".importlinter"})
+
 
 def _is_doc(path: str) -> bool:
     if path in CONFIG_RULINGS or "signal-ai-pass" in path:
@@ -124,6 +133,14 @@ def _is_web_only(path: str) -> bool:
     )
 
 
+def _is_web_unread(path: str) -> bool:
+    return (
+        path.startswith(WEB_UNREAD_FOLDERS)
+        or (path.startswith(WEB_UNREAD_TEST_PREFIXES) and path.endswith(".py"))
+        or path in WEB_UNREAD_FILES
+    )
+
+
 def scope(changes: Iterable[tuple[str, str]]) -> tuple[bool, bool]:
     """(run the Python shards, run the web suite) for `git diff --name-status` entries."""
     listed = list(changes)
@@ -131,7 +148,8 @@ def scope(changes: Iterable[tuple[str, str]]) -> tuple[bool, bool]:
         return True, True
     docs = [_is_doc(path) for _, path in listed]
     python = not all(doc or _is_web_only(path) for doc, (_, path) in zip(docs, listed, strict=True))
-    return python, not all(docs)
+    web = not all(doc or _is_web_unread(path) for doc, (_, path) in zip(docs, listed, strict=True))
+    return python, web
 
 
 def parse(diff: str) -> list[tuple[str, str]]:
