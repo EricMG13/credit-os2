@@ -47,7 +47,6 @@ const lookupLatest = () =>
 
 const purposeView = (pathway: string, synthetic = true) =>
   ({
-    caps: { custom: "50", credit_snapshot: "30" },
     run: { pathway, run_type: "research", case_kind: "synthetic" },
     earnings: false,
     level: "advanced",
@@ -164,7 +163,6 @@ describe("M3 (E-ST-04): the nameless local slot", () => {
 describe("L4 (E-ST-05): the review-only span", () => {
   const review = {
     id: "sub-1",
-    cap: "30",
     attachmentNames: {},
     answers: {
       context: {
