@@ -1,5 +1,4 @@
 import { useId } from "react";
-import { ProgressBar } from "@/components/base/progress-indicators/progress-indicators";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import type { Readiness as ReadinessData } from "../slice";
 
@@ -23,7 +22,7 @@ function ItemGroup({ state, count, items }: { state: Group; count: string; items
   );
 }
 
-/** The readiness panel: what the slice says is met and not met, and the spending cap. */
+/** The readiness panel: what the slice says is met and not met. */
 export function Readiness({ data }: { data: ReadinessData }) {
   const titleId = useId();
   return (
@@ -43,10 +42,6 @@ export function Readiness({ data }: { data: ReadinessData }) {
       {data.met.items.length > 0 ? (
         <ItemGroup state="Met" count={data.met.count} items={data.met.items} />
       ) : null}
-      <div className="flex flex-col gap-2">
-        <p className="text-sm font-medium text-text-secondary">Spending cap for this run</p>
-        <ProgressBar value={data.cap.value} max={data.cap.max} label={data.cap.label} labelBelow />
-      </div>
     </aside>
   );
 }
