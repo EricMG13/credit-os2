@@ -9,16 +9,73 @@ from datetime import datetime
 from decimal import Decimal
 from itertools import chain, groupby
 from typing import Literal
+from typing import Any
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
 from deploy_workflow.model.budget import exact_sum
+from deploy_workflow.model import copilot
+from deploy_workflow.model.turn import dump_json, load_json
 from deploy_workflow.model.pricing import money_text
 
 BUDGET = "monthly budget"
 ABOVE_HOLD = "charge above its hold"
 TOO_LONG = "too long for its model"
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
+
+
+@dataclass(frozen=True)
+class Usage:
+    request_id: str | None
+    usd: Decimal | None
+    nano_aiu: int | None
+    input_tokens: int | None
+    output_tokens: int | None
+    finish: str | None
+
+
+def _usage(data: Any, *, lost_float: bool = False) -> Usage:
+    if not isinstance(data, dict):
+        data = {}
+    copilot_usage = data.get("copilotUsage")
+    raw_nano = copilot_usage.get("totalNanoAiu") if isinstance(copilot_usage, dict) else None
+    usd = None if lost_float else copilot._billed_usd(data)
+    if isinstance(raw_nano, Decimal) and raw_nano.is_finite() and raw_nano == raw_nano.to_integral_value():
+        nano = int(raw_nano)
+    else:
+        nano = raw_nano if isinstance(raw_nano, int) and not isinstance(raw_nano, bool) else None
+    request_id = copilot._request_id(data)
+    return Usage(
+        None if request_id == "" else request_id,
+        usd,
+        nano,
+        _token_count(data.get("inputTokens")),
+        _token_count(data.get("outputTokens")),
+        data.get("finishReason") if isinstance(data.get("finishReason"), str) else None,
+    )
+
+
+def _token_count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def usage_of(data: Any) -> Usage:
+    """Read an exact usage mapping, ignoring the experimental cost field."""
+    return _usage(data)
+
+
+def usage_of_event(event: Any) -> Usage:
+    """Normalize the live SDK event without trusting a precision-losing float."""
+    record = copilot.event_record(event)
+    raw_data = record.get("data")
+    raw_usage = raw_data.get("copilotUsage") if isinstance(raw_data, dict) else None
+    raw_nano = raw_usage.get("totalNanoAiu") if isinstance(raw_usage, dict) else None
+    lost_float = isinstance(raw_nano, float) and (
+        not raw_nano.is_integer() or abs(raw_nano) >= 2**53
+    )
+    parsed = load_json(dump_json(record))
+    data = parsed.get("data") if isinstance(parsed, dict) else None
+    return _usage(data, lost_float=lost_float)
 
 
 class BudgetTooLow(ValueError):
