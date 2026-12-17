@@ -7,6 +7,7 @@ the web suite must run. Anything the allow-list does not name runs both.
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import shutil
@@ -138,6 +139,14 @@ def test_iq_changes_run_everything_once_iq_is_imported():
         ("proof/iq_scripted_runtime.py", "import deploy_workflow.iq.runtime\n", False),
         ("tests/test_x.py", "import deploy_workflow.iq\n", False),
         ("src/deploy_workflow/k.py", "import deploy_workflow.changes\n", False),
+        (
+            "src/deploy_workflow/m.py",
+            'import importlib\nimportlib.import_module(".iq", "deploy_workflow")\n',
+            True,
+        ),
+        ("react_frontend/n.py", "import deploy_workflow\ndeploy_workflow.iq.store.open()\n", True),
+        ("react_frontend/o.py", "from deploy_workflow import *\niq.store.open()\n", True),
+        ("apps/p.py", 'name = "liquidity"\nunique = 1\n', False),
     ],
 )
 def test_iq_importers(tmp_path, path, text, imports):
@@ -336,8 +345,17 @@ def test_an_iq_only_pull_request_runs_everything_once_iq_is_imported(tmp_path):
     importer = ("src/deploy_workflow/app.py", "from deploy_workflow import accounts, iq\n")
     repo, base = _iq_pull_request(tmp_path, importer)
     done = _step(repo, base)
-    assert "ci_scope: 'src/deploy_workflow/app.py' imports IQ" in done.stderr
+    assert "ci_scope: 'src/deploy_workflow/app.py' mentions IQ" in done.stderr
     assert done.stdout == EVERYTHING
+
+
+def test_a_pull_request_without_iq_paths_does_not_scan(tmp_path, monkeypatch):
+    def fail(root: Path) -> list[str]:
+        raise AssertionError("scanned")
+
+    monkeypatch.setattr(ci_scope, "iq_importers", fail)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"M\0web/src/pages/Kit.tsx\0")))
+    assert ci_scope.main([]) == 0
 
 
 def _docs_commit(repo: Path) -> None:
