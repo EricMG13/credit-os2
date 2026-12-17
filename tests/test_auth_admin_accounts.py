@@ -332,7 +332,7 @@ def test_account_mutations_are_exact_post_routes(signed_app) -> None:
         ("GET", f"/auth/accounts/{target.id}/disable"),
         ("POST", f"/auth/accounts/{target.id}/disable/"),
         ("POST", f"/auth/accounts/{target.id}/disabled"),
-        ("POST", "/auth/accounts"),
+        ("POST", "/auth/accounts/"),
     )
     for method, path in requests:
         status, _, _ = browser.request(
