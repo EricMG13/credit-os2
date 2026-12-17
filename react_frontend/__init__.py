@@ -680,6 +680,8 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
         (PROJECT / "cases/context/research-minimal.json").read_bytes()
     )
     template["identity"].update(issuer_name="", issuer_id="")
+    # Neither asked nor defaulted: docs/rulings/2026-11-16-reporting-currency-from-sources.md
+    template["run"].pop("reporting_currency", None)
     if synthetic:
         template["run"]["case_kind"] = "synthetic"
         # The canned handoffs carry April 2025 periods; the form must open on a date a Full
