@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectedRun as Run } from "../api";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import { ReportEvidence } from "./Evidence";
-import { AdminCosts } from "../costVisibility.testWrapper";
 
 const evidence = {
   sources: [],
@@ -68,7 +67,6 @@ function showRecord(run: Partial<PublishedRun>, entries: OutputEntry[] = [], tar
       target={target}
       mode="synthetic"
     />,
-    { wrapper: AdminCosts },
   );
   // D646: The run record is closed by default (screen map, Evidence · Record).
   const record = screen.getByRole("button", { name: /^Show the run record/u });
