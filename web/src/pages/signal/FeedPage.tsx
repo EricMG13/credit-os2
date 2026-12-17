@@ -1129,6 +1129,7 @@ export function FeedPage({
   const scopePending = Boolean(data?.scope && scopeKeys === null);
   const covenantKeys =
     data?.covenantQuickFilters.find((item) => item.id === covenant)?.issuerKeys ?? null;
+  const covenantLabel = data?.covenantQuickFilters.find((item) => item.id === covenant)?.label;
   const matches = useMemo(
     () => feedScope(scopeKeys, covenantKeys, linkedKeys),
     [scopeKeys, covenantKeys, linkedKeys],
@@ -1274,6 +1275,21 @@ export function FeedPage({
           }
         >
           <div className="min-w-0">
+            {covenantLabel === undefined ? null : (
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-small text-text-secondary">
+                <span>Showing issuers with: {covenantLabel}</span>
+                <Button
+                  color="link-gray"
+                  size="sm"
+                  aria-label={`Clear covenant filter: ${covenantLabel}`}
+                  onPress={() => {
+                    setCovenant(null);
+                  }}
+                >
+                  Clear
+                </Button>
+              </div>
+            )}
             <FeedResult
               loading={effectiveLoading}
               hasEntries={shown.length > 0}
