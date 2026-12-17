@@ -7,6 +7,7 @@
     "ephemeral": true,
     "sandbox": "workspace-write",
     "approvalPolicy": "never",
+    "serviceTier": "default",
     "config": {
       "model_reasoning_effort": "medium",
       "sandbox_workspace_write": {

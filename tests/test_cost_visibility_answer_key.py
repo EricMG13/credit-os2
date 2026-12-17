@@ -1,6 +1,6 @@
-"""Answer key AK-C1..C3, C5, C6, C13, C14 (docs/superpowers/specs/2026-12-07-last-items.md
-section 6.4, service half): a non-Admin account is shown no cost figure and the service binds the
-cap itself. Expected values are the spec's rows. Do not edit them to pass.
+"""Answer key AK-C1..C3, C5, C6, C13, C14 updated for AK-DG9 (no UI cost figures): every
+account (Admin, Analyst, Reader, or sign-in off) receives no UI cost figures and the service
+binds the cap itself.
 
 Real app, loopback, no provider: ``--local-user`` mode with the account's role flipped in the
 account store between requests (the app reads the role on every request)."""
@@ -114,16 +114,14 @@ def test_ak_c1_context_has_no_caps_for_a_non_admin(app, role) -> None:
     assert status == 200 and "submission_caps_usd" not in context
 
 
-def test_ak_c1_an_admin_context_keeps_the_caps_as_on_main(app) -> None:
+def test_ak_c1_an_admin_context_has_no_caps_either(app) -> None:
     server, accounts = app
     _role(accounts, "admin")
-    _, context = _call(server, "GET", "/connected/context")
-    assert context["submission_caps_usd"][LITE] == "20"
-    assert context["submission_caps_usd"]["credit_snapshot"] == FULL_CAP
-    assert context["submission_caps_usd"]["custom"] == "50"
+    status, context = _call(server, "GET", "/connected/context")
+    assert status == 200 and "submission_caps_usd" not in context
 
 
-def test_ak_c1_without_sign_in_the_caps_are_shown_as_today() -> None:
+def test_ak_c1_without_sign_in_the_caps_are_hidden_too() -> None:
     from react_frontend import make_server
 
     with short_folder() as name:
@@ -132,33 +130,30 @@ def test_ak_c1_without_sign_in_the_caps_are_shown_as_today() -> None:
         with make_server(root, web=web, environ={}) as server:
             thread = start_serving(server, daemon=False)
             try:
-                _, context = _call(server, "GET", "/connected/context")
+                status, context = _call(server, "GET", "/connected/context")
             finally:
                 server.shutdown(), thread.join()
-    assert context["submission_caps_usd"]["credit_snapshot"] == FULL_CAP
+    assert status == 200 and "submission_caps_usd" not in context
 
 
 # --- AK-C2, AK-C3 --------------------------------------------------------------------------
 
 
-def test_ak_c2_a_full_summary_has_no_cap_or_estimate_for_an_analyst(app) -> None:
+def test_ak_c2_a_full_summary_has_no_cap_or_estimate_for_any_role(app) -> None:
     server, accounts = app
-    _role(accounts, "analyst")
-    summary = _summary(server, _draft(server), answers_for(), cap=None)
-    assert "cap" not in summary and "estimate" not in summary
-    assert summary["modules"] and summary["preset_modules"] and summary["digest"]
-    _role(accounts, "admin")
-    assert _summary(server, _draft(server), answers_for())["cap"] == FULL_CAP
+    for role in ("analyst", "admin"):
+        _role(accounts, role)
+        summary = _summary(server, _draft(server), answers_for(), cap=None)
+        assert "cap" not in summary and "estimate" not in summary
+        assert summary["modules"] and summary["preset_modules"] and summary["digest"]
 
 
-def test_ak_c3_a_custom_summary_has_no_estimate_or_cap_for_an_analyst(app) -> None:
+def test_ak_c3_a_custom_summary_has_no_estimate_or_cap_for_any_role(app) -> None:
     server, accounts = app
-    _role(accounts, "analyst")
-    summary = _summary(server, _draft(server), _custom_answers(), cap=None)
-    assert "cap" not in summary and "estimate" not in summary and summary["modules"]
-    _role(accounts, "admin")
-    admin = _summary(server, _draft(server), _custom_answers(), cap="50")
-    assert admin["cap"] == admin["estimate"]["cap"] and admin["estimate"]["rows"]
+    for role in ("analyst", "admin"):
+        _role(accounts, role)
+        summary = _summary(server, _draft(server), _custom_answers(), cap=None)
+        assert "cap" not in summary and "estimate" not in summary and summary["modules"]
 
 
 # --- AK-C5, AK-C6, AK-C13 -----------------------------------------------------------------
@@ -193,15 +188,14 @@ def test_a_header_an_analyst_sends_is_ignored(app) -> None:
     assert [record.cap for record in _records(server)] == [FULL_CAP]
 
 
-def test_ak_c6_an_admin_submit_with_no_header_is_refused(app) -> None:
+def test_ak_c6_an_admin_submits_with_no_header_and_the_cap_is_bound(app) -> None:
     server, accounts = app
     _role(accounts, "admin")
     sid, answers = _draft(server), answers_for()
-    summary = _summary(server, sid, answers)
-    status, refused = _submit(server, sid, answers, summary["digest"])
-    assert status == 400 and "does not show this pathway's cap of USD 30" in refused["error"]
-    assert _records(server) == []
-    assert _submit(server, sid, answers, summary["digest"], shown_cap=FULL_CAP)[0] == 200
+    summary = _summary(server, sid, answers, cap=None)
+    status, reply = _submit(server, sid, answers, summary["digest"])
+    assert status == 200 and "cap" not in reply and reply["status"] == "queued"
+    assert [record.cap for record in _records(server)] == [FULL_CAP]
 
 
 def _stable(record: runs.Record) -> dict[str, Any]:
@@ -214,8 +208,8 @@ def test_ak_c13_an_analyst_run_is_recorded_as_an_admins_of_the_same_summary(app)
     answers = answers_for()
     _role(accounts, "admin")
     first = _draft(server)
-    admin_summary = _summary(server, first, answers)
-    assert _submit(server, first, answers, admin_summary["digest"], shown_cap=FULL_CAP)[0] == 200
+    admin_summary = _summary(server, first, answers, cap=None)
+    assert _submit(server, first, answers, admin_summary["digest"])[0] == 200
     _role(accounts, "analyst")
     second = _draft(server)
     analyst_summary = _summary(server, second, answers, cap=None)
@@ -267,10 +261,10 @@ def test_ak_c14_an_analyst_custom_run_launches_at_the_issued_cap(app, monkeypatc
 
 @pytest.mark.parametrize("role", ["admin", "analyst"])
 def test_a_repeated_submit_returns_the_taken_run_for_either_role(app, role) -> None:
-    """Probe c-b1a2_resubmit_idempotency: 'Submitting again is safe' holds for an Analyst too."""
+    """Probe c-b1a2_resubmit_idempotency: 'Submitting again is safe' holds for either role."""
     server, accounts = app
     _role(accounts, role)
-    shown = FULL_CAP if role == "admin" else None
+    shown = None
     sid, answers = _draft(server), answers_for()
     summary = _summary(server, sid, answers, cap=shown)
     first = _submit(server, sid, answers, summary["digest"], shown_cap=shown)
@@ -358,9 +352,10 @@ def test_ak_c4_run_detail_has_no_figures_for_a_non_admin(app_with_run, role) -> 
     assert {"held_reason", "modules", "events"} <= run.keys()
 
 
-def test_ak_c4_an_admin_run_detail_keeps_the_figures_as_on_main(app_with_run) -> None:
+def test_ak_c4_an_admin_run_detail_has_no_figures_either(app_with_run) -> None:
     server, accounts = app_with_run
     _role(accounts, "admin")
-    _, run = _call(server, "GET", "/connected/activity/ak-c4")
-    assert (run["spent"], run["settled_spent"], run["held"]) == ("8.38", "7.31", "1.07")
-    assert "cap" in run
+    status, run = _call(server, "GET", "/connected/activity/ak-c4")
+    assert status == 200
+    assert not [key for key in RUN_FIGURES if key in run]
+    assert {"held_reason", "modules", "events"} <= run.keys()

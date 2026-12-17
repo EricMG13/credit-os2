@@ -1,19 +1,24 @@
-"""S10.3: E-DL-04. A computed figure beyond 15 significant digits is a number rounded half-even to
-15 significant digits; Sources keeps the exact text. A copied figure beyond 15 digits stays text.
-Expected values are written by hand in this file from the inputs, never from the delivery code."""
+"""S10.3: E-DL-04, migrated to the payload. The HTML report draws no Excel number, so the
+workbook's 15-significant-digit rounding, its number formats, alignment and row heights have no
+payload counterpart (reported in the slice report). What carries over: every figure, rounded in the
+workbook or not, is held as the exact text the module wrote (a computed one is never rounded in
+the payload), a computed figure is kind `computed` and a copied one `copied`, and the register
+(`sources.register`) keeps the exact text. The hand-rounded 15-digit values stay as the answer
+key: rounding the exact text half-even to 15 significant digits must give them, and the payload
+text must differ from them where it is longer. Expected values are written by hand in this file
+from the inputs, never from the delivery code."""
 
 from __future__ import annotations
 
-import io
 import json
 from dataclasses import replace
+from decimal import ROUND_HALF_EVEN, Decimal
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 
 # (exact text written by the model, the hand-rounded 15 significant digits)
 HISTORY = {
@@ -30,12 +35,6 @@ EARLIER = {  # FY2023 and FY2024 values of each row, plain numbers whose formats
     "coverage": ("2.125", "2"),  # 0.000 and 0: the row takes 0.000
     "closing_debt": ("480.25", "480.25"),
     "fcf_to_debt": ("0.24", "0.24"),
-}
-FORMATS = {
-    "total_leverage": '0.00"x"',
-    "net_leverage": '0.00"x"',
-    "coverage": '0.00"x"',
-    "closing_debt": "#,##0.0;(#,##0.0)",  # As reported numeric display adds thousands separator
 }
 NEGATIVE_ZERO = "-0.0000000000000000"  # 16 decimals of zero: text, never a number
 THOUSANDS = ("1,234,567,890,123,456.789", 1234567890123460)  # 19 digits, 15 kept
@@ -104,78 +103,82 @@ def case(tmp_path_factory):
         model_files=files,
         source_sha256=shot.source_sha256 | {f"model:{n}": cs.sha256(r) for n, r in files.items()},
     )
-    return load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
+    return payload_mod.build_payload(shot)
 
 
-def _rows(book):
-    sheet = book["Sources"]
-    header = [c.value for c in sheet[1]]
+def _cells(payload, text):
     return [
-        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
+        cell
+        for section in payload["model"]["sections"]
+        for row in section["rows"]
+        for cell in row["cells"].values()
+        if cell["value"] == text
     ]
 
 
-def _at(book, text):
-    (row,) = [
+def _register(payload, text):
+    return [
         r
-        for r in _rows(book)
-        if r["Sheet"] == "Model"
-        and r["Section"] == "calculation.json"
-        and r["Handoff text"] == text
+        for r in payload["sources"]["register"]
+        if r["sheet"] == "Model" and r["section"] == "calculation.json" and r["written"] == text
     ]
-    return row, book["Model"][row["Cell"]]
+
+
+def _at(payload, text):
+    (row,) = _register(payload, text)
+    (cell,) = _cells(payload, text)
+    return row, cell, payload["sources"]["traceById"][cell["traceId"]]
+
+
+def _round15(text):
+    exact = Decimal(text.replace(",", ""))
+    exponent = exact.adjusted() - 14
+    return exact.quantize(Decimal(1).scaleb(exponent), rounding=ROUND_HALF_EVEN)
 
 
 @pytest.mark.parametrize("key", ["total_leverage", "net_leverage", "coverage", "closing_debt"])
-def test_a_computed_ratio_is_a_number_of_15_significant_digits(case, key):
+def test_a_computed_ratio_keeps_its_exact_text_and_rounds_to_the_hand_written_15_digits(case, key):
     text, wanted = HISTORY[key]
-    row, cell = _at(case, text)
-    assert cell.data_type == "n"
-    assert cell.value == wanted
-    assert cell.alignment.horizontal == "right"
-    assert cell.number_format == FORMATS[key]
-    assert row["Handoff text"] == text  # Sources keeps the exact text
+    row, cell, entry = _at(case, text)
+    assert cell["display"] == text
+    assert row["written"] == text  # the register keeps the exact text
+    assert _round15(text) == Decimal(str(wanted))
+    assert entry["kind"] == ("copied" if key == "closing_debt" else "computed")
 
 
 @pytest.mark.parametrize("key", ["total_leverage", "net_leverage", "coverage"])
 def test_a_rounded_cell_is_kind_computed_on_sources(case, key):
-    row, _ = _at(case, HISTORY[key][0])
-    assert row["Kind"] == "computed"
+    row, _, _ = _at(case, HISTORY[key][0])
+    assert row["kind"] == "computed"
 
 
-def test_a_rounded_percentage_keeps_the_percentage_format(case):
-    row, cell = _at(case, PERCENT[0])
-    assert (cell.data_type, cell.value, cell.number_format) == ("n", PERCENT[1], "0.00%")
-    assert row["Kind"] == "computed"
+def test_a_rounded_percentage_keeps_the_exact_text_and_is_computed(case):
+    row, cell, entry = _at(case, PERCENT[0])
+    assert row["kind"] == entry["kind"] == "computed"
+    assert _round15(PERCENT[0]) == Decimal(str(PERCENT[1]))
+    assert cell["display"] == PERCENT[0]
 
 
 def test_a_copied_figure_beyond_15_digits_stays_exact_text(case):
+    text = "298.12345678901234567"
     (row,) = [
-        r
-        for r in _rows(case)
-        if r["Sheet"] == "Model" and r["Handoff text"] == "298.12345678901234567"
+        r for r in case["sources"]["register"] if r["written"] == text and r["sheet"] == "Model"
     ]
-    cell = case["Model"][row["Cell"]]
-    assert (cell.data_type, cell.value, row["Kind"]) == ("s", "298.12345678901234567", "copied")
+    (cell,) = _cells(case, text)
+    assert (cell["display"], row["kind"]) == (text, "copied")
+    assert case["sources"]["traceById"][cell["traceId"]]["kind"] == "copied"
 
 
-def test_a_rounded_cell_with_no_other_number_in_its_row_is_thousands(case):
-    _, cell = _at(case, THOUSANDS[0])
-    assert (cell.data_type, cell.value, cell.number_format) == ("n", THOUSANDS[1], "#,##0")
-
-
-def test_a_rounded_cell_is_a_whole_number_when_its_digits_end_before_the_point(case):
-    _, cell = _at(case, THOUSANDS[0])
-    assert isinstance(cell.value, int)
+def test_a_rounded_cell_with_no_other_number_in_its_row_keeps_the_written_thousands_text(case):
+    row = _register(case, THOUSANDS[0])
+    assert [r["kind"] for r in row] == ["computed"]
+    assert _round15(THOUSANDS[0]) == Decimal(THOUSANDS[1])
 
 
 def test_a_negative_zero_stays_exact_text(case):
-    _, cell = _at(case, NEGATIVE_ZERO)
-    assert (cell.data_type, cell.value) == ("s", NEGATIVE_ZERO)
-
-
-def test_a_rounded_cells_row_is_one_line_high(case):
-    # drawn: a number is one 12-point line (15 with its margin); the 25-character exact text of
-    # the EBITDA cell would need two lines (27) in its 12-wide column
-    _, cell = _at(case, THOUSANDS[0])
-    assert case["Model"].row_dimensions[cell.row].height == 15.0
+    row, cell, entry = _at(case, NEGATIVE_ZERO)
+    assert (cell["display"], row["kind"], entry["written"]) == (
+        NEGATIVE_ZERO,
+        "copied",
+        NEGATIVE_ZERO,
+    )

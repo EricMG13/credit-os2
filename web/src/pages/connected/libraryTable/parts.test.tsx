@@ -24,6 +24,7 @@ describe("parts", () => {
     render(<GroupHeader l1="Health Care" count={3} collapsed={false} onToggle={onToggle} />);
     const button = screen.getByRole("button");
     expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveClass("sticky", "left-0");
     expect(button.textContent).toBe("Health Care (3)");
     fireEvent.click(button);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -39,6 +40,14 @@ describe("parts", () => {
     expect(changes.map((l) => l.getAttribute("href"))).toEqual(["/ca", "/cb"]);
     expect(changes).toHaveLength(2);
     expectLinksDescribedByRunLabels();
+  });
+
+  it("RunsPart lists Coverage link alongside run links when coverageHref is set", () => {
+    render(<RunsPart runs={twoRuns("a", "b")} coverageHref="/coverage?issuer=alpha" />);
+    expect(screen.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage?issuer=alpha",
+    );
   });
 
   it("RunsPart keeps each label id a single token when run ids contain whitespace", () => {

@@ -66,7 +66,7 @@ const rawAt = (t: Table, r: Row, ns: readonly string[]) => {
 };
 const clean = (s: string, pw?: string | null) => safeText(withoutInstrumentCode(s), pw) || "–";
 
-// Mirrors credit_snapshot_formulas.py: `_DEBT_RECONCILIATION_NOTE` and `_DEBT_FIXED_RATE_NOTE`.
+// Mirrors credit_snapshot_payload.py: `_DEBT_RECONCILIATION_NOTE` and `_DEBT_FIXED_RATE_NOTE`.
 const RECONCILIATION_NOTE =
   "Individual term-tranche carrying values are not allocated; their combined carrying value " +
   "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument " +

@@ -114,7 +114,7 @@ describe("final audit: connected intake", () => {
       const body = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"))?.[1]?.body;
       if (typeof body !== "string") throw new Error("Missing reviewed answers");
       expect(JSON.parse(body)).toMatchObject({ effort });
-      const submit = screen.getByRole("button", { name: /Submit, spend/ });
+      const submit = screen.getByRole("button", { name: "Submit run" });
       expect(submit).toBeDisabled();
       expect(approve).toBeEnabled();
       fireEvent.click(approve);
@@ -507,19 +507,19 @@ describe("final audit: connected intake", () => {
     expect(posted.context).not.toHaveProperty("copilot_models");
   });
 
-  it("J1-018 shows each service-provided pathway cap on its card", async () => {
+  it("J1-018 omits service pathway caps from the cards", async () => {
     setup();
     await filledDocuments();
     await purpose();
-    for (const [title, cap] of [
-      ["Lite credit assessment", "20.00"],
-      ["Full credit assessment", "30.00"],
-      ["Deep credit assessment", "50.00"],
-    ] as const) {
+    for (const title of [
+      "Lite credit assessment",
+      "Full credit assessment",
+      "Deep credit assessment",
+    ]) {
       const choice = screen.getByRole("radio", { name: title });
       expect(
         choice.closest("[data-rac]")?.textContent ?? choice.parentElement?.textContent,
-      ).toContain(`Cap USD ${cap}`);
+      ).not.toMatch(/Cap USD|Spending cap/i);
     }
   });
 

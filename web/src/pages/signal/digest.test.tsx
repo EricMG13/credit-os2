@@ -295,23 +295,23 @@ describe("the channel list beside a digest", () => {
 });
 
 describe("a paused digest (frame 4)", () => {
-  it("takes its name as the h1 with a Paused badge, the alert and the AI and cost link", () => {
+  it("takes its name as the h1 with a Paused badge, the alert and the AI settings link", () => {
     show("/signal/main/digest/weekly-brief");
     expect(headings(1)).toEqual(["Weekly brief"]);
     const alert = page().getByRole("status");
     expect(alert).toHaveTextContent(PAUSED);
     expect(alert).toHaveTextContent("Info");
-    expect(within(alert).getByRole("link", { name: "Open AI and cost" })).toHaveAttribute(
+    expect(within(alert).getByRole("link", { name: "Open AI settings" })).toHaveAttribute(
       "href",
       "#/signal/main/settings/ai",
     );
     expect(page().getByText("Paused")).toBeInTheDocument();
   });
 
-  it("offers a writer the AI and cost link and a reader none", () => {
+  it("offers a writer the AI settings link and a reader none", () => {
     show("/signal/reader/digest/weekly-brief");
     expect(page().getByText("AI is off.")).toBeInTheDocument();
-    expect(page().queryByRole("link", { name: /AI and cost/ })).not.toBeInTheDocument();
+    expect(page().queryByRole("link", { name: /Open AI settings/ })).not.toBeInTheDocument();
   });
 
   it("draws every issue as a row under Earlier digests, with its own summary and no points", () => {

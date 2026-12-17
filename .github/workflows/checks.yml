@@ -113,7 +113,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
-          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps proof prompts pyproject.toml uv.lock .github/workflows/checks.yml; then
+          if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps \
+              proof prompts pyproject.toml uv.lock .github/workflows/checks.yml \
+              tests/credit_snapshot_case.py tests/library_fixtures.py tests/fixtures/credit_snapshot \
+              tests/fixtures/live_2026_11_15 tests/fixtures/live_2026_11_25; then
             echo "connected=true" >> "$GITHUB_OUTPUT"
           fi
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/dev_dashboard.py tools/dev_dashboard tools/dev_ledger.py web/scripts/dev-dashboard-proof.mjs web/scripts/proof-browsers.mjs .github/workflows/checks.yml; then
@@ -149,6 +152,11 @@ jobs:
       - name: run the signed-out front page in live ${{ matrix.brand }}
         if: steps.browser.outputs.connected == 'true'
         run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
+      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
+        if: steps.browser.outputs.connected == 'true'
+        env:
+          CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
+        run: npm --prefix web run proof:snapshot -- --out ../proof-artifacts/snapshot
       - name: run the development dashboard in live ${{ matrix.brand }}
         if: steps.browser.outputs.dashboard == 'true'
         env:
@@ -166,6 +174,7 @@ jobs:
             proof-artifacts/run-*/*.png
             proof-artifacts/dev-dashboard
             proof-artifacts/front
+            proof-artifacts/snapshot
           if-no-files-found: warn
           retention-days: 7
 

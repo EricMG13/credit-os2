@@ -42,6 +42,15 @@ it("draws a named toggle group and reports the chosen option", () => {
     />,
   );
   expect(screen.getByRole("radiogroup", { name: "Case" })).toBeInTheDocument();
+  expect(screen.getByRole("radiogroup", { name: "Case" })).toHaveClass("border-border-hairline");
+  const base = screen.getByRole("radio", { name: "Base" });
+  expect(base).toHaveClass(
+    "border-success-edge",
+    "bg-surface-selected",
+    "text-pastel-blue-ink",
+    "focus-visible:outline-2",
+  );
+  expect(base.className).not.toMatch(/border-border-(?:control|strong)/);
   fireEvent.click(screen.getByRole("radio", { name: "Downside" }));
   expect(onChange).toHaveBeenCalledWith("downside");
 });

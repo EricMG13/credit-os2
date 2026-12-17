@@ -252,7 +252,7 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     choose("Legal documents", "draft");
     choose("The agreement", "northbridge-credit-agreement.txt");
     await reviewAndDecide();
-    await submitWith("Submit, spend up to USD 50.00", "Start run, up to USD 50.00");
+    await submitWith("Submit run", "Start run");
     await waitFor(() => {
       expect(navigate).toHaveBeenCalledWith("/run/20261124-120000-01");
     });
