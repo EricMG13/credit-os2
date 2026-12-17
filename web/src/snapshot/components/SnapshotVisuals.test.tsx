@@ -640,6 +640,25 @@ describe("CapitalStructureTable", () => {
     for (const text of ["USD", "350", "Hold · Owned"]) expect(readerRow).toHaveTextContent(text);
   });
 
+  it("wraps long capital structure instrument names and preserves the edited label in Reader", () => {
+    const original = "January 2029 subordinated fixed-rate notes";
+    const edited = "January 2029 subordinated fixed-rate notes, second tranche";
+    draw((p) => {
+      capital(p);
+      p.capitalStructure.instruments = [
+        { ...must(p.capitalStructure.instruments[0]), name: original },
+      ];
+    });
+    const instrument = field(`Instrument ${original}`);
+    expect(instrument.tagName).toBe("TEXTAREA");
+    expect(instrument).toHaveValue(original);
+    fireEvent.change(instrument, { target: { value: edited } });
+    fireEvent.change(instrument, { target: { value: `${original},\nsecond tranche` } });
+    expect(instrument).toHaveValue(edited);
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(within(tableRegion()).getByRole("rowheader", { name: edited })).toBeInTheDocument();
+  });
+
   it("SW-5: marks Clear button with snap-no-print in Edit mode", () => {
     draw(capital);
     expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("snap-no-print");
@@ -855,6 +874,29 @@ describe("RelativeValueSection", () => {
     );
   });
 
+  it.each([
+    [null, false],
+    ["99.0", true],
+  ])("counts a saved legacy blank bid against %s only when it cleared a quote", (bid, edited) => {
+    const p = makePayload();
+    rv(p);
+    p.relativeValue.issuerRows = [row("Issuer A")];
+    p.relativeValue.peerRows = [{ ...row("Peer 1"), bid, figures: { FIGI: "F1" } }];
+    p.relativeValue.totalSelectedPeers = 1;
+    const initialAnalyst = {
+      ...ANALYST,
+      reviewDate: p.meta.asOf,
+      inputs: { "bid:Peer 1:F1:1": "" },
+    };
+    render(
+      <SnapshotApp payload={p} initialAnalyst={initialAnalyst} pristineDocHtml="<html></html>" />,
+    );
+    expect(screen.getByRole("textbox", { name: "Bid Peer 1" })).toHaveValue("");
+    expect(Boolean(screen.queryByRole("button", { name: "Reset text edits (1)" }))).toBe(edited);
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(Boolean(screen.queryByTestId("reader-edits-disclosure"))).toBe(edited);
+  });
+
   it("ICS-10: edits RV terms, recomputes Mid, plots scatter, and drops Trace", () => {
     seen.scatter.length = 0;
     const p = makePayload();
@@ -887,14 +929,27 @@ describe("RelativeValueSection", () => {
     expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
     const peer1Row = within(rvTable).getByRole("row", { name: /Peer 1 / });
     expect(peer1Row).toHaveTextContent("99.5computed");
-    set("Bid Peer 1", "100.1");
     set("Ask Peer 1", "100.2");
-    expect(peer1Row).toHaveTextContent("100.15computed");
+    expect(peer1Row).toHaveTextContent("99.6computed from run bid and analyst ask");
+    fireEvent.click(screen.getByRole("button", { name: /Reset Ask Peer 1/ }));
+    set("Bid Peer 1", "100.1");
+    expect(peer1Row).toHaveTextContent("100.05computed from analyst bid and run ask");
+    set("Ask Peer 1", "100.2");
+    expect(peer1Row).toHaveTextContent("100.15computed from analyst quotes");
+    expect(
+      within(peer1Row).getByRole("button", { name: /Trace Peer 1 run baseline/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reader" }));
+    expect(within(rvTable).getByRole("row", { name: /Peer 1 / })).toHaveTextContent(
+      "100.15computed from analyst quotes",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editedPeer1Row = within(rvTable).getByRole("row", { name: /Peer 1 / });
     set("Ask Peer 1", "");
-    expect(peer1Row).not.toHaveTextContent(/99\.5|computed/);
+    expect(editedPeer1Row).not.toHaveTextContent(/99\.5|computed/);
     fireEvent.click(screen.getByRole("button", { name: /Reset Bid Peer 1/ }));
     fireEvent.click(screen.getByRole("button", { name: /Reset Ask Peer 1/ }));
-    expect(peer1Row).toHaveTextContent("99.5computed");
+    expect(editedPeer1Row).toHaveTextContent("99.5computed");
     set("Name Issuer A", "Issuer 1L");
     set("Maturity Issuer A", "31-Mar-35");
     set("3Y DM Issuer A", "510");

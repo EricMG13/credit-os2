@@ -95,8 +95,9 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
   const table = within(screen.getByRole("table", { name: "Monitor Summary Table" }));
   expect(screen.queryByRole("button", { name: /^Expand/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Open full screener →" })).toBeVisible();
-  for (const t of ["350bps", "(2.5 pts)"]) expect(table.getByText(t)).toBeVisible();
-  expect(table.getByLabelText("warm: 5.5x to 7.0x band")).toBeVisible();
+  for (const t of ["5.50x", "350bps", "(2.5 pts)"]) expect(table.getByText(t)).toBeVisible();
+  const summaryTable = screen.getByRole("table", { name: "Monitor Summary Table" });
+  expect(summaryTable.querySelector("[data-temperature]")).toBeNull();
   const check = table.getByRole("checkbox", { name: "Select Acme" });
   fireEvent.click(check);
   expect(check).toBeChecked();
@@ -244,7 +245,9 @@ it("compacts empty rating buckets behind a toggle and omits empty factor progres
   expect(scorecard.getByRole("heading", { level: 3, name: "Industrials" })).toBeVisible();
   expect(scorecard.getByText(/Sector mean withheld/i)).toBeVisible();
   expect(
-    screen.getByRole("region", { name: "Fundamental credit" }).querySelectorAll(".h-1\\.5"),
+    screen
+      .getByRole("region", { name: "Fundamental credit" })
+      .querySelectorAll(".h-1\\.5, [data-score-dot]"),
   ).toHaveLength(0);
 
   // Ratings histogram: hides the 23 empty buckets by default and offers an accessible toggle.
