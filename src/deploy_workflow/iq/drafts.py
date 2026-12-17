@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sqlite3
+import stat
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ MAX_DRAFT = 2 * 1024 * 1024
 
 _LOGGER = logging.getLogger(__name__)
 _BAD_NAME_CHAR = re.compile(r"[/\\:\x00-\x1f\x7f\ud800-\udfff]")
+_RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE | re.ASCII)
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 
 _Origin = Literal["model", "sandbox"]
@@ -88,7 +90,9 @@ def _validate(new: NewDraft) -> None:
     if type(name) is not str or _BAD_NAME_CHAR.search(name):
         raise DraftRefused("bad_name")
     stem, dot, suffix = name.rpartition(".")
-    if not stem or dot + suffix not in SUFFIXES:
+    if not stem.strip(". ") or stem.endswith(" ") or dot + suffix not in SUFFIXES:
+        raise DraftRefused("bad_name")
+    if _RESERVED_NAME.fullmatch(name.partition(".")[0]):
         raise DraftRefused("bad_name")
     if type(new.origin) is not str or new.origin not in ("model", "sandbox"):
         raise DraftRefused("bad_type")
@@ -103,7 +107,11 @@ def _validate(new: NewDraft) -> None:
 
 
 def _folder(place: Place, stored_in: int) -> Path:
-    folder = place.folder_of(stored_in)
+    try:
+        folder = place.folder_of(stored_in)
+    except LookupError as error:
+        error_frames(_LOGGER, "draft folder", error)
+        raise DraftRefused("damaged") from None
     if not isinstance(folder, Path):
         raise DraftRefused("damaged")
     return folder / "drafts"
@@ -115,9 +123,25 @@ def _timestamp(now: datetime) -> str:
     return now.isoformat()
 
 
+def _require_directory(folder: Path) -> None:
+    if not stat.S_ISDIR(os.lstat(folder).st_mode):
+        raise DraftRefused("damaged")
+
+
 def _verified_bytes(path: Path, sha256: str) -> bytes:
-    with path.open("rb") as stream:
-        content = stream.read(MAX_DRAFT + 1)
+    _require_directory(path.parent)
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    if not (no_follow and nonblock) and not stat.S_ISREG(os.lstat(path).st_mode):
+        raise DraftRefused("damaged")
+    descriptor = os.open(path, os.O_RDONLY | no_follow | nonblock)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise DraftRefused("damaged")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            content = stream.read(MAX_DRAFT + 1)
+    finally:
+        os.close(descriptor)
     if len(content) > MAX_DRAFT or hashlib.sha256(content).hexdigest() != sha256:
         raise DraftRefused("damaged") from None
     return content
@@ -125,12 +149,21 @@ def _verified_bytes(path: Path, sha256: str) -> bytes:
 
 def _publish(folder: Path, content: bytes, sha256: str) -> None:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _require_directory(folder)
     descriptor, name = tempfile.mkstemp(dir=folder, suffix=".part")
     staged = Path(name)
     final = folder / sha256
     try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
+        owns_descriptor = True
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                owns_descriptor = False
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            if owns_descriptor:
+                os.close(descriptor)
         try:
             os.link(staged, final)
         except FileExistsError:
@@ -258,6 +291,8 @@ def copy_rows(db: sqlite3.Connection, source: int, target: int, *, now: datetime
         raise DraftRefused("damaged")
     try:
         if not isinstance(db, sqlite3.Connection) or not db.in_transaction:
+            raise DraftRefused("damaged")
+        if db.execute("SELECT 1 FROM sessions WHERE id = ?", (target,)).fetchone() is None:
             raise DraftRefused("damaged")
         at = _timestamp(now)
         rows = db.execute(
