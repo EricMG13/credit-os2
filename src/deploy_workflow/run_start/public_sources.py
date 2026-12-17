@@ -769,7 +769,14 @@ def _drop_failed(
         try:
             sha = record.sha256
             ours = sha if isinstance(sha, str) and _SHA256_TEXT.fullmatch(sha) else given
-            if ours is not None and public_origin.file_sha256(target) == ours:  # not stored since
+            earlier = any(  # an accepted record already holds these very bytes under this name
+                held.name == name and held.sha256 == ours for held in _read_manifest(files.parent)
+            )
+            if (
+                ours is not None
+                and not earlier
+                and public_origin.file_sha256(target) == ours  # not stored since
+            ):
                 target.unlink()
                 for parent in target.parents:  # no empty folder is left where a file was
                     if parent == files or any(parent.iterdir()):
