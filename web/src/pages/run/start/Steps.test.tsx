@@ -12,11 +12,7 @@ describe("Purpose (frame 03)", () => {
 
   it("draws the heading, the sentence and four radios inside a labelled group", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Purpose" })).toBeVisible();
-    expect(
-      screen.getByText(
-        "The purpose decides which modules run, and so how much of the cap the run can use.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByText("The purpose decides which modules run.")).toBeVisible();
     const group = screen.getByRole("radiogroup", { name: "Purpose" });
     expect(within(group).getAllByRole("radio")).toHaveLength(4);
     for (const title of [
