@@ -96,6 +96,7 @@ def test_live_series_is_offered_for_its_claim_only(recorded_series: SeriesId) ->
         CatalogueRow,
         LineOffer,
         NameOffer,
+        Offer,
         SourcedLine,
         offer_at_signing,
     )
@@ -133,12 +134,38 @@ def test_live_series_is_offered_for_its_claim_only(recorded_series: SeriesId) ->
     )
     assert offer.accepted == ()
 
+    q_series = replace(recorded_series, instrument="recorded_instrument_q")
+    catalogue_for_q = (CatalogueRow("id:q", "spread", "bp", q_series),)
+    assert offer_at_signing(sheet, catalogue_for_q, frozenset({"recorded_feed"})) == Offer(
+        (
+            NameOffer("id:q", (LineOffer("s4", (q_series,), None),), None),
+            NameOffer(
+                "id:p",
+                (
+                    LineOffer("s1", (), "no_live_feed"),
+                    LineOffer("s2", (), "no_live_feed"),
+                    LineOffer("s3", (), "no_live_feed"),
+                ),
+                None,
+            ),
+        ),
+        (),
+    )
+
 
 def test_derived_line_with_the_same_metric_and_unit_is_not_offered(
     recorded_series: SeriesId,
 ) -> None:
     from deploy_workflow.iq.feeds import Unmonitorable
-    from deploy_workflow.iq.offers import CatalogueRow, LineOffer, check_monitor, offer_at_signing
+    from deploy_workflow.iq.offers import (
+        CatalogueRow,
+        LineOffer,
+        NameOffer,
+        Offer,
+        SourcedLine,
+        check_monitor,
+        offer_at_signing,
+    )
 
     sheet = recorded_sheet()
     catalogue = (CatalogueRow("id:p", "spread", "bp", recorded_series),)
@@ -154,6 +181,22 @@ def test_derived_line_with_the_same_metric_and_unit_is_not_offered(
         check_monitor(sheet, 2, "id:p", "d1", recorded_series, catalogue, live)
     assert refused.value.code == "not_offered"
 
+    sourced = replace(sheet, lines=(*sheet.lines[:2], SourcedLine("d1", "id:p", "spread", "bp")))
+    assert offer_at_signing(sourced, catalogue, live) == Offer(
+        (
+            NameOffer(
+                "id:p",
+                (
+                    LineOffer("s1", (recorded_series,), None),
+                    LineOffer("d1", (recorded_series,), None),
+                ),
+                None,
+            ),
+            NameOffer("id:q", (), "no_claim"),
+        ),
+        (LineOffer("a1", (), "not_checked"),),
+    )
+
 
 def test_accepted_claim_is_not_checked_and_names_no_issuer(recorded_series: SeriesId) -> None:
     from deploy_workflow.iq.feeds import Unmonitorable
@@ -162,6 +205,7 @@ def test_accepted_claim_is_not_checked_and_names_no_issuer(recorded_series: Seri
         CatalogueRow,
         LineOffer,
         NameOffer,
+        Offer,
         SourcedLine,
         check_monitor,
         offer_at_signing,
@@ -187,6 +231,15 @@ def test_accepted_claim_is_not_checked_and_names_no_issuer(recorded_series: Seri
     with pytest.raises(Unmonitorable) as refused:
         check_monitor(sheet, 2, "id:p", "a1", recorded_series, catalogue, live)
     assert refused.value.code == "not_offered"
+
+    sourced = replace(sheet, lines=(*sheet.lines[:2], SourcedLine("a1", "id:q", "spread", "bp")))
+    assert offer_at_signing(sourced, catalogue, live) == Offer(
+        (
+            NameOffer("id:p", (LineOffer("s1", (recorded_series,), None),), None),
+            NameOffer("id:q", (LineOffer("a1", (), "no_live_feed"),), None),
+        ),
+        (LineOffer("a2", (), "not_checked"),),
+    )
 
 
 def test_sheet_not_signed_offers_nothing(recorded_series: SeriesId) -> None:
@@ -221,7 +274,15 @@ def test_sheet_not_signed_offers_nothing(recorded_series: SeriesId) -> None:
 
 
 def test_two_measures_on_one_instrument_are_two_series(recorded_series: SeriesId) -> None:
-    from deploy_workflow.iq.offers import CatalogueRow, LineOffer, check_monitor, offer_at_signing
+    from deploy_workflow.iq.feeds import Unmonitorable
+    from deploy_workflow.iq.offers import (
+        CatalogueRow,
+        LineOffer,
+        NameOffer,
+        Offer,
+        check_monitor,
+        offer_at_signing,
+    )
 
     sheet = recorded_sheet()
     other_measure = replace(recorded_series, measure="discount_margin")
@@ -233,9 +294,30 @@ def test_two_measures_on_one_instrument_are_two_series(recorded_series: SeriesId
 
     offer = offer_at_signing(sheet, catalogue, live)
 
-    assert offer.names[0].lines[0] == LineOffer("s1", (other_measure, recorded_series), None)
+    line = offer.names[0].lines[0]
+    assert line.claim_id == "s1"
+    assert line.reason is None
+    assert len(line.series) == 2
+    assert set(line.series) == {other_measure, recorded_series}
     assert check_monitor(sheet, 2, "id:p", "s1", other_measure, catalogue, live) is None
     assert check_monitor(sheet, 2, "id:p", "s1", recorded_series, catalogue, live) is None
+
+    one_measure = (CatalogueRow("id:p", "spread", "bp", recorded_series),)
+    assert offer_at_signing(sheet, one_measure, live) == Offer(
+        (
+            NameOffer(
+                "id:p",
+                (LineOffer("s1", (recorded_series,), None), LineOffer("d1", (), "derived")),
+                None,
+            ),
+            NameOffer("id:q", (), "no_claim"),
+        ),
+        (LineOffer("a1", (), "not_checked"),),
+    )
+    assert check_monitor(sheet, 2, "id:p", "s1", recorded_series, one_measure, live) is None
+    with pytest.raises(Unmonitorable) as refused:
+        check_monitor(sheet, 2, "id:p", "s1", other_measure, one_measure, live)
+    assert refused.value.code == "not_offered"
 
 
 def test_check_monitor_refusals(recorded_series: SeriesId) -> None:
