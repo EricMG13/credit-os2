@@ -79,6 +79,30 @@ body {
   transition: z-index 0s 250ms;
 }
 
+.motion-toggle {
+  display: none;
+  position: fixed;
+  z-index: 2;
+  inset: 76px 24px auto auto;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--soft);
+  font-size: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ground:has(> .dotfield:first-child:not([hidden])) .motion-toggle {
+    display: inline-block;
+  }
+}
+
+.motion-toggle:hover {
+  color: var(--ink);
+}
+
 .panel {
   position: relative;
   z-index: 1;
