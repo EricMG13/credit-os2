@@ -223,12 +223,7 @@ it("U21-13 titles the inline form New digest until an Edit opens it as Edit with
 });
 
 it("U21-13 does not call an All stories digest's brief a group's", async () => {
-  serve(
-    currentWith(({ settings }) => {
-      settings.digestForm.coversOptions.unshift("All stories");
-      settings.digestForm.covers = "All stories";
-    }),
-  );
+  serve(currentWith());
   showLive(DIGESTS);
   await screen.findByRole("button", { name: "Save digest" });
   expect(screen.getAllByText("All stories").length).toBeGreaterThan(0);

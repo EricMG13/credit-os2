@@ -305,7 +305,7 @@ describe("U21-04 an earlier issue states its sentence once", () => {
     with_("main", (scene) => {
       const issue = scene.snapshot.digests[0]?.issues[0];
       if (issue === undefined) throw new Error("main's Weekly brief has an issue");
-      Object.assign(issue, { summary, nothing });
+      Object.assign(issue, { ai: false, points: [], summary, nothing });
     });
 
   it("U21-04 draws a summary identical to its nothing-material line once", () => {
