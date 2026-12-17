@@ -229,9 +229,6 @@ export function ScreenerControls(
               </ul>
             </li>
           ))}
-              </div>
-            </li>
-          ))}
         </PopoverMenu>
         {p.displayOptions && p.displayOptions.length > 0 && (
           <PopoverMenu
