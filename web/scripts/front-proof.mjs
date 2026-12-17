@@ -2,7 +2,7 @@
 // fixed list (never from the request path), opens /front.html in a real browser and checks what is
 // drawn. Captures go to proof-artifacts/front/<commit SHA>/. Exit status is non-zero when a check fails.
 //
-//   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>]
+//   node web/scripts/front-proof.mjs [--channel msedge] [--mode full|functional|frames] [--dist <folder>] [--out <folder>] [--mock <file>]
 //
 // There is no service behind the page. A path the proof has not set gets a 404, which the page
 // words as "could not be reached"; proveAnswers sets /auth/... replies to drive every other ending.
@@ -15,12 +15,18 @@ import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
+import { chromium, errors } from "playwright";
 import { sourceProvenance } from "./source-provenance.mjs";
 
 // The words come from the frozen copy key, never from the page being proved.
 const copy = JSON.parse(
   await readFile(path.resolve(import.meta.dirname, "../src/front/keys/panel-copy.json"), "utf8"),
+);
+const explainer = JSON.parse(
+  await readFile(
+    path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"),
+    "utf8",
+  ),
 );
 const FOCUS = "3px rgb(143, 189, 255)";
 const HOVER = "rgb(47, 107, 240)";
@@ -71,6 +77,14 @@ export function parseChannel(argv = process.argv) {
   const chosen = option("channel", "msedge", argv);
   if (!CHANNELS.includes(chosen)) {
     throw new Error(`--channel must be chrome or msedge, not ${JSON.stringify(chosen)}`);
+  }
+  return chosen;
+}
+
+export function parseProofMode(argv = process.argv) {
+  const chosen = option("mode", "full", argv);
+  if (!["full", "functional", "frames"].includes(chosen)) {
+    throw new Error(`Unknown front-page proof mode: ${JSON.stringify(chosen)}`);
   }
   return chosen;
 }
@@ -288,7 +302,7 @@ export function judgeFrames(gaps, { load = os.loadavg()[0], cores = os.cpus().le
   };
 }
 
-function trackProblems(target, problems = []) {
+export function trackProblems(target, problems = []) {
   const attach = (page) => {
     page.on("console", (message) => {
       // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
@@ -349,10 +363,26 @@ async function proveShell(page, viewport, problems) {
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
+  if (isWide(page)) {
+    const inert = await page.evaluate(
+      () => document.querySelector("#explainer header")?.inert === true,
+    );
+    record(name, "the explainer's bar is inert at the top", true, inert, shot);
+  }
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
 
-const labelled = (page, label) => page.getByLabel(label, { exact: true });
+// An init script for a page whose browser has no WebGL2.
+const WEBGL_OFF = () => {
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    return kind === "webgl2" ? null : get.call(this, kind, ...rest);
+  };
+};
+const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exact: true });
+// The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
+const formButton = (page, name) =>
+  page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
@@ -363,7 +393,7 @@ async function submitAndWait(page, button, endpoint, idleName) {
     ),
     button.click(),
   ]);
-  const idle = page.getByRole("button", { name: idleName, exact: true });
+  const idle = formButton(page, idleName);
   await idle.waitFor();
   await page.waitForFunction(() => !document.querySelector("button[type=submit]")?.disabled);
 }
@@ -414,8 +444,15 @@ async function tabOrder(page, name, mode, expected) {
   const shot = path.join(out, `${name}-${mode}-tab-end.png`);
   await page.screenshot({ path: shot });
   await page.keyboard.press("Tab");
-  // Edge leaves the page's controls for its own chrome and reports the body as the active element.
-  const leaves = await page.evaluate(() => document.activeElement === document.body);
+  // From 1024 wide the next stop is the banner that leads to the explainer. Below, Edge leaves the page's
+  // controls for its own chrome and reports the body as the active element.
+  const leaves = await page.evaluate(
+    (wide) =>
+      wide
+        ? document.activeElement?.classList.contains("banner") === true
+        : document.activeElement === document.body,
+    isWide(page),
+  );
   record(name, `${mode}: tab order`, expected, seen, shot);
   record(
     name,
@@ -425,7 +462,13 @@ async function tabOrder(page, name, mode, expected) {
     shot,
   );
   record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
-  record(name, `${mode}: one more Tab rests the focus on document.body`, true, leaves, shot);
+  record(
+    name,
+    `${mode}: one more Tab leaves the form (the banner, or the body below 1024)`,
+    true,
+    leaves,
+    shot,
+  );
 }
 
 // The whole form can be reached by scrolling, at any window height.
@@ -442,7 +485,9 @@ async function reachable(page, name, state, lastControl) {
     ({ selector, markRight, markFound }) => {
       window.scrollTo(0, 0);
       const top = document.querySelector("h1").getBoundingClientRect().top;
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      // The foot of the sign-in screen, which the explainer now follows.
+      const ground = document.querySelector(".ground");
+      window.scrollTo(0, Math.max(0, ground.offsetHeight - innerHeight));
       const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
       const form = document.querySelector("form").getBoundingClientRect();
       window.scrollTo(0, 0);
@@ -478,7 +523,7 @@ async function symbolSteady(page, name) {
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
   const before = await symbolOf(side);
-  await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(side, copy.signIn.button).click();
   await side.locator('[role="alert"]').waitFor();
   const after = await symbolOf(side);
   record(
@@ -493,7 +538,7 @@ async function symbolSteady(page, name) {
 
 async function proveSignIn(page, name) {
   const words = copy.signIn;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   await page.screenshot({ path: path.join(out, `${name}-sign-in.png`) });
   await button.hover();
   record(
@@ -564,9 +609,9 @@ async function proveSignIn(page, name) {
 
 async function proveInvite(page, name) {
   const words = copy.invite;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await formButton(page, copy.signIn.switch).click();
   await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
   await email.fill("");
   await button.click();
@@ -595,7 +640,7 @@ async function proveInvite(page, name) {
     words.button,
     words.switch,
   ]);
-  const show = page.getByRole("button", { name: words.showPasscode, exact: true });
+  const show = formButton(page, words.showPasscode);
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
   const clear = await page.evaluate(() => {
@@ -626,7 +671,7 @@ async function proveInvite(page, name) {
     await outlineOf(page),
     "",
   );
-  await page.getByRole("button", { name: words.switch, exact: true }).click();
+  await formButton(page, words.switch).click();
   record(
     name,
     "back to sign in: Show passcode does not carry over",
@@ -674,7 +719,7 @@ async function proveAnswers(browser, base) {
   });
   const problems = trackProblems(context);
   const page = await context.newPage();
-  const fresh = async (state, reply) => {
+  const fresh = async (reply) => {
     answers.clear();
     answers.set("/workspace", WORKSPACE);
     for (const [route, one] of Object.entries(reply)) answers.set(route, one);
@@ -683,10 +728,10 @@ async function proveAnswers(browser, base) {
     await ready(page);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
-  const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
+  const signInButton = formButton(page, copy.signIn.button);
 
   let state = "sign-in 401";
-  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fresh({ "/auth/sign-in": ["401", '{"error":"no"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.signIn401);
@@ -700,20 +745,20 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 429 locked";
-  await fresh(state, { "/auth/sign-in": ["429", '{"error":"locked"}'] });
+  await fresh({ "/auth/sign-in": ["429", '{"error":"locked"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.locked429);
   await cleanAddress(page, name, state, base);
 
   state = "invite 401 with Show on";
-  await fresh(state, { "/auth/invite": ["401", '{"error":"no"}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["401", '{"error":"no"}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.showPasscode, exact: true }).click();
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.showPasscode).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
@@ -728,12 +773,12 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "invite 200 then no account";
-  await fresh(state, { "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.cookieNotKept);
   record(
     name,
@@ -750,7 +795,7 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 200 with an account, then Back";
-  await fresh(state, {
+  await fresh({
     "/auth/sign-in": ["200", "{}"],
     "/auth/me": ["200", '{"account":{"id":"proof"}}'],
   });
@@ -766,7 +811,9 @@ async function proveAnswers(browser, base) {
       undefined,
       { timeout: 5000 },
     )
-    .catch(() => undefined);
+    .catch((error) => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+    });
   await ready(page);
   record(
     name,
@@ -840,12 +887,10 @@ async function proveField(browser, base, viewport) {
   });
   const resting = await shot(page, "rest");
   await page.clock.runFor(500);
-  const later = await shot(page, "after-500ms");
-  const symbol = await symbolOf(page);
   await pairs(
     "field: under reduced motion WebGL is shown, a symbol, and two frames 500 ms apart are the same",
     [true, true, true],
-    [stillWebgl, symbol.found, resting.equals(later)],
+    [stillWebgl, (await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
   );
   await page.context().close();
 
@@ -882,7 +927,7 @@ async function proveField(browser, base, viewport) {
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
     const symbol = await symbolOf(page);
-    await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+    await formButton(page, copy.signIn.button).click();
     await page.locator('[role="alert"]').filter({ hasText: copy.messages.emailEmpty }).waitFor();
     await pairs(
       `field: ${state}: a symbol and a working form`,
@@ -890,14 +935,7 @@ async function proveField(browser, base, viewport) {
       [symbol.found && near(symbol.fill, SYMBOL), true],
     );
   };
-  page = await open(moving, {
-    init: () => {
-      const get = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
-        return kind === "webgl2" ? null : get.call(this, kind, ...rest);
-      };
-    },
-  });
+  page = await open(moving, { init: WEBGL_OFF });
   await works("WebGL off");
   await page.context().close();
 
@@ -923,7 +961,7 @@ async function proveField(browser, base, viewport) {
     again = (await symbolOf(page)).found;
   }
   const stillHidden = await page.evaluate(
-    () => document.querySelectorAll("canvas.dotfield")[1].hidden,
+    () => document.querySelectorAll("canvas.dotfield")[1]?.hidden === true,
   );
   const [one, two] = [
     await page.screenshot(),
@@ -954,10 +992,10 @@ async function proveField(browser, base, viewport) {
     page.evaluate((value) => {
       window.is_hidden = value;
       document.dispatchEvent(new Event("visibilitychange"));
+      return window.frames_asked;
     }, hidden);
-  await hide(true);
-  await page.waitForTimeout(200);
-  const [before, after] = [await asked(), await page.waitForTimeout(500).then(asked)];
+  const before = await hide(true);
+  const after = await page.waitForTimeout(700).then(asked);
   await pairs("field: no frame is asked for while hidden", before, after);
   await hide(false);
   await page.waitForTimeout(300);
@@ -1031,7 +1069,7 @@ async function proveSweep(browser, base) {
     Number.parseInt(restingLayers.canvasZ, 10) < Number.parseInt(restingLayers.panelZ, 10),
     "",
   );
-  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(page, copy.signIn.button).click();
   await page.waitForSelector(".panel.leaving");
   const during = await layers();
   record(
@@ -1102,73 +1140,454 @@ async function proveSweep(browser, base) {
   await context.close();
 }
 
-// Frame times at 1920 x 1080 over five seconds, judged only when the machine is not busy.
-async function proveFrames(browser, base) {
+// Move the page to the middle of a pinned chapter, or to the sign-in screen.
+const placeIn = (id) => {
+  if (!id) {
+    window.scrollTo(0, 0);
+    return;
+  }
+  const section = document.getElementById(id);
+  if (!section) throw new Error(`Missing chapter: ${id}`);
+  const top = section.getBoundingClientRect().top + window.scrollY;
+  window.scrollTo(0, top + (section.offsetHeight - innerHeight) / 2);
+};
+
+// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
+// the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
+// cannot pass by keeping its canvas visible.
+async function proveFrames(browser, base, requireL4) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
     reducedMotion: "no-preference",
   });
   const problems = trackProblems(context);
+  await context.addInitScript(() => {
+    window.pointDraws = 0;
+    const draw = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (mode, first, count) {
+      if (mode === this.POINTS) window.pointDraws += 1;
+      return draw.call(this, mode, first, count);
+    };
+  });
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
-  // The WebGL canvas, not the still, must be the one shown at both ends of the five seconds.
-  const live = () =>
-    page.evaluate(() => {
-      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
-      return Boolean(moving && flat && !moving.hidden && flat.hidden);
-    });
-  const startedLive = await live();
-  const gaps = await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const found = [];
-        let last = 0;
-        const end = performance.now() + 5000;
-        const next = (now) => {
-          if (last) found.push(now - last);
-          last = now;
-          if (now < end) requestAnimationFrame(next);
-          else resolve(found);
-        };
-        requestAnimationFrame(next);
-      }),
-  );
-  const endedLive = await live();
-  const frameResult = judgeFrames(gaps);
-  if (frameResult.empty || !startedLive || !endedLive) {
+  if (requireL4) {
+    const renderer = await page
+      .locator("canvas.dotfield")
+      .first()
+      .evaluate((canvas) => {
+        const gl = canvas.getContext("webgl2");
+        const info = gl?.getExtension("WEBGL_debug_renderer_info");
+        return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+      });
+    console.log("Front proof WebGL renderer:", renderer);
     record(
       "1920x1080",
-      "frames: the WebGL canvas shown at both ends, with at least one gap",
-      [true, true, true],
-      [startedLive, endedLive, !frameResult.empty],
+      "frame sampling uses ANGLE Vulkan on the NVIDIA L4",
+      true,
+      typeof renderer === "string" && /ANGLE.*Vulkan.*NVIDIA L4\b/iu.test(renderer),
       "",
     );
-  } else {
-    record("1920x1080", frameResult.words, true, frameResult.pass, "", {
+  }
+  for (const [place, id] of [
+    ["sign-in", ""],
+    ["introduction", "explainer-intro"],
+    ["information flow", "explainer-flow"],
+    ["AI", "explainer-ai"],
+  ]) {
+    await page.evaluate(placeIn, id);
+    await page.waitForTimeout(1500);
+    const { start, end, gaps } = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const sample = () => {
+            const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+            return {
+              shown: Boolean(moving && flat && !moving.hidden && flat.hidden),
+              buffer: moving ? [moving.width, moving.height] : null,
+              pointDraws: window.pointDraws,
+            };
+          };
+          const gaps = [];
+          let start;
+          let last;
+          let until;
+          const next = (now) => {
+            if (last === undefined) {
+              start = sample();
+              until = now + 5000;
+            } else gaps.push(now - last);
+            last = now;
+            if (now < until) requestAnimationFrame(next);
+            else resolve({ start, end: sample(), gaps });
+          };
+          requestAnimationFrame(next);
+        }),
+    );
+    const frameResult = judgeFrames(gaps);
+    const liveBuffer = ({ shown, buffer }) => shown && buffer.every((length) => length > 0);
+    const dimensions = (sample) => sample.buffer?.join("x") ?? "missing";
+    const pointDraws = end.pointDraws - start.pointDraws;
+    const valid = [
+      liveBuffer(start),
+      liveBuffer(end),
+      !frameResult.empty,
+      pointDraws >= gaps.length,
+    ];
+    record(
+      "1920x1080",
+      `frames (${place}): WebGL buffers ${dimensions(start)} → ${dimensions(end)}, ${pointDraws} point draws across ${gaps.length} gaps`,
+      [true, true, true, true],
+      valid,
+      "",
+    );
+    if (!valid.every(Boolean)) continue;
+    if (requireL4) {
+      console.log(frameResult.words, `(${place})`);
+      record("1920x1080", `${place}: L4 timing sample is judged`, true, frameResult.judged, "");
+    }
+    record("1920x1080", `${place}: ${frameResult.words}`, true, frameResult.pass, "", {
       judged: frameResult.judged,
     });
   }
   record("1920x1080", "frames: policy and script errors in the console", [], problems, "");
-  const renderer = endedLive
-    ? await page
-        .evaluate(() => {
-          const gl = document.querySelector("canvas.dotfield")?.getContext("webgl2");
-          if (!gl) return null;
-          const debug = gl.getExtension("WEBGL_debug_renderer_info");
-          return gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
-        })
-        .catch((error) => {
-          console.warn("Could not read the WebGL renderer", error);
-          return null;
-        })
-    : null;
   await context.close();
-  return renderer;
+}
+
+// The explainer's chapters: each [key, step names, sentences].
+const CHAPTERS = [
+  ["flow", explainer.stages.map((one) => one[0]), explainer.stages.map((one) => one[2])],
+  ["ai", explainer.steps.map((one) => one[0]), explainer.steps.map((one) => one[1])],
+];
+// The page's own pictures, without its words: the explainer, the banner and the form are hidden for a capture.
+const pictureOnly = (page) =>
+  page.evaluate(() => {
+    for (const selector of ["#explainer", ".banner", ".panel"])
+      document.querySelector(selector).style.visibility = "hidden";
+  });
+const wordsBack = (page) =>
+  page.evaluate(() => {
+    for (const selector of ["#explainer", ".banner", ".panel"])
+      document.querySelector(selector).style.visibility = "";
+  });
+
+async function proveChapterPicture(page, name, mode, label, shot) {
+  const visibility = () =>
+    page.evaluate(() => {
+      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+      if (!moving || !flat) return null;
+      const shown = (canvas) => {
+        const style = getComputedStyle(canvas);
+        return !canvas.hidden && style.display !== "none" && style.visibility === "visible";
+      };
+      return [shown(moving), shown(flat)];
+    });
+  const expected = mode === "no-webgl" ? [false, true] : [true, false];
+  const canvas = page.locator("canvas.dotfield:visible").first();
+  await pictureOnly(page);
+  try {
+    const start = await visibility();
+    const first = await canvas.screenshot();
+    await page.waitForTimeout(500);
+    const second = await canvas.screenshot();
+    const end = await visibility();
+    record(
+      name,
+      `${label}: canvas visibility at both captures`,
+      [expected, expected],
+      [start, end],
+      shot,
+    );
+    record(
+      name,
+      `${label}: pixels change over 500 ms`,
+      mode === "moving",
+      !first.equals(second),
+      shot,
+    );
+    return first;
+  } finally {
+    await wordsBack(page);
+  }
+}
+
+// Each chapter at each step, moving, under reduced motion and without WebGL2: the step is marked, its sentence
+// is in the window, the picture changed, and the sentence animates only where motion is allowed.
+async function proveSteps(browser, base, viewport) {
+  const name = viewport.name;
+  const modes = [
+    ["moving", { reducedMotion: "no-preference" }, undefined],
+    ["reduced", { reducedMotion: "reduce" }, undefined],
+    ["no-webgl", { reducedMotion: "no-preference" }, WEBGL_OFF],
+  ];
+  for (const [mode, options, init] of modes) {
+    const context = await browser.newContext({ viewport, ...options });
+    const problems = trackProblems(context);
+    if (init) await context.addInitScript(init);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await ready(page);
+    await page.evaluate(() => document.fonts.ready);
+    const settle = () => page.waitForTimeout(mode === "moving" ? 1600 : 200);
+    await page.evaluate(placeIn, "explainer-intro");
+    await settle();
+    const intro = path.join(out, `${name}-explainer-${mode}-intro.png`);
+    await page.screenshot({ path: intro });
+    let before = await proveChapterPicture(page, name, mode, `explainer ${mode}: intro`, intro);
+    for (const [key, names, sentences] of CHAPTERS)
+      for (const [i, step] of names.entries()) {
+        const label = `explainer ${mode}: ${key} step ${i + 1}`;
+        await page.getByRole("button", { name: step, exact: true }).click();
+        // A fixed canvas can be cropped at different scroll positions while the page is moving.
+        // Compare stills after the selected step has reached its place in the viewport.
+        await page.waitForFunction(
+          ({ chapter, fraction }) => {
+            const section = document.getElementById(`explainer-${chapter}`);
+            if (!section) return false;
+            const offset = (section.offsetHeight - innerHeight) * fraction;
+            return Math.abs(section.getBoundingClientRect().top + offset) <= 1;
+          },
+          { chapter: key, fraction: (i + 0.5) / names.length },
+        );
+        await settle();
+        const seen = await page.evaluate(
+          ({ names: all, sentence, chapter }) => {
+            // The chapter's own sentences: the other chapter's current one would answer for this one.
+            const inChapter = document.querySelectorAll(
+              `#explainer-${chapter} .say, #explainer-${chapter} .stepsay`,
+            );
+            const holder = [...inChapter].find((one) => one.textContent.includes(sentence));
+            const box = holder.getBoundingClientRect();
+            const marked = [...document.querySelectorAll("[aria-current='step']")];
+            return {
+              marked: marked.map((one) => one.textContent).filter((text) => all.includes(text)),
+              inWindow:
+                box.width > 40 &&
+                box.left >= 0 &&
+                box.right <= innerWidth &&
+                box.top >= 0 &&
+                box.bottom <= innerHeight,
+              animation: getComputedStyle(holder).animationName,
+            };
+          },
+          { names, sentence: sentences[i], chapter: key },
+        );
+        const shot = path.join(out, `${name}-explainer-${mode}-${key}-${i + 1}.png`);
+        await page.screenshot({ path: shot });
+        record(
+          name,
+          `${label}: marked, its sentence in the window`,
+          [[step], true],
+          [seen.marked, seen.inWindow],
+          shot,
+        );
+        record(
+          name,
+          `${label}: the sentence animates only where motion is allowed`,
+          mode === "reduced" ? "none" : "up",
+          seen.animation,
+          shot,
+        );
+        const picture = await proveChapterPicture(page, name, mode, label, shot);
+        record(
+          name,
+          `${label}: the picture differs from the previous view`,
+          true,
+          !picture.equals(before),
+          shot,
+        );
+        before = picture;
+      }
+    record(name, `explainer ${mode}: policy and script errors in the console`, [], problems, "");
+    await context.close();
+  }
+}
+
+// A keyboard walk: Tab reaches every step of both chapters and Enter marks it; the accessibility tree
+// holds every sentence of the explainer; below 1024 wide there is no explainer.
+async function proveKeyboard(browser, base, viewport) {
+  const name = viewport.name;
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+  const problems = trackProblems(context);
+  const page = await context.newPage();
+  await page.goto(`${base}/front.html`);
+  await ready(page);
+  await page.mouse.click(2, 2);
+  const wanted = CHAPTERS.flatMap(([, names]) => names);
+  const reached = new Set();
+  for (let tabs = 0; tabs < 80 && reached.size < wanted.length; tabs += 1) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const now = document.activeElement;
+      return { text: now?.textContent ?? "", step: Boolean(now?.closest(".stages, .steps")) };
+    });
+    if (!stop.step) continue;
+    await page.keyboard.press("Enter");
+    const now = await page.evaluate(() => document.activeElement?.getAttribute("aria-current"));
+    if (now === "step") reached.add(stop.text);
+  }
+  const marked = wanted.filter((one) => reached.has(one));
+  record(name, "explainer: Tab and Enter reach and mark every step", wanted, marked, "");
+  const tree = await page.locator("#explainer").ariaSnapshot();
+  const sentences = [
+    ...CHAPTERS.flatMap(([, , all]) => all),
+    ...explainer.strings.slice(0, explainer.strings.indexOf("Every figure leads back to its page")),
+  ];
+  const missing = sentences.filter((one) => !tree.includes(one));
+  record(name, "explainer: the accessibility tree holds every sentence", [], missing, "");
+  record(name, "explainer keyboard: policy and script errors in the console", [], problems, "");
+  await context.close();
+}
+
+// At 1024 wide the chapters fit: the page does not scroll sideways, no label leaves the window, and no stage's
+// words reach the next stage's. At 1000 wide, below the diagrams' width, the page has no explainer.
+async function proveWidths(browser, base) {
+  for (const width of [1024, 1000]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 768 },
+      reducedMotion: "reduce",
+    });
+    const problems = trackProblems(context);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await page.waitForSelector("form");
+    const name = `${String(width)}x768`;
+    if (width < WIDE) {
+      const present = await page.evaluate(
+        () => document.querySelector("#explainer, .banner") !== null,
+      );
+      record(name, "explainer: none below 1024 wide", false, present, "");
+    } else {
+      await ready(page);
+      await page.getByRole("button", { name: CHAPTERS[0][1][0], exact: true }).click();
+      const fit = await page.evaluate(() => {
+        const extent = (element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect();
+        };
+        const stages = [...document.querySelectorAll(".stages > li")].map((stage) =>
+          [...stage.querySelectorAll("button, li")].map(extent),
+        );
+        const right = stages.map((boxes) => Math.max(...boxes.map((box) => box.right)));
+        const left = stages.map((boxes) => Math.min(...boxes.map((box) => box.left)));
+        return {
+          outside: right.some((edge) => edge > innerWidth),
+          crossing: right.some((edge, i) => i + 1 < left.length && edge > left[i + 1]),
+        };
+      });
+      record(
+        name,
+        "explainer: no stage leaves the window or crosses the next",
+        [false, false],
+        [fit.outside, fit.crossing],
+        "",
+      );
+    }
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    record(name, "explainer: no sideways scroll", false, sideways, "");
+    record(name, "explainer width: policy and script errors in the console", [], problems, "");
+    await context.close();
+  }
+}
+
+// Each chapter beside the approved mock at 1440 x 900, for a person to compare (--mock <file>).
+async function proveBesideMock(browser, base, mockFile) {
+  const name = "1440x900";
+  if (!mockFile) {
+    record(name, "explainer: captured beside the mock", true, null, "", { judged: false });
+    return;
+  }
+  const viewport = { width: 1440, height: 900 };
+  const problems = [];
+  const open = async (address) => {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    trackProblems(context, problems);
+    const page = await context.newPage();
+    await page.goto(address);
+    await page.evaluate(() => document.fonts.ready);
+    return page;
+  };
+  const step = (page, label) => page.getByRole("button", { name: label, exact: true }).click();
+  const [mine, mock] = [
+    await open(`${base}/front.html`),
+    await open(pathToFileURL(path.resolve(mockFile)).href),
+  ];
+  // Where the introduction begins in each page; the chapters are reached by their own step buttons.
+  const views = [
+    [
+      "introduction",
+      (page) =>
+        page.evaluate(() => {
+          const start =
+            document.getElementById("explainer-intro") ?? document.querySelector(".what");
+          window.scrollTo(0, start.getBoundingClientRect().top + scrollY + 100);
+        }),
+    ],
+    ["information flow", (page) => step(page, CHAPTERS[0][1][3])],
+    ["AI", (page) => step(page, CHAPTERS[1][1][3])],
+  ];
+  for (const [view, show] of views) {
+    await Promise.all([mine, mock].map((page) => show(page)));
+    await Promise.all([mine, mock].map((page) => page.waitForTimeout(400)));
+    const [left, right] = await Promise.all([mine, mock].map((page) => page.screenshot()));
+    const both = await mine.context().newPage();
+    const picture = (shot) =>
+      `<img width="720" src="data:image/png;base64,${shot.toString("base64")}">`;
+    await both.setContent(
+      `<body style="margin:0;display:flex">${picture(left)}${picture(right)}</body>`,
+    );
+    const shot = path.join(out, `${name}-explainer-beside-mock-${slug(view)}.png`);
+    await both.screenshot({ path: shot });
+    await both.close();
+    const words = `explainer: ${view} captured beside the mock (build left, mock right)`;
+    record(name, words, true, true, shot);
+  }
+  record(name, "explainer beside mock: policy and script errors in the console", [], problems, "");
+  await Promise.all([mine, mock].map((page) => page.context().close()));
+}
+
+async function provePages(browser, base, mockFile) {
+  for (const viewport of VIEWPORTS) {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    const problems = trackProblems(context);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await ready(page);
+    await page.evaluate(() => document.fonts.ready);
+    await proveShell(page, viewport, problems);
+    await proveSignIn(page, viewport.name);
+    await proveInvite(page, viewport.name);
+    record(
+      viewport.name,
+      "no sideways scroll after the states",
+      false,
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      ),
+      "",
+    );
+    record(viewport.name, "script errors after the states", [], problems.splice(0), "");
+    await context.close();
+  }
+  for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
+    await proveField(browser, base, viewport);
+  for (const viewport of VIEWPORTS.slice(0, 2)) {
+    await proveSteps(browser, base, viewport);
+    await proveKeyboard(browser, base, viewport);
+  }
+  await proveWidths(browser, base);
+  await proveBesideMock(browser, base, mockFile);
+  await proveSweep(browser, base);
 }
 
 async function main() {
   const channel = parseChannel();
+  const mode = parseProofMode();
+  const mockFile = option("mock", undefined);
   const givenDist = option("dist", undefined);
   const sha = spawnSync("git", ["rev-parse", "HEAD"], {
     cwd: repo,
@@ -1199,35 +1618,16 @@ async function main() {
     browser = await chromium.launch({
       channel,
       ignoreDefaultArgs: ["--disable-back-forward-cache"],
+      args:
+        mode === "frames"
+          ? ["--enable-gpu", "--use-gl=angle", "--use-angle=vulkan", "--enable-features=Vulkan"]
+          : [],
     });
     const version = browser.version();
-    for (const viewport of VIEWPORTS) {
-      const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
-      const problems = trackProblems(context);
-      const page = await context.newPage();
-      await page.goto(`http://127.0.0.1:${port}/front.html`);
-      await ready(page);
-      await page.evaluate(() => document.fonts.ready);
-      await proveShell(page, viewport, problems);
-      await proveSignIn(page, viewport.name);
-      await proveInvite(page, viewport.name);
-      record(
-        viewport.name,
-        "no sideways scroll after the states",
-        false,
-        await page.evaluate(
-          () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-        ),
-        "",
-      );
-      record(viewport.name, "script errors after the states", [], problems.splice(0), "");
-      await context.close();
-    }
-    for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
-      await proveField(browser, `http://127.0.0.1:${port}`, viewport);
-    await proveSweep(browser, `http://127.0.0.1:${port}`);
-    const renderer = await proveFrames(browser, `http://127.0.0.1:${port}`);
-    await proveAnswers(browser, `http://127.0.0.1:${port}`);
+    const base = `http://127.0.0.1:${port}`;
+    if (mode !== "frames") await provePages(browser, base, mockFile);
+    if (mode !== "functional") await proveFrames(browser, base, mode === "frames");
+    if (mode !== "frames") await proveAnswers(browser, base);
     summary = summarizeRecords(records);
     await writeFile(
       path.join(out, "record.json"),
@@ -1235,9 +1635,9 @@ async function main() {
         {
           commit: sha,
           built,
+          mode,
           source: await sourceProvenance(repo),
           browser: `${channel} ${version}`,
-          renderer,
           records,
         },
         null,
