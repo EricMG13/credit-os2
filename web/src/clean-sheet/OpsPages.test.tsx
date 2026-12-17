@@ -276,8 +276,14 @@ describe("LandingPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Platform overview" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
     const destinations = within(screen.getByRole("navigation", { name: "Platform destinations" }));
-    expect(destinations.getByRole("link", { name: "Coverage" })).toHaveAttribute("href", "/coverage");
-    expect(destinations.getByRole("link", { name: "Run activity" })).toHaveAttribute("href", "/runs");
+    expect(destinations.getByRole("link", { name: "Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage",
+    );
+    expect(destinations.getByRole("link", { name: "Run activity" })).toHaveAttribute(
+      "href",
+      "/runs",
+    );
     expect(destinations.getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
     expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "/start");
     // E-SH-06: a viewer with a session is never offered "Sign in" (local mode has no sign-in page).
