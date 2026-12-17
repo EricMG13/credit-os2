@@ -237,7 +237,9 @@ def test_mcp_server_allows_only_an_audited_removal(db: sqlite3.Connection) -> No
         "removed_reason": "Example reason",
     }
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute("UPDATE mcp_servers SET removed_by = 4, removed_reason = 'Rewritten' WHERE id = 1")
+        db.execute(
+            "UPDATE mcp_servers SET removed_by = 4, removed_reason = 'Rewritten' WHERE id = 1"
+        )
     assert dict(db.execute("SELECT * FROM mcp_servers").fetchone()) == removed
 
 
