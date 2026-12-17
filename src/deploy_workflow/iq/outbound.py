@@ -303,9 +303,11 @@ def _bounded(value: str, limit: int) -> str:
 
 def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -> None:
     try:
+        db.execute("SAVEPOINT iq_notify")
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
+        db.execute("RELEASE iq_notify")
     except BaseException as error:
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
