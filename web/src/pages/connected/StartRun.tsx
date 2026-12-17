@@ -513,8 +513,6 @@ function IntakeForm({
   template: Context;
   copilotModels?: Record<string, string[]>;
   bics?: BicsList;
-  caps?: Record<string, string>;
-  showCosts?: boolean;
   profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
@@ -1343,7 +1341,6 @@ function IntakeForm({
       id: draft.id,
       answers,
       summary,
-      cap: "",
       // The file named in each box, for the review to show: shown only, never sent.
       attachmentNames: {
         management_bridge: attachments.management_bridge,
@@ -1715,8 +1712,6 @@ function IntakeForm({
     turns,
     model,
     effort,
-    caps: {},
-    showCosts: false,
     profiles,
     synthetic,
     rvMatch,
