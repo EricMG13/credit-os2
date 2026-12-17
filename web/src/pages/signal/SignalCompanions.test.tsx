@@ -115,7 +115,7 @@ describe("Signal companions & master-detail split", () => {
     svc.replies.set("GET /connected/watchlists", () => new Response(null, { status: 404 }));
     render(<SignalLive readOnly={readOnly} />);
     fireEvent.click(await screen.findByRole("button", { name: /Scope/ }));
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(within(await screen.findByRole("listbox")).getAllByRole("option")).toHaveLength(2);
     expect(svc.calls.includes("GET /connected/watchlists")).toBe(!readOnly);
   });
 });

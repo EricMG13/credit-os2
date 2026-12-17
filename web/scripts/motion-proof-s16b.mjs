@@ -677,7 +677,7 @@ async function offlineProof(page, reduced) {
 async function loadMoreProof(page, reduced) {
   await page.goto(`${origin}/live#/signal/main/feed/latest`);
   await title(page, corvane).waitFor();
-  await content(page).getByRole("button", { name: "1Y", exact: true }).click();
+  await content(page).getByRole("combobox", { name: "Time window" }).selectOption("1Y");
   const button = content(page).getByRole("button", { name: "Load more", exact: true });
   await button.waitFor();
   await content(page).locator('[data-motion="leaving"]').waitFor({ state: "detached" });

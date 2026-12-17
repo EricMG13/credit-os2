@@ -137,7 +137,7 @@ describe("the channel list's issuers", () => {
 });
 
 describe("an issuer's page", () => {
-  it("is the feed page over the issuer's stories, with Follow and the kind tabs", () => {
+  it("is the feed page over the issuer's stories, with Follow and the kind filter", () => {
     show("/signal/issuers/issuer/tessaly-telecom");
     expect(page().getByRole("heading", { level: 1 })).toHaveTextContent("Tessaly Telecom");
     expect(headlines()).toEqual([FILING, TOWERS, REVIEW]);
