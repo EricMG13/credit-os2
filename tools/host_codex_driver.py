@@ -2164,6 +2164,8 @@ def _drive(args: argparse.Namespace) -> int:
             raise ValueError("invalid launcher Modules: line")
         manifest = _absolute(_one(lines, "Manifest:"))
         directory = manifest.parent.resolve()
+        if run_directory is not None and directory != run_directory:
+            raise ValueError(f"Manifest folder differs from --out: {directory} != {run_directory}")
         if limit is None:
             record = _read_record(manifest, "Launcher manifest")
             tasks = _validate_manifest_tasks(modules, record)
