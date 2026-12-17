@@ -140,6 +140,19 @@ section holds.
   coordinator's ruling, following from the owner's D1313; D1318 is the owner's and replaces
   D1317's per-test edits where the two differ. Implemented in commit `ee057b0890` on branch
   `claude/parallel-host-width2`.
+- C8 (D1327; D-4b) D-4b's interrupt path covers SIGTERM to the host driver as well as Ctrl-C
+  (SIGINT). The driver installs one handler for both signals. Its first statement closes the
+  interrupt gate, and then it raises `KeyboardInterrupt`, so every signal, including a second
+  Ctrl-C arriving close behind the first, takes the same path:
+  - stop only the recorded child pids;
+  - place no answer for an unfinished call;
+  - leave no temporary bundle;
+  - exit 130.
+
+  The handlers are restored when the run ends. Reason: a plain kill used to orphan Codex calls
+  for up to 45 minutes and leave copies of issuer inputs in temporary bundles (confidence-review
+  CR-2), and a second Ctrl-C could skip the gate (CR-1). Ruled by the coordinator. Implemented on
+  branch `claude/parallel-host-s4b`.
 
 ## Decisions
 
