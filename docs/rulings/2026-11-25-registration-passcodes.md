@@ -1,5 +1,7 @@
 # Registration passcodes are stored as hashes; they are not credential files
 
+Superseded in full by `docs/rulings/2026-12-14-front-page-and-invite-passcodes.md` (2026-12-14). Kept for the record.
+
 by: user
 date: 2026-11-25
 
