@@ -4,11 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-17 — Unslop access, Invite and Help
+## 2026-12-17 — Unslop Access, Invite and Help
 
-- Application revision `52c814206f8b30214ce66fcb70d75d6bf6663712` on `3d4c38848166984b2a626ff20174f6fa535aec19` passed 292 targeted tests, 185 Chromium interaction checks and 33 default-motion checks. Scoped lint, format, types and Python quality gates passed.
-- Two hosted disposable-account examples confirmed the guide. Direct Chromium checks covered 841px refusal and banner transitions. Integrated application revision `f35d721d6aaad52c5299d891f83603afbcc46ee8` on `cf0590139a961af010efa28b8ca59012439b79ea` has fresh checks in flight.
-- Not verified: Final integrated reviews, full branded Chrome and Edge motion scenes, or the hosted invite and reset lifecycle.
+- The application on `f35d721d6aaad52c5299d891f83603afbcc46ee8` against `cf0590139a961af010efa28b8ca59012439b79ea` passed 292 targeted tests, 185 Chromium interactions, 33 default-motion checks, hosted Help at both widths, and scoped format, lint, TypeScript and Python checks.
+- Not verified: Integrated review, full branded Chrome and Edge motion scenes, and the hosted invite and reset lifecycle.
+
+## 2026-12-17 — Credit Snapshot EBITDA bridge wording
+
+- Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
+- Not verified: browsers other than Edge, physical print output, or the full test suite.
 
 ## 2026-12-17 — Start Run draft preservation (#896)
 
@@ -985,13 +989,9 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
 - Not verified: runs with several deliveries or several request folders per module (none retained).
 
-## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
-- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
-- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
-- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
-- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
-- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+[Archived QA root-cause S2: search fallback, tool text, unlisted-model context guard verification](https://github.com/EricMG13/credit-os2/blob/93a2a8c3a293ff3bea2cac57cbb61554d12afd52/VERIFICATION.md#L987)
+
+[Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
 [Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
 
