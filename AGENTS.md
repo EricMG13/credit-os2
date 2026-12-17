@@ -19,7 +19,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   requested workflow, orders and launches the selected analytical modules, supplies
   current Markdown handoffs, tracks progress, bounds retries/cost, resumes affected
   work and invokes the separate delivery process. Its M365 navigation-only
-  restriction does not apply here. Do not add a competing orchestration layer.
+  restriction does not apply here. Do not add a competing orchestration layer. IQ is a research chat, not an orchestrator: it reads finished runs, drafts a run for a person to submit, and re-runs no module.
 - Select methods using METHODOLOGY-REVIEW.md: Deploy V supplies the ancestry and
   analytical breadth; later projects supply corrections and additions, as well as
   documented scope reductions. Neither the oldest package nor the newest project
@@ -102,7 +102,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   `docs/rulings/2026-11-15-pathway-tiers-and-caps.md`), Credit Screening 10 (owner, 2026-11-25;
   `docs/rulings/2026-11-25-deliverables-and-recommendations.md`); Custom selection: the sum of its
   modules' estimates plus one call's hold, rounded up to the whole dollar, at most USD 50 (owner,
-  2026-11-26; `docs/rulings/2026-11-26-custom-routing.md`). The build itself does not run providers. (checked: tests/test_repo_rules.py)
+  2026-11-26; `docs/rulings/2026-11-26-custom-routing.md`). For IQ (`docs/superpowers/specs/2026-12-14-iq.md`) the explicit action is an Admin setting an analyst's monthly budget; each message reserves a hold against it before it is sent, and a hard stop refuses a message the budget does not cover. IQ never submits a run. The build itself does not run providers. (checked: tests/test_repo_rules.py)
 - Run confidence-review after code changes: enumerate doubts, trace their causes,
   test adversarial cases and repair confirmed defects before completion.
 - Run rewrite-tournament in post-edit mode for nontrivial changed functions,
