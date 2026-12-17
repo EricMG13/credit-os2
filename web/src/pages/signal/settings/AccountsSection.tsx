@@ -580,7 +580,9 @@ export function AccountsSection({
                   </Table.Cell>
                   <Table.Cell className="capitalize">{account.profile_type}</Table.Cell>
                   {admin ? (
-                    <Table.Cell className="wrap-anywhere">{account.details?.email || "—"}</Table.Cell>
+                    <Table.Cell className="wrap-anywhere">
+                      {account.details?.email || "—"}
+                    </Table.Cell>
                   ) : null}
                   <Table.Cell>
                     {admin && account.details ? (
