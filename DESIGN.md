@@ -308,9 +308,12 @@ tests parse them.
 
 The delta badge (`tone()`) and Coverage's Trend filter (`changeTrend`) both follow this table.
 
-The analyst mark on the Library is the existing gray `sm` `Badge`: its outline is the badge's own ring, "dashed" is a neutral dashed border that never takes the gap colours, and the note symbol is the `MessageSquare01` icon.
 The keys and fields each row covers, and the endpoint rule, are in the spec's §1.9.2
 (`docs/superpowers/specs/2026-11-30-redo-redesign.md`, "The direction rule").
+
+The analyst mark on the Library is the existing gray `sm` `Badge`: its outline is the badge's own
+ring, "dashed" is a neutral dashed border that never takes the gap colours, and the note symbol is
+the `MessageSquare01` icon.
 
 ## Tokens
 
