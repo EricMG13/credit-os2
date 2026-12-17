@@ -157,6 +157,25 @@ def test_check_never_passes_none_as_expected(
     assert "expected" not in inspect.signature(carry.check).parameters
 
 
+def test_check_rejects_invalid_sources_before_verifying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        source = _admit(db)
+    object.__setattr__(source, "store_id", None)
+    trace = _verify_trace(monkeypatch)
+    statements: list[str] = []
+    with closing(carry.open_signal_ro(tmp_path)) as reader:
+        reader.set_trace_callback(statements.append)
+        for invalid in (source, ()):
+            sources: Any = (invalid,)
+            with pytest.raises(ValueError):
+                carry.check(reader, sources)
+        assert not reader.in_transaction
+    assert trace == []
+    assert statements == []
+
+
 def test_mixed_stores_are_grouped_by_stored_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,7 +204,9 @@ def test_a_check_reads_one_permission_snapshot(
         store.set_source_state(setup, b.source_id, "paused")
     real = ai_ledger.source_entitled
     seen: list[tuple[int, bool]] = []
+    wrote = False
     with closing(sqlite3.connect(_db_path(tmp_path), timeout=0)) as writer:
+        writer.row_factory = sqlite3.Row
 
         def swap(
             db: sqlite3.Connection,
@@ -193,15 +214,17 @@ def test_a_check_reads_one_permission_snapshot(
             expected: str | None,
             src: ai_ledger.AdmittedSource,
         ) -> bool:
+            nonlocal wrote
             permitted = real(db, live, expected, src)
             seen.append((src.source_id, permitted))
             if src.source_id == a.source_id:
                 try:
                     store.set_source_state(writer, a.source_id, "paused")
                     store.set_source_state(writer, b.source_id, "approved")
-                except sqlite3.OperationalError as error:
-                    if not ai_ledger.is_busy(error):
-                        raise
+                except sqlite3.OperationalError:
+                    pass
+                else:
+                    wrote = True
             return permitted
 
         with closing(carry.open_signal_ro(tmp_path)) as reader:
@@ -213,6 +236,9 @@ def test_a_check_reads_one_permission_snapshot(
                     carry.check(reader, (a, b))
             assert seen == [(a.source_id, True), (b.source_id, False)]
             assert not reader.in_transaction
+            if wrote:
+                states = writer.execute("SELECT state FROM sources ORDER BY id")
+                assert [row["state"] for row in states] == ["paused", "approved"]
 
             def fail_read(db: sqlite3.Connection, *_: object) -> None:
                 db.execute("SELECT * FROM absent_table")
@@ -243,7 +269,7 @@ def test_sg_2_replaced_store_with_equal_rows_refuses(tmp_path: Path) -> None:
 
 
 def test_a_store_that_cannot_vouch_refuses(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "missing"
     source = carry.Carried(1, "news", URL, False, 0, 0, "0123456789abcdef")
@@ -255,15 +281,12 @@ def test_a_store_that_cannot_vouch_refuses(
 
     with closing(store.open_db(tmp_path)) as db:
         source = _admit(db)
-    # Signal has no store API for removing its identity row. Model the absent read.
-    real_get_meta = store.get_meta
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            store, "get_meta", lambda db, key: None if key == "store_id" else real_get_meta(db, key)
-        )
-        with pytest.raises(carry.NoLongerPermitted) as absent_id:
-            carry.before_send(tmp_path, (source,))
+    with closing(sqlite3.connect(_db_path(tmp_path))) as db, db:
+        db.execute("DELETE FROM meta WHERE key = 'store_id'")
+    with pytest.raises(carry.NoLongerPermitted) as absent_id:
+        carry.before_send(tmp_path, (source,))
     assert absent_id.value.confirmed is True
+    assert carry.before_release(tmp_path, (source,)) == carry.Withhold(CAUSE, True)
 
     _db_path(tmp_path).write_bytes(b"not a database")
     with pytest.raises(carry.NoLongerPermitted) as broken:
@@ -272,6 +295,27 @@ def test_a_store_that_cannot_vouch_refuses(
     assert len(caplog.records) == 1
     assert caplog.records[0].levelno == logging.ERROR
     assert URL not in caplog.text
+
+
+@pytest.mark.parametrize("loop", [False, True], ids=["parent-file", "symlink-loop"])
+def test_unreadable_store_paths_are_refused(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, loop: bool
+) -> None:
+    source = carry.Carried(1, "news", URL, False, 0, 0, "0123456789abcdef")
+    path = _db_path(tmp_path)
+    if loop:
+        path.parent.mkdir()
+        path.symlink_to(path.name)
+    else:
+        path.parent.write_bytes(b"not a directory")
+    with pytest.raises(carry.NoLongerPermitted) as refused:
+        carry.before_send(tmp_path, (source,))
+    assert refused.value.confirmed is False
+    assert refused.value.args == (CAUSE,)
+    assert refused.value.__suppress_context__ is True
+    assert carry.before_release(tmp_path, (source,)) == carry.Withhold(CAUSE, False)
+    assert [record.levelno for record in caplog.records] == [logging.ERROR, logging.ERROR]
+    assert str(tmp_path) not in caplog.text
 
 
 def test_no_record_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
