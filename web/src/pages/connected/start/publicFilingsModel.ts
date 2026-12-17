@@ -77,6 +77,7 @@ export type PublicFilingsView = {
   search: () => void;
   choose: (match: PublicMatch) => void;
   changeRegistrant: () => void;
+  reset: () => void;
   add: () => void;
   /** Another action of the form is running: nothing here may start. */
   busy: boolean;
@@ -217,6 +218,7 @@ export function usePublicFilings({
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [result, setResult] = useState("");
   const listed = useRef("");
+  const selectionGeneration = useRef(0);
 
   useEffect(() => {
     if (!open || status) return;
@@ -302,6 +304,7 @@ export function usePublicFilings({
   }
 
   function changeRegistrant() {
+    selectionGeneration.current += 1;
     listed.current = "";
     setRegistrant(undefined);
     setListing(undefined);
@@ -315,12 +318,15 @@ export function usePublicFilings({
 
   async function loadDocuments(accession: string) {
     if (!listing) return undefined;
+    const generation = selectionGeneration.current;
     setDocuments((previous) => ({ ...previous, [accession]: { state: "loading" } }));
     try {
       const got = await getPublicDocuments(listing.cik, accession, listing.as_of);
+      if (generation !== selectionGeneration.current) return undefined;
       setDocuments((previous) => ({ ...previous, [accession]: { state: "loaded", listing: got } }));
       return got;
     } catch (failure) {
+      if (generation !== selectionGeneration.current) return undefined;
       const said = failed("The documents could not be listed.", failure);
       setDocuments((previous) => ({
         ...previous,
@@ -429,6 +435,11 @@ export function usePublicFilings({
     search,
     choose,
     changeRegistrant,
+    reset: () => {
+      changeRegistrant();
+      setQuery("");
+      setMatches(undefined);
+    },
     add: () => {
       if (busy || working) return;
       void addSelected();
