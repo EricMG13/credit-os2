@@ -149,8 +149,12 @@ describe("peerBenchmarkData: what the contract tables say", () => {
     const row = document.querySelector('[data-row="Net margin"]');
     // The low label is the module's "(2.0)", not "−2.0"; the band starts left of the median tick.
     expect(row?.textContent).toContain("low (2.0)%");
-    expect(row?.textContent).toContain("issuer n.m.");
-    expect(row?.textContent).not.toMatch(/not supplied/i);
+    const caption = screen.getByText("issuer n.m.", { exact: true });
+    const metric = row?.closest("li");
+    expect(metric).toContainElement(caption);
+    expect(caption).toBeVisible();
+    expect(caption.closest("svg")).toBeNull();
+    expect(metric?.textContent).not.toMatch(/not supplied/i);
     const band = row?.querySelector("[data-band]");
     expect(num(band, "x")).toBeLessThan(num(row?.querySelector("[data-median]"), "x1"));
     // The axis runs through zero: its ticks include a negative one.
@@ -180,10 +184,17 @@ describe("peerBenchmarkData: what the contract tables say", () => {
       />,
     );
     const margin = document.querySelector('[data-row="Margin"]');
-    expect(margin?.textContent).toContain("issuer n.m.");
     const cover = document.querySelector('[data-row="Cover"]');
-    expect(cover?.textContent).toContain("issuer: no filing");
-    for (const row of [margin, cover]) expect(row?.textContent).not.toMatch(/not supplied/i);
+    for (const [row, caption] of [
+      [margin, screen.getByText("issuer n.m.", { exact: true })],
+      [cover, screen.getByText("issuer: no filing", { exact: true })],
+    ] as const) {
+      const metric = row?.closest("li");
+      expect(metric).toContainElement(caption);
+      expect(caption).toBeVisible();
+      expect(caption.closest("svg")).toBeNull();
+      expect(metric?.textContent).not.toMatch(/not supplied/i);
+    }
   });
 
   it("states a shared reason once: low, median and high all 'only two peers reported it'", () => {
