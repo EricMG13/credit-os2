@@ -102,7 +102,8 @@ _PERSIST_SQL = (
     "SELECT r.folder,?,?,r.delivery_sha256,r.workflow_sha256,r.completion_sha256,"
     "r.run_fingerprint_sha256,? FROM runs r JOIN run_payloads p ON p.folder=r.folder "
     "WHERE r.folder=? AND r.run_key=? AND r.delivery_sha256=? AND r.workflow_sha256=? "
-    "AND r.completion_sha256=? AND r.run_fingerprint_sha256=? AND p.payload_zlib=?"
+    "AND r.completion_sha256=? AND r.run_fingerprint_sha256=? "
+    "AND CASE WHEN typeof(p.payload_zlib)='blob' THEN library_payload_sha256(p.payload_zlib) END=?"
 )
 
 
@@ -559,7 +560,9 @@ def _build_persist_item(
     meta_json = _dump_json(meta)
     packed = zlib.compress(meta_json.encode("utf-8"))
     digest = hashlib.sha256(packed).digest()
-    params = (_META_KIND, version, packed, folder, row["run_key"], *keys, bytes(raw[0]))
+    # Keep the revision guard without holding the source blob until the reader closes.
+    source_digest = hashlib.sha256(raw[0]).digest()
+    params = (_META_KIND, version, packed, folder, row["run_key"], *keys, source_digest)
     row_json = _dump_json([overlaid, entry])
     item = _PersistItem(params, digest, meta_json, _row_key(digest, row), row_json)
     return overlaid, entry, item
@@ -620,6 +623,12 @@ def _persist_run_cache(db_dir: Path, items: list[_PersistItem]) -> list[_Persist
     written: list[_PersistItem] = []
     try:
         with closing(library_store.open_db(db_dir)) as db:
+            db.create_function(
+                "library_payload_sha256",
+                1,
+                lambda blob: hashlib.sha256(blob).digest(),
+                deterministic=True,
+            )
             db.execute("BEGIN IMMEDIATE")
             try:
                 for item in items:
