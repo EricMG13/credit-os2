@@ -384,7 +384,9 @@ it("U13-A2-RV01 live range survives deferred offset 50", async () => {
   const next = btn("Next", dialog);
   press(next);
   const nextUrl = `${t}/issuer-acme?snapshotRevision=rev&offset=50&limit=50`;
-  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toBe(nextUrl));
+  await waitFor(() => {
+    expect(fetch.mock.lastCall?.[0]).toBe(nextUrl);
+  });
   const stayedMounted = start?.isConnected;
   const stayedFocused = document.activeElement === next;
   const disabledWhilePending = next.getAttribute("aria-disabled");
