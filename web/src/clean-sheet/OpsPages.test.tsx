@@ -102,7 +102,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
     async (route) => {
       deskRoutes();
       render(<ConnectedApp path={route} mode="live" signIn />);
-      await waitFor(() => countFor("Published reports", /^2$/u));
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
 
       countFor("Ended without a report", /^24$/u);
       countFor("Running", /^1$/u);
@@ -116,7 +118,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
     async (route) => {
       deskRoutes();
       render(<ConnectedApp path={route} mode="live" signIn />);
-      await waitFor(() => countFor("Published reports", /^2$/u));
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
 
       expect({
         start: pageActionCount("/start"),
@@ -135,7 +139,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
     async (profile, signal, adminLinks, signalLinks) => {
       deskRoutes(profile);
       render(<ConnectedApp path="/workspace" mode="live" signIn signal={signal} />);
-      await waitFor(() => countFor("Published reports", /^2$/u));
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
 
       await waitFor(() => {
         expect(pageActionCount("/admin")).toBe(adminLinks);
@@ -149,7 +155,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
     async (route) => {
       deskRoutes();
       render(<ConnectedApp path={route} mode="live" signIn />);
-      await waitFor(() => countFor("Published reports", /^2$/u));
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
 
       expect(within(screen.getByRole("main")).getByText(stamp)).toBeVisible();
     },
@@ -171,12 +179,16 @@ describe("U12 Workspace and Platform overview acceptance", () => {
     });
 
     for (const label of deskLabels) countFor(label, /^Loading(?:…|\.\.\.)?$/u);
-    const loadedBeforeActivity = await waitFor(() => countFor("Published reports", /^2$/u)).then(
+    const loadedBeforeActivity = await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    }).then(
       () => true,
       () => false,
     );
     releaseActivity(new Response(null, { status: 503 }));
-    await waitFor(() => countFor("Running", /^Unavailable$/u));
+    await waitFor(() => {
+      countFor("Running", /^Unavailable$/u);
+    });
     expect(loadedBeforeActivity).toBe(true);
 
     for (const label of deskLabels) countFor(label, /^Unavailable$/u);
@@ -191,7 +203,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
       "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
     });
     render(<Workspace signal={false} admin={false} />);
-    await waitFor(() => countFor("Published reports", /^Unavailable$/u));
+    await waitFor(() => {
+      countFor("Published reports", /^Unavailable$/u);
+    });
 
     countFor("Running", /^1$/u);
     countFor("Waiting", /^0$/u);
@@ -205,7 +219,9 @@ describe("U12 Workspace and Platform overview acceptance", () => {
       "/connected/activity": () => Response.json({ ...SAMPLE_ACTIVITY, updated: "" }),
     });
     render(<Workspace signal={false} admin={false} />);
-    await waitFor(() => countFor("Published reports", /^2$/u));
+    await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    });
 
     countFor("Running", /^1$/u);
     countFor("Waiting", /^0$/u);
@@ -216,20 +232,27 @@ describe("U12 Workspace and Platform overview acceptance", () => {
   it.each([
     [{ ...cappedActivity, ended_total: undefined }, "Unavailable"],
     [{ ...cappedActivity, ended: [], ended_total: 0 }, "0"],
-  ] as const)("U12-W02 keeps a missing total distinct from known zero (%j)", async (activity, count) => {
-    stubRoutes({
-      "/connected/library": published,
-      "/connected/activity": () => Response.json(activity),
-    });
-    render(<Workspace signal={false} admin={false} />);
-    await waitFor(() => countFor("Running", /^1$/u));
-    countFor("Ended without a report", new RegExp(`^${count}$`, "u"));
-  });
+  ] as const)(
+    "U12-W02 keeps a missing total distinct from known zero (%j)",
+    async (activity, count) => {
+      stubRoutes({
+        "/connected/library": published,
+        "/connected/activity": () => Response.json(activity),
+      });
+      render(<Workspace signal={false} admin={false} />);
+      await waitFor(() => {
+        countFor("Running", /^1$/u);
+      });
+      countFor("Ended without a report", new RegExp(`^${count}$`, "u"));
+    },
+  );
 
   it("U12-W02 keeps published reports without inventing a live queue in preview", async () => {
     const fetch = deskRoutes();
     render(<ConnectedApp path="/landing" mode="live" signIn signal readOnly />);
-    await waitFor(() => countFor("Published reports", /^2$/u));
+    await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    });
 
     const main = within(screen.getByRole("main"));
     expect(main.getAllByText(/read-only preview|preview mode/iu)).toHaveLength(1);
@@ -250,9 +273,7 @@ describe("LandingPage", () => {
       "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
     });
     render(<ConnectedApp path="/landing" mode="live" signIn signal />);
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Platform overview" }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Platform overview" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
     const destinations = within(screen.getByRole("navigation", { name: "Platform destinations" }));
     expect(destinations.getByRole("link", { name: "Coverage" })).toHaveAttribute("href", "/coverage");
