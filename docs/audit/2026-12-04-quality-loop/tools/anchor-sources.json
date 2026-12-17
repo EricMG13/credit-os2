@@ -27,7 +27,7 @@
  {"kind": "client-routes", "file": "web/src/pages/model/routes.tsx"},
  {"kind": "client-routes", "file": "web/src/pages/run/routes.tsx"},
  {"kind": "client-routes", "file": "web/src/pages/signal/routes.tsx"},
- {"kind": "client-paths", "file": "web/src/pages/connected/ConnectedApp.tsx"},
+ {"kind": "client-paths", "file": "web/src/pages/connected/connectedRoutes.ts"},
  {"kind": "client-paths", "file": "web/src/App.tsx"},
  {"kind": "project-scripts", "file": "pyproject.toml"},
  {"kind": "cli", "files": ["src/**/*.py", "react_frontend/**/*.py", "apps/**/*.py"]},

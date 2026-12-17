@@ -20,6 +20,7 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.live.schema import too_deep
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -169,7 +170,7 @@ def _strip_activity_js_payload(raw: bytes) -> bytes | None:
     except UnicodeDecodeError as error:
         logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
         return None
-    if not text.startswith(_RUN_ACTIVITY_JS):
+    if not text.startswith(_RUN_ACTIVITY_JS) or too_deep(text):
         return None
     try:
         payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
