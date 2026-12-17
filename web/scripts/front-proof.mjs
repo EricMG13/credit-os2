@@ -384,6 +384,9 @@ const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exa
 const formButton = (page, name) =>
   page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
+const chapter = (page, key) => page.locator(`#explainer-${key}`);
+const buttonNamed = (scope, name) => scope.getByRole("button", { name, exact: true });
+const CLOSING_SIGN_IN = explainer.strings.at(-1);
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
 async function submitAndWait(page, button, endpoint, idleName) {
@@ -444,14 +447,9 @@ async function tabOrder(page, name, mode, expected) {
   const shot = path.join(out, `${name}-${mode}-tab-end.png`);
   await page.screenshot({ path: shot });
   await page.keyboard.press("Tab");
-  // From 1024 wide the next stop is the banner that leads to the explainer. Below, Edge leaves the page's
-  // controls for its own chrome and reports the body as the active element.
+  // The next stop is the banner that leads to the explainer at every width.
   const leaves = await page.evaluate(
-    (wide) =>
-      wide
-        ? document.activeElement?.classList.contains("banner") === true
-        : document.activeElement === document.body,
-    isWide(page),
+    () => document.activeElement?.classList.contains("banner") === true,
   );
   record(name, `${mode}: tab order`, expected, seen, shot);
   record(
@@ -464,7 +462,7 @@ async function tabOrder(page, name, mode, expected) {
   record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
   record(
     name,
-    `${mode}: one more Tab leaves the form (the banner, or the body below 1024)`,
+    `${mode}: one more Tab leaves the form for the explainer banner`,
     true,
     leaves,
     shot,
@@ -1141,7 +1139,7 @@ async function proveSweep(browser, base) {
 }
 
 // Move the page to the middle of a pinned chapter, or to the sign-in screen.
-const placeIn = (id) => {
+const placeIn = ({ id, fraction = 0.5 }) => {
   if (!id) {
     window.scrollTo(0, 0);
     return;
@@ -1149,7 +1147,8 @@ const placeIn = (id) => {
   const section = document.getElementById(id);
   if (!section) throw new Error(`Missing chapter: ${id}`);
   const top = section.getBoundingClientRect().top + window.scrollY;
-  window.scrollTo(0, top + (section.offsetHeight - innerHeight) / 2);
+  const span = Math.max(section.offsetHeight - innerHeight, 0);
+  window.scrollTo(0, top + span * fraction);
 };
 
 // Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
@@ -1190,13 +1189,16 @@ async function proveFrames(browser, base, requireL4) {
       "",
     );
   }
-  for (const [place, id] of [
+  for (const [place, key, fraction] of [
     ["sign-in", ""],
-    ["introduction", "explainer-intro"],
-    ["information flow", "explainer-flow"],
-    ["AI", "explainer-ai"],
+    ["introduction", "intro"],
+    ["information flow", "flow"],
+    ["AI", "ai"],
+    ["tracing a figure", "trace", 0.35],
+    ...explainer.parts.map(([part], i) => [part, "parts", (i + 0.6) / 4]),
+    ["what you get", "gain", 0],
   ]) {
-    await page.evaluate(placeIn, id);
+    await page.evaluate(placeIn, { id: key ? `explainer-${key}` : "", fraction });
     await page.waitForTimeout(1500);
     const { start, end, gaps } = await page.evaluate(
       () =>
@@ -1255,11 +1257,86 @@ async function proveFrames(browser, base, requireL4) {
   await context.close();
 }
 
-// The explainer's chapters: each [key, step names, sentences].
+// The chapters with step controls. Trace's three buttons name parts of one example.
+const TRACE_STEPS = [
+  "Net leverage, as a report states it",
+  "Illustrative figures, $m",
+  "The page in the filing",
+];
+const TRACE_BREAKS = [0, 0.22, 0.5, 1];
 const CHAPTERS = [
   ["flow", explainer.stages.map((one) => one[0]), explainer.stages.map((one) => one[2])],
   ["ai", explainer.steps.map((one) => one[0]), explainer.steps.map((one) => one[1])],
+  ["trace", TRACE_STEPS, TRACE_STEPS],
+  ["parts", explainer.parts.map((one) => one[0]), explainer.parts.map((one) => one[1])],
 ];
+const LABELS_BY_PART = [
+  ["Spread", "Leverage"],
+  [...explainer.issuers, ...explainer.changeLabels],
+  [...explainer.signalSources, "Your issuers"],
+  ["Each block is a module; it fills as the module finishes"],
+];
+const EXPLAINER_TEXT = [
+  ...explainer.strings,
+  ...explainer.stages.flat(2),
+  ...explainer.steps.flat(),
+  ...explainer.parts.flat(),
+  ...explainer.lanes,
+  ...explainer.table.flat(),
+  ...LABELS_BY_PART.flat(),
+];
+
+const visibleText = (scope, text) => scope.getByText(text, { exact: true });
+const inWindow = (locator, minimumWidth = 1) =>
+  locator.evaluateAll((elements, width) =>
+    elements.some((element) => {
+      const box = element.getBoundingClientRect();
+      return (
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        box.width > width &&
+        box.height > 1 &&
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.top >= 0 &&
+        box.bottom <= innerHeight
+      );
+    }), minimumWidth,
+  );
+
+const missingText = async (scope, strings) => {
+  const tree = await scope.ariaSnapshot();
+  return [...new Set(strings)].filter((one) => !tree.includes(one));
+};
+
+async function proveNewStepText(section, key, index, name, mode, label, shot) {
+  if (key === "trace") {
+    const table = section.getByRole("table", { name: TRACE_STEPS[1], exact: true });
+    const rows = await table.getByRole("row").evaluateAll((items) =>
+      items.map((row) => [...row.cells].map((cell) => cell.textContent.trim())),
+    );
+    record(name, `${label}: Trace example, exact rows and caption`, explainer.table, rows, shot);
+    // The table is the readable ratio when the still canvas cannot form the numeral.
+    const landmarks = [
+      await inWindow(buttonNamed(section, TRACE_STEPS[index])),
+      await inWindow(table),
+      await inWindow(visibleText(table, explainer.table.at(-1)[1])),
+    ];
+    record(name, `${label}: Trace caption, table and ratio fit`, [true, true, true], landmarks, shot);
+  } else {
+    const labels = [explainer.parts[index][1], ...LABELS_BY_PART[index]];
+    const seen = await Promise.all(labels.map((words) => inWindow(visibleText(section, words))));
+    record(name, `${label}: active description and labels fit`, [], labels.filter((_, i) => !seen[i]), shot);
+  }
+  if (mode === "reduced") {
+    record(
+      name,
+      `${label}: no text animations in reduced motion`,
+      [],
+      await section.evaluate((element) => element.getAnimations({ subtree: true }).map((animation) => animation.id)),
+      shot,
+    );
+  }
+}
 // The page's own pictures, without its words: the explainer, the banner and the form are hidden for a capture.
 const pictureOnly = (page) =>
   page.evaluate(() => {
@@ -1306,6 +1383,13 @@ async function proveChapterPicture(page, name, mode, label, shot) {
       !first.equals(second),
       shot,
     );
+    if (mode === "no-webgl") {
+      const hasInk = await canvas.evaluate((element) =>
+        element.getContext("2d").getImageData(0, 0, element.width, element.height).data
+          .some((value, index) => index % 4 === 3 && value !== 0),
+      );
+      record(name, `${label}: the 2D still contains painted points`, true, hasInk, shot);
+    }
     return first;
   } finally {
     await wordsBack(page);
@@ -1330,7 +1414,7 @@ async function proveSteps(browser, base, viewport) {
     await ready(page);
     await page.evaluate(() => document.fonts.ready);
     const settle = () => page.waitForTimeout(mode === "moving" ? 1600 : 200);
-    await page.evaluate(placeIn, "explainer-intro");
+    await page.evaluate(placeIn, { id: "explainer-intro" });
     await settle();
     const intro = path.join(out, `${name}-explainer-${mode}-intro.png`);
     await page.screenshot({ path: intro });
@@ -1338,57 +1422,47 @@ async function proveSteps(browser, base, viewport) {
     for (const [key, names, sentences] of CHAPTERS)
       for (const [i, step] of names.entries()) {
         const label = `explainer ${mode}: ${key} step ${i + 1}`;
-        await page.getByRole("button", { name: step, exact: true }).click();
+        const section = chapter(page, key);
+        await buttonNamed(section, step).click();
         // A fixed canvas can be cropped at different scroll positions while the page is moving.
         // Compare stills after the selected step has reached its place in the viewport.
         await page.waitForFunction(
-          ({ chapter, fraction }) => {
+          ({ chapter, fraction, interval }) => {
             const section = document.getElementById(`explainer-${chapter}`);
             if (!section) return false;
-            const offset = (section.offsetHeight - innerHeight) * fraction;
-            return Math.abs(section.getBoundingClientRect().top + offset) <= 1;
+            const span = section.offsetHeight - innerHeight;
+            const top = -section.getBoundingClientRect().top;
+            if (interval) return top >= span * interval[0] - 1 && top < span * interval[1];
+            return Math.abs(top - span * fraction) <= 1;
           },
-          { chapter: key, fraction: (i + 0.5) / names.length },
+          {
+            chapter: key,
+            fraction: (i + (key === "parts" ? 0.6 : 0.5)) / names.length,
+            interval: key === "trace" ? TRACE_BREAKS.slice(i, i + 2) : undefined,
+          },
         );
         await settle();
-        const seen = await page.evaluate(
-          ({ names: all, sentence, chapter }) => {
-            // The chapter's own sentences: the other chapter's current one would answer for this one.
-            const inChapter = document.querySelectorAll(
-              `#explainer-${chapter} .say, #explainer-${chapter} .stepsay`,
-            );
-            const holder = [...inChapter].find((one) => one.textContent.includes(sentence));
-            const box = holder.getBoundingClientRect();
-            const marked = [...document.querySelectorAll("[aria-current='step']")];
-            return {
-              marked: marked.map((one) => one.textContent).filter((text) => all.includes(text)),
-              inWindow:
-                box.width > 40 &&
-                box.left >= 0 &&
-                box.right <= innerWidth &&
-                box.top >= 0 &&
-                box.bottom <= innerHeight,
-              animation: getComputedStyle(holder).animationName,
-            };
-          },
-          { names, sentence: sentences[i], chapter: key },
-        );
         const shot = path.join(out, `${name}-explainer-${mode}-${key}-${i + 1}.png`);
         await page.screenshot({ path: shot });
         record(
           name,
-          `${label}: marked, its sentence in the window`,
-          [[step], true],
-          [seen.marked, seen.inWindow],
+          `${label}: one current button for the chapter`,
+          1,
+          await section.locator('button[aria-current="step"]').and(buttonNamed(section, step)).count(),
           shot,
         );
-        record(
-          name,
-          `${label}: the sentence animates only where motion is allowed`,
-          mode === "reduced" ? "none" : "up",
-          seen.animation,
-          shot,
-        );
+        record(name, `${label}: no second current button`, 1, await section.locator('button[aria-current="step"]').count(), shot);
+        if (key === "flow" || key === "ai") {
+          const sentence = section.locator(".say, .stepsay").filter({ hasText: sentences[i] });
+          record(name, `${label}: its sentence is in the window`, true, await inWindow(sentence, 40), shot);
+          record(
+            name,
+            `${label}: the sentence animates only where motion is allowed`,
+            mode === "reduced" ? "none" : "up",
+            await sentence.evaluate((holder) => getComputedStyle(holder).animationName),
+            shot,
+          );
+        } else await proveNewStepText(section, key, i, name, mode, label, shot);
         const picture = await proveChapterPicture(page, name, mode, label, shot);
         record(
           name,
@@ -1399,51 +1473,197 @@ async function proveSteps(browser, base, viewport) {
         );
         before = picture;
       }
+    await page.evaluate(placeIn, { id: "explainer-gain", fraction: 0 });
+    await settle();
+    const gain = path.join(out, `${name}-explainer-${mode}-gain.png`);
+    await page.screenshot({ path: gain });
+    const closing = await proveChapterPicture(page, name, mode, `explainer ${mode}: closing`, gain);
+    record(name, `explainer ${mode}: closing picture differs from Runs`, true, !closing.equals(before), gain);
     record(name, `explainer ${mode}: policy and script errors in the console`, [], problems, "");
     await context.close();
   }
 }
 
-// A keyboard walk: Tab reaches every step of both chapters and Enter marks it; the accessibility tree
-// holds every sentence of the explainer; below 1024 wide there is no explainer.
+const NAV_LABEL = "What is Credit OS";
+const banner = (page) => page.locator("button.banner");
+const chapterNav = (page) => page.getByRole("navigation", { name: NAV_LABEL, exact: true });
+
+// Record page-initiated scrolls without replacing their browser behavior.
+const watchScrolls = () => {
+  window.proofScrolls = [];
+  const scrollTo = window.scrollTo;
+  window.scrollTo = function (...args) {
+    if (typeof args[0] === "object") window.proofScrolls.push(args[0].behavior ?? null);
+    return scrollTo.apply(this, args);
+  };
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...args) {
+    window.proofScrolls.push(args[0]?.behavior ?? null);
+    return scrollIntoView.apply(this, args);
+  };
+};
+
+async function proveChapterNavigation(page, name) {
+  await banner(page).press("Enter");
+  await page.locator("#explainer header:not([inert])").waitFor();
+  const nav = chapterNav(page);
+  record(name, "chapter buttons in order", explainer.nav.map(([, label]) => label), await nav.getByRole("button").allTextContents(), "");
+  const header = page.locator("#explainer header");
+  const tabTo = async (control, label) => {
+    await page.keyboard.press("Tab");
+    const focused = await control.evaluate((element) => element === document.activeElement);
+    record(name, `chapter bar: Tab reaches ${label} with a focus outline`, [true, FOCUS], [focused, await outlineOf(page)], "");
+  };
+  await tabTo(buttonNamed(header, "Credit OS"), "Credit OS");
+  for (const [key, label] of explainer.nav) {
+    const control = buttonNamed(nav, label);
+    await tabTo(control, label);
+    await page.keyboard.press("Enter");
+    record(
+      name,
+      `chapter bar: Enter opens ${label}`,
+      ["true", true],
+      [await control.getAttribute("aria-current"), await inWindow(chapter(page, key).getByRole("heading").first())],
+      "",
+    );
+  }
+  await tabTo(buttonNamed(header, "Sign in"), "Sign in");
+  for (const label of ["Credit OS", "Sign in", CLOSING_SIGN_IN]) {
+    await page.evaluate(placeIn, { id: "explainer-gain" });
+    await page.locator("#explainer header:not([inert])").waitFor();
+    await buttonNamed(label === CLOSING_SIGN_IN ? chapter(page, "gain") : header, label).press("Enter");
+    record(name, `Enter on ${label}: returns to top`, 0, await page.evaluate(() => scrollY), "");
+    if (label !== "Credit OS")
+      record(name, `Enter on ${label}: focuses email`, "front-email", await page.evaluate(() => document.activeElement?.id), "");
+  }
+}
+
+// Use real scrolling, without activating a step control, to traverse the W4 intervals in both directions.
+async function proveScrollSteps(page, name) {
+  for (const [key, names] of CHAPTERS.slice(2)) {
+    const fractions = key === "trace" ? [0.1, 0.23, 0.51] : [0.15, 0.4, 0.65, 0.9];
+    for (const index of [...names.keys(), 0]) {
+      await page.evaluate(placeIn, { id: `explainer-${key}`, fraction: fractions[index] });
+      // The scrolling event updates the selected step before the browser paints.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const section = chapter(page, key);
+      const current = section.locator('button[aria-current="step"]');
+      record(name, `${key}: scrolling alone selects ${names[index]}`, [1, 1], [await current.count(), await current.and(buttonNamed(section, names[index])).count()], "");
+    }
+  }
+}
+
+// Tab reaches every step and Enter marks it. The accessibility tree holds every sentence.
 async function proveKeyboard(browser, base, viewport) {
   const name = viewport.name;
   const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
   const problems = trackProblems(context);
+  await context.addInitScript(watchScrolls);
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
   await page.mouse.click(2, 2);
   const wanted = CHAPTERS.flatMap(([, names]) => names);
   const reached = new Set();
+  const outlined = new Set();
   for (let tabs = 0; tabs < 80 && reached.size < wanted.length; tabs += 1) {
     await page.keyboard.press("Tab");
     const stop = await page.evaluate(() => {
       const now = document.activeElement;
-      return { text: now?.textContent ?? "", step: Boolean(now?.closest(".stages, .steps")) };
+      return {
+        text: now?.getAttribute("aria-label") ?? now?.textContent.trim() ?? "",
+        step: now?.matches("#explainer li button") ?? false,
+      };
     });
-    if (!stop.step) continue;
+    if (!stop.step || reached.has(stop.text)) continue;
+    if ((await outlineOf(page)) === FOCUS) outlined.add(stop.text);
     await page.keyboard.press("Enter");
     const now = await page.evaluate(() => document.activeElement?.getAttribute("aria-current"));
     if (now === "step") reached.add(stop.text);
   }
   const marked = wanted.filter((one) => reached.has(one));
   record(name, "explainer: Tab and Enter reach and mark every step", wanted, marked, "");
-  const tree = await page.locator("#explainer").ariaSnapshot();
-  const sentences = [
-    ...CHAPTERS.flatMap(([, , all]) => all),
-    ...explainer.strings.slice(0, explainer.strings.indexOf("Every figure leads back to its page")),
-  ];
-  const missing = sentences.filter((one) => !tree.includes(one));
-  record(name, "explainer: the accessibility tree holds every sentence", [], missing, "");
+  record(name, "explainer: focus outline on every step", wanted, wanted.filter((one) => outlined.has(one)), "");
+  await proveChapterNavigation(page, name);
+  const scrolls = await page.evaluate(() => window.proofScrolls);
+  record(name, "explainer: keyboard-triggered scrolls are instant with reduced motion", Array.from({ length: wanted.length + 9 }, () => "auto"), scrolls, "");
+  await proveScrollSteps(page, name);
+  const root = page.locator("#explainer");
+  record(name, "explainer: the accessibility tree holds all frozen chapter text", [], await missingText(root, EXPLAINER_TEXT), "");
+  record(name, "explainer: no live region", 0, await root.locator("[aria-live], [role='alert'], [role='status'], [role='log']").count(), "");
+  record(name, "explainer: every canvas is aria-hidden", 0, await page.locator("canvas:not([aria-hidden=true])").count(), "");
   record(name, "explainer keyboard: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
-// At 1024 wide the chapters fit: the page does not scroll sideways, no label leaves the window, and no stage's
-// words reach the next stage's. At 1000 wide, below the diagrams' width, the page has no explainer.
+const CHAPTER_HEADINGS = [
+  "Thousands of pages in. One credit view out.",
+  "How information flows",
+  "AI does the reasoning. Code does the checking. People decide.",
+  "Every figure leads back to its page",
+  "Four places to work",
+  "What you get",
+  "What it will not do",
+];
+
+async function proveNarrow(page, name) {
+  const root = page.locator("#explainer");
+  const form = page.locator("form");
+  const email = labelled(page, copy.signIn.fields[0]);
+  const closing = buttonNamed(root, CLOSING_SIGN_IN);
+  const panelShot = path.join(out, `${name}-narrow-sign-in.png`);
+  await page.screenshot({ path: panelShot });
+  const fillsWidth = await page.locator(".panel").evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    return box.left === 0 && box.right === document.documentElement.clientWidth;
+  });
+  record(name, "narrow: panel fills the viewport width", true, fillsWidth, panelShot);
+  await email.fill("proof@example.org");
+  await formButton(page, copy.signIn.button).click();
+  const message = form.getByRole("alert");
+  record(name, "narrow: form validates a missing passcode", copy.messages.passcodeEmpty, await message.textContent(), panelShot);
+
+  await banner(page).press("Enter");
+  const intro = path.join(out, `${name}-narrow-explainer.png`);
+  await page.screenshot({ path: intro });
+  record(name, "narrow: banner reaches the introduction", true, await inWindow(chapter(page, "intro").getByRole("heading").first()), intro);
+  record(name, "narrow: no canvas or bar", [0, 0], [await page.locator("canvas").count(), await root.locator("header").count()], intro);
+  record(name, "narrow: chapter headings in order", CHAPTER_HEADINGS, await root.getByRole("heading", { level: 2 }).allTextContents(), intro);
+  const missing = await missingText(root, [...EXPLAINER_TEXT, ...explainer.nav.map(([, label]) => label)]);
+  record(name, "narrow: accessibility tree holds all frozen chapter text", [], missing, intro);
+  const layout = await root.evaluate((element) => {
+    const sections = [...element.querySelectorAll(":scope > section")];
+    const boxes = sections.map((section) => section.getBoundingClientRect());
+    const defects = [...element.querySelectorAll("section, h2, ol, ul, dl, li, p, table")]
+      .filter((node) => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        return (
+          /absolute|fixed|sticky/u.test(style.position) ||
+          style.clipPath !== "none" ||
+          box.width < 2 || box.height < 2 ||
+          box.left < 0 || box.right > document.documentElement.clientWidth + 1
+        );
+      })
+      .map((node) => node.textContent.trim().slice(0, 80));
+    return {
+      sections: sections.length,
+      ordered: boxes.every((box, i) => i === 0 || box.top >= boxes[i - 1].bottom - 1),
+      defects,
+    };
+  });
+  record(name, "narrow: six chapters, in order, normal flow without clipping", { sections: 6, ordered: true, defects: [] }, layout, intro);
+  for (const [key, , sentences] of CHAPTERS) {
+    const items = await chapter(page, key).getByRole("listitem").allTextContents();
+    record(name, `narrow: ${key} text in lists`, [], sentences.filter((sentence) => !items.some((item) => item.includes(sentence))), intro);
+  }
+  await closing.press("Enter");
+  record(name, "narrow: closing sign-in button restores the form and its value", [0, "front-email", "proof@example.org"], [await page.evaluate(() => scrollY), await page.evaluate(() => document.activeElement?.id), await email.inputValue()], panelShot);
+}
+
+// At 1024 wide the diagrams fit. Below that the complete explainer is laid out as normal text.
 async function proveWidths(browser, base) {
-  for (const width of [1024, 1000]) {
+  for (const width of [1024, 1000, 320]) {
     const context = await browser.newContext({
       viewport: { width, height: 768 },
       reducedMotion: "reduce",
@@ -1454,13 +1674,10 @@ async function proveWidths(browser, base) {
     await page.waitForSelector("form");
     const name = `${String(width)}x768`;
     if (width < WIDE) {
-      const present = await page.evaluate(
-        () => document.querySelector("#explainer, .banner") !== null,
-      );
-      record(name, "explainer: none below 1024 wide", false, present, "");
+      await proveNarrow(page, name);
     } else {
       await ready(page);
-      await page.getByRole("button", { name: CHAPTERS[0][1][0], exact: true }).click();
+      await buttonNamed(chapter(page, "flow"), CHAPTERS[0][1][0]).click();
       const fit = await page.evaluate(() => {
         const extent = (element) => {
           const range = document.createRange();
@@ -1511,27 +1728,28 @@ async function proveBesideMock(browser, base, mockFile) {
     await page.evaluate(() => document.fonts.ready);
     return page;
   };
-  const step = (page, label) => page.getByRole("button", { name: label, exact: true }).click();
   const [mine, mock] = [
     await open(`${base}/front.html`),
     await open(pathToFileURL(path.resolve(mockFile)).href),
   ];
-  // Where the introduction begins in each page; the chapters are reached by their own step buttons.
+  // The mock predates Trace's buttons. Its headings still let both pages use the same scroll fractions.
+  const showChapter = (page, heading, fraction) =>
+    page.getByRole("heading", { name: heading, exact: true }).evaluate((title, progress) => {
+      const section = title.closest("section");
+      const top = section.getBoundingClientRect().top + scrollY;
+      window.scrollTo(0, top + Math.max(section.offsetHeight - innerHeight, 0) * progress);
+    }, fraction);
   const views = [
-    [
-      "introduction",
-      (page) =>
-        page.evaluate(() => {
-          const start =
-            document.getElementById("explainer-intro") ?? document.querySelector(".what");
-          window.scrollTo(0, start.getBoundingClientRect().top + scrollY + 100);
-        }),
-    ],
-    ["information flow", (page) => step(page, CHAPTERS[0][1][3])],
-    ["AI", (page) => step(page, CHAPTERS[1][1][3])],
+    ["sign-in"],
+    ["introduction", CHAPTER_HEADINGS[0], 0.33],
+    ["information flow", CHAPTER_HEADINGS[1], 3.5 / 6],
+    ["AI", CHAPTER_HEADINGS[2], 3.5 / 8],
+    ...TRACE_STEPS.map((_, i) => [`trace-${i + 1}`, CHAPTER_HEADINGS[3], [0.11, 0.36, 0.75][i]]),
+    ...explainer.parts.map(([label], i) => [label, CHAPTER_HEADINGS[4], (i + 0.6) / 4]),
+    ["what you get", CHAPTER_HEADINGS[5], 0],
   ];
-  for (const [view, show] of views) {
-    await Promise.all([mine, mock].map((page) => show(page)));
+  for (const [view, heading, fraction] of views) {
+    if (heading) await Promise.all([mine, mock].map((page) => showChapter(page, heading, fraction)));
     await Promise.all([mine, mock].map((page) => page.waitForTimeout(400)));
     const [left, right] = await Promise.all([mine, mock].map((page) => page.screenshot()));
     const both = await mine.context().newPage();
