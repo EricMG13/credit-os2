@@ -77,6 +77,65 @@ async function assertPortalled(target, mode) {
   await target.waitFor();
   assert.equal(await target.evaluate(portalError, mode), null);
 }
+
+async function checkWindowFocus({ context, endpoint, artifacts, channel, width }) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const extra = Array.from({ length: 80 }, (_, index) =>
+    mkReal([`window-${index}`, `Window Issuer ${String(index).padStart(2, "0")}`, "Tech"]),
+  );
+  try {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("credit-os:theme", "light"));
+    await page.route(`${endpoint}connected/library`, (route) =>
+      route.fulfill({
+        json: { ...FIXTURE, catalogue: { real: [...FIXTURE.catalogue.real, ...extra] } },
+      }),
+    );
+    await page.goto(endpoint);
+    const views = page.getByRole("group", { name: "Library table view" });
+    const metrics = views.getByRole("button", { name: "Credit metrics", exact: true });
+    await page.getByText("Metric changes are YoY").waitFor();
+    assert.equal(await metrics.getAttribute("aria-pressed"), "true");
+    await views.getByRole("button", { name: "Status & schedule", exact: true }).click();
+    await page.getByRole("columnheader", { name: "Latest run", exact: true }).waitFor();
+    const legend = page.getByRole("group", { name: "Stage badge legend" });
+    await legend.getByText("Report", { exact: true }).waitFor();
+    await legend.getByText("Signal", { exact: true }).waitFor();
+
+    const box = page.getByRole("region", { name: "Library", exact: true });
+    const firstRow = box.locator('tbody tr[aria-rowindex="2"]');
+    await firstRow.focus();
+    assert.equal(await firstRow.evaluate((row) => document.activeElement === row), true);
+    await box.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await firstRow.waitFor({ state: "detached" });
+    await page.waitForFunction(() => {
+      const box = document.querySelector('[role="region"][aria-label="Library"]');
+      const header = box?.querySelector("thead th");
+      const row = document.activeElement?.closest("tbody tr");
+      if (!box || !header || !row || !box.contains(row)) return false;
+      const bounds = row.getBoundingClientRect();
+      return (
+        bounds.height === 36 &&
+        bounds.top >= header.getBoundingClientRect().bottom &&
+        bounds.bottom <= box.getBoundingClientRect().top + box.clientTop + box.clientHeight
+      );
+    });
+    await page.screenshot({ path: path.join(artifacts, `${channel}-dg-s4-window-${width}.png`) });
+
+    await metrics.focus();
+    await box.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await firstRow.waitFor();
+    assert.equal(await metrics.evaluate((button) => document.activeElement === button), true);
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkDesignGrillS4({ context, endpoint, artifacts, channel }) {
   for (const [theme, width] of CASES) {
     const page = await context.newPage();
@@ -160,5 +219,8 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
     } finally {
       await page.close();
     }
+  }
+  for (const width of [1024, 1440]) {
+    await checkWindowFocus({ context, endpoint, artifacts, channel, width });
   }
 }
