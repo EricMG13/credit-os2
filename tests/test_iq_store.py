@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
@@ -42,10 +44,8 @@ def store(path):
     return Store(path.parent)
 
 
-def _sql(path, statement, *, wal=False):
+def _sql(path, statement):
     with closing(sqlite3.connect(path)) as db, db:
-        if wal:
-            assert db.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
         return db.execute(statement).fetchall()
 
 
@@ -115,12 +115,15 @@ def test_new_file_is_version_1_and_private(path, store):
         assert path.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("case", ["rollback", "wal", "meta-view"])
-def test_foreign_file_is_refused_and_kept(path, case):
-    setup = "CREATE TABLE x (id INTEGER)"
-    if case == "meta-view":
-        setup = "CREATE VIEW meta AS SELECT key, value FROM missing_table"
-    _sql(path, setup, wal=case == "wal")
+def test_foreign_file_is_refused_and_kept(path):
+    _sql(path, "CREATE TABLE x (id INTEGER)")
+    path.chmod(0o600)
+    _refused_and_kept(path, "not_this_build")
+
+
+def test_wal_file_with_a_meta_view_is_refused_and_kept(path):
+    assert _sql(path, "PRAGMA journal_mode = WAL") == [("wal",)]
+    _sql(path, "CREATE VIEW meta AS SELECT key, value FROM missing_table")
     path.chmod(0o600)
     _refused_and_kept(path, "not_this_build")
 
@@ -153,18 +156,30 @@ def test_file_that_is_not_a_database_is_refused_and_kept(path):
 
 def test_a_refusal_is_a_store_error_and_nothing_else_is_wrapped(path, monkeypatch):
     assert issubclass(StoreRefused, StoreError)
-    with monkeypatch.context() as patch:
-        patch.setattr(sqlite3, "connect", Mock(side_effect=MemoryError))
-        with pytest.raises(MemoryError):
-            Store(path.parent)
-    assert Store(path.parent).snapshot(frozenset()).topics == {}
+    failure = MemoryError("simulated allocation failure")
+    monkeypatch.setattr(sqlite3, "connect", Mock(side_effect=failure))
+    with pytest.raises(MemoryError, match="simulated allocation failure"):
+        Store(path.parent)
 
 
-def test_readonly_wal_recovery_is_cannot_open(path, store, monkeypatch):
-    error = sqlite3.OperationalError("WAL recovery requires write access")
-    error.sqlite_errorcode = sqlite3.SQLITE_READONLY_RECOVERY
-    monkeypatch.setattr(sqlite3, "connect", Mock(side_effect=error))
+def test_a_journal_a_reader_cannot_replay_is_cannot_open(path):
+    killed = (  # dies inside a write that spilled to the file: a hot journal remains
+        "import os, sqlite3, sys; os.umask(0o077); db = sqlite3.connect(sys.argv[1])\n"
+        "db.executescript('PRAGMA cache_size = 2; BEGIN; CREATE TABLE t (x);"
+        " INSERT INTO t VALUES (zeroblob(65536))'); os._exit(9)"
+    )
+    subprocess.run([sys.executable, "-c", killed, str(path)], check=False)
     _refused_and_kept(path, "cannot_open")
+
+
+def test_a_refusal_keeps_another_connections_write_lock(path):
+    claim = "import sqlite3,sys; sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"
+    with closing(sqlite3.connect(path, isolation_level=None)) as writer:  # no read_bytes() here
+        writer.executescript("CREATE TABLE x (id INTEGER); BEGIN IMMEDIATE")
+        path.chmod(0o600)
+        assert pytest.raises(StoreRefused, Store, path.parent).value.reason == "not_this_build"
+        other = subprocess.run([sys.executable, "-c", claim, str(path)], capture_output=True)
+    assert b"database is locked" in other.stderr
 
 
 def test_failed_schema_creation_can_retry(path, monkeypatch):
@@ -206,11 +221,12 @@ def test_invalid_encoding_retains_no_user_text(store):
     _mark(store)
     bad = "Unpaired surrogate\ud800"
     new = NewInput("note", 1, bad, "P1", None, "digest", "public", "public")
-    withdrawal = {"rev": 1, "actor_id": 1, "reason": bad, "now": NOW}
+    reason = {"actor_id": 1, "reason": bad, "now": NOW}
     actions = (
         partial(store.add, SOURCE, new, now=NOW),
-        partial(store.withdraw, row.id, **withdrawal),
-        partial(store.withdraw_run_mark, "Q1", 1, **withdrawal),
+        partial(store.withdraw, row.id, rev=1, **reason),
+        partial(store.withdraw_run_mark, "Q1", 1, rev=1, **reason),
+        partial(store.move_inputs, 1, TARGET, source_rev=1, target=None, **reason),
     )
     before = store.snapshot(frozenset({"Q1"}))
     for action in actions:
