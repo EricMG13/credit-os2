@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 
 Status = Literal["sourced", "recomputed", "accepted", "unresolved"]
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
-_NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,12})?")
+_NUMBER = re.compile(r"-?\d{1,15}(\.\d{1,12})?")
 _OUTPUT_RULE_FAILURES = frozenset(
     (
         "operand_count",
@@ -345,7 +345,11 @@ def evaluate(
             reason = _source_failure(claim, sheet.pinned, resolver)
             item = Evaluated(claim, "sourced" if reason is None else "unresolved", reason)
         elif isinstance(claim, Accepted):
-            if type(claim.accepted_by) is int and claim.accepted_by == signer_id:
+            if (
+                type(claim.accepted_by) is int
+                and type(signer_id) is int
+                and claim.accepted_by == signer_id
+            ):
                 item = Evaluated(claim, "accepted", None)
             else:
                 item = Evaluated(claim, "unresolved", "not_accepted")
@@ -479,6 +483,8 @@ def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
     """Hash the versioned binding of sheet content to its signer and distribution."""
     if not isinstance(kind, str) or not kind:
         raise ValueError("Sheet kind must be non-empty text")
+    if type(signer_id) is not int or signer_id < 1:
+        raise ValueError("Signer must be a positive account id")
     readers = _binding_audience(label, audience)
     if isinstance(destinations, str):
         raise ValueError("Destinations cannot be a single string")
