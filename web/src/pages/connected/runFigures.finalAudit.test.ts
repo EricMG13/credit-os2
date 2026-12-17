@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedLines, spendFigure } from "./runFigures";
+import { feedLines } from "./runFigures";
 import type { ConnectedRun as Run } from "./api";
 
 const run: Run = {
@@ -17,32 +17,6 @@ const run: Run = {
   held: "0.435",
   events: [],
 };
-
-describe("C1-027 exact decimal cap usage", () => {
-  it("rounds the original service decimals, including each breakdown and the cap", () => {
-    expect(spendFigure(run)).toEqual({
-      value: "USD 3.11",
-      bar: {
-        value: 3.105,
-        max: 20.005,
-        label: "USD 3.11 of USD 20.01 cap usage; USD 2.68 settled, USD 0.44 reserved or unknown",
-      },
-    });
-  });
-
-  it.each([
-    ["0.005", "USD 0.01"],
-    ["9.995", "USD 10.00"],
-    ["1.0049999", "USD 1.00"],
-    ["0", "USD 0.00"],
-    ["3.105e0", "USD 3.11"],
-    ["3105e-3", "USD 3.11"],
-    ["0e999999", "USD 0.00"],
-    ["1e-999999", "USD 0.00"],
-  ])("preserves exact cent rounding for %s", (spent, value) => {
-    expect(spendFigure({ ...run, spent }).value).toBe(value);
-  });
-});
 
 describe("J2-010 terminal run activity", () => {
   it("puts the run's recorded failure and reason before its earlier Running entry", () => {

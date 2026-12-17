@@ -78,10 +78,9 @@ describe("the two passes blend", () => {
       const { state, drawing } = recorded();
       state.draws = [];
       drawing?.draw({ ...START, hero });
-      expect(
-        state.draws.map((d) => d.count).sort((a, b) => b - a)[0],
-        `hero ${String(hero)}`,
-      ).toBe(DOT_COUNT);
+      expect(state.draws.map((d) => d.count).sort((a, b) => b - a)[0], `hero ${String(hero)}`).toBe(
+        DOT_COUNT,
+      );
       expect(new Set(state.draws.map((d) => d.program)).size, `hero ${String(hero)}`).toBe(2);
     }
   });

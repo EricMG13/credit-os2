@@ -284,10 +284,9 @@ describe("KW3.2: steps are list items holding a button", () => {
     expect(before.length).toBeGreaterThan(0);
     fireEvent.click(button(flowNames[2] ?? ""));
     step(16);
-    expect(
-      sameReads(dotReads(rec.glLog()), before),
-      "the dot pass reads what it read before",
-    ).toBe(false);
+    expect(sameReads(dotReads(rec.glLog()), before), "the dot pass reads what it read before").toBe(
+      false,
+    );
     expect(wellFormed()).toEqual([0, 0, 0]);
   });
 
@@ -347,13 +346,14 @@ describe("KW3.4: reduced motion, the scroll behavior", () => {
   // jsdom applies no author style sheet or media query, so this row covers the scroll behavior only. The
   // text animations under reduced motion (no fade on a sentence) are proven in the browser by the W3
   // writer's proof (web/scripts/front-proof.mjs), not here.
-  const controls = () => [
-    ["home", () => button(/^Credit OS$/)],
-    ...W3_NAV.map((label) => [label, () => button(label)] as const),
-    ["banner", () => button(BANNER)],
-    ["stage", () => button(flowNames[3] ?? "")],
-    ["step", () => button(stepNames[5] ?? "")],
-  ] as const;
+  const controls = () =>
+    [
+      ["home", () => button(/^Credit OS$/)],
+      ...W3_NAV.map((label) => [label, () => button(label)] as const),
+      ["banner", () => button(BANNER)],
+      ["stage", () => button(flowNames[3] ?? "")],
+      ["step", () => button(stepNames[5] ?? "")],
+    ] as const;
 
   it.each([true, false])(
     "reduced=%s: every control starts a scroll, and its behavior is auto when reduced",

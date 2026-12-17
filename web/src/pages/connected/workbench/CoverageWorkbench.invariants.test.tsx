@@ -60,10 +60,10 @@ it.each([
   async (label, field, asc, first) => {
     const { queries } = mountWorkbench(sortedRows);
     const table = await screener();
-    click("Market & RV");
-    fireEvent.click(screen.getByText(/^Columns \(/));
+    fireEvent.click(screen.getByRole("tab", { name: "Market & RV" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Columns \d+$/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Net leverage" }));
-    fireEvent.click(screen.getByText(/^Columns \(/));
+    fireEvent.click(screen.getByRole("button", { name: /^Columns \d+$/ }));
     const heading = table.getByRole("button", { name: label });
     const opposite = first === "asc" ? "desc" : "asc";
     for (const dir of [first, opposite, first]) {
@@ -114,7 +114,7 @@ it("uses the entire 1–23 rating scale and leaves NR last in both directions", 
 });
 
 it.each([2, 3])(
-  "draws units and temperature dots with median marks gated at n = %i",
+  "draws units and pastel shading bands with median marks gated at n = %i",
   async (count) => {
     const rows = ["6", "7", "8"].slice(0, count).map((value) => ({
       key: value,
@@ -135,7 +135,7 @@ it.each([2, 3])(
     };
     mountWorkbench(rows, { query: { cohortStats } });
     const summary = within(await screen.findByRole("table", { name: "Monitor Summary Table" }));
-    const marks = /cohort median, computed/;
+    const marks = /^(?:At|Above|Below) cohort median$/;
     expect(summary.queryAllByRole("img", { name: marks }).map((mark) => mark.textContent)).toEqual(
       count === 3 ? ["▽", "○", "△"] : [],
     );
@@ -146,13 +146,21 @@ it.each([2, 3])(
     );
     const warm = table.getByRole("row", { name: /Select Issuer 6/ });
     const hot = table.getByRole("row", { name: /Select Issuer 7/ });
-    expect(within(warm).getByLabelText("warm: 5.5x to 7.0x band")).toBeVisible();
-    expect(within(hot).getByLabelText("hot: 7.0x and above: hot band")).toBeVisible();
+    expect(warm.querySelector("[data-temperature]")).toBeNull();
+    expect(hot.querySelector("[data-temperature]")).toBeNull();
+    click("Display");
+    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
+    expect(within(warm).getByText("6.00x").closest('[role="cell"]')).toHaveClass(
+      "bg-pastel-amber-fill",
+    );
+    expect(within(hot).getByText("7.00x").closest('[role="cell"]')).toHaveClass(
+      "bg-pastel-red-fill",
+    );
     expect(within(warm).getByText("6.00x")).toBeVisible();
     expect(table.queryAllByRole("img", { name: marks }).map((mark) => mark.textContent)).toEqual(
       count === 3 ? ["▽", "○", "△"] : [],
     );
-    click("Market & RV");
+    fireEvent.click(screen.getByRole("tab", { name: "Market & RV" }));
     const market = within(table.getByRole("row", { name: /Select Issuer 6/ }));
     for (const text of ["$250m", "6.5%", "350bps", "1.5 pts"])
       expect(market.getByText(text)).toBeVisible();
