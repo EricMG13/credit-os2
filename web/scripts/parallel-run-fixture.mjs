@@ -160,6 +160,7 @@ export async function writeParallelOutcome(workspace, outcome, damaged) {
   const at = stamp(new Date());
   const events = [{ event: "launch_started", modules_at_once: 2 }];
   const hybrid = outcome === "hybrid";
+  if (!hybrid) await rm(path.join(directory, "workflow.json"), { force: true });
   let hashes = {};
   if (hybrid) {
     const run = {
@@ -173,8 +174,17 @@ export async function writeParallelOutcome(workspace, outcome, damaged) {
     for (const module of Object.keys(hashes)) {
       events.push({ event: "module_started", module }, { event: "module_accepted", module });
     }
+  } else if (outcome === "legacy-open-audit") {
+    for (const module of ["CP-0", "CP-1", "CP-1A"]) {
+      events.push({ event: "module_started", module }, { event: "module_accepted", module });
+    }
+    events.push(
+      { event: "module_started", module: "CP-5QL1" },
+      { event: "module_started", module: "CP-2" },
+      // A legacy stop did not name the module that failed.
+      { event: "stopped", reason: "checker" },
+    );
   } else {
-    await rm(path.join(directory, "workflow.json"), { force: true });
     events.push(
       { event: "module_started", module: "CP-0" },
       { event: "module_accepted", module: "CP-0" },

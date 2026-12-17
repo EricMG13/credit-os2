@@ -763,6 +763,15 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   assert.deepEqual(startedModules, ["CP-1A"]);
   await alert.getByText("Where it stopped: the run record does not say.").waitFor();
   assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
+
+  await writeParallelOutcome(workspace, "legacy-open-audit");
+  const legacyWithAudit = await activity();
+  assert.ok(legacyWithAudit.modules.some(([code, state]) => code === "CP-2" && state === "stopped"));
+  assert.ok(legacyWithAudit.events.every(({ module }) => module !== "CP-5QL1"));
+  assert.equal(legacyWithAudit.stopped_module, null, "an open audit makes the older stop ambiguous");
+  await alert.getByText("Where it stopped: the run record does not say.").waitFor();
+  await row("Fundamental credit").getByText("Interrupted", { exact: true }).waitFor();
+  assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
 }
 
 async function checkChangesTrace(context, endpoint, id) {
