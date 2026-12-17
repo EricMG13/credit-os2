@@ -299,7 +299,7 @@ class CallOptions:
     start_process: (
         Callable[
             [list[str], tuple[BinaryIO, BinaryIO], dict[str, str]],
-            AbstractContextManager[subprocess.Popen[bytes]],
+            AbstractContextManager[Callable[[bytes], int]],
         ]
         | None
     ) = None
@@ -1654,7 +1654,7 @@ def _log_record(path: Path, record: dict[str, object]) -> None:
 
 
 @contextmanager
-def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
+def _call_logs(events: Path, telemetry: Telemetry) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
     name = events.name.removesuffix(".events.jsonl").removesuffix(".jsonl")
     for attempt in count(1):
         stem = name if attempt == 1 else f"{name}.{attempt}"
@@ -1664,12 +1664,18 @@ def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
                 stream = stack.enter_context(chosen.open("xb"))
             except FileExistsError:
                 continue
+            error_log = events.with_name(f"{stem}.stderr.log")
             try:
-                log = stack.enter_context(events.with_name(f"{stem}.stderr.log").open("x+b"))
+                log = stack.enter_context(error_log.open("x+b"))
             except FileExistsError:
                 chosen.unlink()
                 continue
-            yield chosen, stream, log
+            try:
+                yield chosen, stream, log
+            finally:
+                if telemetry.events_file is None:
+                    chosen.unlink()
+                    error_log.unlink()
             return
 
 
@@ -1726,8 +1732,9 @@ def call_codex(
     prompt = RETRY_PROMPT if options.module_retry else PROMPT
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
-        with _call_logs(events) as (saved_events, stream, log):
-            telemetry.events_file = saved_events.name
+        with _call_logs(events, telemetry) as (saved_events, stream, log):
+            if options.start_process is None:
+                telemetry.events_file = saved_events.name
             argv = _codex_argv(route, bundle, output_path, log_dir=options.log_dir)
             prompt_bytes = prompt.encode("utf-8")
             started_at = time.monotonic()
@@ -1737,14 +1744,11 @@ def call_codex(
                         argv, prompt=prompt_bytes, stdout=stream, env=env, timeout=route.timeout
                     )
                 else:
-                    with options.start_process(argv, (stream, log), env) as child:
-                        try:
-                            child.communicate(prompt_bytes, timeout=route.timeout)
-                        except subprocess.TimeoutExpired:
-                            child.kill()
-                            raise
+                    with options.start_process(argv, (stream, log), env) as send_and_wait:
+                        telemetry.events_file = saved_events.name
+                        returncode = send_and_wait(prompt_bytes)
                     stderr = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0)
-                    process = subprocess.CompletedProcess(argv, child.returncode, stderr=stderr)
+                    process = subprocess.CompletedProcess(argv, returncode, stderr=stderr)
             except subprocess.TimeoutExpired as error:
                 if options.start_process is None:
                     telemetry.process_interval = (started_at, time.monotonic())
@@ -1818,9 +1822,7 @@ class Driver:
             },
         )
 
-    def call(
-        self, request: Request, *, retry: bool, batch: int = 1, started: Event | None = None
-    ) -> None:
+    def call(self, request: Request, *, retry: bool, started: Event, batch: int = 1) -> None:
         name = f"{request.module}-{request.attempt}"
         if retry:
             name += ".retry"
@@ -1838,7 +1840,6 @@ class Driver:
         if request.previous_answer is not None:
             record["previous_answer_sha256"] = request.previous_answer.digest
         result = Telemetry()
-        start_process = None if started is None else partial(self._start_process, started, result)
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="host-", dir=self.logs) as temp:
@@ -1847,9 +1848,6 @@ class Driver:
                 record["bundle_root"] = str(bundle)
                 _clear_answer_partials(request.answer.parent)
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
-                if started is None:
-                    with self._lock:
-                        self.calls += 1
                 answer = call_codex(
                     self.route,
                     bundle,
@@ -1859,15 +1857,15 @@ class Driver:
                         allow_truncated=retry,
                         module_retry=request.attempt > 1,
                         log_dir=self.logs.resolve(),
-                        start_process=start_process,
+                        start_process=partial(self._start_process, started, result),
                     ),
                 )
             with self._lock:
                 self._check_interrupted()
                 _save_answer(request.answer, answer)
             record["truncated_unresolved"] = bool(result.truncated_outputs)
-        except (OSError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
-            record["error"] = str(error)
+        except Exception as error:
+            record["error"] = _call_error(error)
             raise
         finally:
             end = time.monotonic()
@@ -1914,7 +1912,7 @@ class Driver:
         argv: list[str],
         streams: tuple[BinaryIO, BinaryIO],
         env: dict[str, str],
-    ) -> Iterator[subprocess.Popen[bytes]]:
+    ) -> Iterator[Callable[[bytes], int]]:
         stdout, stderr = streams
         with self._lock:
             self._check_interrupted()
@@ -1927,17 +1925,61 @@ class Driver:
             started.set()
         try:
             with child:
-                yield child
+                try:
+                    yield partial(self._send_and_wait, child)
+                finally:
+                    with self._lock:
+                        if child.returncode is None:
+                            child.kill()
+                        # The context's final wait may now reap without a competing kill.
+                        self._children.remove(child)
         finally:
             result.process_interval = (started_at, time.monotonic())
+
+    def _send_and_wait(self, child: subprocess.Popen[bytes], prompt: bytes) -> int:
+        deadline = time.monotonic() + self.route.timeout
+        stdin = child.stdin
+        if stdin is None:
+            raise RuntimeError("Codex stdin pipe unavailable")
+        # The fixed prompts fit in one pipe write. As in communicate, a child can exit early.
+        try:
+            with stdin:
+                stdin.write(prompt)
+        except BrokenPipeError:
+            pass
+        while True:
+            # Serialize reaping and recording the return code with the interrupt's kill.
             with self._lock:
-                self._children.remove(child)
+                returncode = child.poll()
+            if returncode is not None:
+                return returncode
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(child.args, self.route.timeout)
+            time.sleep(min(0.05, remaining))
 
     def _interrupt(self) -> None:
         with self._lock:
-            self._interrupted = True
             for child in self._children:
                 child.kill()
+
+    def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
+        # Close the start and answer gates before any further interrupt can break the kill loop.
+        self._interrupted = True
+        try:
+            while True:
+                try:
+                    self._interrupt()
+                    break
+                except KeyboardInterrupt:
+                    continue
+        finally:
+            while True:
+                try:
+                    _wait_batch(futures)
+                    break
+                except KeyboardInterrupt:
+                    continue
 
     def _reserve(self, count: int, limit: int) -> int:
         with self._lock:
@@ -1961,29 +2003,41 @@ class Driver:
         workers = ThreadPoolExecutor(max_workers=MAX_BLOCKS)
         futures: list[Future[None]] = []
         starts: list[Event] = []
+
+        def answer_if_registered(request: Request, started: Event) -> None:
+            # An interrupt inside submit can enqueue work before returning its future.
+            with self._lock:
+                registered = started in starts
+            if registered:
+                self.answer(request, limit, started, batch=batch)
+
         try:
             for request in requests[:reserved]:
                 started = Event()
-                starts.append(started)
-                futures.append(workers.submit(self.answer, request, limit, started, batch=batch))
+                with self._lock:
+                    futures.append(workers.submit(answer_if_registered, request, started))
+                    starts.append(started)
             # Wait for startup notifications before waiting for completion.
             for started in starts:
                 started.wait()
             _wait_batch(futures)
         except BaseException:
-            self._interrupt()
+            self._stop_batch(futures)
             raise
         finally:
-            # Normal completion has already drained the workers through _wait_batch.
-            workers.shutdown(wait=self._interrupted)
+            workers.shutdown(wait=False)
 
         errors = [future.exception(timeout=0) for future in futures]
         errors.extend(ValueError(f"max calls ({limit}) reached") for _ in requests[reserved:])
         for request, error in zip(requests, errors, strict=True):
             if error is not None:
-                message = " ".join(str(error).splitlines()) or type(error).__name__
-                print(f"host Codex driver: {request.module}: {message}", file=sys.stderr)
+                print(f"host Codex driver: {request.module}: {_call_error(error)}", file=sys.stderr)
         return any(error is not None for error in errors)
+
+
+def _call_error(error: BaseException) -> str:
+    message = " ".join(str(error).splitlines())
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
 
 
 def _wait_batch(futures: Sequence[Future[None]]) -> None:
