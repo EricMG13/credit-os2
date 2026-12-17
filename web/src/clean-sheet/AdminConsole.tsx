@@ -11,6 +11,7 @@ import { readAccount } from "../pages/connected/account";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
+import { UnmatchedInputs } from "./UnmatchedInputs";
 
 type ContextSnapshot = {
   copilotModels?: Record<string, string[]>;
@@ -304,6 +305,7 @@ export function AdminConsole({
           )}
         </div>
       </div>
+      {signIn && !readOnly && <UnmatchedInputs />}
     </div>
   );
 }
