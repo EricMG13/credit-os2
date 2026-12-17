@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -322,9 +323,20 @@ def _milestone(raw: dict[str, Any], modules: set[str]) -> dict[str, str] | None:
     return None
 
 
-def _event_fields(
-    directory: Path, modules: set[str]
-) -> dict[str, list[dict[str, str]] | str | None]:
+def _audit_open_at_last_stop(events: Sequence[dict[str, Any]]) -> bool:
+    # Replay up to the stop: progress marks open tasks as stopped at the boundary, the same
+    # state it keeps for interrupted tasks from older launches.
+    for index in reversed(range(len(events))):
+        if events[index].get("event") == "stopped":
+            before_stop = progress(islice(events, index))
+            return any(
+                state == "running" and is_audit_id(code)
+                for code, state in before_stop.modules.items()
+            )
+    return False
+
+
+def _event_fields(directory: Path, modules: set[str]) -> dict[str, list[dict[str, str]] | str | None]:
     try:
         events = [raw for raw in read_events(directory / EVENTS) if isinstance(raw, dict)]
     except FileNotFoundError:
@@ -338,6 +350,8 @@ def _event_fields(
         module = state.stopped_module
         valid = module in modules and module != "Report" and not is_audit_id(module)
         fields["stopped_module"] = module if valid else None
+    elif state.stop == "checker" and _audit_open_at_last_stop(events):
+        fields["stopped_module"] = None
     return fields
 
 

@@ -1606,11 +1606,11 @@ def _timeout_compaction_usages(
     events = [records[i]["data"] for i in usage_indices]
     spans = _compaction_spans(records, usage_indices)
     verified = _compaction_charges(events, model)
-    if spans is None or verified is None:
+    completions = _timeout_completion_indices(records)
+    if spans is None or verified is None or completions is None:
         return None
     charges, _ = verified
     by_index = dict(zip(usage_indices, charges, strict=True))
-    matched_attempts: set[str] = set()
     for start, end, charge in spans:
         inside = [i for i in by_index if start < i < end]
         if not inside:
@@ -1619,10 +1619,8 @@ def _timeout_compaction_usages(
         attempt = records[end]["data"].get("compactionAttemptId")
         if len(matches) != 1 or attempt != records[start]["data"].get("compactionAttemptId"):
             return None
-        if isinstance(attempt, str) and attempt:
-            if attempt in matched_attempts:
-                return None  # the reply carries only one completion per attempt
-            matched_attempts.add(attempt)
+        if isinstance(attempt, str) and completions.get(attempt, end) != end:
+            return None  # only the first completion per attempt reaches the ledger
         del by_index[matches[0]]  # this charge is already on the compaction completion
     if not by_index:
         return Usage(), Decimal(0)
@@ -1630,6 +1628,22 @@ def _timeout_compaction_usages(
         return None
     counts = _sum_usage_counts([records[i]["data"] for i in by_index])
     return None if counts is None else (counts, exact_sum(by_index.values()))
+
+
+def _timeout_completion_indices(records: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Locate each first completion and refuse a replay with a different reported charge."""
+    first: dict[str, int] = {}
+    for index, record in enumerate(records):
+        if record["type"] != COMPACTION_COMPLETE:
+            continue
+        data = record["data"]
+        attempt = data.get("compactionAttemptId")
+        if not isinstance(attempt, str) or not attempt:
+            continue
+        previous = first.setdefault(attempt, index)
+        if previous != index and _compaction_usd(records[previous]["data"]) != _compaction_usd(data):
+            return None
+    return first
 
 
 def _sum_usage_counts(events: list[dict[str, Any]]) -> Usage | None:

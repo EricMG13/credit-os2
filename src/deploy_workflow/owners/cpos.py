@@ -113,7 +113,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.pricing import ContextTooLong
-from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
+from deploy_workflow.model.run_lock import RunDirBusy, _run_writer, _single_writer
 from deploy_workflow.owners import cpos_cp5_audit, cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_notice import request_notices
@@ -137,6 +137,7 @@ if TYPE_CHECKING:
     from deploy_workflow.model.adapter import LiveAdapter
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
+    from deploy_workflow.model.run_lock import _RunWriter
 
 
 log = logging.getLogger(__name__)
@@ -1158,6 +1159,10 @@ class _Threads:
     def __init__(self) -> None:
         self._threads: list[threading.Thread] = []
         self._starting: threading.Thread | None = None
+        self._settling = threading.Lock()
+        self._unsettled: set[threading.Thread] = set()
+        self._deferred: tuple[_RunWriter, Callable[[], None]] | None = None
+        self._cleanup_done = threading.Event()
 
     def submit(
         self,
@@ -1169,27 +1174,75 @@ class _Threads:
 
         def fly() -> None:
             try:
-                future.set_result(work(board, task))
+                result = work(board, task)
             except BaseException as error:  # noqa: BLE001 -- handed to the scheduler
-                future.set_exception(error)
+                try:
+                    self._work_finished(thread, isinstance(error, SignalAuthorityRevoked))
+                finally:
+                    future.set_exception(error)
+            else:
+                try:
+                    self._work_finished(thread, False)
+                finally:
+                    future.set_result(result)
 
         thread = threading.Thread(target=fly, name=f"cpos-module-{task.module_id}", daemon=True)
         self._starting = thread
+        with self._settling:
+            self._unsettled.add(thread)
         thread.start()
         self._threads.append(thread)
         self._starting = None
         return future
 
+    def defer_cleanup(self, writer: "_RunWriter", cleanup: Callable[[], None]) -> bool:
+        """Hand the existing lock to outstanding workers when the scheduler stops joining."""
+        with self._settling:
+            if self._starting is not None and self._starting_handle() is None:
+                self._unsettled.discard(self._starting)
+            if not self._unsettled:
+                return False
+            writer.retain()
+            self._deferred = writer, cleanup
+            return True
+
+    def _work_finished(self, thread: threading.Thread, revoked: bool) -> None:
+        with self._settling:
+            self._unsettled.remove(thread)
+            deferred = self._deferred
+            last = not self._unsettled
+            if last:
+                self._deferred = None
+        if deferred is None:
+            return
+        if last:
+            writer, cleanup = deferred
+            try:
+                cleanup()
+            finally:
+                try:
+                    writer.release()
+                finally:
+                    self._cleanup_done.set()
+        elif revoked:
+            # Completing a future wakes its waiters immediately. Keep late revocations pending
+            # until all workers can stop writing and the last one has performed cleanup.
+            self._cleanup_done.wait()
+
+    def _starting_handle(self) -> "_ThreadHandle | None":
+        if self._starting is None:
+            return None
+        # CPython 3.13 publishes the native handle's ident before Python thread bootstrap.
+        # If start() was interrupted, Thread.join() can still refuse a launched worker.
+        handle: _ThreadHandle = self._starting._handle  # type: ignore[attr-defined]
+        return handle if handle.ident else None
+
     def join(self) -> None:
         """Wait for every module thread to end."""
         for thread in self._threads:
             thread.join()
-        if self._starting is not None and self._starting not in self._threads:
-            # CPython 3.13 publishes the native handle's ident before Python thread bootstrap.
-            # If start() was interrupted, Thread.join() can still refuse a launched worker.
-            handle: _ThreadHandle = self._starting._handle  # type: ignore[attr-defined]
-            if handle.ident:
-                handle.join()
+        if self._starting not in self._threads and (handle := self._starting_handle()) is not None:
+            handle.join()
 
 
 def transitive_producers(producers: Mapping[str, AbstractSet[str]], module_id: str) -> set[str]:
@@ -1276,6 +1329,8 @@ class _ModuleLoop:
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
     parked: set[str] = field(default_factory=set)  # written with the board held
     observer_stopped: bool = False  # on_handoff raised: nothing more is announced
+    shutdown_purge: tuple["_RunWriter", Callable[["_ModuleLoop"], None]] | None = None
+    purge_deferred: bool = False  # written by the scheduler before releasing the board
 
     @contextlib.contextmanager
     def _persist(self) -> Iterator[None]:
@@ -1611,8 +1666,9 @@ class _ModuleLoop:
 
         An interrupt stops new work and joins the workers. A second interrupt ends the join
         and propagates to the caller. A paid Copilot launch still runs bounded adapter cleanup.
-        Workers can settle outstanding calls during shutdown. A relaunch reads the durable
-        markers, including any holds left open."""
+        In a process that stays alive, outstanding workers can still settle and purge a late
+        revocation under the same writer lock. A relaunch reads the durable markers, including
+        any holds left open."""
         board = _Board(self.ordered, self.handoffs)
         pool = _Threads()
         try:
@@ -1632,19 +1688,43 @@ class _ModuleLoop:
         finally:
             # Also on an interrupt of this thread: no module in flight makes another call.
             board.halt("the launch was stopped before its next call")
-            try:
-                pool.join()
-            except KeyboardInterrupt as interrupt:
-                interrupt.add_note("module join incomplete: interrupted during shutdown")
-                raise
-            finally:
-                self._record_revocations(board)
+            self._shutdown(board, pool)
         if self.failures:
             raise self._cause()
         if self.parked:
             raise ModulesParked(tuple(m for m in self.ordered if m in self.parked))
         if self.not_produced is None and set(self.selected) != set(self.ordered):
             raise ValueError("cpos_plan: a module was left with a producer that is not before it")
+
+    def _shutdown(self, board: _Board, pool: _Threads) -> None:
+        interrupted: KeyboardInterrupt | None = None
+        try:
+            pool.join()
+        except KeyboardInterrupt as error:
+            interrupted = error
+            error.add_note("module join incomplete: interrupted during shutdown")
+            raise
+        finally:
+            # A worker reports on this board before it can settle. Hand over the writer while
+            # reports are excluded so the foreground and deferred purge cannot both claim it.
+            with board:
+                self._record_revocations(board)
+                if (
+                    interrupted is not None
+                    and self.shutdown_purge is not None
+                    and not self.revocation_reported()
+                ):
+                    writer, purge = self.shutdown_purge
+                    self.purge_deferred = pool.defer_cleanup(
+                        writer, partial(self._purge_late_revocation, board, interrupted, purge)
+                    )
+
+    def _purge_late_revocation(
+        self, board: _Board, interrupt: KeyboardInterrupt, purge: Callable[["_ModuleLoop"], None]
+    ) -> None:
+        self._record_revocations(board)
+        if self.revocation_reported():
+            _purge_after_stop(interrupt, partial(purge, self), deferred=True)
 
     def _record_revocations(self, board: _Board) -> None:
         with board:
@@ -2108,6 +2188,23 @@ def _purge_unpublished_on_revocation(
     _purge_staging(staging, delivery_manifest)
 
 
+def _purge_after_stop(
+    error: BaseException, purge: Callable[[], None], *, deferred: bool = False
+) -> None:
+    """Preserve the launch's stop if cleanup fails. A deferred failure is also logged."""
+    try:
+        purge()
+    except _PersistenceDrainTimeout:
+        note = "revocation purge incomplete: artifact writes did not drain"
+    except (Exception, KeyboardInterrupt) as failed:  # noqa: BLE001 -- preserve the stop
+        note = f"revocation purge failed: {type(failed).__name__}"
+    else:
+        return
+    error.add_note(note)
+    if deferred:
+        log.warning("%s", note)
+
+
 def _purge_comparison_on_revocation(
     directory: Path,
     sources: Mapping[str, bytes],
@@ -2134,7 +2231,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     host_answered: Iterable[str] = (),
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     signal_root: Path | None = None,
-    _locked: bool = False,
+    _writer: "_RunWriter | None" = None,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
     prior_workspace: Path | None = None,
 ) -> Path:
@@ -2264,7 +2361,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         },
     )
     directory.mkdir(parents=True, exist_ok=True)
-    with contextlib.nullcontext() if _locked else _single_writer(directory):
+    writer_scope = _run_writer(directory) if _writer is None else contextlib.nullcontext(_writer)
+    with writer_scope as writer:
         # A finished host folder is answered, and a replay or synthetic run refused, before
         # anything is written: neither may put an identity.json back (host-mode-port, F7).
         if (
@@ -2332,6 +2430,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
         } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
+        purge = partial(
+            _purge_unpublished_on_revocation,
+            retained=retained,
+            sources=sources,
+            preserved_shas=preserved_shas,
+        )
+        modules.shutdown_purge = writer, purge
         try:
             at_once, _ = effective_width(
                 width,
@@ -2341,13 +2446,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             modules.run(at_once)
         except BaseException as error:
-            if isinstance(error, SignalAuthorityRevoked) or modules.revocation_reported():
-                try:
-                    _purge_unpublished_on_revocation(modules, retained, sources, preserved_shas)
-                except _PersistenceDrainTimeout:
-                    error.add_note("revocation purge incomplete: artifact writes did not drain")
-                except (Exception, KeyboardInterrupt) as failed:  # noqa: BLE001 -- preserve error
-                    error.add_note(f"revocation purge failed: {type(failed).__name__}")
+            if not modules.purge_deferred and (
+                isinstance(error, SignalAuthorityRevoked) or modules.revocation_reported()
+            ):
+                _purge_after_stop(error, partial(purge, modules))
             raise
         # Audits are the run's own checks: the delivery is built from the modules alone.
         ordered = tuple(m for m in ordered if m not in audits)
@@ -3119,7 +3221,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     raw_legacy_origins = environment.pop(LEGACY_RESUME_ORIGINS_VARIABLE, "{}")
     legacy_origins = TypeAdapter(dict[str, LegacySignalOrigin]).validate_json(raw_legacy_origins)
     directory.mkdir(parents=True, exist_ok=True)
-    with _single_writer(directory):
+    with _run_writer(directory) as writer:
         _check_width(module_width)
         lookup = settled_web_lookup(
             web_lookup,
@@ -3162,7 +3264,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 events=directory,
                 width=module_width,
                 signal_root=signal_root,
-                _locked=True,
+                _writer=writer,
                 legacy_signal_origins=legacy_origins,
                 prior_workspace=prior_workspace,
             )
@@ -3174,7 +3276,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 and executor is not None
                 and not isinstance(stop, RunDirBusy)
             ):
-                # Only emitted while holding _single_writer(directory) after HandoffExecutor
+                # Only emitted while holding the run's writer lock after HandoffExecutor
                 # succeeded (excluding RunDirBusy if live/ was independently locked); a refused
                 # second launch never writes "stopped" into the active run's log.
                 append_event(directory, "stopped", **stop_fields(stop))
