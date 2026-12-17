@@ -31,7 +31,6 @@ __all__ = [
     "SIGN_IN_ASSETS",
     "check",
     "renew",
-    "session_account",
     "session_cookie_name",
     "session_token",
     "sets_session_cookie",
@@ -92,11 +91,8 @@ def sets_session_cookie(reply: http_base.Reply, name: str) -> bool:
     return any(value.lstrip().startswith(f"{name}=") for value in values)
 
 
-def session_account(
-    headers: list[str], folder: Path, *, name: str = COOKIE
-) -> store.Account | None:
-    """The account the request's cookie names. A store error propagates (it is not 'no session')."""
-    token = session_token(headers, name=name)
+def _account_for_token(token: str | None, folder: Path) -> store.Account | None:
+    """Look up the parsed session token. A store error propagates."""
     if token is None:
         return None
     db = store.open_db(folder, create=False)
@@ -123,20 +119,15 @@ def _failed(error: Exception) -> None:
     log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
 
 
-def renew(handler: http_base.Handler, folder: Path, account: store.Account | None) -> str | None:
+def renew(handler: http_base.Handler, folder: Path, token: str | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
     the store was written, else None. The store is read first and opened for writing only when a
     refresh is due. ``sqlite3.OperationalError`` (a locked store) fails open: logged, the request
     goes on, and the session is still valid by its stored expiry. Any other error is not caught."""
     path = urllib.parse.urlsplit(handler.path).path
-    if account is None or (
+    if token is None or (
         handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
     ):
-        return None
-    token = session_token(
-        handler.headers.get_all("Cookie") or [], name=session_cookie_name(handler)
-    )
-    if token is None:
         return None
     now = datetime.now(UTC)
     try:
@@ -174,16 +165,19 @@ def check(
     is_page: Callable[[str], bool],
     *,
     is_open: Callable[[str, str], bool],
-) -> store.Account | None:
-    """Let the request through (returning its account, or None where none is needed) or raise the
-    reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else."""
+) -> tuple[store.Account | None, str | None]:
+    """Return the authenticated account and its token, or (None, None) for an open route.
+
+    A signed-out request to any other route gets a 303 for a page and 401 otherwise.
+    """
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
-    account = session_account(handler.headers.get_all("Cookie") or [], folder, name=cookie_name)
+    token = session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+    account = _account_for_token(token, folder)
     if account is not None:
-        return account
+        return account, token
     if is_open(handler.command, path):
-        return None
+        return None, None
     policy = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
         raise http_base.Reply(303, b"", {"Location": "/sign-in", **policy})

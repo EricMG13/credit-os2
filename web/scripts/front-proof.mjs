@@ -1602,6 +1602,10 @@ async function proveChapterNavigation(page, name) {
     check(`Enter on ${label}: returns to top`, 0, await page.evaluate(() => scrollY));
     if (label !== "Credit OS")
       check(`Enter on ${label}: focuses email`, "front-email", await activeId(page));
+    // Let the browser deliver the return's scroll event before moving to the next case.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
   }
 }
 

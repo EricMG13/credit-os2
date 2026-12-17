@@ -725,13 +725,13 @@ class _SignalReplies(service.Handler):
             return
         router = self.auth_routes
         if router is not None:
-            self.account = auth_gate.check(
+            self.account, token = auth_gate.check(
                 self,
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
             )
-            self.renewed = auth_gate.renew(self, router.accounts, self.account)
+            self.renewed = auth_gate.renew(self, router.accounts, token)
 
     def end_headers(self) -> None:
         # Here, as the base's own: every reply passes, those http.server writes itself included.
