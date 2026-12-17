@@ -14,6 +14,7 @@ from deploy_workflow.iq.store import Store
 
 JAN = "2026-01"
 FEB = "2026-02"
+CREATED = datetime(2026, 1, 31, 18, tzinfo=UTC)
 NOW = datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC)
 NEXT = datetime(2026, 2, 1, tzinfo=UTC)
 FIRST_SETTLED = "2026-01-31T20:00:00+00:00"
@@ -35,8 +36,8 @@ def spend():
     return Spend(call=lambda model: Decimal("1.00"))
 
 
-def _seed_hold(db, state, *, account=1, month=JAN, settled=None, first_settled_at=None):
-    session = chat.new_session(db, account, LUNA, context_bytes=0, now=NOW)
+def _seed_hold(db, state, *, account=1, settled=None, first_settled_at=None):
+    session = chat.new_session(db, account, LUNA, context_bytes=0, now=CREATED)
     message_state = {
         "held": "saved",
         "settled": "complete",
@@ -46,25 +47,26 @@ def _seed_hold(db, state, *, account=1, month=JAN, settled=None, first_settled_a
     (message_id,) = db.execute(
         """INSERT INTO messages (session_id, seq, role, kind, body, state, created_at)
            VALUES (?, 1, 'assistant', 'turn', '', ?, ?) RETURNING id""",
-        (session.id, message_state, NOW.isoformat()),
+        (session.id, message_state, CREATED.isoformat()),
     ).fetchone()
     (hold_id,) = db.execute(
         """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
                               context_tokens, usd, settled_usd, first_settled_at, state)
            VALUES (?, ?, ?, ?, 8, 2, 1050000, '16.00', ?, ?, ?) RETURNING id""",
-        (account, message_id, month, LUNA, settled, first_settled_at, state),
+        (account, message_id, JAN, LUNA, settled, first_settled_at, state),
     ).fetchone()
     db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
     return session.id, hold_id
 
 
-def _seed_charge(db, hold, request_id, amount, *, month=JAN, late=False):
+def _seed_charge(db, hold, request_id, amount, *, late_month=None):
     session_id, hold_id = hold
-    reported_at = (NEXT if month == FEB else NOW).isoformat()
+    month = late_month or (JAN if hold_id is not None and amount is not None else None)
+    at = ({JAN: NOW, FEB: NEXT}[late_month] if late_month else CREATED).isoformat()
     db.execute(
         """INSERT INTO charges (session_id, hold_id, request_id, usd, reported_at, late, month)
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (session_id, hold_id, request_id, amount, reported_at, late, month),
+        (session_id, hold_id, request_id, amount, at, late_month is not None, month),
     )
 
 
@@ -80,7 +82,7 @@ def _seed_stop(db, account, cause, month):
 def test_month_total_rule(store, spend):
     with store.write() as db:
         settled = _seed_hold(db, "settled", settled="15.00", first_settled_at=FIRST_SETTLED)
-        _seed_charge(db, settled, "late", "2.00", late=True)
+        _seed_charge(db, settled, "late", "2.00", late_month=JAN)
         _seed_hold(db, "held")
         over = _seed_hold(db, "unknown")
         _seed_charge(db, over, "first", "8.50")
@@ -88,7 +90,7 @@ def test_month_total_rule(store, spend):
         under = _seed_hold(db, "unknown")
         _seed_charge(db, under, "first", "1.00")
         session_id, _ = _seed_hold(db, "released")
-        _seed_charge(db, (session_id, None), "unattributed", "3.00", month=None)
+        _seed_charge(db, (session_id, None), "unattributed", "3.00")
 
     with store.read() as db:
         assert spend.month_total(db, 1, JAN) == Decimal("66.50")
@@ -98,13 +100,13 @@ def test_reopened_hold_keeps_late_postings_in_their_arrival_month(store, spend):
     with store.write() as db:
         reopened = _seed_hold(db, "unknown", first_settled_at=FIRST_SETTLED)
         _seed_charge(db, reopened, "original", "15.00")
-        _seed_charge(db, reopened, "same-month", "2.00", late=True)
-        _seed_charge(db, reopened, "next-month", "3.00", month=FEB, late=True)
-        _seed_charge(db, reopened, "unreadable", None, month=None)
+        _seed_charge(db, reopened, "same-month", "2.00", late_month=JAN)
+        _seed_charge(db, reopened, "next-month", "3.00", late_month=FEB)
+        _seed_charge(db, reopened, "unreadable", None)
         other_account = _seed_hold(
             db, "settled", account=2, settled="7.00", first_settled_at=FIRST_SETTLED
         )
-        _seed_charge(db, other_account, "other", "4.00", month=FEB, late=True)
+        _seed_charge(db, other_account, "other", "4.00", late_month=FEB)
 
     with store.read() as db, localcontext() as context:
         context.prec = 1
