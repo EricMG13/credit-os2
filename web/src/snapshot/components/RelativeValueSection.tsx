@@ -258,7 +258,7 @@ export function RelativeValueSection({
                   />
                   <Tooltip />
                   <Legend
-                    verticalAlign="top"
+                    position="top"
                     iconSize={12}
                     formatter={(name: string) => (
                       <span className="text-xs text-text-secondary">{name}</span>
