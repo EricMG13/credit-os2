@@ -75,6 +75,8 @@ class Sheet:
     judgement: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.wording, tuple):
+            raise TypeError("Sheet wording must be a tuple")
         if len({claim.id for claim in self.claims}) != len(self.claims):
             raise ValueError("Duplicate claim id")
 
@@ -131,7 +133,7 @@ def evaluate(
             reason = _source_failure(claim, sheet.pinned, resolver)
             item = Evaluated(claim, "sourced" if reason is None else "unresolved", reason)
         elif isinstance(claim, Accepted):
-            if claim.accepted_by == signer_id:
+            if type(claim.accepted_by) is int and claim.accepted_by == signer_id:
                 item = Evaluated(claim, "accepted", None)
             else:
                 item = Evaluated(claim, "unresolved", "not_accepted")
@@ -174,8 +176,7 @@ def _run_body(run: PinnedRun) -> dict[str, str]:
     return {"run_id": run.run_id, "digest": run.digest}
 
 
-def _inventory_body(item: Evaluated) -> dict[str, object]:
-    claim = item.claim
+def _claim_body(claim: Claim) -> dict[str, object]:
     body: dict[str, object]
     if isinstance(claim, Sourced):
         body = {
@@ -192,23 +193,33 @@ def _inventory_body(item: Evaluated) -> dict[str, object]:
         body = {"kind": "accepted", "statement": claim.statement, "accepted_by": claim.accepted_by}
     else:
         raise ValueError("Unsupported claim type")
-    return {**body, "id": claim.id, "status": item.status, "reason": item.reason}
+    return {**body, "id": claim.id}
+
+
+def _canonical_json(body: dict[str, object]) -> str:
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def content_digest(sheet: Sheet, inventory: Sequence[Evaluated]) -> str:
     """Hash the versioned canonical JSON of an inventory for this exact sheet."""
     items = tuple(inventory)
-    if tuple(item.claim for item in items) != sheet.claims:
+    if tuple(item.claim for item in items) != sheet.claims or any(
+        item.claim is not claim
+        and _canonical_json(_claim_body(item.claim)) != _canonical_json(_claim_body(claim))
+        for item, claim in zip(items, sheet.claims, strict=True)
+    ):
         raise ValueError("Inventory does not match the sheet")
-    body = {
+    body: dict[str, object] = {
         "v": 1,
         "pinned": None if sheet.pinned is None else _run_body(sheet.pinned),
         "wording": sheet.wording,
         "judgement": sheet.judgement,
-        "inventory": [_inventory_body(item) for item in items],
+        "inventory": [
+            {**_claim_body(item.claim), "status": item.status, "reason": item.reason}
+            for item in items
+        ],
     }
-    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
 
 
 def _quantity_reasons(
@@ -222,7 +233,7 @@ def check_sign_off(
     sheet: Sheet, policy: Policy, signer_id: int, resolver: RowResolver
 ) -> Ready | Refused:
     """Check approval before resolving claims, then report every refusal in order."""
-    if not policy.approved:
+    if policy.approved is not True:
         return Refused((("owner_decisions_pending", ""),), ())
 
     inventory = evaluate(sheet, policy, signer_id, resolver)
