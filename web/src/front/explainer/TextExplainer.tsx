@@ -1,5 +1,16 @@
 import { Closing } from "./Closing";
-import { AI_TITLE, AUDIENCE, FLOW_TITLE, HEADLINE, LANES, LEAD, NAV, REPAIR, STAGES, STEPS } from "./copy";
+import {
+  AI_TITLE,
+  AUDIENCE,
+  FLOW_TITLE,
+  HEADLINE,
+  LANES,
+  LEAD,
+  NAV,
+  REPAIR,
+  STAGES,
+  STEPS,
+} from "./copy";
 import { Parts } from "./Parts";
 import { Trace } from "./Trace";
 
@@ -12,7 +23,9 @@ export function TextExplainer({ label, onSignIn }: { label: string; onSignIn: ()
         <p>{AUDIENCE}</p>
         <ul className="chapter-links">
           {NAV.map(([key, caption]) => (
-            <li key={key}><a href={`#explainer-${key}`}>{caption}</a></li>
+            <li key={key}>
+              <a href={`#explainer-${key}`}>{caption}</a>
+            </li>
           ))}
         </ul>
       </section>
@@ -23,14 +36,22 @@ export function TextExplainer({ label, onSignIn }: { label: string; onSignIn: ()
             <li key={name}>
               <h3>{name}</h3>
               <p>{sentence}</p>
-              <ul>{rows.map((row) => <li key={row}>{row}</li>)}</ul>
+              <ul>
+                {rows.map((row) => (
+                  <li key={row}>{row}</li>
+                ))}
+              </ul>
             </li>
           ))}
         </ol>
       </section>
       <section id="explainer-ai">
         <h2>{AI_TITLE}</h2>
-        <p className="lane-labels">{LANES.map((name) => <span key={name}>{name}</span>)}</p>
+        <p className="lane-labels">
+          {LANES.map((name) => (
+            <span key={name}>{name}</span>
+          ))}
+        </p>
         <ol>
           {STEPS.map(([name, sentence], index) => (
             <li key={name}>
@@ -41,8 +62,12 @@ export function TextExplainer({ label, onSignIn }: { label: string; onSignIn: ()
           ))}
         </ol>
       </section>
-      <section id="explainer-trace"><Trace /></section>
-      <section id="explainer-parts"><Parts /></section>
+      <section id="explainer-trace">
+        <Trace />
+      </section>
+      <section id="explainer-parts">
+        <Parts />
+      </section>
       <Closing onSignIn={onSignIn} />
     </section>
   );

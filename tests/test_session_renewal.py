@@ -340,7 +340,7 @@ def test_a_failed_refresh_still_answers_and_logs_one_warning_without_the_token(
     assert hashlib.sha256(token.encode()).hexdigest() not in text
 
 
-def test_local_user_mode_does_not_renew_browser_sessions(accounts_dir: Path, tmp_path: Path) -> None:
+def test_local_user_mode_does_not_renew_sessions(accounts_dir: Path, tmp_path: Path) -> None:
     with running(accounts_dir, tmp_path, {}, local_user="Local Admin") as server:
         token = stale(accounts_dir)
         before = row_of(accounts_dir, token)

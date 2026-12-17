@@ -68,7 +68,8 @@ def test_local_user_happy_path_and_ai_gated_off(dirs: Any) -> None:
         assert _req(s, "/signal/api/admin/sources/1/approve", "POST")[0] == 200
         acc = {"can_prepare": True, "analyst_name": "Eric G"}
         assert _req(s, "/connected/context")[1]["run_access"] == acc
-        assert _req(s, "/auth/sign-in", "POST", {"email": "a@example.org", "passcode": "x"})[0] == 404
+        body = {"email": "a@example.org", "passcode": "x"}
+        assert _req(s, "/auth/sign-in", "POST", body)[0] == 404
 
 
 def test_local_user_refusals_and_preview_404(dirs: Any) -> None:

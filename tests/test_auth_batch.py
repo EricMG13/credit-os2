@@ -228,11 +228,13 @@ def test_each_pair_of_failing_start_up_checks_reports_the_first(
     if not kwargs["root_missing"]:
         root.mkdir()
     folder = root / "store" if kwargs["accounts_dir"] == "under" else kwargs["accounts_dir"]
-    with pytest.raises(error) as caught:
-        with react_frontend.make_server(
+    with (
+        pytest.raises(error) as caught,
+        react_frontend.make_server(
             root, sign_in=True, accounts_dir=folder, read_only=kwargs["preview"], environ={}
-        ):
-            pytest.fail("the incompatible start succeeded")
+        ),
+    ):
+        pytest.fail("the incompatible start succeeded")
     assert str(caught.value) == text
 
 
