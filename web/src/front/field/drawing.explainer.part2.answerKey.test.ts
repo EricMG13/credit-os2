@@ -23,11 +23,16 @@ interface KeyPicture {
 
 // Use method signatures so the same key type-checks against W3 and W4. These are
 // the real functions: on W3 the new inputs still reach the missing scene cases.
-const { sceneDots, sceneLight }: {
+const {
+  sceneDots,
+  sceneLight,
+}: {
   sceneDots(this: void, scene: KeyScene, width: number, height: number): Float32Array;
   sceneLight(this: void, picture: KeyPicture): Light;
 } = scenes;
-const { drawStill }: {
+const {
+  drawStill,
+}: {
   drawStill(
     this: void,
     canvas: HTMLCanvasElement,
@@ -113,7 +118,11 @@ function expectCoverage(dots: Dot[], box: ReturnType<typeof stage>) {
   };
   sample(bubbles, 0.17, 0.22);
   sample(bubbles, 0.82, 0.78);
-  sample(bubbles.filter(({ light }) => light > 1), 0.64, 0.63);
+  sample(
+    bubbles.filter(({ light }) => light > 1),
+    0.64,
+    0.63,
+  );
 }
 
 function expectLibrary(dots: Dot[], box: ReturnType<typeof stage>) {
@@ -227,8 +236,10 @@ function expectMockFigure(data: Float32Array, scene: W4Scene, width: number, hei
     expect(
       lit.every(
         ({ x, y }) =>
-          x >= left - 4 * cell && x <= left + w + 4 * cell &&
-          y >= top - 4 * cell && y <= top + h + 4 * cell,
+          x >= left - 4 * cell &&
+          x <= left + w + 4 * cell &&
+          y >= top - 4 * cell &&
+          y <= top + h + 4 * cell,
       ),
     ).toBe(true);
     const check = {
@@ -346,7 +357,10 @@ it("setScene switches what the point pass reads across every W4 scene", () => {
       const figures = current.filter((data) => data.length === POINTS * 4);
       expect(figures.length).toBeGreaterThan(0);
       for (const data of figures) expectMockFigure(data, scene, WIDTH, HEIGHT);
-      expect(seen.some((prior) => sameReads(current, prior)), scene).toBe(false);
+      expect(
+        seen.some((prior) => sameReads(current, prior)),
+        scene,
+      ).toBe(false);
       seen.push(current);
     }
     expect(wellFormed()).toEqual([0, 0, 0]);

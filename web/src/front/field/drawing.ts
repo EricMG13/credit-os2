@@ -44,7 +44,8 @@ const smooth = (from: number, to: number, value: number) => {
 /** A dot's light under a figure's settings, as the dot program works it out without the running wave. */
 const shown = (strength: number, phase: number, [head, , , crest]: Light) => {
   if (phase < 0) return strength * STILL_LIGHT;
-  const filled = crest === 0 ? Number(phase <= Math.fround(head)) : 1 - smooth(head, head + 0.02, phase);
+  const filled =
+    crest === 0 ? Number(phase <= Math.fround(head)) : 1 - smooth(head, head + 0.02, phase);
   return strength * (0.2 + 0.8 * filled);
 };
 

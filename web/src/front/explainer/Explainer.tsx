@@ -232,7 +232,7 @@ function WideExplainer({ onSignIn, onPicture }: Props) {
     const element = sectionOf(key);
     if (!element) return;
     // Show the selection as soon as the button is pressed, even during a smooth scroll.
-    setView((old) => key === "gain" ? { ...old, nav: key } : { ...old, nav: key, [key]: step });
+    setView((old) => (key === "gain" ? { ...old, nav: key } : { ...old, nav: key, [key]: step }));
     ask(feed.current, pictureOf(key, step));
     const top = topOf(element) + (element.offsetHeight - window.innerHeight) * fraction;
     hold(top);
@@ -276,11 +276,7 @@ function WideExplainer({ onSignIn, onPicture }: Props) {
             </button>
           ))}
         </nav>
-        <button
-          type="button"
-          className="primary small"
-          onClick={returnToSignIn}
-        >
+        <button type="button" className="primary small" onClick={returnToSignIn}>
           Sign in
         </button>
       </header>

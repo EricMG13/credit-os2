@@ -45,7 +45,7 @@ export function Closing({ onSignIn }: { onSignIn: () => void }) {
         <ul className="limits">
           {LIMITS.map(([label, sentence]) => (
             <li key={label}>
-              <b>{label}</b>{" "}{sentence}
+              <b>{label}</b> {sentence}
             </li>
           ))}
         </ul>
