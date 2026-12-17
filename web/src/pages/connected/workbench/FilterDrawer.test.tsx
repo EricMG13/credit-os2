@@ -108,7 +108,7 @@ it("groups both covenant headroom ranges under Market & Risk", async () => {
   const drawer = within(await open());
   fireEvent.click(drawer.getByRole("tab", { name: "Market & Risk" }));
   const covenants = within(drawer.getByRole("group", { name: "Covenant tests" }));
-  for (const unit of ["×", "%"]) {
+  for (const unit of ["×", "pp"]) {
     const bound = within(covenants.getByRole("group", { name: `Covenant headroom (${unit})` }));
     expect(bound.getByRole("textbox", { name: /minimum/ })).toBeVisible();
     expect(bound.getByRole("textbox", { name: /maximum/ })).toBeVisible();
