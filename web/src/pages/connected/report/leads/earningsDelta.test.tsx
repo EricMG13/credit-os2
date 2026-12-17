@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { entry, section, table } from "../overview/rows.fixture";
-import { renderModulePage } from "../answerKey.fixture";
+import { northbridge, renderModulePage } from "../answerKey.fixture";
 import { EarningsDeltaLead } from "./earningsDelta";
 import {
   bridges,
@@ -1210,6 +1210,66 @@ const BRIDGE_ROWS = [
   ["Disposal", "-10", "US$m", "Reported."],
   ["Revenue FY2024", "110", "US$m", "Reported."],
 ];
+
+it.each([false, true])(
+  "U15-05 identifies an unreconciled bridge without suppressing results or a readable bridge (readable bridge: %s)",
+  (readable) => {
+    const refused = section(
+      "Chart data: revenue variance",
+      60,
+      table(62, STEPS, [...BRIDGE_ROWS.slice(0, 3), ["Revenue FY2024", "116", "US$m", "x"]]),
+    );
+    const pair = northbridge("CP-1B").sections.find(({ heading }) => heading === RESULTS);
+    if (!pair) throw new Error("Northbridge proof handoff is missing the Results section.");
+    const source = delta(
+      ...(readable ? [steps(BRIDGE_ROWS, "Chart data: EBITDA variance")] : []),
+      refused,
+      pair,
+    );
+    const digest = "b".repeat(64);
+    source.output.sha256 = digest;
+    render(modulePage(source, "CP-1B", "Earnings changes"));
+    const resultsTable = within(regionNamed("Results"));
+    expect(resultsTable.getByText("$2,100m")).toBeVisible();
+    expect(resultsTable.getByText("$2,250m")).toBeVisible();
+    expect(resultsTable.getByText("+$150m")).toBeVisible();
+    const bridge = within(regionNamed("Variance bridge"));
+    const waterfalls = bridge.queryAllByRole("img", { name: /^Waterfall,/u });
+    expect(waterfalls).toHaveLength(readable ? 1 : 0);
+    if (readable) {
+      const marks = [...(waterfalls[0]?.querySelectorAll("rect[data-label]") ?? [])];
+      expect(marks.map((mark) => mark.getAttribute("data-label"))).toEqual([
+        "Revenue FY2023",
+        "Organic growth",
+        "Disposal",
+        "Revenue FY2024",
+      ]);
+      expect(marks[1]).toHaveAttribute("data-to", "120");
+      expect(marks[2]).toHaveAttribute("data-to", "110");
+    }
+    fireEvent.click(
+      bridge.getByRole("button", { name: /sources.*gap|sources for revenue variance/iu }),
+    );
+    const pane = within(screen.getByRole("dialog"));
+    expect(
+      pane.getByText(
+        "This page did not draw the variance bridge because its steps do not add up to its closing figure.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      `/report/run#evidence/run%2FCP-1B~${digest}-62`,
+    );
+    fireEvent.click(pane.getByRole("button", { name: "Close" }));
+
+    expect(bridge.queryByText("–", { exact: true })).toBeNull();
+    const gap =
+      /no (?:reconciled )?(?:variance )?bridge|(?:bridge|variance) (?:is )?(?:unavailable|not drawn|could not be drawn|does not reconcile)|(?:could not|did not) draw (?:the )?variance bridge|(?:steps|amounts) do not add up/iu;
+    expect(bridge.getAllByText(gap)).toHaveLength(1);
+    expect(bridge.getByText(gap)).toBeVisible();
+  },
+);
 
 describe("EarningsDeltaLead with a variance bridge", () => {
   const GOOD = BRIDGE_ROWS;

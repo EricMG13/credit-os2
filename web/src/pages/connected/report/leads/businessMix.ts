@@ -138,7 +138,8 @@ export function revenueMovement(row: Amount) {
     currentPeriod: row.period,
     priorValue: row.comparison.figure,
   });
-  const growth = ((row.amount.value - row.comparison.value) / row.comparison.value) * 100;
+  // Subtract the written amounts before converting for the plotted position.
+  const growth = (Number(difference) / row.comparison.value) * 100;
   const approximate = row.amount.approximate || row.comparison.approximate;
   return text && Number.isFinite(growth)
     ? { text: approximate ? `≈${text}` : text, growth, difference, approximate }

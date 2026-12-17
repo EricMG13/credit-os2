@@ -264,15 +264,7 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
   const laneCount = Math.max(...placed.map((label) => label.lane)) + 1;
   const bandY = laneCount * LANE + 8;
   const centre = bandY + 8;
-  const issuerSlot = issuerWords(row);
-  const slotWidth = Math.min(
-    width - 2 * PAD,
-    Math.max(150, textWidth(issuerSlot, SIZE.label) + 24),
-  );
-  const height =
-    bandY +
-    BAR +
-    (drawing.issuer === null ? 12 + gapSlotHeight(slotWidth, 20, issuerSlot) + 6 : 34);
+  const height = bandY + BAR + (drawing.issuer === null ? 6 : 34);
   const bandFrom = x(drawing.low);
   const bandTo = x(drawing.high);
   const issuerX = drawing.issuer === null ? null : x(drawing.issuer);
@@ -322,7 +314,6 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
           </text>
         </>
       )}
-      {issuerX === null && <Slot x={PAD} y={centre + 12} width={slotWidth} text={issuerSlot} />}
     </RowSvg>
   );
 }
@@ -411,6 +402,9 @@ function Group({
                     </p>
                   )}
                   <Strip row={row} axis={axis} width={width} />
+                  {row.drawing.kind === "strip" && row.drawing.issuer === null && (
+                    <p className="text-small wrap-anywhere text-text-secondary">{issuerWords(row)}</p>
+                  )}
                 </li>
               ))}
             </ol>
@@ -449,11 +443,7 @@ function PeerTile({
     ),
   ];
   const hasGapSwatch = table.rows.some(
-    (row) =>
-      row.drawing.kind === "gap" ||
-      row.drawing.kind === "conflict" ||
-      (row.drawing.kind === "strip" &&
-        (row.issuer.kind !== "number" || row.median.kind !== "number")),
+    (row) => row.drawing.kind === "gap" || row.drawing.kind === "conflict",
   );
   const legend: LegendEntry[] = [
     ...(hasStrip
