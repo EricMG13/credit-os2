@@ -155,12 +155,20 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
       />
     );
   }
+  if (run.status === "queued" || run.status === "claimed") {
+    return (
+      <p className="text-small text-text-secondary">
+        {run.status === "queued"
+          ? "This briefing run is queued for execution."
+          : "This briefing run is in progress."}{" "}
+        Refresh to check progress.
+      </p>
+    );
+  }
   if (!result) {
     return (
       <p className="text-small text-text-secondary">
-        {run.status === "queued" || run.status === "claimed"
-          ? "This briefing run is queued for execution. Refresh to check progress."
-          : "No briefing output recorded for this run yet."}
+        No briefing output recorded for this run yet.
       </p>
     );
   }

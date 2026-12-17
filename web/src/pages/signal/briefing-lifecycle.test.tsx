@@ -27,6 +27,38 @@ const details = () => Response.json({ ...record, runs: [] });
 const saved = () => within(screen.getByRole("region", { name: "Saved briefings" }));
 const panel = () => within(screen.getByRole("region", { name: "Briefing run details" }));
 
+it.each([
+  ["queued", "Queued", /queued for execution/iu],
+  ["claimed", "Running", /(?:is running|in progress)/iu],
+] as const)("U21-06 matches the %s run badge and its explanation", async (status, label, copy) => {
+  const server = serve(currentWith());
+  server.replies.set(LIST, listed);
+  server.replies.set(DETAIL, () => Response.json({
+    ...record,
+    runs: [
+      {
+        id: "201",
+        briefing_id: record.id,
+        triggered_by: "Mara L",
+        status,
+        created_at: "2026-12-05T10:01:00Z",
+        finished_at: null,
+        error_code: null,
+        withheld: false,
+        result: null,
+      },
+    ],
+  }));
+  showLive("#/signal/main/briefings");
+  await screen.findByRole("heading", { name: record.name });
+  const active = panel();
+  expect(await active.findByText(label, { exact: true })).toBeVisible();
+  expect(active.getByText(copy)).toBeVisible();
+  if (status === "claimed") expect(active.queryByText(/queued for execution/iu)).toBeNull();
+  expect(active.getByRole("button", { name: /^Refresh$/u })).toBeEnabled();
+  expect(active.queryByText("Nothing material")).toBeNull();
+});
+
 it("clears the selected details when a successful refresh reports an empty list", async () => {
   const server = serve(currentWith());
   server.replies.set(LIST, listed);
