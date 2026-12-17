@@ -2971,9 +2971,22 @@ def _cunits(rid: str, nano: int, **kw: Any) -> Emit:
 
 
 def _timeout_script(scenario: str) -> list[Step]:
-    from tests.model._compaction import START_CP8
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
 
     start = Emit(wire("session.compaction_start", START_CP8))
+    empty_id_start = Emit(
+        wire("session.compaction_start", {**START_CP8, "compactionAttemptId": ""})
+    )
+
+    def empty_id_done(nano: int) -> Emit:
+        used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": nano}}
+        return Emit(
+            wire(
+                "session.compaction_complete",
+                {**COMPLETE_CP8, "compactionAttemptId": "", "compactionTokensUsed": used},
+            )
+        )
+
     summary = _cunits("summary", 5_000_000, inputTokens=100, outputTokens=10)
     generation = _cunits("generation", 20_000_000, inputTokens=7, outputTokens=2)
     complete = _compaction_done(5_000_000)
@@ -3008,6 +3021,14 @@ def _timeout_script(scenario: str) -> list[Step]:
             complete,
             generation,
         ],
+        "empty_id_conflict": [
+            empty_id_start,
+            empty_id_done(4_000_000),
+            empty_id_start,
+            summary,
+            empty_id_done(5_000_000),
+            generation,
+        ],
         "duplicate": [start, summary, complete, _cunits("summary", 20_000_000)],
         "incomplete_credits": [
             start,
@@ -3031,6 +3052,7 @@ def _timeout_script(scenario: str) -> list[Step]:
         ("unreadable", (None, None, (None, None))),
         ("mismatch", (None, None, (None, None))),
         ("conflicting_completion", (None, None, (None, None))),
+        ("empty_id_conflict", (None, None, (None, None))),
         ("duplicate", (None, None, (None, None))),
         ("incomplete_credits", (None, None, (None, None))),
     ],
