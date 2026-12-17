@@ -107,6 +107,7 @@ describe("final audit: connected intake", () => {
           "discards your browser draft",
         );
       await purpose();
+      expect(screen.getByText("The purpose decides which modules run.")).toBeVisible();
       if (advanced) chooseControl("Run form level", "advanced");
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -557,13 +558,16 @@ describe("final audit: connected intake", () => {
     expect(
       screen.getByRole("radio", { name: "Lite credit assessment" }).closest("[data-rac]"),
     ).toHaveTextContent("Explore only · Review available");
-    expect(
-      screen.getByRole("radio", { name: "Full credit assessment" }).closest("[data-rac]"),
-    ).toHaveTextContent("Full walkthrough · USD 0.00");
+    const full = screen
+      .getByRole("radio", { name: "Full credit assessment" })
+      .closest("[data-rac]");
+    expect(full).toHaveTextContent("Full walkthrough");
+    expect(full).not.toHaveTextContent(/USD/);
+    expect(full).toHaveTextContent("Not yet timed");
     expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     expect(
       screen.getByRole("radio", { name: "Full credit assessment" }),
-    ).toHaveAccessibleDescription(/Full walkthrough · USD 0.00/);
+    ).toHaveAccessibleDescription(/Full walkthrough/);
     const limits = screen.getByText(/^A no-cost test can complete/);
     expect(limits).toBeVisible();
     expect(limits).toHaveTextContent("a first Full credit assessment with northbridge-filing.txt");

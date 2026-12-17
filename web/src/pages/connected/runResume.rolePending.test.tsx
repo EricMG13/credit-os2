@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunProgress } from "./RunProgress";
-import { CostRolePending, CostVisibility } from "./costVisibility";
 
 const RUN_ID = "20261124-210000-01";
 const NEW_RUN_ID = "20261124-220000-02";
@@ -64,24 +62,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The account's role, as ConnectedApp provides it: read pending, then an Admin. */
-function Role({
-  pending,
-  admin,
-  children,
-}: {
-  pending: boolean;
-  admin: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <CostVisibility.Provider value={admin}>
-      <CostRolePending.Provider value={pending}>{children}</CostRolePending.Provider>
-    </CostVisibility.Provider>
-  );
-}
-
-it("an Admin's resume approval waits for the role read and then sends the cap shown", async () => {
+it("resume approval submits immediately once checked and sends no X-Shown-Cap", async () => {
   let posted: Headers | undefined;
   vi.stubGlobal(
     "fetch",
@@ -97,7 +78,6 @@ it("an Admin's resume approval waits for the role read and then sends the cap sh
             status: "queued",
             resumed_from: RUN_ID,
             retained_modules: [],
-            cap: "20",
           }),
         );
       }
@@ -106,26 +86,16 @@ it("an Admin's resume approval waits for the role read and then sends the cap sh
     }),
   );
   const onNavigate = vi.fn();
-  const view = (pending: boolean, admin: boolean) => (
-    <Role pending={pending} admin={admin}>
-      <RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />
-    </Role>
-  );
-  const { rerender } = render(view(true, false));
+  render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />);
   fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
   const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
   fireEvent.click(await within(dialog).findByRole("checkbox"));
   const approve = within(dialog).getByRole("button", { name: "Approve and resume run" });
-  expect(approve).toBeDisabled();
-  expect(within(dialog).getByText(/Checking your account/)).toBeVisible();
-
-  rerender(view(false, true));
-  await waitFor(() => {
-    expect(approve).toBeEnabled();
-  });
+  expect(approve).toBeEnabled();
+  expect(within(dialog).queryByText(/Checking your account/)).toBeNull();
   fireEvent.click(approve);
   await waitFor(() => {
     expect(onNavigate).toHaveBeenCalledWith(`/run/${NEW_RUN_ID}`);
   });
-  expect(posted?.get("X-Shown-Cap")).toBe("20");
+  expect(posted?.has("X-Shown-Cap")).toBe(false);
 });
