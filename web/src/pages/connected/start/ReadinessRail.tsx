@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
-import { Figure, Tile } from "../report/overview/Tile";
+import { Tile } from "../report/overview/Tile";
 import type { ReadinessRow } from "./intake";
 import type { ModuleReadiness } from "./moduleReadiness";
 import { StagePipeline } from "./StagePipeline";
@@ -57,24 +57,15 @@ function useScrolls<T extends HTMLElement>() {
   return { ref, scrolls };
 }
 
-/**
- * The persistent readiness rail: the spending cap as its largest figure (nothing is spent before
- * Submit, so no meter), what Submit still needs, and the run's stages with a mark per module.
- */
+/** The persistent readiness rail: what Submit needs and the run's stages with a mark per module. */
 export function ReadinessRail({
   rows,
-  cap,
-  capTitle,
   pathway,
   modules,
   source,
   stagesInReview = false,
-  showCap = true,
 }: {
   rows: readonly ReadinessRow[];
-  /** The selected pathway's cap as the page shows it, "USD 30.00"; null when unavailable. */
-  cap: string | null;
-  capTitle: string;
   /** The pathway's name, as the cards show it. */
   pathway: string;
   modules: ModuleReadiness;
@@ -84,8 +75,6 @@ export function ReadinessRail({
    * form): the rail's own Modules tile then shows only from xl, so the stages are drawn once.
    */
   stagesInReview?: boolean;
-  /** False for an account that may not see costs: no cap tile and no "Unavailable". */
-  showCap?: boolean;
 }) {
   const needsId = useId();
   const { ref, scrolls } = useScrolls<HTMLElement>();
@@ -98,28 +87,8 @@ export function ReadinessRail({
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={scrolls ? 0 : undefined}
     >
-      <Tile
-        span={12}
-        label={showCap ? "Spending cap and what Submit needs" : "What Submit needs"}
-        className="cs-ops-card gap-3 p-4 sm:p-5"
-      >
+      <Tile span={12} label="What Submit needs" className="cs-ops-card gap-3 p-4 sm:p-5">
         <h2 className="text-h4 font-medium text-text-primary">Readiness</h2>
-        {showCap && (
-          <div className="flex flex-col gap-1">
-            <p className="text-caption text-text-small-strong">{capTitle}</p>
-            {cap ? (
-              <>
-                {/* On the review the sheet's own cost figure is the page's one metric. */}
-                <Figure className={cx(stagesInReview ? "text-h4" : "text-metric", "font-medium")}>
-                  {cap}
-                </Figure>
-                <p className="text-small text-text-small-strong">{`Cap · ${pathway}`}</p>
-              </>
-            ) : (
-              <p className="text-small text-text-small-strong">Unavailable</p>
-            )}
-          </div>
-        )}
         <div className="flex flex-col gap-1">
           <p id={needsId} className="text-caption text-text-small-strong">
             Before Submit
