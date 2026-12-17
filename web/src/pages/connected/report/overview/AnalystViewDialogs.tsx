@@ -1,0 +1,157 @@
+import { useId, useState, type ReactNode } from "react";
+import { Alert } from "@/components/alert/Alert";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { TextArea } from "../../../signal/parts/TextArea";
+import { settle, type Outcome } from "./analystView";
+
+const NOTE_LIMIT = 2000;
+
+/** One modal write: the dialog stays open, with what was typed, while the service refuses. */
+function WriteDialog({
+  title,
+  action,
+  valid,
+  send,
+  onDone,
+  onClose,
+  children,
+}: {
+  title: string;
+  action: string;
+  valid: boolean;
+  send: () => Promise<object>;
+  onDone: (outcome: Outcome) => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const submit = () => {
+    setBusy(true);
+    setRefusal(null);
+    void settle(send).then((outcome) => {
+      setBusy(false);
+      if (outcome.kind === "refused") setRefusal(outcome.text);
+      else onDone(outcome);
+    });
+  };
+  return (
+    <ModalOverlay
+      isOpen
+      isDismissable
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal className="sm:max-w-160">
+        <Dialog aria-labelledby={titleId}>
+          <form
+            noValidate
+            className="flex flex-col gap-5 p-5 sm:p-6"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (valid && !busy) submit();
+            }}
+          >
+            <h2 id={titleId} className="font-display text-h3 text-text-primary">
+              {title}
+            </h2>
+            {children}
+            {refusal === null ? null : <Alert tone="error" title={refusal} />}
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button color="secondary" onPress={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" isDisabled={!valid || busy}>
+                {action}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+export function NoteDialog({
+  folder,
+  send,
+  onDone,
+  onClose,
+}: {
+  folder: string;
+  send: (text: string) => Promise<object>;
+  onDone: (outcome: Outcome) => void;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const valid = text.length >= 1 && text.length <= NOTE_LIMIT && confirmed;
+  return (
+    <WriteDialog
+      title="Add note"
+      action="Save"
+      valid={valid}
+      send={() => send(text)}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      <TextArea
+        label="Note"
+        hint="Plain text, 1 to 2,000 characters."
+        rows={5}
+        value={text}
+        onChange={setText}
+        name={`note-${folder}`}
+      />
+      <label className="flex items-start gap-2 text-small text-text-primary">
+        <input
+          type="checkbox"
+          className="mt-1 size-4"
+          checked={confirmed}
+          onChange={(event) => {
+            setConfirmed(event.target.checked);
+          }}
+        />
+        This note holds only public information
+      </label>
+    </WriteDialog>
+  );
+}
+
+export function WithdrawDialog({
+  title,
+  reasonOptional,
+  send,
+  onDone,
+  onClose,
+}: {
+  title: string;
+  reasonOptional: boolean;
+  send: (reason: string) => Promise<object>;
+  onDone: (outcome: Outcome) => void;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const trimmed = reason.trim();
+  return (
+    <WriteDialog
+      title={title}
+      action="Withdraw"
+      valid={reasonOptional || trimmed !== ""}
+      send={() => send(trimmed)}
+      onDone={onDone}
+      onClose={onClose}
+    >
+      <Input
+        label="Reason"
+        hint={reasonOptional ? "Optional." : "A reason is needed."}
+        value={reason}
+        onChange={setReason}
+      />
+    </WriteDialog>
+  );
+}

@@ -57,6 +57,7 @@ import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
+import { AnalystViewRow } from "./report/overview/AnalystViewRow";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { NewsStrip } from "./report/overview/NewsStrip";
@@ -432,6 +433,7 @@ function Overview({
         <div className="min-w-0">
           <Bento animate={animate}>
             <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
+            {!snapshot.preview && <AnalystViewRow folder={run.folder} />}
             <OverviewCreditGauges {...props} />
             <JudgementRow {...props} view={judgementView} />
             <StructureRow {...props} />
