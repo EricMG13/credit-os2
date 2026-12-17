@@ -88,6 +88,8 @@ def create_tables(db: sqlite3.Connection) -> None:
 
 
 def idea(db: sqlite3.Connection, idea_id: int) -> Idea:
+    if not _positive_id(idea_id):
+        raise LookupError("Idea not found.")
     row = db.execute(
         "SELECT id, owner_id, title, topic_ids, state, rev, created_at, updated_at"
         " FROM ideas WHERE id = ?",
@@ -142,7 +144,7 @@ def _check_text(text: str, field: str, limit: int, *, allow_line_feed: bool = Fa
 
 
 def _positive_id(value: object) -> bool:
-    return type(value) is int and value >= 1
+    return type(value) is int and 1 <= value < 2**63
 
 
 def _topic_list(topic_ids: Sequence[int]) -> tuple[int, ...]:
@@ -207,7 +209,7 @@ def create_idea(
     return Idea(row[0], owner_id, title, topics, "draft", 1, stamp, stamp)
 
 
-def add_version(
+def add_version(  # noqa: PLR0913 - signature fixed by plan Task 4
     db: sqlite3.Connection,
     idea_id: int,
     *,
@@ -225,12 +227,12 @@ def add_version(
         "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at)"
         " SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id = ?"
         " RETURNING id, n",
-        (idea_id, text, json.dumps(keys), updated.updated_at, idea_id),
+        (current.id, text, json.dumps(keys), updated.updated_at, current.id),
     ).fetchone()
-    return updated, ThesisVersion(row[0], idea_id, row[1], text, keys, updated.updated_at)
+    return updated, ThesisVersion(row[0], current.id, row[1], text, keys, updated.updated_at)
 
 
-def set_title(
+def set_title(  # noqa: PLR0913 - signature fixed by plan Task 4
     db: sqlite3.Connection, idea_id: int, *, rev: int, actor_id: int, title: str, now: datetime
 ) -> Idea:
     current = _writable_idea(db, idea_id, actor_id, rev)
@@ -238,7 +240,7 @@ def set_title(
     return _update(db, replace(current, title=title), now)
 
 
-def set_topics(
+def set_topics(  # noqa: PLR0913 - signature fixed by plan Task 4
     db: sqlite3.Connection,
     idea_id: int,
     *,
@@ -259,7 +261,7 @@ def publish(
     if current.state != "draft":
         raise InvalidTransition("Only a draft can be published.")
     has_version = db.execute(
-        "SELECT 1 FROM thesis_versions WHERE idea_id = ? LIMIT 1", (idea_id,)
+        "SELECT 1 FROM thesis_versions WHERE idea_id = ? LIMIT 1", (current.id,)
     ).fetchone()
     if has_version is None:
         raise NoVersion("Publishing requires a thesis version.")
