@@ -143,7 +143,12 @@ function cellRender(
     delta: (figure) => <Delta figure={figure} />,
     state: (row) =>
       row.state === "Delivered" ? null : (
-        <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>
+        <StatusChip
+          role={STATE_ROLE[row.state] ?? null}
+          className="max-2xl:h-auto max-2xl:gap-1 max-2xl:px-1 max-2xl:text-caption max-2xl:leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+        >
+          {row.state}
+        </StatusChip>
       ),
     ...(context.completeness
       ? {

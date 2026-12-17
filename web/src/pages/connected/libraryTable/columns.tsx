@@ -88,9 +88,13 @@ function textCell(
     if (value === null) return missing(render, row, field);
     const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
     return (
-      <span className="inline-flex min-w-0 flex-col items-start xl:flex-row xl:items-center xl:gap-2 xl:whitespace-nowrap">
-        <span className="max-xl:max-w-20 max-xl:wrap-anywhere">{value}</span>
-        {row.stale ? <StaleMark /> : null}
+      <span className="flex w-fit min-w-0 items-center gap-1 whitespace-nowrap 2xl:gap-2">
+        <span className="flex min-w-0 flex-col items-start leading-4 2xl:flex-row 2xl:items-center 2xl:gap-2">
+          <span title={value} className="max-xl:text-caption max-2xl:max-w-20 max-2xl:truncate">
+            {value}
+          </span>
+          {row.stale ? <StaleMark /> : null}
+        </span>
         {note ? render.gap?.(row, field, note.reason, true) : null}
       </span>
     );
@@ -140,7 +144,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       sortable: true,
       pinned: true,
       cell: issuerCell((display) => (
-        <span className="inline-flex items-center gap-1 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-24 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
+        <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
           {render.expand(display)}
           {render.reportFolder ? (
             <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
@@ -160,7 +164,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       cell: issuerCell((display) => {
         const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
         return (
-          <span className="inline-flex flex-col items-start whitespace-nowrap max-2xl:[&>[data-role]]:h-auto max-2xl:[&>[data-role]]:max-w-28 max-2xl:[&>[data-role]]:py-0.5 max-2xl:[&>[data-role]]:leading-4 max-2xl:[&>[data-role]]:whitespace-normal 2xl:flex-row 2xl:items-center 2xl:gap-2">
+          <span className="inline-flex flex-col items-start whitespace-nowrap 2xl:flex-row 2xl:items-center 2xl:gap-2">
             <span className="max-w-28 truncate leading-4 2xl:max-w-44" title={report}>
               {report}
             </span>
@@ -220,10 +224,15 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
         !row.nextEvent ? (
           nextEventWords(render, row)
         ) : (
-          <span className="inline-grid items-center gap-x-1 whitespace-nowrap leading-4 max-2xl:grid-cols-[auto_1fr] max-2xl:[&>:nth-child(-n+2)]:col-span-full max-2xl:[&>:nth-child(2)]:max-w-28 2xl:inline-flex 2xl:gap-2">
-            <span>{asOfDate(row.nextEvent.date)}</span>
-            <span title={row.nextEvent.label} className="max-w-32 truncate 2xl:max-w-40">
-              {row.nextEvent.label}
+          <span className="inline-flex min-w-0 items-center whitespace-nowrap leading-4 xl:gap-1 2xl:gap-2">
+            <span className="flex min-w-0 flex-col leading-4 max-xl:text-caption 2xl:flex-row 2xl:gap-2">
+              <span>{asOfDate(row.nextEvent.date)}</span>
+              <span
+                title={row.nextEvent.label}
+                className="max-w-24 truncate xl:max-w-28 2xl:max-w-40"
+              >
+                {row.nextEvent.label}
+              </span>
             </span>
             {qualified(render, row)}
             {row.nextEvent.href !== undefined && render.nextSource?.(row)}

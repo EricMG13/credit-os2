@@ -121,6 +121,18 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
       await aRow.getByTitle("Last good read of the RV book").waitFor();
       await aRow.getByRole("button", { name: /^Date qualified,/ }).waitFor();
       await aRow.getByRole("button", { name: /^Show source for the next event/ }).waitFor();
+      if (width === 1024) {
+        const heights = await Promise.all(
+          [aRow, bRow, gRow, dRow].map((row) =>
+            row.evaluate((el) => el.getBoundingClientRect().height),
+          ),
+        );
+        assert.deepEqual(
+          heights,
+          [36, 36, 36, 36],
+          "G-19 issuer rows match the Library scroll window",
+        );
+      }
       assert.equal(await aRow.getByText(/^(Delivered|Partial|Unverified)$/).count(), 0);
       assert.equal(await bRow.getByText("Partial").count(), 1);
       await gRow.getByRole("link", { name: /Gamma Regional/ }).waitFor();
