@@ -19,6 +19,7 @@ import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
+import { checkDesignGrillS1 } from "./design-grill-proof-s1.mjs";
 import { checkDesignGrillS5 } from "./design-grill-proof-s5.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
@@ -35,6 +36,7 @@ import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
 import { checkDesignGrillS3a1a } from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
+import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -3341,6 +3343,12 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} DG S3a-1b Run progress and Record no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a1b", checkDesignGrillS3a1b),
+  );
+  test(`${brand} DG-S1 trends proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s1", checkDesignGrillS1),
+  );
 }
 
 async function checkMotionWithFinishedRun(channel, envName, slice, check) {
