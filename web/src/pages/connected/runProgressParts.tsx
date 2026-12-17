@@ -7,8 +7,7 @@ import { Missing } from "@/components/gap/Missing";
 import { Skeleton } from "@/components/gap/Skeleton";
 import type { PipelineNode, PipelineStage, PipelineState } from "@/components/pipeline";
 import { TextLink } from "../run/TextLink";
-import { useCostRolePending, useShowCosts } from "./costVisibility";
-import type { ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
+import type { ModuleStep, ModuleWord } from "../run/slice-activity";
 import {
   getContext,
   moduleName,
@@ -19,10 +18,9 @@ import {
   type Summary,
 } from "./api";
 import { field, label as fieldLabel } from "./layout";
-import { Figure, GapNote, Well } from "./report/overview/Tile";
+import { Figure, Well } from "./report/overview/Tile";
 import { byStage } from "./report/stages";
 import { asOfDate } from "./runFigures";
-import { CapBandKey, CapReading, Meter } from "./runMeter";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
 import { comparisonHistoryLine } from "./start/plain";
 import { errorText } from "./useResource";
@@ -47,15 +45,6 @@ type ResumePreview = {
   accepted_modules: string[];
   remaining_modules: string[];
   ordered_modules: string[];
-  // The five figures below are sent to an Admin (and with sign-in off) only.
-  cap?: string;
-  cap_ceiling?: string;
-  previous_cap?: string;
-  hold?: string;
-  estimated_remaining?: string | null;
-  estimate_note: string;
-  previous_spent?: string | null;
-  previous_unsettled?: string | null;
   prior: { id: string; as_of: string; pathway: string } | null;
   prior_history?: Summary["prior_history"];
   overflow_count?: Summary["overflow_count"];
@@ -72,7 +61,6 @@ export type ResumeAccepted = {
   status: string;
   resumed_from: string;
   retained_modules: string[];
-  cap: string;
 };
 
 function getResumePreview(id: string, signal?: AbortSignal): Promise<ResumePreview> {
@@ -82,14 +70,10 @@ function getResumePreview(id: string, signal?: AbortSignal): Promise<ResumePrevi
 function approveResume(
   id: string,
   body: { approved: true; digest: string; submitted_by?: string },
-  shownCap: string | undefined,
 ): Promise<ResumeAccepted> {
   return request<ResumeAccepted>(`/api/runs/${encodeURIComponent(id)}/resume`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(shownCap === undefined ? {} : { "X-Shown-Cap": shownCap }),
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
 }
@@ -125,13 +109,6 @@ export function useCanPrepare(): boolean {
     };
   }, [signInOn]);
   return signInOn ? canPrepare : true;
-}
-
-function formatUsd(raw: string): string {
-  const trimmed = raw.trim();
-  if (/^\d+$/.test(trimmed)) return `${trimmed}.00`;
-  if (/^\d+\.\d$/.test(trimmed)) return `${trimmed}0`;
-  return trimmed;
 }
 
 /** Quiet provenance notice on a run resumed from an earlier stopped run. */
@@ -171,42 +148,6 @@ export function ResumedNotice({
           ))}
         </ul>
       )}
-    </Well>
-  );
-}
-
-function BudgetStat({
-  term,
-  value,
-  emptyLabel = "Unavailable",
-  note,
-  emphasis = false,
-}: {
-  term: string;
-  value: string | null;
-  emptyLabel?: string;
-  note?: string;
-  emphasis?: boolean;
-}) {
-  return (
-    <Well
-      className={
-        emphasis
-          ? "flex flex-col gap-1 border border-brand-200 bg-brand-50 p-3"
-          : "flex flex-col gap-1 border border-border-hairline p-3"
-      }
-    >
-      <p
-        className={emphasis ? "text-caption text-text-primary" : "text-caption text-text-tertiary"}
-      >
-        {term}
-      </p>
-      {value !== null ? (
-        <Figure className="text-h4 font-medium">{value}</Figure>
-      ) : (
-        <p className="text-small font-medium text-text-secondary">{emptyLabel}</p>
-      )}
-      {note && <p className="text-caption text-text-tertiary">{note}</p>}
     </Well>
   );
 }
@@ -266,8 +207,6 @@ function ResumeModalBody({
 }) {
   const nameErrorId = useId();
   const [plan, setPlan] = useState<ResumePreview>();
-  const showCosts = useShowCosts();
-  const rolePending = useCostRolePending();
   const [previewError, setPreviewError] = useState<string>();
   const [submitError, setSubmitError] = useState<string>();
   const [approved, setApproved] = useState(false);
@@ -324,7 +263,7 @@ function ResumeModalBody({
             Resume stopped run
           </h2>
           <p className="text-small text-text-secondary">
-            Checking accepted modules and calculating the remaining budget…
+            Checking accepted modules and preparing the resume plan…
           </p>
         </div>
         <Skeleton lines={4} />
@@ -340,30 +279,18 @@ function ResumeModalBody({
   const trimmedName = submittedBy.trim();
   const nameValid = plan.actor_locked || isAnalystName(trimmedName);
   const showNameError = !plan.actor_locked && (nameTouched || trimmedName !== "") && !nameValid;
-  const canSubmit = approved && nameValid && !rolePending;
-  // An Admin (or sign-in off) approves a cap the page shows; any other account approves the
-  // summary without a figure and the service binds the cap itself.
-  const shownCap = showCosts ? plan.cap : undefined;
-  const formattedCap = shownCap === undefined ? undefined : formatUsd(shownCap);
+  const canSubmit = approved && nameValid;
   const historyLine = comparisonHistoryLine(plan);
-  const unsettled =
-    showCosts && plan.previous_unsettled && Number(plan.previous_unsettled) > 0
-      ? `Includes USD ${formatUsd(plan.previous_unsettled)} unsettled or unknown`
-      : undefined;
 
   async function handleApprove() {
     if (!plan || !canSubmit || submitting) return;
-    if (showCosts && shownCap === undefined) {
-      setSubmitError("The resume summary did not state its spending cap. Reload and try again.");
-      return;
-    }
     setSubmitting(true);
     setSubmitError(undefined);
     const body: { approved: true; digest: string; submitted_by?: string } = plan.actor_locked
       ? { approved: true, digest: plan.digest }
       : { approved: true, digest: plan.digest, submitted_by: trimmedName };
     try {
-      const accepted = await approveResume(runId, body, shownCap);
+      const accepted = await approveResume(runId, body);
       setSubmitting(false);
       onApproved(accepted);
     } catch (failure: unknown) {
@@ -398,36 +325,9 @@ function ResumeModalBody({
         </p>
       </div>
 
-      {formattedCap !== undefined && plan.hold !== undefined && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <BudgetStat term="Fresh spending cap" value={`USD ${formattedCap}`} emphasis />
-          <BudgetStat term="Single-call hold" value={`USD ${formatUsd(plan.hold)}`} />
-          <BudgetStat
-            term="Estimated remaining"
-            value={
-              typeof plan.estimated_remaining === "string"
-                ? `USD ${formatUsd(plan.estimated_remaining)}`
-                : null
-            }
-            emptyLabel="Not measured"
-            note={plan.estimate_note ? serviceText(plan.estimate_note, plan.pathway) : undefined}
-          />
-          <BudgetStat
-            term="Previous run spent"
-            value={
-              typeof plan.previous_spent === "string"
-                ? `USD ${formatUsd(plan.previous_spent)}`
-                : null
-            }
-            emptyLabel="Unavailable"
-            note={typeof plan.previous_spent === "string" ? unsettled : undefined}
-          />
-        </div>
-      )}
-
       <div className="grid gap-3 sm:grid-cols-2">
         <ModuleBreakdownPanel
-          title={showCosts ? "Skipped (already accepted, USD 0.00)" : "Skipped (already accepted)"}
+          title="Skipped (already accepted)"
           modules={plan.accepted_modules}
           pathway={plan.pathway}
           tone="gray"
@@ -485,9 +385,8 @@ function ResumeModalBody({
             }}
           />
           <span>
-            {formattedCap === undefined
-              ? "I approve resuming this run on the same source files (already-accepted modules will be skipped without re-paying)."
-              : `I approve resuming this run on the same source files with a fresh spending cap of USD ${formattedCap} (already-accepted modules will be skipped without re-paying).`}
+            I approve resuming this run on the same source files (already-accepted modules will be
+            skipped without re-paying).
           </span>
         </label>
       </div>
@@ -498,11 +397,6 @@ function ResumeModalBody({
         </Alert>
       )}
 
-      {rolePending && (
-        <p role="status" className="text-small text-text-secondary">
-          Checking your account before this run can be approved…
-        </p>
-      )}
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Button
           type="button"
@@ -665,80 +559,6 @@ export function stoppedAt(steps: readonly ModuleStep[]): {
     names: modules.filter((step) => step.state === "Interrupted").map((step) => step.name),
     detail: null,
   };
-}
-
-/** The header band of the pipeline tile: spend first in reading order, beside the title from lg up. */
-export const HEADER_GRID = "grid gap-2 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start";
-export const HEADER_BLOCK = "grid min-w-0 gap-2 lg:col-start-1 lg:row-start-1";
-export const SPEND_BLOCK = "min-w-0 lg:col-start-2 lg:row-start-1";
-
-type SpendParts = { cap: string | null; settled: string | null; held: string | null };
-
-/**
- * Spend against the cap: the amount "of" the cap, one meter, then settled and reserved as two
- * items. The full sentence is the meter's text for assistive technology only.
- */
-export function SpendBlock({
-  spend,
-  parts,
-  label = "Spend",
-}: {
-  spend: RunFigure;
-  parts: SpendParts;
-  label?: string;
-}) {
-  const metered = spend.value !== null && spend.bar !== null;
-  return (
-    <section aria-label={label} className={SPEND_BLOCK}>
-      <Well className="flex flex-col gap-2 p-3">
-        <p className="text-caption text-text-tertiary">Spend against the cap</p>
-        {spend.value !== null && (
-          <p className="flex flex-wrap items-baseline gap-x-2 text-small text-text-secondary">
-            <Figure className="text-h3 font-medium">{spend.value}</Figure>
-            {metered && parts.cap !== null && (
-              <span>
-                of <Figure className="text-text-secondary">{parts.cap}</Figure>
-              </span>
-            )}
-          </p>
-        )}
-        {spend.value === null ? (
-          <GapNote>{spend.bar === null ? spend.note : "Spend is not known"}</GapNote>
-        ) : spend.bar === null ? (
-          <span className="text-small text-text-tertiary">{spend.note}</span>
-        ) : (
-          <>
-            <div className="flex items-center gap-2">
-              <Meter
-                value={spend.bar.value}
-                max={spend.bar.max}
-                name="Spend against cap"
-                valueText={spend.bar.label}
-                limit
-              />
-              <CapReading value={spend.bar.value} max={spend.bar.max} />
-            </div>
-            <CapBandKey />
-            {parts.settled !== null && parts.held !== null && (
-              <dl className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-secondary">
-                {[
-                  ["Settled", parts.settled],
-                  ["Reserved or unknown", parts.held],
-                ].map(([term, value]) => (
-                  <div key={term} className="flex items-baseline gap-1.5">
-                    <dt>{term}</dt>
-                    <dd>
-                      <Figure className="text-caption">{value}</Figure>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </>
-        )}
-      </Well>
-    </section>
-  );
 }
 
 /** How long the run has been going, as its record states it: numerals in mono, units in text. */
