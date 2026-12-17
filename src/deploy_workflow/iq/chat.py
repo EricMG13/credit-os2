@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from threading import Condition
 from typing import Literal
 from uuid import uuid4
 
@@ -14,6 +15,8 @@ from deploy_workflow.accounts.store import utc_text
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
 _SAVEPOINT = "iq_chat_write"
+_MAX_EVENTS = 500
+_MAX_WAITERS = 4
 _ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
 _TRANSITIONS = {
     "saved": ("sending", "failed", "stopped"),
@@ -85,6 +88,20 @@ class Event:
     message_id: int | None
     kind: str
     body: str
+
+
+@dataclass(frozen=True)
+class Batch:
+    events: tuple[Event, ...]
+    last_seq: int
+    more: bool
+
+
+@dataclass(frozen=True)
+class AdminRead:
+    admin_id: int
+    at: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -229,6 +246,90 @@ def _append_event(
         (session_id, message_id, kind, body, at, session_id),
     ).fetchone()
     return Event(row[0], message_id, kind, body)
+
+
+def events_after(
+    db: sqlite3.Connection, session_id: str, after: int, limit: int = _MAX_EVENTS
+) -> Batch:
+    """Read one page after the exclusive cursor, preserving the stored bodies."""
+    if limit < 1:
+        raise ValueError("The event page limit must be positive.")
+    page_size = min(limit, _MAX_EVENTS)
+    rows = db.execute(
+        """SELECT seq, message_id, kind, body FROM events
+            WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?""",
+        (session_id, after, page_size + 1),
+    ).fetchall()
+    events = tuple(Event(row[0], row[1], row[2], row[3]) for row in rows[:page_size])
+    return Batch(events, events[-1].seq if events else after, len(rows) > page_size)
+
+
+def last_seq(db: sqlite3.Connection, session_id: str) -> int:
+    seq: int = db.execute(
+        "SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = ?", (session_id,)
+    ).fetchone()[0]
+    return seq
+
+
+def log_admin_read(
+    db: sqlite3.Connection, admin_id: int, session_id: str, reason: str, *, now: datetime
+) -> None:
+    """Record one authorised read in the caller's transaction."""
+    db.execute(
+        "INSERT INTO admin_reads (admin_id, session_id, reason, at) VALUES (?, ?, ?, ?)",
+        (admin_id, session_id, reason, utc_text(now)),
+    )
+
+
+def admin_reads(db: sqlite3.Connection, session_id: str) -> tuple[AdminRead, ...]:
+    rows = db.execute(
+        "SELECT admin_id, at, reason FROM admin_reads WHERE session_id = ? ORDER BY rowid",
+        (session_id,),
+    )
+    return tuple(AdminRead(row[0], row[1], row[2]) for row in rows)
+
+
+class Waiters:
+    """Coordinate event polling between commits without holding a database handle."""
+
+    def __init__(self) -> None:
+        self._condition = Condition()
+        self._generations: dict[str, int] = {}
+        self._accounts: dict[int, int] = {}
+
+    def generation(self, session_id: str) -> int:
+        with self._condition:
+            return self._generations.get(session_id, 0)
+
+    def bump(self, session_id: str) -> None:
+        """Notify pollers after the transaction that added an event commits."""
+        with self._condition:
+            self._generations[session_id] = self._generations.get(session_id, 0) + 1
+            self._condition.notify_all()
+
+    def wait(self, session_id: str, seen: int, seconds: float) -> int:
+        with self._condition:
+            self._condition.wait_for(
+                lambda: self._generations.get(session_id, 0) > seen, timeout=seconds
+            )
+            return self._generations.get(session_id, 0)
+
+    def enter(self, account_id: int) -> bool:
+        with self._condition:
+            count = self._accounts.get(account_id, 0)
+            if count >= _MAX_WAITERS:
+                return False
+            self._accounts[account_id] = count + 1
+            return True
+
+    def leave(self, account_id: int) -> None:
+        """Release a slot acquired by a successful enter."""
+        with self._condition:
+            count = self._accounts[account_id]
+            if count == 1:
+                del self._accounts[account_id]
+            else:
+                self._accounts[account_id] = count - 1
 
 
 def _state_event(db: sqlite3.Connection, answer: Message, rev: int, at: str) -> Event:
