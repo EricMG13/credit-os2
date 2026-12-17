@@ -151,7 +151,7 @@ it("mounts the heatmap chip immediately and retains its identity as preceding ch
 
   fireEvent.click(screen.getByRole("button", { name: "Select scope and period" }));
   expect(group.getAllByRole("button")).toEqual([
-    group.getByRole("button", { name: "Remove filter Sector · Telecoms" }),
+    group.getByRole("button", { name: "Remove filter Scope · Sector · Telecoms" }),
     group.getByRole("button", { name: "Remove filter Q4 2025 · FY" }),
     heat,
     group.getByRole("button", { name: "Clear all" }),
@@ -165,7 +165,7 @@ it("applies each removal in the click and focuses the next chip, previous chip, 
   fireEvent.click(screen.getByRole("button", { name: "Select heatmap cell" }));
   fireEvent.click(screen.getByRole("button", { name: "Select scope and period" }));
   const group = within(screen.getByRole("group", { name: "Active filters" }));
-  const scopeChip = group.getByRole("button", { name: "Remove filter Sector · Telecoms" });
+  const scopeChip = group.getByRole("button", { name: "Remove filter Scope · Sector · Telecoms" });
   const periodChip = group.getByRole("button", { name: "Remove filter Q4 2025 · FY" });
   const heatChip = group.getByRole("button", { name: heatmapName });
 

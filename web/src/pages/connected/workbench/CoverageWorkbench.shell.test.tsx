@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askAhead } from "../ahead";
 import { Coverage } from "../Coverage";
@@ -142,8 +142,8 @@ it("applies scope, reference and period independently and clears all selections"
     "Standing · CLO",
   ]);
   fireEvent.click(screen.getByRole("option", { name: "Standing · CLO" }));
-  await choose(/Period\*?$/, "Q3 2024 · 9M");
-  await choose(/Period\*?$/, "Q4 2024 · FY");
+  await choose(/Period\*?$/, "9M Q3-24");
+  await choose(/Period\*?$/, "FY24");
   expect(within(screen.getByRole("row", issuerRow)).getAllByText("–")).toHaveLength(7);
   expect(query()).toMatchObject({
     scope: { kind: "sector", values: ["Industrials"] },
@@ -161,6 +161,49 @@ it("applies scope, reference and period independently and clears all selections"
   });
   expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
 });
+
+it.each(["scope", "reference"] as const)(
+  "removes only the %s selector for overlapping CLO chips",
+  async (remove) => {
+    fetcher.mockResolvedValueOnce(
+      envelope({
+        ...meta,
+        portfolios: [{ key: "clo", label: "CLO", portfolioScope: "standing" }],
+        periods: [...meta.periods, "LTM:2024-Q3"],
+      }),
+    );
+    render(<Coverage />);
+    await screen.findByRole("table", { name: "Monitor Summary Table" });
+    await choose(/Scope\*?$/, "Standing · CLO");
+    await choose(/Recommendation reference\*?$/, "Standing · CLO");
+    const group = within(screen.getByRole("group", { name: "Active filters" }));
+    const scope = group.getByRole("button", { name: /Remove.*scope.*CLO/i });
+    const ref = group.getByRole("button", { name: /Remove.*recommendation reference.*CLO/i });
+    await choose(/Period\*?$/, "LTM Q3-24");
+    expect(query()).toMatchObject({
+      scope: { kind: "portfolio", portfolioScope: "standing", key: "clo" },
+      recommendationReference: { kind: "standing", key: "clo" },
+      periodKey: "LTM:2024-Q3",
+    });
+    const target = remove === "scope" ? scope : ref;
+    target.focus();
+    fireEvent.click(target);
+    await waitFor(() => {
+      expect(query()).toMatchObject({
+        scope: remove === "scope"
+          ? { kind: "all" }
+          : { kind: "portfolio", portfolioScope: "standing", key: "clo" },
+        recommendationReference: remove === "reference"
+          ? { kind: "none" }
+          : { kind: "standing", key: "clo" },
+        periodKey: "LTM:2024-Q3",
+      });
+    });
+    // Removing the first chip focuses the surviving reference. Removing the second focuses Period.
+    const next = remove === "scope" ? ref : group.getByRole("button", { name: /Remove.*LTM Q3-24/ });
+    await waitFor(() => expect(next).toHaveFocus());
+  },
+);
 it.each([
   ["hint", "rev-2"],
   ["metadata fallback", null],
@@ -217,11 +260,16 @@ it.each([
     </PreviewReport>,
   );
   const empty = await screen.findByRole("region", { name: "No published runs yet" });
+  expect(within(empty).getByText("Coverage fills in as runs are published.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
   expect(within(empty).getByRole("link")).toHaveTextContent(
     readOnly || preview ? "Open the Library" : "Start a run",
   );
   expect(report).toHaveBeenLastCalledWith(preview);
+  if (preview) {
+    expect(screen.getAllByText(/retained test data/i)).toHaveLength(1);
+    expect(screen.getByText(/run actions are unavailable/i)).toBeVisible();
+  }
 });
 it("clears a scope with zero matches", async () => {
   window.history.replaceState(null, "", "/coverage?issuer=unmatched");
@@ -229,6 +277,7 @@ it("clears a scope with zero matches", async () => {
   render(<Coverage />);
   await closeLinkedInspector();
   const empty = await screen.findByRole("region", { name: "No issuers match current filters" });
+  expect(within(empty).getByText("Change or clear the filters.")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Start a run" })).not.toBeInTheDocument();
   fireEvent.click(within(empty).getByRole("button", { name: "Clear all" }));

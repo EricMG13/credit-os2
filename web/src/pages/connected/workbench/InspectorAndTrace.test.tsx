@@ -14,6 +14,7 @@ const operands = [
   { module: "CP-1", output: "CP-1.md", sha256: hash },
   { exactNumerator: "13", exactDenominator: "4", issuerKey: "name:Acme (ACME US)" },
   { metric: m, period: "FY2024", value: "4.88", unit_kind: "multiple", unit_raw: "US$m" },
+  { metric: m, period: "FY2024", value: "3.2549", unit: "x", source: "FY2024 credit metrics" },
   { written_heading: "Net sales", raw_text: "7940", unit_kind: "money", unit_raw: "USD millions" },
   { raw_text: "0.59", written_heading: "Gross margin fraction", unit: "" },
   { raw_text: "Not supplied: no margin", unit: "%", gap_reason: "Not supplied: no margin" },
@@ -21,7 +22,7 @@ const operands = [
   { issuerKey: "id:tdg", issuerName: "id:tdg", value: "3.10" },
   { issuerKey: "id:tdg / BL4793859", value: "2.10" },
   { issuerKey: "a", issuerName: "CP-10-linked borrowing", value: "1.50" },
-  ...Array.from({ length: 44 }, (_, value) => ({ issuerKey: String(value), value })),
+  ...Array.from({ length: 43 }, (_, value) => ({ issuerKey: String(value), value })),
 ];
 const z: string[] = [];
 const l = { runSectors: z, runStates: z, portfolios: z, watchlists: z, periods: z, totalCount: 2 };
@@ -30,7 +31,7 @@ const meta = {
   taxonomy: { l1: z, l2: ["Industrials"], deskGroup: z },
   recReferences: [{ kind: "standing", key: "clo", label: "CLO" }],
 };
-const cp1 = { ratio: { [m]: { value: "3.25", unit: "x", origin: "computed" } } };
+const cp1 = { ratio: { [m]: { value: "3.2549", unit: "x", origin: "computed" } } };
 const ratings = [{ agency: "S&P", symbol: "B+", date: "2024-09-30", watch: "*-" }];
 const rec = { status: "proposed", finalRecommendation: "Modest OW", cp1, ratings };
 const iss = {
@@ -106,10 +107,13 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(d.getAllByText("B+")).toHaveLength(2);
   expect(d.getByTitle("on watch *-")).toBeVisible();
   shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating"]);
+  expect(d.queryByText("3.2549x")).toBeNull();
+  expect(d.queryByRole("link", { name: "Open full report →" })).toBeNull();
   expect(d.getAllByText("–")).toHaveLength(9);
   const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
   expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
-  const trigger = btn("Trace", d);
+  const trigger = btn("Trace for Key credit ratios", d);
+  expect(trigger).toHaveClass("min-h-8", "min-w-8");
   const [tf, rf] = [vi.spyOn(trigger, "focus"), vi.spyOn(row, "focus")];
   press(trigger);
   const trace = await screen.findByRole("dialog", { name: "Trace" });
@@ -117,6 +121,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(await td.findByText("1–50 of 54")).toBeVisible();
   shown(td, ["Research questions-derived measure", "CP-10-linked borrowing", "Acme", /^0\.59$/]);
   shown(td, [hash, "CP-1 · CP-1.md", "Exact fraction 13 / 4", /4\.88x/, /7940 USD millions/]);
+  shown(td, ["FY2024 · 3.2549x", "FY2024 credit metrics"]);
   expect(td.getAllByText("tdg")).toHaveLength(2);
   expect(trace).not.toHaveTextContent(/US\$m|ACME US|id:tdg|BL4793859|CP-DR|CP-L10|0\.59%|margin%/);
   expect(trace).toHaveTextContent(/2\.50.*Estimated.*net interest.*Short credit snapshot-derived/);
@@ -233,6 +238,25 @@ it.each([
     />,
   );
   expect(await screen.findByText(expected)).toBeVisible();
+});
+
+it.each([0, 1])("does not paginate a trace with %i operands", async (totalOperands) => {
+  const operands = totalOperands === 0 ? [] : [{ metric: "Published leverage", value: "3.2549" }];
+  render(
+    <TraceDrawer
+      traceId="short-trace"
+      snapshotRevision="rev"
+      peers={[]}
+      localTrace={{ formula: "Original sources", operands }}
+      onClose={vi.fn()}
+    />,
+  );
+  const trace = within(await screen.findByRole("dialog", { name: "Trace" }));
+  expect(await trace.findByText(totalOperands === 0 ? "No operands on this page." : "3.2549"))
+    .toBeVisible();
+  expect(trace.queryByRole("button", { name: "Previous" })).toBeNull();
+  expect(trace.queryByRole("button", { name: "Next" })).toBeNull();
+  expect(trace.queryByText(/of [01]$/)).toBeNull();
 });
 
 it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {

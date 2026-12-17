@@ -8,7 +8,7 @@ import type { QueryPayload } from "./workbenchTypes";
 const labels = {
   ok: "",
   empty: "No Signal stories in scope",
-  stale: "Stale cached projection",
+  stale: "Signal stories may be out of date",
   locked: "Signal locked",
   disconnected: "Signal disconnected",
   disabled: "Signal disabled",

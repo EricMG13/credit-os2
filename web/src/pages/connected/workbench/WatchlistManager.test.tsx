@@ -187,7 +187,9 @@ it.each(["scope", "recommendationReference"] as const)("clears deleted saved %s"
   await screen.findByRole("button", { name: "Watchlists (1)" });
   if (field === "recommendationReference") {
     await apply();
-    await screen.findByRole("button", { name: "Remove filter Watchlist · Focus" });
+    await screen.findByRole("button", {
+      name: "Remove filter Recommendation reference · Watchlist · Focus",
+    });
     expect(queries().at(-1)?.[field]).toEqual(selected);
   }
   await open(1);

@@ -18,8 +18,8 @@ const MODES = [
   ["market_1m", "Market Δ1M Price (pts)", "pts"],
 ] as const;
 const M = "text-text-small-strong";
-const LI =
-  "grid grid-cols-[minmax(7rem,1.2fr)_minmax(6rem,1.4fr)_auto_auto] items-center gap-3 py-1.5";
+const PLOT_COLUMNS =
+  "grid grid-cols-[minmax(5rem,1.2fr)_minmax(3rem,1.4fr)_auto_auto] gap-x-3";
 export const fmtGrid = (v: string | number | null | undefined, u: string) =>
   serviceText(displayNumber(v == null ? null : String(v), u, "grid"));
 export const rowCcy = (r: QueryRow) =>
@@ -150,11 +150,11 @@ function barEl(mid: string | null, max: number, neg: boolean) {
   const n = mid === null ? NaN : Number(mid);
   if (!Number.isFinite(n)) return null;
   if (n === 0) return <span className="w-0" style={{ width: "0%" }} />;
-  const pct = Math.min(100, Math.max(4, Math.round((Math.abs(n) / max) * (neg ? 50 : 100))));
+  const pct = (Math.abs(n) / max) * (neg ? 50 : 100);
   const st = { left: `${String(!neg ? 0 : n < 0 ? 50 - pct : 50)}%`, width: `${String(pct)}%` };
   return (
     <span
-      className={`absolute top-0 h-full rounded-full ${n < 0 ? "bg-chart-4" : "bg-text-link"}`}
+      className={`absolute top-0 h-full rounded-full ${n < 0 ? "bg-chart-4" : "bg-chart-1"}`}
       style={st}
     />
   );
@@ -220,19 +220,20 @@ export function MonitorSectorChartCard(
 
   const nums = items.flatMap((i) => (i.median ? [Number(i.median)] : [])).filter(Number.isFinite);
   const neg = nums.some((v) => v < 0);
-  const maxMag = Math.max(1, ...nums.map(Math.abs));
+  const maxMag = Math.max(0, ...nums.map(Math.abs));
   const excl = p.monitor?.excludedCount ?? p.rows.length - eligible.length;
-  const n1 = !p.rvLoaded && "RV Book not loaded — grouped by run sector";
+  const n1 = !p.rvLoaded && "Grouped by run sector";
   const n2 = excl > 0 && `${String(excl)} unverified or preview excluded`;
   const note = [n1, n2].filter(Boolean).join(" · ");
   const trace = (sector: string, id?: string, detail = "") => (
     <MonitorTrace id={id} label={`${serviceText(sector)} ${label}${detail}`} onTrace={p.onTrace} />
   );
   const lis = items.map(({ sector, count, median: mid, display, traceId }) => (
-    <li key={sector} className={LI}>
-      <span className="font-medium text-text-primary">{serviceText(sector)}</span>
+    <li key={sector} className="col-span-full grid grid-cols-subgrid items-center py-1.5">
+      <span className="font-medium wrap-anywhere text-text-primary">{serviceText(sector)}</span>
       <span aria-hidden="true" className="relative h-2 rounded-full bg-surface-subtle">
         {barEl(mid, maxMag, neg)}
+        {neg && <span className="absolute inset-y-0 left-1/2 w-px bg-text-small-strong" />}
       </span>
       <span className={`flex items-center justify-end gap-1.5 text-right ${mid ? "" : M}`}>
         {mid ? serviceText(display) : "–"}
@@ -246,7 +247,7 @@ export function MonitorSectorChartCard(
   return (
     <WorkbenchBentoCard
       title="Sector fundamentals"
-      subtitle={`${label} · n ≥ 3`}
+      subtitle="At least 3 comparable issuers per metric"
       kind="chart"
       expandRevealsDetail
       expanded={p.expanded}
@@ -256,7 +257,10 @@ export function MonitorSectorChartCard(
         <Chips label="Sector metric" items={modes} v={active} set={setMode} />
         {note && <p className={`text-caption ${M}`}>{note}</p>}
         <div ref={plotRef} data-plot-width={plotWidth}>
-          <ul className="divide-y divide-border-hairline text-small tabular-nums">{lis}</ul>
+          {neg && <p className={`text-caption ${M}`}>Zero baseline</p>}
+          <ul className={`${PLOT_COLUMNS} divide-y divide-border-hairline text-small tabular-nums`}>
+            {lis}
+          </ul>
         </div>
         {p.expanded && (
           <div className="border-t border-border-hairline pt-3">

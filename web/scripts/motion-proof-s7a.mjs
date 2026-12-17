@@ -433,7 +433,10 @@ async function coverageProof(page, endpoint, reduced) {
     for (const outside of [false, true]) {
       await button.click();
       await inspector.getByRole("heading", { name: "Northbridge Synthetic Group" }).waitFor();
-      const traceButton = inspector.getByRole("button", { name: "Trace", exact: true });
+      const traceButton = inspector.getByRole("button", {
+        name: "Trace for Key credit ratios",
+        exact: true,
+      });
       const nestedOpener = await traceButton.elementHandle();
       try {
         const nestedBaseline = await shield(page, nestedOpener);
