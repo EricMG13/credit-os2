@@ -415,3 +415,24 @@ it("gives a 5-year 2029-2033 refinancing span a readable minWidth inside its scr
   const otherAmount = within(tile).getByText("$1,493m");
   expect(otherAmount.className).toContain("whitespace-nowrap");
 });
+
+// U16-02: years the module states no row for share one compact explanation on screen; each year
+// still holds its place on the axis and keeps its "No row stated" meaning in the figure's reading.
+it("U16-02 gives missing years one shared No row stated explanation and keeps each year's meaning in the reading", () => {
+  const spaced = MARKDOWN.replace("| FY2027 | 1,250 |", "| FY2029 | 1,250 |");
+  render(refinancingPage(made(spaced)));
+  const tile = screen.getByRole("region", { name: "Refinancing need" });
+  const figure = within(tile).getByRole("img");
+  // The empty years keep their places on the real time axis, with no bars and no gap marks.
+  expect(slots(figure).map(([year]) => year)).toEqual(["FY2026", "FY2027", "FY2028", "FY2029"]);
+  expect(slots(figure)[1]).toEqual(["FY2027", []]);
+  expect(slots(figure)[2]).toEqual(["FY2028", []]);
+  // On screen the explanation is stated once, not once per missing year.
+  expect(tile.textContent?.match(/No row stated/gi) ?? []).toHaveLength(1);
+  // Each missing year's meaning stays available to assistive technology and trace.
+  expect(figure).toHaveAccessibleName(/FY2027: no row stated/i);
+  expect(figure).toHaveAccessibleName(/FY2028: no row stated/i);
+  // The stated rows and their amounts are unchanged.
+  expect(figure).toHaveAccessibleName(/FY2026: debt maturing 500, committed resources 300/);
+  expect(figure).toHaveAccessibleName(/FY2029: debt maturing 1,250/);
+});
