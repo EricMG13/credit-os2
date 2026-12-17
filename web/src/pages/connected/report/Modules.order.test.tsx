@@ -160,7 +160,9 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   fireEvent.click(
     within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
       // G-6
-      name: /^Sources · 1 limitation/,
+      // U-15 (f4c9ba721): the empty ranked and outlook slots count as gaps, so the name reads 2 gaps;
+      // the limitation is still reached in the drawer below.
+      name: /^Sources · 2 gaps/,
     }),
   ); // G-8
   expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
