@@ -132,7 +132,8 @@ section holds.
   3. `test_s3_unbounded_default_width_is_refused_before_writing`: patches the host default
      (`HOST_MODULE_WIDTH`) to `None`, as well as `MODULE_WIDTH`.
 
-  No other edit to the answer key is allowed.
+  No other edit to the answer key is allowed. Ruled by the coordinator (D1317), following from
+  the owner's D1313.
 
 ## Decisions
 
