@@ -332,9 +332,50 @@ def test_idle_release_leaves_an_inflight_sdk_call_alone(tmp_path, monkeypatch):
         session = opening.result()
         ticks[0] = 122.0
         await host.release_idle()
-        assert client.stopped == 0
-        await session.disconnect()
-        ticks[0] = 183.0
+        assert client.stopped == 1
+        with pytest.raises(runtime.RuntimeDied):
+            await session.disconnect()
+
+    try:
+        host.run(probe()).result(WAIT_S)
+    finally:
+        host.close()
+
+
+def test_a_connected_idle_session_does_not_pin_the_client(tmp_path, monkeypatch):
+    ticks = [0.0]
+    monkeypatch.setattr(runtime, "monotonic", lambda: ticks[0])
+    host = Runtime(_factory(), tmp_path, {}, idle_s=60)
+
+    async def probe():
+        client = cast(ScriptedClient, await asyncio.create_task(host.client_for(7, LUNA)))
+        await asyncio.sleep(0)  # client_for's done callback runs, as on a live loop
+        session = await client.create_session()
+        await session.send("q")
+        ticks[0] = 61.0
+        await host.release_idle()
+        assert client.stopped == 1
+
+    try:
+        host.run(probe()).result(WAIT_S)
+    finally:
+        host.close()
+
+
+def test_a_failed_disconnect_does_not_pin_the_client(tmp_path, monkeypatch):
+    ticks = [0.0]
+    monkeypatch.setattr(runtime, "monotonic", lambda: ticks[0])
+    host = Runtime(_factory(), tmp_path, {}, idle_s=60)
+
+    async def probe():
+        client = cast(ScriptedClient, await asyncio.create_task(host.client_for(7, LUNA)))
+        await asyncio.sleep(0)  # client_for's done callback runs, as on a live loop
+        session = await client.create_session()
+        await session.send("q")
+        session._raw.disconnect = AsyncMock(side_effect=ValueError("x"))
+        with pytest.raises(ValueError):
+            await session.disconnect()
+        ticks[0] = 61.0
         await host.release_idle()
         assert client.stopped == 1
 
@@ -573,3 +614,15 @@ def test_idle_release_leaves_an_acquiring_task_alone(host, monkeypatch):
         assert client.stopped == 0
 
     host.run(probe()).result(WAIT_S)
+
+
+def test_hosted_wrappers_keep_the_wrapped_attributes(host):
+    client = _client(host)
+    session = host.run(client.create_session()).result(WAIT_S)
+    assert isinstance(client.sessions, list) and session.sent == []
+    host.run(session.send("q")).result(WAIT_S)
+    assert session.sent == ["q"]
+
+
+def test_a_hosted_client_is_hashable(host):
+    assert isinstance(hash(_client(host)), int)

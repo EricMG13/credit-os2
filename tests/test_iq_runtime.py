@@ -381,6 +381,32 @@ def test_a_runtime_that_dies_while_starting_is_runtime_died(
     asyncio.run(probe())
 
 
+@pytest.mark.parametrize("ending", ["stop", "force_stop"])
+def test_a_stopped_sdk_client_never_starts_again(
+    sdk_client: tuple[runtime.IqClient, Any], ending: str
+) -> None:
+    client, sdk = sdk_client
+    sdk.stop = AsyncMock()
+    sdk.force_stop = AsyncMock()
+
+    async def probe() -> None:
+        await client.start()
+        await getattr(client, ending)()
+        with pytest.raises(runtime.RuntimeDied):
+            await client.start()
+        with pytest.raises(runtime.RuntimeDied):
+            await client.create_session(**_options())
+        with pytest.raises(runtime.RuntimeDied):
+            await client.resume_session("s1", **_options(resume=True))
+
+    asyncio.run(probe())
+    sdk.start.assert_awaited_once()
+    getattr(sdk, ending).assert_awaited_once()
+    sdk.create_session.assert_not_awaited()
+    sdk.get_session_metadata.assert_not_awaited()
+    sdk.resume_session.assert_not_awaited()
+
+
 def test_resume_never_lets_the_sdk_start_an_unhooked_runtime(
     sdk_client: tuple[runtime.IqClient, Any],
 ) -> None:
