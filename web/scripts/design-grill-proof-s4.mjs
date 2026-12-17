@@ -224,3 +224,124 @@ export async function checkDesignGrillS4({ context, endpoint, artifacts, channel
     await checkWindowFocus({ context, endpoint, artifacts, channel, width });
   }
 }
+
+function readableTextLines(nodes) {
+  for (const node of nodes) {
+    const style = getComputedStyle(node);
+    if (style.visibility !== "visible" || Number(style.opacity) === 0) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    if (!rects.length) continue;
+    let left = 0;
+    let right = innerWidth;
+    let top = 0;
+    let bottom = innerHeight;
+    for (let parent = node; parent; parent = parent.parentElement) {
+      const overflow = getComputedStyle(parent);
+      const box = parent.getBoundingClientRect();
+      if (overflow.overflowX !== "visible") {
+        left = Math.max(left, box.left);
+        right = Math.min(right, box.right);
+      }
+      if (overflow.overflowY !== "visible") {
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+      }
+    }
+    if (
+      rects.every(
+        (rect) =>
+          rect.left >= left - 1 &&
+          rect.right <= right + 1 &&
+          rect.top >= top - 1 &&
+          rect.bottom <= bottom + 1,
+      )
+    ) {
+      return new Set(rects.map((rect) => Math.round(rect.top))).size;
+    }
+  }
+  return 0;
+}
+
+export async function checkLibraryNames({ context, endpoint, artifacts, channel, surface }) {
+  const pair = [
+    ["r-alpha", "Northbridge Services International Holdings First Lien plc"],
+    ["r-beta", "Northbridge Services International Holdings Second Lien plc"],
+  ];
+  const names = new Map(pair);
+  const real = FIXTURE.catalogue.real.map((entry) => {
+    const name = names.get(entry.id);
+    return name ? { ...entry, name, issuer: name } : entry;
+  });
+  const documentName =
+    "Ridge_2025_Annual_Report_with_Audited_Consolidated_Financial_Statements_and_Schedules.pdf";
+  const evidenceUrl = "/report/run-ridge#evidence";
+  const document = {
+    issuerName: "Kestrel Ridge",
+    documentName,
+    source: "SEC EDGAR",
+    issuerKey: "ridge-key",
+    runFolder: "run-ridge",
+    documentType: "pdf",
+    runAsOf: "2026-11-20",
+    date: "2026-11-01",
+    evidenceUrl,
+  };
+  for (const [theme, width] of CASES.filter(([, width]) => width !== 1280)) {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((value) => localStorage.setItem("credit-os:theme", value), theme);
+      await page.route("**/connected/library", (route) =>
+        route.fulfill({ json: { ...FIXTURE, catalogue: { real } } }),
+      );
+      await page.route("**/connected/library/evidence", (route) =>
+        route.fulfill({ json: { totalCount: 1, documents: [document] } }),
+      );
+      const url = new URL(surface === "issuers" ? "/" : "/?tab=evidence", endpoint);
+      await page.goto(url.href);
+      await page.locator(`html[data-theme="${theme}"]`).waitFor();
+      await page.evaluate(() => window.document.fonts.ready);
+
+      if (surface === "issuers") {
+        const grid = page.getByRole("grid", { name: "Library", exact: true });
+        const views = page.getByRole("group", { name: "Library table view" });
+        await views.getByRole("button", { name: "Credit metrics", exact: true }).waitFor();
+        for (const view of ["Credit metrics", "Status & schedule"]) {
+          await views.getByRole("button", { name: view, exact: true }).press("Enter");
+          for (const [folder, name] of pair) {
+            const link = grid.getByRole("link", { name, exact: true });
+            assert.equal(await link.getAttribute("href"), `/report/${folder}`);
+            assert.equal(await link.count(), 1);
+            await link.focus();
+            assert.equal(await link.evaluate((el) => el === window.document.activeElement), true);
+            const text = page.getByText(name, { exact: true });
+            await text.first().waitFor();
+            assert.ok(
+              (await text.evaluateAll(readableTextLines)) > 0,
+              `${view} · ${theme} · ${width}px: ${name} must be readable with its link focused`,
+            );
+          }
+        }
+      } else {
+        const table = page.getByRole("region", { name: "Evidence hub table" });
+        const link = table.getByRole("link", { name: documentName, exact: true });
+        assert.equal(await link.getAttribute("href"), evidenceUrl);
+        await link.focus();
+        assert.equal(await link.evaluate((el) => el === window.document.activeElement), true);
+        const text = link.getByText(documentName, { exact: true }).or(link);
+        assert.ok(
+          (await text.evaluateAll(readableTextLines)) > 1,
+          `${theme} · ${width}px: filename must wrap without clipping`,
+        );
+      }
+    } finally {
+      await page.screenshot({
+        path: path.join(artifacts, `${channel}-u12-${surface}-${theme}-${width}.png`),
+      });
+      await page.close();
+    }
+  }
+}

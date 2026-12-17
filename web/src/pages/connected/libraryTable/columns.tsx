@@ -147,7 +147,11 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
         <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
           {render.expand(display)}
           {render.reportFolder ? (
-            <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
+            <IssuerNameLink
+              name={display.row.issuer}
+              folder={render.reportFolder(display.row)}
+              revealClipped
+            />
           ) : (
             <span data-text title={display.row.issuer} className="truncate">
               {display.row.issuer}
