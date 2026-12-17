@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import pytest
 from library_fixtures import make_run
@@ -203,6 +204,21 @@ def _read_replies(case, runs):
     }
 
 
+def _compare_matched_write_replies(left, right, run, note, *, who):
+    # Keep the notes in place for the publication transitions that follow.
+    replies = []
+    for case in (left, right):
+        issuer = _issuer(case.unmatched(), run)
+        assigned = case.assign(issuer["topic"], issuer)
+        withdrawn = case.withdraw(note["id"], 0, who=who, reason=REASON)
+        _error(assigned, 409, "source_matched")
+        error = _error(withdrawn, 409, "revision_conflict", fields=("current",))
+        assert error["current"] == {"id": note["id"], "rev": 1, "state": "published"}
+        replies.append((assigned, withdrawn))
+    assert replies[0] == replies[1]
+    return replies[0]
+
+
 def _check_routes(case, status, code, *, who="a", reason=None):
     for method, endpoint, body in ENDPOINTS:
         reply = _error(
@@ -308,9 +324,9 @@ def test_s0_8_private_reviewed_changes_no_issuer_fact(service):
 def test_s0_8_two_histories_differ_only_on_q1(service):
     left, right = service(), service()
     _ok(left.add("Q1"))
-    note = left.add("P1", NOTE, who="b")
-    _ok(note)
-    assert note == right.add("P1", NOTE, who="b")
+    reply = left.add("P1", NOTE, who="b")
+    note = _ok(reply)
+    assert reply == right.add("P1", NOTE, who="b")
     folders = ("P1", "P2", "Q1", "N1", "U1")
     for (who, route), first in _read_replies(left, folders).items():
         second = right.call("GET", route, who=who)
@@ -325,6 +341,7 @@ def test_s0_8_two_histories_differ_only_on_q1(service):
             assert first != second
         else:
             assert first == second
+    _compare_matched_write_replies(left, right, "P2", note, who="b")
     assert left.rows("topics") == right.rows("topics")
     assert left.rows("inputs") == right.rows("inputs")
 
@@ -338,12 +355,18 @@ def _remove_run(case, folder):
 def test_s0_8_after_q1_leaves_nothing_differs(service):
     left, right = service(), service()
     _ok(left.add("Q1"))
+    reply = left.add("P1", NOTE, who="b")
+    note = _ok(reply)
+    assert reply == right.add("P1", NOTE, who="b")
     for case in (left, right):
-        _ok(case.add("P1", NOTE, who="b"))
         _remove_run(case, "Q1")
     assert _read_replies(left, ("P1", "P2", "Q1", "N1", "U1")) == _read_replies(
         right, ("P1", "P2", "Q1", "N1", "U1")
     )
+    _compare_matched_write_replies(left, right, "P2", note, who="b")
+    absent = left.withdraw("r1", 1, run="Q1")
+    _error(absent, 404, "not_found")
+    assert absent == right.withdraw("r1", 1, run="Q1") == left.withdraw(999999, 1)
     assert left.rows("topics") == right.rows("topics")
     with closing(sqlite3.connect(left.iq_path)) as db:
         assert db.execute("SELECT run_id, n, state FROM run_marks").fetchall() == [
@@ -601,7 +624,8 @@ def test_s0_18_library_states(service, monkeypatch, caplog):
             caplog.clear()
             _check_routes(case, 409, "library_unavailable", who="admin")
             reports = [
-                record for record in caplog.records
+                record
+                for record in caplog.records
                 if record.name == "react_frontend.iq" and status in record.getMessage()
             ]
             assert len(reports) == len(ENDPOINTS)
@@ -677,7 +701,8 @@ def test_s0_20_summary_accepted_with_and_without_the_store(service):
     assert good["error"] == "" and good["digest"]
 
 
-def test_s0_21_marks_reads_one_snapshot_during_a_move(service, monkeypatch):
+@pytest.mark.parametrize(("endpoint", "who"), [("/marks", "a"), ("/unmatched", "admin")])
+def test_s0_21_marks_reads_one_snapshot_during_a_move(service, monkeypatch, endpoint, who):
     case = service("named")
     _ok(case.add("P0", NOTE))
     _ok(case.add("P0", FIGURES, who="b"))
@@ -685,7 +710,10 @@ def test_s0_21_marks_reads_one_snapshot_during_a_move(service, monkeypatch):
     listing = case.unmatched()
     (source,) = listing["topics"]
     target = _issuer(listing, "P1")
-    before = case.marks()
+    assert [row["id"] for row in source["inputs"]] == [1, 2]
+    assert target["topic"] is None
+    before = case.call("GET", endpoint, who=who)
+    _ok(before, 200)
     writer = iq_store.Store(case.folder)
     original = iq_store.Store._db
     moved = []
@@ -714,12 +742,16 @@ def test_s0_21_marks_reads_one_snapshot_during_a_move(service, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(iq_store.Store, "_db", interleave)
-        assert case.marks() == before
+        during = case.call("GET", endpoint, who=who)
     assert len(moved) == 1
+    # The reader had already read the topics when the writer committed.
+    assert during == before
     assert case.marks()["issuers"]["P1"] == _badge(
         "note", "b", dashed=True, others=1, has=True, needs=True
     )
-    assert case.unmatched()["topics"] == []
+    after = case.unmatched()
+    assert after["topics"] == []
+    assert _issuer(after, "P1")["topic"] == {"id": 2, "rev": 1, "inputs": 2}
     assert _notes(case, "P1") == [FIGURES, NOTE]
 
 
@@ -799,11 +831,9 @@ def test_s0_25_two_histories_one_reply(service):
         assert _notes(case, "P0") == _notes(case, "R1") == []
         (source,) = case.unmatched()["topics"]
         assert source["key"] == "name:Example P"
-    assert _read_replies(left, ("P0", "P1", "R1")) == _read_replies(
-        right, ("P0", "P1", "R1")
-    )
+    assert _read_replies(left, ("P0", "P1", "R1")) == _read_replies(right, ("P0", "P1", "R1"))
     next_note = left.add("R1", FIGURES, who="b")
-    _ok(next_note)
+    note = _ok(next_note)
     assert next_note == right.add("R1", FIGURES, who="b")
     moves = []
     for case in (left, right):
@@ -819,6 +849,10 @@ def test_s0_25_two_histories_one_reply(service):
     assert moves[0] == moves[1]
     assert left.data() == right.data()
     assert _read_replies(left, ("P0", "R1")) == _read_replies(right, ("P0", "R1"))
+    withdrawn = left.withdraw(note["id"], 1, who="b", reason=REASON)
+    _ok(withdrawn, 200)
+    assert withdrawn == right.withdraw(note["id"], 1, who="b", reason=REASON)
+    assert left.data() == right.data()
 
 
 def test_s0_26_get_routes_issue_no_write(service, monkeypatch):
@@ -867,14 +901,28 @@ def test_s0_26_publisher_scheduler_and_start_up_call_nothing_of_iq(service, monk
 
     monkeypatch.setattr(iq_store, "Store", open_store)
     for name, member in vars(react_frontend.iq).items():
-        if getattr(member, "__module__", None) == react_frontend.iq.__name__:
-            if callable(member) and not isinstance(member, type):
-                monkeypatch.setattr(react_frontend.iq, name, fail)
+        if (
+            getattr(member, "__module__", None) == react_frontend.iq.__name__
+            and callable(member)
+            and not isinstance(member, type)
+        ):
+            monkeypatch.setattr(react_frontend.iq, name, fail)
     case.serve()
     for _ in range(2):
         iq_seed.publish(case.layout, "base")
         update_library.update_library(publisher_case.layout.engine)
-        case.server.scheduler.step()
+    intervals = []
+
+    def wait(seconds):
+        intervals.append(seconds)
+        if len(intervals) == 2:
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(react_frontend.service, "time", SimpleNamespace(sleep=wait))
+        with pytest.raises(KeyboardInterrupt):
+            react_frontend.service._loop(case.server.scheduler)
+    assert intervals == [case.server.scheduler.settings.poll_seconds] * 2
     assert calls == []
     # The dispatcher may inspect non-IQ paths, but normal requests must bypass the route.
     assert _library_replies(case) == before
@@ -903,23 +951,29 @@ def test_s0_27_unadmitted_runs_change_no_reply(service):
     for folder in ("D1", "D2", "D3"):
         iq_seed.hide(right.layout, folder)
     right.serve()
+    notes = {}
     for folder in ("A1", "B1", "C1"):
-        note = left.add(folder, f"Note on {folder}")
-        _ok(note)
-        assert note == right.add(folder, f"Note on {folder}")
+        reply = left.add(folder, f"Note on {folder}")
+        notes[folder] = _ok(reply)
+        assert reply == right.add(folder, f"Note on {folder}")
+        assert "x1" not in reply[2]
     for case in (left, right):
         for folder in ("A1", "B1", "C1"):
             assert _notes(case, folder) == [f"Note on {folder}"]
         listing = case.unmatched()
         assert listing["topics"] == [] and len(listing["issuers"]) == 3
         assert {item["key"] for item in listing["issuers"]} == {
-            "name:Example P", "name:Example P Holdings", "name:Curated P"
+            "name:Example P",
+            "name:Example P Holdings",
+            "name:Curated P",
         }
         assert all(item["topic"]["inputs"] == 1 for item in listing["issuers"])
     routes = ("A1", "B1", "C1", "D1", "D2", "D3")
     replies = _read_replies(right, routes)
     assert replies == _read_replies(left, routes)
     assert all("x1" not in reply[2] for reply in replies.values())
+    writes = _compare_matched_write_replies(left, right, "A1", notes["A1"], who="a")
+    assert all("x1" not in reply[2] for reply in writes)
     assert left.data() == right.data()
     with closing(admission.open_library_ro(right.layout)) as db:
         assert [row[0] for row in db.execute("SELECT issuer_key FROM runs")] == ["id:x1"] * 6
@@ -1046,11 +1100,15 @@ def test_s0_30_legacy_null_is_private(service):
     assert case.rows("inputs") == []
     assert _ok(case.add("N1"))["id"] == "r1"
     marks = case.marks()
+    checked_marks = checked.marks()
     assert marks["runs"]["N1"] == _badge("reviewed", "a", latestRun="N1")
     assert marks["issuers"]["N1"] == _badge(has=False, needs=True)
     for folder in ("P1", "P2", "Q1", "U1"):
         endpoint = f"/inputs?run={folder}"
         assert case.call("GET", endpoint) == checked.call("GET", endpoint)
+        assert json.dumps(marks["runs"][folder]) == json.dumps(checked_marks["runs"][folder])
+    for folder in ("P2", "Q1", "U1"):
+        assert json.dumps(marks["issuers"][folder]) == json.dumps(checked_marks["issuers"][folder])
 
 
 def test_s0_30_failed_rebuild_serves_the_legacy_publication(service, monkeypatch, caplog):
@@ -1194,6 +1252,12 @@ def test_s0_32_refused_store_starts_with_iq_off(service, caplog):
     for who in ("a", "reader", "admin"):
         reason = "not_this_build" if who == "admin" else None
         _check_routes(case, 409, "iq_unavailable", who=who, reason=reason)
+        client = case.clients[who]
+        status, body, headers = client.raw("HEAD", f"{IQ}/inputs")
+        _, _, get_headers = client.raw("GET", f"{IQ}/inputs")
+        assert status == 409 and body == b""
+        assert headers["content-type"] == get_headers["content-type"]
+        assert headers["content-length"] == get_headers["content-length"]
         for method in ("DELETE", "PUT", "PATCH", "OPTIONS"):
             response = case.call(method, "/inputs", who=who)
             payload = _error(response, 409, "iq_unavailable", fields=("reason",) if reason else ())
@@ -1411,7 +1475,9 @@ def test_assign_checks_run_in_the_spec_order(service):
     _error(case.assign(target["topic"], target, targetKey="id:other"), 409, "source_matched")
     conflict = _error(
         case.assign(source, target, sourceRev=0, targetKey="id:other"),
-        409, "revision_conflict", fields=("current",),
+        409,
+        "revision_conflict",
+        fields=("current",),
     )
     assert conflict["current"] == {"source": {"id": 1, "rev": 1}, "target": {"id": 2, "rev": 1}}
     assert case.data() == before
