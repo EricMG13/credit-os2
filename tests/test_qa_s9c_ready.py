@@ -819,6 +819,66 @@ def test_staged_resume_uses_approved_audit_contract(tmp_path, monkeypatch, layer
     assert replay.plan.instructions == prepared.plan.instructions
 
 
+def test_predecessor_staged_hybrid_resume_keeps_the_approved_legacy_contract(tmp_path, monkeypatch):
+    lay, old, prepared = _stopped_hybrid(tmp_path, monkeypatch, layer=False)
+    digest = submissions._resume_digest
+    with monkeypatch.context() as predecessor:
+        # The predecessor bound the same fields without adding the CP-5 pin.
+        predecessor.setattr(
+            submissions, "_resume_digest", lambda data: digest(replace(data, resume_hybrid=None))
+        )
+        plan = submissions.inspect_resume(lay, old.id)
+    accepted = "CP-0 CP-5Q0 CP-1 CP-5Q1 CP-1A CP-5Q1A CP-2 CP-5Q2 CP-3 CP-5Q3 CP-5".split()
+    assert [handoff.module_id for handoff in plan.accepted] == accepted
+    assert plan.remaining == ("CP-6",)
+    new_id = "20261215-000001-02"
+    submissions.stage_resume_files(lay, plan, new_id)
+    out = lay.runs / new_id
+    (out / cpos_launch.RESUME_HYBRID_PIN).unlink()
+    resumed = replace(
+        old,
+        id=new_id,
+        folder=new_id,
+        status="queued",
+        submission="",
+        config=plan.config,
+        digest=plan.digest,
+        prior=plan.prior_choice,
+        cap=str(plan.cap),
+        approved_summary_limits=plan.approved_summary_limits,
+        resumed_from=old.id,
+        retained_modules=tuple(accepted),
+    )
+    new_drop = lay.drops / new_id
+    staged = submissions.staged_resume_approval(lay, resumed, new_drop)
+    assert staged.digest == plan.digest
+    assert staged.resume_hybrid == (True, None)
+    original_parent = prepared.manifest.read_bytes()
+    changed_parent = json.loads(original_parent)
+    changed_parent["cp5_hybrid"] = False
+    prepared.manifest.write_text(json.dumps(changed_parent), encoding="utf-8")
+    with pytest.raises(submissions.Refused):
+        submissions.staged_resume_approval(lay, resumed, new_drop)
+    prepared.manifest.write_bytes(original_parent)
+    monkeypatch.setattr(runs.subprocess, "Popen", lambda *a, env, **k: SimpleNamespace(env=env))
+    child = runs.start(lay, resumed, ("fixture",), resume_hybrid=staged.resume_hybrid)
+    variable = cpos_launch.RESUME_HYBRID_VARIABLE
+    monkeypatch.setenv(variable, child.env[variable])
+    replay = cpos_launch.prepare(
+        new_drop / "context.json",
+        new_drop,
+        out,
+        config=MEDIUM,
+        cap=plan.cap,
+        prior="none",
+        modules=old.modules,
+        high_modules=tuple(BALANCED),
+        resume_hybrid=cpos_launch._launch_resume_hybrid(out),
+    )
+    assert replay.plan.cp5_hybrid and replay.plan.cp5_hybrid_mode is None
+    assert replay.plan.instructions == prepared.plan.instructions
+
+
 @pytest.mark.parametrize("layer", [False, True])
 def test_partial_resume_skips_audit_and_its_intact_cp5_consumer(tmp_path, monkeypatch, layer):
     lay, old, _ = _stopped_hybrid(tmp_path, monkeypatch, layer)

@@ -29,7 +29,13 @@ from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
-from deploy_vii.registry import dependencies, hybrid_dependencies, hybrid_order, is_audit_id
+from deploy_vii.registry import (
+    dependencies,
+    hybrid_dependencies,
+    hybrid_order,
+    is_audit_id,
+    is_layer_audit_id,
+)
 from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
@@ -3564,6 +3570,26 @@ def _staged_signal_origins(
     return origins
 
 
+def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.ResumeHybridPin:
+    """Recover the older approval only from agreeing parent records and staged audit receipts."""
+    parent = layout.runs / record.resumed_from
+    _require_plain_dir(parent, "earlier run folder")
+    plan = _read_old_plan(parent)
+    hybrid, mode = plan.cp5_hybrid, plan.cp5_hybrid_mode
+    identity = json.loads(_read_regular_bytes(parent / "identity.json"))
+    if not isinstance(identity, dict) or (
+        identity.get("cp5_hybrid", False) is not hybrid
+        or identity.get("cp5_hybrid_mode") != mode
+        or mode == "layer"
+        or any(
+            is_layer_audit_id(module) or (not hybrid and is_audit_id(module))
+            for module in record.retained_modules
+        )
+    ):
+        raise Refused("The earlier run's CP-5 contract does not match its approved audit records.")
+    return hybrid, mode
+
+
 def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
     """Verify staged inputs and retain the origin of each legacy attempt bound by the digest."""
     _require_run_id(record.id)
@@ -3630,6 +3656,8 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
             resume_hybrid=resume_hybrid,
         )
     )
+    if resume_hybrid is None and digest == record.digest:
+        resume_hybrid = _predecessor_resume_pin(layout, record)
     return StagedResumeApproval(digest, origins, resume_hybrid)
 
 

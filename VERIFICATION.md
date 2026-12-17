@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — CP-5 layer audits and parallel-run safeguards (#942)
+
+- [Landing record](https://github.com/EricMG13/credit-os2/pull/942) binds the combined patch, independent reviews, cloud gates and browser artifacts to the tested target and candidate.
+- Frozen probes cover late Signal revocation, ambiguous Copilot timeout accounting, hidden audit attribution and predecessor-staged resume. The browser fidelity scope is synthetic accepted output provenance, explicit checker-stop attribution and the legacy run-level stop in Chrome and Edge.
+- Not verified: paid issuer execution or cleanup after the standalone process has exited on a second interrupt.
+
 ## 2026-12-17 — W3 front-page explainer (#793)
 
 - The owner approved landing W3 through #793 under a 2,900-line cap and updating the AI chapter to say “Approve the run summary.” The Start Run ruling supplies the pathway, modules and Submit wording.
@@ -860,16 +866,6 @@ Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first
 Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_projections 0 (after the review fix); 411 tests passed; size 195 + fix. Reviews: mx-precise PASS (equivalence probe 0 mismatches); pre-merge (mx-architect, second account) PASS, Low fixed (9 mypy attr-defined: `finite` imported from rv_dimensions where used); /code-review 3 nits, parked.
 - B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
 - Not verified: full suite (weekly CI).
-
-## 2026-12-07 — Last items B1a1 (#579) and B1a2 (#580): RV Book v3 `Loans` layout, Universe refusal (D356, D382, D400, D401, D430)
-Gates: quality gate 0 (both); targeted pytest 723 passed (B1a1, v2 tests unedited) / 727 passed (B1a2); sweep of 133 rv/market/coverage/snapshot/cp8/sector files 0; sizes 449 and 474 (B1a split from 844 by the plan's default). Reviews: mx-precise PASS (7 deviations ruled acceptable); coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS both; /code-review 8 nits, parked. D430: a Loans book with no Index & Sector RV sheet is accepted.
-- B1.1: agent=mx-feature fix-rounds=0 gates-first-pass=y (split and 3 review Lows by mx-feature, no round counted). B1.4: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the owner's real workbook header rows (synthetic fixtures, S-D2); full suite (weekly CI); no UI change.
-
-## 2026-12-07 — Last items A-b1 (#577) and A-b2 (#578): launcher sector selects, sponsors, tickers, loan checklist (D352–D355, D381, D427–D429)
-Gates: lint, typecheck 0; vitest start + api + ConnectedApp 1088 (A-b1) / 1093 (A-b2) passed; goldens unchanged; A-b1 800 lines (D427 split); `proof:connected` Chrome 158 and Edge 158 pass at 99527a25f and addbf99fb. Reviews: mx-precise FAIL (listed_equity, AK-L11 on Private) → round 1 PASS; pre-merge (mx-architect, second account) FAIL (carried sector shown not sent; carried loans replaced) → round 2 (D428, D429) PASS; /code-review important (rename on a copied run erased sector / loans) → mx-autonomous root cause, round 3 PASS. Lows parked.
-- A3: agent=mx-feature fix-rounds=3 gates-first-pass=y (round 3 via mx-autonomous plan).
-- Not verified: Impeccable on the rendered Issuer details (end of run); live RV Book; AK-L12 server refusal by construction only.
 
 ## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
 Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).

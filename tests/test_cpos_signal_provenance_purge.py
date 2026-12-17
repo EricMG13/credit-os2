@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_cpos_signal_authority_runtime import CUTOFF, _Ad, _ok, _rt, _seed, _upd
+from test_cpos_signal_authority_runtime import CUTOFF, _Ad, _V, _ok, _rt, _seed, _upd
 
 from deploy_vii.registry import dependencies
 from deploy_vii.registry import plan as plan_modules
@@ -472,6 +472,96 @@ def test_revocation_detected_after_second_interrupt_purges_unpublished_request(
     assert isinstance(revoker.exception(timeout=5), hc.SignalAuthorityRevoked)
     assert list(out.glob("requests/CP-0/*/1.response.md"))
     assert not list(out.glob("requests/CP-1/*/1.request.json"))
+
+
+def test_second_revocation_after_interrupted_join_purges_its_own_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, root = tmp_path / "run", tmp_path / "sig"
+    requests = out / "requests"
+    db, ids, store_id = _seed(root)
+    items = {
+        "CP-1": hc.AdmittedSignalItem(ids["n_ok"], "news", "https://ft.com/rss", False, 1, 1),
+        "CP-1A": hc.AdmittedSignalItem(ids["v_ok"], "vendor_email", _V, True, 1, 1),
+    }
+    entered = {module: threading.Event() for module in items}
+    release = {module: threading.Event() for module in items}
+    futures: dict[str, Future[tuple[bytes, str]]] = {}
+    cp0: dict[str, str] = {}
+    purge_calls: list[Path] = []
+    first, second = KeyboardInterrupt("first interrupt"), KeyboardInterrupt("second interrupt")
+
+    def reply(req: tr.TurnRequest, _index: int, _rid: str) -> adapter.AdapterReply:
+        module = json.loads(req.messages[1].text)["module_id"]
+        if module in items:
+            entered[module].set()
+            assert release[module].wait(10), f"test did not release {module}'s provider call"
+        return _ok(tr.ToolCall("write", "write_handoff", {"markdown": _md().decode()}))
+
+    executor = hm.HandoffExecutor(
+        out / "live",
+        adapter=_Ad(reply),
+        cap_usd=Decimal(25),
+        check=lambda _t, _r: (),
+        admitted_signal={
+            module: hc.AdmittedSignalSet(store_id, (item,)) for module, item in items.items()
+        },
+        signal_authority_verifier=cpos.make_signal_authority_verifier(root),
+    )
+    take_off, purge = cpos._ModuleLoop._take_off, cpos._purge_unpublished_on_revocation
+
+    def request_files(module: str) -> list[Path]:
+        return list((requests / module).glob("*/1.request.json"))
+
+    def interrupt_launch(
+        loop: cpos._ModuleLoop, board: cpos._Board, pool: cpos._Threads, width: int
+    ) -> None:
+        take_off(loop, board, pool, width)
+        if items.keys() <= loop.flights.keys():
+            for module in items:
+                futures[module] = loop.flights[module][1]
+                assert entered[module].wait(5), f"{module} did not reach the provider"
+                assert request_files(module)
+            cp0.update(_snapshot(requests / "CP-0"))
+            assert any(name.endswith("/1.response.md") for name in cp0)
+            raise first
+
+    def interrupt_join(_pool: cpos._Threads) -> None:
+        _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
+        release["CP-1"].set()
+        assert isinstance(futures["CP-1"].exception(timeout=5), hc.SignalAuthorityRevoked)
+        assert not futures["CP-1A"].done()
+        raise second
+
+    def purge_locked(loop: cpos._ModuleLoop, *args: Any, **kwargs: Any) -> None:
+        with pytest.raises(RunDirBusy), cpos._single_writer(out):
+            pytest.fail("purge ran without holding the run's single-writer lock")
+        purge_calls.append(loop.directory)
+        purge(loop, *args, **kwargs)
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_take_off", interrupt_launch)
+    monkeypatch.setattr(cpos._Threads, "join", interrupt_join)
+    monkeypatch.setattr(cpos, "_purge_unpublished_on_revocation", purge_locked)
+    try:
+        with pytest.raises(KeyboardInterrupt) as raised:
+            _run_revocation_case(tmp_path, out, executor)
+        assert raised.value is second
+        assert not request_files("CP-1")
+        assert request_files("CP-1A")
+        assert _snapshot(requests / "CP-0") == cp0
+        first_purge_count = len(purge_calls)
+        assert first_purge_count
+
+        _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
+        release["CP-1A"].set()
+        assert isinstance(futures["CP-1A"].exception(timeout=5), hc.SignalAuthorityRevoked)
+        assert not request_files("CP-1A")
+        assert _snapshot(requests / "CP-0") == cp0
+        assert len(purge_calls) > first_purge_count
+    finally:
+        for event in release.values():
+            event.set()
+        wait(futures.values(), timeout=5)
 
 
 def test_unconditional_provenance_and_delivery_manifest(tmp_path: Path, monkeypatch: Any) -> None:

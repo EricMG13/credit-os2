@@ -784,6 +784,7 @@ async function checkParallelOutcomes(page, endpoint, workspace, channel, pipelin
   await alert.getByText("Where it stopped: the run record does not say.").waitFor();
   await row("Fundamental credit").getByText("Interrupted", { exact: true }).waitFor();
   assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-legacy-open-audit.png`) });
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -2375,6 +2376,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "run-parallel",
       "run-hybrid-accepted",
       "run-causal-stop",
+      "run-legacy-open-audit",
       "finished-report",
       "calendar",
       "debt-maturities",

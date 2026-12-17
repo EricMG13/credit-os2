@@ -1195,16 +1195,14 @@ class _Threads:
         self._starting = None
         return future
 
-    def defer_cleanup(self, writer: "_RunWriter", cleanup: Callable[[], None]) -> bool:
+    def defer_cleanup(self, writer: "_RunWriter", cleanup: Callable[[], None]) -> None:
         """Hand the existing lock to outstanding workers when the scheduler stops joining."""
         with self._settling:
             if self._starting is not None and self._starting_handle() is None:
                 self._unsettled.discard(self._starting)
-            if not self._unsettled:
-                return False
-            writer.retain()
-            self._deferred = writer, cleanup
-            return True
+            if self._unsettled:
+                writer.retain()
+                self._deferred = writer, cleanup
 
     def _work_finished(self, thread: threading.Thread, revoked: bool) -> None:
         with self._settling:
@@ -1330,7 +1328,8 @@ class _ModuleLoop:
     parked: set[str] = field(default_factory=set)  # written with the board held
     observer_stopped: bool = False  # on_handoff raised: nothing more is announced
     shutdown_purge: tuple["_RunWriter", Callable[["_ModuleLoop"], None]] | None = None
-    purge_deferred: bool = False  # written by the scheduler before releasing the board
+    foreground_purge_done: threading.Event = field(default_factory=threading.Event)
+    purged_modules: set[str] = field(default_factory=set)
 
     @contextlib.contextmanager
     def _persist(self) -> Iterator[None]:
@@ -1705,25 +1704,32 @@ class _ModuleLoop:
             error.add_note("module join incomplete: interrupted during shutdown")
             raise
         finally:
-            # A worker reports on this board before it can settle. Hand over the writer while
-            # reports are excluded so the foreground and deferred purge cannot both claim it.
+            # Snapshot revocation reports and retain the writer before the workers can settle.
             with board:
                 self._record_revocations(board)
-                if (
-                    interrupted is not None
-                    and self.shutdown_purge is not None
-                    and not self.revocation_reported()
-                ):
+                if interrupted is not None and self.shutdown_purge is not None:
                     writer, purge = self.shutdown_purge
-                    self.purge_deferred = pool.defer_cleanup(
-                        writer, partial(self._purge_late_revocation, board, interrupted, purge)
+                    pool.defer_cleanup(
+                        writer,
+                        partial(
+                            self._purge_late_revocation,
+                            board,
+                            interrupted,
+                            purge,
+                            self.reported_revocations(),
+                        ),
                     )
 
     def _purge_late_revocation(
-        self, board: _Board, interrupt: KeyboardInterrupt, purge: Callable[["_ModuleLoop"], None]
+        self,
+        board: _Board,
+        interrupt: KeyboardInterrupt,
+        purge: Callable[["_ModuleLoop"], None],
+        known: set[str],
     ) -> None:
+        self.foreground_purge_done.wait()
         self._record_revocations(board)
-        if self.revocation_reported():
+        if self.reported_revocations() - known:
             _purge_after_stop(interrupt, partial(purge, self), deferred=True)
 
     def _record_revocations(self, board: _Board) -> None:
@@ -1737,8 +1743,12 @@ class _ModuleLoop:
                 if isinstance(raised, SignalAuthorityRevoked):
                     self.failures[module_id] = raised
 
-    def revocation_reported(self) -> bool:
-        return any(isinstance(error, SignalAuthorityRevoked) for error in self.failures.values())
+    def reported_revocations(self) -> set[str]:
+        return {
+            module
+            for module, error in self.failures.items()
+            if isinstance(error, SignalAuthorityRevoked)
+        }
 
     def _cause(self) -> Exception:
         """The failure the launch raises, the others noted on it: a revocation; else the module
@@ -2168,7 +2178,10 @@ def _purge_unpublished_on_revocation(
     """Purge all unpublished revoked-module content across the 6 output trees."""
     modules.stop_persistence()
     directory = modules.directory
-    affected = modules.affected_modules_on_revocation()
+    all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
+    affected = all_affected - modules.purged_modules
+    if not affected and modules.purged_modules:
+        return
     staging, delivery_manifest = pending
     _purge_live_tree(directory, affected)
     _purge_requests_modules(directory, affected)
@@ -2180,12 +2193,13 @@ def _purge_unpublished_on_revocation(
     )
     remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
     keep_shas = set(preserved_shas) | {
-        _sha(raw) for mod, raw in retained.items() if mod not in affected
+        _sha(raw) for mod, raw in retained.items() if mod not in all_affected
     }
     _purge_inputs(directory, remove_shas, keep_shas)
     if _is_plain_dir(inputs := directory / "inputs"):
         (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
+    modules.purged_modules.update(affected)
 
 
 def _purge_after_stop(
@@ -2430,12 +2444,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
         } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
-        purge = partial(
-            _purge_unpublished_on_revocation,
-            retained=retained,
-            sources=sources,
-            preserved_shas=preserved_shas,
-        )
+
+        def purge(loop: _ModuleLoop) -> None:
+            _purge_unpublished_on_revocation(loop, retained, sources, preserved_shas)
+
         modules.shutdown_purge = writer, purge
         try:
             at_once, _ = effective_width(
@@ -2446,10 +2458,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             modules.run(at_once)
         except BaseException as error:
-            if not modules.purge_deferred and (
-                isinstance(error, SignalAuthorityRevoked) or modules.revocation_reported()
-            ):
-                _purge_after_stop(error, partial(purge, modules))
+            try:
+                if isinstance(error, SignalAuthorityRevoked) or modules.reported_revocations():
+                    _purge_after_stop(error, partial(purge, modules))
+            finally:
+                modules.foreground_purge_done.set()
             raise
         # Audits are the run's own checks: the delivery is built from the modules alone.
         ordered = tuple(m for m in ordered if m not in audits)
