@@ -8,7 +8,6 @@ import { PurposeFields } from "./PurposeStep";
 afterEach(cleanup);
 
 const base = {
-  caps: { custom: "50" },
   run: { pathway: "custom", run_type: "research", case_kind: "synthetic" },
   earnings: false,
   level: "advanced",
