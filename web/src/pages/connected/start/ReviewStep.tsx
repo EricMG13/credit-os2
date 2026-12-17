@@ -103,6 +103,7 @@ function ReviewSubmit({
   busy,
   ready,
   error,
+  submitUncertain,
   onSubmit,
   facts,
 }: Pick<
@@ -115,10 +116,11 @@ function ReviewSubmit({
   | "busy"
   | "ready"
   | "error"
+  | "submitUncertain"
   | "onSubmit"
 > & { blocker: string; facts: readonly (readonly [string, string])[] }) {
   const submitLabel = busy === "submit" ? "Submitting…" : "Submit run";
-  const confirmation = confirmationFor(synthetic);
+  const confirmation = confirmationFor(synthetic, submitUncertain);
   const submitDisabled =
     !checksComplete || !approved || busy !== undefined || (!synthetic && !modelVerified);
   return (
@@ -236,6 +238,7 @@ export function ReviewConfirmation({
                 approved={approved}
                 busy={busy}
                 error={error}
+                submitUncertain={submitUncertain}
                 ready={ready}
                 facts={confirmationFacts(review)}
                 onSubmit={onSubmit}
@@ -277,7 +280,17 @@ function SubmissionCost({
   );
 }
 
-function confirmationFor(synthetic: boolean) {
+function confirmationFor(synthetic: boolean, submitUncertain: boolean) {
+  if (submitUncertain) {
+    const mode = synthetic
+      ? "This test makes no paid provider calls."
+      : "This is a paid run and the run limit still applies.";
+    return {
+      title: synthetic ? "Retry the no-cost test?" : "Retry the paid submission?",
+      text: `Your first submission may have started the run. Confirm to send the same approved draft again. If a run already exists, the service returns it. ${mode}`,
+      action: synthetic ? "Retry no-cost test" : "Retry paid submission",
+    };
+  }
   if (synthetic)
     return {
       title: "Start a no-cost test?",

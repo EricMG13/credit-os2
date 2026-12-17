@@ -389,7 +389,7 @@ describe("connected run start", () => {
     expect(screen.queryByText(/different issuer\./)).toBeNull();
   });
 
-  it("retries an uncertain submission with the same stored answers and digest", async () => {
+  it("U20-05 retries an uncertain submission with the same stored answers and digest", async () => {
     let attempts = 0;
     const fetchMock = testingFetch(plan, () => {
       attempts += 1;
@@ -401,12 +401,58 @@ describe("connected run start", () => {
     render(<ConnectedApp path="/start" mode="synthetic" navigate={navigate} />);
     await review();
     const submit = await screen.findByRole("button", { name: "Submit run" });
+    const approval = screen.getByRole("checkbox", { name: /Approve: I have read this summary/u });
+    expect(approval).not.toBeChecked();
+    expect(submit).toBeDisabled();
     approve();
-    await confirmSynthetic(submit);
+
+    fireEvent.click(submit);
+    const first = await screen.findByRole("dialog", { name: "Start a no-cost test?" });
+    expect(within(first).getByText("Synthetic Générale", { exact: true })).toBeVisible();
+    expect(within(first).getByText(/makes no paid provider calls/u)).toBeVisible();
+    expect(attempts).toBe(0);
+    fireEvent.click(within(first).getByRole("button", { name: "Start no-cost test" }));
+
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe");
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    expect(approval).toBeChecked();
+    expect(approval).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
     openSection(/^Everything Submit sends\b/u);
     expect(screen.getByRole("button", { name: "Edit issuer and documents" })).toBeDisabled();
-    await confirmSynthetic(submit);
+    const retryIntent = /\b(?:retry|resend|submit again|try again|repeat (?:the )?submission)\b/iu;
+    const retryTrigger = { name: /\b(?:submit run|retry|resend|submit again|try again)\b/iu };
+    fireEvent.click(screen.getByRole("button", retryTrigger));
+    const reopened = await screen.findByRole("dialog");
+    const retry = within(reopened);
+    expect(retry.getByRole("heading")).toHaveTextContent(retryIntent);
+    expect(reopened).toHaveTextContent(/\bno-cost\b|\bno paid provider calls\b/iu);
+    expect(retry.getByText("Synthetic Générale", { exact: true })).toBeVisible();
+    expect(retry.getByText("2026-10-31", { exact: true })).toBeVisible();
+    expect(reopened).toHaveTextContent(
+      /\b(?:may|might)\b[^.!?]*\b(?:started|queued|exist)\b|\b(?:cannot|can't|could not) (?:tell|confirm|know) whether\b/iu,
+    );
+    expect(reopened).toHaveTextContent(
+      /\b(?:same|existing|original) (?:approved )?(?:approval|draft|submission|summary)\b|\b(?:draft|submission|summary) you (?:already )?approved\b/iu,
+    );
+    expect(reopened).not.toHaveTextContent(
+      /\b(?:first|initial|previous) (?:attempt|run|test) (?:did not|didn't|never) start\b/iu,
+    );
+    const retryAction = { name: retryIntent };
+    expect(retry.getByRole("button", retryAction)).toBeEnabled();
+    expect(attempts).toBe(1);
+
+    fireEvent.click(retry.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(reopened).not.toBeInTheDocument());
+    expect(attempts).toBe(1);
+    expect(approval).toBeChecked();
+    expect(approval).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", retryTrigger));
+    const confirmRetry = within(await screen.findByRole("dialog"));
+    expect(attempts).toBe(1);
+    fireEvent.click(confirmRetry.getByRole("button", retryAction));
     await vi.waitFor(() => {
       expect(navigate).toHaveBeenCalledWith("/run/test-run");
     });
@@ -415,6 +461,18 @@ describe("connected run start", () => {
     expect(requests[0]).toEqual(requests[1]);
     expect(requests[0]?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/summary"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/submissions")).toHaveLength(1);
+    expect(requests.map(([path, init]) => [path, init?.method])).toEqual([
+      ["/api/submissions/sub-1/submit", "POST"],
+      ["/api/submissions/sub-1/submit", "POST"],
+    ]);
+    const body = requests[0]?.[1]?.body;
+    expect(typeof body).toBe("string");
+    expect(JSON.parse(String(body))).toStrictEqual({
+      answers: sentSummary(fetchMock),
+      digest: "server-approved",
+    });
+    expect(navigate).toHaveBeenCalledOnce();
   });
 
   it("discards a draft when two names store as one before accepting its summary", async () => {
