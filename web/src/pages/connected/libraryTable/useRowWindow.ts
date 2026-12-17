@@ -24,6 +24,8 @@ export type RowWindow = {
   /** Px kept above and below the drawn rows; the caller draws a spacer of each outside the table. */
   before: number;
   after: number;
+  /** Height of the complete list and header, including rows outside the window. */
+  contentHeight: number;
   /**
    * Writes the box's scrollTop so row `index` sits just under the header, and updates the window at once.
    * The index is clamped to [0, count-1], a deliberate guard beyond the spec: an index outside the list
@@ -131,6 +133,7 @@ export function useRowWindow(options: RowWindowOptions): RowWindow {
     end,
     before: topOf(start),
     after: total - topOf(end),
+    contentHeight: offset + total,
     scrollToIndex,
   };
 }
