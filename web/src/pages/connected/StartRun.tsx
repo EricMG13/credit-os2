@@ -1846,8 +1846,6 @@ function IntakeForm({
         checksComplete={checksComplete === true}
         busy={busy}
         submitUncertain={submitUncertain}
-        capText={null}
-        cap={null}
         synthetic={synthetic}
         view={view}
         folderInput={folderInput}

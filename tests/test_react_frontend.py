@@ -155,6 +155,7 @@ def _form_template() -> dict[str, Any]:
     """The example case the start form opens from: its settings, but no issuer (J2-002)."""
     template = json.loads((PROJECT / "cases/context/research-minimal.json").read_bytes())
     template["identity"].update(issuer_name="", issuer_id="")
+    template["run"].pop("reporting_currency", None)
     return template
 
 

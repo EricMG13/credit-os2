@@ -283,7 +283,7 @@ function GridHead({
                 "border-l border-border-hairline text-right whitespace-nowrap",
               )}
             >
-              Δ <span className="font-normal">computed</span>
+              Δ
             </th>
             <th scope="col" rowSpan={2} className={cx(HEAD, HEAD_RULE, "text-right")}>
               Trend

@@ -24,7 +24,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model import handoff
 from deploy_workflow.model.handoff import _pages
-from react_frontend import _visible_publication, make_server, sources
+from react_frontend import _visible_publication, admission, make_server, sources
 from tests.test_pdf_form_text import make as form_pdf
 
 NAME = "Issuer report.txt"
@@ -616,6 +616,26 @@ def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_clean
     )
     src_missing_rev = _run_source(form_pdf())
     assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem
+
+
+def test_visible_publication_redacts_costs_without_mutating_cached_evidence(
+    published: tuple[Layout, dict[str, Any]],
+) -> None:
+    layout, snapshot = published
+    original = {"cap": "16.00", "calls": [{"module": "CP-1", "settled_usd": "2.25"}]}
+    snapshot["workspace"]["runs"]["run-key"]["evidence"]["record"] = original
+    _write_publication(layout, snapshot)
+    cached = admission.published(layout)
+    assert cached is not None
+    cached_record = cached["workspace"]["runs"]["run-key"]["evidence"]["record"]
+    assert cached_record == original
+
+    payload, _ = _visible_publication(layout)
+    visible_record = json.loads(payload)["workspace"]["runs"]["run-key"]["evidence"]["record"]
+
+    assert visible_record == {"calls": [{"module": "CP-1"}]}
+    assert admission.published(layout) is cached
+    assert cached_record == original
 
 
 def test_enrich_uses_zero_deepcopy_and_preserves_input_immutability(
