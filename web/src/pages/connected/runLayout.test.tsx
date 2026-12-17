@@ -134,7 +134,9 @@ describe("Run progress layout", () => {
     expect(screen.queryByRole("region", { name: "Spend" })).toBeNull();
     const heading = within(pipeline).getByRole("heading", { level: 2 });
     expect(heading).toHaveTextContent("Module pipeline");
-    expect(heading.parentElement?.parentElement).toHaveClass("lg:col-start-1", "lg:row-start-1");
+    expect(heading.parentElement?.parentElement?.className ?? "").not.toMatch(
+      /lg:grid-cols-|lg:col-start-/,
+    );
     expect(within(pipeline).getByRole("list", { name: "Modules in this run" })).toBeVisible();
   });
 
@@ -316,9 +318,11 @@ describe("Run progress layout", () => {
     const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
     // The action is not inside a sentence, and its note sits beside it.
     expect(again.closest("p")).toBeNull();
-    expect(again.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+    expect(again.parentElement).toHaveTextContent(
+      "Review the inputs in a new draft before starting a fresh run.",
+    );
     expect(again).toHaveAccessibleDescription(
-      "Review the inputs in a new draft. The new run has its own spending cap.",
+      "Review the inputs in a new draft before starting a fresh run.",
     );
   });
 
