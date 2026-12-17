@@ -712,9 +712,8 @@ describe("U16-15 legacy Short credit snapshot key figures", () => {
     expect(cell("Liquidity, FY24")).toHaveTextContent("$1,200m");
     expect(cell("Liquidity, FY24")).toHaveTextContent("from $1,050m in FY23");
     fireEvent.click(screen.getByRole("button", { name: "Show sources for Total leverage, FY24" }));
-    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-      "href",
-      expect.stringContaining(SNAPSHOT_SHA),
-    );
+    expect(
+      within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" }),
+    ).toHaveAttribute("href", expect.stringContaining(SNAPSHOT_SHA));
   });
 });

@@ -180,41 +180,39 @@ describe("readScreens reader text", () => {
   it.each([
     { column: 3, omitted: "Evidence", present: "High", retained: "Materiality — High" },
     { column: 2, omitted: "Materiality", present: "Partial", retained: "Evidence — Partial" },
-  ])("U16-14 omits the dot when $omitted is absent and preserves written facts", ({
-    column,
-    omitted,
-    present,
-    retained,
-  }) => {
-    const title = "Creditor-document screen";
-    const entry = withCell(title, 0, column, "");
-    renderSnapshotPage(entry, "credit_screening");
-    const tile = within(screen.getByRole("region", { name: title }));
-    const [first, second] = tile.getAllByRole("listitem");
-    if (!first || !second) throw new Error("Missing published creditor-document rows");
-    const finding = "The bond terms are available but the credit agreement is not.";
-    expect(within(first).getByText(finding, { exact: true })).toBeVisible();
-    expect(first).toHaveTextContent(new RegExp(`\\b${present}\\b`, "u"));
-    expect(second).toHaveTextContent("High · Direct");
-    expect.soft(first).not.toHaveTextContent("·");
+  ])(
+    "U16-14 omits the dot when $omitted is absent and preserves written facts",
+    ({ column, omitted, present, retained }) => {
+      const title = "Creditor-document screen";
+      const entry = withCell(title, 0, column, "");
+      renderSnapshotPage(entry, "credit_screening");
+      const tile = within(screen.getByRole("region", { name: title }));
+      const [first, second] = tile.getAllByRole("listitem");
+      if (!first || !second) throw new Error("Missing published creditor-document rows");
+      const finding = "The bond terms are available but the credit agreement is not.";
+      expect(within(first).getByText(finding, { exact: true })).toBeVisible();
+      expect(first).toHaveTextContent(new RegExp(`\\b${present}\\b`, "u"));
+      expect(second).toHaveTextContent("High · Direct");
+      expect.soft(first).not.toHaveTextContent("·");
 
-    const section = entry.sections.find(({ heading }) => heading === title);
-    const table = section?.blocks.find(({ type }) => type === "table");
-    if (!section || !table) throw new Error("Missing written creditor-document table");
-    const { statement } = traceDetails(
-      { ...props(entry).snapshot, chips: {} },
-      entry,
-      section,
-      table,
-      80,
-    );
-    expect(statement.split("\n")).toContain(retained);
-    expect(statement).not.toContain(`${omitted} —`);
-    expect(statement).toContain(finding);
-    for (const screenTitle of SCREEN_TITLES) {
-      expect(screen.getByRole("region", { name: screenTitle })).toBeVisible();
-    }
-  });
+      const section = entry.sections.find(({ heading }) => heading === title);
+      const table = section?.blocks.find(({ type }) => type === "table");
+      if (!section || !table) throw new Error("Missing written creditor-document table");
+      const { statement } = traceDetails(
+        { ...props(entry).snapshot, chips: {} },
+        entry,
+        section,
+        table,
+        80,
+      );
+      expect(statement.split("\n")).toContain(retained);
+      expect(statement).not.toContain(`${omitted} —`);
+      expect(statement).toContain(finding);
+      for (const screenTitle of SCREEN_TITLES) {
+        expect(screen.getByRole("region", { name: screenTitle })).toBeVisible();
+      }
+    },
+  );
 });
 
 describe("the credit screening lead", () => {
@@ -337,9 +335,7 @@ it("U16-10 drops the repeated topic banner and preserves the financial-change fi
     "The annual report and one interim statement cover the same perimeter.",
   );
   expect(rows[1]).toHaveTextContent("Operating margin fell by about one point on input costs.");
-  expect(rows[2]).toHaveTextContent(
-    "Cash conversion held broadly steady against the prior year.",
-  );
+  expect(rows[2]).toHaveTextContent("Cash conversion held broadly steady against the prior year.");
   expect(tile.queryByText("Topic by topic", { exact: true })).toBeNull();
 });
 

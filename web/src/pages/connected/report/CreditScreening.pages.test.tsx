@@ -296,55 +296,60 @@ it("Modules, records open on a Finding cell holding a register id: no register i
   expect(withoutKnownIds(container).text).not.toMatch(/TL\d/);
 });
 
-it.each(["List", "Table"] as const)("U16-13 opens each security opportunity's own source in %s", async (mode) => {
-  render(
-    <PublishedTraceProvider
-      snapshot={snapshot}
-      folder={run.folder}
-      pathway={run.pathway}
-      entries={view.entries}
-      route="modules/CP-L10"
-    >
-      <Modules snapshot={snapshot} run={run} view={view} module="CP-L10" />
-    </PublishedTraceProvider>,
-  );
-  const title = "Security opportunity screen";
-  const tile = within(screen.getByRole("region", { name: title }));
-  if (mode === "Table") fireEvent.click(tile.getByRole("button", { name: `Table view: ${title}` }));
-  const rows = mode === "Table"
-    ? within(tile.getByRole("table", { name: title })).getAllByRole("row")
-    : tile.getAllByRole("listitem");
-  const opportunities = [
-    {
-      topic: "Curve and comparable compensation",
-      finding: "The senior bond trades wide of two close comparables.",
-      line: 70,
-    },
-    {
-      topic: "Structural recovery and protection",
-      finding: "The senior bond ranks ahead of the junior notes.",
-      line: 72,
-    },
-  ] as const;
-  for (const { topic, finding, line } of opportunities) {
-    const own = rows.find((row) => within(row).queryByText(topic, { exact: true }));
-    if (!own) throw new Error(`Missing published opportunity ${topic}`);
-    const row = within(own);
-    expect(row.getByText(finding, { exact: true })).toBeVisible();
-    const source = row.getByRole("button", { name: `Show sources for ${topic}` });
-    expect(row.getAllByRole("button", { name: /sources/i })).toEqual([source]);
-    source.focus();
-    fireEvent.click(source);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent(finding);
-    const neighbour = opportunities.find((item) => item.line !== line);
-    if (!neighbour) throw new Error("Missing separate opportunity");
-    expect(dialog).not.toHaveTextContent(neighbour.finding);
-    expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-      "href",
-      `/report/case#evidence/case%2FCP-L10.md~${SHA}-${String(line)}`,
+it.each(["List", "Table"] as const)(
+  "U16-13 opens each security opportunity's own source in %s",
+  async (mode) => {
+    render(
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder={run.folder}
+        pathway={run.pathway}
+        entries={view.entries}
+        route="modules/CP-L10"
+      >
+        <Modules snapshot={snapshot} run={run} view={view} module="CP-L10" />
+      </PublishedTraceProvider>,
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(source).toHaveFocus());
-  }
-});
+    const title = "Security opportunity screen";
+    const tile = within(screen.getByRole("region", { name: title }));
+    if (mode === "Table")
+      fireEvent.click(tile.getByRole("button", { name: `Table view: ${title}` }));
+    const rows =
+      mode === "Table"
+        ? within(tile.getByRole("table", { name: title })).getAllByRole("row")
+        : tile.getAllByRole("listitem");
+    const opportunities = [
+      {
+        topic: "Curve and comparable compensation",
+        finding: "The senior bond trades wide of two close comparables.",
+        line: 70,
+      },
+      {
+        topic: "Structural recovery and protection",
+        finding: "The senior bond ranks ahead of the junior notes.",
+        line: 72,
+      },
+    ] as const;
+    for (const { topic, finding, line } of opportunities) {
+      const own = rows.find((row) => within(row).queryByText(topic, { exact: true }));
+      if (!own) throw new Error(`Missing published opportunity ${topic}`);
+      const row = within(own);
+      expect(row.getByText(finding, { exact: true })).toBeVisible();
+      const source = row.getByRole("button", { name: `Show sources for ${topic}` });
+      expect(row.getAllByRole("button", { name: /sources/i })).toEqual([source]);
+      source.focus();
+      fireEvent.click(source);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveTextContent(finding);
+      const neighbour = opportunities.find((item) => item.line !== line);
+      if (!neighbour) throw new Error("Missing separate opportunity");
+      expect(dialog).not.toHaveTextContent(neighbour.finding);
+      expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+        "href",
+        `/report/case#evidence/case%2FCP-L10.md~${SHA}-${String(line)}`,
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(source).toHaveFocus());
+    }
+  },
+);

@@ -513,10 +513,9 @@ it("U16-09 keeps one published missing-model gap and its Forecast destination", 
   expect(gap.queryByRole("img")).toBeNull();
   expect(screen.queryByText("Net leverage, highest forecast year")).toBeNull();
   expect(screen.queryByRole("link", { name: /^Open (?:the )?model$/iu })).toBeNull();
-  expect.soft(screen.queryByRole("link", { name: "Open the forecast" })).toHaveAttribute(
-    "href",
-    "#forecast",
-  );
+  expect
+    .soft(screen.queryByRole("link", { name: "Open the forecast" }))
+    .toHaveAttribute("href", "#forecast");
   const source = gap.getByRole("button", { name: /sources.*gap/i });
   fireEvent.click(source);
   expect(screen.getByRole("dialog")).toHaveTextContent(

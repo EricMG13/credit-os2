@@ -949,7 +949,9 @@ it.each([
   ["U16-16", "CP-ZZ9", "Older module"],
 ])("%s marks exactly one On this page entry current on a legacy page", (_row, module, name) => {
   legacyPage(module, name);
-  const current = railEntries().filter((entry) => entry.getAttribute("aria-current") === "location");
+  const current = railEntries().filter(
+    (entry) => entry.getAttribute("aria-current") === "location",
+  );
   expect(current).toHaveLength(1);
 });
 
