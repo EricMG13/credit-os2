@@ -516,7 +516,8 @@ export function OverlaidTrendsView(p: Props) {
     const bandUnits = [...cohorts.values()].flatMap((c) => (c.bucket ? [c.unit] : []));
     const [bandUnit] = bandUnits;
     // Without revenue bars, TrendPlot puts the margin line and bands on the left axis.
-    const marginUnits = combo && !lines.some((line) => line.bars) ? [...units("ebitda_margin")] : [];
+    const marginUnits =
+      combo && !lines.some((line) => line.bars) ? [...units("ebitda_margin")] : [];
     const mixed = !indexed && (mixedSeries || new Set([...bandUnits, ...marginUnits]).size > 1);
     const noteItems = domain.map((p) => renderCohort(p, cohorts.get(p))).filter(Boolean);
     const notes =
