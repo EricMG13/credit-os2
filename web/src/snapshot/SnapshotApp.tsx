@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import { BusinessMixCard } from "./components/BusinessMixCard";
 import { CapitalStructureTable } from "./components/CapitalStructureTable";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
@@ -31,6 +32,12 @@ import { TraceContext } from "./components/TraceButton";
 import { TraceDrawer } from "./components/TraceDrawer";
 import { TransactionSummaryCard } from "./components/TransactionSummaryCard";
 import { ValuationMatrixTab } from "./components/ValuationMatrixTab";
+import {
+  canonicalInputs,
+  clearManagedTextOverrides,
+  countTextOverrides,
+  hasEffectiveInputEdit,
+} from "./engines/editableFields";
 import { countModelChanges, evaluateModel, type EvaluatedModel } from "./engines/modelEngine";
 import {
   createWorkbenchState,
@@ -73,15 +80,15 @@ export interface SnapshotAppProps {
   editedModelCount?: number;
 }
 
-function startingState(asOf: string, saved: AnalystState | null): AnalystState {
+function startingState(payload: SnapshotPayload, saved: AnalystState | null): AnalystState {
+  const rawInputs = (saved as Partial<AnalystState> | null)?.inputs;
   return {
     schema: "credit-snapshot-analyst/1",
     initialMode: "edit",
     thesis: "",
     analystName: "",
-    reviewDate: asOf,
+    reviewDate: payload.meta.asOf,
     portfolios: {},
-    inputs: {},
     evMultiple: null,
     equityValue: null,
     assumptions: {
@@ -90,6 +97,7 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
     },
     manualOverrides: {},
     ...saved,
+    inputs: rawInputs !== undefined ? canonicalInputs(rawInputs, payload.relativeValue) : {},
   };
 }
 
@@ -106,6 +114,11 @@ function useTab(): SnapshotTabId {
   const hash = useSyncExternalStore(onHashChange, readHash);
   return Object.hasOwn(TAB_LABELS, hash) ? (hash as SnapshotTabId) : "snapshot";
 }
+
+const isPrintMedia = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("print").matches;
 
 // The page goes inert under the drawer, so note who opened it and give focus back on close.
 function useFocusReturn(open: boolean) {
@@ -133,7 +146,7 @@ export function SnapshotApp({
   editedModelCount,
 }: SnapshotAppProps) {
   const [workbench, dispatch] = useReducer(modelWorkbenchReducer, undefined, () =>
-    createWorkbenchState(startingState(payload.meta.asOf, initialAnalyst)),
+    createWorkbenchState(startingState(payload, initialAnalyst)),
   );
   const { analyst, history } = workbench;
   const setAnalyst: Dispatch<SetStateAction<AnalystState>> = useCallback((patch) => {
@@ -164,18 +177,74 @@ export function SnapshotApp({
     dispatch({ type: "deleteCheckpoint", id });
   }, []);
   const [mode, setMode] = useState<ViewMode>(analyst.initialMode);
+  const [printing, setPrinting] = useState<boolean>(isPrintMedia);
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(analyst));
   const tab = useTab();
-  const noteOpener = useFocusReturn(openTrace !== null);
+  const printFrameRef = useRef<number | null>(null);
+  const cancelPrintFrames = useCallback(() => {
+    if (printFrameRef.current === null) return;
+    window.cancelAnimationFrame(printFrameRef.current);
+    printFrameRef.current = null;
+  }, []);
+  useEffect(() => cancelPrintFrames, [cancelPrintFrames]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onBefore = () => {
+      cancelPrintFrames();
+      flushSync(() => {
+        setOpenTrace(null);
+        setPrinting(true);
+      });
+    };
+    const onAfter = () => {
+      cancelPrintFrames();
+      if (!isPrintMedia()) setPrinting(false);
+    };
+    const onMedia = (event: MediaQueryListEvent) => {
+      flushSync(() => {
+        if (event.matches) setOpenTrace(null);
+        setPrinting(event.matches);
+      });
+    };
+    const media = typeof window.matchMedia === "function" ? window.matchMedia("print") : null;
+    window.addEventListener("beforeprint", onBefore);
+    window.addEventListener("afterprint", onAfter);
+    media?.addEventListener("change", onMedia);
+    return () => {
+      window.removeEventListener("beforeprint", onBefore);
+      window.removeEventListener("afterprint", onAfter);
+      media?.removeEventListener("change", onMedia);
+    };
+  }, [cancelPrintFrames]);
+  const handlePrint = useCallback(() => {
+    cancelPrintFrames();
+    setOpenTrace(null);
+    setPrinting(true);
+    printFrameRef.current = window.requestAnimationFrame(() => {
+      printFrameRef.current = window.requestAnimationFrame(() => {
+        printFrameRef.current = null;
+        try {
+          window.print();
+        } finally {
+          if (!isPrintMedia()) setPrinting(false);
+        }
+      });
+    });
+  }, [cancelPrintFrames]);
+
+  const effectiveMode: ViewMode = printing ? "reader" : mode;
+  const drawerOpen = effectiveMode === "edit" && openTrace !== null;
+  const noteOpener = useFocusReturn(drawerOpen);
   const onTrace = useCallback(
     (traceId: string) => {
+      if (effectiveMode !== "edit") return;
       noteOpener();
       setOpenTrace(traceId);
     },
-    [noteOpener],
+    [effectiveMode, noteOpener],
   );
   const closeTrace = useCallback(() => {
     setOpenTrace(null);
@@ -184,16 +253,30 @@ export function SnapshotApp({
     () => evaluateModel(payload.model, payload.kpis, analyst.assumptions, analyst.manualOverrides),
     [payload.model, payload.kpis, analyst.assumptions, analyst.manualOverrides],
   );
-  const slot = { mode, analyst, evaluated, setAnalyst, onTrace };
+  const slot = { mode: effectiveMode, analyst, evaluated, setAnalyst, onTrace };
   const modelChangeCount = countModelChanges(
     analyst.assumptions,
     payload.model.forecastEngine.base_years.length,
     payload.model.forecastEngine.downside_years.length,
   );
   const edited = editedModelCount ?? evaluated.overrideCount + modelChangeCount;
+  const textEditCount = countTextOverrides(analyst.inputs);
+  const hasAnyAnalystEdit =
+    hasEffectiveInputEdit(analyst.inputs) ||
+    edited > 0 ||
+    analyst.thesis.trim() !== "" ||
+    analyst.analystName.trim() !== "" ||
+    (analyst.reviewDate.trim() !== "" && analyst.reviewDate !== payload.meta.asOf) ||
+    analyst.evMultiple !== null ||
+    analyst.equityValue !== null ||
+    Object.values(analyst.portfolios).some((p) => p.view != null || p.confirmed);
+  const handleResetTextEdits = useCallback(() => {
+    setAnalyst((state) => ({ ...state, inputs: clearManagedTextOverrides(state.inputs) }));
+  }, [setAnalyst]);
+  const modelSuffix = edited > 0 ? ` · ${String(edited)} edited` : "";
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
-    model: `${String(payload.model.periods.length)}${edited > 0 ? ` · ${String(edited)} edited` : ""}`,
+    model: `${String(payload.model.periods.length)}${modelSuffix}`,
     valuation: String(payload.relativeValue.peerRows.length),
     sources: String(payload.sources.sourceDigests.length),
   };
@@ -214,13 +297,13 @@ export function SnapshotApp({
       <>
         <RecommendationsStrip
           recommendations={payload.recommendations}
-          mode={mode}
+          mode={effectiveMode}
           analyst={analyst}
           setAnalyst={setAnalyst}
         />
         <ProfileAssessments
           header={payload.header}
-          mode={mode}
+          mode={effectiveMode}
           inputs={analyst.inputs}
           setAnalyst={setAnalyst}
         />
@@ -230,8 +313,9 @@ export function SnapshotApp({
         />
         <ThesisCatalysts
           catalysts={payload.narrative.catalysts}
-          mode={mode}
+          mode={effectiveMode}
           thesis={analyst.thesis}
+          inputs={analyst.inputs}
           setAnalyst={setAnalyst}
         />
         {renderVisuals?.(slot) ?? (
@@ -253,7 +337,12 @@ export function SnapshotApp({
             </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="lg:col-span-5">
-                <BusinessMixCard narrative={payload.narrative} />
+                <BusinessMixCard
+                  narrative={payload.narrative}
+                  mode={effectiveMode}
+                  inputs={analyst.inputs}
+                  setAnalyst={setAnalyst}
+                />
               </div>
               <div className="lg:col-span-7">
                 <MaturityWallChart capital={payload.capitalStructure} />
@@ -261,23 +350,32 @@ export function SnapshotApp({
             </div>
           </>
         )}
-        <RiskRubricStrip factors={payload.scorecard.factors} />
-        <CreditSummaryCard narrative={payload.narrative} />
+        <RiskRubricStrip
+          factors={payload.scorecard.factors}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+        />
+        <CreditSummaryCard
+          narrative={payload.narrative}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
         <TransactionSummaryCard
           transaction={payload.transaction}
-          mode={mode}
+          mode={effectiveMode}
           inputs={analyst.inputs}
           setAnalyst={setAnalyst}
         />
         <CapitalStructureTable
           capital={payload.capitalStructure}
-          mode={mode}
+          mode={effectiveMode}
           analyst={analyst}
           setAnalyst={setAnalyst}
         />
         <RelativeValueSection
           rv={payload.relativeValue}
-          mode={mode}
+          mode={effectiveMode}
           analyst={analyst}
           setAnalyst={setAnalyst}
         />
@@ -290,10 +388,10 @@ export function SnapshotApp({
           kpis={payload.kpis}
           meta={payload.meta}
           evaluated={evaluated}
-          mode={mode}
+          mode={effectiveMode}
           unitLabel={payload.meta.unitLabel ?? undefined}
           analyst={analyst}
-          historyOpenModalDisabled={openTrace !== null}
+          historyOpenModalDisabled={drawerOpen}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}
           onUndo={handleUndo}
@@ -306,7 +404,15 @@ export function SnapshotApp({
           onDeleteCheckpoint={handleDeleteCheckpoint}
         />
       ),
-    valuation: () => renderValuationTab?.(slot) ?? <ValuationMatrixTab payload={payload} />,
+    valuation: () =>
+      renderValuationTab?.(slot) ?? (
+        <ValuationMatrixTab
+          payload={payload}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+          setAnalyst={setAnalyst}
+        />
+      ),
     sources: () =>
       renderSourcesTab?.({ highlightTraceId, onTrace }) ?? (
         <SourcesTab
@@ -314,6 +420,7 @@ export function SnapshotApp({
           d666={payload.recommendations.d666Review}
           asOf={payload.meta.asOf}
           runKind={payload.meta.runKind}
+          mode={effectiveMode}
           highlightTraceId={highlightTraceId}
           onClearHighlight={() => {
             setHighlight(null);
@@ -323,15 +430,21 @@ export function SnapshotApp({
   };
 
   return (
-    <TraceContext value={{ traceById: payload.sources.traceById, onTrace }}>
+    <TraceContext value={{ traceById: payload.sources.traceById, onTrace, mode: effectiveMode }}>
       {/* inert keeps focus and the pointer in the drawer while it is open. */}
-      <div inert={openTrace !== null} className="min-h-screen bg-surface-canvas">
+      <div inert={drawerOpen} className="min-h-screen bg-surface-canvas">
         <HeaderBar
           meta={payload.meta}
-          mode={mode}
-          onMode={setMode}
+          mode={effectiveMode}
+          onMode={(next) => {
+            if (next === "reader") setOpenTrace(null);
+            setMode(next);
+          }}
+          onPrint={handlePrint}
           onSaveHtml={save}
           unsaved={JSON.stringify(analyst) !== savedJson}
+          textEditCount={textEditCount}
+          onResetTextEdits={handleResetTextEdits}
           tabs={(Object.keys(TAB_LABELS) as SnapshotTabId[]).map((id) => ({
             id,
             label: TAB_LABELS[id],
@@ -345,10 +458,15 @@ export function SnapshotApp({
               The report was not saved: {saveError}
             </p>
           )}
+          {effectiveMode === "reader" && hasAnyAnalystEdit && (
+            <p data-testid="reader-edits-disclosure" className="text-xs text-pastel-amber-ink">
+              Contains analyst edits layered over the immutable run baseline.
+            </p>
+          )}
           {panels[tab]()}
         </main>
       </div>
-      {openTrace !== null && (
+      {effectiveMode === "edit" && openTrace !== null && (
         <TraceDrawer
           entry={payload.sources.traceById[openTrace]}
           onClose={closeTrace}

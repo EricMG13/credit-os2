@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -160,7 +161,13 @@ def status(
 ) -> ai_gate.Status:
     gate = ai_gate.Gate(Path("r.md"), CONFIG, Decimal(15), missing)
     month = ai_ledger.Month("2026-11", Decimal(spent), Decimal(held), 0, 0)
-    return ai_gate.Status(gate, month, invalid, None, state)  # type: ignore[arg-type]
+    return ai_gate.Status(
+        gate,
+        month,
+        invalid,
+        None,
+        state,  # type: ignore[arg-type]
+    )
 
 
 def test_with_ai_on_a_story_carries_what_the_pass_wrote(db):
@@ -248,26 +255,30 @@ def test_settings_say_why_ai_is_off_in_plain_sentences(db):
     assert ai["state"] == "off"
     assert ai["notice"] == {
         "title": "AI is off",
-        "text": "The owner has not set a monthly cap. No standing ruling for Signal's model calls"
-        " is in docs/rulings (a file named YYYY-MM-DD-signal-ai-pass.md). Stories arrive with no"
-        " AI line and no signal strength, and digests are paused. Nothing more is spent while it"
-        " is off.",
+        "text": "The owner has not enabled the AI pass. No standing ruling for Signal's model"
+        " calls is in docs/rulings (a file named YYYY-MM-DD-signal-ai-pass.md). Stories arrive"
+        " with no AI line and no signal strength, and digests are paused.",
     }
+    assert ai["spend"] is None
+    assert ai["statusNote"] is None
+    assert "USD" not in json.dumps(ai)
     assert [part["on"] for part in ai["parts"]] == [False, False, False]
 
 
-def test_settings_with_ai_on_show_the_spend_against_the_cap(db):
-    ai = built(db, WRITER, status("on", spent="6.4", held="0.3585", invalid=2))["settings"]["ai"]
+def test_settings_with_ai_on_show_status_note_without_spend(db):
+    on = replace(
+        status("on", spent="6.4", held="0.3585", invalid=2),
+        digests_today=50,
+        digests_per_day=50,
+    )
+    ai = built(db, WRITER, on)["settings"]["ai"]
     assert ai == {
         "state": "on",
         "notice": None,
-        "spend": {
-            "title": "Spend in November",
-            "label": "USD 6.40 of USD 15.00",
-            "note": "The cap resets on 1 December. USD 0.36 more is held for calls in progress."
-            " 2 stories this month had AI output that failed its check and show no AI line.",
-            "position": 0.43,
-        },
+        "spend": None,
+        "statusNote": "Digests have made today's 50 model calls, the most a day allows; the others"
+        " are written after 00:00 UTC. 2 stories this month had AI output that failed its check"
+        " and show no AI line.",
         "parts": [
             {
                 "id": "ai-line",
@@ -289,21 +300,19 @@ def test_settings_with_ai_on_show_the_spend_against_the_cap(db):
             },
         ],
     }
+    assert "USD" not in json.dumps(ai)
 
 
 def test_settings_at_the_cap_say_so_and_when_it_resets(db):
     ai = built(db, WRITER, status("capped", spent="14.9999"))["settings"]["ai"]
     assert ai["notice"] == {
-        "title": "AI has reached its cap for November",
+        "title": "AI has reached its monthly limit for November",
         "text": "Stories arrive with no AI line and no signal strength, and digests are paused"
-        " until 1 December. Only the owner can raise the cap.",
+        " until 1 December. Only the owner can adjust the limit.",
     }
-    assert ai["spend"]["label"] == "USD 15.00 of USD 15.00"  # a spend is never shown below itself
-    assert (
-        ai["spend"]["note"]
-        == "Each call holds up to USD 0.36 until it is settled, and that no longer fits."
-    )
-    assert ai["spend"]["position"] == 1.0
+    assert ai["spend"] is None
+    assert ai["statusNote"] is None
+    assert "USD" not in json.dumps(ai)
     assert ai["parts"][2] == {
         "id": "digests",
         "label": "Digests",
@@ -313,9 +322,115 @@ def test_settings_at_the_cap_say_so_and_when_it_resets(db):
 
 
 def test_a_reader_and_a_viewer_with_no_name_see_no_spend(db):
+    owner = User("Olga Owner", "owner")
+    assert built(db, owner, status_on())["settings"]["ai"]["spend"] is None
     for user in (READER, None):
-        ai = built(db, user, status_on())["settings"]["ai"]
-        assert (ai["state"], ai["notice"], ai["spend"], ai["parts"]) == ("on", None, None, [])
+        full = replace(status("on", invalid=2), digests_today=50, digests_per_day=50)
+        ai = built(db, user, full)["settings"]["ai"]
+        assert (ai["state"], ai["notice"], ai["spend"], ai["statusNote"], ai["parts"]) == (
+            "on",
+            None,
+            None,
+            None,
+            [],
+        )
+
+
+def test_ui_reasons_redact_switch_off_stray_filenames_and_monetary_leaks(db):
+    from deploy_workflow.signal import ai_view
+
+    over_hold = (
+        "The pass was switched off because a call made at 2026-11-24 12:00 UTC cost more"
+        " than it held; only the owner can clear it (signal ai clear)."
+    )
+    unsettled = (
+        "The pass was switched off because a call reserved at 2026-11-24 12:00 UTC was never"
+        " settled; only the owner can clear it (signal ai clear)."
+    )
+    unknown_cost = (
+        "The pass was switched off because the cost of a call made at 2026-11-24 12:00 UTC"
+        " is not known; only the owner can clear it (signal ai clear)."
+    )
+    arbitrary_switch_off = (
+        "The pass was switched off because USD 99 exceeded $50 cap_usd; only the owner can"
+        " clear it (signal ai clear)."
+    )
+    fallback = "The AI pass configuration requires owner review."
+    for reason, expected in (
+        (
+            over_hold,
+            (
+                "The pass was switched off because a prior call made at 2026-11-24 12:00 UTC"
+                " ended with an unexpected settlement; only the owner can clear it"
+                " (signal ai clear)."
+            ),
+        ),
+        (
+            unsettled,
+            (
+                "The pass was switched off because a call reserved at 2026-11-24 12:00 UTC never"
+                " settled; only the owner can clear it (signal ai clear)."
+            ),
+        ),
+        (
+            unknown_cost,
+            (
+                "The pass was switched off because the outcome of a call made at 2026-11-24 12:00"
+                " UTC is not known; only the owner can clear it (signal ai clear)."
+            ),
+        ),
+        (
+            arbitrary_switch_off,
+            "The pass was switched off; only the owner can clear it (signal ai clear).",
+        ),
+        (ai_gate.stray_sentence("USD-50-$50-signal-ai-pass.md"), fallback),
+        ("Limit exceeded $25 (50 cents)", fallback),
+        ("Stored USD 10 cap_usd problem", fallback),
+        (ai_gate.UNREADABLE, ai_gate.UNREADABLE),
+    ):
+        notice = built(db, WRITER, status("off", missing=(reason,)))["settings"]["ai"]["notice"]
+        assert notice == {"title": "AI is off", "text": f"{expected} {ai_view.STOPPED}"}
+        if reason != ai_gate.UNREADABLE:
+            for forbidden in ("$", "USD", "cents", "cap_usd", "cost", "held"):
+                assert forbidden not in notice["text"]
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["USD50", "USD_50", "cap_usd_15", "monthly_cap", "spending-cap", "€20", "EUR 20", "£15 GBP"],
+)
+def test_ui_reason_redacts_non_boundary_and_currency_tokens(db, token):
+    ai = built(db, WRITER, status("off", missing=(f"Limit hit {token}",)))["settings"]["ai"]
+    assert ai["notice"]["title"] == "AI is off"
+    assert ai["notice"]["text"].startswith("The AI pass configuration requires owner review.")
+    assert token not in ai["notice"]["text"]
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        (ai_gate.MISPLACED_CAP, "a required header limit setting is missing or out of order."),
+        (ai_gate.NO_RULED_CAP, "a required header limit setting is missing or out of order."),
+        (
+            ai_gate.MISPLACED_PURPOSES,
+            (
+                "its purposes: line must sit directly below the required header limit line,"
+                " with no blank line between them."
+            ),
+        ),
+    ],
+)
+def test_ui_reason_distinguishes_ruling_cap_and_purposes_refusals(problem, expected):
+    from deploy_workflow.signal import ai_view
+
+    head = "The ruling 2026-11-01-signal-ai-pass.md is not accepted"
+    shown = ai_view.settings_ai(
+        status("off", missing=(f"{head}: {problem}",)),
+        WRITER,
+        datetime(2026, 11, 24, 12, 0, tzinfo=UTC),
+    )
+    text = f"{head}: {expected} {ai_view.STOPPED}"
+    assert shown["notice"] == {"title": "AI is off", "text": text}
 
 
 def test_the_signal_event_marks_a_followed_topics_strong_stories_while_its_switch_is_on(db):

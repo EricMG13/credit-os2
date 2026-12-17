@@ -1,7 +1,6 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { libraryColumns } from "./columns";
-import type { LibraryCellRender } from "./columns";
+import { libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
 import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
 
 const fig = (value: string, extra: Partial<FigureCell> = {}): FigureCell => ({
@@ -30,12 +29,11 @@ const full: LibraryTableRow = {
   runs: [],
 };
 
-function setup() {
+function setup(view: LibraryView = "metrics") {
   const delta = vi.fn<LibraryCellRender["delta"]>(() => <i>D</i>);
   const state = vi.fn<LibraryCellRender["state"]>(() => <i>S</i>);
   const expand = vi.fn<LibraryCellRender["expand"]>(() => <i>E</i>);
-  const open = vi.fn<LibraryCellRender["open"]>(() => <i>O</i>);
-  return { columns: libraryColumns({ delta, state, expand, open }), delta, state, expand, open };
+  return { columns: libraryColumns({ delta, state, expand }, view), delta, state, expand };
 }
 
 const issuerRow = (row: LibraryTableRow): LibraryDisplayRow => ({
@@ -52,8 +50,7 @@ describe("issuer name link", () => {
     const delta = vi.fn<LibraryCellRender["delta"]>(() => <i>D</i>);
     const state = vi.fn<LibraryCellRender["state"]>(() => <i>S</i>);
     const expand = vi.fn<LibraryCellRender["expand"]>(() => <i>E</i>);
-    const open = vi.fn<LibraryCellRender["open"]>(() => <i>O</i>);
-    const columns = libraryColumns({ delta, state, expand, open, reportFolder: () => folder });
+    const columns = libraryColumns({ delta, state, expand, reportFolder: () => folder });
     const issuer = columns.find((c) => c.key === "issuer");
     if (!issuer) throw new Error("no issuer column");
     return render(<>{issuer.cell(issuerRow(full)) as never}</>).container;
@@ -78,31 +75,31 @@ describe("issuer name link", () => {
 });
 
 describe("libraryColumns cells", () => {
-  it("draws every column of a full issuer row", () => {
-    const { columns, delta, state, expand, open } = setup();
+  it("draws every column of a full issuer row in metrics and status views", () => {
+    const { columns, delta, expand } = setup("metrics");
     const display = issuerRow(full);
-    const out = Object.fromEntries(columns.map((c) => [c.key, text(c.cell(display))]));
-    expect(out).toEqual({
+    expect(Object.fromEntries(columns.map((c) => [c.key, text(c.cell(display))]))).toEqual({
       issuer: "EAcme",
-      sectorL1: "Technology",
-      sectorL2: "Software",
-      report: "Full credit assessment · FY24S",
       totalLev: "4.10x",
       securedLev: "3.50x",
       netLev: "2.25xD",
       intCover: "6.00x",
       rating: "BB+",
-      nextEvent: "31 March 2025Call",
-      open: "O",
     });
     expect(delta).toHaveBeenCalledTimes(1);
-    expect(state).toHaveBeenCalledWith(full);
     expect(expand).toHaveBeenCalledWith(display);
-    expect(open).toHaveBeenCalledWith(full);
+    const status = setup("status");
+    expect(Object.fromEntries(status.columns.map((c) => [c.key, text(c.cell(display))]))).toEqual({
+      issuer: "EAcme",
+      report: "Full credit assessment · FY24S",
+      rating: "BB+",
+      nextEvent: "31 March 2025Call",
+    });
+    expect(status.state).toHaveBeenCalledWith(full);
   });
 
-  it("draws the Report cell without an empty period", () => {
-    const { columns } = setup();
+  it("draws the Latest run cell without an empty period", () => {
+    const { columns } = setup("status");
     const report = columns.find((c) => c.key === "report");
     const out = text(report?.cell(issuerRow({ ...full, period: "" })));
     expect(out).toBe("Full credit assessmentS");
@@ -110,9 +107,9 @@ describe("libraryColumns cells", () => {
 
   it("returns null for missing values and for runs rows", () => {
     const { columns } = setup();
+    const status = setup("status").columns;
     const bare = issuerRow({
       ...full,
-      sectorL2: null,
       totalLev: null,
       securedLev: null,
       netLev: null,
@@ -120,19 +117,12 @@ describe("libraryColumns cells", () => {
       rating: null,
       nextEvent: null,
     });
-    for (const key of [
-      "sectorL2",
-      "totalLev",
-      "securedLev",
-      "netLev",
-      "intCover",
-      "rating",
-      "nextEvent",
-    ]) {
+    for (const key of ["totalLev", "securedLev", "netLev", "intCover", "rating"]) {
       expect(columns.find((c) => c.key === key)?.cell(bare)).toBeNull();
     }
+    expect(status.find((c) => c.key === "nextEvent")?.cell(bare)).toBeNull();
     const runs: LibraryDisplayRow = { kind: "runs", id: "runs:i1", row: full, runs: [] };
-    for (const c of columns) expect(c.cell(runs)).toBeNull();
+    for (const c of [...columns, ...status]) expect(c.cell(runs)).toBeNull();
   });
 
   it("draws the Secured lev cell with a delta only when change and prior exist", () => {
@@ -180,7 +170,6 @@ describe("libraryColumns cells", () => {
       delta: () => null,
       state: () => null,
       expand: () => null,
-      open: () => null,
       gap,
     });
     const row = issuerRow({
@@ -199,24 +188,20 @@ describe("libraryColumns cells", () => {
     ).toBeNull();
   });
 
-  it("draws the figure's trace control inside its cell when the caller supplies one", () => {
-    const trace = vi.fn<NonNullable<LibraryCellRender["trace"]>>(() => <i>T</i>);
+  it("renders a figure cell cleanly without a per-cell trace control", () => {
     const columns = libraryColumns({
       delta: () => null,
       state: () => null,
       expand: () => null,
-      open: () => null,
-      trace,
     });
-    expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00xT");
-    expect(trace).toHaveBeenCalledWith(full.intCover, full);
+    expect(text(columns.find((c) => c.key === "intCover")?.cell(issuerRow(full)))).toBe("6.00x");
   });
 
-  it("draws the stale mark after a desk-read value only when the row is stale", () => {
+  it("draws the stale mark after Rating only when the row is stale", () => {
     const { columns } = setup();
-    const cell = columns.find((c) => c.key === "sectorL1")?.cell;
+    const cell = columns.find((c) => c.key === "rating")?.cell;
     const stale = render(<>{cell?.(issuerRow({ ...full, stale: true })) as never}</>).container;
-    expect(stale.textContent).toContain("Technology");
+    expect(stale.textContent).toContain("BB+");
     const marks = stale.querySelectorAll('[title="Last good read of the RV book"]');
     expect(marks).toHaveLength(1);
     expect(marks[0]?.textContent).toContain("stale");
@@ -224,21 +209,20 @@ describe("libraryColumns cells", () => {
     expect(fresh.querySelectorAll('[title="Last good read of the RV book"]')).toHaveLength(0);
   });
 
-  it("draws no stale mark where the value is missing", () => {
+  it("draws no stale mark where Rating is missing", () => {
     const gap = vi.fn<NonNullable<LibraryCellRender["gap"]>>(() => <span>gap</span>);
     const columns = libraryColumns({
       delta: () => null,
       state: () => null,
       expand: () => null,
-      open: () => null,
       gap,
     });
-    const cell = columns.find((c) => c.key === "sectorL2")?.cell;
+    const cell = columns.find((c) => c.key === "rating")?.cell;
     const row = {
       ...full,
-      sectorL2: null,
+      rating: null,
       stale: true,
-      gaps: [{ field: "sectorL2", reason: "no RV book row" }],
+      gaps: [{ field: "rating", reason: "no RV book row" }],
     };
     const { container } = render(<>{cell?.(issuerRow(row)) as never}</>);
     expect(container.textContent).toBe("gap");
