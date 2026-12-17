@@ -572,14 +572,16 @@ export function AccountsSection({
             <Table.Body items={currentDirectory.accounts} dependencies={[admin, busy]}>
               {(account) => (
                 <Table.Row id={String(account.id)}>
-                  <Table.Cell>
+                  <Table.Cell className="wrap-anywhere">
                     <span className="font-medium text-text-primary">{account.display_name}</span>
                     {account.id === currentDirectory.self ? (
                       <span className="ml-2 text-caption text-text-tertiary">You</span>
                     ) : null}
                   </Table.Cell>
                   <Table.Cell className="capitalize">{account.profile_type}</Table.Cell>
-                  {admin ? <Table.Cell>{account.details?.email || "—"}</Table.Cell> : null}
+                  {admin ? (
+                    <Table.Cell className="wrap-anywhere">{account.details?.email || "—"}</Table.Cell>
+                  ) : null}
                   <Table.Cell>
                     {admin && account.details ? (
                       <Badge color={account.details.state === "active" ? "brand" : "gray"}>
@@ -593,7 +595,7 @@ export function AccountsSection({
                       "Enabled"
                     )}
                   </Table.Cell>
-                  <Table.Cell>
+                  <Table.Cell className="wrap-anywhere">
                     {account.signed_in_at === null ? (
                       <span className="text-text-tertiary">No recorded sign-in</span>
                     ) : (
