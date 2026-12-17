@@ -9,7 +9,7 @@ const ROWS = 150;
 const AMBIENT_LIGHT = 0.05;
 const CURRENT_LIGHT = 0.16;
 const SYMBOL_LIGHT = 0.95;
-const HALF_BAND = 0.0695;
+export const HALF_BAND = 0.0695;
 
 export const ease = (value: number) => {
   const v = Math.min(Math.max(value, 0), 1);

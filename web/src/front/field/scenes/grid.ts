@@ -45,6 +45,30 @@ export function grid({ width, cell }: Dims) {
   };
   return {
     put,
+    /** A rectangle of dots, with phase set by the dot's x coordinate. */
+    rect(
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      light: number,
+      phase: (x: number) => number = () => -1,
+    ) {
+      for (let a = x; a < x + w; a += cell) {
+        const columnPhase = phase(a);
+        for (let b = y; b < y + h; b += cell) put(a, b, light, columnPhase);
+      }
+    },
+    /** A disc centred in the cell containing (x, y). */
+    disc(x: number, y: number, radius: number, light: number, phase: number) {
+      const cx = (Math.floor(x / cell) + 0.5) * cell;
+      const cy = (Math.floor(y / cell) + 0.5) * cell;
+      const r = Math.round(radius / cell - 0.5) + 0.5;
+      const edge = Math.floor(r);
+      for (let a = -edge; a <= edge; a += 1)
+        for (let b = -edge; b <= edge; b += 1)
+          if (a * a + b * b <= r * r) put(cx + a * cell, cy + b * cell, light, phase);
+    },
     /** A line of `thick` cells along `along(f)` for f from 0 to 1, each dot's phase `phase(f)`. */
     path(
       along: (f: number) => Point,
@@ -72,7 +96,7 @@ export function grid({ width, cell }: Dims) {
         dots = dots.filter((_, i) => noise(i, 0) < DOT_COUNT / dots.length);
       for (let i = dots.length; i < DOT_COUNT; i += 1)
         dots.push([
-          Math.floor((noise(i, 1) * width) / (4 * cell)) * 4 * cell + cell / 2,
+          Math.min(width, Math.floor((noise(i, 1) * width) / (4 * cell)) * 4 * cell + cell / 2),
           Math.floor(noise(i, 2) * 37.5) * 4 * cell + cell / 2,
           i % 7 ? 0 : ambient,
           -1,

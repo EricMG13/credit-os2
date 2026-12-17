@@ -251,7 +251,7 @@ button:disabled {
   opacity: 0.6;
 }
 
-@media (max-width: 1023px) {
+@media (width < 1024px) {
   .ground {
     flex-direction: column;
     align-items: stretch;
@@ -571,7 +571,8 @@ button:disabled {
 }
 
 .now > .say,
-.now > .stepsay {
+.now > .stepsay,
+.pin .now > .part-sentence {
   animation: up 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -616,6 +617,286 @@ button:disabled {
   transform: translate(-100%, -50%);
   font-size: 13.5px;
   color: var(--soft);
+}
+
+#explainer-trace.chap {
+  height: 230vh;
+}
+
+#explainer-parts.chap {
+  height: 360vh;
+}
+
+.head p {
+  margin-top: 16px;
+  max-width: 34em;
+  font-size: 20px;
+  line-height: 1.45;
+  color: var(--soft);
+}
+
+.trace-steps button {
+  text-align: left;
+  color: var(--soft);
+}
+
+.trace-steps button[aria-current] {
+  color: var(--ink);
+}
+
+.pin .trace-ratio,
+.pin .part-list li:not(.now) > .part-sentence {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.trace-table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-table caption {
+  caption-side: bottom;
+  text-align: left;
+  font-size: 14px;
+  padding-top: 12px;
+}
+
+.trace-table th {
+  text-align: left;
+  font-weight: 400;
+}
+
+.trace-table td {
+  text-align: right;
+  padding-left: 0.5em;
+}
+
+.pin .trace-table,
+.pin .filing-row {
+  position: absolute;
+  color: color-mix(in srgb, var(--soft) 68%, var(--navy));
+  transition: color 0.4s;
+}
+
+.trace-steps:not([data-step="0"]) .trace-table {
+  color: var(--ink);
+}
+
+.trace-steps:not([data-step="0"]) tr:last-child > *,
+.trace-steps[data-step="2"] .filing-row {
+  color: var(--on-blue);
+  font-weight: 600;
+}
+
+.trace-steps[data-step="2"] tr:nth-child(4) > * {
+  color: var(--dot);
+}
+
+.filing-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+}
+
+.pin .part-list {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.pin .part-list h2 {
+  margin-bottom: 20px;
+  font-size: 20px;
+  color: var(--soft);
+}
+
+.pin .part-list button,
+.pin .part-sentence {
+  position: static;
+}
+
+.part-list button {
+  font-size: clamp(46px, 5vw, 76px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.04em;
+  color: color-mix(in srgb, var(--soft) 64%, var(--navy));
+  transition: color 0.3s;
+}
+
+.part-list button:hover,
+.part-list .now button {
+  color: var(--ink);
+}
+
+.part-list .part-sentence {
+  padding: 6px 0 16px;
+  max-width: 25em;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+.pin .part-labels {
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s;
+  font-size: 14.5px;
+  color: var(--soft);
+}
+
+.pin .part-labels.on {
+  opacity: 1;
+}
+
+.pin .part-labels span,
+.pin .part-labels strong {
+  position: absolute;
+}
+
+.pin .part-labels strong {
+  transform: translate(-50%, -50%);
+  width: 80px;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.part-labels strong,
+.part-labels .changed {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.gain {
+  padding: 24vh max(40px, calc((100% - 1320px) / 2)) 18vh;
+}
+
+.gain-copy {
+  max-width: min(50vw, 680px);
+}
+
+.gain dl {
+  margin: 44px 0 22vh;
+}
+
+.gain dt,
+.limits b {
+  display: block;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.gain dd,
+.gain .limits li {
+  margin: 8px 0 24px;
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+.gain .limits {
+  margin-top: 40px;
+}
+
+.gain .primary {
+  margin-top: 48px;
+  height: 56px;
+  padding-inline: 28px;
+  font-size: 18px;
+}
+
+@media (width < 1024px) {
+  .banner {
+    position: relative;
+    inset: auto;
+    min-height: 84px;
+    height: auto;
+    padding: 18px 24px;
+    display: grid;
+    gap: 4px 16px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .banner svg {
+    grid-area: 1 / 2 / 3;
+  }
+
+  .text-explainer {
+    width: min(100%, 700px);
+    margin-inline: auto;
+    padding: 0 24px 64px;
+  }
+
+  .text-explainer > section {
+    padding: 48px 0;
+    border-bottom: 1px solid var(--field-border);
+  }
+
+  .text-explainer h2 {
+    font-size: clamp(28px, 5vw, 44px);
+  }
+
+  .text-explainer h3 {
+    margin: 0;
+    font-size: 21px;
+  }
+
+  .text-explainer p,
+  .text-explainer ol,
+  .text-explainer .chapter-links {
+    margin-top: 16px;
+  }
+
+  .text-explainer ol > li + li {
+    margin-top: 18px;
+  }
+
+  .text-explainer li p {
+    margin-top: 4px;
+  }
+
+  .text-explainer .lane-labels,
+  .text-explainer .part-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1em;
+    color: var(--soft);
+    font-size: 15px;
+  }
+
+  .text-explainer .chapter-links a {
+    color: var(--dot);
+    text-underline-offset: 3px;
+  }
+
+  .text-explainer .trace-table {
+    width: 100%;
+  }
+
+  .text-explainer .trace-ratio {
+    margin-right: 0.5em;
+  }
+
+  .text-explainer .gain {
+    padding-bottom: 0;
+    border: 0;
+  }
+
+  .text-explainer .gain-copy {
+    max-width: none;
+  }
+
+  .text-explainer .gain dl {
+    margin: 24px 0 48px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
