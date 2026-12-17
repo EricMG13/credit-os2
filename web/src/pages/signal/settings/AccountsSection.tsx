@@ -461,7 +461,13 @@ export function AccountsSection({
       }
     >
       {issued !== null ? (
-        <InviteCode invite={issued} onDone={() => setIssued(null)} onGone={opener.restore} />
+        <InviteCode
+          invite={issued}
+          onDone={() => {
+            setIssued(null);
+          }}
+          onGone={opener.restore}
+        />
       ) : admin && inviting ? (
         <FormDialog
           open
@@ -475,7 +481,9 @@ export function AccountsSection({
               postJson({ name: text.name, email: text.email, profile_type: text.profile }),
             )
           }
-          onClose={() => setInviting(false)}
+          onClose={() => {
+            setInviting(false);
+          }}
           onGone={opener.restore}
         />
       ) : admin && resetting !== null ? (
@@ -490,7 +498,9 @@ export function AccountsSection({
           onSend={() =>
             issue(`/auth/accounts/${String(resetting.id)}/reset`, { method: "POST" }, resetting.id)
           }
-          onClose={() => setResetting(null)}
+          onClose={() => {
+            setResetting(null);
+          }}
           onGone={opener.restore}
         />
       ) : null}

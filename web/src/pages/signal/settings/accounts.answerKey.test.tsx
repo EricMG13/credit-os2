@@ -40,13 +40,19 @@ function directory(accounts: ReturnType<typeof account>[], write?: key.Handler) 
 }
 
 const benRow = () => screen.findByRole("row", { name: /Ben Example/ });
-const resetButton = (scope: ReturnType<typeof within>) =>
+type ScopedQueries = {
+  getByRole: (role: string, options: { name: string | RegExp }) => HTMLElement;
+  queryByRole: (role: string, options: { name: string | RegExp }) => HTMLElement | null;
+  getByText: (text: string) => HTMLElement;
+};
+const scopeTo = (element: HTMLElement): ScopedQueries => within(element);
+const resetButton = (scope: ScopedQueries) =>
   scope.getByRole("button", { name: "Reset passcode" });
 const newCode = () => [0, 1, 2].map(() => randomBytes(2).toString("hex").toUpperCase()).join("-");
 
 async function fillInvite(email: string) {
   fireEvent.click(await screen.findByRole("button", { name: "Invite someone" }));
-  const form = within(await screen.findByRole("dialog"));
+  const form = scopeTo(await screen.findByRole("dialog"));
   fireEvent.change(form.getByRole("textbox", { name: /^Full name(?:\s*\*)?$/ }), {
     target: { value: ben.display_name },
   });
@@ -57,7 +63,7 @@ async function fillInvite(email: string) {
 }
 
 async function openReset() {
-  fireEvent.click(resetButton(within(await benRow())));
+  fireEvent.click(resetButton(scopeTo(await benRow())));
   return screen.findByRole("dialog", { name: resetQuestion });
 }
 
@@ -89,13 +95,13 @@ it("KW5.1/KW5.4: shows status and email, with no Reset on the Admin's own row", 
   expect(await screen.findByRole("columnheader", { name: "Status" })).toBeVisible();
   expect(screen.getByRole("columnheader", { name: "Email" })).toBeVisible();
   for (const [entry, status] of rows) {
-    const row = within(screen.getByRole("row", { name: new RegExp(entry.display_name) }));
+    const row = scopeTo(screen.getByRole("row", { name: new RegExp(entry.display_name) }));
     expect(row.getByText(status)).toBeVisible();
     expect(row.getByText(entry.email)).toBeVisible();
   }
-  const self = within(screen.getByRole("row", { name: /Ada Example/ }));
+  const self = scopeTo(screen.getByRole("row", { name: /Ada Example/ }));
   expect(self.queryByRole("button", { name: "Reset passcode" })).toBeNull();
-  expect(resetButton(within(await benRow()))).toBeVisible();
+  expect(resetButton(scopeTo(await benRow()))).toBeVisible();
 });
 
 it("A4 and KW5.2: creates an invite and clears its code on Done", async () => {
@@ -119,7 +125,7 @@ it("A4 and KW5.2: creates an invite and clears its code on Done", async () => {
   expect(key.posts(calls).map(({ path, body }) => [path, body])).toEqual([
     [invitePath, { name: ben.display_name, email: invited.email, profile_type: "analyst" }],
   ]);
-  expect(within(await benRow()).getByText("Invited · until 21 Dec")).toBeVisible();
+  expect(scopeTo(await benRow()).getByText("Invited · until 21 Dec")).toBeVisible();
   expect(document.body.innerHTML.includes(code)).toBe(false);
 });
 
@@ -134,7 +140,7 @@ it("KW5.3: Cancel sends nothing and confirming Reset produces a new code", async
   render(<AccountsSection profileType="admin" />);
   const question = await openReset();
   expect(
-    within(question).getByText(
+    scopeTo(question).getByText(
       "Their passcode and sessions stop working now. You will get a new invite code to pass on.",
     ),
   ).toBeVisible();
@@ -144,7 +150,7 @@ it("KW5.3: Cancel sends nothing and confirming Reset produces a new code", async
     expect(screen.queryByRole("dialog", { name: resetQuestion })).toBeNull();
   });
   expect(key.posts(calls)).toHaveLength(0);
-  fireEvent.click(resetButton(within(await openReset())));
+  fireEvent.click(resetButton(scopeTo(await openReset())));
   await expectOneTimeCode(code);
   expect(key.posts(calls)).toMatchObject([{ path: resetPath, body: undefined }]);
 });
@@ -182,7 +188,7 @@ it.each([
 ] as const)("KW5.1: reset %i %s draws the approved refusal", async (status, error, words) => {
   const calls = directory([ada, ben], () => key.reply(status, { error }));
   render(<AccountsSection profileType="admin" />);
-  fireEvent.click(resetButton(within(await openReset())));
+  fireEvent.click(resetButton(scopeTo(await openReset())));
   expect(await screen.findByText(words)).toBeVisible();
   expect(key.posts(calls)).toMatchObject([{ path: resetPath }]);
 });
@@ -192,7 +198,7 @@ it("A11: draws the same last-Admin refusal on disable and demote", async () => {
     key.reply(409, { error: "keep at least one enabled Admin" }),
   );
   render(<AccountsSection profileType="admin" />);
-  const self = within(await screen.findByRole("row", { name: /Ada Example/ }));
+  const self = scopeTo(await screen.findByRole("row", { name: /Ada Example/ }));
   fireEvent.click(self.getByRole("button", { name: "Disable" }));
   expect(await screen.findByText("Keep at least one Admin who can sign in.")).toBeVisible();
   fireEvent.click(self.getByRole("button", { name: /Profile: Ada Example/ }));
@@ -208,8 +214,10 @@ it("returns an Admin with an ended session to sign-in", async () => {
   directory([ada, ben], () => key.reply(401, { error: "sign in first" }));
   const navigate = vi.fn();
   render(<AccountsSection profileType="admin" navigate={navigate} />);
-  fireEvent.click(resetButton(within(await openReset())));
-  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/sign-in"));
+  fireEvent.click(resetButton(scopeTo(await openReset())));
+  await waitFor(() => {
+    expect(navigate).toHaveBeenCalledWith("/sign-in");
+  });
 });
 
 it("KW5.1: explains local work-PC mode without fetching a directory", async () => {
