@@ -19,6 +19,8 @@ const INTERACTIVE_SEL =
   "main button, main input, main textarea, main select, main [data-trace-id], " +
   'main [role="button"], main [role="grid"], main [role="gridcell"]';
 const TAB_SHOTS = ["tab1", "tab2-model", "tab3-matrix", "tab4-sources"];
+// The caption required by ICS-10, independent of the Snapshot's rendering code.
+const READER_EDITS_CAPTION = "Contains analyst edits layered over the immutable run baseline.";
 
 const PY_RENDER_SCRIPT = [
   "import json, sys; from pathlib import Path; import credit_snapshot_case as cs",
@@ -391,7 +393,27 @@ async function verifySaveAndReopen(context, page, workDir, ctx) {
       await clickTab(p2, acceptance.tabs[2]);
       check((await region(p2, mgmt.tab3Region).innerText()).includes(mgmt.tab3Edited), "Tab 3");
       await clickTab(p2, acceptance.tabs[1]);
-      await p2.getByTestId("model-reader-edits-note").waitFor();
+      const main = p2.locator("main");
+      const disclosure = main.getByTestId("reader-edits-disclosure");
+      check((await disclosure.count()) === 1, "Reopened Model requires one global disclosure");
+      check(await disclosure.isVisible(), "Reopened Model global disclosure is hidden");
+      check(
+        (await disclosure.innerText()) === READER_EDITS_CAPTION,
+        "Reopened Model global disclosure wording changed",
+      );
+      check(
+        (await main.getByText(READER_EDITS_CAPTION, { exact: true }).count()) === 1,
+        "Reopened Model repeats the global disclosure text",
+      );
+      const formerNote = main.getByText(
+        "Highlighted amber figures reflect analyst edits layered over the run baseline.",
+        { exact: true },
+      );
+      check(
+        (await main.getByTestId("model-reader-edits-note").count()) === 0 &&
+          (await formerNote.count()) === 0,
+        "Reopened Model repeats the analyst-edit disclosure in a separate note",
+      );
       await checkModelCell(p2, modelEdit, check, "Reopened Reader Model");
       await clickTab(p2, acceptance.tabs[0]);
     }
