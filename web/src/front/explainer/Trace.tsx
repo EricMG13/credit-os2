@@ -53,7 +53,7 @@ export function Trace({ layout, step = 0, choose }: Props) {
           {label(
             0,
             RATIO_LABEL,
-            geo && { left: layout?.margin, top: geo.y + geo.fs * 0.5, width: geo.numW },
+            geo && { left: layout.margin, top: geo.y + geo.fs * 0.5, width: geo.numW },
           )}
         </li>
         <li>

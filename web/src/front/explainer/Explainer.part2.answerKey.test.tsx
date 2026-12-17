@@ -249,12 +249,14 @@ async function withPage(width: number, check: (host: HTMLElement) => void) {
   const baseMatchMedia = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((query) => {
     const media = baseMatchMedia(query);
-    return query === "(min-width: 1024px)" ? { ...media, matches: width >= 1024 } : media;
+    if (query === "(min-width: 1024px)")
+      Object.defineProperty(media, "matches", { value: width >= 1024 });
+    return media;
   });
   const host = document.createElement("div");
   host.id = "root";
   document.body.append(host);
-  const listening = vi.mocked(window).addEventListener;
+  const listening = vi.spyOn(window, "addEventListener");
   const before = listening.mock.calls.length;
   try {
     await act(async () => {
