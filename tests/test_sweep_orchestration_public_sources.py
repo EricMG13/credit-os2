@@ -1,6 +1,6 @@
 """Sweep ORCHESTRATION-Q-003: a failed repeat fetch keeps the earlier accepted file."""
 
-from public_filings_fixtures import *  # noqa: F403
+from public_filings_fixtures import *
 from public_filings_fixtures import Q3_RESULTS, RELEASE, fetch_doc, new_submission
 
 from deploy_workflow import public_origin
