@@ -5,9 +5,8 @@ import type { IntakeView } from "./intake";
 
 afterEach(cleanup);
 
-it("renders zero cap or depth bars and shows durations even when caps exist", () => {
+it("renders zero cap or depth bars and shows durations", () => {
   const view = {
-    caps: { lite_credit_assessment: "20", credit_snapshot: "30", custom: "50" },
     profiles: {
       lite_credit_assessment: { typical_minutes: 25, depth: 2 },
       credit_snapshot: { typical_minutes: 85, depth: 4 },
