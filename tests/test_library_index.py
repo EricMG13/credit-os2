@@ -36,6 +36,41 @@ def reasons(library: library_index.Library) -> dict[str, str]:
     return dict(library.excluded)
 
 
+@pytest.mark.parametrize("case_kind", [False, 0, 1.5, ["public"], {"kind": "public"}])
+def test_a_case_kind_that_is_not_text_is_listed_as_unrecognised(tmp_path, case_kind):
+    make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P", case_kind=case_kind)
+    library = listed(tmp_path)
+    (run,) = library.runs
+    assert run["id"] == "P1" and "P1" not in reasons(library)
+    assert run["case_kind"] == "unrecognised"
+
+
+@pytest.mark.parametrize("omit_key", [True, False])
+def test_a_missing_or_null_case_kind_is_listed_with_none(tmp_path, omit_key):
+    folder = make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P", case_kind=None)
+    if omit_key:
+        # This fixture's completion does not pin workflow.json.
+        path = folder / "workflow.json"
+        workflow = json.loads(path.read_text())
+        del workflow["run"]["case_kind"]
+        path.write_text(json.dumps(workflow))
+    library = listed(tmp_path)
+    (run,) = library.runs
+    assert run["id"] == "P1" and "P1" not in reasons(library)
+    assert run["case_kind"] is None
+
+
+@pytest.mark.parametrize(
+    "case_kind", ["public", "private", "synthetic", "Public", "unrecognised", ""]
+)
+def test_a_text_case_kind_is_listed_as_written(tmp_path, case_kind):
+    make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P", case_kind=case_kind)
+    library = listed(tmp_path)
+    (run,) = library.runs
+    assert run["id"] == "P1" and "P1" not in reasons(library)
+    assert run["case_kind"] == case_kind
+
+
 def test_completed_run_on_the_current_method_is_listed_with_its_recorded_values(tmp_path):
     make_run(tmp_path, "run-a")
     library = listed(tmp_path)
