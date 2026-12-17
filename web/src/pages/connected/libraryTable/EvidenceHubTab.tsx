@@ -167,10 +167,15 @@ export function EvidenceHubTab() {
   if (!base) return content;
   if (base.totalCount === 0)
     return (
-      <CleanEmptyState
-        title="No source documents recorded"
-        description="Documents appear after runs publish."
-      />
+      <>
+        <p role="status" className="m-0 text-small text-text-small-strong tabular-nums">
+          Showing 0 of 0 documents
+        </p>
+        <CleanEmptyState
+          title="No source documents recorded"
+          description="Documents appear after runs publish."
+        />
+      </>
     );
   const { facets: f, documents: docs } = base;
   const labels = new Map(

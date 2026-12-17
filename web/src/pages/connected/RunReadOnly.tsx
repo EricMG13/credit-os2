@@ -3,10 +3,11 @@ import { CleanEmptyState, InlineLimitation } from "../../clean-sheet/Limitations
 import { PageHeader } from "../../shell/PageHeader";
 
 const WHY = {
-  "Run activity": "There is no run history here. The library and reports are available.",
-  "Run progress": "There is no run to follow here. The library and reports are available.",
+  "Run activity": "Runs are not available in a read-only preview. The library and reports are.",
+  "Run progress":
+    "Run progress is not available in a read-only preview. The library and reports are.",
   "Start run":
-    "No Credit OS service is behind this preview, so it cannot start or follow a run. Library and Coverage show the saved reports.",
+    "This preview has no Credit OS service behind it, so it cannot start or follow a run. Library and Coverage show the saved reports.",
 } as const;
 
 /** A read-only preview holds no run records: the screen's own header, empty state, and limitation. */
