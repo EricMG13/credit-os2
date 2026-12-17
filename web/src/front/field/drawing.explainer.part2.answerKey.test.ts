@@ -21,20 +21,15 @@ interface KeyPicture {
   step: number;
 }
 
-// Use method signatures so the same key type-checks against W3 and W4. These are
-// the real functions: on W3 the new inputs still reach the missing scene cases.
-const {
-  sceneDots,
-  sceneLight,
-}: {
-  sceneDots(this: void, scene: KeyScene, width: number, height: number): Float32Array;
-  sceneLight(this: void, picture: KeyPicture): Light;
+// The method signatures preserve the widened picture inputs used by the answer key.
+// Call the real functions through their object so nothing is extracted as an unbound method.
+const sceneApi: {
+  sceneDots(scene: KeyScene, width: number, height: number): Float32Array;
+  sceneLight(picture: KeyPicture): Light;
 } = scenes;
-const {
-  drawStill,
-}: {
+
+const stillApi: {
   drawStill(
-    this: void,
     canvas: HTMLCanvasElement,
     width: number,
     height: number,
@@ -42,6 +37,7 @@ const {
     picture: KeyPicture,
   ): void;
 } = still;
+
 type KeyDrawing = Omit<Drawing, "setScene"> & {
   setScene(scene: KeyScene, step?: number, instant?: boolean): void;
 };
@@ -257,17 +253,20 @@ describe.each([
   [1024, 768],
 ])("W4 figures at %i × %i", (width, height) => {
   it.each(W4_SCENES)("%s is a deterministic set of 17,000 dots with the mock geometry", (scene) => {
-    const dots = sceneDots(scene, width, height);
+    const dots = sceneApi.sceneDots(scene, width, height);
     expectMockFigure(dots, scene, width, height);
-    expect(sceneDots(scene, width, height)).toEqual(dots);
+    expect(sceneApi.sceneDots(scene, width, height)).toEqual(dots);
   });
 
   it("each W4 scene has visible positions distinct from every W3 and other W4 scene", () => {
     const prior = new Map<KeyScene, Set<string>>(
-      W3_SCENES.map((scene) => [scene, positions(litDots(sceneDots(scene, width, height)))]),
+      W3_SCENES.map((scene) => [
+        scene,
+        positions(litDots(sceneApi.sceneDots(scene, width, height))),
+      ]),
     );
     for (const scene of W4_SCENES) {
-      const lit = positions(litDots(sceneDots(scene, width, height)));
+      const lit = positions(litDots(sceneApi.sceneDots(scene, width, height)));
       for (const [other, previous] of prior)
         expect(lit, `${scene} and ${other} share a layout`).not.toEqual(previous);
       prior.set(scene, lit);
@@ -277,9 +276,9 @@ describe.each([
 
 it("trace has the left-hand glyph with blank pixels and with no 2D context", () => {
   // canvasDouble supplies all-zero getImageData pixels.
-  const blankPixels = sceneDots("trace", WIDTH, HEIGHT);
+  const blankPixels = sceneApi.sceneDots("trace", WIDTH, HEIGHT);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  const withoutContext = sceneDots("trace", WIDTH, HEIGHT);
+  const withoutContext = sceneApi.sceneDots("trace", WIDTH, HEIGHT);
   expect(withoutContext).toEqual(blankPixels);
   expectTrace(litDots(withoutContext), WIDTH, HEIGHT);
 });
@@ -302,7 +301,7 @@ it.each([1366, 500])("keeps the Trace calculation and filing apart at 1024 × %i
   expect(y + ph / 2).toBeLessThanOrEqual(height);
 
   // At the page's middle, the mock's two vertical borders are static with light 0.4.
-  const borders = litDots(sceneDots("trace", width, height)).filter(
+  const borders = litDots(sceneApi.sceneDots("trace", width, height)).filter(
     (dot) => Math.abs(dot.light - 0.4) < 0.001 && dot.phase < 0 && Math.abs(dot.y - y) <= cell,
   );
   expect(borders.length).toBeGreaterThan(0);
@@ -319,7 +318,8 @@ it("grows the trace head across three steps and clamps it at the endpoints", () 
     [2, 1],
     [3, 1],
   ] as const) {
-    expect(sceneLight({ scene: "trace", step })).toEqual([0.28 + progress * 0.75, 1.5, 0.3, 0.7]);
+    const light = sceneApi.sceneLight({ scene: "trace", step });
+    expect(light).toEqual([0.28 + progress * 0.75, 1.5, 0.3, 0.7]);
   }
 });
 
@@ -329,7 +329,7 @@ it.each([
   ["signal", [2, 1.4, 0.4, 1.2]],
   ["end", [2, 1.2, 0.14, 0.7]],
 ] as const)("%s uses the light tuple from the mock", (scene, light) => {
-  expect(sceneLight({ scene, step: 0 })).toEqual(light);
+  expect(sceneApi.sceneLight({ scene, step: 0 })).toEqual(light);
 });
 
 function recordedDrawing() {
@@ -452,7 +452,7 @@ it("Runs fixes the WebGL light head at 0.6 in instant mode and advances it in mo
 });
 
 it("the 2D Runs still draws phases through 0.6 brighter than the phases after it", () => {
-  expect(sceneLight({ scene: "runs", step: 0 })[0]).toBe(STILL_HEAD);
+  expect(sceneApi.sceneLight({ scene: "runs", step: 0 })[0]).toBe(STILL_HEAD);
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Expected the 2D recording context");
@@ -492,7 +492,7 @@ it("the 2D Runs still draws phases through 0.6 brighter than the phases after it
     },
   });
   vi.spyOn(canvas, "getContext").mockImplementation(() => paint);
-  drawStill(canvas, WIDTH, HEIGHT, 1, { scene: "runs", step: 0 });
+  stillApi.drawStill(canvas, WIDTH, HEIGHT, 1, { scene: "runs", step: 0 });
 
   const { left, top, width, height, cell } = stage(WIDTH, HEIGHT);
   const [w, h] = [width / 4, height / 4];
