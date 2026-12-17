@@ -188,6 +188,8 @@ def notice_kind(query: Query) -> str:
     if query.tool == "sec_fetch" and not _valid_ask(query.sec):
         return "malformed"
     if query.tool == "mcp":
+        if not _integer(query.server_id):
+            return "malformed"
         return "mcp_list" if query.text == "tools/list" else "mcp_call"
     return query.tool
 
