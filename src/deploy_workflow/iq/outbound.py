@@ -239,20 +239,30 @@ def _check_text(text: str, guard: Guard) -> None:
 
 
 def _strings(value: object) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from _strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            yield current
+        elif isinstance(current, dict):
+            for key, item in reversed(current.items()):
+                pending.extend((item, key))
+        elif isinstance(current, list):
+            pending.extend(reversed(current))
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate MCP object key")
+        result[key] = value
+    return result
 
 
 def _check_mcp_strings(text: str, guard: Guard) -> None:
     try:
-        decoded = json.loads(text)
+        decoded = json.loads(text, object_pairs_hook=_unique_object)
     except _CONVERSION_ERRORS:
         decoded = None
     match decoded:
