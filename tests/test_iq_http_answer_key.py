@@ -19,13 +19,13 @@ from library_fixtures import make_run
 from test_coverage_idor_http_answer_key import _Client, _mint_accounts, _serving
 
 import react_frontend
-from deploy_workflow import update_library
+from deploy_workflow import http_base, update_library
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import store as iq_store
 from proof import iq_seed
-from react_frontend import admission
+from react_frontend import admission, iq
 
 IQ = "/connected/iq"
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -1615,3 +1615,225 @@ def test_seed_rows_match_the_frozen_table(tmp_path):
             assert "case_kind_checked_by" not in meta
         else:
             assert meta["case_kind_checked_by"] == digest
+
+
+# Mutation-kill cases (cloud run on eae59633, 2026-12-17)
+
+
+def _raw(case, method, endpoint, body=None, *, who="a"):
+    return case.clients[who].raw(method, IQ + endpoint, body)
+
+
+def test_unit_run_ref_keeps_recorded_name_and_case_kind():
+    row = {
+        "recorded_name": "Recorded P",
+        "issuer_name": "Issuer P",
+        "folder": "F1",
+        "delivery_sha256": "d" * 64,
+        "case_kind": "public",
+        "issuer_id": None,
+        "as_of": None,
+        "published_at": None,
+    }
+    ref = iq._run_ref(row, checked=True)
+    assert (ref.name, ref.case_kind) == ("Recorded P", "public")
+    assert iq._run_ref(row | {"recorded_name": None}, checked=True).name == "Issuer P"
+    with pytest.raises(library_store.LibraryStoreError):
+        iq._run_ref(row | {"delivery_sha256": None}, checked=True)
+
+
+def test_unit_now_is_utc():
+    assert iq._now().tzinfo is UTC
+
+
+@pytest.mark.parametrize("value", ["abc", "١", "1a"])
+def test_unit_number_refuses_non_ascii_decimal_ids(value):
+    with pytest.raises(http_base.Reply) as caught:
+        iq._number(value)
+    assert (caught.value.status, caught.value.body["error"]) == (404, "not_found")
+
+
+@pytest.mark.parametrize(
+    ("method", "endpoint", "allow"),
+    [
+        ("PATCH", "/inputs", "GET, POST"),
+        ("POST", "/marks", "GET"),
+        ("GET", "/inputs/1/withdraw", "POST"),
+    ],
+)
+def test_a_wrong_method_is_405_with_allow(service, method, endpoint, allow):
+    case = service()
+    status, data, headers = _raw(case, method, endpoint, b"{}" if method != "GET" else None)
+    assert status == 405
+    assert json.loads(data)["error"] == "method_not_allowed"
+    assert headers["allow"] == allow
+
+
+def test_bad_bodies_are_refused_with_their_codes(service):
+    case = service()
+    for body in (b"{", b"[]"):
+        status, data, _ = _raw(case, "POST", "/inputs", body)
+        assert (status, json.loads(data)["error"]) == (400, "invalid_request")
+    _error(case.add("P2", "a" * 16384), 413, "body_too_large")
+
+
+def test_a_body_without_content_length_is_411(service):
+    case = service()
+    client = case.clients["a"]
+    conn = HTTPConnection("127.0.0.1", client.port, timeout=10)
+    try:
+        conn.putrequest("POST", IQ + "/inputs", skip_host=True, skip_accept_encoding=True)
+        conn.putheader("Host", client.host)
+        conn.putheader("Origin", f"http://{client.host}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Cookie", f"credit_os_session={client.token}")
+        conn.endheaders()
+        reply = conn.getresponse()
+        status, data = reply.status, reply.read()
+    finally:
+        conn.close()
+    assert (status, json.loads(data)["error"]) == (411, "body_length_required")
+
+
+def test_note_length_bounds(service):
+    case = service()
+    _ok(case.add("P2", "x"))
+    _ok(case.add("P2", "y" * 2000))
+
+
+def test_reviewed_list_holds_only_reviewed_marks_on_this_run(service):
+    case = service()
+    _ok(case.add("P2", "A note"))
+    _ok(case.add("P1"))
+    assert case.overview("P2")["reviewed"] == []
+
+
+def test_inputs_needs_exactly_one_run(service):
+    case = service()
+    assert case.call("GET", "/inputs")[0] == 404
+    assert case.call("GET", "/inputs?run=P2&run=P2")[0] == 404
+
+
+def test_an_owner_withdraws_a_reviewed_mark_without_reason_but_not_a_note(service):
+    case = service()
+    reviewed = _ok(case.add("P2"))
+    _ok(case.withdraw(reviewed["id"], reviewed["rev"]), 200)
+    overview = case.overview("P2")
+    assert overview["withdrawn"] == [] and overview["reviewed"] == []
+    note = _ok(case.add("P2", "A note"))
+    _error(case.withdraw(note["id"], note["rev"]), 400, "reason_required")
+
+
+def test_a_reader_cannot_note(service):
+    case = service()
+    overview = case.overview("P2", who="reader")
+    assert overview["canWrite"] is False and overview["canNote"] is False
+
+
+def test_stored_rows_keep_run_fields_and_reviewed_drops_text(service):
+    case = service()
+    _ok(case.add("Q1"))
+    (mark,) = case.rows("run_marks")
+    assert (mark[3], mark[5]) == (iq_seed.SEPTEMBER, "private")
+    _ok(case.call("POST", "/inputs", {"kind": "reviewed", "run": "P2", "text": "hello"}))
+    (row,) = case.rows("inputs")
+    assert (row[4], row[10]) == (None, "public")
+
+
+def test_withdrawing_an_unknown_input_is_404(service):
+    case = service()
+    note = _ok(case.add("P2", "A note"))
+    _error(case.withdraw(99, note["rev"], reason=REASON), 404, "not_found")
+    mark = _ok(case.add("Q1"))
+    _error(case.withdraw("r9", mark["rev"], run="Q1", reason=REASON), 404, "not_found")
+
+
+def test_reasons_are_at_most_500_characters(service):
+    case = service()
+    note = _ok(case.add("P2", "A note"))
+    _error(case.withdraw(note["id"], note["rev"], reason="x" * 501), 400, "reason_required")
+    reply = case.call("POST", "/unmatched/1/assign", {"reason": "x" * 501}, who="admin")
+    _error(reply, 400, "reason_required")
+
+
+@pytest.mark.parametrize("rev", ["1", True, None])
+def test_a_revision_must_be_an_integer(service, rev):
+    case = service()
+    note = _ok(case.add("P2", "A note"))
+    body = {"rev": rev, "reason": REASON}
+    _error(case.call("POST", f"/inputs/{note['id']}/withdraw", body), 400, "invalid_request")
+
+
+def test_a_reader_cannot_withdraw(service):
+    case = service()
+    note = _ok(case.add("P2", "A note"))
+    _error(case.withdraw(note["id"], note["rev"], who="reader", reason=REASON), 403, "forbidden")
+
+
+def test_a_private_mark_withdrawal_keeps_its_reason(service):
+    case = service()
+    mark = _ok(case.add("Q1"))
+    reply = _ok(case.withdraw(mark["id"], mark["rev"], run="Q1", reason=REASON), 200)
+    assert reply["reason"] == REASON
+
+
+def _unmatched_case(service):
+    case = service("three-names-b", listen=False)
+    for folder in ("D1", "D2", "D3"):
+        iq_seed.hide(case.layout, folder)
+    case.serve()
+    for folder in ("A1", "B1", "C1"):
+        _ok(case.add(folder, f"Note on {folder}"))
+    for folder in ("D1", "D2", "D3"):
+        iq_seed.admit(case.layout, folder)
+    return case, case.unmatched()
+
+
+def test_admin_listing_names_each_input_kind(service):
+    _, listing = _unmatched_case(service)
+    assert [row["kind"] for topic in listing["topics"] for row in topic["inputs"]] == ["note"] * 3
+
+
+def test_a_target_selection_needs_both_fields(service):
+    case, listing = _unmatched_case(service)
+    source, issuer = listing["topics"][0], _issuer(listing, "D1")
+    _error(case.assign(source, issuer, targetTopicId=5, targetRev=None), 400, "invalid_request")
+    body = {
+        "run": issuer["run"],
+        "targetKey": issuer["key"],
+        "sourceRev": source["rev"],
+        "targetTopicId": None,
+        "reason": REASON,
+    }
+    reply = case.call("POST", f"/unmatched/{source['id']}/assign", body, who="admin")
+    _error(reply, 400, "invalid_request")
+
+
+def test_an_unreadable_scheduler_record_hides_its_run(service):
+    case = service(listen=False)
+    case.layout.state.mkdir(parents=True, exist_ok=True)
+    (case.layout.state / "P1.json").write_text("{", encoding="utf-8")
+    case.serve()
+    assert case.call("GET", "/inputs?run=P1")[0] == 404
+    assert case.call("GET", "/inputs?run=P2")[0] == 200
+
+
+def test_a_stale_case_kind_marker_is_not_checked(service):
+    case = service(listen=False)
+    with closing(sqlite3.connect(case.library_path)) as db, db:
+        db.execute("UPDATE meta SET value = 'stale' WHERE key = 'case_kind_checked_by'")
+        db.execute("UPDATE runs SET case_kind = NULL WHERE folder = 'P2'")
+    library = iq._library(case.layout)
+    assert library.status == "ready"
+    assert next(run for run in library.runs if run.folder == "P2").label == "private"
+
+
+def test_an_analyst_name_override_names_the_author(service):
+    case = service()
+    with closing(sqlite3.connect(case.folder / "accounts.db")) as db, db:
+        account_id = case.sessions["a"][0].id
+        db.execute(
+            "UPDATE accounts SET analyst_name_override = 'Zed Q' WHERE id = ?", (account_id,)
+        )
+    _ok(case.add("P2", "A note"))
+    assert case.overview("P2")["notes"][0]["author"] == {"name": "Zed Q", "initials": "ZQ"}
