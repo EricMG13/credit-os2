@@ -1,5 +1,5 @@
 // T0.5 L1 (from the T0 pre-merge probe P1, fac0f727f). E-SH-11: in local work-PC mode the session-ended card offers
-// Reload and never links /auth/start (a 404 there).
+// Reload and never links /sign-in.
 // api.ts watchSessionEnd sets the ended flag BEFORE it reads the 401 body for mode:"local", and
 // ConnectedApp's SessionEnded reads sessionEndedStore.local() outside the subscribed snapshot. Any
 // ConnectedApp render inside that window draws the standard card, and the later tell() cannot
@@ -97,16 +97,16 @@ async function openThenDisable(redrawBeforeBody: boolean) {
   expect(sessionEndedStore.local()).toBe(true);
 }
 
-it("control: body read before the redraw -> Reload card, no /auth/start link", async () => {
+it("control: body read before the redraw -> Reload card, no /sign-in link", async () => {
   await openThenDisable(false);
   expect(screen.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
-  expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
+  expect(document.querySelector('a[href="/sign-in"]')).toBeNull();
 });
 
-it("P1: a redraw while the 401 body is still being read must not leave the /auth/start card", async () => {
+it("P1: a redraw before the 401 body arrives still ends on the Reload card", async () => {
   await openThenDisable(true);
   expect(screen.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
-  expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
+  expect(document.querySelector('a[href="/sign-in"]')).toBeNull();
   expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
 });

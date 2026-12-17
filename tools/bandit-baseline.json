@@ -20,7 +20,6 @@
     "src/deploy_vii/period_reconciliation.py": {"B101": 1},
     "src/deploy_vii/preparation.py": {"B404": 1, "B405": 1, "B603": 3, "B607": 1},
     "src/deploy_vii/statement_extract.py": {"B101": 1},
-    "src/deploy_workflow/accounts/registration.py": {"B101": 1},
     "src/deploy_workflow/accounts/screens.py": {"B608": 1},
     "src/deploy_workflow/confidence.py": {"B105": 1},
     "src/deploy_workflow/derived.py": {"B301": 1, "B403": 1},

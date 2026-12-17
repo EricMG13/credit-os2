@@ -799,7 +799,7 @@ describe("K7-6 a non-admin sees none of the controls", () => {
         ? { body: { account: { id: 4, display_name: "Casey", profile_type: "reader" } } }
         : { body: {} },
     );
-    render(<AccountSettings signIn readOnly={false} signal={false} profileRevision={0} />);
+    render(<AccountSettings signIn readOnly={false} signal={false} />);
     expect(await screen.findByText("Casey · Reader")).toBeInTheDocument();
     expect(seen.some((call) => call.url === API)).toBe(false);
     expect(screen.queryByRole("heading", { name: /market file|rv book/i })).toBeNull();

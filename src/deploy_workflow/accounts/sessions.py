@@ -1,4 +1,4 @@
-"""Session tokens: minted at sign-in, stored only as a SHA-256 hash, valid for 12 hours."""
+"""Session tokens: minted at sign-in, stored only as a SHA-256 hash, valid for 30 days."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from deploy_workflow.accounts.store import (
     write_transaction,
 )
 
-SESSION_LENGTH = timedelta(hours=12)
+SESSION_LENGTH = timedelta(days=30)
 REFRESH_AFTER = timedelta(hours=1)  # a session in use is extended at most once in this time
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)  # 32 random bytes, URL-safe base64
 
@@ -30,7 +30,7 @@ def _hash(token: str) -> str:
 def _mint_locked(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
     """Insert a new session row while the caller holds the account store write lock."""
     utc_text(now)  # rejects a naive time
-    start = now.astimezone(UTC)  # add the 12 hours in UTC, not on a zoned wall clock
+    start = now.astimezone(UTC)
     created = utc_text(start)
     expires = utc_text(start + SESSION_LENGTH)
     token = secrets.token_urlsafe(32)
