@@ -308,9 +308,12 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
     savepoint = f"iq_notify_{token_hex(8)}"
     try:
         db.execute(f"SAVEPOINT {savepoint}")
+        changes_before = db.total_changes
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
+        if db.total_changes == changes_before:
+            raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
     except BaseException as error:
         # Callback errors can include the sentence. Log only the type and frames.
