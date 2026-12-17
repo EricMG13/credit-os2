@@ -100,3 +100,9 @@ export function useWorkspaceStats(includeActivity = true): WorkspaceStats {
 
   return stats;
 }
+
+export function formatCapUsd(raw: string | undefined): string {
+  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw.trim())) return "Unavailable";
+  const value = Number(raw);
+  return Number.isFinite(value) ? `USD ${value.toFixed(2)}` : "Unavailable";
+}

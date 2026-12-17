@@ -31,7 +31,7 @@ const destinations = [
   {
     title: "Admin",
     href: "/admin",
-    description: "Review configured pathways, models, and governance posture.",
+    description: "Review active pathway caps, configured models, and governance posture.",
     icon: Sliders04,
   },
 ] as const;

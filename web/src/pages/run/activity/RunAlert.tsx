@@ -3,7 +3,6 @@ import { StatusShape } from "@/components/status/shapes";
 import { STATUS_SETS } from "@/components/status/sets";
 import { TextLink } from "../TextLink";
 import type { RunRecord } from "../slice-activity";
-import { withoutRunPricing } from "../slice";
 
 type Alert = NonNullable<RunRecord["alert"]>;
 
@@ -33,7 +32,6 @@ export function RunAlert({
     state === "unreadable"
       ? { ...STATUS_SETS["Run states"].Failed, word: "Error" }
       : STATUS_SETS["Run states"][state];
-  const title = withoutRunPricing(alert.title) || (state === "Capped" ? "Run stopped early" : word);
   return (
     <div
       role={state === "Failed" || state === "unreadable" ? "alert" : "status"}
@@ -48,9 +46,9 @@ export function RunAlert({
         <div className="flex flex-col gap-1">
           <p className="text-sm font-semibold text-text-secondary">
             <span className="sr-only">{word}: </span>
-            {title}
+            {alert.title}
           </p>
-          <p className="text-sm text-pretty text-text-tertiary">{withoutRunPricing(alert.text)}</p>
+          <p className="text-sm text-pretty text-text-tertiary">{alert.text}</p>
         </div>
         <div className="flex flex-wrap gap-3">
           <TextLink href={alert.action.href}>{alert.action.label}</TextLink>

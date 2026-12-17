@@ -41,21 +41,21 @@ describe("Run activity, running", () => {
     );
   });
 
-  it("draws module progress and elapsed time without spend", () => {
-    expect(screen.queryByText("USD 7.40")).toBeNull();
+  it("draws the three summary figures with their bars and note", () => {
+    expect(screen.getByText("USD 7.40")).toBeTruthy();
     expect(screen.getByText("5 of 13")).toBeTruthy();
     expect(screen.getByText("16 min 12 s")).toBeTruthy();
+    expect(screen.getByText("USD 7.40 of USD 25.00")).toBeTruthy();
     expect(screen.getByText("5 of 13 modules")).toBeTruthy();
     expect(screen.getByText("Started today at 14:38")).toBeTruthy();
     const bars = screen.getAllByRole("progressbar");
-    expect(bars.map((b) => b.getAttribute("aria-valuenow"))).toEqual(["5"]);
+    expect(bars.map((b) => b.getAttribute("aria-valuenow"))).toEqual(["7.4", "5"]);
   });
 
   it("lists the 13 steps in order with one current step", () => {
     const steps = stepsOf();
     expect(steps).toHaveLength(13);
     expect(steps[0]?.textContent).toContain("Documentation review");
-    expect(steps[0]?.textContent).toContain("Finished in 3 min 02 s");
     expect(steps[5]?.textContent).toContain("Covenants");
     expect(steps[5]?.textContent).toContain("Started at 14:54");
     expect(steps[12]?.textContent).toContain("Credit snapshot");
@@ -87,7 +87,7 @@ describe("Run activity, running", () => {
     expect(lines[0]?.textContent).toContain("Started.");
     expect(lines[0]?.querySelector("time")?.textContent).toBe("14:54");
     expect(lines[0]?.querySelector("time")?.hasAttribute("datetime")).toBe(false);
-    expect(lines[6]?.textContent).toContain("Started. 13 modules queued.");
+    expect(lines[6]?.textContent).toContain("Started. 13 modules queued, cap USD 25.00.");
   });
 
   it("S6-033 offers no unsupported Stop run action", () => {
@@ -98,7 +98,7 @@ describe("Run activity, running", () => {
 describe("Run activity, other live states", () => {
   it("queued: elapsed is n.a., not zero, with its line and 13 Queued badges", () => {
     showFixture("/run/activity/queued");
-    expect(screen.getByText("Waiting for the model service.")).toBeTruthy();
+    expect(screen.getByText("Waiting for the model service. Nothing has been spent.")).toBeTruthy();
     expect(screen.getByText("Not started yet")).toBeTruthy();
     const elapsed = screen.getByText("Elapsed").parentElement as HTMLElement;
     expect(within(elapsed).getByText("n.a.")).toBeTruthy();
@@ -194,7 +194,11 @@ describe("Run activity, every address", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("Error: ");
     expect(within(alert).getByText("Run activity cannot be read")).toBeTruthy();
-    expect(alert).toHaveTextContent(/could not be opened\. This does not stop the run\./);
+    expect(
+      within(alert).getByText(
+        "The run record could not be opened. This does not stop the run or change what it spends; the cap still applies.",
+      ),
+    ).toBeTruthy();
   });
 
   it("an unknown run id says so, with a link back", () => {
@@ -228,6 +232,7 @@ describe("Run activity, a missing figure", () => {
   it("draws n.a. and its note with no progress bar for Modules finished", () => {
     showFixture("/run/activity/starting");
     expect(screen.getByText("No module has reported yet")).toBeTruthy();
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    const bars = screen.getAllByRole("progressbar");
+    expect(bars.map((b) => b.getAttribute("aria-valuemax"))).toEqual(["25"]);
   });
 });

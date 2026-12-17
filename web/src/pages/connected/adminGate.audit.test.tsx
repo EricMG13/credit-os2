@@ -81,7 +81,7 @@ describe("/admin by URL (E-SH-08)", () => {
         await screen.findByRole("heading", { level: 1, name: "Page not found" }),
       ).toBeVisible();
       expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
-      expect(screen.queryByRole("region", { name: "Configured pathways" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Pathway spending caps" })).toBeNull();
       expect(requested.filter((path) => CONSOLE_READS.includes(path))).toEqual([]);
     },
   );
@@ -100,7 +100,7 @@ describe("/admin by URL (E-SH-08)", () => {
     serve("admin");
     render(<ConnectedApp path="/admin" mode="live" signIn />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
-    expect(await screen.findByRole("region", { name: "Configured pathways" })).toBeVisible();
+    expect(await screen.findByRole("region", { name: "Pathway spending caps" })).toBeVisible();
   });
 
   it("opens the console with sign-in off, without reading the profile", async () => {

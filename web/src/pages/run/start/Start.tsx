@@ -9,41 +9,59 @@ import { DetailsList } from "./DetailsList";
 
 type Step = Extract<StartDraft, { step: "start" }>;
 
-/** The Start step: the recap before Submit. Submit itself is the step action. */
-export function Start({ recap }: Pick<Step, "recap">) {
+/** The paid sentence with its amount in bold; text lacking the amount is drawn unchanged. */
+function PaidText({ text, amount }: Step["paid"]) {
+  const at = amount === "" ? -1 : text.indexOf(amount);
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <strong className="font-semibold tabular-nums">{amount}</strong>
+      {text.slice(at + amount.length)}
+    </>
+  );
+}
+
+/** The Start step: the recap and what Submit does. Submit itself is the step action. */
+export function Start({ recap, paid }: Pick<Step, "recap" | "paid">) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-1">
         <h2 className="font-display text-h3 text-text-primary">Start</h2>
         <p className="reading-copy text-body text-text-secondary">
-          Everything is ready. Review the recap below before starting the run.
+          Everything is ready. This is the only step that spends money.
         </p>
       </div>
       <DetailsList rows={recap} />
+      <div className="flex flex-col gap-1 border-t border-border-hairline pt-4">
+        <h3 className="text-md font-semibold text-text-primary">Submit starts a paid run</h3>
+        <p className="reading-copy text-body text-text-secondary">
+          <PaidText {...paid} />
+        </p>
+      </div>
     </div>
   );
 }
 
 /** The dialog's own line: this page shows a saved example, so confirming starts nothing. */
-const SAVED_EXAMPLE_SUBMIT = "This page shows a saved example: confirming starts no run.";
+const SAVED_EXAMPLE_SUBMIT =
+  "This page shows a saved example: confirming starts no run and spends nothing.";
 
 /** Submit and its one confirmation. Confirming only moves to the started snapshot: nothing is
- *  sent or started, because this page shows saved examples. */
+ *  sent, stored or spent, because this page shows saved examples. */
 export function Submit({
+  label,
   confirm,
   blocked,
 }: {
+  label: string;
   confirm: Step["confirm"];
   blocked?: { id: string };
 }) {
   return (
     <SubmitConfirmation
-      label="Submit run"
-      confirm={{
-        title: "Start this run?",
-        text: "Review the approved summary.",
-        action: "Start run",
-      }}
+      label={label}
+      confirm={confirm}
       note={SAVED_EXAMPLE_SUBMIT}
       isDisabled={blocked !== undefined}
       describedBy={blocked?.id}
@@ -67,14 +85,14 @@ export function SubmitConfirmation({
 }: {
   label: string;
   confirm: Pick<Step["confirm"], "title" | "text" | "action">;
-  /** A line after the confirmation text, for a saved-example page. */
+  /** A line after the confirmation text, for a page whose Submit spends nothing. */
   note?: string;
   isDisabled: boolean;
   describedBy?: string;
   className?: string;
   /** A confirmation that spends nothing (a synthetic test): a calm mark, not a warning. */
   noCost?: boolean;
-  /** What is being started, restated where it is confirmed. */
+  /** What is being started, restated where it is confirmed: issuer, pathway and cap. */
   facts?: readonly (readonly [term: string, value: string])[];
   onConfirm: () => void;
 }) {

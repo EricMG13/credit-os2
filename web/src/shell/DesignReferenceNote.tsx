@@ -10,7 +10,7 @@ export function DesignReferenceNote() {
   return (
     <Callout title="Design reference with sample data">
       This page shows a saved example. Its names and figures are samples, and it is not connected to
-      the run service, so nothing here starts a run.
+      the run service, so nothing here starts a run or spends money.
     </Callout>
   );
 }

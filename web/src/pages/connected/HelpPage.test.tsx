@@ -19,13 +19,7 @@ it("takes a colleague from Help to the Library, run setup and hosted Signal", ()
   const activityLink = run.getByRole("link", { name: "Run activity" });
   expect(activityLink).toHaveAttribute("href", "/runs");
   expect(activityLink).toHaveClass("min-h-8");
-  expect(run.getByText(/Check the summary and any limits that need a decision\./)).toBeVisible();
-  expect(
-    run.getByText(
-      /Approve the summary, select Submit and confirm\. A live run calls the configured model provider\. A no-cost test makes no paid provider calls\./,
-    ),
-  ).toBeVisible();
-  expect(run.queryByText(/spending cap|reviewed cap/i)).toBeNull();
+  expect(run.getByText(/Approve the summary, select Submit and confirm/)).toBeVisible();
   const signalLink = screen.getByRole("link", { name: "Signal" });
   expect(signalLink).toHaveAttribute("href", "/signal");
   expect(signalLink).toHaveClass("min-h-8");
@@ -80,8 +74,6 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
   expect(screen.getByRole("region", { name: "Read an issuer report" })).toBeVisible();
 
-  fireEvent.change(search, { target: { value: "spending cap" } });
-  expect(screen.getByText(/No help topics match/i)).toBeVisible();
   fireEvent.change(search, { target: { value: "RV book" } });
   expect(screen.getByRole("region", { name: "Glossary" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();

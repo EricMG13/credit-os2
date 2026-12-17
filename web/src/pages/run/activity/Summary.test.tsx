@@ -8,15 +8,14 @@ const run = {
 };
 
 describe("the run activity summary", () => {
-  it("keeps module progress while omitting legacy spend", () => {
+  it("names the cap in the spend caption, not Spend alone (S6-016)", () => {
     render(<Summary run={run} />);
-    expect(screen.getByText("Modules finished")).toBeVisible();
-    expect(screen.queryByText(/USD|Spend and cap/i)).toBeNull();
+    expect(screen.getByText("Spend and cap")).toBeVisible();
+    expect(screen.queryByText("Spend")).toBeNull();
   });
 
-  it("keeps the elapsed figure and note", () => {
-    render(<Summary run={run} />);
-    expect(screen.getByText("16 min 12 s")).toBeVisible();
-    expect(screen.getByText("Started today at 14:38")).toBeVisible();
+  it("takes the caller's own spend caption", () => {
+    render(<Summary run={run} spendCaption="Cap usage" />);
+    expect(screen.getByText("Cap usage")).toBeVisible();
   });
 });

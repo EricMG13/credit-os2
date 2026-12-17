@@ -91,8 +91,7 @@ it("drops previous Admin controls during a profile refresh and shows the returne
   page.rerender(<AccountSettings {...signedIn} profileRevision={1} />);
   expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
   expect(await screen.findByText("Casey · Analyst")).toBeVisible();
-  expect(screen.getByText(/review the summary before you submit/i)).toBeVisible();
-  expect(screen.queryByText(/spending cap/i)).toBeNull();
+  expect(screen.getByText(/review the summary and per-run spending cap/i)).toBeVisible();
 });
 
 it.each([
@@ -156,14 +155,14 @@ it.each([
     for (const [label, section] of [
       ["Manage accounts", "accounts"],
       ["Review pending sources", "pending-sources"],
-      ["View AI settings", "ai"],
+      ["View AI spend", "ai"],
     ] as const) {
       expect(screen.getByRole("link", { name: label })).toHaveAttribute(
         "href",
         `/signal#/signal/main/settings/${section}`,
       );
     }
-    expect(screen.getByText("Review Signal’s AI status and feature switches.")).toBeVisible();
+    expect(screen.getByText(/Signal’s spending against its monthly AI cap/)).toBeVisible();
   },
 );
 

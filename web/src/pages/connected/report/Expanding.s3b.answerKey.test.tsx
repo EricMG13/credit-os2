@@ -227,7 +227,7 @@ it.each([
 );
 
 it.each([
-  ["evidence-record-run", "Show the run record", "Calls, models and comparison", false],
+  ["evidence-record-run", "Show the run record", "Calls, cap, spend, models and comparison", false],
   [
     "evidence-record-notes",
     "Show model notes, limitations and assumption registers",

@@ -6,7 +6,7 @@ export const STEPS = [
   { key: "purpose", title: "Purpose", note: "Choose one" },
   { key: "confirm", title: "Confirm", note: "Approve" },
   { key: "context", title: "More context", note: "Optional" },
-  { key: "start", title: "Start", note: "Review and submit" },
+  { key: "start", title: "Start", note: "Paid step" },
 ] as const;
 
 /** The steps of a run start. A step before `step` is complete; on any other step key (the

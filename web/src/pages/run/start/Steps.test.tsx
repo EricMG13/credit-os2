@@ -78,7 +78,11 @@ describe("Confirm (frame 04)", () => {
 
   it("draws the heading, the sentence and the approval badge", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Confirm what was read" })).toBeVisible();
-    expect(screen.getByText("This is what the documents say and what will run.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "This is what the documents say and what will run. Approving it costs nothing.",
+      ),
+    ).toBeVisible();
     expect(screen.getByText("Awaiting your approval")).toBeVisible();
   });
 
@@ -88,8 +92,7 @@ describe("Confirm (frame 04)", () => {
     }
     expect(screen.getByText("TransDigm Group Incorporated")).toBeVisible();
     expect(screen.getByText("Q3 FY2026, nine months to 28 June 2026")).toBeVisible();
-    expect(screen.getByText("USD")).toBeVisible();
-    expect(screen.queryByText("Spending cap")).toBeNull();
+    expect(screen.getByText("USD 25.00")).toBeVisible();
   });
 
   it("draws a null value as n.a., never 0 or a dash", () => {

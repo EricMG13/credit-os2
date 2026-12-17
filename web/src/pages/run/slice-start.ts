@@ -29,14 +29,14 @@ type StartFile = {
 };
 type Purpose = { id: string; title: string; description: string; modules: string };
 type Items = { count: string; items: string[] };
-export type Readiness = { line: string; notMet: Items; met: Items; cap?: Bar };
+export type Readiness = { line: string; notMet: Items; met: Items; cap: Bar };
 type DraftBase = {
   id: string;
   issuer: string;
   position: string; // "Step 1 of 5"
   previous: string | null; // sibling draft ids
   next: string | null;
-  nextLabel: string; // "Next", "Approve summary", "Submit run"
+  nextLabel: string; // "Next", "Approve summary", "Submit, spend up to USD 25.00"
   nextBlocked: string | null; // reason Next is unavailable
   readiness: Readiness;
 };
@@ -47,8 +47,8 @@ export type StartDraft = DraftBase &
     | { step: "purpose"; chosen: string | null; purposes: Purpose[] }
     | { step: "confirm"; groups: { name: string; rows: Row[] }[] }
     | { step: "context"; note: string }
-    | { step: "start"; recap: Row[]; paid?: { text: string; amount: string }; confirm: Confirm }
-    | { step: "started"; title: string; text: string; cap?: Bar; activity: string }
+    | { step: "start"; recap: Row[]; paid: { text: string; amount: string }; confirm: Confirm }
+    | { step: "started"; title: string; text: string; cap: Bar; activity: string }
   );
 
 const row = (v: unknown, path: string): Row => {
@@ -94,7 +94,7 @@ const readiness = (v: unknown, path: string): Readiness => {
     line: str(o, "line", path),
     notMet: unmet(o.notMet, `${path}.notMet`),
     met: items(o.met, `${path}.met`),
-    ...(o.cap === undefined ? {} : { cap: bar(o.cap, `${path}.cap`) }),
+    cap: bar(o.cap, `${path}.cap`),
   };
 };
 function confirm(v: unknown, path: string): Confirm {
@@ -157,19 +157,15 @@ export function draft(v: unknown, path: string): StartDraft {
     case "context":
       return { ...base, step: "context", note: str(o, "note", path) };
     case "start": {
-      const paid = o.paid === undefined ? undefined : obj(o.paid, `${path}.paid`);
+      const paid = obj(o.paid, `${path}.paid`);
       return {
         ...base,
         step: "start",
         recap: list(o, "recap", path, row),
-        ...(paid === undefined
-          ? {}
-          : {
-              paid: {
-                text: str(paid, "text", `${path}.paid`),
-                amount: str(paid, "amount", `${path}.paid`),
-              },
-            }),
+        paid: {
+          text: str(paid, "text", `${path}.paid`),
+          amount: str(paid, "amount", `${path}.paid`),
+        },
         confirm: confirm(o.confirm, `${path}.confirm`),
       };
     }
@@ -180,7 +176,7 @@ export function draft(v: unknown, path: string): StartDraft {
         step: "started",
         title: text(o, "title", path),
         text: str(o, "text", path),
-        ...(o.cap === undefined ? {} : { cap: bar(o.cap, `${path}.cap`) }),
+        cap: bar(o.cap, `${path}.cap`),
         activity: id(o, "activity", path),
       };
   }

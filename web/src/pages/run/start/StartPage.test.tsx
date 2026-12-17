@@ -99,7 +99,7 @@ const FRAMES: Frame[] = [
     notMet: null,
     met: ["4", ALL_FOUR],
     previous: "#/run/start/context",
-    next: "Submit run",
+    next: "Submit, spend up to USD 25.00",
     nextTo: "#/run/start/started",
     blocked: null,
   },
@@ -154,8 +154,9 @@ describe.each(FRAMES)("Run start, draft $id", (f) => {
     }
     expect(within(panel).queryByText("Model service reachable")).toBeNull();
     expect(within(panel).queryByText("Spending cap set")).toBeNull();
-    expect(within(panel).queryByText("Spending cap for this run")).toBeNull();
-    expect(within(panel).queryByRole("progressbar")).toBeNull();
+    expect(within(panel).getByText("Spending cap for this run")).toBeVisible();
+    expect(within(panel).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+    expect(within(panel).getByRole("progressbar")).toHaveAccessibleName("USD 0.00 of USD 25.00");
   });
 
   it("draws Previous, the position and Next as the slice says", () => {
@@ -201,7 +202,7 @@ describe.each(FRAMES)("Run start, draft $id", (f) => {
     expect(trail).toHaveTextContent("Library / TransDigm Group / New run");
     expect(
       screen.getByText(
-        "Add the documents, say what the run is for, approve what was read, then start.",
+        "Add the documents, say what the run is for, approve what was read, then start. Nothing is spent before the last step.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("heading", { level: 1, name: "Start a run" })).toBeVisible();

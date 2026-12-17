@@ -3,7 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../../source";
 import { TextLink } from "../TextLink";
-import { readSlice, type StartDraft, withoutRunPricing } from "../slice";
+import { readSlice, type StartDraft } from "../slice";
 import { Confirm } from "./Confirm";
 import { Context } from "./Context";
 import { Documents } from "./Documents";
@@ -31,11 +31,12 @@ function Actions({ draft }: { draft: StartDraft }) {
       <div className="flex flex-wrap items-center gap-3">
         {nextBlocked === null ? null : (
           <span id={reasonId} className="text-sm text-text-secondary">
-            {withoutRunPricing(nextBlocked) || "This draft cannot continue."}
+            {nextBlocked}
           </span>
         )}
         {draft.step === "start" ? (
           <Submit
+            label={draft.nextLabel}
             confirm={draft.confirm}
             blocked={nextBlocked === null ? undefined : { id: reasonId }}
           />
@@ -106,7 +107,8 @@ export function StartPage({ draft: id }: { draft: string }) {
       </nav>
       {draft.step === "started" ? null : (
         <p className="reading-copy text-body text-text-secondary">
-          Add the documents, say what the run is for, approve what was read, then start.
+          Add the documents, say what the run is for, approve what was read, then start. Nothing is
+          spent before the last step.
         </p>
       )}
       <div className="grid items-start gap-6 min-[1041px]:run-intake-columns">
@@ -118,7 +120,7 @@ export function StartPage({ draft: id }: { draft: string }) {
           ) : null}
           {draft.step === "confirm" ? <Confirm groups={draft.groups} /> : null}
           {draft.step === "context" ? <Context key={draft.id} note={draft.note} /> : null}
-          {draft.step === "start" ? <Start recap={draft.recap} /> : null}
+          {draft.step === "start" ? <Start recap={draft.recap} paid={draft.paid} /> : null}
           {draft.step === "started" ? <Started issuer={draft.issuer} draft={draft} /> : null}
           {draft.step === "started" ? null : <Actions draft={draft} />}
         </div>
