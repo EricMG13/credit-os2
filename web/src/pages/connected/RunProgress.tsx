@@ -19,33 +19,20 @@ import {
   type Mode,
   type RunStatus,
 } from "./api";
-import { useShowCosts } from "./costVisibility";
 import { Breadcrumb } from "./layout";
 import { Bento, Figure, GapNote, Tile, Well } from "./report/overview/Tile";
 import {
-  HEADER_BLOCK,
-  HEADER_GRID,
   ElapsedLine,
   pipelineStages,
   ResumeApprovalModal,
   ResumedNotice,
-  SPEND_BLOCK,
-  SpendBlock,
   stoppedAt,
   useCanPrepare,
   type ResumeAccepted,
   type RunWithResume,
 } from "./runProgressParts";
 import { Meter } from "./runMeter";
-import {
-  shortAsOfDate,
-  elapsedFigure,
-  feedLines,
-  finishedFigure,
-  moduleSteps,
-  spendFigure,
-  spendParts,
-} from "./runFigures";
+import { shortAsOfDate, elapsedFigure, feedLines, finishedFigure, moduleSteps } from "./runFigures";
 import { asSentence, isUnreachable } from "./useResource";
 
 const WORDS = {
@@ -389,9 +376,7 @@ function deriveRunView(
 
 function RestartNote() {
   return (
-    <span id="run-restart-note">
-      Review the inputs in a new draft. The new run has its own spending cap.
-    </span>
+    <span id="run-restart-note">Review the inputs in a new draft before starting a fresh run.</span>
   );
 }
 
@@ -682,59 +667,55 @@ function RunPipelineTile({
   assessmentParts: string[];
   assessmentGaps: string[];
 }) {
-  const showCosts = useShowCosts();
   return (
     <Tile span={12} label="Pipeline" className="cs-ops-card gap-2 p-3 sm:p-4">
-      <div className={HEADER_GRID}>
-        {showCosts && <SpendBlock spend={spendFigure(run)} parts={spendParts(run)} />}
-        <div className={HEADER_BLOCK}>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
-            {keyed && <PipelineKey stages={stages} />}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            {finished?.bar ? (
-              <div className="flex min-w-[16rem] flex-1 items-center gap-3">
-                <Meter
-                  value={finished.bar.value}
-                  max={finished.bar.max}
-                  name="Modules finished"
-                  valueText={finished.bar.label}
-                />
-                <p className="flex-none text-small text-text-secondary">
-                  <Figure className="font-medium">{finished.value}</Figure> modules
-                </p>
-              </div>
-            ) : (
-              <p className="text-small text-text-tertiary">{finished?.note}</p>
-            )}
-            {run.status === "queued" && !run.started_at ? (
-              <p className="text-small text-text-secondary">Not started</p>
-            ) : (
-              <ElapsedLine elapsed={elapsedFigure(run)} />
-            )}
-            {/* The page's heartbeat: the time of the service's latest answer, as it gave it. */}
-            {checked && (
-              <p className="text-small text-text-tertiary">
-                Checked{" "}
-                <time className="font-mono tabular-nums" dateTime={run.observed_at}>
-                  {checked}
-                </time>{" "}
-                UTC
+      <div className="grid min-w-0 gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="text-h4 font-medium text-text-primary">Module pipeline</h2>
+          {keyed && <PipelineKey stages={stages} />}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {finished?.bar ? (
+            <div className="flex min-w-[16rem] flex-1 items-center gap-3">
+              <Meter
+                value={finished.bar.value}
+                max={finished.bar.max}
+                name="Modules finished"
+                valueText={finished.bar.label}
+              />
+              <p className="flex-none text-small text-text-secondary">
+                <Figure className="font-medium">{finished.value}</Figure> modules
               </p>
-            )}
-          </div>
-          {assessmentParts.length > 0 && (
-            <p className="reading-copy max-w-prose text-caption text-text-secondary">
-              Assessments: {assessmentParts.join(" · ")}.
-            </p>
+            </div>
+          ) : (
+            <p className="text-small text-text-tertiary">{finished?.note}</p>
           )}
-          {assessmentGaps.length > 0 && (
-            <p className="reading-copy max-w-prose text-caption text-text-secondary">
-              No assessment status is recorded for {assessmentGaps.join(", ")}.
+          {run.status === "queued" && !run.started_at ? (
+            <p className="text-small text-text-secondary">Not started</p>
+          ) : (
+            <ElapsedLine elapsed={elapsedFigure(run)} />
+          )}
+          {/* The page's heartbeat: the time of the service's latest answer, as it gave it. */}
+          {checked && (
+            <p className="text-small text-text-tertiary">
+              Checked{" "}
+              <time className="font-mono tabular-nums" dateTime={run.observed_at}>
+                {checked}
+              </time>{" "}
+              UTC
             </p>
           )}
         </div>
+        {assessmentParts.length > 0 && (
+          <p className="reading-copy max-w-prose text-caption text-text-secondary">
+            Assessments: {assessmentParts.join(" · ")}.
+          </p>
+        )}
+        {assessmentGaps.length > 0 && (
+          <p className="reading-copy max-w-prose text-caption text-text-secondary">
+            No assessment status is recorded for {assessmentGaps.join(", ")}.
+          </p>
+        )}
       </div>
       {stages.length > 0 && (
         <Well className="p-3">
@@ -781,7 +762,6 @@ function RunActivityTile({
 }
 
 function RunProgressFallback({ problem }: { problem?: Problem }) {
-  const showCosts = useShowCosts();
   return (
     <div
       role="status"
@@ -790,21 +770,12 @@ function RunProgressFallback({ problem }: { problem?: Problem }) {
     >
       <Bento>
         <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
-          <div className={HEADER_GRID}>
-            {showCosts && (
-              <section aria-label="Spend, loading" className={SPEND_BLOCK}>
-                <Well className="border border-border-hairline p-3">
-                  {problem ? <GapNote>Spend is not known.</GapNote> : <Skeleton lines={3} />}
-                </Well>
-              </section>
-            )}
-            {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
-            {!problem && (
-              <div className={HEADER_BLOCK}>
-                <Skeleton lines={2} />
-              </div>
-            )}
-          </div>
+          {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
+          {!problem && (
+            <div className="grid min-w-0 gap-2">
+              <Skeleton lines={2} />
+            </div>
+          )}
           <Well className="border border-border-hairline p-3">
             {problem ? (
               <GapNote>Progress is not known while this run cannot be read.</GapNote>
