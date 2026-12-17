@@ -8,6 +8,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from deploy_workflow.iq.theme_sheet import (
+    Claim,
     Criterion,
     Evidence,
     Name,
@@ -24,11 +25,11 @@ from deploy_workflow.iq.theme_sheet import (
 @dataclass(frozen=True)
 class ClaimRecord:
     issuer: str
-    metric: str
-    period: str
-    unit: str
     value: str
-    status: str
+    metric: str = "net leverage"
+    period: str = "recorded period"
+    unit: str = "x"
+    status: str = "sourced"
 
 
 P = Name("id:p", "Example P")
@@ -43,26 +44,22 @@ SEPTEMBER = date(2026, 9, 30)
 JUNE = date(2026, 6, 30)
 C1 = Criterion("net leverage", "x", "LTM", "lower_first")
 C2 = Criterion("interest cover", "x", "LTM", "higher_first")
+Q_LEVERAGE = ClaimRecord("id:q", "5.0x")
 
 
 def evidence(
     claim_id: str,
-    issuer: str,
-    value: str,
+    claim: Claim,
     *,
-    status: str = "sourced",
-    metric: str = "net leverage",
-    unit: str = "x",
     kind: str = "LTM",
     end: date | None = SEPTEMBER,
 ) -> Evidence:
-    claim = ClaimRecord(issuer, metric, "recorded period", unit, value, status)
     return Evidence(claim_id, claim, kind, end)
 
 
-C01 = evidence("c01", "id:p", "5.1x")
-C02 = evidence("c02", "id:r", "4.0x", status="recomputed")
-C03 = evidence("c03", "id:p", "2.3x", metric="interest cover")
+C01 = evidence("c01", ClaimRecord("id:p", "5.1x"))
+C02 = evidence("c02", ClaimRecord("id:r", "4.0x", status="recomputed"))
+C03 = evidence("c03", ClaimRecord("id:p", "2.3x", metric="interest cover"))
 
 
 def test_t2_01_d683_one_issuer_unranked_synthetic_regression():
@@ -91,7 +88,7 @@ def test_t2_02_order_must_be_the_comparable_set_synthetic_regression():
 
 def test_t2_03_accepted_not_checked_synthetic_regression():
     """T2-3 synthetic regression for a claim the analyst accepted."""
-    c11 = evidence("c11", "id:q", "5.0x", status="accepted")
+    c11 = evidence("c11", replace(Q_LEVERAGE, status="accepted"))
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.ranked == (Ranked(P, (C01,)),)
     assert sheet.unranked == (Unranked(Q, (Reason(0, "accepted_not_checked"),)),)
@@ -101,7 +98,7 @@ def test_t2_03_accepted_not_checked_synthetic_regression():
 
 def test_t2_04_unresolved_is_in_inventory_and_not_drawn_synthetic_regression():
     """T2-4 synthetic regression for an unresolved claim recorded in the inventory."""
-    c11 = evidence("c11", "id:q", "5.0x", status="unresolved")
+    c11 = evidence("c11", replace(Q_LEVERAGE, status="unresolved"))
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.ranked == (Ranked(P, (C01,)),)
     assert sheet.unranked == (Unranked(Q, (Reason(0, "unresolved"),)),)
@@ -112,14 +109,14 @@ def test_t2_04_unresolved_is_in_inventory_and_not_drawn_synthetic_regression():
 
 def test_t2_05_period_not_in_quarter_synthetic_regression():
     """T2-5 synthetic regression for a checked claim outside the reference quarter."""
-    c11 = evidence("c11", "id:q", "5.0x", end=JUNE)
+    c11 = evidence("c11", Q_LEVERAGE, end=JUNE)
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "period_not_in_quarter"),)),)
 
 
 def test_t2_06_unit_differs_synthetic_regression():
     """T2-6 synthetic regression for a checked claim in a different unit."""
-    c11 = evidence("c11", "id:q", "5.0", unit="%")
+    c11 = evidence("c11", replace(Q_LEVERAGE, value="5.0", unit="%"))
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "unit_differs"),)),)
 
@@ -127,7 +124,7 @@ def test_t2_06_unit_differs_synthetic_regression():
 def test_t2_07_period_kind_differs_synthetic_regression():
     """T2-7 synthetic regression for FY, two periods and quarter against LTM."""
     for kind in ("FY", "two periods", "quarter"):
-        c11 = evidence("c11", "id:q", "5.0x", kind=kind)
+        c11 = evidence("c11", Q_LEVERAGE, kind=kind)
         sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
         assert sheet.unranked == (Unranked(Q, (Reason(0, "period_kind_differs"),)),)
 
@@ -144,14 +141,14 @@ def test_t2_08_fy_criterion_synthetic_regression():
 def test_t2_09_quarter_bounds_synthetic_regression():
     """T2-9 synthetic regression for the inclusive quarter and its neighbours."""
     for end in (date(2026, 7, 1), SEPTEMBER):
-        c11 = evidence("c11", "id:q", "5.0x", end=end)
+        c11 = evidence("c11", Q_LEVERAGE, end=end)
         sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p", "id:q"])
         assert sheet.ranked == (Ranked(P, (C01,)), Ranked(Q, (c11,)))
         assert tuple(row.evidence[0].claim.value for row in sheet.ranked) == ("5.1x", "5.0x")
         assert sheet.unranked == ()
         assert sheet.inventory == (C01, c11)
     for end in (date(2026, 10, 1), JUNE):
-        c11 = evidence("c11", "id:q", "5.0x", end=end)
+        c11 = evidence("c11", Q_LEVERAGE, end=end)
         sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
         assert sheet.ranked == (Ranked(P, (C01,)),)
         assert sheet.ranked[0].evidence[0].claim.value == "5.1x"
@@ -161,14 +158,14 @@ def test_t2_09_quarter_bounds_synthetic_regression():
 
 def test_t2_10_end_not_stated_synthetic_regression():
     """T2-10 synthetic regression for a run that omits the period end."""
-    c11 = evidence("c11", "id:q", "5.0x", end=None)
+    c11 = evidence("c11", Q_LEVERAGE, end=None)
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "period_not_in_quarter"),)),)
 
 
 def test_t2_11_two_criteria_one_reason_synthetic_regression():
     """T2-11 synthetic regression for one failure across two criteria."""
-    c12 = evidence("c12", "id:q", "5.4x")
+    c12 = evidence("c12", replace(Q_LEVERAGE, value="5.4x"))
     sheet = build([C1, C2], REFERENCE, [P, Q], [C01, C03, c12], ["id:p"])
     assert sheet.criteria == (C1, C2)
     assert sheet.ranked == (Ranked(P, (C01, C03)),)
@@ -178,8 +175,8 @@ def test_t2_11_two_criteria_one_reason_synthetic_regression():
 
 def test_t2_12_one_qualifying_claim_is_enough_synthetic_regression():
     """T2-12 synthetic regression for an eligible claim alongside an accepted claim."""
-    c11 = evidence("c11", "id:q", "5.0x", status="accepted")
-    c13 = evidence("c13", "id:q", "5.4x")
+    c11 = evidence("c11", replace(Q_LEVERAGE, status="accepted"))
+    c13 = evidence("c13", replace(Q_LEVERAGE, value="5.4x"))
     sheet = build([C1], REFERENCE, [P, Q], [c13, c11, C01], ["id:p", "id:q"])
     assert sheet.ranked == (Ranked(P, (C01,)), Ranked(Q, (c13,)))
     assert sheet.ranked[1].evidence[0].claim.value == "5.4x"
@@ -212,8 +209,8 @@ def test_t2_13_order_is_never_computed_synthetic_regression():
         assert sheet.unranked == ()
         assert sheet.inventory == (C01, C02)
 
-    precise = evidence("c01", "id:p", "5.10x")
-    words = evidence("c02", "id:r", "as reported", status="recomputed")
+    precise = evidence("c01", ClaimRecord("id:p", "5.10x"))
+    words = evidence("c02", ClaimRecord("id:r", "as reported", status="recomputed"))
     sheet = build([C1], REFERENCE, [P, R], [precise, words], ["id:p", "id:r"])
     assert tuple(row.evidence[0].claim.value for row in sheet.ranked) == ("5.10x", "as reported")
 
@@ -227,11 +224,11 @@ def test_t2_14_order_repeats_synthetic_regression():
 
 def test_t2_15_reason_precedence_synthetic_regression():
     """T2-15 synthetic regression for every step of the reason cascade."""
-    q1 = evidence("q1", "id:q", "5.0x", status="unresolved")
-    q2 = evidence("q2", "id:q", "5.0x", status="accepted")
-    q3 = evidence("q3", "id:q", "5.0x", kind="FY")
-    q4 = evidence("q4", "id:q", "5.0x", end=JUNE)
-    q5 = evidence("q5", "id:q", "5.0", status="recomputed", unit="%")
+    q1 = evidence("q1", replace(Q_LEVERAGE, status="unresolved"))
+    q2 = evidence("q2", replace(Q_LEVERAGE, status="accepted"))
+    q3 = evidence("q3", Q_LEVERAGE, kind="FY")
+    q4 = evidence("q4", Q_LEVERAGE, end=JUNE)
+    q5 = evidence("q5", replace(Q_LEVERAGE, value="5.0", status="recomputed", unit="%"))
     cases = (
         ([q1, q2, q3, q4, q5], "period_not_in_quarter"),
         ([q1, q2, q3, q5], "period_kind_differs"),
@@ -247,7 +244,7 @@ def test_t2_15_reason_precedence_synthetic_regression():
 
 def test_t2_16_ambiguous_evidence_synthetic_regression():
     """T2-16 synthetic regression for ambiguous evidence before order checks."""
-    c04 = evidence("c04", "id:p", "5.0x", status="recomputed", end=date(2026, 8, 31))
+    c04 = evidence("c04", ClaimRecord("id:p", "5.0x", status="recomputed"), end=date(2026, 8, 31))
     with pytest.raises(Refused) as refused:
         build([C1], REFERENCE, [P, Q], [C01, c04], ["id:q"])
     assert (refused.value.code, refused.value.keys) == ("ambiguous_evidence", ("id:p",))
@@ -263,10 +260,38 @@ def test_t2_17_other_issuers_claim_not_read_synthetic_regression():
 
 def test_t2_18_metric_must_be_exact_synthetic_regression():
     """T2-18 synthetic regression for a differently capitalised metric."""
-    c11 = evidence("c11", "id:q", "5.0x", metric="Net leverage")
+    c11 = evidence("c11", replace(Q_LEVERAGE, metric="Net leverage"))
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "no_checked_figure"),)),)
     assert sheet.inventory == (C01,)
+
+
+@pytest.mark.parametrize(
+    ("claim_issuer", "claim_metric"), [("id:p", "net leverage"), ("id:q", "Net leverage")]
+)
+@pytest.mark.parametrize("claim_status", ["sourced", "checked"])
+def test_fix1_out_of_scope_claim_status_is_not_read(
+    claim_issuer: str, claim_metric: str, claim_status: str
+):
+    """M1 regression for both ways a claim falls outside the sheet's scope."""
+    status_reads: list[str] = []
+
+    class ObservedClaim:
+        issuer = claim_issuer
+        metric = claim_metric
+        period = "recorded period"
+        unit = "x"
+        value = "5.0x"
+
+        @property
+        def status(self) -> str:
+            status_reads.append(claim_status)
+            return claim_status
+
+    excluded = evidence("c11", ObservedClaim())
+    sheet = build([C1], REFERENCE, [Q, R], [C02, excluded], ["id:r"])
+    assert sheet.inventory == (C02,)
+    assert status_reads == []
 
 
 def test_t2_19_unranked_by_name_then_key_synthetic_regression():
@@ -309,8 +334,8 @@ def test_t2_23_repeated_criterion_synthetic_regression():
         build([C1, replace(C1, direction="higher_first")], REFERENCE, [P], [C01], ["id:p"])
     assert (refused.value.code, refused.value.keys) == ("repeated_criterion", ())
 
-    percent = evidence("c04", "id:p", "5.0", unit="%")
-    fy = evidence("c04", "id:p", "5.0x", kind="FY")
+    percent = evidence("c21", ClaimRecord("id:p", "5.0", unit="%"))
+    fy = evidence("c22", ClaimRecord("id:p", "5.0x"), kind="FY")
     for criterion, claim in ((replace(C1, unit="%"), percent), (replace(C1, period_kind="FY"), fy)):
         sheet = build([C1, criterion], REFERENCE, [P], [claim, C01], ["id:p"])
         assert sheet.ranked == (Ranked(P, (C01, claim)),)
@@ -319,9 +344,9 @@ def test_t2_23_repeated_criterion_synthetic_regression():
 
 def test_t2_24_integrity_faults_are_not_refusals_synthetic_regression():
     """T2-24 synthetic regression for invalid status, quarter and criterion kind."""
-    bad_claim = evidence("c11", "id:q", "5.0x", status="checked")
+    bad_claim = evidence("c11", ClaimRecord("id:p", "5.0x", status="checked"))
     with pytest.raises(ValueError) as status:
-        build([], REFERENCE, [P, Q], [bad_claim], ["id:zz"])
+        build([C1], REFERENCE, [P, P], [bad_claim], ["id:zz"])
     with pytest.raises(ValueError) as quarter:
         build([], Quarter(2026, 5), [P, Q], [], ["id:zz"])
     with pytest.raises(ValueError) as period_kind:
@@ -333,8 +358,10 @@ def test_t2_25_only_keys_holds_issuer_keys_synthetic_regression():
     """T2-25 synthetic regression for safe messages across all refusal codes."""
     p = Name("name:Example P", "Example P")
     q = Name("name:Example Q", "Example Q")
-    claim = evidence("c01", p.key, "5.1x")
-    another = evidence("c04", p.key, "5.0x", status="recomputed", end=date(2026, 8, 31))
+    claim = evidence("c01", ClaimRecord(p.key, "5.1x"))
+    another = evidence(
+        "c04", ClaimRecord(p.key, "5.0x", status="recomputed"), end=date(2026, 8, 31)
+    )
     unknown = "name:Example R"
     cases = (
         ([], [p, q], [claim], [p.key], "no_criteria", ()),
@@ -365,10 +392,10 @@ def test_t2_25_only_keys_holds_issuer_keys_synthetic_regression():
 def test_r1_partitions_names_and_preserves_order_synthetic_regression(data, include_q, include_r):
     """R-1 synthetic regression for permutation, partition and inventory invariants."""
     names = [P, Q, R, S]
-    claims = [C01, evidence("s1", "id:s", "5.0x", status="unresolved")]
+    claims = [C01, evidence("s1", ClaimRecord("id:s", "5.0x", status="unresolved"))]
     comparable = ["id:p"]
     if include_q:
-        claims.append(evidence("c11", "id:q", "5.0x"))
+        claims.append(evidence("c11", Q_LEVERAGE))
         comparable.append("id:q")
     if include_r:
         claims.append(C02)
@@ -390,7 +417,7 @@ def test_r1_partitions_names_and_preserves_order_synthetic_regression(data, incl
 
 def test_r2_duplicate_claim_id_raises_synthetic_regression():
     """R-2 synthetic regression for duplicate claim ids before refusals."""
-    duplicate = evidence("c01", "id:q", "5.0x")
+    duplicate = evidence("c01", Q_LEVERAGE)
     with pytest.raises(ValueError) as error:
         build([], REFERENCE, [P, Q], [C01, duplicate], ["id:zz"])
     assert not isinstance(error.value, Refused)
@@ -398,6 +425,6 @@ def test_r2_duplicate_claim_id_raises_synthetic_regression():
 
 def test_r3_unknown_evidence_period_kind_synthetic_regression():
     """R-3 synthetic regression for YTD evidence against an LTM criterion."""
-    c11 = evidence("c11", "id:q", "5.0x", kind="YTD")
+    c11 = evidence("c11", Q_LEVERAGE, kind="YTD")
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "period_kind_differs"),)),)
