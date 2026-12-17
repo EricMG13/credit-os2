@@ -38,8 +38,9 @@ should not be waiting". The scope below is what the build gives those words (app
 - R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time. Amended
   2026-12-16 (D1173, [`2026-12-16-host-mode-parallel.md`](2026-12-16-host-mode-parallel.md)), from
   the merge SHA of the host launcher change recorded there: CP-8 runs last and alone; retained
-  plans run one at a time; host mode runs one at a time by default and up to `MAX_MODULE_WIDTH`
-  with `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`.
+  plans run one at a time; host mode runs up to 2 at once by default (owner, 2026-12-17, from
+  the merge of that change) and up to `MAX_MODULE_WIDTH` with `--parallel-modules N` or
+  `CREDIT_OS_PARALLEL_MODULES`.
 - R9 Resume reuses every accepted module of the stopped run whose own upstream is also reused, and
   runs the rest (D1085). With modules overlapping, accepted modules can come after the one that
   failed. A withdrawn Signal item in any reused answer still refuses the Resume.
@@ -89,3 +90,7 @@ from the merge SHA of the host launcher change recorded there: host mode stays o
 by default and may keep up to `MAX_MODULE_WIDTH` requests waiting with `--parallel-modules N` or
 `CREDIT_OS_PARALLEL_MODULES`. CP-8 and retained plans are as before, R1 to R7 and R9 are not
 changed, and the D1046 hold and the paid-run pause stand.
+
+Owner, 2026-12-17 ("apply width of 2", rule P6 of that ruling), from the merge of its own change:
+host mode keeps 2 modules in flight when neither the flag nor the variable is given; either still
+wins, 1 included. Every other mode keeps R1's default of `MODULE_WIDTH = 1` under the D1046 hold.

@@ -2,6 +2,7 @@
 
 by: user
 date: 2026-12-16
+amended: 2026-12-17 (owner, "apply width of 2"): host mode's default width is 2 (P6).
 
 This is a decision record. It lifts no pause: the paid-run pause stands, it carries no `lifts:` or
 `configs:` line, and it does not satisfy the D1046 hold, which needs a paid Copilot trial. The
@@ -28,8 +29,9 @@ runs are made at width 1 and at width 2 or more and compared.
 ## Rules
 
 - P1 R8 of `2026-12-14-start-when-ready.md` now reads: CP-8 runs last and alone; retained plans
-  run one at a time; host mode runs one at a time by default and up to `MAX_MODULE_WIDTH` (4)
-  with `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`.
+  run one at a time; host mode runs up to 2 at once by default and up to `MAX_MODULE_WIDTH` (4)
+  with `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`. (As first written on 2026-12-16
+  the host default was one at a time; P6 changed it on 2026-12-17.)
 - P2 Rule 6 of `docs/superpowers/specs/2026-12-03-host-mode-port.md` ("One module at a time.
   `CREDIT_OS_PARALLEL_MODULES` is not read.") is amended to P1, and `--parallel-modules` leaves
   that spec's list of refused options (its rule 4). Every other refusal there stands, as do three
@@ -48,6 +50,19 @@ runs are made at width 1 and at width 2 or more and compared.
 - P5 R1 to R7 and R9 of `2026-12-14-start-when-ready.md` are not changed. A module waiting for a
   host answer is neither a failure nor accepted: it keeps its slot and blocks only the modules
   that read from it.
+- P6 Host mode's default width (owner, 2026-12-17: "apply width of 2"). Host mode
+  (`--config host`) keeps 2 modules in flight when neither `--parallel-modules` nor
+  `CREDIT_OS_PARALLEL_MODULES` is given. An explicit flag or the variable still wins, 1 included.
+  Every other mode keeps the default of 1: `MODULE_WIDTH` stays 1 and the D1046 hold on non-host
+  runs is unchanged. P4 and P4a hold as written for the width a launch actually uses, so a host
+  launch with no flag and no variable now behaves as width 2 (several request blocks, the
+  `Parallel:` line), where before P6 it behaved as width 1. P6 takes effect at the merge SHA of
+  its own change, a small PR stacked on S4b (branch `claude/parallel-host-width2`), not before;
+  the coordinator records that SHA here when it merges.
+
+  The owner's words came after the live Caesars `earnings_update` host runs, as the coordinator
+  relayed them: width 1 took about 36 minutes, width 2 about 19 and width 4 about 16, and all
+  three accepted 9 of 9 modules. The runs' record is `VERIFICATION.md`'s, not this file's.
 
 ## What a host run at width above 1 does not prove
 
@@ -122,6 +137,7 @@ own words. D1181 is a coordinator ruling.
 | D1177 | owner | "Scoped exception: allow these three host runs on the Mac (one launcher process, at most 4 codex exec clients), recorded in the S1 ruling". This is an exception to [`2026-12-15-nothing-heavy-runs-locally.md`](2026-12-15-nothing-heavy-runs-locally.md) for the three live host runs of the plan's slice S5 (L-W1, L-W2, L-W4) only. Coordinator rulings on its reach: the two-process smoke test (two `codex exec` calls on a trivial bundle with no issuer data, a step of the plan approved in D1182) is inside the exception; the spare run is not, and needs the owner's word before it runs on the Mac. L-W2 and L-W4 do not start until the smoke test has passed. Nothing else in that ruling changes: tests, gates, builds and every other heavy process still never run on the Mac. |
 | D1178 | owner | "Main account from 2026-12-19, driver default gpt-6.2-sol medium ultrafast; ceiling 3 runs plus 1 spare, at most 108 Codex calls". Coordinator ruling: the smoke test's two calls count inside the 108. The spare is within this ceiling but still needs the owner's word under D1177. |
 | D1180 | owner | "Fix in S4b: add the driver's log folder as a deny entry in Codex's permission map (each call's own bundle stays readable)" (spec D-2b). |
+| (no ID given to the author) | owner, 2026-12-17 | "apply width of 2". Rule P6. |
 | D1184 | owner, route by coordinator | "use gpt implementers". The coordinator's route for this plan's writers is Codex `gpt-6.2-sol`, high. |
 
 Not verified: no test, gate or build was run for this record, and no run has been made with the
