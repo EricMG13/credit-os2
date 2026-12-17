@@ -62,8 +62,188 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("U12 Workspace and Platform overview acceptance", () => {
+  const published = () => Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } });
+  const recentTwenty = Array.from({ length: 20 }, (_, index) => ({
+    ...SAMPLE_ACTIVITY.ended[0],
+    id: "run-stop-" + String(index + 1),
+  }));
+  // The returned excerpt has 20 rows. The service count includes four older stopped runs.
+  const cappedActivity = { ...SAMPLE_ACTIVITY, ended: recentTwenty, ended_total: 24 };
+  const stamp = /\b(?:run )?activity (?:last )?updated[,:]?\s+28 Nov 2026,\s+10:00 UTC\b/iu;
+  const unavailableActivity =
+    /\b(?:run )?activity (?:is )?unavailable\b|\b(?:run )?activity could not be (?:loaded|read)\b|\bcould not (?:load|read) (?:run )?activity\b/iu;
+  const deskLabels = ["Running", "Waiting", "Ended without a report"] as const;
+
+  function countFor(label: string, expected: string | RegExp) {
+    const term = screen.getByText(label, { selector: "dt", exact: true });
+    expect(term.nextElementSibling).toHaveTextContent(expected);
+  }
+
+  function pageActionCount(href: string) {
+    const main = screen.getByRole("main");
+    const shell = screen.getAllByRole("banner").filter((banner) => !main.contains(banner));
+    const links = [main, ...shell].flatMap((region) => within(region).queryAllByRole("link"));
+    return links.filter((link) => link.getAttribute("href") === href).length;
+  }
+
+  function deskRoutes(profile: "admin" | "analyst" = "analyst") {
+    return stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ana Lyst", profile_type: profile } }),
+      "/connected/library": published,
+      "/connected/activity": () => Response.json(cappedActivity),
+      "/connected/notifications": () => Response.json({ unread: 0, notifications: [] }),
+    });
+  }
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W02 shows the total of 24 stops under the full-scope label on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => countFor("Published reports", /^2$/u));
+
+      countFor("Ended without a report", /^24$/u);
+      countFor("Running", /^1$/u);
+      countFor("Waiting", /^0$/u);
+      expect(screen.queryByText("Recent stopped runs", { exact: true })).toBeNull();
+    },
+  );
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W01/W02 gives each page destination one action on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => countFor("Published reports", /^2$/u));
+
+      expect({
+        start: pageActionCount("/start"),
+        activity: pageActionCount("/runs"),
+        coverage: pageActionCount("/coverage"),
+        library: pageActionCount("/"),
+      }).toEqual({ start: 1, activity: 1, coverage: 1, library: 1 });
+    },
+  );
+
+  it.each([
+    ["admin", true, 1, 1],
+    ["analyst", false, 0, 0],
+  ] as const)(
+    "U12-W01 only offers eligible Workspace destinations for %s when Signal=%s",
+    async (profile, signal, adminLinks, signalLinks) => {
+      deskRoutes(profile);
+      render(<ConnectedApp path="/workspace" mode="live" signIn signal={signal} />);
+      await waitFor(() => countFor("Published reports", /^2$/u));
+
+      await waitFor(() => {
+        expect(pageActionCount("/admin")).toBe(adminLinks);
+        expect(pageActionCount("/signal")).toBe(signalLinks);
+      });
+    },
+  );
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W01/W02 attributes the exact freshness timestamp to activity on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => countFor("Published reports", /^2$/u));
+
+      expect(within(screen.getByRole("main")).getByText(stamp)).toBeVisible();
+    },
+  );
+
+  it("U12-W01 distinguishes a pending activity read from unavailable counts after a 503", async () => {
+    let releaseActivity!: (response: Response) => void;
+    const activity = new Promise<Response>((resolve) => {
+      releaseActivity = resolve;
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetch = stubRoutes({
+      "/connected/library": published,
+      "/connected/activity": () => activity,
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => {
+      expect(fetch.mock.calls.map(([route]) => route)).toContain("/connected/activity");
+    });
+
+    for (const label of deskLabels) countFor(label, /^Loading(?:…|\.\.\.)?$/u);
+    const loadedBeforeActivity = await waitFor(() => countFor("Published reports", /^2$/u)).then(
+      () => true,
+      () => false,
+    );
+    releaseActivity(new Response(null, { status: 503 }));
+    await waitFor(() => countFor("Running", /^Unavailable$/u));
+    expect(loadedBeforeActivity).toBe(true);
+
+    for (const label of deskLabels) countFor(label, /^Unavailable$/u);
+    expect(screen.getByText(unavailableActivity)).toBeVisible();
+    expect(screen.queryByText(stamp)).toBeNull();
+  });
+
+  it("U12-W01 retains activity counts and their timestamp when the Library is unavailable", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/library": () => new Response(null, { status: 503 }),
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => countFor("Published reports", /^Unavailable$/u));
+
+    countFor("Running", /^1$/u);
+    countFor("Waiting", /^0$/u);
+    countFor("Ended without a report", /^1$/u);
+    expect(screen.getByText(stamp)).toBeVisible();
+  });
+
+  it("U12-W01 leaves valid zero separate from a missing activity timestamp", async () => {
+    stubRoutes({
+      "/connected/library": published,
+      "/connected/activity": () => Response.json({ ...SAMPLE_ACTIVITY, updated: "" }),
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => countFor("Published reports", /^2$/u));
+
+    countFor("Running", /^1$/u);
+    countFor("Waiting", /^0$/u);
+    countFor("Ended without a report", /^1$/u);
+    expect(screen.queryByText(/\bactivity (?:last )?updated\b|\bconnected service\b/iu)).toBeNull();
+  });
+
+  it.each([
+    [{ ...cappedActivity, ended_total: undefined }, "Unavailable"],
+    [{ ...cappedActivity, ended: [], ended_total: 0 }, "0"],
+  ] as const)("U12-W02 keeps a missing total distinct from known zero (%j)", async (activity, count) => {
+    stubRoutes({
+      "/connected/library": published,
+      "/connected/activity": () => Response.json(activity),
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => countFor("Running", /^1$/u));
+    countFor("Ended without a report", new RegExp(`^${count}$`, "u"));
+  });
+
+  it("U12-W02 keeps published reports without inventing a live queue in preview", async () => {
+    const fetch = deskRoutes();
+    render(<ConnectedApp path="/landing" mode="live" signIn signal readOnly />);
+    await waitFor(() => countFor("Published reports", /^2$/u));
+
+    const main = within(screen.getByRole("main"));
+    expect(main.getAllByText(/read-only preview|preview mode/iu)).toHaveLength(1);
+    expect(main.queryByText("Disabled", { exact: true })).toBeNull();
+    for (const label of deskLabels) {
+      expect(main.queryByText(label, { selector: "dt", exact: true })).toBeNull();
+    }
+    for (const href of ["/start", "/runs", "/signal"]) expect(pageActionCount(href)).toBe(0);
+    expect(fetch.mock.calls.map(([route]) => route)).not.toContain("/connected/activity");
+  });
+});
+
 describe("LandingPage", () => {
-  it("renders live readiness counts, capability tiles, and a start CTA with no Sign in link", async () => {
+  it("renders live desk counts and destinations with a single Start run link and no Sign in link", async () => {
     stubRoutes({
       "/connected/library": () =>
         Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
@@ -71,24 +251,22 @@ describe("LandingPage", () => {
     });
     render(<ConnectedApp path="/landing" mode="live" signIn signal />);
     expect(
-      screen.getByRole("heading", { level: 1, name: /Governed credit analysis/ }),
+      screen.getByRole("heading", { level: 1, name: "Platform overview" }),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
-    const overview = screen.getByRole("region", { name: "Platform overview" });
-    const browse = within(overview).getByRole("link", { name: "Browse reports" });
-    expect(browse).toHaveAttribute("href", "/");
-    expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
+    const destinations = within(screen.getByRole("navigation", { name: "Platform destinations" }));
+    expect(destinations.getByRole("link", { name: "Coverage" })).toHaveAttribute("href", "/coverage");
+    expect(destinations.getByRole("link", { name: "Run activity" })).toHaveAttribute("href", "/runs");
+    expect(destinations.getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
+    expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "/start");
     // E-SH-06: a viewer with a session is never offered "Sign in" (local mode has no sign-in page).
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
-    const readiness = screen.getByRole("region", { name: "Workspace readiness" });
-    expect(await within(readiness).findByText("2")).toBeVisible();
-    expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
-    expect(within(readiness).getByText("Waiting in queue").nextElementSibling).toHaveTextContent(
-      "0",
-    );
-    expect(within(readiness).getByText("Recent stopped runs").nextElementSibling).toHaveTextContent(
-      "1",
-    );
+    const status = within(screen.getByRole("region", { name: "Workspace status" }));
+    expect(await status.findByText("2")).toBeVisible();
+    expect(await status.findByText(/^Activity updated /u)).toBeVisible();
+    expect(status.getByText("Running").nextElementSibling).toHaveTextContent(/^1$/u);
+    expect(status.getByText("Waiting").nextElementSibling).toHaveTextContent(/^0$/u);
+    expect(status.getByText("Ended without a report").nextElementSibling).toHaveTextContent(/^1$/u);
   });
 
   it("degrades gracefully in read-only mode and logs failed reads", async () => {
@@ -123,7 +301,7 @@ it.each([
     "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
   });
   render(<Workspace signal={signal} admin={admin} />);
-  await screen.findByText(/^Updated /);
+  await screen.findByText(/^Activity updated /u);
   const nav = within(screen.getByRole("navigation", { name: "Workspace destinations" }));
   const links = nav.getAllByRole("link").map((link) => link.getAttribute("href"));
   expect(links).toEqual(["/", "/coverage", "/start", ...extra]);
@@ -157,8 +335,8 @@ it("renders exactly one Start run link pointing to /start inside ConnectedApp on
   });
   render(<ConnectedApp path="/workspace" mode="live" signIn signal />);
   await screen.findByRole("heading", { name: "Workspace" });
-  await screen.findByText(/^Updated /);
-  const startLinks = screen.getAllByRole("link", { name: "Start run" });
+  await screen.findByText(/^Activity updated /u);
+  const startLinks = screen.getAllByRole("link", { name: /^Start (?:a )?run$/u });
   expect(startLinks).toHaveLength(1);
   expect(startLinks[0]).toHaveAttribute("href", "/start");
 });

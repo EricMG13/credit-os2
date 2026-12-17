@@ -134,7 +134,7 @@ describe("E-SH-06 landing", () => {
       });
       render(<ConnectedApp path="/landing" mode="live" signIn signal />);
       expect(
-        await screen.findByRole("heading", { level: 1, name: /Governed credit/ }),
+        await screen.findByRole("heading", { level: 1, name: "Platform overview" }),
       ).toBeVisible();
       await waitFor(() => {
         expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
