@@ -209,9 +209,9 @@ export function ScreenerControls(
                 aria-hidden="true"
                 className="px-1 pt-1 text-caption font-semibold text-text-small-strong"
               >
-                {group}
+                {group} columns
               </div>
-              <ul role="group" aria-label={group}>
+              <ul role="group" aria-label={`${group} columns`}>
                 {columns.map((column) => (
                   <li key={column.id}>
                     <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
