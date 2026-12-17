@@ -41,10 +41,6 @@
     box-shadow: inset 0 -1px 0 var(--cs-border);
   }
 
-  .cs-cost-meter {
-    @apply grid gap-2 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] p-3;
-  }
-
   .cs-mod-tabs {
     @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
     padding: var(--cs-pad-card);

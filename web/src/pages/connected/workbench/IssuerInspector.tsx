@@ -72,7 +72,7 @@ const cols: DataTableColumn<Tranche>[] = [
     header: "Maturity",
     cell: (r) => <span className="whitespace-nowrap">{w(r.maturity?.text)}</span>,
   },
-  { key: "rating", header: "Rating · computed", cell: (r) => rtg(r.composite) },
+  { key: "rating", header: "Rating", cell: (r) => rtg(r.composite) },
   { key: "dm", header: "3Y DM (bps)", numeric: true, cell: (r) => figure(r.rv?.mid_3y_dm, "bps") },
   { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => figure(r.rv?.mid_ytm, "%") },
 ];
@@ -406,7 +406,7 @@ export function IssuerInspector(p: Props) {
       {d && (
         <>
           <dl className="grid grid-cols-2 gap-2 text-small">
-            <dt className={hCls}>Composite rating (computed)</dt>
+            <dt className={hCls}>Composite rating</dt>
             <dd>{rtg(d.composite)}</dd>
             {d.ratings?.map((r, i) => (
               <Fragment key={i}>
@@ -433,13 +433,10 @@ export function IssuerInspector(p: Props) {
               {RATIOS.map(([m, label, alt]) => {
                 const c = ratios?.[m] ?? (alt ? ratios?.[alt] : undefined);
                 const val = w(c?.value && `${c.value}${c.unit ?? ""}`);
-                const comp = c?.origin === "computed" && <Badge size="sm">computed</Badge>;
                 return (
                   <div key={m} className="flex justify-between gap-3 py-2">
                     <dt>{label}</dt>
-                    <dd className="font-medium">
-                      {val} {comp}
-                    </dd>
+                    <dd className="font-medium">{val}</dd>
                   </div>
                 );
               })}
