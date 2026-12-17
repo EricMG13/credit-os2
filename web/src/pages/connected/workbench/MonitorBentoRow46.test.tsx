@@ -351,5 +351,7 @@ it("ranks largest absolute price and spread changes and names the published DM b
 
   go(movers, "button", "Published Run Changes");
   vis(movers, "18bps (2026-11-15)", "No RV (2026-11-10)");
-  expect(movers.getByRole("columnheader", { name: "DM change since run date (bps)" })).toBeVisible();
+  expect(
+    movers.getByRole("columnheader", { name: "DM change since run date (bps)" }),
+  ).toBeVisible();
 });

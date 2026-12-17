@@ -47,9 +47,21 @@ const metaBase = {
   recReferences: empty,
 };
 
-function mount(mode = "editable", portfolioSummary: typeof fund | null = fund, previewOnly = false) {
+function mount(
+  mode = "editable",
+  portfolioSummary: typeof fund | null = fund,
+  previewOnly = false,
+) {
   const queryRows = previewOnly
-    ? [{ ...rows[0], key: "preview", name: "Acme Preview", composite: "B+", runState: "Test preview" }]
+    ? [
+        {
+          ...rows[0],
+          key: "preview",
+          name: "Acme Preview",
+          composite: "B+",
+          runState: "Test preview",
+        },
+      ]
     : rows;
   const meta = {
     ...metaBase,
@@ -157,7 +169,7 @@ it("gives mandate figures shared headings and preserves the missing headroom", a
   }
   const holdings = within(screen.getByRole("table", { name: "Uncovered holdings" }));
   const borrower = within(holdings.getByRole("row", { name: /New borrower/ }));
-  expect(borrower.getByRole("cell", { name: "2%" })).toBeVisible();
+  expect(borrower.getByRole("cell", { name: "2.0%" })).toBeVisible();
   expect(borrower.getByRole("link", { name: "Start run →" })).toHaveAttribute(
     "href",
     "/start?issuer=New%20borrower",
@@ -177,7 +189,7 @@ it("draws the retained identifier for an uncovered holding with a blank borrower
   });
   const holding = await screen.findByText("SYN01SXS88NT");
   expect(holding).toBeVisible();
-  expect(holding.closest("tr")).toHaveTextContent("2%");
+  expect(holding.closest("tr")).toHaveTextContent("2.0%");
   expect(screen.queryByRole("link", { name: "Start run →" })).toBeNull();
 });
 

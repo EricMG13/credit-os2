@@ -41,7 +41,8 @@ export function MonitorKpiRow({
   const { monitor: m, portfolioSummary: fund, totalCount: total } = data;
   if (!m) return null;
   const stated = Object.values(m.outlooks).reduce((s, c) => s + c, 0);
-  const hasPreview = data.excludedCounts.preview > 0 || data.rows.some((r) => r.runState === "Test preview");
+  const hasPreview =
+    data.excludedCounts.preview > 0 || data.rows.some((r) => r.runState === "Test preview");
   const scopeCount = `${String(total)} ${total === 1 ? "issuer" : "issuers"} in scope`;
   const rating = m.medianRank === null ? "–" : (ratings[m.medianRank - 1] ?? "–");
   const pulse = fund

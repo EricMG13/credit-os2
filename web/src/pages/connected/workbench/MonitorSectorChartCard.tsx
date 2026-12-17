@@ -18,8 +18,7 @@ const MODES = [
   ["market_1m", "Market Δ1M Price (pts)", "pts"],
 ] as const;
 const M = "text-text-small-strong";
-const PLOT_COLUMNS =
-  "grid grid-cols-[minmax(5rem,1.2fr)_minmax(3rem,1.4fr)_auto_auto] gap-x-3";
+const PLOT_COLUMNS = "grid grid-cols-[minmax(5rem,1.2fr)_minmax(3rem,1.4fr)_auto_auto] gap-x-3";
 export const fmtGrid = (v: string | number | null | undefined, u: string) =>
   serviceText(displayNumber(v == null ? null : String(v), u, "grid"));
 export const rowCcy = (r: QueryRow) =>

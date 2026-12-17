@@ -252,8 +252,9 @@ it.each([0, 1])("does not paginate a trace with %i operands", async (totalOperan
     />,
   );
   const trace = within(await screen.findByRole("dialog", { name: "Trace" }));
-  expect(await trace.findByText(totalOperands === 0 ? "No operands on this page." : "3.2549"))
-    .toBeVisible();
+  expect(
+    await trace.findByText(totalOperands === 0 ? "No operands on this page." : "3.2549"),
+  ).toBeVisible();
   expect(trace.queryByRole("button", { name: "Previous" })).toBeNull();
   expect(trace.queryByRole("button", { name: "Next" })).toBeNull();
   expect(trace.queryByText(/of [01]$/)).toBeNull();

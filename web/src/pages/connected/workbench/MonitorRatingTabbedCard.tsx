@@ -121,7 +121,6 @@ function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
   return (
     <figure className="grid min-w-0 gap-1">
       <ul
-        role="list"
         aria-label="Rating trend series"
         className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-small-strong"
       >
@@ -497,7 +496,8 @@ export function MonitorRatingTabbedCard(
   const populatedBuckets = allBuckets.filter((l) => (counts.get(l) ?? 0) > 0);
   const emptyBucketCount = allBuckets.length - populatedBuckets.length;
   const visibleBuckets = showEmptyBuckets ? allBuckets : populatedBuckets;
-  const subtitle = tab === "index" ? (p.rvLoaded ? INDEX_BASIS : undefined) : "Composite scale (1–23)";
+  const subtitle =
+    tab === "index" ? (p.rvLoaded ? INDEX_BASIS : undefined) : "Composite scale (1–23)";
   return (
     <WorkbenchBentoCard
       title="Ratings & index"

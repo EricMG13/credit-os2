@@ -190,17 +190,18 @@ it.each(["scope", "reference"] as const)(
     fireEvent.click(target);
     await waitFor(() => {
       expect(query()).toMatchObject({
-        scope: remove === "scope"
-          ? { kind: "all" }
-          : { kind: "portfolio", portfolioScope: "standing", key: "clo" },
-        recommendationReference: remove === "reference"
-          ? { kind: "none" }
-          : { kind: "standing", key: "clo" },
+        scope:
+          remove === "scope"
+            ? { kind: "all" }
+            : { kind: "portfolio", portfolioScope: "standing", key: "clo" },
+        recommendationReference:
+          remove === "reference" ? { kind: "none" } : { kind: "standing", key: "clo" },
         periodKey: "LTM:2024-Q3",
       });
     });
     // Removing the first chip focuses the surviving reference. Removing the second focuses Period.
-    const next = remove === "scope" ? ref : group.getByRole("button", { name: /Remove.*LTM Q3-24/ });
+    const next =
+      remove === "scope" ? ref : group.getByRole("button", { name: /Remove.*LTM Q3-24/ });
     await waitFor(() => expect(next).toHaveFocus());
   },
 );

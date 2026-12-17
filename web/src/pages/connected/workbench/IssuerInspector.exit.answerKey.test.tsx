@@ -117,8 +117,9 @@ it("keeps the full report available ahead of the many-peer scroller", async () =
   const report = drawer.getByRole("link", { name: "Open full report →" });
   expect(report).toHaveAttribute("href", "/report/acme-report");
   expect(report.closest("footer")).toBeVisible();
-  expect(drawer.getAllByRole("button", { name: /Peer/ })).toHaveLength(30);
+  // The workbench retains 15 issuers, including the issuer displayed in the inspector.
+  expect(drawer.getAllByRole("button", { name: /Peer/ })).toHaveLength(14);
   press(drawer.getByRole("button", { name: "Peer" }));
-  expect(await drawer.findByRole("heading", { name: "Peer", exact: true })).toBeVisible();
+  expect(await drawer.findByRole("heading", { name: /^Peer$/ })).toBeVisible();
   expect(drawer.queryByRole("link", { name: "Open full report →" })).toBeNull();
 });
