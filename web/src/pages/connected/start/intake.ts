@@ -52,6 +52,7 @@ export const FORM_STEPS = {
 } as const;
 
 export type FormStep = keyof typeof FORM_STEPS;
+export type IntakeEditTarget = FormStep | "model";
 
 export const STEPPER_STEPS = [
   { key: "documents", title: "Documents", note: "Add files" },

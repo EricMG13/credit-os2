@@ -6,6 +6,7 @@
  * so the rebuild is proven against them. Rewrite a file only for a ruled change to the service
  * contract, and then by hand, never with `-u`.
  */
+import { confirmDraftChange } from "./testControls";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
@@ -435,7 +436,7 @@ describe("the requests the Start run page sends on the remaining paths", { timeo
     });
     const navigate = start();
     await identify(log, "Northbridge");
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     fireEvent.click(await screen.findByRole("button", { name: "This is a different issuer" }));
     await identify(log, "Southgate Synthetic Holdings");
     addFiles([FILING]);

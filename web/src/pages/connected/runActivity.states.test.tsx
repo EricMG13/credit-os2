@@ -45,12 +45,23 @@ const refused = () => Response.json({ error: "boom" }, { status: 500 });
 
 /** Serves `/connected/activity` from the answers in order, the last one again and again. */
 function serve(...answers: Answer[]) {
+  serveLists(answers, [ok({ reports: [] })]);
+}
+
+function serveLists(activity: Answer[], reports: Answer[]) {
   let calls = 0;
+  let reportCalls = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn((path: string) => {
+      if (path === "/connected/reports") {
+        const answer = reports[Math.min(reportCalls, reports.length - 1)];
+        reportCalls += 1;
+        if (!answer) throw new Error("No report answer given");
+        return Promise.resolve(answer());
+      }
       if (path !== "/connected/activity") throw new Error(`Unexpected request ${path}`);
-      const answer = answers[Math.min(calls, answers.length - 1)];
+      const answer = activity[Math.min(calls, activity.length - 1)];
       calls += 1;
       if (!answer) throw new Error("No answer given");
       return Promise.resolve(answer());
@@ -88,6 +99,43 @@ afterEach(() => {
 });
 
 describe("a poll that fails", () => {
+  it("warns when completed runs are unavailable even when the activity endpoint is healthy", async () => {
+    serveLists([ok(list([]))], [refused, ok({ reports: [] })]);
+    await open();
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Completed runs could not be loaded");
+    expect(screen.queryByText("No run in progress")).toBeNull();
+    await wait(5000);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("No run in progress")).toBeVisible();
+  });
+
+  it("keeps completed run links on a malformed refresh and clears the warning after recovery", async () => {
+    const completed = {
+      id: "20261116-000000-01",
+      issuer: "Beta",
+      asOf: "2026-11-15",
+      pathway: "credit_snapshot",
+    };
+    serveLists(
+      [ok(list([live()]))],
+      [ok({ reports: [completed] }), ok({ reports: [{}] }), ok({ reports: [] })],
+    );
+    await open();
+    const details = () =>
+      within(screen.getByRole("region", { name: "Completed" })).getByRole("link", {
+        name: /Run details/,
+      });
+    expect(details()).toHaveAttribute("href", `/run/${completed.id}`);
+    await wait(5000);
+    expect(screen.getByRole("alert")).toHaveTextContent("Completed runs could not be loaded");
+    expect(details()).toHaveAttribute("href", `/run/${completed.id}`);
+    expect(screen.getByRole("link", { name: "Alpha" })).toBeVisible();
+    await wait(5000);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Completed" })).toBeNull();
+  });
+
   it("on the first read is an alert with a way to the library, not the empty state", async () => {
     serve(refused);
     await open();

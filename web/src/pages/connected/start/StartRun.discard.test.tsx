@@ -714,6 +714,41 @@ it("S19-4-2 removing one of two uploads after a failed carry keeps the carried f
   expect(screen.getByText("Will be copied")).toBeTruthy();
 });
 
+it("keeps the carried-file exclusion when the analyst cancels a different-issuer reset", async () => {
+  const { fetchMock } = foldingService(earlier);
+  vi.stubGlobal("fetch", fetchMock);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<StartRun mode="live" navigate={vi.fn()} from="earlier" />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Remove annual.txt" }));
+  await waitFor(() => {
+    expect(screen.queryByText("annual.txt")).toBeNull();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/different issuer/i));
+  expect(screen.getByLabelText("Issuer name")).toHaveValue("Northbridge");
+  expect(screen.queryByText("annual.txt")).toBeNull();
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/submissions")).toBe(false);
+});
+
+it("keeps an edited issuer name and its carried file when the analyst cancels reset", async () => {
+  const { fetchMock } = foldingService(earlier);
+  vi.stubGlobal("fetch", fetchMock);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<StartRun mode="live" navigate={vi.fn()} from="earlier" />);
+
+  expect(await screen.findByText("annual.txt")).toBeTruthy();
+  const issuerName = screen.getByLabelText("Issuer name");
+  fireEvent.change(issuerName, { target: { value: "Northbridge plc" } });
+  fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/different issuer/i));
+  expect(issuerName).toHaveValue("Northbridge plc");
+  expect(screen.getByText("annual.txt")).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/submissions")).toBe(false);
+});
+
 it("S19-4-4 a selected file sharing an earlier file's folded name is listed once", async () => {
   vi.stubGlobal("crypto", webcrypto);
   const { fetchMock } = foldingService(earlierNamed("Annual.txt"));

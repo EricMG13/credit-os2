@@ -146,6 +146,133 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
 
   const carriedOver = { "/api/submissions/sub-1/carry": { carried: [file.name], kept: [] } };
 
+  it("keeps the reviewed draft when the analyst cancels replacing it with the latest inputs", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      testingFetch(plan, undefined, latestRun);
+      render(<ConnectedApp path="/start" mode="synthetic" />);
+      await fillInputs();
+      fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
+      await advanceToPurpose();
+      advanceToContext();
+      fireEvent.change(await screen.findByLabelText("Anything the analysis should know"), {
+        target: { value: "Keep the 2028 maturities in scope." },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+      await screen.findByRole("button", { name: "Submit run" });
+      fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
+      fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
+
+      fireEvent.click(await screen.findByRole("button", { name: "Use inputs from latest run" }));
+      await waitFor(() => {
+        expect(confirm).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.getByLabelText("As-of date")).toHaveValue("2026-10-31");
+      expect(screen.getByRole("list", { name: "Documents added" })).toHaveTextContent(file.name);
+      await advanceToPurpose();
+      advanceToContext();
+      expect(await screen.findByLabelText("Anything the analysis should know")).toHaveValue(
+        "Keep the 2028 maturities in scope.",
+      );
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      lookup: "returns 404",
+      reply: () =>
+        Promise.resolve(
+          Response.json({ error: "The earlier run could not be found." }, { status: 404 }),
+        ),
+      message: /The earlier run could not be found/,
+    },
+    {
+      lookup: "reports unusable inputs",
+      reply: () =>
+        Promise.resolve(
+          Response.json({ ...earlierRun, error: "The earlier inputs are unavailable." }),
+        ),
+      message: /The earlier inputs are unavailable/,
+    },
+  ])(
+    "keeps the inspected draft when lookup of the latest run $lookup",
+    async ({ reply, message }) => {
+      const fetchMock = testingFetch(plan, undefined, {
+        ...latestRun,
+        "/api/runs/latest-case/inputs": reply,
+      });
+      render(<ConnectedApp path="/start" mode="synthetic" />);
+      await fillInputs();
+      fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
+      fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
+      await screen.findByText("1 document inspected, 0 ignored.");
+      fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+      await screen.findByText(message);
+      expect(screen.getByLabelText("As-of date")).toHaveValue("2026-10-31");
+      await advanceToPurpose();
+      expect(fetchMock.mock.calls.filter(([path]) => path === "/api/submissions")).toHaveLength(1);
+    },
+  );
+
+  it("keeps files on cancel and drops them after confirming a different issuer", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      const previousFile = new File(["previous issuer"], "previous-issuer.txt");
+      testingFetch(plan, undefined, { "/api/runs/earlier/inputs": earlierRun });
+      render(<ConnectedApp path="/start" search="?from=earlier" mode="synthetic" />);
+      await screen.findByLabelText("Issuer name");
+      fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [previousFile] } });
+      const reset = screen.getByRole("button", { name: "This is a different issuer" });
+      fireEvent.click(reset);
+      expect(screen.getByLabelText("Issuer name")).toHaveValue("Northbridge");
+      expect(screen.getByText(previousFile.name)).toBeVisible();
+
+      fireEvent.click(reset);
+      expect(screen.getByLabelText("Issuer name")).toHaveValue("");
+      expect(screen.queryByText(previousFile.name)).toBeNull();
+      expect(screen.getByRole("button", { name: "Inspect documents" })).toBeDisabled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("keeps the explanation of a suffixed issuer ID after confirmed latest-run reuse", async () => {
+    const suffixedId = "northbridge-62285af1";
+    testingFetch(plan, undefined, {
+      "/api/issuers/northbridge": {
+        latest_run: "other-company-run",
+        runs: 1,
+        issuer_name: "Other Co",
+      },
+      ["/api/issuers/" + suffixedId]: { latest_run: "latest-case", runs: 1 },
+      "/api/runs/latest-case/inputs": { ...earlierRun, issuer_id: suffixedId },
+      ...carriedOver,
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(<ConnectedApp path="/start" mode="synthetic" />);
+      await fillInputs();
+      fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
+      fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+      await screen.findByRole("button", { name: "This is a different issuer" });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      typeDate();
+      await advanceToPurpose();
+      advanceToContext();
+      fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+      await screen.findByRole("button", { name: "Submit run" });
+      expect(
+        screen.getByText(
+          /northbridge-62285af1 was used for this run because northbridge is filed under the name "Other Co"/u,
+        ),
+      ).toBeVisible();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it("asks once Start from this run has carried its documents, with nothing typed", async () => {
     testingFetch(plan, undefined, { "/api/runs/earlier/inputs": earlierRun, ...carriedOver });
     render(<ConnectedApp path="/start" search="?from=earlier" mode="synthetic" />);
@@ -350,7 +477,10 @@ describe("connected run start: carrying an earlier run keeps what it recorded (C
     expect(screen.getByLabelText("Legal documents")).toHaveValue("executed");
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(await screen.findByRole("button", { name: "This is a different issuer" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
     fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Other Issuer" } });
     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
     fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [file] } });

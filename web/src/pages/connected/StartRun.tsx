@@ -62,6 +62,7 @@ import { PageHeader } from "../../shell/PageHeader";
 import {
   FORM_STEPS,
   type FormStep,
+  type IntakeEditTarget,
   type Place,
   FILE_SIZE_LIMIT,
   SOURCE_TYPES,
@@ -613,6 +614,7 @@ function IntakeForm({
     useIntakeSession();
   const [draftId, setDraftId] = useState<string>();
   const [newsPackResetKey, setNewsPackResetKey] = useState(0);
+  const focusModelSettings = useRef(false);
   const { folderInput, moved, setMoved, changeNotice, setChangeNotice } = useIntakeViewState();
   const {
     inspections,
@@ -824,7 +826,7 @@ function IntakeForm({
       }
       // A draft the service no longer has took its fetched files with it; uploads are re-sent.
       const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
-      if (failure instanceof RequestError && failure.status === 404) {
+      if (action !== "copy" && failure instanceof RequestError && failure.status === 404) {
         clearDraft();
         setDocumentsCopied(false);
         setSameContent({});
@@ -832,7 +834,7 @@ function IntakeForm({
         setFetched([]);
         setReading(undefined);
       }
-      setError(lostDraftText(failure, heldFetched));
+      setError(action === "copy" ? errorText(failure) : lostDraftText(failure, heldFetched));
     } finally {
       activeRef.current = false;
       setBusy(undefined);
@@ -1060,17 +1062,40 @@ function IntakeForm({
     setSelectionProblem(problems.join(" "));
   }
 
+  const hasRunEdits = Boolean(
+    draftId ||
+    ignoredCopies.length > 0 ||
+    run.as_of ||
+    (purposeTouched && !copy) ||
+    purposeChosen ||
+    lastReview ||
+    level !== (copy?.prior.level === "advanced" ? "advanced" : "basic") ||
+    identity.issue_classification !==
+      (copy?.prior.context ?? template).identity.issue_classification,
+  );
+
   async function copyLatestWork() {
-    // The ID is settled before the lookup: another issuer's run must not be carried, and the ID
-    // locked by the carry is the one the review would use.
-    const latest = await latestIssuerInputs(await settleIssuerId());
+    // Resolve the same ID as Review would use, without changing the draft while looking it up.
+    const settled = customSlug === undefined ? await resolveTypedIssuerId() : undefined;
+    const latest = await latestIssuerInputs(settled?.id ?? issuerId);
     if (!latest) {
       setPriorNote("No earlier run was found for this issuer.");
       return;
     }
     const { run: latestRun, prior } = latest;
+    if (prior.error) {
+      setPriorNote(prior.error);
+      return;
+    }
+    if (
+      hasRunEdits &&
+      !window.confirm(
+        "Replace the current run inputs with the latest run’s inputs? Your selected files will be kept. Any SEC filings fetched into this draft will be dropped.",
+      )
+    )
+      return;
+    if (settled) setSettledSlug(settled);
     setCopy({ run: latestRun, prior });
-    setPriorNote(prior.error || "");
     setContext(startingContext(prior.context ? template : context, prior));
     if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector_l1);
     clearRvMatch();
@@ -1110,7 +1135,7 @@ function IntakeForm({
   }
 
   async function copyLatest() {
-    if (activeRef.current) return;
+    if (activeRef.current || publicFilings.working) return;
     // An earlier lookup's notice goes when a new lookup starts or fails its check.
     setPriorNote("");
     setError("");
@@ -1132,14 +1157,19 @@ function IntakeForm({
    * The ID for the typed name: the usual one, unless a run of another issuer already holds it, for
    * any name of any length. A typed or carried ID is the analyst's own; the service checks it.
    */
-  async function settleIssuerId() {
+  async function resolveTypedIssuerId(): Promise<SettledSlug> {
     const name = identity.issuer_name.trim();
-    if (customSlug !== undefined) return issuerId;
     const usual = issuerSlug(name);
     const holder = await holderOf(usual);
     const id = issuerIdFor(name, holder);
-    setSettledSlug({ name, id, ...(id === usual || !holder ? {} : { holder }) });
-    return id;
+    return { name, id, ...(id === usual || !holder ? {} : { holder }) };
+  }
+
+  async function settleIssuerId() {
+    if (customSlug !== undefined) return issuerId;
+    const settled = await resolveTypedIssuerId();
+    setSettledSlug(settled);
+    return settled.id;
   }
 
   /**
@@ -1367,9 +1397,10 @@ function IntakeForm({
     await withDraft("review", prepareReview);
   }
 
-  function goTo(next: FormStep) {
+  function goTo(next: FormStep, focusModel = false) {
     setMoved(true);
     setStep(next);
+    focusModelSettings.current = focusModel;
     setError("");
     setFieldError(undefined);
   }
@@ -1513,8 +1544,25 @@ function IntakeForm({
   }
 
   function resetIssuer() {
+    if (activeRef.current || publicFilings.working) return;
+    const discardsWork =
+      hasRunEdits ||
+      issuerFieldsEdited(identity, customSlug, copy?.prior, template.identity) ||
+      filesRef.current.length > 0 ||
+      comparison.files.length > 0 ||
+      Boolean(
+        comparison.name || comparison.holds || publicFilings.registrant || publicFilings.query,
+      );
+    if (
+      discardsWork &&
+      !window.confirm(
+        "Start a draft for a different issuer? This clears the current run inputs and all selected and fetched files.",
+      )
+    )
+      return;
     setLastReview(undefined);
     setCopy(undefined);
+    setSettledSlug(undefined);
     reviewedRef.current = null;
     setContext(startingContext(template));
     manualSectorRef.current = false;
@@ -1537,8 +1585,13 @@ function IntakeForm({
     setIgnoredCopies([]);
     setChangeNotice("");
     selectionRevisionRef.current += 1;
+    filesRef.current = [];
+    setFiles([]);
+    setSelectionProblem("");
     setRepeatedContent(new Map());
     setNewestOverride(undefined);
+    comparison.remove();
+    publicFilings.reset();
     leaveDraft();
   }
 
@@ -1607,7 +1660,7 @@ function IntakeForm({
     setApproved(false);
   }
 
-  function editReviewedInputs(target: FormStep) {
+  function editReviewedInputs(target: IntakeEditTarget) {
     if (review)
       reviewedRef.current = {
         pathway: review.answers.context.run.pathway,
@@ -1616,7 +1669,7 @@ function IntakeForm({
         accepted,
       };
     setReview(undefined);
-    goTo(target);
+    goTo(target === "model" ? "context" : target, target === "model");
   }
 
   /**
@@ -1810,6 +1863,12 @@ function IntakeForm({
   };
 
   useIntakeFocus(fieldError, busy, focusedBeforeRef);
+  useEffect(() => {
+    if (focusModelSettings.current && step === "context" && !review) {
+      focusModelSettings.current = false;
+      focusField("turns");
+    }
+  }, [step, review]);
 
   // Documents carried from an earlier run count as much as chosen ones. A legal or module choice
   // is made on More context, which opens only once a purpose has been chosen.

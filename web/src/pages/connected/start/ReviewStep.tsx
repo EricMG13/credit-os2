@@ -5,7 +5,7 @@ import { ErrorNotice, heading } from "../layout";
 import { decided, groupLimits } from "./limits";
 import { moduleNames } from "./limitWords";
 import { ReviewSheet } from "./ReviewSheet";
-import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
+import { type IntakeEditTarget, SYNTHETIC_LIMITS, type Review } from "./intake";
 import { HEADING_FOCUS, focusStep } from "./fields";
 
 /** Beside the unverified-pair sentence, the review-only line is its action alone (the reason is said once). */
@@ -188,7 +188,7 @@ export function ReviewConfirmation({
   ready: string;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onApprove: (approved: boolean) => void;
-  onEdit: (step: FormStep) => void;
+  onEdit: (step: IntakeEditTarget) => void;
   onModules: (modules: string[]) => void;
   onSubmit: () => void;
 }) {
