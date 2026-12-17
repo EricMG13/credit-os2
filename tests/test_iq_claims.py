@@ -210,6 +210,13 @@ def test_claim_accepted_by_another_account():
     _claim(replace(A1, accepted_by=8), "unresolved", "not_accepted")
 
 
+def test_boolean_signer_accepts_nothing():
+    claim = replace(A1, accepted_by=1)
+    assert evaluate(_sheet(claim), TEST_POLICY, True, Resolver()) == (
+        Evaluated(claim, "unresolved", "not_accepted"),
+    )
+
+
 def test_row_of_another_run():
     _claim(C["c5"], "unresolved", "row_not_in_pinned_run")
     _claim(C1, "unresolved", "row_not_in_pinned_run", resolver=_wrong_row(digest=OTHER.digest))
