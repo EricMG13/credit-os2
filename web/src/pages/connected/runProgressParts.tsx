@@ -548,13 +548,17 @@ export function pipelineStages(
 
 /** Where the run stopped, as the record marks it: the module the checks stopped it at (alone, the
  * others in flight being bystanders) or, for a run that was lost, the modules it was running. */
-export function stoppedAt(steps: readonly ModuleStep[]): {
+export function stoppedAt(
+  steps: readonly ModuleStep[],
+  checkerStop: boolean,
+): {
   names: string[];
   detail: string | null;
 } {
   const modules = steps.filter((step) => step.kind === "module");
   const refused = modules.find((step) => step.detail !== null);
   if (refused) return { names: [refused.name], detail: refused.detail };
+  if (checkerStop) return { names: [], detail: null };
   return {
     names: modules.filter((step) => step.state === "Interrupted").map((step) => step.name),
     detail: null,

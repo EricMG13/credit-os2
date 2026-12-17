@@ -587,6 +587,7 @@ def _assert_publication_stop(directory: Path) -> None:
         "at": receipt["at"],
         "event": "stopped",
         "reason": "signal_authority_revoked",
+        "module": None,
     }
 
 
@@ -651,8 +652,13 @@ def test_news_reply_revocation_preserves_clean_handoffs(root, tmp_path, monkeypa
             on_handoff=observe,
         )
     assert launch_fixture.launched_widths(directory) == [width]
-    assert stop_fields(failure.value) == {"reason": "signal_authority_revoked"}
-    assert stop_fields(SignalAuthorityRevoked("/private/path secret")) == stop_fields(failure.value)
+    assert stop_fields(failure.value) == {
+        "reason": "signal_authority_revoked",
+        "module": "CP-NEWS",
+    }
+    assert stop_fields(SignalAuthorityRevoked("/private/path secret")) == {
+        "reason": "signal_authority_revoked",
+    }
     _assert_revoked_tree(directory, sealed)
     _assert_revocation_receipt(original)
     assert _accepted(directory, "CP-0").is_file()

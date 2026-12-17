@@ -358,6 +358,7 @@ describe("a run that stopped", () => {
     serve({
       [RUN_URL]: json({
         ...stopped,
+        stopped_module: "CP-4",
         modules: [
           ["CP-4", "stopped"],
           ["CP-8", "stopped"],
