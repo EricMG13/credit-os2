@@ -248,6 +248,31 @@ def test_mcp_call_rejects_extra_top_level_fields():
     _refuses("bad_ask", iq.check, "public", query, iq.Guard())
 
 
+def test_mcp_call_walks_deep_decoded_arguments():
+    depth = 3000
+    text = '{"arguments":{"q":' + "[" * depth + '"x"' + "]" * depth + '},"tool":"find"}'
+    query = iq.Query("mcp", "mcp_call", text, None, 7)
+    iq.check("public", query, iq.Guard())
+
+
+def test_mcp_call_refuses_decoder_recursion_error(monkeypatch):
+    def cannot_decode(*args, **kwargs):
+        raise RecursionError
+
+    monkeypatch.setattr(iq.json, "loads", cannot_decode)
+    depth = 3000
+    text = '{"arguments":{"q":' + "[" * depth + '"x"' + "]" * depth + '},"tool":"find"}'
+    query = iq.Query("mcp", "mcp_call", text, None, 7)
+    _refuses("bad_ask", iq.check, "public", query, iq.Guard())
+
+
+def test_mcp_call_refuses_duplicate_argument_keys():
+    text = r'{"arguments":{"q":"Example\nQ","q":"x"},"tool":"find"}'
+    query = iq.Query("mcp", "mcp_call", text, None, 7)
+    guard = iq.Guard(private_names=("Example Q",))
+    _refuses("bad_ask", iq.check, "public", query, guard)
+
+
 @pytest.mark.parametrize(
     ("server_id", "text"),
     [
