@@ -317,9 +317,13 @@ function StageBadgeLegend() {
     <div
       role="group"
       aria-label="Stage badge legend"
+      aria-describedby={`${legendId}-keys`}
       onKeyDown={step}
       className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
+      <span id={`${legendId}-keys`} className="sr-only">
+        5 stages. Use the arrow keys to move between them.
+      </span>
       {STAGE_LEGEND.map(([letter, meaning, detail], index) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
