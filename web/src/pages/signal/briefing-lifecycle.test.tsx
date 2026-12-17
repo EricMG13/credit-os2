@@ -110,7 +110,7 @@ it("U21-06 reads a completed run headline, summary, then source lanes, then cite
 it("U21-06 leads a failed run with a readable next action before its error code", async () => {
   const active = await showRun("failed_model", "model_timeout", null);
   const alert = await active.findByRole("alert");
-  const text = alert.textContent ?? "";
+  const text = alert.textContent;
   const action = text.search(/try again|run (?:the briefing |it )?again|retry/iu);
   const code = text.indexOf("model_timeout");
   expect(action).toBeGreaterThanOrEqual(0);

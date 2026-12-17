@@ -271,9 +271,9 @@ def test_u21_18_the_decision_queue_names_the_snapshot_it_was_drawn_from(tmp_path
     with connect(path) as db:
         start_run(db, argparse.Namespace(run="run-1", spec="s", plan="p", cap=0, workers=1))
     _, contents = dashboard(path, "/local/", {"run": ["run-1"]})
-    queue = re.search(r"<h2>Decision queue</h2>(.*?)</section>", contents.decode(), re.S)
+    queue = re.search(r"<h2>Decision queue</h2>(.*?)</section>", contents.decode(), re.DOTALL)
     assert queue is not None
-    assert re.search(r"as of|snapshot|loaded", queue.group(1), re.I)
+    assert re.search(r"as of|snapshot|loaded", queue.group(1), re.IGNORECASE)
 
 
 def _timed_out_report() -> tuple[dict[str, Any], dict[str, Any]]:

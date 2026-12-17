@@ -9,6 +9,6 @@ it("pp headroom keeps 1-dp grid precision", () => {
   const row: QueryRow = {
     key: "p",
     covenants: { tests: [{ name: "Liq", applies: true, unit: "pp", headroom: "12.345" }] },
-  } as QueryRow;
+  };
   expect(P.screenerCell(row, col, null).text).toMatch(/^12\.3\s?pp$/);
 });
