@@ -28,12 +28,16 @@ def _reject_market(kind_or_key: str) -> None:
         raise ValueError("unknown topic kind")
 
 
+def _check_text(text: str) -> None:
+    if not text or any(category(character) == "Cc" for character in text):
+        raise ValueError("invalid topic text")
+
+
 def key_for(kind: str, text: str) -> str:
     _reject_market(kind)
     if kind not in _BLOOMBERG_KINDS:
         raise ValueError("unknown topic kind")
-    if not text or any(category(character) == "Cc" for character in text):
-        raise ValueError("invalid topic text")
+    _check_text(text)
     return f"{kind}:{text}"
 
 
@@ -47,6 +51,8 @@ def parse(key: str) -> tuple[str, str]:
     prefix, separator, text = key.partition(":")
     if not separator or prefix not in (*_ISSUER_PREFIXES, *_BLOOMBERG_KINDS):
         raise ValueError("unknown topic key prefix")
+    if prefix in _BLOOMBERG_KINDS:
+        _check_text(text)
     return prefix, text
 
 
@@ -102,7 +108,7 @@ def expand(
     issuers: dict[str, None] = {}
     private = False
     for pick in picks:
-        private |= pick.label == "private"
+        private |= pick.label != "public"
         for issuer in _pick_issuers(pick, members):
             _reject_market(issuer)
             if issuer in issuers:
@@ -110,6 +116,6 @@ def expand(
             label = labels.get(issuer)
             if label is None:
                 raise KeyError("missing issuer label")
-            private |= label == "private"
+            private |= label != "public"
             issuers[issuer] = None
     return Expansion(tuple(issuers), "private" if private else "public")
