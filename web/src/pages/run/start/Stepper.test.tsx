@@ -41,7 +41,7 @@ describe("Stepper", () => {
   it("renders five steps with notes", () => {
     render(<Stepper step="documents" />);
     expect(screen.getAllByRole("listitem")).toHaveLength(5);
-    expect(screen.getByText("Paid step")).toBeInTheDocument();
+    expect(screen.getByText("Review and submit")).toBeInTheDocument();
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 });

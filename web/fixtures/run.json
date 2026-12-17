@@ -118,7 +118,7 @@
           {
             "id": "full-review",
             "title": "Full credit review",
-            "description": "Every module runs: business, financials, capital structure, liquidity, covenants, peers, forecast and recovery. The fullest library, and the most spend.",
+            "description": "Every module runs: business, financials, capital structure, liquidity, covenants, peers, forecast and recovery.",
             "modules": "13 modules"
           },
           {
@@ -185,8 +185,7 @@
             "name": "Run",
             "rows": [
               { "label": "Purpose", "value": "Full credit review" },
-              { "label": "Modules", "value": "13" },
-              { "label": "Spending cap", "value": "USD 25.00" }
+              { "label": "Modules", "value": "13" }
             ]
           }
         ]
@@ -280,7 +279,7 @@
         },
         "step": "started",
         "title": "Run started",
-        "text": "13 modules will read 4 documents for a full credit review of TransDigm Group. Spending stops at USD 25.00.",
+        "text": "13 modules will read 4 documents for a full credit review of TransDigm Group. The budget limit is USD 25.00.",
         "cap": { "label": "USD 0.00 of USD 25.00", "value": 0, "max": 25 },
         "activity": "running"
       }
