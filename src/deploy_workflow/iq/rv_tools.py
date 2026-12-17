@@ -6,12 +6,12 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
 
 from deploy_workflow import rv_book
 from deploy_workflow.iq.outbound import json_value
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import ToolResult
+from deploy_workflow.iq.signal_tools import ToolRefused
 from deploy_workflow.market_file import MarketFileError
 
 ROWS_TOOL = "rv_book_rows"
@@ -19,12 +19,6 @@ DESK_COLUMNS = ("Peer 3Y DM", "Peer Basis", "DM vs Peer", "RV Signal")
 MAX_ROWS = 200
 
 _LOGGER = logging.getLogger(__name__)
-
-
-class ToolRefused(Exception):
-    def __init__(self, code: Literal["bad_ask", "rv_unavailable"]) -> None:
-        super().__init__(code)
-        self.code = code
 
 
 def _require_time(now: datetime) -> None:

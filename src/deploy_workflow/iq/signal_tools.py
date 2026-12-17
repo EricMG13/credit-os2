@@ -73,7 +73,8 @@ def _item(row: sqlite3.Row, store_id: str) -> Item:
     vendor = kind == store.VENDOR_EMAIL
     summary = "" if vendor and not excerpt_allowed else row["summary"][:SUMMARY_CHARS]
     link = "" if vendor else row["link"]
-    record = Carried(sid, kind, url, vendor and bool(summary), ai_epoch, excerpt_epoch, store_id)
+    used_excerpt = vendor and bool(summary.strip())
+    record = Carried(sid, kind, url, used_excerpt, ai_epoch, excerpt_epoch, store_id)
     return Item(row["id"], row["title"], summary, link, row["source"], record)
 
 
