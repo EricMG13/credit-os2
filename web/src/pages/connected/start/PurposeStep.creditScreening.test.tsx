@@ -7,7 +7,6 @@ afterEach(cleanup);
 
 it("offers credit screening with its question, duration, modules and no cap or code", () => {
   const view = {
-    caps: { credit_screening: "10" },
     run: { pathway: "credit_screening", run_type: "research", case_kind: "public" },
     synthetic: false,
     earnings: false,
