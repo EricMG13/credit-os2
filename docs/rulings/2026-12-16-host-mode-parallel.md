@@ -8,10 +8,10 @@ This is a decision record. It lifts no pause: the paid-run pause stands, it carr
 `configs:` line, and it does not satisfy the D1046 hold, which needs a paid Copilot trial. The
 engine calls no provider in any part of this work, and `MODULE_WIDTH` stays 1.
 
-**Takes effect at:** the merge SHA of the single combined PR (its number is filled in at merge),
-which lands S2, S3, S4a, S4b, the width-2 default and this record together from branch
-`claude/parallel-host-width2`. The coordinator records the SHA on this line when it merges. Until
-that SHA host mode on `main` is one module at a time.
+**Takes effect at** merge commit `ed6884481684c5ffa8a51083aeeb73a97bab3a5b` in
+[#937](https://github.com/EricMG13/credit-os2/pull/937). It lands S2, S3, S4a, S4b, the width-2
+default and this record from `claude/parallel-host-width2`. Before that commit, host mode on
+`main` runs one module at a time.
 
 Spec: [`docs/superpowers/specs/2026-12-16-parallel-host-driver.md`](../superpowers/specs/2026-12-16-parallel-host-driver.md).
 Plan: [`docs/superpowers/plans/2026-12-16-parallel-host-driver.md`](../superpowers/plans/2026-12-16-parallel-host-driver.md).
