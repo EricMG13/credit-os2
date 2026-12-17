@@ -2,6 +2,10 @@
 
 Writers require the caller's BEGIN IMMEDIATE. The caller commits on success
 or rolls back on error. Selectors leave the connection and its rows alone.
+
+Read order (D1414): an evaluator reads `state_of` and `known_values` inside the same
+BEGIN IMMEDIATE transaction in which it calls `record_evaluation`. Reads made outside it can
+be stale, and `record_evaluation` then refuses the evaluation as a RevisionConflict.
 """
 
 import json
@@ -138,6 +142,10 @@ def _one(cursor: sqlite3.Cursor) -> sqlite3.Row:
     return row
 
 
+def _series(row: sqlite3.Row) -> SeriesId:
+    return SeriesId(row["feed_id"], row["instrument"], row["measure"], row["unit"], row["currency"])
+
+
 def _monitor(row: sqlite3.Row) -> Monitor:
     return Monitor(
         id=row["id"],
@@ -147,9 +155,7 @@ def _monitor(row: sqlite3.Row) -> Monitor:
         version_n=row["version_n"],
         issuer_key=row["issuer_key"],
         claim_id=row["claim_id"],
-        series=SeriesId(
-            row["feed_id"], row["instrument"], row["measure"], row["unit"], row["currency"]
-        ),
+        series=_series(row),
         op=row["op"],
         threshold=row["threshold"],
         set_at=_parse_time(row["set_at"]),
@@ -283,12 +289,14 @@ def active_monitors(db: sqlite3.Connection) -> tuple[Monitor, ...]:
 
 
 def state_of(db: sqlite3.Connection, monitor_id: int) -> MonitorState:
+    """Read the monitor's state inside the BEGIN IMMEDIATE that will record the evaluation."""
     _positive_id(monitor_id, "monitor_id")
     query = "SELECT * FROM monitor_state WHERE monitor_id = ?"
     return _monitor_state(_one(_rows(db, query, (monitor_id,))))
 
 
 def known_values(db: sqlite3.Connection, monitor_id: int) -> Mapping[date, str]:
+    """Read the known values inside the BEGIN IMMEDIATE that will record the evaluation."""
     _positive_id(monitor_id, "monitor_id")
     query = "SELECT as_of, value FROM observations WHERE monitor_id = ? ORDER BY id"
     return {
@@ -296,15 +304,28 @@ def known_values(db: sqlite3.Connection, monitor_id: int) -> Mapping[date, str]:
     }
 
 
+def _cover_terms(row: sqlite3.Row) -> tuple[datetime, datetime, list[str]]:
+    """Parse a stored cover: a JSON list of strings and an aware UTC start and end.
+
+    Task 7 writes `issuer_keys` as a JSON list of strings. Anything else is refused without
+    quoting the stored text.
+    """
+    try:
+        starts, ends = _parse_time(row["starts"]), _parse_time(row["ends"])
+        issuer_keys = json.loads(row["issuer_keys"])
+    except (ValueError, TypeError):
+        raise values.InvalidValue("covers") from None
+    if not isinstance(issuer_keys, list) or any(not isinstance(key, str) for key in issuer_keys):
+        raise values.InvalidValue("covers")
+    return starts, ends, issuer_keys
+
+
 def _cover_includes(row: sqlite3.Row, at: datetime) -> bool:
-    starts, ends = _parse_time(row["starts"]), _parse_time(row["ends"])
+    starts, ends, issuer_keys = _cover_terms(row)
     if not starts <= at < ends:
         return False
     if not starts <= _parse_time(row["raised_at"]) < ends:
         return False
-    issuer_keys = json.loads(row["issuer_keys"])
-    if not isinstance(issuer_keys, list) or any(not isinstance(key, str) for key in issuer_keys):
-        raise values.InvalidValue("issuer_keys")
     return row["issuer_key"] in issuer_keys
 
 
@@ -459,7 +480,7 @@ def _validate_reading(reading: ReadOk | ReadFailed, now: datetime) -> None:
         raise values.InvalidValue("reading")
 
 
-def add_monitor(
+def add_monitor(  # noqa: PLR0913 - plan Task 6 signature (six arguments)
     db: sqlite3.Connection,
     new: NewMonitor,
     feed: Feed,
@@ -479,6 +500,7 @@ def add_monitor(
     # Assign the monitor's real id before running the evaluation in this transaction.
     monitor = _insert_monitor(db, new, now)
     evaluation = evaluate(monitor, initial_state(monitor, feed), {}, reading, feed, now, live=live)
+    _require_series(evaluation, new.series)
     db.execute(
         """
         INSERT INTO monitor_state (monitor_id, rev, last_attempt_at, last_attempt_failed,
@@ -521,9 +543,15 @@ def end_monitor(
     return replace(current, rev=rev + 1, state="ended")
 
 
+def _require_series(evaluation: Evaluation, series: SeriesId) -> None:
+    if any(point.series != series for point in evaluation.recorded):
+        raise values.InvalidValue("observations")
+
+
 def _evaluation_target(db: sqlite3.Connection, monitor_id: int) -> sqlite3.Row:
     query = """
-        SELECT m.owner_id, m.state, s.rev FROM monitors AS m
+        SELECT m.owner_id, m.state, m.feed_id, m.instrument, m.measure, m.unit, m.currency,
+               s.rev FROM monitors AS m
         JOIN monitor_state AS s ON s.monitor_id = m.id
         WHERE m.id = ?
     """
@@ -533,14 +561,24 @@ def _evaluation_target(db: sqlite3.Connection, monitor_id: int) -> sqlite3.Row:
 def record_evaluation(
     db: sqlite3.Connection, monitor_id: int, expected_rev: int, evaluation: Evaluation
 ) -> tuple[Alert, ...]:
+    """Record an evaluation the caller computed in this same BEGIN IMMEDIATE transaction.
+
+    The caller reads `state_of` and `known_values` inside that transaction. An evaluation whose
+    state revision is not `expected_rev` was computed from older reads and is refused.
+    """
     _positive_id(monitor_id, "monitor_id")
     values.revision(expected_rev)
     rows = _evaluation_rows(evaluation)
     state_values = _state_values(evaluation.state)
     _require_transaction(db)
     current = _evaluation_target(db, monitor_id)
-    if current["rev"] != expected_rev or current["state"] != "active":
+    if (
+        current["rev"] != expected_rev
+        or current["state"] != "active"
+        or evaluation.state.rev != expected_rev
+    ):
         raise RevisionConflict(monitor_id, current["rev"], current["state"])
+    _require_series(evaluation, _series(current))
     updated = db.execute(
         """
         UPDATE monitor_state SET last_attempt_at = ?, last_attempt_failed = ?, last_success_at = ?,
