@@ -10,7 +10,7 @@ export function traceGeo({ width, height, margin, cell }: Dims) {
   const room = Math.max(0, width - margin - tx - tw);
   // Leave room for the curved link and keep the filing label on one line.
   const gap = Math.min(Math.max(41, cell), room / 2);
-  const filingUnit = Math.min(Math.max(4, cell), (room - gap) / 40);
+  const filingUnit = Math.min(Math.max(4.8, cell), (room - gap) / 40);
   const pw = 40 * filingUnit;
   return {
     fs,
