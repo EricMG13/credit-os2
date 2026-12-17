@@ -243,6 +243,46 @@ it("marks the inspected issuer and leaves only the existing controls in the Tab 
   expect(table().querySelector("[data-motion]")).toBeNull();
 });
 
+it("keeps unnamed same-class tranches distinguishable when the grid is re-sorted", () => {
+  const issuer = "Northbridge Holdings";
+  const first = `${issuer} · Loan · USD · 2031-11-15 (1 of 2)`;
+  const second = `${issuer} · Loan · USD · 2031-11-15 (2 of 2)`;
+  const common: Omit<QueryRow, "key"> = {
+    name: issuer,
+    issuerKey: "nb",
+    assetClass: "Loan",
+    currency: "USD",
+    maturity: { text: "2031-11-15", value: "2031-11-15" },
+  };
+  draw({
+    rows: [
+      { ...common, key: "private-b", rv: { bid: 99, "Loan Name": "-", "Loan Type": "–" } },
+      { ...common, key: "private-a", rv: { bid: 98, "Loan Name": "   " } },
+    ],
+    totalCount: 2,
+    mode: "instruments",
+    columns: ["issuer.name", "rv.bid"],
+  });
+
+  const firstBox = checkbox(`Select ${first}`);
+  const secondBox = checkbox(`Select ${second}`);
+  const firstRow = within(rowGroups()[1]).getByRole("row", { name: /\(1 of 2\)/u });
+  const secondRow = within(rowGroups()[1]).getByRole("row", { name: /\(2 of 2\)/u });
+  expect(within(firstRow).getByText("Loan · USD · 2031-11-15 (1 of 2)")).toBeVisible();
+  expect(within(secondRow).getByText("Loan · USD · 2031-11-15 (2 of 2)")).toBeVisible();
+  expect(
+    within(secondRow).getByRole("button", { name: `Open details for ${second}` }),
+  ).toBeEnabled();
+  expect(table()).not.toHaveTextContent(/private-[ab]/u);
+
+  fireEvent.click(firstBox);
+  choose("Bid");
+  choose("Bid");
+  expect(within(rowGroups()[1]).getAllByRole("row")).toEqual([secondRow, firstRow]);
+  expect(firstBox).toBeChecked();
+  expect(secondBox).not.toBeChecked();
+});
+
 it("guards row clicks from nested controls and selected text while keeping the details action", () => {
   const { onIssuer } = draw();
   const row = within(table()).getByRole("row", { name: /Select Alder/ });

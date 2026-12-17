@@ -1,5 +1,5 @@
 import { Download01 } from "@untitledui/icons";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
 import { cx } from "@/utils/cx";
@@ -27,11 +27,46 @@ const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
 const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-small-strong hover:bg-surface-card ${FOCUS}`;
 const clean = (s?: string | null) => (s ? serviceText(s) : null);
-function instrumentLabel(row: QueryRow) {
-  const id = [row.rv?.FIGI, row.rv?.Bloomberg].find(
-    (value) => typeof value === "string" && value.trim(),
-  );
-  return [row.currency, id ?? row.key].filter(Boolean).join(" · ");
+
+const issuerTarget = (row: QueryRow, mode: ScreenerMode) =>
+  row.issuerKey || (mode === "issuers" ? row.key : undefined);
+const term = (value: unknown) => {
+  const text = typeof value === "string" ? value.trim() : "";
+  return /^[-–—]$/.test(text) ? "" : text;
+};
+
+function instrumentCaption(row: QueryRow) {
+  const description =
+    term(P.readScreenerField(row, "rv.Loan Name", null)) ||
+    term(P.readScreenerField(row, "rv.Loan Type", null)) ||
+    term(row.assetClass) ||
+    term(P.readScreenerField(row, "rv.Asset Class", null)) ||
+    "Instrument name unavailable";
+  const currency = term(row.currency) || term(P.instrumentCurrency(row));
+  const maturity = term(P.readScreenerField(row, "rv.Maturity", null));
+  return [description, currency, maturity].filter(Boolean).join(" · ");
+}
+
+function instrumentCaptions(rows: readonly QueryRow[]) {
+  const byCaption = new Map<string, { caption: string; keys: string[] }>();
+  // Number identical captions in tie-break order so the numbers stay with their rows when sorting.
+  for (const row of P.sortScreenerRows(rows, [], null)) {
+    const caption = instrumentCaption(row);
+    const group = [P.comparisonName(row), caption].join(" · ");
+    const entry = byCaption.get(group);
+    if (entry) entry.keys.push(row.key);
+    else byCaption.set(group, { caption, keys: [row.key] });
+  }
+  const captions = new Map<string, string>();
+  for (const { caption, keys } of byCaption.values()) {
+    keys.forEach((key, index) => {
+      captions.set(
+        key,
+        keys.length === 1 ? caption : `${caption} (${String(index + 1)} of ${String(keys.length)})`,
+      );
+    });
+  }
+  return captions;
 }
 type Tap = (e: { currentTarget: Element }) => void;
 function btn(label: string, onClick: Tap, disabled = false) {
@@ -54,7 +89,7 @@ function mapSel(p: Pending, rows: readonly QueryRow[]) {
   const ks = new Set(keys.length || inst ? keys : p.ids);
   const ids = inst
     ? p.issuers.filter((k) => ks.has(k))
-    : rows.filter((r) => ks.has(r.issuerKey ?? r.key)).map((r) => r.key);
+    : rows.filter((r) => r.issuerKey && ks.has(r.issuerKey)).map((r) => r.key);
   return {
     ids,
     toast: inst
@@ -145,6 +180,10 @@ export function ScreenerLens(
   };
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
+  const captions = useMemo(
+    () => (p.mode === "instruments" ? instrumentCaptions(p.rows) : undefined),
+    [p.rows, p.mode],
+  );
   const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
     useVirtualRows({ count: sorted.length, rowHeight: ROW_HEIGHT });
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
@@ -163,7 +202,9 @@ export function ScreenerLens(
     if (m === p.mode) return;
     const ids = P.resolveColumns(customIds, packId, m).map((c) => c.id);
     sync(customIds ? ids : null, ids);
-    const issuers = sorted.filter((r) => selectedIds.has(r.key)).map((r) => r.issuerKey ?? r.key);
+    const issuers = sorted
+      .filter((r) => selectedIds.has(r.key))
+      .flatMap((r) => issuerTarget(r, p.mode) ?? []);
     if (selectedIds.size)
       setPending({ from: p.mode, ids: [...selectedIds], issuers: [...new Set(issuers)] });
     else setToast(null);
@@ -223,16 +264,16 @@ export function ScreenerLens(
       })
       .finally(setBusy.bind(null, false));
   };
+  const firstSelected = sorted.find((r) => selectedIds.has(r.key));
+  const inspectKey = firstSelected && issuerTarget(firstSelected, p.mode);
   const inspect: Tap = (e) => {
-    const hit = sorted.find((r) => selectedIds.has(r.key));
-    const key = hit ? (hit.issuerKey ?? hit.key) : [...selectedIds][0];
-    if (key) p.onIssuer(key, { target: e.currentTarget });
+    if (inspectKey) p.onIssuer(inspectKey, { target: e.currentTarget });
   };
   const flip = (k: keyof typeof flags) => () => {
     setFlags((f) => ({ ...f, [k]: !f[k] }));
   };
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
-  const cell = (r: QueryRow, c: ScreenerColumn) => {
+  const cell = (r: QueryRow, c: ScreenerColumn, name: string, caption: string | undefined) => {
     const { text, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
     const series = flags.spark ? P.screenerSeries(r, c) : [];
     const comparable =
@@ -240,20 +281,26 @@ export function ScreenerLens(
     const med = comparable && medianMark(ratioCell, p.cohortStats ?? null);
     const cls = (flags.pastel && shade ? `${al(c) ?? ""} ${shade}`.trim() : al(c)) || undefined;
     const rec = c.id === "rec.final";
-    const go: Tap = (e) => {
-      p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
-    };
+    const issuerKey = issuerTarget(r, p.mode);
     return (
       <GridCell key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
           <>
             <span className="inline-flex items-center gap-1">
-              <IssuerNameLink name={text} folder={r.runFolder} />
-              <IssuerDetailsButton name={text} disabled={off} onOpen={go} />
+              <IssuerNameLink name={name} folder={r.runFolder} />
+              {issuerKey && (
+                <IssuerDetailsButton
+                  name={caption ? `${name} · ${caption}` : name}
+                  disabled={off}
+                  onOpen={(e) => {
+                    p.onIssuer(issuerKey, { target: e.currentTarget });
+                  }}
+                />
+              )}
             </span>
-            {p.mode === "instruments" && (
+            {caption && (
               <span className="ml-2 text-caption whitespace-nowrap text-text-small-strong">
-                {instrumentLabel(r)}
+                {caption}
               </span>
             )}
           </>
@@ -371,7 +418,7 @@ export function ScreenerLens(
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {btn("Clear selection", setSelectedIds.bind(null, new Set()), off)}
-            {btn("Inspect first", inspect, off)}
+            {btn("Inspect first", inspect, off || !inspectKey)}
             {btn("Export selected CSV", goExport(true), exportDisabled)}
           </div>
         </div>
@@ -429,30 +476,38 @@ export function ScreenerLens(
             <GridGroup className="cs-cov-div-grid-body">
               <GridSpacer height={paddingTop} />
               {sorted.slice(visibleStart, visibleEnd).map((r, i) => {
-                const sel = (r.issuerKey ?? r.key) === p.selectedIssuer;
+                const issuerKey = issuerTarget(r, p.mode);
+                const sel = Boolean(issuerKey) && issuerKey === p.selectedIssuer;
+                const name = P.comparisonName(r);
+                const caption = captions?.get(r.key);
                 return (
                   <GridRow
                     key={r.key}
                     style={{ minHeight: ROW_HEIGHT }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
-                    className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}
+                    className={cx(sel && "bg-surface-selected", issuerKey && "cursor-pointer")}
                     onClick={(e) => {
                       // The name link, the details button and the checkbox keep their own action.
-                      if (off || (e.target as Element).closest("a,button,input,label")) return;
+                      if (
+                        !issuerKey ||
+                        off ||
+                        (e.target as Element).closest("a,button,input,label")
+                      )
+                        return;
                       // A drag-select across the row is not a request to open the drawer.
                       if (window.getSelection()?.toString()) return;
-                      p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
+                      p.onIssuer(issuerKey, { target: e.currentTarget });
                     }}
                   >
                     <GridCell>
                       {chk(
-                        `Select ${serviceText(r.name?.trim() || r.key)}`,
+                        caption ? `Select ${name} · ${caption}` : `Select ${name}`,
                         selectedIds.has(r.key),
                         r.key,
                       )}
                     </GridCell>
-                    {cols.map((c) => cell(r, c))}
+                    {cols.map((c) => cell(r, c, name, caption))}
                   </GridRow>
                 );
               })}

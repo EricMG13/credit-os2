@@ -387,8 +387,13 @@ describe("useVirtualRows & Screener live lens", () => {
     const rec = { status: "proposed", finalRecommendation: "Modest OW" };
     const ratings = [{ agency: "Moody's", symbol: "B2", date: "2024-09-30", watch: null }];
     const iRow = { ...issuer, ...rec, ratings, covenants: covenants("0E-8") };
-    const tranche = (name: string) => ({ ...iRow, key: name, issuerKey: "b", name });
-    const trRows = ["Beta Tranche", "Beta Senior"].map(tranche);
+    const tranche = (key: string, name: string) => ({
+      ...iRow,
+      key,
+      issuerKey: "b",
+      rv: { ...rv, "Loan Name": name },
+    });
+    const trRows = [tranche("b-1", "Beta Tranche"), tranche("b-2", "Beta Senior")];
     const moreIssuers = [
       iRow,
       { key: "a", name: "Alpha Corp", covenants: covenants("0.45") },
@@ -480,7 +485,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(within(liveTbl).queryByRole("columnheader", { name: "FIGI" })).toBeNull();
     expect(hdr(/Issuer/)).toHaveAttribute("aria-sort", "ascending");
     clk("Instruments");
-    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Tranche" });
+    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Corp · Beta Tranche" });
     fireEvent.click(trBox);
     hold = true;
     clk("Composite rating");
@@ -536,7 +541,7 @@ describe("useVirtualRows & Screener live lens", () => {
     select("Beta Corp");
     await settle("Instruments");
     expect(screen.getByText("Selected 2 tranches for 1 issuer")).toBeVisible();
-    expect(box("Beta Tranche")).toBeChecked();
+    expect(box("Beta Corp · Beta Tranche")).toBeChecked();
     inspectedIssuer = "";
     await settle("Inspect first");
     expect(inspectedIssuer).toContain("/issuer/b?");
@@ -548,8 +553,8 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
     expect(exports).toHaveLength(8);
     expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
-    select("Beta Tranche");
-    select("Beta Senior");
+    select("Beta Corp · Beta Tranche");
+    select("Beta Corp · Beta Senior");
     await settle("Issuers");
     expect(screen.getByText("Mapped 2 selected instruments to 1 issuer")).toBeVisible();
     expect(box("Beta Corp")).toBeChecked();

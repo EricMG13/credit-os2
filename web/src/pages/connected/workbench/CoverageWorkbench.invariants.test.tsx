@@ -80,7 +80,12 @@ it.each([
         expect(table.getByRole("checkbox", { name: "Select Able" })).toBeEnabled(),
       );
       expect(queries.slice(count).map((query) => query.sort)).toEqual([[{ field, dir }]]);
-      const names = [...(dir === "asc" ? asc : [...asc].reverse()), "Unclassified", "–", "gap-3"];
+      const names = [
+        ...(dir === "asc" ? asc : [...asc].reverse()),
+        "Unclassified",
+        "–",
+        "Unnamed issuer",
+      ];
       expect(table.getAllByRole("checkbox").slice(1)).toEqual(
         names.map((name) => table.getByRole("checkbox", { name: `Select ${name}` })),
       );
