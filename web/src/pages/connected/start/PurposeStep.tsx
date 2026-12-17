@@ -3,7 +3,7 @@ import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { Well } from "../report/overview/Tile";
 import { PurposeCards } from "../../run/start/Purpose";
-import { PATHWAYS, drawnModules, pathwayModules } from "../api";
+import { PATHWAYS, drawnModules } from "../api";
 import {
   CASE_KIND_LABEL,
   CASE_KINDS,
@@ -12,10 +12,10 @@ import {
   PURPOSES,
   RUN_PURPOSE_LABEL,
 } from "./plain";
-import { SYNTHETIC_LIMITS, type IntakeView, shownCapText } from "./intake";
+import { SYNTHETIC_LIMITS, type IntakeView } from "./intake";
 import { PATHWAY_QUESTIONS } from "./pathways";
-import { CUSTOM, complete } from "./customSelection";
-import { depthLevel, typicalTime } from "./pathwayProfile";
+import { CUSTOM } from "./customSelection";
+import { typicalTime } from "./pathwayProfile";
 
 // A custom selection joins the cards at the Advanced level only (owner, 2026-11-26): its modules
 // are the analyst's own, so its card counts none.
@@ -30,8 +30,8 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
 }));
 
 const WALKTHROUGHS: Record<string, string> = {
-  credit_snapshot: "Full walkthrough · USD 0.00",
-  [CUSTOM]: "Four documented walkthroughs · USD 0.00",
+  credit_snapshot: "Full walkthrough",
+  [CUSTOM]: "Four documented walkthroughs",
 };
 
 type Walkthrough = {
@@ -146,39 +146,16 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           purposes={PATHWAY_CARDS.filter(
             (pathway) => pathway.id !== CUSTOM || view.level === "advanced",
           ).map((pathway) => {
-            const showCosts = view.showCosts !== false;
-            const cap = showCosts ? view.caps[pathway.id] : undefined;
-            const capText = cap && shownCapText(Number(cap));
             const custom = pathway.id === CUSTOM;
             const profile = view.profiles?.[pathway.id];
-            const sizes = Object.keys(PATHWAYS)
-              .filter((id) => id !== CUSTOM)
-              .map((id) => pathwayModules(id).length);
-            // Custom reads "time varies"; its depth is its selected modules against the presets'.
-            const time = custom ? "time varies" : typicalTime(profile?.typical_minutes);
-            const depth = custom
-              ? depthLevel(complete(view.modules).modules.length, sizes)
-              : profile?.depth;
-            // A custom run's cap is computed from its modules: the table's figure is its ceiling.
-            const word = pathway.id === CUSTOM ? "Cap from your modules, at most" : "Cap";
-            const amount = Number(cap);
             return {
               ...pathway,
               eligibility: view.synthetic
                 ? (WALKTHROUGHS[pathway.id] ?? "Explore only · Review available")
                 : undefined,
-              ...(time ? { time } : {}),
-              ...(depth === undefined ? {} : { depth }),
-              ...(showCosts
-                ? {
-                    cap: capText
-                      ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
-                      : "Cap unavailable",
-                  }
-                : {}),
-              ...(cap !== undefined && Number.isFinite(amount) && amount >= 0
-                ? { capAmount: amount }
-                : {}),
+              time: custom
+                ? "Time varies"
+                : (typicalTime(profile?.typical_minutes) ?? "Not yet timed"),
             };
           })}
           onChange={view.changePathway}
