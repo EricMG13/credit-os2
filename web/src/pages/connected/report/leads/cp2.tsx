@@ -909,7 +909,12 @@ function rankedSlot(lead: LeadProps) {
       <div className="grid gap-4">
         {hasRanks && (
           <div className="grid min-w-0 gap-x-4 gap-y-2 md:grid-cols-2">
-            <RankedColumn title="Strengths" places={strengths} showEffects={showEffects} href={href} />
+            <RankedColumn
+              title="Strengths"
+              places={strengths}
+              showEffects={showEffects}
+              href={href}
+            />
             <RankedColumn
               title="Weaknesses"
               places={weaknesses}

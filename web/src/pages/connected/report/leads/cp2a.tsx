@@ -1,7 +1,12 @@
 import { breakPointView, BreakPointsTile } from "../BreakPoints";
 import { downsideView, DownsideTile } from "../Downside";
 import { downsideReferences } from "../downsideReferences";
-import { classifySections, readParagraph, type OutputEntry, type Table } from "../../publishedReport";
+import {
+  classifySections,
+  readParagraph,
+  type OutputEntry,
+  type Table,
+} from "../../publishedReport";
 import { plainText } from "../../richText";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { statedGapLabel } from "../moduleRecordsModel";
@@ -36,7 +41,8 @@ function registerLine({ source, tables }: ReturnType<typeof registerCandidates>)
 function scenarioGapAt(line: number, text: string) {
   const statement = plainText(text).trim();
   const label =
-    statedGapLabel(statement) ?? /^(?:\[insufficient information\]|insufficient\b)/iu.exec(statement)?.[0];
+    statedGapLabel(statement) ??
+    /^(?:\[insufficient information\]|insufficient\b)/iu.exec(statement)?.[0];
   if (!label) return undefined;
   const display = readerCell(statement);
   return { line, reason: display === CELL_IN_EVIDENCE ? label : display, statement };
@@ -111,7 +117,9 @@ function scenarioSlot(props: LeadProps) {
         reason={issue?.reason ?? "This page could not read the stressed metrics by scenario."}
         trace={
           scenarioTrace ??
-          (fallbackLine === undefined ? undefined : <Trace href={href(fallbackLine)} name={SCENARIOS} />)
+          (fallbackLine === undefined ? undefined : (
+            <Trace href={href(fallbackLine)} name={SCENARIOS} />
+          ))
         }
       />
     ),

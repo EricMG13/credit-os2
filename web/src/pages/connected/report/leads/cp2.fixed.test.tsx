@@ -344,19 +344,16 @@ it("draws an outlook paragraph it cannot place beneath the horizons", () => {
 });
 
 it("keeps the written Findings with no empty rank or horizon shells", () => {
-  credit([
-    found,
-    passage("Key findings", 12, "The synthetic issuer's cover is thin at 3.1x."),
-  ]);
+  credit([found, passage("Key findings", 12, "The synthetic issuer's cover is thin at 3.1x.")]);
   expect(screen.getByText("The synthetic issuer's cover is thin at 3.1x.")).toBeVisible();
   expect(screen.queryByRole("list", { name: "Strengths" })).toBeNull();
   expect(screen.queryByRole("list", { name: "Weaknesses" })).toBeNull();
   expect(screen.queryByRole("region", { name: "12–24m" })).toBeNull();
   expect(screen.queryByRole("region", { name: "3–5y" })).toBeNull();
-  const sources = screen.getByRole("button", {
-    name: /^Sources.*gap/i,
-    description: "Sources for this module",
-  });
+  const sources = screen
+    .getAllByRole("button", { name: /^Sources.*gap/i })
+    .find((button) => button.getAttribute("aria-description") === "Sources for this module");
+  if (!sources) throw new Error("Module Sources control is missing");
   fireEvent.click(sources);
   const pane = within(screen.getByRole("dialog"));
   expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
@@ -366,10 +363,7 @@ it("keeps the written Findings with no empty rank or horizon shells", () => {
 });
 
 it("shows source-written prognosis without inventing an Outlook horizon", () => {
-  credit([
-    found,
-    passage("Outlook and qualitative downside", 12, "Sector tailwinds are modest."),
-  ]);
+  credit([found, passage("Outlook and qualitative downside", 12, "Sector tailwinds are modest.")]);
   const outlook = within(screen.getByRole("region", { name: "Outlook" }));
   expect(outlook.getByText("Sector tailwinds are modest.")).toBeVisible();
   expect(outlook.queryByRole("region", { name: "12–24m" })).toBeNull();

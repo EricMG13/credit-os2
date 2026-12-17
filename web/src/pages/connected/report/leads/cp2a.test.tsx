@@ -50,7 +50,10 @@ it("CP-2A designation is absent from older case columns while figures and source
   ]);
   const cover = within(comparison.getByRole("row", { name: /^Cover/ }));
   expect(
-    cover.getAllByRole("cell").slice(0, 3).map((cell) => cell.textContent),
+    cover
+      .getAllByRole("cell")
+      .slice(0, 3)
+      .map((cell) => cell.textContent),
   ).toEqual(["1.40x", "2.00x", "3.10x"]);
   expect(comparison.getByRole("link", { name: "Source for Assumptions" })).toHaveAttribute(
     "href",
@@ -309,7 +312,12 @@ describe("CP-2A independent scenario absence and result provenance", () => {
       scenarios.blocks = [
         state === "written gap"
           ? { type: "text", line, end: line, text: "Not supplied: no source" }
-          : { type: "tableError", line, raw: "| different widths |", message: "Parser found different widths" },
+          : {
+              type: "tableError",
+              line,
+              raw: "| different widths |",
+              message: "Parser found different widths",
+            },
       ];
       render(modulePage(made, "CP-2A", "Downside pathway"));
       const card = within(screen.getByRole("region", { name: "Downside scenarios" }));
