@@ -6,7 +6,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
-- Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. See the cloud session for proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
+- Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
 - Not verified: browsers other than Edge, physical print output, or the full test suite.
 
 ## 2026-12-17 — Start Run draft preservation (#896)

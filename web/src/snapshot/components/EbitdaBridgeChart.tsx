@@ -12,7 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import type { BarShapeProps } from "recharts";
-import type { SnapshotPayload } from "../types";
+import { NEEDS_ADD_BACK_IDS, type SnapshotPayload } from "../types";
 import {
   AXIS,
   CHART_HEIGHT,
@@ -89,7 +89,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
   const { mode } = useContext(TraceContext);
   const data = bars(bridge);
   const gapText =
-    mode === "reader" && bridge.gapReason === "needs add-back ids in the bridge"
+    mode === "reader" && bridge.gapReason === NEEDS_ADD_BACK_IDS
       ? "The split between realised and unrealised add-backs is unavailable."
       : (bridge.gapReason ?? "EBITDA bridge unavailable");
   const gap = <Empty>{gapText}</Empty>;

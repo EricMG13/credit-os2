@@ -1,6 +1,6 @@
 // Tab 4: the only place file names, digests, the run code and the provenance register are drawn.
 import { useState } from "react";
-import type { SnapshotPayload, ViewMode } from "../types";
+import { NEEDS_ADD_BACK_IDS, type SnapshotPayload, type ViewMode } from "../types";
 import { BUTTON, FIELD, orDash, Panel, SELECTED, Table } from "./Panel";
 
 const KINDS = [
@@ -99,7 +99,7 @@ export function SourcesTab({
           </p>
         ))}
         <ul className="pt-2">
-          {bridgeGapReason !== null && (
+          {bridgeGapReason === NEEDS_ADD_BACK_IDS && (
             <li className="border-t border-border-hairline py-1 text-sm text-text-primary">
               <span className="font-medium">EBITDA bridge</span>
               <span className="block">{bridgeGapReason}</span>
