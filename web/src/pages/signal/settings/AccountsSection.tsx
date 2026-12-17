@@ -1,19 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RequestError, postJson, request } from "@/pages/connected/api";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Table } from "@/components/application/table/table";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Select } from "@/components/base/select/select";
-import { FormDialog } from "../parts/FormDialog";
-import { useOpener } from "../parts/focus";
+import { FormDialog, type FormField } from "../parts/FormDialog";
+import { useOnGone, useOpener } from "../parts/focus";
 import { Section } from "./Section";
 
 type ProfileType = "reader" | "analyst" | "admin";
+const statusLabel = {
+  active: "Active",
+  invited: "Invited",
+  needs_invite: "Needs a new invite",
+  disabled: "Disabled",
+};
+type AdminDetails = { email: string; state: keyof typeof statusLabel; expires: string | null };
+type Invite = { name: string; code: string; expires: string };
 type Account = {
   id: number;
   display_name: string;
   profile_type: ProfileType;
   disabled: boolean;
   signed_in_at: string | null;
+  details: AdminDetails | null;
 };
 type Directory = { accounts: Account[] };
 type SignedIn =
@@ -25,6 +36,34 @@ type AccountsResult =
   | { kind: "local"; displayName: string; profileType: ProfileType };
 
 const nameFormat = "Use a first name and one or two capital initials, for example Ana R or Ana MR.";
+const invalidName = "Enter the person's name, at most 60 characters.";
+const invalidEmail = "Enter a work email such as name@company.com.";
+const saveFailed = "The change could not be saved. Try again.";
+const refusals = new Map([
+  ["400 invalid name", invalidName],
+  ["400 invalid email", invalidEmail],
+  ["409 email in use", "An account already uses that email."],
+  ["409 name in use", "Too many accounts share that name. Add a middle name or initial."],
+  ["409 keep at least one enabled Admin", "Keep at least one Admin who can sign in."],
+  [
+    "409 reset yourself",
+    "You cannot reset your own passcode here. Ask another Admin, or use the host command.",
+  ],
+  ["409 account disabled", "Enable the account before resetting its passcode."],
+  [
+    "409 email unusable",
+    "This account's email cannot be used to sign in. Disable it and invite the person again.",
+  ],
+]);
+const profiles = (["reader", "analyst", "admin"] as const).map((id) => ({
+  id,
+  label: profileName(id),
+}));
+const inviteFields: readonly FormField[] = [
+  { key: "name", kind: "text", label: "Full name", missing: invalidName, maxLength: 60 },
+  { key: "email", kind: "text", label: "Work email", missing: invalidEmail },
+  { key: "profile", kind: "choice", label: "Profile", options: profiles, value: "reader" },
+];
 
 class UnreadableAccounts extends Error {}
 
@@ -49,6 +88,88 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isDate(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function readDetails(value: Record<string, unknown>): AdminDetails | null {
+  if (!Object.hasOwn(value, "state")) return null;
+  const { email, state, invite_expires_at: expires } = value;
+  if (
+    typeof email !== "string" ||
+    (state !== "active" && state !== "invited" && state !== "needs_invite" && state !== "disabled")
+  )
+    throw new UnreadableAccounts();
+  if (state === "invited" ? !isDate(expires) : expires !== null) throw new UnreadableAccounts();
+  return { email, state, expires: typeof expires === "string" ? expires : null };
+}
+
+function inviteDate(date: string, year = false) {
+  return new Date(date).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: year ? "numeric" : undefined,
+    timeZone: "UTC",
+  });
+}
+
+function InviteCode({
+  invite,
+  onDone,
+  onGone,
+}: {
+  invite: Invite;
+  onDone: () => void;
+  onGone: () => void;
+}) {
+  useOnGone(onGone);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(invite.code);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <ModalOverlay
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) onDone();
+      }}
+    >
+      <Modal className="sm:max-w-120">
+        <Dialog aria-labelledby="invite-code-title" className="flex flex-col gap-4 p-5 sm:p-6">
+          <h2 id="invite-code-title" className="font-display text-h3 text-text-primary">
+            Invite code for {invite.name}
+          </h2>
+          <p className="select-all rounded-ds-md bg-surface-subtle p-3 font-mono text-h3 text-text-primary">
+            {invite.code}
+          </p>
+          <p className="text-small text-text-secondary">
+            Valid until {inviteDate(invite.expires, true)}. It works once and cannot be shown again.
+            Pass it to {invite.name} yourself: Credit OS sends no email.
+          </p>
+          {copied !== null && (
+            <p role="status" className="text-small">
+              {copied
+                ? "Code copied."
+                : "The code could not be copied. Select and copy it manually."}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button color="secondary" onPress={() => void copy()}>
+              Copy code
+            </Button>
+            <Button onPress={onDone}>Done</Button>
+          </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
 function readAccount(value: unknown): Account {
   if (!isRecord(value)) throw new UnreadableAccounts();
   const { id, display_name, profile_type, disabled, signed_in_at } = value;
@@ -57,8 +178,7 @@ function readAccount(value: unknown): Account {
     !Number.isSafeInteger(id) ||
     id < 1 ||
     typeof display_name !== "string" ||
-    typeof profile_type !== "string" ||
-    !["reader", "analyst", "admin"].includes(profile_type) ||
+    !isProfileType(profile_type) ||
     typeof disabled !== "boolean" ||
     !(typeof signed_in_at === "string" || signed_in_at === null)
   ) {
@@ -67,9 +187,10 @@ function readAccount(value: unknown): Account {
   return {
     id,
     display_name,
-    profile_type: profile_type as ProfileType,
+    profile_type,
     disabled,
     signed_in_at,
+    details: readDetails(value),
   };
 }
 
@@ -126,7 +247,11 @@ async function readAccounts(signal: AbortSignal): Promise<AccountsResult> {
   const selfId = signedIn.account.id;
   const directoryReply = await request<unknown>("/auth/accounts", { signal });
   const directory = readDirectory(directoryReply);
-  if (!directory.accounts.some((account) => account.id === selfId)) {
+  const viewer = directory.accounts.find((account) => account.id === selfId);
+  if (
+    !viewer ||
+    (viewer.profile_type === "admin" && directory.accounts.some((account) => !account.details))
+  ) {
     throw new UnreadableAccounts();
   }
   return { kind: "directory", accounts: directory.accounts, self: selfId };
@@ -138,8 +263,10 @@ function requestFailure(error: unknown): { status: number | null; message: strin
     if (error.status === 403) return { status: 403, message: "Your account permissions changed." };
     if (error.status === 404)
       return { status: 404, message: "That account is no longer available." };
-    if (error.status === 409) return { status: 409, message: "Keep at least one enabled Admin." };
-    return { status: error.status, message: "The account change could not be saved." };
+    return {
+      status: error.status,
+      message: refusals.get(`${String(error.status)} ${error.message}`) ?? saveFailed,
+    };
   }
   if (error instanceof UnreadableAccounts) {
     return { status: null, message: "The account service returned unreadable account data." };
@@ -171,7 +298,11 @@ export function AccountsSection({
 
   const [notice, setNotice] = useState<string | null>(null);
   const [editingName, setEditingName] = useState<Account | null>(null);
-  const opener = useOpener();
+  const [inviting, setInviting] = useState(false);
+  const [resetting, setResetting] = useState<Account | null>(null);
+  const [issued, setIssued] = useState<Invite | null>(null);
+  const inviteButton = useRef<HTMLButtonElement>(null);
+  const opener = useOpener(() => inviteButton.current);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -195,11 +326,41 @@ export function AccountsSection({
     if (failure.status === 401) navigate("/sign-in");
     if (failure.status === 403 || failure.status === 404) {
       setEditingName(null);
+      setInviting(false);
+      setResetting(null);
       setMessage(failure.message);
       setRefreshKey((key) => key + 1);
       if (failure.status === 403) onPermissionsChanged?.();
     }
     return failure;
+  };
+
+  const issue = async (path: string, options: RequestInit, target?: number) => {
+    setMessage(null);
+    setNotice(null);
+    try {
+      const reply = await request<unknown>(path, options);
+      if (!isRecord(reply) || !isRecord(reply.invite)) throw new UnreadableAccounts();
+      const account = readAccount(reply.account);
+      const { code, expires_at: expires } = reply.invite;
+      if (
+        (target !== undefined && account.id !== target) ||
+        account.details?.state !== "invited" ||
+        typeof expires !== "string" ||
+        account.details.expires !== expires ||
+        typeof code !== "string" ||
+        code.length === 0
+      )
+        throw new UnreadableAccounts();
+      setInviting(false);
+      setResetting(null);
+      setIssued({ name: account.display_name, code, expires });
+      setRefreshKey((key) => key + 1);
+      return null;
+    } catch (error) {
+      const failure = mutationFailure(error);
+      return failure.status === null ? saveFailed : failure.message;
+    }
   };
 
   const saveName = async (account: Account, name: string) => {
@@ -256,7 +417,9 @@ export function AccountsSection({
       }
       if (change === "enable") {
         setNotice(
-          `${account.display_name} can sign in again with their ${profileName(updated.profile_type)} profile.`,
+          updated.details?.state === "active"
+            ? `${account.display_name} can sign in again with their ${profileName(updated.profile_type)} profile.`
+            : `${account.display_name}'s account was re-enabled.`,
         );
       }
       setRefreshKey((key) => key + 1);
@@ -278,7 +441,59 @@ export function AccountsSection({
         !account.disabled,
     );
   return (
-    <Section title="Accounts" hint="Account access and profile are controlled by an Admin.">
+    <Section
+      title="Accounts"
+      hint="Account access and profile are controlled by an Admin."
+      action={
+        admin && (
+          <Button
+            ref={inviteButton}
+            size="sm"
+            isDisabled={busy !== null}
+            onPress={() => {
+              opener.remember();
+              setInviting(true);
+            }}
+          >
+            Invite someone
+          </Button>
+        )
+      }
+    >
+      {issued !== null ? (
+        <InviteCode invite={issued} onDone={() => setIssued(null)} onGone={opener.restore} />
+      ) : admin && inviting ? (
+        <FormDialog
+          open
+          lockWhileSending
+          title="Invite someone"
+          fields={inviteFields}
+          action="Create invite"
+          onSend={({ text }) =>
+            issue(
+              "/auth/accounts",
+              postJson({ name: text.name, email: text.email, profile_type: text.profile }),
+            )
+          }
+          onClose={() => setInviting(false)}
+          onGone={opener.restore}
+        />
+      ) : admin && resetting !== null ? (
+        <FormDialog
+          open
+          lockWhileSending
+          title={`Reset ${resetting.display_name}'s passcode?`}
+          intro="Their passcode and sessions stop working now. You will get a new invite code to pass on."
+          fields={[]}
+          action="Reset passcode"
+          destructive
+          onSend={() =>
+            issue(`/auth/accounts/${String(resetting.id)}/reset`, { method: "POST" }, resetting.id)
+          }
+          onClose={() => setResetting(null)}
+          onGone={opener.restore}
+        />
+      ) : null}
       {notice !== null && message === null ? (
         <p role="status" className="mb-3 text-small">
           {notice}
@@ -313,6 +528,9 @@ export function AccountsSection({
           {message}
         </p>
       )}
+      {admin && currentDirectory.accounts.length === 1 && (
+        <p className="mb-3 text-small text-text-secondary">No one else has been invited yet.</p>
+      )}
       {currentDirectory === null ? (
         message === null ? (
           <p role="status">Loading accounts…</p>
@@ -322,13 +540,8 @@ export function AccountsSection({
           <p className="font-medium text-text-primary">
             {`Local work-PC mode: signed in on this device as ${currentDirectory.displayName} (${profileName(currentDirectory.profileType)}).`}
           </p>
-          <p className="mt-1">
-            Multi-user directory management is available only when Microsoft Entra sign-in is
-            configured.
-          </p>
+          <p className="mt-1">Accounts are managed here only when sign-in is on.</p>
         </div>
-      ) : currentDirectory.accounts.length === 0 ? (
-        <p className="text-small text-text-tertiary">No accounts are registered.</p>
       ) : (
         <div
           role="region"
@@ -341,7 +554,8 @@ export function AccountsSection({
             <Table.Header>
               <Table.Head id="account" isRowHeader label="Account" />
               <Table.Head id="profile" label="Profile" />
-              <Table.Head id="status" label="Access" />
+              {admin ? <Table.Head id="email" label="Email" /> : null}
+              <Table.Head id="status" label={admin ? "Status" : "Access"} />
               <Table.Head id="signed-in" label="Last recorded sign-in" />
               {admin ? <Table.Head id="actions" label="Admin actions" /> : null}
             </Table.Header>
@@ -355,7 +569,20 @@ export function AccountsSection({
                     ) : null}
                   </Table.Cell>
                   <Table.Cell className="capitalize">{account.profile_type}</Table.Cell>
-                  <Table.Cell>{account.disabled ? "Disabled" : "Enabled"}</Table.Cell>
+                  {admin ? <Table.Cell>{account.details?.email || "—"}</Table.Cell> : null}
+                  <Table.Cell>
+                    {admin && account.details ? (
+                      <Badge color={account.details.state === "active" ? "brand" : "gray"}>
+                        {account.details.expires === null
+                          ? statusLabel[account.details.state]
+                          : `Invited · until ${inviteDate(account.details.expires)}`}
+                      </Badge>
+                    ) : account.disabled ? (
+                      "Disabled"
+                    ) : (
+                      "Enabled"
+                    )}
+                  </Table.Cell>
                   <Table.Cell>
                     {account.signed_in_at === null ? (
                       <span className="text-text-tertiary">No recorded sign-in</span>
@@ -376,11 +603,7 @@ export function AccountsSection({
                           aria-label={`Profile: ${account.display_name}`}
                           className="w-36"
                           isDisabled={busy !== null}
-                          items={[
-                            { id: "reader", label: "Reader" },
-                            { id: "analyst", label: "Analyst" },
-                            { id: "admin", label: "Admin" },
-                          ]}
+                          items={profiles}
                           value={account.profile_type}
                           onChange={(key) => {
                             const profile = String(key);
@@ -412,6 +635,19 @@ export function AccountsSection({
                         >
                           Set analyst name
                         </Button>
+                        {account.id !== currentDirectory.self && (
+                          <Button
+                            color="secondary"
+                            size="sm"
+                            isDisabled={busy !== null}
+                            onPress={() => {
+                              opener.remember();
+                              setResetting(account);
+                            }}
+                          >
+                            Reset passcode
+                          </Button>
+                        )}
                       </div>
                     </Table.Cell>
                   ) : null}
