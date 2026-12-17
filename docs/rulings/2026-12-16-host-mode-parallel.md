@@ -142,18 +142,31 @@ section holds.
   D1317's per-test edits where the two differ. Implemented in commit `ee057b0890` on branch
   `claude/parallel-host-width2`.
 - C8 (D1327; D-4b) D-4b's interrupt path covers SIGTERM to the host driver as well as Ctrl-C
-  (SIGINT). The driver installs one handler for both signals. Its first statement closes the
-  interrupt gate, and then it raises `KeyboardInterrupt`, so every signal, including a second
-  Ctrl-C arriving close behind the first, takes the same path:
+  (SIGINT). The driver installs one handler for both signals:
+  - The single SIGINT/SIGTERM handler closes the interrupt gate in its first statement.
+  - It raises `KeyboardInterrupt` only for the first signal, and only before cleanup or the
+    restore of the handlers has begun.
+  - A later signal (a second Ctrl-C, or any signal once cleanup has started) closes the gate, is
+    recorded, and joins the cleanup already running.
+  - After both previous handlers are restored, a recorded signal ends the drive as an interrupt
+    (exit 130).
+  - `_wait_batch` polls each future's `done()` rather than calling `concurrent.futures.wait`,
+    because a signal inside `wait`'s lock loop could leave a future lock held and hang the
+    driver. C6 still holds: `_wait_batch` is the only completion wait and places no answer.
+
+  The four outcomes of the interrupt path are unchanged:
   - stop only the recorded child pids;
   - place no answer for an unfinished call;
   - leave no temporary bundle;
   - exit 130.
 
-  The handlers are restored when the run ends. Reason: a plain kill used to orphan Codex calls
-  for up to 45 minutes and leave copies of issuer inputs in temporary bundles (confidence-review
-  CR-2), and a second Ctrl-C could skip the gate (CR-1). Ruled by the coordinator. Implemented on
-  branch `claude/parallel-host-s4b`.
+  Reason for the path: a plain kill used to orphan Codex calls for up to 45 minutes and leave
+  copies of issuer inputs in temporary bundles (confidence-review CR-2), and a second Ctrl-C
+  could skip the gate (CR-1). Reason for the handler's rules, amended after the root-cause round
+  against fix round 1 (`4ee6c5040`): three Mediums against round 1, all from a handler that
+  raised on every signal: a third signal could skip cleanup; a signal inside `wait()` left a
+  lock held; a signal during the restore skipped the SIGTERM restore. Ruled by the coordinator.
+  Implemented on branch `claude/parallel-host-s4b`.
 - C9 (Codex reconnects and the terminal launch log) Ruled by the coordinator, following the
   owner's "Fix driver first" during live run L-W1:
   - The driver counts Codex "Reconnecting... n/m" error events as reconnects rather than failing
