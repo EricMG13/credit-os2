@@ -145,7 +145,12 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   ]);
   // U-15 (f4c9ba721, cp2.fixed.test.tsx "no empty rank or horizon shells"): a ranked or outlook slot
   // with nothing written draws no card; the header's Sources count carries it as a gap instead.
-  const names = ["Credit analysis", "Findings", "Credit-risk transmission", "Statements and records"];
+  const names = [
+    "Credit analysis",
+    "Findings",
+    "Credit-risk transmission",
+    "Statements and records",
+  ];
   const regions = names.map((name, at) =>
     at === 0 ? screen.getByRole("region", { name: name }) : regionNamed(name),
   ); // G-6

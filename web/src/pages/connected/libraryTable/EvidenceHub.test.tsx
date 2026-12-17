@@ -286,7 +286,7 @@ it("U12-L03 links each displayed filename to its existing Evidence destination",
     const row = within(region).getByText(visible, { exact: true }).closest("tr");
     if (!row) throw new Error(`Document row missing for ${raw}`);
     const document = within(row);
-    const link = document.getByRole("link", { name: raw, exact: true });
+    const link = document.getByRole("link", { name: raw });
     expect(link).toHaveAttribute("href", href);
     expect(link).toHaveTextContent(visible);
     expect(link).toContainElement(document.getByText(visible, { exact: true }));

@@ -61,7 +61,7 @@ it.each([
   draw(target);
   expect(auditTrigger()).toHaveAttribute("aria-expanded", "false");
   for (const name of ["Script checks", "Handoffs", "Unused handoff sections"]) {
-    expect(screen.queryByRole("heading", { name, exact: true })).toBeNull();
+    expect(screen.queryByRole("heading", { name })).toBeNull();
   }
   const index = within(screen.getByRole("navigation", { name: /\bAudit\b/iu }));
   expect(index.getByRole("link", { name: /Script checks/iu })).toHaveAttribute(

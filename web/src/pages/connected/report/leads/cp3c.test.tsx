@@ -428,7 +428,7 @@ it("U16-02 gives missing years one shared No row stated explanation and keeps ea
   expect(slots(figure)[1]).toEqual(["FY2027", []]);
   expect(slots(figure)[2]).toEqual(["FY2028", []]);
   // On screen the explanation is stated once, not once per missing year.
-  expect(tile.textContent?.match(/No row stated/gi) ?? []).toHaveLength(1);
+  expect(tile.textContent.match(/No row stated/gi) ?? []).toHaveLength(1);
   // Each missing year's meaning stays available to assistive technology and trace.
   expect(figure).toHaveAccessibleName(/FY2027: no row stated/i);
   expect(figure).toHaveAccessibleName(/FY2028: no row stated/i);

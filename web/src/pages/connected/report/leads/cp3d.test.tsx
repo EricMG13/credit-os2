@@ -191,7 +191,7 @@ it("keeps coincident yields legible and retains each tranche's exact source row"
   for (const [instrument, yieldValue, spread] of observations) {
     const row = within(table).getByRole("row", { name: new RegExp(instrument) });
     for (const value of ["2030-06-30", yieldValue, spread]) {
-      expect(within(row).getByRole("cell", { name: value, exact: true })).toBeVisible();
+      expect(within(row).getByRole("cell", { name: value })).toBeVisible();
     }
   }
 });

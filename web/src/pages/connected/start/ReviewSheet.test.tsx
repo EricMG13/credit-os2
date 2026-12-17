@@ -292,5 +292,5 @@ it("U20-04 opens the counted disclosure directly on the existing groups and Edit
   expect(within(purpose).getByRole("button", { name: "Edit purpose" })).toBeEnabled();
   expect(panel.getAllByRole("button", { name: /^Edit /u })).toHaveLength(6);
   expect(panel.queryByText("Every input Submit sends", { exact: true })).toBeNull();
-  expect(panel.queryByRole("heading", { name: "What will run", exact: true })).toBeNull();
+  expect(panel.queryByRole("heading", { name: "What will run" })).toBeNull();
 });
