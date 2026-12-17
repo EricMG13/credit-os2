@@ -7,8 +7,9 @@ import os
 import stat
 from collections.abc import Iterator
 from pathlib import Path
-from threading import Thread, current_thread
+from threading import Event, Thread, current_thread
 from time import monotonic
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
@@ -262,3 +263,313 @@ def test_a_coroutines_exception_reaches_the_callers_future(host: Runtime) -> Non
     with pytest.raises(ValueError) as caught:
         host.run(fail()).result(WAIT_S)
     assert caught.value is error
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["stop", "force-stop"])
+def test_retired_client_cannot_restart(tmp_path, lifted_luna, monkeypatch, force):
+    import copilot
+
+    def build_sdk(**_options):
+        sdk = SimpleNamespace(_client=None)
+
+        async def start():
+            sdk._client = SimpleNamespace(on_close=None)
+
+        async def stop():
+            sdk._client = None
+
+        sdk.start = AsyncMock(side_effect=start)
+        sdk.stop = sdk.force_stop = AsyncMock(side_effect=stop)
+        sdk.create_session = AsyncMock(return_value=SimpleNamespace(session_id="s1"))
+        return sdk
+
+    build = Mock(side_effect=build_sdk)
+    monkeypatch.setattr(copilot, "CopilotClient", build)
+    host = Runtime(runtime.real_client, tmp_path, lifted_luna)
+
+    async def probe():
+        retired = await asyncio.create_task(host.client_for(7, LUNA))
+        if force:
+            assert await asyncio.create_task(host.terminate(7)) is True
+        else:
+            await host.release_idle()
+        assert await host.client_for(7, LUNA) is not retired
+        options = runtime.session_options(LUNA, (), "", {}, lambda _event: None)
+        with pytest.raises(runtime.RuntimeDied):
+            await retired.create_session(**options)
+        with pytest.raises(runtime.RuntimeDied):
+            await retired.start()
+        options = runtime.resume_options(LUNA, (), "", {}, lambda _event: None)
+        with pytest.raises(runtime.RuntimeDied):
+            await retired.resume_session("s1", **options)
+        assert build.call_count == 2
+
+    host._idle_s = 0
+    try:
+        host.run(probe()).result(WAIT_S)
+    finally:
+        host.close()
+
+
+def test_idle_release_leaves_an_inflight_sdk_call_alone(tmp_path, monkeypatch):
+    ticks = [0.0]
+    monkeypatch.setattr(runtime, "monotonic", lambda: ticks[0])
+    build = factory(lambda _text: Script([]), create_barrier={"s1": "opening"})
+    host = Runtime(build, tmp_path, {}, idle_s=60)
+
+    async def probe():
+        client = cast(ScriptedClient, await asyncio.create_task(host.client_for(7, LUNA)))
+        opening = asyncio.create_task(client.create_session())
+        try:
+            await asyncio.sleep(0)
+            assert client.created == 1 and not opening.done()
+            ticks[0] = 61.0
+            await host.release_idle()
+            assert client.stopped == 0
+        finally:
+            client.release("opening")
+            await asyncio.gather(opening, return_exceptions=True)
+        session = opening.result()
+        ticks[0] = 122.0
+        await host.release_idle()
+        assert client.stopped == 0
+        await session.disconnect()
+        ticks[0] = 183.0
+        await host.release_idle()
+        assert client.stopped == 1
+
+    try:
+        host.run(probe()).result(WAIT_S)
+    finally:
+        host.close()
+
+
+def test_cancelled_force_stop_resolves_retirement(host, monkeypatch, caplog):
+    async def probe():
+        client = await host.client_for(7, LUNA)
+        force_stop = AsyncMock(side_effect=asyncio.CancelledError)
+        monkeypatch.setattr(client, "force_stop", force_stop)
+        try:
+            results = await asyncio.wait_for(_retirement_waiters(host), 1)
+            _assert_failed_retirement(results)
+            assert host.unusable(7)
+            force_stop.assert_awaited_once()
+        finally:
+            # Unblock fixture shutdown if the candidate stranded the future.
+            hosted = host._clients.get(7)
+            pending = hosted.retirement if hosted is not None else None
+            if pending is not None and not pending.done():
+                pending.set_result(False)
+
+    host.run(probe()).result(WAIT_S)
+    assert caplog.messages == ["IQ runtime is unusable for account 7."]
+
+
+def test_close_joins_when_force_stop_defers_cancellation(host, monkeypatch):
+    release = asyncio.Event()
+    monkeypatch.setattr(runtime, "_FORCE_S", 0.05)
+    monkeypatch.setattr(runtime, "_STOP_S", 0.10)
+    monkeypatch.setattr(runtime, "_JOIN_S", 0.20)
+
+    async def blocked_force_stop():
+        for _ in range(3):
+            try:
+                await release.wait()
+                return
+            except asyncio.CancelledError:
+                continue
+
+    async def probe():
+        client = await host.client_for(7, LUNA)
+        monkeypatch.setattr(client, "force_stop", blocked_force_stop)
+        assert await host.terminate(7) is False
+        return asyncio.get_running_loop()
+
+    loop = host.run(probe()).result(WAIT_S)
+    try:
+        host.close()
+        assert loop.is_closed()
+    finally:
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(release.set)
+            host.close()
+
+
+def _close_during_idle(tmp_path, monkeypatch, *, join_s, open_session):
+    monkeypatch.setattr(runtime, "_STOP_S", 0.2)
+    monkeypatch.setattr(runtime, "_FORCE_S", 0.1)
+    monkeypatch.setattr(runtime, "_JOIN_S", join_s)
+    entered, ready = Event(), Event()
+    build = _factory()
+
+    def make(request):
+        client = build(request)
+
+        async def stop():
+            client.stopped += 1
+            if request.account_id == 7:
+                entered.set()
+            await asyncio.sleep(1)
+
+        async def force_stop():
+            await asyncio.Future()
+
+        client.stop = stop
+        client.force_stop = force_stop
+        return client
+
+    host = Runtime(make, tmp_path, {}, idle_s=0.05)
+
+    async def acquire(account):
+        client = await host.client_for(account, LUNA)
+        if open_session:
+            session = await client.create_session()
+            await session.send("q")
+            if account == 7:
+                await session.disconnect()
+
+    async def hold():
+        await acquire(8)
+        ready.set()
+        await asyncio.Event().wait()
+
+    held = host.run(hold())
+    try:
+        assert ready.wait(WAIT_S)
+        host.run(acquire(7)).result(WAIT_S)
+        assert entered.wait(WAIT_S)
+        host.close()
+        assert not host._thread.is_alive()
+    finally:
+        held.cancel()
+        host.close()
+
+
+def test_close_bound_covers_an_idle_stop_in_progress(tmp_path, monkeypatch):
+    _close_during_idle(tmp_path, monkeypatch, join_s=0.1, open_session=False)
+
+
+def test_close_bound_holds_during_an_idle_release(tmp_path, monkeypatch):
+    _close_during_idle(tmp_path, monkeypatch, join_s=0.05, open_session=True)
+
+
+def test_close_joins_when_force_stop_ignores_cancellation(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "_STOP_S", 0.1)
+    monkeypatch.setattr(runtime, "_FORCE_S", 0.1)
+    monkeypatch.setattr(runtime, "_JOIN_S", 0.1)
+    build = _factory()
+
+    def make(request):
+        client = build(request)
+
+        async def force_stop():
+            client.force_stopped += 1
+            for _ in range(100):
+                try:
+                    await asyncio.sleep(0.05)
+                except asyncio.CancelledError:
+                    pass
+
+        client.force_stop = force_stop
+        return client
+
+    host = Runtime(make, tmp_path, {})
+    try:
+        _client(host)
+        assert host.run(host.terminate(7)).result(WAIT_S) is False
+        host.close()
+        assert not host._thread.is_alive()
+    finally:
+        host._thread.join(WAIT_S)
+
+
+@pytest.mark.parametrize("account", ["../../escape", True, 0, -1])
+def test_a_non_integer_account_never_leaves_iq_sdk(tmp_path: Path, account: object) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    host = Runtime(_factory(), data, {})
+    try:
+        with pytest.raises((TypeError, ValueError)):
+            host.run(host.client_for(cast(int, account), LUNA)).result(WAIT_S)
+        assert not (tmp_path / "escape").exists()
+        assert not (data / "iq-sdk").exists()
+    finally:
+        host.close()
+
+
+def test_runtime_module_adds_no_public_type_variable() -> None:
+    assert "T" not in vars(runtime)
+
+
+def test_client_for_waits_out_an_idle_stop(host, monkeypatch):
+    async def probe():
+        client = await host.client_for(7, LUNA)
+        return client
+
+    first = host.run(probe()).result(WAIT_S)
+
+    async def reacquire():
+        idle = asyncio.create_task(host.release_idle())
+        await asyncio.sleep(0)
+        client = await host.client_for(7, LUNA)
+        await idle
+        assert first.stopped == 1
+        assert client is not first and client.started == 1
+
+    monkeypatch.setattr(runtime, "monotonic", lambda: float("inf"))
+    host.run(reacquire()).result(WAIT_S)
+
+
+def test_forced_stop_takes_over_an_idle_stop(host, monkeypatch):
+    first = _client(host)
+
+    async def probe():
+        idle = asyncio.create_task(host.release_idle())
+        await asyncio.sleep(0)
+        assert await host.terminate(7) is True
+        await idle
+        assert first.force_stopped == 1 and first.stopped == 0
+
+    monkeypatch.setattr(runtime, "monotonic", lambda: float("inf"))
+    host.run(probe()).result(WAIT_S)
+
+
+async def _retirement_waiters(host):
+    return await asyncio.gather(
+        host.terminate(7), host.terminate(7), host.client_for(7, LUNA), return_exceptions=True
+    )
+
+
+def _assert_failed_retirement(results):
+    assert results[:2] == [False, False]
+    assert isinstance(results[2], runtime.RuntimeUnavailable)
+    assert results[2].reason == "unusable"
+
+
+def test_concurrent_retirement_waiters_share_one_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "_FORCE_S", 0.05)
+    make = Mock(side_effect=_factory(hangs=True))
+    host = Runtime(make, tmp_path, {})
+
+    async def probe():
+        client = await host.client_for(7, LUNA)
+        await (await client.create_session()).send("q")
+        _assert_failed_retirement(await _retirement_waiters(host))
+        assert client.force_stopped == 1
+        make.assert_called_once()
+
+    try:
+        host.run(probe()).result(WAIT_S)
+    finally:
+        host.close()
+
+
+def test_idle_release_leaves_an_acquiring_task_alone(host, monkeypatch):
+    monkeypatch.setattr(runtime, "monotonic", lambda: float("inf"))
+
+    async def probe():
+        client = await host.client_for(7, LUNA)
+        await host.release_idle()
+        assert client.stopped == 0
+
+    host.run(probe()).result(WAIT_S)
