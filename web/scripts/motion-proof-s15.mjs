@@ -164,7 +164,13 @@ async function awaitFontsReady(page) {
 
 function assertStill(sample, label, reduced) {
   assert.ok(sample.settled && !sample.overflow && sample.frames >= 30, `${label}: bounded sample`);
-  assert.equal(reduced ? reducedState(sample) : motionState(sample), "still", label);
+  const { changed, membership, styleMutations, svgMutations } = reduced ? sample.afterFirst : sample;
+  const evidence = { changed, membership, styleMutations, svgMutations };
+  assert.equal(
+    reduced ? reducedState(sample) : motionState(sample),
+    "still",
+    `${label}: ${JSON.stringify({ ...evidence, animationCount: sample.animationCount })}`,
+  );
   assert.deepEqual(sample.atRest, [], `${label}: marked elements at rest`);
   return sample.frames;
 }
@@ -285,7 +291,7 @@ function assertReadings(readings, reduced) {
   }
 }
 
-async function checkReport(page, url, scene, reduced) {
+async function checkReport(page, url, scene, reduced, view) {
   // Give each scene a document load so its mount observer and CSP diagnostics start afresh.
   url.searchParams.set("s15", scene.hash);
   url.hash = scene.hash;
@@ -309,7 +315,7 @@ async function checkReport(page, url, scene, reduced) {
     ]).finally(() => clearTimeout(timer));
   }, evaluateTimeoutMs);
   assert.equal(barMounted, !reduced, `${scene.hash}: bar at page mount`);
-  const frames = assertStill(sample, `${scene.hash}: first load`, reduced);
+  const frames = assertStill(sample, `${scene.hash}: first load (${view})`, reduced);
   await awaitFontsReady(page);
   const bar = page.locator(mark);
   assert.equal(await bar.count(), reduced ? 0 : 1);
@@ -463,8 +469,9 @@ export async function checkMotionS15(context, { endpoint, run }) {
         try {
           const reportUrl = new URL(`/report/${run}`, endpoint);
           const reports = [];
+          const view = `${theme}, ${width}px, reduced motion ${reduced}`;
           for (const scene of scenes) {
-            reports.push(await checkReport(page, reportUrl, scene, reduced));
+            reports.push(await checkReport(page, reportUrl, scene, reduced, view));
             assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
           }
           const tables = await checkTables(page, fixtureUrl, reduced, assertServed);
