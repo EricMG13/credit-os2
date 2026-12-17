@@ -1,4 +1,5 @@
 import inspect
+import traceback
 from dataclasses import dataclass
 from itertools import permutations
 
@@ -131,6 +132,15 @@ def test_microseconds_order_as_instants():
 def test_unreadable_time_is_a_value_error(stamp):
     with pytest.raises(ValueError):
         leading([Row(1, 1, committed_at=stamp)])
+
+
+def test_bad_timestamp_traceback_names_only_the_row():
+    stamp = "example-p-malformed-timestamp"
+    with pytest.raises(ValueError) as error:
+        leading([Row(7, 1, committed_at=stamp)])
+    trace = "".join(traceback.format_exception(error.value))
+    assert "Recommendation row 7 has an unreadable committed_at" in trace
+    assert stamp not in trace
 
 
 @pytest.mark.parametrize("grade", [None, "Hold"])
