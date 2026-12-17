@@ -370,9 +370,13 @@ def _store_state(
     if state not in _TRANSITIONS.get(current["state"], ()):
         raise ValueError("Invalid message state transition.")
     row = db.execute(
-        "UPDATE messages SET state = ?, cause = ? WHERE id = ? RETURNING *",
-        (state, cause, current["id"]),
+        """UPDATE messages SET state = :state, cause = :cause
+            WHERE id = :id AND (:state <> 'sending' OR stop_requested = 0)
+            RETURNING *""",
+        {"state": state, "cause": cause, "id": current["id"]},
     ).fetchone()
+    if row is None:
+        raise ValueError("The message cannot enter sending after Stop.")
     message = _message(row)
     if state in _ANSWER_ENDS:
         rev = db.execute(
@@ -490,12 +494,15 @@ def begin_send(
 
 
 def authorise(db: sqlite3.Connection, message_id: int, cap: int) -> int | None:
-    """Count a further request only while the answer is running, unstopped and below cap."""
+    """Count a further request only during the current, unstopped send below cap."""
     with _savepoint(db):
         row = db.execute(
             """UPDATE messages SET host_requests = host_requests + 1
                 WHERE id = ? AND state IN ('sending', 'streaming')
-                    AND stop_requested = 0 AND host_requests < ?
+                    AND stop_requested = 0 AND host_requests >= 1 AND host_requests < ?
+                    AND generation = (
+                        SELECT generation FROM sessions WHERE id = messages.session_id
+                    )
                 RETURNING hold_id, host_requests, usage_events""",
             (message_id, cap),
         ).fetchone()
