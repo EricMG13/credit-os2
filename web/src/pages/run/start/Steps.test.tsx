@@ -71,6 +71,28 @@ describe("Purpose with nothing chosen", () => {
   });
 });
 
+it("keeps the analytical scope and removes spending copy from an older saved Purpose example", () => {
+  const scope =
+    "Every module runs: business, financials, capital structure, liquidity, covenants, peers, forecast and recovery.";
+  const drafts = fixture.slice.drafts.map((draft) => {
+    if (draft["id"] !== "purpose") return draft;
+    const purposes = draft["purposes"] as { id: string; description: string }[];
+    return {
+      ...draft,
+      purposes: purposes.map((purpose) =>
+        purpose.id === "full-review"
+          ? { ...purpose, description: `${scope} The fullest library, and the most spend.` }
+          : purpose,
+      ),
+    };
+  });
+  show("/run/start/purpose", { ...fixture.slice, drafts });
+
+  const label = screen.getByRole("radio", { name: /Full credit review/ }).closest("label");
+  expect(label).toHaveTextContent(scope);
+  expect(label).not.toHaveTextContent("the most spend");
+});
+
 describe("Confirm (frame 04)", () => {
   beforeEach(() => {
     show("/run/start/confirm", fixture.slice);
