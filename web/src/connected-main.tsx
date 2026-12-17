@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ConnectedLoadBoundary } from "./ConnectedLoadBoundary";
 import "./index.css";
 import { MotionRoot } from "./motion/MotionRoot";
+import { preloadPage } from "./pages/connected/connectedRoutes";
 
 // How long React keeps a loading state it has shown before it draws what replaces it. A page file
 // that takes longer than this is no longer waited for, so the application is drawn, with its own
@@ -47,9 +48,10 @@ draw(
   </main>,
 );
 const held = new Promise((resolve) => setTimeout(resolve, LOADING_HELD_MS));
+const page = preloadPage(path, readOnly, signal);
 import("./pages/connected/ConnectedApp").then(
-  async ({ ConnectedApp, preloadPage }) => {
-    await Promise.race([preloadPage(path, readOnly, signal), held]);
+  async ({ ConnectedApp }) => {
+    await Promise.race([page, held]);
     draw(
       <ConnectedApp
         path={path}

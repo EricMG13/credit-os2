@@ -809,8 +809,8 @@ describe("Next event qualifiers and source", () => {
       /Issuer (\d+)/.exec(screen.getAllByRole("rowheader")[0]?.textContent ?? "")?.[1],
     );
     expect(first).toBeGreaterThan(2);
-    const spacer = box.firstElementChild as HTMLElement;
+    const spacer = box.querySelector<HTMLElement>(':scope > div > [aria-hidden="true"]');
     // group header (40) + issuer rows above the window (36 each) + the two measured runs rows.
-    expect(spacer.style.height).toBe(`${String(40 + (first - 1) * 36 + 300)}px`);
+    expect(spacer?.style.height).toBe(`${String(40 + (first - 1) * 36 + 300)}px`);
   });
 });

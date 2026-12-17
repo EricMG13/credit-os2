@@ -127,7 +127,7 @@ it("windows 500 rows using the real hook and keeps both spacers out of the row t
   expect(checkbox("Select Issuer 001")).toBeInTheDocument();
   expect(table()).not.toHaveTextContent("Issuer 021");
   expectSpacers(["22080px"]);
-  fireEvent.click(checkbox("Select all visible rows"));
+  fireEvent.click(checkbox("Select all matching rows"));
   expect(screen.getByRole("region", { name: "Selection actions" })).toHaveTextContent(
     "500 selected",
   );
@@ -163,7 +163,7 @@ it("sorts from the labelled buttons and resets the scroll window on sort, pack a
 
 it("keeps per-row selection, select-all and the sticky selection actions", () => {
   draw();
-  const all = checkbox("Select all visible rows");
+  const all = checkbox("Select all matching rows");
   const alder = checkbox("Select Alder");
   fireEvent.click(alder);
   const actions = screen.getByRole("region", { name: "Selection actions" });
