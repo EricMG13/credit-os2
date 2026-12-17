@@ -10,12 +10,14 @@ def test_v1_decimal_text_accepted_exactly() -> None:
     for value in ("5", "-0.25", "5.30", "1.000000000000000000000000000001"):
         assert decimal_text(value, "threshold") == value
         assert str(as_decimal(value)) == value
+        assert isinstance(as_decimal(value), Decimal)
+        assert as_decimal(value) == Decimal(value)
 
 
 def test_v2_decimal_text_refused() -> None:
     from deploy_workflow.iq.values import InvalidValue, decimal_text
 
-    invalid = (5.0, Decimal("5"), True, None, "NaN", "Infinity", "1e3", " 5", "+5", "5.", ".5", "")
+    invalid = (5.0, Decimal(5), True, None, "NaN", "Infinity", "1e3", " 5", "+5", "5.", ".5", "")
     for value in invalid:
         with pytest.raises(InvalidValue) as refusal:
             decimal_text(value, "threshold")

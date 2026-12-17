@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -8,15 +9,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from deploy_workflow.iq.feeds import FeedView, Obligation, Schedule, SeriesId, StalePolicy
+    from deploy_workflow.iq.feeds import FeedView, Schedule, SeriesId, StalePolicy
 
 
 @pytest.fixture
 def recorded_daily() -> Schedule:
-    (
-        "Recorded-form fixture: synthetic values written by hand, "
-        "not read from any live feed. Scope: unit test only."
-    )
+    """Recorded-form fixture: synthetic values written by hand, not read from any live feed.
+    Scope: unit test only.
+    """
     from deploy_workflow.iq.feeds import Obligation
 
     class DailySchedule:
@@ -36,10 +36,9 @@ def recorded_daily() -> Schedule:
 
 @pytest.fixture
 def recorded_stale() -> StalePolicy:
-    (
-        "Recorded-form fixture: synthetic values written by hand, "
-        "not read from any live feed. Scope: unit test only."
-    )
+    """Recorded-form fixture: synthetic values written by hand, not read from any live feed.
+    Scope: unit test only.
+    """
 
     class StaleAfterFailure:
         def is_stale(self, view: FeedView) -> bool:
@@ -50,10 +49,9 @@ def recorded_stale() -> StalePolicy:
 
 @pytest.fixture
 def recorded_stale_after_two_days() -> StalePolicy:
-    (
-        "Recorded-form fixture: synthetic values written by hand, "
-        "not read from any live feed. Scope: unit test only."
-    )
+    """Recorded-form fixture: synthetic values written by hand, not read from any live feed.
+    Scope: unit test only.
+    """
 
     class StaleAfterTwoDays:
         def is_stale(self, view: FeedView) -> bool:
@@ -65,10 +63,9 @@ def recorded_stale_after_two_days() -> StalePolicy:
 
 @pytest.fixture
 def recorded_series() -> SeriesId:
-    (
-        "Recorded-form fixture: synthetic values written by hand, "
-        "not read from any live feed. Scope: unit test only."
-    )
+    """Recorded-form fixture: synthetic values written by hand, not read from any live feed.
+    Scope: unit test only.
+    """
     from deploy_workflow.iq.feeds import SeriesId
 
     return SeriesId("recorded_feed", "recorded_instrument", "spread", "bp", "USD")
@@ -81,6 +78,8 @@ def test_k11_nothing_is_live() -> None:
     assert FEEDS == {}
     assert WITNESS == {}
     assert is_live("rv_book_history") is False
+    assert is_live("recorded_feed", frozenset({"recorded_feed"})) is True
+    assert is_live("rv_book_history", frozenset({"recorded_feed"})) is False
 
 
 def test_every_live_feed_is_registered_and_witnessed() -> None:
@@ -95,7 +94,7 @@ def test_every_live_feed_is_registered_and_witnessed() -> None:
         assert witness.is_file()
         record = witness.read_text(encoding="utf-8")
         assert feed_id in record
-        assert "schedule" in record
+        assert re.search(r"\bschedule\b", record)
 
 
 def test_feed_kind_and_schedule_agree(
