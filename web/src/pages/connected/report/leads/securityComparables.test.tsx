@@ -61,13 +61,10 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
     "Benchmarks",
     expect.stringContaining("Loan index"),
   ]);
-  expect(
-    Array.from(table.querySelectorAll("[data-comparison-delta]"), (el) =>
-      el.getAttribute("data-comparison-delta"),
-    ),
-  ).toEqual(["17", "0", "-10"]);
-  expect(within(table).getByText("+17", { exact: true })).toBeInTheDocument();
-  expect(within(table).getByText("-10", { exact: true })).toBeInTheDocument();
+  for (const value of ["+17bps", "0bps", "–10bps"]) {
+    const badge = within(table).getByText(value, { exact: true }).closest('[role="img"]');
+    expect(badge).toBeVisible();
+  }
   expect(within(table).getByText("€525m", { exact: true })).toBeInTheDocument();
   // Spec 1.2: a percentage is drawn at one place, half-up (5.91 is 5.9%).
   expect(within(table).getByText("5.9%", { exact: true })).toBeInTheDocument();
@@ -78,7 +75,72 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
   expect(table.textContent).not.toContain("Test quote");
 });
 
-it("switches the pinned issuer, its table rows, bar scale and scatter to the exact reference", () => {
+it("draws the signed reference delta once at whole-bp precision and traces the written row", () => {
+  const input = COMPARISONS.replace("243 | +17 |", "242.5000 | +17.5000 |")
+    .replace("270 | -10 |", "270.5000 | -10.5000 |")
+    .replace("260 | 0 |", "260 | 0.0000 |");
+  publish(input, undefined, INSTRUMENTS, true);
+  const table = comparisons();
+  const column = within(table)
+    .getAllByRole("columnheader")
+    .findIndex((heading) => heading.textContent?.startsWith("Δ vs reference"));
+  for (const { rowName, rounded, arrow, written, quoteSource } of [
+    {
+      rowName: /Peer loan/,
+      rounded: "+18bps",
+      arrow: "up",
+      written: "+17.5000",
+      quoteSource: "Test quote, line 7",
+    },
+    {
+      rowName: /Loan index/,
+      rounded: "–11bps",
+      arrow: "down",
+      written: "-10.5000",
+      quoteSource: "Test quote, line 8",
+    },
+    {
+      rowName: /Zero peer/,
+      rounded: "0bps",
+      arrow: null,
+      written: "0.0000",
+      quoteSource: "Test quote, line 9",
+    },
+  ]) {
+    const row = within(table).getByRole("row", { name: rowName });
+    const delta = within(row).getAllByRole("cell")[column - 1];
+    if (!delta) throw new Error("Missing reference delta column");
+    const badge = within(delta).getByRole("img");
+    expect(badge).toBeVisible();
+    expect(badge).toHaveAccessibleName(/\d+\s*(?:bps|basis points)/);
+    expect(badge).toHaveClass("bg-pastel-grey-fill");
+    expect(delta.textContent?.trim()).toBe(rounded);
+    expect(badge.querySelector("[data-arrow]")?.getAttribute("data-arrow") ?? null).toBe(arrow);
+    expect(delta.querySelector("[data-comparison-delta] i")).toBeNull();
+
+    fireEvent.click(within(row).getByRole("button", { name: /Show sources for/ }));
+    const trace = screen.getByRole("dialog");
+    expect(trace).toHaveTextContent(written);
+    expect(trace).toHaveTextContent("2025-03-31");
+    expect(trace).toHaveTextContent(quoteSource);
+    fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
+  }
+  const issuer = within(table).getByRole("row", { name: /Reference loan/ });
+  const referenceDelta = within(issuer).getAllByRole("cell")[column - 1];
+  if (!referenceDelta) throw new Error("Missing issuer reference delta cell");
+  expect(within(referenceDelta).getByLabelText("Not stated")).toHaveTextContent(/^–$/u);
+  expect(within(issuer).queryByRole("img")).toBeNull();
+  const source = within(issuer).getByRole("button", { name: "Show sources for Reference loan" });
+  expect(source).toHaveAttribute("data-trace-state", "gap");
+  fireEvent.click(source);
+  const trace = screen.getByRole("dialog");
+  const limitations = within(trace).getByRole("region", { name: "Limitations" });
+  const gap = within(limitations).getByText("Reference loan · Δ vs reference").closest("li");
+  if (!gap) throw new Error("Missing issuer reference delta gap");
+  expect(within(gap).getByText("Not supplied: reference observation", { exact: true })).toBeVisible();
+});
+
+it("switches the pinned issuer, its table rows, deltas and scatter to the exact reference", () => {
   const another = `| Other benchmark | Benchmark | Other loan | – | – | – | – | 2033-05-31 | – | – | 7.55 | +425 | -15 | 2025-03-31 | Quote 15 |
 | Other peer | Peer | Other loan | First lien | Ba3 | BB- | – | 2033-06-30 | 325 | GBP million | 4.95 | -90 | +500 | 2025-03-31 | Quote 14 |
 | Other loan | Issuer | Other loan | First lien | B1 | B+ | – | 2033-04-30 | 570 | GBP million | 6.85 | +410 | Not supplied: reference observation | 2025-03-31 | Quote 13 |
@@ -96,7 +158,7 @@ it("switches the pinned issuer, its table rows, bar scale and scatter to the exa
   expect(selector).toHaveValue("Reference loan");
   const table = comparisons();
   expect(within(table).queryByText("Other peer")).not.toBeInTheDocument();
-  expect(table.querySelector('[data-comparison-delta="17"] i')).toHaveStyle({ width: "50%" });
+  expect(within(table).getByText("+17bps", { exact: true })).toBeVisible();
   expect(within(plotTable()).getByText("Peer loan")).toBeInTheDocument();
 
   fireEvent.change(selector, { target: { value: "Other loan" } });
@@ -112,9 +174,7 @@ it("switches the pinned issuer, its table rows, bar scale and scatter to the exa
     "Benchmarks",
     expect.stringContaining("Other benchmark"),
   ]);
-  expect(table.querySelector('[data-comparison-delta="500"] i')).toHaveStyle({ width: "50%" });
-  expect(table.querySelector('[data-comparison-delta="-15"] i')).toHaveStyle({ width: "1.5%" });
-  for (const value of ["£325m", "+410", "-90", "+425", "+500", "-15"]) {
+  for (const value of ["£325m", "+410", "-90", "+425", "+500bps", "–15bps"]) {
     expect(within(table).getByText(value, { exact: true })).toBeInTheDocument();
   }
   const plotted = plotTable();
@@ -150,11 +210,11 @@ it.each([
     "+-17",
   ],
   ["future quote", COMPARISONS, "2025-03-30", "+17"],
-])("preserves text but withholds the peer bar for %s", (_label, input, asOf, stated) => {
+])("preserves text but withholds the peer badge for %s", (_label, input, asOf, stated) => {
   publish(input, asOf);
   const peer = within(comparisons()).getByRole("row", { name: /Peer loan/ });
   expect(within(peer).getByText(stated, { exact: true })).toBeInTheDocument();
-  expect(peer.querySelector("[data-comparison-delta]")).toBeNull();
+  expect(within(peer).queryByRole("img")).toBeNull();
 });
 
 it("keeps an unknown written reference visible and excludes its peer from the scatter", () => {
@@ -165,12 +225,12 @@ it("keeps an unknown written reference visible and excludes its peer from the sc
 });
 
 it.each(["Not supplied: source unavailable", "Not supplied by the data provider"])(
-  "keeps a written delta but withholds its bar and scatter point without a peer source (%s)",
+  "keeps a written delta but withholds its badge and scatter point without a peer source (%s)",
   (source) => {
     publish(COMPARISONS.replace("Test quote, line 7", source));
     const peer = within(comparisons()).getByRole("row", { name: /Peer loan/ });
     expect(within(peer).getByText("+17", { exact: true })).toBeInTheDocument();
-    expect(peer.querySelector("[data-comparison-delta]")).toBeNull();
+    expect(within(peer).queryByRole("img")).toBeNull();
     expect(within(plotTable()).queryByText("Peer loan")).not.toBeInTheDocument();
   },
 );
@@ -183,7 +243,7 @@ it.each([
 ])("keeps the comparable rows without marks for a %s", (_label, input, asOf) => {
   publish(input, asOf);
   expect(within(comparisons()).getByText("+17", { exact: true })).toBeInTheDocument();
-  expect(comparisons().querySelector("[data-comparison-delta]")).toBeNull();
+  expect(within(comparisons()).queryByRole("img")).toBeNull();
   expect(screen.queryByRole("figure", { name: "3Y DM against maturity" })).not.toBeInTheDocument();
 });
 
@@ -219,7 +279,7 @@ it.each([
     expect(
       within(table).getByRole("link", { name: "Source for Reference loan" }),
     ).toBeInTheDocument();
-    expect(table.querySelector("[data-comparison-delta]")).toBeNull();
+    expect(within(table).queryByRole("img")).toBeNull();
     expect(
       screen.queryByRole("figure", { name: "3Y DM against maturity" }),
     ).not.toBeInTheDocument();
@@ -243,7 +303,7 @@ it("keeps each named rating agency in its own column in a retained typed registe
   const peer = within(table).getByRole("row", { name: /Peer loan/ });
   expect(within(peer).getAllByRole("cell")[at - 1]).toHaveTextContent("B (high)");
   expect(within(peer).getByText("B+")).toBeInTheDocument();
-  expect(peer.querySelector('[data-comparison-delta="17"]')).toBeInTheDocument();
+  expect(within(peer).getByRole("img")).toHaveTextContent("+17bps");
 });
 
 it("retains two authored rows and traces when their display names share one scatter mark", () => {
@@ -291,7 +351,7 @@ it("withholds marks when two issuer rows claim the same reference", () => {
   const issuer = COMPARISONS.split("\n").find((line) => line.includes("| Issuer |"));
   if (!issuer) throw new Error("reference row missing");
   publish(COMPARISONS + issuer.replace(/\| Reference loan \| Issuer/, "| Other loan | Issuer"));
-  expect(comparisons().querySelector("[data-comparison-delta]")).toBeNull();
+  expect(within(comparisons()).queryByRole("img")).toBeNull();
   expect(screen.getByText(/No distinct, dated maturity and 3Y DM pairs/)).toBeInTheDocument();
 });
 
@@ -393,7 +453,7 @@ it("U16-01 leads with the typed instrument recommendation before its comparisons
     `/report/run#evidence/run%2FCP-3~${"a".repeat(64)}-20`,
   );
   const comparison = within(comparisons());
-  for (const delta of ["+17", "0", "-10"]) {
+  for (const delta of ["+17bps", "0bps", "–10bps"]) {
     expect(comparison.getByText(delta, { exact: true })).toBeVisible();
   }
 });

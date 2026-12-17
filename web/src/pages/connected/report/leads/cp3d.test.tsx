@@ -125,6 +125,77 @@ it("draws each quoted instrument as a point on a true maturity-date axis, labell
   expect(figure.querySelector("path, polyline")).toBeNull();
 });
 
+it("keeps coincident yields legible and retains each tranche's exact source row", () => {
+  const markdown = MARKET.replace(
+    "| Synthetic senior notes 2031 | 2031-06-30 | 7.40 | 260 bp | 2025-03-31 | Last trade | % | Yield to maturity from last trades. |",
+    `| Synthetic tranche A | 2030-06-30 | 7.0100 | 260 bp | 2025-03-31 | Last trade | % | Yield to maturity from last trades. |
+| Synthetic tranche B | 2030-06-30 | 7.0100 | 261 bp | 2025-03-31 | Last trade | % | Yield to maturity from last trades. |
+| Synthetic tranche C | 2030-06-30 | 7.01000 | 262 bp | 2025-03-31 | Last trade | % | Yield to maturity from last trades. |`,
+  ).concat(`
+### T3E.1 Security and observation register
+
+| security_id | currency | quote_type |
+| --- | --- | --- |
+| Synthetic secured notes 2028 | USD | Last trade |
+| Synthetic subordinated notes 2027 | USD | Last trade |
+| Synthetic tranche A | USD | Last trade |
+| Synthetic tranche B | USD | Last trade |
+| Synthetic tranche C | USD | Last trade |
+`);
+  render(marketPage(market(markdown)));
+  const tile = within(regionNamed("Yield against maturity"));
+  const figure = tile.getByRole("img");
+  const labelled = [...figure.querySelectorAll<HTMLElement>("[data-point]")].filter((point) =>
+    point.textContent?.trim(),
+  );
+  const coordinates = labelled.map(({ style }) => `${style.left},${style.bottom}`);
+  expect(new Set(coordinates).size).toBe(coordinates.length);
+
+  const legend = within(tile.getByRole("list", { name: "Instruments by maturity" }));
+  const observations = [
+    ["Synthetic tranche A", "7.0100", "260 bp"],
+    ["Synthetic tranche B", "7.0100", "261 bp"],
+    ["Synthetic tranche C", "7.01000", "262 bp"],
+  ] as const;
+  for (const [instrument, yieldValue, spread] of observations) {
+    expect(
+      tile.getByRole("img", {
+        name: (name) => name.includes(`${instrument} matures 2030-06-30 at ${yieldValue}%.`),
+      }),
+    ).toBe(figure);
+    const row = legend.getByText(instrument, { exact: true }).closest("li");
+    if (!row) throw new Error(`Missing observation for ${instrument}`);
+    expect(within(row).getByText("7.0%", { exact: true })).toBeVisible();
+    expect(row.querySelector("time")).toHaveAttribute("datetime", "2030-06-30");
+    fireEvent.click(within(row).getByRole("button", { name: `Show sources for ${instrument}` }));
+    const trace = screen.getByRole("dialog");
+    for (const [field, value] of [
+      ["Instrument", instrument],
+      ["Maturity date", "2030-06-30"],
+      ["Yield", yieldValue],
+      ["Spread", spread],
+      ["Quote date", "2025-03-31"],
+      ["Source class", "Last trade"],
+      ["Reporting unit", "%"],
+    ] as const) {
+      const label = within(trace).getByText(field, { selector: "dt", exact: true });
+      const definition = label.nextElementSibling;
+      expect(definition?.tagName).toBe("DD");
+      expect(definition?.textContent).toBe(value);
+    }
+    fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
+  }
+
+  fireEvent.click(tile.getByRole("button", { name: "Table" }));
+  const table = tile.getByRole("table");
+  for (const [instrument, yieldValue, spread] of observations) {
+    const row = within(table).getByRole("row", { name: new RegExp(instrument) });
+    for (const value of ["2030-06-30", yieldValue, spread]) {
+      expect(within(row).getByRole("cell", { name: value, exact: true })).toBeVisible();
+    }
+  }
+});
+
 it("lists two quoted instruments as figures, with no date axis under three points", () => {
   const two = market();
   two.sections = sectionsOf(MARKET.replace(/\| Synthetic senior notes 2031 .*\n/, ""));
