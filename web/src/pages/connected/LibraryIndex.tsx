@@ -21,10 +21,14 @@ import {
   libraryFilterChoices,
   NO_LIBRARY_FILTERS,
   type LibraryFilters,
+  type LibraryTableRow,
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
 import { withSearchText } from "./libraryTable/searchText";
 import { usePinnedIssuers } from "./usePinnedIssuers";
+import { AnalystMark } from "./iq/AnalystMark";
+import { getMarks, useIqInputs, type MarksReply } from "./iq/api";
+import type { IssuerGroup } from "./libraryRows/group";
 
 type LibraryTab = "issuers" | "evidence";
 const tabFromAddress = (): LibraryTab =>
@@ -125,6 +129,47 @@ const scopeChoice = (value: string, label: string, keys: string[]) => ({ value, 
 const SCOPE_FIELDS = ["portfolio", "watchlist"] as const;
 type Scopes = Record<(typeof SCOPE_FIELDS)[number], ReturnType<typeof scopeChoice>[]>;
 
+/** The analyst marks, read once while analyst inputs are on; a failure is logged. */
+function useMarks(enabled: boolean) {
+  const [marks, setMarks] = useState<MarksReply>();
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    getMarks(controller.signal).then(
+      (reply) => {
+        if (!controller.signal.aborted) setMarks(reply);
+      },
+      (failure: unknown) => {
+        if (!controller.signal.aborted) console.error("Could not load the analyst marks", failure);
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [enabled]);
+  return enabled ? marks : undefined;
+}
+
+const ANALYST_CHOICES = [
+  { value: "has", label: "Has analyst view" },
+  { value: "needs", label: "Needs analyst view" },
+];
+
+/** A row's issuer projection: the mark of the latest run of the run the row draws (PD-6). */
+function issuerMarkOf(marks: MarksReply, drawn: string | undefined) {
+  const latest = drawn === undefined ? undefined : marks.runs[drawn]?.latestRun;
+  return latest === undefined ? undefined : marks.issuers[latest];
+}
+
+function byAnalystView(
+  rows: readonly LibraryTableRow[],
+  view: NonNullable<LibraryFilters["analystView"]>,
+  marks: MarksReply,
+  groupOf: ReadonlyMap<string, IssuerGroup>,
+) {
+  return rows.filter((row) => issuerMarkOf(marks, groupOf.get(row.id)?.newest.id)?.[view]);
+}
+
 function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
   const labels = SCOPE_FIELDS.filter((key) => filters[key]).map(
     (key) =>
@@ -137,6 +182,7 @@ function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
     filters.pathway ? `pathway ${filters.pathway}` : "",
     filters.rating ? `rating ${filters.rating}` : "",
     filters.period ? `period ${filters.period}` : "",
+    filters.analystView ? `analyst view ${filters.analystView}` : "",
     ...labels,
   ].filter(Boolean);
   return parts.length
@@ -187,6 +233,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       ) : null,
     [isPinned, pending, toggle],
   );
+  const marks = useMarks(useIqInputs() === true);
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
   // the other filters' choices, and the pathway options, come from every run; the period choices
@@ -216,24 +263,43 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       watchlist: (hideScopes ? [] : (watchlists ?? [])).map((w) =>
         scopeChoice(w.id, w.name, w.issuerKeys ?? (w.kind === "issuers" ? w.items : [])),
       ),
+      analystView: marks ? ANALYST_CHOICES : [],
     }),
-    [allRows, drawnRows, index, hideScopes, watchlists],
+    [allRows, drawnRows, index, hideScopes, watchlists, marks],
   );
-  const effectiveFilters = hideScopes ? { ...filters, portfolio: null, watchlist: null } : filters;
+  const effectiveFilters = {
+    ...filters,
+    ...(hideScopes ? { portfolio: null, watchlist: null } : {}),
+    analystView: marks ? filters.analystView : null,
+  };
   const rows = useMemo(() => {
     const base = filterLibraryRows(drawnRows, { ...filters, pathway: null });
-    if (hideScopes) return base;
+    const viewed =
+      marks && filters.analystView
+        ? byAnalystView(base, filters.analystView, marks, groupOf)
+        : base;
+    if (hideScopes) return viewed;
     const selected = SCOPE_FIELDS.flatMap((field) =>
       filters[field]
         ? [new Set(choices[field].find((option) => option.value === filters[field])?.keys)]
         : [],
     );
     return selected.length
-      ? base.filter(
+      ? viewed.filter(
           ({ coverageKey }) => coverageKey && selected.every((keys) => keys.has(coverageKey)),
         )
-      : base;
-  }, [drawnRows, filters, hideScopes, choices]);
+      : viewed;
+  }, [drawnRows, filters, hideScopes, choices, marks, groupOf]);
+  const renderMark = useMemo<LibraryCellRender["mark"]>(
+    () =>
+      marks
+        ? (folder, place) => {
+            const mark = place === "line" ? marks.runs[folder] : issuerMarkOf(marks, folder);
+            return mark ? <AnalystMark mark={mark} /> : null;
+          }
+        : undefined,
+    [marks],
+  );
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));
 
   const hasFilters = JSON.stringify(effectiveFilters) !== JSON.stringify(NO_LIBRARY_FILTERS);
@@ -288,6 +354,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
           completeness={index.completeness}
           signalState={index.signalState}
           pin={canPin ? renderPin : undefined}
+          mark={renderMark}
         />
       )}
     </div>

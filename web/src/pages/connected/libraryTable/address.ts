@@ -10,11 +10,16 @@ const PARAMS = {
   period: "period",
   portfolio: "portfolio",
   watchlist: "watchlist",
+  analystView: "analyst",
 } as const satisfies Record<keyof LibraryFilters, string>;
 
 /** A saved address from before G-19 writes "all" for no choice; it reads as none. */
 const chosen = (value: string | null) =>
   value === null || value === "" || value === "all" ? null : value;
+
+/** Only the two choices are read; any other value in the address reads as none. */
+const analystChoice = (value: string | null): LibraryFilters["analystView"] =>
+  value === "has" || value === "needs" ? value : null;
 
 export function filtersFromAddress(search: string = window.location.search): LibraryFilters {
   const query = new URLSearchParams(search);
@@ -28,6 +33,7 @@ export function filtersFromAddress(search: string = window.location.search): Lib
     period: chosen(query.get(PARAMS.period)),
     portfolio: chosen(query.get(PARAMS.portfolio)),
     watchlist: chosen(query.get(PARAMS.watchlist)),
+    analystView: analystChoice(query.get(PARAMS.analystView)),
   };
 }
 

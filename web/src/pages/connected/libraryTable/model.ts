@@ -102,6 +102,8 @@ export type LibraryFilters = {
   period: string | null;
   portfolio: string | null;
   watchlist: string | null;
+  /** The analyst-view choice (IQ section 6.4); the Library page applies it from the marks reply. */
+  analystView: "has" | "needs" | null;
 };
 
 export const NO_LIBRARY_FILTERS: LibraryFilters = {
@@ -113,6 +115,7 @@ export const NO_LIBRARY_FILTERS: LibraryFilters = {
   period: null,
   portfolio: null,
   watchlist: null,
+  analystView: null,
 };
 
 export type LibraryGroup = { l1: string; count: number; rows: readonly LibraryTableRow[] };

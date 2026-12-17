@@ -20,6 +20,13 @@ export type LibraryCellRender = {
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
   pin?: (row: LibraryTableRow) => ReactNode;
+  /**
+   * The analyst mark of a folder: the issuer row draws the issuer projection of the issuer's latest
+   * run and a run line draws its own run's (PD-6), so `place` says which.
+   */
+  mark?: (folder: string, place: "issuer" | "line") => ReactNode;
+  /** The folder of the run the row draws, which is not always the issuer's latest. */
+  drawnFolder?: (row: LibraryTableRow) => string;
   /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
   reportFolder?: (row: LibraryTableRow) => string | null;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
@@ -154,6 +161,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             </span>
           )}
           {render.pin?.(display.row)}
+          {render.drawnFolder ? render.mark?.(render.drawnFolder(display.row), "issuer") : null}
         </span>
       )),
     },

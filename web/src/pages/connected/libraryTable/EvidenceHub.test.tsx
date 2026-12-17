@@ -100,7 +100,8 @@ it("defaults to Issuers with R/F/C/M/S chips, issues 368/428/outage, empty-reaso
   await screen.findByRole("row", { name: ridge });
   expect(tab("Issuers")).toHaveAttribute("aria-selected", "true");
   expect(tab("Evidence Hub")).not.toHaveAttribute("aria-controls");
-  expect(fetch).toHaveBeenCalledTimes(1);
+  // The page also reads the analyst-inputs capability once (`/connected/context`).
+  expect(fetch.mock.calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   expect(container.textContent).not.toMatch(/\bCP-[0-9A-Z]+\b|Ridge_10Q\.pdf|WhDeck\.pptx/);
   fireEvent.click(btn("Status & schedule"));
   tone(ridge, "Report: Delivered (Full credit assessment)", "green");
