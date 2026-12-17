@@ -1768,6 +1768,27 @@ async function proveBesideMock(browser, base, mockFile) {
   await Promise.all([mine, mock].map((page) => page.context().close()));
 }
 
+async function proveTraceSpacing(page, name) {
+  await page.evaluate(placeIn, { id: "explainer-trace", fraction: 0.75 });
+  const trace = chapter(page, "trace");
+  const filing = buttonNamed(trace, TRACE_STEPS[2]);
+  await filing.and(trace.locator('button[aria-current="step"]')).waitFor();
+  const shot = path.join(out, `${name}-trace-filing-spacing.png`);
+  await page.screenshot({ path: shot });
+  const table = await trace.getByRole("table", { name: TRACE_STEPS[1], exact: true }).boundingBox();
+  const caption = await filing.boundingBox();
+  const row = await trace.locator(".filing-row").boundingBox();
+  // The filing caption starts at the dotted page's left edge. Both must clear the table.
+  const gap = table && caption && row ? Math.min(caption.x, row.x) - (table.x + table.width) : null;
+  record(
+    name,
+    `Trace table and filing have at least 12 px of horizontal space (measured ${gap})`,
+    true,
+    gap >= 12,
+    shot,
+  );
+}
+
 async function provePages(browser, base, mockFile) {
   for (const viewport of VIEWPORTS) {
     const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
@@ -1779,6 +1800,7 @@ async function provePages(browser, base, mockFile) {
     await proveShell(page, viewport, problems);
     await proveSignIn(page, viewport.name);
     await proveInvite(page, viewport.name);
+    if (isWide(page)) await proveTraceSpacing(page, viewport.name);
     record(
       viewport.name,
       "no sideways scroll after the states",

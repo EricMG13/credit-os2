@@ -6,6 +6,8 @@ import { createDrawing, type Drawing } from "./drawing";
 import { dotReads, recordGl, sameReads } from "./glRecorder";
 import * as scenes from "./scenes";
 import type { Light, SceneName } from "./scenes";
+import { dims } from "./scenes/grid";
+import { traceGeo } from "./scenes/trace";
 import * as still from "./still";
 
 installDoubles();
@@ -269,6 +271,32 @@ it("trace has the left-hand glyph with blank pixels and with no 2D context", () 
   const withoutContext = sceneDots("trace", WIDTH, HEIGHT);
   expect(withoutContext).toEqual(blankPixels);
   expectTrace(litDots(withoutContext), WIDTH, HEIGHT);
+});
+
+it("keeps the Trace calculation and filing apart at 1024 × 1366", () => {
+  const width = 1024;
+  const height = 1366;
+  const cell = height / 150;
+  const contentRight = width - 40;
+  const { tx, tw, px, pw, ph, y } = traceGeo(dims(width, height));
+  const tableRight = tx + tw;
+
+  expect(px - tableRight).toBeGreaterThanOrEqual(cell - 1e-6);
+  expect(px).toBeGreaterThanOrEqual(40);
+  expect(pw).toBeGreaterThan(0);
+  expect(ph).toBeGreaterThan(0);
+  expect(px + pw).toBeCloseTo(contentRight, 5);
+  expect(y - ph / 2).toBeGreaterThanOrEqual(0);
+  expect(y + ph / 2).toBeLessThanOrEqual(height);
+
+  // At the page's middle, the mock's two vertical borders are static with light 0.4.
+  const borders = litDots(sceneDots("trace", width, height)).filter(
+    (dot) => Math.abs(dot.light - 0.4) < 0.001 && dot.phase < 0 && Math.abs(dot.y - y) <= cell,
+  );
+  expect(borders.length).toBeGreaterThan(0);
+  const xs = borders.map(({ x }) => x);
+  expect(Math.min(...xs)).toBeGreaterThan(tableRight);
+  expect(Math.abs(Math.max(...xs) - contentRight)).toBeLessThanOrEqual(cell);
 });
 
 it("grows the trace head across three steps and clamps it at the endpoints", () => {
