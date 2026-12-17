@@ -69,13 +69,14 @@ async function choose(label: string, option: string) {
 }
 
 describe("Library batch findings", () => {
-  it("C1-008 shows delivery state and sector instead of the raw issuer ID", async () => {
+  it("C1-008 shows delivery state and sector group instead of the raw issuer ID", async () => {
     reply(library);
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Northbridge/ }));
     expect(row.getByText("Unverified")).toBeVisible();
-    // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
-    expect(row.getByText("Sector not known")).toBeVisible();
+    // G-19: the sector header is the RV book's, not the run's; this reply carries no RV book.
+    expect(screen.getByRole("button", { name: "Sector not known (1)" })).toBeVisible();
     expect(document.body).not.toHaveTextContent("raw-north-key");
   });
 

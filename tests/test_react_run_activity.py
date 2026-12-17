@@ -2,6 +2,7 @@ import hashlib
 import json
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -871,3 +872,132 @@ def test_news_pack_and_retained_run_emits_no_spurious_unknown_warnings(
     monkeypatch.setattr(ra, "module_outputs", spy_module_outputs)
     reply(std_layout, "case-np")
     assert standard_calls == 1
+
+
+def test_standard_module_outputs_delegates_and_matches_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import Any
+
+    from deploy_workflow.run_events import append_event
+    from react_frontend import run_activity as ra
+    from react_frontend import run_metadata
+
+    def sha(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    record = runs.Record(
+        id="std-case",
+        folder="std-case",
+        pathway="credit_snapshot",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        issuer_id="iss",
+        issuer_name="Issuer",
+        as_of="2026-12-08",
+    )
+    runs.save(layout, record)
+    directory = layout.runs / "std-case"
+    directory.mkdir(parents=True)
+    instr = "Recorded instructions."
+    raw = b"# CP-0\n\n## Findings\n\n### Bottom line\nClean source set.\n"
+    run_meta: dict[str, Any] = {
+        "run_id": f"iss-2026-12-08-credit_snapshot-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "iss",
+        "issuer_name": "Issuer",
+        "as_of": "2026-12-08",
+        "pathway": "credit_snapshot",
+        "requested_modules": ["CP-0"],
+    }
+    workflow: dict[str, Any] = {
+        "run": run_meta,
+        "instructions": {"CP-0": {"path": "instructions/CP-0.md", "sha256": sha(instr.encode())}},
+        "sources": {"filing.txt": {"path": "inputs/filing.txt", "sha256": "a" * 64}},
+        "retained_handoffs": {},
+    }
+    (directory / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+    inputs: dict[str, Any] = {
+        "run": run_meta,
+        "module_id": "CP-0",
+        "instructions": instr,
+        "sources": {"filing.txt": "a" * 64},
+        "handoffs": {},
+        "retained_response_sha256": None,
+    }
+    fp = sha(json.dumps(inputs, sort_keys=True).encode())
+    mod_dir = directory / "requests" / "CP-0" / fp
+    mod_dir.mkdir(parents=True)
+    (mod_dir / "1.request.json").write_text(
+        json.dumps({**inputs, "attempt": 1, "feedback": []}), encoding="utf-8"
+    )
+    (mod_dir / "1.response.md").write_bytes(raw)
+    (mod_dir / "1.review.json").write_text(
+        json.dumps({"response_sha256": sha(raw), "issues": []}), encoding="utf-8"
+    )
+    append_event(directory, "module_started", module="CP-0")
+    append_event(directory, "module_accepted", module="CP-0")
+
+    policy = Mock(wraps=run_metadata._module_outputs_with_policy)
+    monkeypatch.setattr(run_metadata, "_module_outputs_with_policy", policy)
+    activity_outputs = ra._module_outputs(directory, record)
+    resolve_standard = run_metadata._resolve_module_outputs
+    standard_calls = sum(c.args[2] is resolve_standard for c in policy.call_args_list)
+    assert standard_calls == 1
+    assert activity_outputs == [
+        {
+            "module": "CP-0",
+            "assessment": "readable",
+            "provenance": "new-response",
+            "response_sha256": sha(raw),
+        }
+    ]
+    assert activity_outputs == run_metadata.module_outputs(directory, record)
+
+
+def test_module_outputs_invokes_spy_when_both_activity_and_metadata_patched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.run_events import EVENTS
+    from react_frontend import run_activity as ra
+    from react_frontend import run_metadata
+
+    record = runs.Record(
+        id="spy-case",
+        folder="spy-case",
+        pathway="credit_snapshot",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        issuer_id="iss",
+        issuer_name="Issuer",
+        as_of="2026-12-08",
+    )
+    directory = tmp_path / "spy-case"
+    directory.mkdir()
+    run_meta = {
+        "run_id": f"iss-2026-12-08-credit_snapshot-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "iss",
+        "issuer_name": "Issuer",
+        "as_of": "2026-12-08",
+        "pathway": "credit_snapshot",
+    }
+    (directory / "workflow.json").write_text(
+        json.dumps({"run": run_meta, "instructions": {}}), encoding="utf-8"
+    )
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+    (directory / EVENTS).write_text("", encoding="utf-8")
+
+    calls = 0
+    real_module_outputs = ra.module_outputs
+
+    def spy(dir_path: Path, rec: runs.Record) -> list[dict[str, str | None]] | None:
+        nonlocal calls
+        calls += 1
+        return real_module_outputs(dir_path, rec)
+
+    monkeypatch.setattr(ra, "module_outputs", spy)
+    monkeypatch.setattr(run_metadata, "module_outputs", spy)
+    assert ra._module_outputs(directory, record) == []
+    assert calls == 1
