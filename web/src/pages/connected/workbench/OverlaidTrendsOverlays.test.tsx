@@ -90,7 +90,7 @@ it.each([true, false])("splits forecast paths with shared start = %s", async (sh
   const request = openTrends((request) => ({
     data: request.includeForecast ? { periods, series } : actual,
   }));
-  await screen.findByTestId("paired-delta-card");
+  await screen.findAllByTestId("series-path");
   expect(request().includeForecast).toBeUndefined();
   const toggle = button("Show forecast");
   fireEvent.click(toggle);
