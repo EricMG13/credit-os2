@@ -1,5 +1,6 @@
 // Reported EBITDA to Adj. EBITDA as a waterfall. Unrealised and unclassified add-backs sit below,
 // apart from Adj. EBITDA, with Structuring EBITDA.
+import { useContext } from "react";
 import {
   Bar,
   BarChart,
@@ -11,7 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import type { BarShapeProps } from "recharts";
-import type { SnapshotPayload } from "../types";
+import { NEEDS_ADD_BACK_IDS, type SnapshotPayload } from "../types";
 import {
   AXIS,
   CHART_HEIGHT,
@@ -22,6 +23,7 @@ import {
   GRID,
   parseNum,
 } from "./ChartPrimitives";
+import { TraceContext } from "./TraceButton";
 
 // One ranged bar per step. The tone is never called `fill`: Recharts copies a datum's own `fill`
 // onto its bar.
@@ -84,8 +86,13 @@ function Memo({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
 }
 
 export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
+  const { mode } = useContext(TraceContext);
   const data = bars(bridge);
-  const gap = <Empty>{bridge.gapReason ?? "EBITDA bridge unavailable"}</Empty>;
+  const gapText =
+    mode === "reader" && bridge.gapReason === NEEDS_ADD_BACK_IDS
+      ? "The split between realised and unrealised add-backs is unavailable."
+      : (bridge.gapReason ?? "EBITDA bridge unavailable");
+  const gap = <Empty>{gapText}</Empty>;
   const ok = data.length > 0 && bridge.gapReason === null;
   return (
     <ChartPanel
