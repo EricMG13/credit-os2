@@ -120,7 +120,9 @@ export async function checkDesignGrillCustomPicker({ context, endpoint, artifact
       });
       const legal = page.getByRole("button", { name: /^Legal documents\b/u });
       if ((await legal.getAttribute("aria-expanded")) === "false") await legal.click();
-      await page.getByLabel("Legal documents", { exact: true }).selectOption("none");
+      await page
+        .getByRole("combobox", { name: "Legal documents", exact: true })
+        .selectOption("none");
       const nextSummary = page.waitForRequest(
         (request) =>
           request.method() === "POST" &&
