@@ -2,11 +2,19 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
-from deploy_workflow.iq.feeds import Feed, Obligation, Observation, ReadFailed, ReadOk, SeriesId
+from deploy_workflow.iq.feeds import (
+    Feed,
+    Obligation,
+    Observation,
+    ReadFailed,
+    ReadOk,
+    SeriesId,
+    freshness_view,
+)
 from deploy_workflow.iq.values import InvalidValue
 
 LIVE = frozenset({"recorded_feed"})
@@ -201,6 +209,25 @@ def test_k4_return_is_tested_whatever_came_before(monitors):
     assert scenario.tick(at(17), *points, (17, "7.5")).alerts == ()
 
 
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        (((15, "6.0"), (16, "7.0"), (17, "4.0")), ()),
+        (
+            ((15, "6.0"), (16, "4.0"), (17, "7.0")),
+            (("breach_on_return", day(17), "7.0", True),),
+        ),
+    ],
+)
+def test_return_tests_only_the_latest_observation_in_a_batch(monitors, points, expected):
+    scenario = Scenario(monitors)
+    scenario.tick(T0, (14, "4.0"))
+    assert kinds(scenario.tick(at(15, 19))) == ("no_data",)
+    result = scenario.tick(at(17), (14, "4.0"), *points)
+    assert tuple(map(value_fields, result.alerts)) == expected
+    assert deadline(result.state) == (day(18), at(18, 18), None)
+
+
 def test_k4b_skipped_tick_raises_no_data_then_the_return(monitors):
     scenario = Scenario(monitors)
     assert kinds(scenario.tick(T0, (14, "6.0"))) == ("breach_at_set",)
@@ -283,6 +310,14 @@ def test_k7_failed_and_empty_reads_keep_the_last_value(monitors):
     assert failed.state.last_attempt_failed == "source_error"
     assert failed.state.last_success_at == T0
     assert failed.state.last_value == "4.0"
+    freshness = freshness_view(
+        scenario.feed.kind,
+        failed.state.next_expected_at,
+        failed.state.open_gap,
+        failed.state.last_attempt_failed is not None,
+        at(15),
+    )
+    assert freshness == "read_failed"
     empty = scenario.tick(at(15, 12))
     assert empty.alerts == empty.recorded == ()
     assert empty.state.last_attempt_failed is None
@@ -295,6 +330,29 @@ def test_k7_failed_and_empty_reads_keep_the_last_value(monitors):
         (day(14), "4.0", at(15, 12), "source_error"),
         ("overdue", True, at(15, 18, 1)),
     )
+
+
+def test_no_data_uses_evaluation_time_after_an_earlier_read(monitors):
+    scenario = Scenario(monitors)
+    scenario.tick(T0, (14, "6.0"))
+    now = at(15, 19)
+    result = scenario.tick(at(15), (14, "6.0"), now=now)
+    (alert,) = result.alerts
+    assert (alert.kind, alert.gap_expected_at) == ("no_data", at(15, 18))
+    assert (alert.raised_at, alert.freshness) == (now, "overdue")
+
+
+def test_replacement_schedule_receives_read_time(monitors):
+    feed = recorded_feed()
+    schedule = Mock(spec=recorded_daily, wraps=recorded_daily())
+    scenario = Scenario(monitors, feed=replace(feed, schedule=schedule))
+    scenario.tick(T0, (14, "4.0"))
+    scenario.tick(at(15), (14, "4.0"), (15, "4.1"), now=at(15, 10))
+    assert schedule.next_obligation.call_args_list == [
+        call(None, T0, None),
+        call(day(14), T0, T0),
+        call(day(15), T0, at(15)),
+    ]
 
 
 def test_k8_run_figures_feed_has_no_clock(monitors):
@@ -399,6 +457,11 @@ def test_r3_refusals(monitors):
         with pytest.raises(InvalidValue):
             monitors.evaluate(**(inputs | changes))
 
+    for known in ({day(13): 5.0}, {"2026-12-14": "6.0"}, {T0: "6.0"}):
+        with pytest.raises(InvalidValue) as error:
+            monitors.evaluate(**(inputs | {"known": known, "reading": ReadOk((), T0)}))
+        assert error.value.field == "known"
+
     schedule = Mock(spec=recorded_daily)
     feed = replace(scenario.feed, schedule=schedule)
     for obligation in (Obligation(day(14), at(15, 18)), Obligation(day(15), at(14, 18))):
@@ -408,6 +471,22 @@ def test_r3_refusals(monitors):
         assert error.value.field == "schedule"
     assert scenario.known == {}
     assert monitors.evaluate(**inputs).state.last_value == "6.0"
+
+
+def test_last_condition_refuses_integer_zero(monitors):
+    scenario = Scenario(monitors)
+    scenario.tick(T0, (14, "4.0"))
+    with pytest.raises(InvalidValue) as error:
+        replace(scenario.state, last_condition=0)
+    assert error.value.field == "last_condition"
+
+
+def test_dated_feed_refuses_a_state_without_an_obligation(monitors):
+    scenario = Scenario(monitors)
+    scenario.state = replace(scenario.state, next_data_from=None, next_expected_at=None)
+    with pytest.raises(InvalidValue) as error:
+        scenario.tick(at(14, 19))
+    assert error.value.field == "state"
 
 
 def test_back_filled_date_is_recorded_and_silent(monitors):

@@ -22,23 +22,46 @@ VALUES = st.sampled_from(("4.9", "5.0", "5.1"))
 
 
 @settings(max_examples=200, deadline=None)
-@given(st.lists(st.one_of(st.none(), st.just("failure"), VALUES), max_size=10))
-def test_one_no_data_per_gap(monitors, actions):
+@given(
+    st.sampled_from((9, 18, 19)),
+    st.lists(
+        st.tuples(
+            st.sampled_from((9, 18, 19)),
+            st.integers(0, 2),
+            st.one_of(st.none(), st.just("failure"), st.lists(VALUES, min_size=1, max_size=3)),
+        ),
+        max_size=10,
+    ),
+)
+def test_one_no_data_per_gap(monitors, return_hour, actions):
     scenario = Scenario(monitors)
     scenario.tick(T0)
     alerts = list(scenario.tick(at(14, 18, 1)).alerts)
     assert scenario.tick(at(14, 19)).alerts == ()
-    for d, action in enumerate(actions, 15):
+    points = [(14, "4.0"), (15, "6.0")]
+    alerts.extend(scenario.tick(at(17, return_hour), *points).alerts)
+    expected = {at(14, 18), at(16, 18)}
+    due_day = 16
+    for d, (hour, lag, action) in enumerate(actions, 18):
+        when = at(d, hour)
+        # Each elapsed deadline counts once, even when this read supplies the data.
+        if when > at(due_day, 18):
+            expected.add(at(due_day, 18))
         if action == "failure":
-            result = scenario.fail(at(d, 19))
+            result = scenario.fail(when)
         elif action is None:
-            result = scenario.tick(at(d, 19))
+            result = scenario.tick(when)
         else:
-            result = scenario.tick(at(d, 19), (d, action))
+            newest = d - lag
+            first = newest - len(action) + 1
+            points.extend((n, value) for n, value in enumerate(action, first) if n >= due_day)
+            due_day = points[-1][0] + 1
+            if when > at(due_day, 18):
+                expected.add(at(due_day, 18))
+            result = scenario.tick(when, *points)
         alerts.extend(result.alerts)
     gaps = [alert.gap_expected_at for alert in alerts if alert.kind == "no_data"]
-    assert gaps and gaps[0] == at(14, 18)
-    assert None not in gaps
+    assert set(gaps) == expected
     assert len(gaps) == len(set(gaps))
 
 
@@ -56,8 +79,9 @@ def test_reevaluation_raises_nothing(monitors, first, newest, late):
 
 
 @settings(max_examples=200, deadline=None)
-@given(st.lists(VALUES, min_size=2, max_size=6), st.booleans(), st.integers(1, 5))
-def test_split_equals_whole_from_an_established_state(monitors, values, two_day, split_at):
+@given(st.lists(VALUES, min_size=2, max_size=6), st.booleans(), st.data())
+def test_split_equals_whole_from_an_established_state(monitors, values, two_day, data):
+    split_at = data.draw(st.integers(1, len(values) - 1), label="split position")
     schedule = recorded_two_day if two_day else recorded_daily
     whole = Scenario(monitors, feed=recorded_feed(schedule))
     split = Scenario(monitors, feed=recorded_feed(schedule))
