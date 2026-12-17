@@ -7,7 +7,8 @@
 // and CP-NEWS started and not accepted. CP-1A (which reads CP-0 only) starts as soon as CP-0 is
 // accepted, before CP-1 is: the order a run without a limit starts modules in. Nothing here works out a module's state: the running
 // service reads the log (`run_events.progress`) and answers the activity route.
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const PARALLEL_RUN_ID = "20261214-090000-01";
@@ -94,6 +95,118 @@ export async function writeParallelRun(workspace, pid, now = new Date()) {
       2,
     ),
   );
+}
+
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+
+// The request receipt hashes Python's sorted JSON form. This fixture contains ASCII objects.
+function requestJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  const entries = Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}: ${requestJson(value[key])}`);
+  return `{${entries.join(", ")}}`;
+}
+
+async function writeHybridResponses(directory, run, damaged) {
+  const graph = {
+    "CP-0": [],
+    "CP-1": ["CP-0"],
+    "CP-1A": ["CP-0"],
+    "CP-5QL1": ["CP-0", "CP-1", "CP-1A"],
+    "CP-2": ["CP-0", "CP-1", "CP-1A"],
+    "CP-5QL2": ["CP-2"],
+    "CP-5": ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-5QL1", "CP-5QL2"],
+  };
+  const pins = {};
+  const hashes = {};
+  for (const [module, producers] of Object.entries(graph)) {
+    const audit = module.startsWith("CP-5QL");
+    const instructions = audit ? "CP-5 layer audit contract v1." : "Synthetic response fixture.";
+    const inputs = {
+      run,
+      module_id: module,
+      instructions,
+      sources: {},
+      handoffs: Object.fromEntries(producers.map((producer) => [producer, hashes[producer]])),
+      retained_response_sha256: null,
+    };
+    const folder = path.join(directory, "requests", module, sha(requestJson(inputs)));
+    const raw = audit
+      ? "### Audit findings\n\n| # | Module | Severity | Finding | Quoted text |\n" +
+        "| --- | --- | --- | --- | --- |\n" +
+        `| 1 | ${producers.at(-1)} | Minor | Add supporting detail. | Synthetic response. |\n`
+      : `# ${module}\n\n## Findings\n\n### Bottom line\nSynthetic response.\n`;
+    pins[module] = { sha256: sha(instructions) };
+    hashes[module] = sha(raw);
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "1.request.json"), JSON.stringify({ ...inputs, attempt: 1 }));
+    await writeFile(path.join(folder, "1.response.md"), module === damaged ? "changed audit" : raw);
+    await writeFile(
+      path.join(folder, "1.review.json"),
+      JSON.stringify({ response_sha256: hashes[module], issues: [] }),
+    );
+  }
+  await writeFile(path.join(directory, "identity.json"), JSON.stringify({ run }));
+  const workflow = { run, instructions: pins, sources: {}, execution: "synthetic" };
+  await writeFile(path.join(directory, "workflow.json"), JSON.stringify(workflow));
+  return hashes;
+}
+
+export async function writeParallelOutcome(workspace, outcome, damaged) {
+  const state = path.join(workspace, "_engine", "state", `${PARALLEL_RUN_ID}.json`);
+  const directory = path.join(workspace, "_engine", "runs", PARALLEL_RUN_ID);
+  const record = JSON.parse(await readFile(state, "utf8"));
+  const at = stamp(new Date());
+  const events = [{ event: "launch_started", modules_at_once: 2 }];
+  const hybrid = outcome === "hybrid";
+  if (!hybrid) await rm(path.join(directory, "workflow.json"), { force: true });
+  let hashes = {};
+  if (hybrid) {
+    const run = {
+      run_id: `${record.issuer_id}-${record.as_of}-${record.pathway}-copilot-sol-medium`,
+      issuer_id: record.issuer_id,
+      issuer_name: record.issuer_name,
+      pathway: record.pathway,
+      as_of: record.as_of,
+    };
+    hashes = await writeHybridResponses(directory, run, damaged);
+    for (const module of Object.keys(hashes)) {
+      events.push({ event: "module_started", module }, { event: "module_accepted", module });
+    }
+  } else if (outcome === "legacy-open-audit") {
+    for (const module of ["CP-0", "CP-1", "CP-1A"]) {
+      events.push({ event: "module_started", module }, { event: "module_accepted", module });
+    }
+    events.push(
+      { event: "module_started", module: "CP-5QL1" },
+      { event: "module_started", module: "CP-2" },
+      // A legacy stop did not name the module that failed.
+      { event: "stopped", reason: "checker" },
+    );
+  } else {
+    events.push(
+      { event: "module_started", module: "CP-0" },
+      { event: "module_accepted", module: "CP-0" },
+      { event: "module_started", module: "CP-1" },
+      { event: "module_started", module: "CP-1A" },
+      { event: "draft_rejected", module: "CP-1A" },
+      { event: "draft_rejected", module: "CP-1A" },
+      ...(outcome === "legacy-cutoff"
+        ? Array.from({ length: 76 }, () => ({ event: "changes_not_produced" }))
+        : []),
+      { event: "stopped", reason: "checker", ...(outcome === "stopped" && { module: "CP-1" }) },
+    );
+  }
+  await writeFile(
+    path.join(directory, "events.jsonl"),
+    events.map((event) => JSON.stringify({ at, ...event })).join("\n") + "\n",
+  );
+  record.status = hybrid ? "running" : "failed";
+  record.reason = hybrid ? "" : "stopped: checker";
+  record.ended_at = hybrid ? "" : at;
+  await writeFile(state, JSON.stringify(record));
+  return hashes;
 }
 
 // The run record and the run folder this fixture wrote, and nothing else.

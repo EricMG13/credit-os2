@@ -255,6 +255,8 @@ export type ConnectedRun = {
   held_reason?: string;
   /** The recorded cause of the engine's last stop; absent from an older service. */
   stopped_by?: string;
+  /** The recorded analytical cause, or null for an authoritative stop without one. */
+  stopped_module?: string | null;
   /** Exact non-ready items in the approved summary; null/absent for historical records. */
   approved_summary_limits?: ReadinessItem[] | null;
   /** Existing accepted-response records, not a claim about paid calls or analytical completion. */
