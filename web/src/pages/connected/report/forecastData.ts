@@ -277,8 +277,10 @@ function scenarioMatchKey(group: string): string {
 const PLAIN_NUMBER = /^-?[\d,]+(?:\.\d+)?$/u;
 
 function cleanDecimal(raw: string): string | null {
-  const stripped = raw.replaceAll("−", "-").replace(/,/gu, "").trim();
-  return PLAIN_NUMBER.test(stripped) && readDecimal(stripped) ? stripped : null;
+  // Validate the written text first: readDecimal's strict thousands grouping must see the commas,
+  // so "1,5" or "12,34" is a gap, never a different number.
+  const written = raw.replaceAll("−", "-").trim();
+  return PLAIN_NUMBER.test(written) && readDecimal(written) ? written.replace(/,/gu, "") : null;
 }
 
 function activeModuleEntry(
