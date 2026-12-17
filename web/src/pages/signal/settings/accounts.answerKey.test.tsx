@@ -46,8 +46,7 @@ type ScopedQueries = {
   getByText: (text: string) => HTMLElement;
 };
 const scopeTo = (element: HTMLElement): ScopedQueries => within(element);
-const resetButton = (scope: ScopedQueries) =>
-  scope.getByRole("button", { name: "Reset passcode" });
+const resetButton = (scope: ScopedQueries) => scope.getByRole("button", { name: "Reset passcode" });
 const newCode = () => [0, 1, 2].map(() => randomBytes(2).toString("hex").toUpperCase()).join("-");
 
 async function fillInvite(email: string) {
