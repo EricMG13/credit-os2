@@ -47,7 +47,6 @@ const lookupLatest = () =>
 
 const purposeView = (pathway: string, synthetic = true) =>
   ({
-    caps: { custom: "50", credit_snapshot: "30" },
     run: { pathway, run_type: "research", case_kind: "synthetic" },
     earnings: false,
     level: "advanced",
@@ -164,7 +163,6 @@ describe("M3 (E-ST-04): the nameless local slot", () => {
 describe("L4 (E-ST-05): the review-only span", () => {
   const review = {
     id: "sub-1",
-    cap: "30",
     attachmentNames: {},
     answers: {
       context: {
@@ -189,8 +187,6 @@ describe("L4 (E-ST-05): the review-only span", () => {
         checksComplete
         error=""
         submitUncertain={false}
-        capText="USD 30.00"
-        capAvailable
         synthetic={false}
         ready="ready"
         onAccept={vi.fn()}
@@ -215,7 +211,7 @@ describe("L4 (E-ST-05): the review-only span", () => {
   it("removes Copilot jargon from PREFLIGHT_GUIDANCE and IntakePanels readiness row", () => {
     expect(PREFLIGHT_GUIDANCE).toContain("Paid Submit needs a verified model and effort.");
     expect(PREFLIGHT_GUIDANCE).not.toMatch(/verified Copilot/i);
-    expect(STEP_GUIDANCE.purpose).toMatch(/USD cap|maximum spend/i);
+    expect(STEP_GUIDANCE.purpose).not.toMatch(/USD|cap|spend/i);
     const view = {
       ...purposeView("credit_snapshot", false),
       step: "documents",
@@ -259,8 +255,6 @@ describe("L4 (E-ST-05): the review-only span", () => {
         approved={false}
         checksComplete
         submitUncertain={false}
-        capText="USD 30.00"
-        cap={30}
         synthetic={false}
         view={view}
         folderInput={{ current: null }}
@@ -280,8 +274,7 @@ describe("L4 (E-ST-05): the review-only span", () => {
     );
     const rail = screen.getByRole("complementary", { name: "Readiness" });
     expect(within(rail).getByText("Verified model and effort")).toBeVisible();
-    expect(rail.textContent).not.toMatch(/Copilot/i);
-    expect(within(rail).getByText(/set at Step 2/i)).toBeVisible();
+    expect(rail.textContent).not.toMatch(/Copilot|USD|Spending cap/i);
   });
 });
 

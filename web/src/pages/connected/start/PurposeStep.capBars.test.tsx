@@ -1,13 +1,16 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { PurposeFields } from "./PurposeStep";
 import type { IntakeView } from "./intake";
 
 afterEach(cleanup);
 
-it("draws a cap bar on the Custom card and none on a pathway with no cap", () => {
+it("renders zero cap or depth bars and shows durations", () => {
   const view = {
-    caps: { lite_credit_assessment: "20", credit_snapshot: "30", custom: "50" },
+    profiles: {
+      lite_credit_assessment: { typical_minutes: 25, depth: 2 },
+      credit_snapshot: { typical_minutes: 85, depth: 4 },
+    },
     modules: [],
     run: { pathway: "custom", run_type: "research", case_kind: "public" },
     synthetic: false,
@@ -20,11 +23,15 @@ it("draws a cap bar on the Custom card and none on a pathway with no cap", () =>
     changeLevel: () => undefined,
   } as unknown as IntakeView;
   render(<PurposeFields view={view} />);
-  const card = (name: string) => screen.getByRole("radio", { name }).closest("label");
-  const fill = (name: string) => card(name)?.querySelector<HTMLElement>("[data-part=cap-fill]");
-  expect(fill("Custom selection")?.style.width).toBe("100%");
-  expect(fill("Full credit assessment")?.style.width).toBe("60%");
-  expect(fill("Lite credit assessment")?.style.width).toBe("40%");
-  expect(card("Credit screening")).toHaveTextContent("Cap unavailable");
-  expect(fill("Credit screening")).toBeNull();
+  expect(
+    document.querySelectorAll("[data-part=cap-track], [data-part=cap-fill], [data-part=depth]"),
+  ).toHaveLength(0);
+  expect(document.body.textContent).not.toMatch(/USD|Cap|Spending cap/i);
+  const card = (name: string) =>
+    screen.getByRole("radio", { name }).closest("label") as HTMLElement;
+  expect(within(card("Lite credit assessment")).getByText("~25 min")).toBeVisible();
+  expect(within(card("Full credit assessment")).getByText("~1 h 25 min")).toBeVisible();
+  expect(within(card("Credit screening")).getByText("Not yet timed")).toBeVisible();
+  expect(within(card("Custom selection")).getByText("Time varies")).toBeVisible();
+  expect(within(card("Custom selection")).getByText("Your own modules")).toBeVisible();
 });

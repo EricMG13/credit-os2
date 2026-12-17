@@ -65,19 +65,7 @@ afterEach(() => {
 });
 
 describe("Library Table W-03 fixes", () => {
-  it("exposes horizontal scroll affordance when table overflows right (e.g. 1968px in 1320px)", async () => {
-    let scrollLeft = 0;
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1320);
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      return this.getAttribute("aria-label") === "Library" ? 1968 : 1320;
-    });
-    vi.spyOn(HTMLElement.prototype, "scrollLeft", "get").mockImplementation(() => scrollLeft);
-    vi.spyOn(HTMLElement.prototype, "scrollLeft", "set").mockImplementation((v: number) => {
-      scrollLeft = v;
-    });
-
+  it("switches views with Segmented and zero legacy horizontal scroll buttons", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(Response.json(reply()))),
@@ -85,12 +73,12 @@ describe("Library Table W-03 fixes", () => {
 
     render(<ReportLibrary />);
     const region = await screen.findByRole("region", { name: "Library" });
-    expect(region.closest("[data-scroll-right]")).toHaveAttribute("data-scroll-right", "true");
-    const scrollBtn = await screen.findByRole("button", { name: /Scroll columns right/i });
-    expect(scrollBtn).toBeVisible();
+    expect(region.closest("[data-scroll-right]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Scroll columns/i })).toBeNull();
 
-    fireEvent.click(scrollBtn);
-    expect(scrollLeft).toBeGreaterThan(0);
+    const switcher = screen.getByRole("group", { name: "Library table view" });
+    fireEvent.click(within(switcher).getByRole("button", { name: "Status & schedule" }));
+    expect(screen.getByRole("columnheader", { name: /Latest run/ })).toBeVisible();
   });
 
   it("expands and collapses an issuer row on inline row click without hijacking interactive links/buttons", async () => {
@@ -105,8 +93,8 @@ describe("Library Table W-03 fixes", () => {
     );
     if (!row) throw new Error("Missing issuer row");
 
-    // Click non-interactive cell text ("Automotive & Components")
-    fireEvent.click(within(row).getByText("Automotive & Components"));
+    // Click non-interactive Rating cell text ("BB")
+    fireEvent.click(within(row).getByText("BB"));
     expect(screen.getByRole("button", { name: /Hide runs of Allison Transmission/ })).toBeVisible();
 
     // Clicking the link inside the row must NOT collapse the expanded runs
@@ -115,11 +103,11 @@ describe("Library Table W-03 fixes", () => {
     expect(screen.getByRole("button", { name: /Hide runs of Allison Transmission/ })).toBeVisible();
 
     // Clicking non-interactive cell again collapses it
-    fireEvent.click(within(row).getByText("Automotive & Components"));
+    fireEvent.click(within(row).getByText("BB"));
     expect(screen.getByRole("button", { name: /Show runs of Allison Transmission/ })).toBeVisible();
   });
 
-  it("renders accessible inline legend and tooltips explaining [R][F][C][M][S] badges", async () => {
+  it("renders inline legend and tooltips for [R][F][C][M][S] in Status & schedule", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(Response.json(reply()))),
@@ -127,11 +115,14 @@ describe("Library Table W-03 fixes", () => {
 
     render(<ReportLibrary />);
     await screen.findByRole("rowheader", { name: /Allison Transmission/ });
+    fireEvent.click(screen.getByRole("button", { name: "Status & schedule" }));
 
     const legend = screen.getByRole("group", { name: /Stage badge legend/i });
-    for (const label of ["Report", "Forecast", "Covenants", "Market", "Signal"]) {
-      expect(within(legend).getByText(new RegExp(label))).toBeVisible();
+    for (const label of ["R Report", "F Forecast", "C Covenants", "M Market", "S Signal"]) {
+      expect(within(legend).getByRole("button", { name: label })).toBeVisible();
     }
+    const report = within(legend).getByRole("button", { name: "R Report" });
+    expect(report).toHaveAccessibleDescription("Published credit report readiness");
     const rChip = screen.getByRole("button", { name: /Report: Delivered/ });
     expect(within(rChip).getByText("R")).toHaveAttribute(
       "title",

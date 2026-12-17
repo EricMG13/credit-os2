@@ -359,6 +359,89 @@ def test_writer_rejects_origin_main_moving_after_approval(
         dev_dispatch.validate_worktree(root, base_sha)
 
 
+_MAIN_SHA = "1123456789abcdef0123456789abcdef01234567"
+_IQ_ALL_SHA = "2123456789abcdef0123456789abcdef01234567"
+_OTHER_SHA = "3123456789abcdef0123456789abcdef01234567"
+
+
+def _patch_base_refs(
+    monkeypatch: pytest.MonkeyPatch, root: Path, refs: dict[str, str | None]
+) -> None:
+    """Patch git so each ref resolves to its SHA, or fails (None); root is the primary worktree."""
+    import subprocess
+
+    from tools import dev_dispatch
+
+    def output(command: list[str], **_kwargs: object) -> str:
+        if "--show-toplevel" in command:
+            return str(root)
+        if "get-url" in command:
+            return "https://github.com/EricMG13/credit-os2.git"
+        if "--git-common-dir" in command:
+            return "/shared/credit-os2/.git"
+        if "worktree" in command:
+            return f"worktree {root}\n"
+        return ""
+
+    def run_git(
+        _cwd: Path, *args: str, check: bool, timeout: int | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        ref = args[-1]
+        sha = refs.get(ref)
+        if args[0] == "rev-parse" and ref in refs:
+            return subprocess.CompletedProcess(
+                list(args), 0 if sha else 1, f"{sha}\n" if sha else "", ""
+            )
+        return subprocess.CompletedProcess(list(args), 1, "", "")
+
+    monkeypatch.setattr(dev_dispatch.subprocess, "check_output", output)
+    monkeypatch.setattr(dev_dispatch, "_run_git", run_git)
+
+
+def test_base_equal_to_origin_iq_all_passes_the_base_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": _IQ_ALL_SHA})
+    with pytest.raises(ValueError, match="writers must run in a separate Credit OS2 worktree"):
+        dev_dispatch.validate_worktree(root, _IQ_ALL_SHA)
+
+
+def test_base_equal_to_neither_ref_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": _IQ_ALL_SHA})
+    with pytest.raises(ValueError, match="origin/main moved"):
+        dev_dispatch.validate_worktree(root, _OTHER_SHA)
+
+
+def test_unresolvable_iq_all_with_unmatched_base_raises_value_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": None})
+    with pytest.raises(ValueError, match="origin/main moved"):
+        dev_dispatch.validate_worktree(root, _OTHER_SHA)
+
+
+def test_base_equal_to_origin_main_passes_when_iq_all_does_not_resolve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": None})
+    with pytest.raises(ValueError, match="writers must run in a separate Credit OS2 worktree"):
+        dev_dispatch.validate_worktree(root, _MAIN_SHA)
+
+
 @pytest.mark.parametrize(
     "account",
     [

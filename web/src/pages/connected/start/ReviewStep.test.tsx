@@ -41,13 +41,12 @@ const summary: Summary = {
   effort: "balanced",
 };
 
-const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNames: {} };
+const review: Review = { id: "sub-1", answers, summary, attachmentNames: {} };
 
 function show({
   synthetic = false,
   modelVerified = true,
   reviewOnly = false,
-  capText = "USD 30.00",
   accepted = new Set<string>(),
   approved = false,
   summary: changed = {},
@@ -55,7 +54,6 @@ function show({
   synthetic?: boolean;
   modelVerified?: boolean;
   reviewOnly?: boolean;
-  capText?: string | null;
   accepted?: Set<string>;
   approved?: boolean;
   summary?: Partial<Summary>;
@@ -72,10 +70,8 @@ function show({
       checksComplete={accepted.size > 0}
       error=""
       submitUncertain={false}
-      capText={capText}
-      capAvailable={capText !== null}
       synthetic={synthetic}
-      ready="2 of 4 ready · Cap USD 30.00"
+      ready="2 of 4 ready"
       onAccept={vi.fn()}
       onApprove={onApprove}
       onEdit={vi.fn()}
@@ -101,11 +97,11 @@ describe("Review and start", () => {
     expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
   });
 
-  it("draws the decision as one tile: the run, its cost, the limits, what leaves, then Submit", () => {
+  it("draws the decision tile without a cost section: limits, what leaves, Submit", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
-    const [cost, limits, leaves, stages] = [
-      within(decision).getByRole("region", { name: "What it will cost" }),
+    expect(within(decision).queryByRole("region", { name: "What it will cost" })).toBeNull();
+    const [limits, leaves, stages] = [
       within(decision).getByRole("region", { name: "Limits to decide" }),
       within(decision).getByRole("region", { name: "What leaves the building" }),
       within(decision).getByRole("region", { name: "Modules by stage" }),
@@ -122,15 +118,9 @@ describe("Review and start", () => {
     expect(within(decision).getByText("Paid run")).toBeInTheDocument();
     expect(within(decision).queryByText(/A no-cost test can complete/)).not.toBeInTheDocument();
     // Where the rail sits under the form, the stages follow the limits and Submit ends the tile.
-    expect(before(cost, limits)).toBe(true);
     expect(before(limits, stages)).toBe(true);
     expect(before(stages, leaves)).toBe(true);
-    expect(
-      before(
-        stages,
-        within(decision).getByRole("button", { name: "Submit, spend up to USD 30.00" }),
-      ),
-    ).toBe(true);
+    expect(before(stages, within(decision).getByRole("button", { name: "Submit run" }))).toBe(true);
     expect(within(limits).getByRole("checkbox", { name: "I accept this limit" })).toBeEnabled();
     expect(within(stages).getByRole("list", { name: "Stages in this run" })).toBeInTheDocument();
     const trigger = screen.getByRole("button", {
@@ -148,28 +138,25 @@ describe("Review and start", () => {
     );
   });
 
-  it("states the cap as the largest figure, in mono, and what leaves the building before the consent and Submit", () => {
+  it("hides USD cap figures and orders what leaves before the consent and Submit", () => {
     show();
     const decision = screen.getByRole("region", { name: "Review and start" });
-    const cost = within(decision).getByRole("region", { name: "What it will cost" });
-    const figure = within(cost).getByText("USD 30.00", { selector: "span" });
-    expect(figure).toHaveClass("font-mono", "tabular-nums", "text-metric");
-    expect(cost).toHaveTextContent("Per-run spending capUSD 30.00Full credit assessment");
+    expect(within(decision).queryByRole("region", { name: "What it will cost" })).toBeNull();
+    expect(decision.textContent).not.toMatch(/USD/);
     const leaves = within(decision).getByRole("heading", { name: "What leaves the building" });
     const search = within(decision).getByText(/The research module will search the web\./);
     const consent = within(decision).getByRole("checkbox", {
       name: "Approve: I have read this summary and want this run started",
     });
-    const submit = within(decision).getByRole("button", { name: "Submit, spend up to USD 30.00" });
-    expect(before(figure, leaves)).toBe(true);
+    const submit = within(decision).getByRole("button", { name: "Submit run" });
     expect(before(leaves, search)).toBe(true);
     expect(before(search, consent)).toBe(true);
     expect(before(consent, submit)).toBe(true);
     expect(submit).toHaveAccessibleDescription(
-      /Once confirmed, this run can spend up to USD 30.00/,
+      /Once confirmed, this run starts and stops at its run limit\./,
     );
     expect(document.getElementById("run-submit-cost")).toHaveTextContent(
-      "Once confirmed, this run can spend up to USD 30.00.",
+      "Once confirmed, this run starts and stops at its run limit.",
     );
   });
 
@@ -195,24 +182,24 @@ describe("Review and start", () => {
     show();
     const consent = screen.getByRole("checkbox", { name: /^Approve:/ });
     expect(consent).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^Submit,/ })).toHaveAccessibleDescription(
+    expect(screen.getByRole("button", { name: "Submit run" })).toHaveAccessibleDescription(
       /1 decision left before you can approve/,
     );
     expect(screen.getByText("1 decision left before you can approve.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
     cleanup();
     const onApprove = show({ accepted: new Set(["CP-4:agreement"]) });
     fireEvent.click(screen.getByRole("checkbox", { name: /^Approve:/ }));
     expect(onApprove).toHaveBeenCalledWith(true);
-    expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeDisabled();
     cleanup();
     show({ accepted: new Set(["CP-4:agreement"]), approved: true });
-    expect(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Submit run" })).toBeEnabled();
   });
 
   it("explains an unavailable live launch beside Submit after the summary is approved", () => {
     show({ accepted: new Set(["CP-4:agreement"]), approved: true, modelVerified: false });
-    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    const submit = screen.getByRole("button", { name: "Submit run" });
     expect(submit).toBeDisabled();
     expect(submit).toHaveAccessibleDescription(/Paid Submit needs a verified model and effort/);
   });
@@ -224,7 +211,7 @@ describe("Review and start", () => {
       modelVerified: false,
       reviewOnly: true,
     });
-    const submit = screen.getByRole("button", { name: /^Submit,/ });
+    const submit = screen.getByRole("button", { name: "Submit run" });
     expect(submit).toBeDisabled();
     const action =
       "Ask the person running Credit OS to start the service with --copilot-preflight.";
@@ -232,22 +219,11 @@ describe("Review and start", () => {
     expect(screen.getAllByText(action)).toHaveLength(1);
   });
 
-  it("explains both remaining approval and an unavailable spending cap at Submit", () => {
-    show({ accepted: new Set(["CP-4:agreement"]), capText: null });
-    const submit = screen.getByRole("button", { name: /^Submit,/ });
-    expect(submit).toBeDisabled();
-    expect(submit).toHaveAccessibleDescription(
-      /spending cap is unavailable.*Approve the summary before submitting/,
-    );
-    expect(screen.getByRole("checkbox", { name: /^Approve:/ })).toBeEnabled();
-  });
-
-  it("says a synthetic test costs nothing and keeps its own Submit label", () => {
+  it("says a synthetic test makes no paid provider calls and hides USD", () => {
     show({ synthetic: true, accepted: new Set(["CP-4:agreement"]), approved: true });
     const decision = screen.getByRole("region", { name: "Review and start" });
-    const cost = within(decision).getByRole("region", { name: "What it will cost" });
-    expect(within(cost).getByText("USD 0.00", { selector: "span" })).toHaveClass("font-mono");
-    expect(cost).toHaveTextContent("USD 0.00A paid run is capped at USD 30.00");
+    expect(within(decision).queryByRole("region", { name: "What it will cost" })).toBeNull();
+    expect(decision.textContent).not.toMatch(/USD/);
     expect(within(decision).getByText("No-cost test", { selector: "span" })).toBeInTheDocument();
     const scope = within(decision).getByText(/A no-cost test can complete/);
     expect(decision).toHaveTextContent("uses canned responses locally");
@@ -259,13 +235,13 @@ describe("Review and start", () => {
     expect(within(decision).getByRole("button", { name: "Submit run" })).toBeEnabled();
   });
 
-  it("restates the issuer, pathway and cap in the confirmation, with Cancel focused", async () => {
+  it("restates issuer and pathway in the confirmation without cap rows", async () => {
     show({ accepted: new Set(["CP-4:agreement"]), approved: true });
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
     const dialog = await screen.findByRole("dialog", { name: "Start a paid run?" });
     expect(dialog).toHaveTextContent("IssuerNorthbridge");
     expect(dialog).toHaveTextContent("PathwayFull credit assessment");
-    expect(dialog).toHaveTextContent("CapUSD 30.00");
+    expect(dialog.textContent).not.toMatch(/USD/);
     // The rest of what the review shows is restated too: nothing the summary does not hold.
     expect(dialog).toHaveTextContent("As of2025-03-31");
     expect(dialog).toHaveTextContent("Documents read1");

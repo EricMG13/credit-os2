@@ -3,8 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CleanShell } from "../../../clean-sheet/CleanShell";
 import { ReportLibrary } from "../LibraryIndex";
 import { EVENT_HEADERS } from "../visuals/EventLane";
-import type { IssuerGroup } from "../libraryRows/group";
-import { openName } from "./openName";
 
 const pad = (n: number) => String(n).padStart(3, "0");
 
@@ -310,11 +308,11 @@ describe("fix round 1", () => {
     expect(row.getByText("No report yet")).toBeVisible();
   });
 
-  it("H1: View in Coverage carries the bare issuer key", async () => {
+  it("H1: View in Coverage carries the bare issuer key inside expanded runs", async () => {
     serve(two());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
-    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Alpha" }));
+    expect(screen.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
       "href",
       "/coverage?issuer=alpha",
     );
@@ -366,12 +364,13 @@ describe("fix round 1", () => {
     serve(two());
     render(<ReportLibrary />);
     const alpha = within(await screen.findByRole("row", { name: /Alpha/ }));
-    expect(alpha.getByText(/Lite credit assessment/)).toBeVisible();
-    expect(alpha.getByRole("link", { name: /^Open Alpha/ })).toHaveAttribute(
-      "href",
-      "/report/alpha-lite",
-    );
+    const link = alpha.getByRole("link", { name: "Alpha" });
+    expect(link).toHaveAttribute("href", "/report/alpha-lite");
     expect(screen.queryByRole("rowheader", { name: /Beta/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Status & schedule" }));
+    expect(
+      within(screen.getByRole("row", { name: /Alpha/ })).getByText(/Lite credit assessment/),
+    ).toBeVisible();
     // The options come from every run, so the other pathway is still offered.
     fireEvent.click(screen.getByRole("button", { name: /Pathway/ }));
     expect(await screen.findByRole("option", { name: "Full credit assessment" })).toBeVisible();
@@ -380,7 +379,8 @@ describe("fix round 1", () => {
   it("M5/N4: no upcoming event reads None stated; an unknown one is a dash with a note", async () => {
     serve(two());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Alpha/ }));
     // No calendar payload in this reply: unknown.
     expect(row.queryByText("None stated")).toBeNull();
     fireEvent.click(row.getByRole("button", { name: /Alpha next event/ }));
@@ -402,7 +402,8 @@ describe("fix round 1", () => {
   it("N3: a note's words are announced: focus moves into the dialog and back on Escape", async () => {
     serve(two());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Alpha/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Alpha/ }));
     const button = row.getByRole("button", { name: /Alpha next event/ });
     // A real press: the table takes the pointer-down as its focused row before the button is focused.
     fireEvent.pointerDown(button, { pointerType: "mouse", button: 0, isPrimary: true });
@@ -443,28 +444,6 @@ describe("fix round 1", () => {
     fireEvent.click(button);
     fireEvent.pointerDown(document.body);
     expect(screen.queryByText("Not supplied")).toBeNull();
-  });
-
-  it("L6: Open names the run it opens when that is not the drawn one", () => {
-    const run = (id: string, title: string, date: string) => ({
-      id,
-      name: "Alpha",
-      issuer: "ALPHA",
-      title,
-      date,
-      sector: "",
-      period: "FY24",
-      metrics: {},
-    });
-    const drawn = run("alpha-lite", "Lite credit assessment", "2025-03-31");
-    const opened = run("alpha-full", "Full credit assessment", "2025-06-30");
-    const group = {
-      newest: drawn,
-      linked: opened,
-      runsById: new Map([["alpha-full", { folder: "alpha-full", pathway: "credit_snapshot" }]]),
-    } as unknown as IssuerGroup;
-    expect(openName("Alpha", group)).toBe("Open Alpha, Full credit assessment, 30 June 2025");
-    expect(openName("Alpha", { ...group, linked: drawn })).toBe("Open Alpha");
   });
 
   it("L7: the box refits when a bar above it changes height", async () => {
@@ -578,8 +557,8 @@ describe("Run label", () => {
     };
     serve(reply);
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme/ }));
-    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
       "href",
       "/coverage?issuer=id%3Aacme",
     );
@@ -588,8 +567,8 @@ describe("Run label", () => {
   it("links Coverage with a single record's issuer key", async () => {
     serve(base());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme/ }));
-    expect(row.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Acme Corp" }));
+    expect(screen.getByRole("link", { name: "View in Coverage" })).toHaveAttribute(
       "href",
       "/coverage?issuer=id%3Aacme",
     );
@@ -689,7 +668,8 @@ describe("Next event qualifiers and source", () => {
   it("the cell exposes the recorded-period sentence in full through a Date qualified control", async () => {
     serve(quarter());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Acme Corp/ }));
     expect(row.getByText("Quarter-end test")).toBeVisible();
     press(row.getByRole("button", { name: "Date qualified, Acme Corp" }));
     const note = screen.getByRole("dialog", { name: "Date qualified, Acme Corp" });
@@ -700,7 +680,8 @@ describe("Next event qualifiers and source", () => {
   it("the cell exposes the unplaced sentence in full", async () => {
     serve(unplaced());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Acme Corp/ }));
     press(row.getByRole("button", { name: "Date qualified, Acme Corp" }));
     const note = screen.getByRole("dialog", { name: "Date qualified, Acme Corp" });
     expect(within(note).getByText(UNPLACED)).toBeVisible();
@@ -710,7 +691,8 @@ describe("Next event qualifiers and source", () => {
   it("an unflagged next event has no qualifier control and an opened row no qualifier lines", async () => {
     serve(plain());
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Acme Corp/ }));
     expect(row.queryByRole("button", { name: "Date qualified, Acme Corp" })).toBeNull();
     fireEvent.click(row.getByRole("button", { name: "Show runs of Acme Corp" }));
     expect(screen.queryByText(WITHIN)).toBeNull();
@@ -775,7 +757,8 @@ describe("Next event qualifiers and source", () => {
     );
     vi.stubGlobal("fetch", fetch);
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Acme Corp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Acme Corp/ }));
     press(row.getByRole("button", { name: "Show source for the next event, Acme Corp" }));
     await vi.waitFor(() => {
       expect(fetch).toHaveBeenCalledWith("/connected/snapshot?run=acme-2026", expect.anything());
@@ -787,7 +770,8 @@ describe("Next event qualifiers and source", () => {
   it("a row with no next event has no source control", async () => {
     serve(reply(1));
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Issuer 001/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Issuer 001/ }));
     expect(row.queryByRole("button", { name: /Show source for the next event/ })).toBeNull();
   });
 
@@ -825,8 +809,8 @@ describe("Next event qualifiers and source", () => {
       /Issuer (\d+)/.exec(screen.getAllByRole("rowheader")[0]?.textContent ?? "")?.[1],
     );
     expect(first).toBeGreaterThan(2);
-    const spacer = box.firstElementChild as HTMLElement;
+    const spacer = box.querySelector<HTMLElement>(':scope > div > [aria-hidden="true"]');
     // group header (40) + issuer rows above the window (36 each) + the two measured runs rows.
-    expect(spacer.style.height).toBe(`${String(40 + (first - 1) * 36 + 300)}px`);
+    expect(spacer?.style.height).toBe(`${String(40 + (first - 1) * 36 + 300)}px`);
   });
 });

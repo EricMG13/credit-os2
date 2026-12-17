@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Coverage trend controls at narrow desktop widths
+
+- Scope is Coverage → Charts & compare → Overlaid Trends, with the controls open. The browser proof measures horizontal overflow on the controls card independently of page overflow.
+- Chrome on NVIDIA L4 measured 61 px of controls overflow at 1024 px in Light on #824's merge candidate `a839ca8c2`. [Baseline run](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-vplsd?project=credit-os2-ci-gpu-261216)
+- Chrome and Edge on NVIDIA L4 passed the same measurement on `863fee9e6` at 1024, 1280 and 1440 px in Light, Dim and Dark. The chart, controls toggle, issuer picker, and in-card trace cases in the existing browser proof also passed. [Candidate run and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-6hnvl?project=credit-os2-ci-gpu-261216)
+- **Not verified:** Browser widths below 1024 px and browsers outside the Chrome/Edge CI matrix.
+
+## 2026-12-17 — Start a run, Library and Coverage accessibility
+
+- **Candidate.** Plan v5 on base `a2f974b923971c94be80009493b5caf36841d349`. Web patch SHA-256 `dc1e52e7b9eb570c36c105ee984a1434cb27ba9d551304224ff441d0633d8617`. Both Codex Cloud services served the exact build manifest. Audit evidence is in `/workspace/audit/plan-v5/verified/evidence`.
+- **Cloud Chrome.** Chrome 159 and Lighthouse 13.8 used the original synthetic fixtures and the default light theme. Documents, Library, Coverage Monitor and Coverage Screener all scored 100. The six non-scoring Library label mismatches fell to zero. Contrast, headings, labels and target-size checks passed. Native Chrome autofill warnings repeated in counts of 3, 5, 4 and 4.
+- **Keyboard and fidelity.** Start a run exposed the same polite live region before and after inspection, updated its child on a repeated result, and restored focus after the confirmation closed. Library focus was unobscured at 1440 and 1024 px, with scroll positions of 17,515 and 17,491 px stable after a frame and 350 ms. Home, End, ArrowUp, disclosures, filters and focus leaving the grid passed. Both Coverage drawers showed a 2 px inset focus outline and restored their openers. Screener selected and cleared all 500 matching issuers with 26 rows mounted at each width. The command palette cycled focus through its two controls and supported keyboard and pointer selection. The Impeccable review compared the populated screens, run intake and drawer states against the original screenshots, control dimensions and contrast samples.
+- **Tests and review.** Five focused expectations failed on the base. All 307 focused tests, the web build, changed-file ESLint and Prettier, and the pinned Python quality gate passed in Codex Cloud. The Chrome S9a Screener proof passed separately. The read-only local Claude Code inspection approved, and the Cloud probe reproduced then cleared its follow-up edge case where focus can leave before a virtual redraw. Five other empty status regions from review were outside the audit scope.
+- **Connected proof.** All 23 Chrome checks passed on the same Plan v5 build in credit-os2 Codex Cloud. Chrome startup, the synthetic upload-through-report workflow, and S1 passed before the first run reached its five-minute limit. The remaining 20 passed after the resume, beginning with the S2 issuer report run-toggle check (157 s). S4 and S5a failed their first animation timing checks and passed on solo retries. Logs and result records are in `/workspace/audit/plan-v5/connected-resume`.
+- **Not verified:** spoken screen-reader output and live issuer workflows.
+
 ## 2026-12-16 — Interactive Credit Snapshot ICS-10 follow-up
 
 - **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.
@@ -933,3 +949,11 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Named gap:** no Codex seat (owner routed Claude and Gemini only).
 - **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
 - Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
+
+## 2026-12-16 — IQ spec rev 9 and slice 0 plan rev 9 (#868, merged `204f93736`, head `840546613`, base `11cf5fa61`, D1212)
+- **Scope:** docs only: `docs/superpowers/specs/2026-12-14-iq.md` and `docs/superpowers/plans/2026-12-14-iq-slice-0.md`. No code; nothing built or run.
+- **Reviews:** Astra (`gpt-6.3-astra`, high, standard speed) adversarial review of rev 3, then re-reviews of each revision; the final scoped re-review (AW-1) passed with no High or Medium. Fix round 1 was rev 4; the root-cause round (Codex Sol xhigh plan, after Neon quota failed, D1185) was rev 5. Revs 6-9 applied owner grill answers D1187-D1211, not further fix rounds. Owner-accepted risk AV-1 (D1210) is recorded in spec section 18.
+- **Gates:** `checks.yml` 12 of 12 on `840546613`.
+- task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
+- **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
+- Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.
