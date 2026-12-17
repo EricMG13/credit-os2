@@ -1127,6 +1127,7 @@ export function FeedPage({
   const [previews, setPreviews] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [covenant, setCovenant] = useState<CovenantQuickFilterId | null>(null);
+  const allIssuers = useRef<HTMLButtonElement>(null);
   const listMode = desktop && split;
   const live = useSignalActions() !== null;
   const data = issuerRoom ? null : companions;
@@ -1174,6 +1175,7 @@ export function FeedPage({
       filters={data.covenantQuickFilters}
       selected={covenant}
       onSelect={setCovenant}
+      allRef={allIssuers}
       status={data.status}
     />
   );
@@ -1289,6 +1291,7 @@ export function FeedPage({
                   aria-label={`Clear covenant filter: ${covenantLabel}`}
                   onPress={() => {
                     setCovenant(null);
+                    allIssuers.current?.focus();
                   }}
                 >
                   Clear
