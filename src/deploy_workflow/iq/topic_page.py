@@ -151,15 +151,16 @@ def _cards(rows: Sequence[Input], viewer_id: int) -> tuple[Call, ...]:
 
 
 def fold_calls(rows: Sequence[Input], *, viewer_id: int, own_view_written: bool) -> Folded:
+    view_written = own_view_written is True
     recommendations = tuple(row for row in rows if row.kind == "recommendation")
-    if not own_view_written and any(row.author_id == viewer_id for row in recommendations):
+    if not view_written and any(row.author_id == viewer_id for row in recommendations):
         raise ValueError("viewer has a Recommendation without a written view")
 
     public = tuple(
         row for row in recommendations if row.label == "public" and row.state != "replaced"
     )
     published = (row for row in public if row.state == "published")
-    if not own_view_written:
+    if not view_written:
         return Folded((), sum(1 for _ in published), ())
 
     calls = _cards(sorted(published, key=_recency, reverse=True), viewer_id)
@@ -177,7 +178,7 @@ def build(kind: str, rows: Sequence[Input], *, viewer_id: int, own_view_written:
 
     for row in rows:
         if row.kind == "reviewed":
-            raise ValueError(f"Reviewed input {row.id} on a topic page")
+            raise ValueError(str(row.id))
 
     folded = fold_calls(rows, viewer_id=viewer_id, own_view_written=own_view_written)
     timeline = [
