@@ -2,7 +2,8 @@
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Literal
@@ -12,6 +13,7 @@ from deploy_workflow.accounts.store import utc_text
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
+_SAVEPOINT = "iq_chat_write"
 
 
 @dataclass(frozen=True)
@@ -211,24 +213,24 @@ def _append_event(
     db: sqlite3.Connection,
     session_id: str,
     entry: tuple[int | None, str, str],
-    now: datetime,
+    at: str,
 ) -> Event:
     message_id, kind, body = entry
     row = db.execute(
         """INSERT INTO events (session_id, seq, message_id, kind, body, at)
             SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?
             FROM events WHERE session_id = ? RETURNING seq""",
-        (session_id, message_id, kind, body, utc_text(now), session_id),
+        (session_id, message_id, kind, body, at, session_id),
     ).fetchone()
     return Event(row[0], message_id, kind, body)
 
 
-def _state_event(db: sqlite3.Connection, answer: Message, rev: int, now: datetime) -> Event:
+def _state_event(db: sqlite3.Connection, answer: Message, rev: int, at: str) -> Event:
     payload: dict[str, str | int] = {"state": answer.state, "rev": rev}
     if answer.cause is not None:
         payload["cause"] = answer.cause
     return _append_event(
-        db, answer.session_id, (answer.id, "state", json.dumps(payload, separators=(",", ":"))), now
+        db, answer.session_id, (answer.id, "state", json.dumps(payload, separators=(",", ":"))), at
     )
 
 
@@ -247,6 +249,10 @@ def _advance_turn(db: sqlite3.Connection, s: Session, n: int) -> int:
 def _store_turn(
     db: sqlite3.Connection, s: Session, turn: _Turn, now: datetime
 ) -> tuple[Message, Message]:
+    at = utc_text(now)
+    if any(not isinstance(pin, Pin) for pin in turn.pins):
+        raise TypeError("Turn pins must be Pin records.")
+    pins_json = json.dumps([asdict(pin) for pin in turn.pins])
     refused = turn.state == "refused"
     rev = _advance_turn(db, s, 0 if refused else len(turn.text.encode("utf-8")))
     if turn.raise_private:
@@ -268,14 +274,29 @@ def _store_turn(
             "first_state": "refused" if refused else "complete",
             "state": turn.state,
             "cause": turn.cause,
-            "pins": json.dumps([asdict(pin) for pin in turn.pins]),
-            "at": utc_text(now),
+            "pins": pins_json,
+            "at": at,
         },
     )
     first_row, answer_row = sorted(rows, key=lambda row: row["seq"])
     first, answer = _message(first_row), _message(answer_row)
-    _state_event(db, answer, rev, now)
+    _state_event(db, answer, rev, at)
     return first, answer
+
+
+@contextmanager
+def _savepoint(db: sqlite3.Connection) -> Iterator[None]:
+    """Roll back only this operation within the caller's transaction."""
+    if not db.in_transaction:
+        raise sqlite3.ProgrammingError("Chat writes require an active transaction.")
+    db.execute(f"SAVEPOINT {_SAVEPOINT}")
+    try:
+        yield
+        db.execute(f"RELEASE {_SAVEPOINT}")
+    except BaseException:
+        db.execute(f"ROLLBACK TO {_SAVEPOINT}")
+        db.execute(f"RELEASE {_SAVEPOINT}")
+        raise
 
 
 def add_turn(  # noqa: PLR0913 - signature fixed by plan Task 10
@@ -288,25 +309,39 @@ def add_turn(  # noqa: PLR0913 - signature fixed by plan Task 10
     kind: str = "turn",
     now: datetime,
 ) -> tuple[Message, Message]:
-    return _store_turn(db, s, _Turn(text, pins, kind, raise_private=raise_private), now)
+    """Add a turn after check_turn passes in the same write() that read s.
+
+    A stale snapshot raises RevConflict with the current revision.
+    """
+    if kind not in ("turn", "summary"):
+        raise ValueError("A turn must be a chat turn or summary.")
+    with _savepoint(db):
+        return _store_turn(db, s, _Turn(text, pins, kind, raise_private=raise_private), now)
 
 
 def refuse_turn(
     db: sqlite3.Connection, s: Session, *, text: str, cause: str, now: datetime
 ) -> tuple[Message, Message]:
-    return _store_turn(db, s, _Turn(text, state="refused", cause=cause), now)
+    """Record a refusal after check_turn passes in the same write() that read s.
+
+    A stale snapshot raises RevConflict with the current revision.
+    """
+    with _savepoint(db):
+        return _store_turn(db, s, _Turn(text, state="refused", cause=cause), now)
 
 
 def raise_label(db: sqlite3.Connection, session_id: str, *, now: datetime) -> bool:
     """Raise the label once. The caller accounts for the enclosing request's revision."""
-    updated = db.execute(
-        "UPDATE sessions SET label = 'private' WHERE id = ? AND label = 'public'",
-        (session_id,),
-    )
-    if updated.rowcount == 0:
-        return False
-    _append_event(db, session_id, (None, "notice", "This chat is now private."), now)
-    return True
+    at = utc_text(now)
+    with _savepoint(db):
+        updated = db.execute(
+            "UPDATE sessions SET label = 'private' WHERE id = ? AND label = 'public'",
+            (session_id,),
+        )
+        if updated.rowcount == 0:
+            return False
+        _append_event(db, session_id, (None, "notice", "This chat is now private."), at)
+        return True
 
 
 def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
