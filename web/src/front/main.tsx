@@ -46,6 +46,7 @@ const toSignIn = () => {
 function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
+  const [animationPaused, setAnimationPaused] = useState(false);
   const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
   // A field that comes back starts on the symbol. The wide explainer then sends its current picture.
   if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
@@ -57,7 +58,16 @@ function Page() {
   return (
     <>
       <main className="ground" inert={signedIn}>
-        {wide ? <DotField picture={picture} sweeping={signedIn} onSwept={leave} /> : <Mark />}
+        {wide ? (
+          <DotField
+            picture={picture}
+            sweeping={signedIn}
+            onSwept={leave}
+            paused={animationPaused}
+          />
+        ) : (
+          <Mark />
+        )}
         <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
           <SignInPanel
             onSignedIn={() => {
@@ -66,6 +76,17 @@ function Page() {
           />
         </div>
         <Banner />
+        {wide && !signedIn && (
+          <button
+            type="button"
+            className="motion-toggle"
+            onClick={() => {
+              setAnimationPaused((paused) => !paused);
+            }}
+          >
+            {animationPaused ? "Resume animation" : "Pause animation"}
+          </button>
+        )}
       </main>
       {!signedIn && <Explainer narrow={!wide} onSignIn={toSignIn} onPicture={setPicture} />}
     </>
