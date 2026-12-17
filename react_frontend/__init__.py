@@ -1258,7 +1258,8 @@ def _server_settings(
     ):
         raise ValueError(
             "CREDIT_OS_ENTRA_TENANT and CREDIT_OS_ENTRA_CLIENT are no longer used: "
-            "Credit OS signs people in with invite codes and passcodes. Remove them and start again."
+            "Credit OS signs people in with invite codes and passcodes. "
+            "Remove them and start again."
         )
     _check_local_user(local_user, environment, preview=preview, sign_in=sign_in)
     if preview:
@@ -1684,34 +1685,36 @@ def serve(  # noqa: PLR0913 - match the server options
         if front_page is None or not assets:
             raise ValueError("the front page is not built: run npm --prefix web run build")
         front_build = (front_page, assets)
-    with make_server(
-        root,
-        web=web,
-        port=port,
-        launcher=launcher,
-        synthetic=synthetic,
-        copilot_models=copilot_models,
-        environ=environment,
-        sign_in=sign_in,
-        accounts_dir=accounts_dir,
-        local_user=local_user,
-        _front_build=front_build,
-    ) as server:
-        with signal_host.running(server.signal):
-            if not synthetic and server.accounts is None:
-                print("sign-in is off", file=sys.stderr, flush=True)
-            if server.unnamed_local_user is not None:
-                print(
-                    f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
-                    "be prepared. Use a first and last name.",
-                    file=sys.stderr,
-                    flush=True,
-                )
-            worker = threading.Thread(target=server.serve_forever)
-            worker.start()
-            try:
-                print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
-                service._loop(server.scheduler)
-            finally:
-                server.shutdown()
-                worker.join()
+    with (
+        make_server(
+            root,
+            web=web,
+            port=port,
+            launcher=launcher,
+            synthetic=synthetic,
+            copilot_models=copilot_models,
+            environ=environment,
+            sign_in=sign_in,
+            accounts_dir=accounts_dir,
+            local_user=local_user,
+            _front_build=front_build,
+        ) as server,
+        signal_host.running(server.signal),
+    ):
+        if not synthetic and server.accounts is None:
+            print("sign-in is off", file=sys.stderr, flush=True)
+        if server.unnamed_local_user is not None:
+            print(
+                f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
+                "be prepared. Use a first and last name.",
+                file=sys.stderr,
+                flush=True,
+            )
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
+            service._loop(server.scheduler)
+        finally:
+            server.shutdown()
+            worker.join()

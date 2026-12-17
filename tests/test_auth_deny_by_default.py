@@ -247,7 +247,8 @@ def build_paths() -> list[str]:
     for pattern in _patterns():
         paths |= _drawn(pattern)
     paths |= _generated() | set(FIXED_ODD)
-    paths |= {path for _, path in OPEN_STATUSES} | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
+    paths.update(path for _, path in OPEN_STATUSES)
+    paths.update(PAGES_303, SIGNAL_PAGES, DATA_401)
     paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
@@ -605,7 +606,8 @@ def _assert_open_row(path: str, method: str, status: int, calls: list[str]) -> b
     if expected is None:
         return False
     target = urllib.parse.urlsplit(path)
-    if (target.query or target.fragment) and (method == "POST" or pair[1] in {"/sign-in", "/auth/me"}):
+    rejects_query = method == "POST" or pair[1] in {"/sign-in", "/auth/me"}
+    if rejects_query and (target.query or target.fragment):
         expected = 400
     assert status == expected, (method, path, status)
     entry = "_get" if method == "GET" else "_post"
