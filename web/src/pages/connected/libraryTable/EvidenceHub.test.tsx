@@ -189,7 +189,8 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
     if (isTrunc) {
       await screen.findByText("Showing 1 of 5 documents");
       chg("   ");
-      expect(fn.mock.calls.map(([url]) => url)).toEqual(["/connected/library/evidence"]);
+      const urls = fn.mock.calls.map(([url]) => url).filter((url) => url !== "/connected/context");
+      expect(urls).toEqual(["/connected/library/evidence"]);
       chg("pptx");
       expect(await screen.findByText("WhDeck.pptx")).toBeVisible();
       fail = true;

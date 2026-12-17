@@ -384,6 +384,12 @@ describe("the Analyst view field", () => {
     expect(drawn("Example P")).toBe(true);
     expect(drawn("Example Q")).toBe(true);
   });
+  it("names the choice by its label in the empty state, not by its raw value", async () => {
+    await open(BASE, SPECS, "?analyst=has");
+    const empty = screen.getByText("No issuers match these filters.").closest('[role="status"]');
+    expect(empty).toHaveTextContent("Active filters (Has analyst view) returned 0 of");
+    expect(empty).not.toHaveTextContent("analyst view has");
+  });
   it("is absent, and reads no marks, when analyst inputs are off", async () => {
     vi.mocked(useIqInputs).mockReturnValue(false);
     await open(BASE, SPECS, "?analyst=has");

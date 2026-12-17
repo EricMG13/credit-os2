@@ -24,19 +24,24 @@ function list(id: string, items: string[], revision?: number): Watchlist {
 }
 
 function serve(...replies: (Response | Promise<Response> | Error)[]) {
+  const queued = [...replies];
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    const reply = replies.shift();
+    // The Library also reads the analyst-inputs capability (IQ off here), outside the queue.
+    if (url === "/connected/context") return Response.json({ iq_inputs: false });
+    const reply = queued.shift();
     if (!reply) throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
     if (reply instanceof Error) throw reply;
     return reply;
   });
   vi.stubGlobal("fetch", fetcher);
   return () =>
-    fetcher.mock.calls.map(([url, init]) => [
-      init?.method ?? "GET",
-      url,
-      ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
-    ]);
+    fetcher.mock.calls
+      .filter(([url]) => url !== "/connected/context")
+      .map(([url, init]) => [
+        init?.method ?? "GET",
+        url,
+        ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
+      ]);
 }
 
 const collection = (...watchlists: Watchlist[]) => Response.json({ watchlists });
