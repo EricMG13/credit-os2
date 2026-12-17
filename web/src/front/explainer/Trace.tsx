@@ -87,11 +87,15 @@ export function Trace({ layout, step = 0, choose }: Props) {
             <span>{FILING_METRIC}</span>
             <span>{at(TABLE, 3)[1]}</span>
           </div>
-          {label(2, FILING_LABEL, geo && {
-            left: geo.px,
-            top: geo.y + geo.ph / 2 + 14,
-            width: geo.pw,
-          })}
+          {label(
+            2,
+            FILING_LABEL,
+            geo && {
+              left: geo.px,
+              top: geo.y + geo.ph / 2 + 14,
+              width: geo.pw,
+            },
+          )}
         </li>
       </ol>
     </>

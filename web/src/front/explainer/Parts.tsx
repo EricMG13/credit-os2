@@ -19,7 +19,9 @@ function partLabels(layout?: Dims) {
   const stage = layout && stageGeo(layout);
   const changeLabel = (index: number) => CHANGE_LABELS[index < 2 ? 0 : 1];
   const rowY = (index: number) =>
-    stage && layout && stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
+    stage &&
+    layout &&
+    stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
   return [
     <>
       <span style={stage && { left: stage.x + 14, top: stage.y - 4 }}>{SPREAD}</span>
@@ -30,7 +32,10 @@ function partLabels(layout?: Dims) {
     ISSUERS.map((issuer, index) => (
       <div key={issuer}>
         <span style={stage && { left: stage.x, top: rowY(index) }}>{issuer}</span>{" "}
-        <span className={index < 2 ? "changed" : undefined} style={stage && { right: layout?.margin, top: rowY(index) }}>
+        <span
+          className={index < 2 ? "changed" : undefined}
+          style={stage && { right: layout?.margin, top: rowY(index) }}
+        >
           {changeLabel(index)}
         </span>
       </div>
@@ -38,12 +43,17 @@ function partLabels(layout?: Dims) {
     <>
       {SIGNAL_NAMES.map((name, index) => {
         const [x, y] = at(SIGNAL_SOURCES, index);
-        const style: CSSProperties | undefined = stage && layout && {
-          [index < 3 ? "left" : "right"]:
-            index < 3 ? stage.x + x * stage.w + 22 : layout.width - stage.x - x * stage.w + 22,
-          top: stage.y + y * stage.h + at([-34, -34, 14, -34, -42, 14], index),
-        };
-        return <span key={name} style={style}>{name}</span>;
+        const style: CSSProperties | undefined = stage &&
+          layout && {
+            [index < 3 ? "left" : "right"]:
+              index < 3 ? stage.x + x * stage.w + 22 : layout.width - stage.x - x * stage.w + 22,
+            top: stage.y + y * stage.h + at([-34, -34, 14, -34, -42, 14], index),
+          };
+        return (
+          <span key={name} style={style}>
+            {name}
+          </span>
+        );
       })}
       <strong style={stage && { left: stage.x + stage.w / 2, top: stage.y + stage.h / 2 }}>
         {YOUR_ISSUERS}
@@ -93,11 +103,15 @@ export function Parts({ layout, selected = 0, choose }: Props) {
           })}
         </ol>
       </div>
-      {layout && labels.map((content, index) => (
-        <div key={PART_SCENES[index]} className={index === selected ? "part-labels on" : "part-labels"}>
-          {content}
-        </div>
-      ))}
+      {layout &&
+        labels.map((content, index) => (
+          <div
+            key={PART_SCENES[index]}
+            className={index === selected ? "part-labels on" : "part-labels"}
+          >
+            {content}
+          </div>
+        ))}
     </>
   );
 }

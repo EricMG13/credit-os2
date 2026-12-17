@@ -636,8 +636,7 @@ describe("KW3.4: reduced motion on the real entry", () => {
       const runs = required(parts[3], "Runs button");
       const gain = button(nav, "What you get");
       type Choice =
-        | { control: HTMLElement; top: number }
-        | { control: HTMLElement; traceIndex: number };
+        { control: HTMLElement; top: number } | { control: HTMLElement; traceIndex: number };
       const choices: Choice[] = [
         { control: button(nav, "Information flow"), top: positionAt("flow") },
         { control: button(nav, "How it uses AI"), top: positionAt("ai") },
@@ -709,10 +708,16 @@ function expectNarrow(root: HTMLElement) {
   for (const row of [...copy.stages, ...copy.steps, ...copy.parts]) {
     const sentence = required(row.at(-1), "frozen step sentence");
     if (typeof sentence !== "string") throw new Error("Expected a frozen step sentence");
-    expect(lists.some((item) => item.includes(sentence)), sentence).toBe(true);
+    expect(
+      lists.some((item) => item.includes(sentence)),
+      sentence,
+    ).toBe(true);
   }
   for (const line of [...TRACE_LABELS.slice(1), ...AUDIENCES, ...LIMITATIONS])
-    expect(lists.some((item) => item.includes(line)), line).toBe(true);
+    expect(
+      lists.some((item) => item.includes(line)),
+      line,
+    ).toBe(true);
   expectTexts(root, ALL_WORDS);
   expectNoForbiddenTerms(root);
   noLiveRegions(root);
