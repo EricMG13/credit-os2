@@ -404,11 +404,14 @@ function CaseTile({
   span,
   missing,
   evidenceHref,
+  prompt = true,
 }: {
   title: string;
   span: 4 | 8 | 12;
   missing: boolean;
   evidenceHref?: string;
+  /** False where the page says "choose a case" once, so no tile repeats it. */
+  prompt?: boolean;
 }) {
   return (
     <Tile label={title} title={title} span={span}>
@@ -416,7 +419,7 @@ function CaseTile({
         <MissingValue subject={title} reason="not in this run" evidenceHref={evidenceHref} />
       ) : (
         <p className="max-w-prose text-small text-text-small-strong">
-          Choose a case to see these figures.
+          {prompt ? "Choose a case to see these figures." : "Shown for one case at a time."}
         </p>
       )}
     </Tile>
@@ -602,6 +605,7 @@ function ModelTiles({
       span={4}
       missing={missing}
       evidenceHref={evidenceHref}
+      prompt={!reportPage}
     />
   );
   const sourcesAndUses =
@@ -614,7 +618,13 @@ function ModelTiles({
         source={source}
       />
     ) : (
-      <CaseTile title="Sources and uses" span={4} missing={missing} evidenceHref={evidenceHref} />
+      <CaseTile
+        title="Sources and uses"
+        span={4}
+        missing={missing}
+        evidenceHref={evidenceHref}
+        prompt={!reportPage}
+      />
     );
   const statement = (
     <Tile
@@ -693,6 +703,7 @@ function ModelTiles({
         span={leverageSpan}
         missing={missing}
         evidenceHref={evidenceHref}
+        prompt={!reportPage}
       />
     );
   if (!reportPage)
@@ -712,6 +723,12 @@ function ModelTiles({
     );
   return (
     <>
+      {caseMode === "all" && (
+        // The one instruction for every tile that shows a single case.
+        <p className="max-w-prose text-small text-text-small-strong lg:col-span-12">
+          Choose a case to see these figures.
+        </p>
+      )}
       {one ? (
         <ForecastStats
           view={view}
@@ -729,6 +746,7 @@ function ModelTiles({
           span={12}
           missing={missing}
           evidenceHref={evidenceHref}
+          prompt={false}
         />
       )}
       {statement}
