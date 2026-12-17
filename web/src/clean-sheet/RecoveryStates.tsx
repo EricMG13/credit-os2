@@ -24,7 +24,7 @@ export function PageNotFound({ readOnly }: { readOnly: boolean }) {
             Page not found
           </h1>
           <p className="reading-copy text-body text-[var(--cs-ink-secondary)]">
-            This address has no page. The link may be mistyped, or the report may have been renamed.
+            This address has no page.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button href="/">Open the Library</Button>
