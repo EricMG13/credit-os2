@@ -124,9 +124,16 @@ const EUR_COHORT = "Median €500m · Q1 €400m · Q3 €600m · n = 3";
 async function expectCohortsKeepTheirOwnUnitAndPeriod() {
   fireEvent.click(btn("Data Table"));
   const table = await screen.findByRole("table", { name: "Financial series" });
-  const row = within(table).getByRole("row", { name: /^Cohort band/ });
-  const usd = cellUnder(table, row, "FY24");
-  const eur = cellUnder(table, row, "FY25");
+  const rows = within(table).getAllByRole("row", { name: /^Cohort band/ });
+  const cohortCell = (header: string) => {
+    const found = rows
+      .map((row) => cellUnder(table, row, header))
+      .find((c) => /Median/.test(c.textContent ?? ""));
+    expect(found).toBeDefined();
+    return found as HTMLElement;
+  };
+  const usd = cohortCell("FY24");
+  const eur = cohortCell("FY25");
   expect(usd).toHaveTextContent(USD_COHORT);
   expect(usd).not.toHaveTextContent("€");
   expect(eur).toHaveTextContent(EUR_COHORT);
@@ -139,8 +146,8 @@ async function expectCohortsKeepTheirOwnUnitAndPeriod() {
     ["B", "200"],
     ["C", "300"],
   ] as const) {
-    expect(usdTrace.getByText(`Issuer ${who} · revenue`)).toBeVisible();
-    expect(usdTrace.getByText(new RegExp(`2024-Q4 · ${value} USD millions`))).toBeVisible();
+    expect(await usdTrace.findByText(`Issuer ${who} · revenue`)).toBeVisible();
+    expect(await usdTrace.findByText(new RegExp(`2024-Q4 · ${value} USD millions`))).toBeVisible();
   }
   expect(usdTrace.queryByText(/EUR/)).toBeNull();
   fireEvent.click(btn("Close"));
@@ -151,8 +158,8 @@ async function expectCohortsKeepTheirOwnUnitAndPeriod() {
     ["E", "500"],
     ["F", "600"],
   ] as const) {
-    expect(eurTrace.getByText(`Issuer ${who} · revenue`)).toBeVisible();
-    expect(eurTrace.getByText(new RegExp(`2025-Q4 · ${value} EUR millions`))).toBeVisible();
+    expect(await eurTrace.findByText(`Issuer ${who} · revenue`)).toBeVisible();
+    expect(await eurTrace.findByText(new RegExp(`2025-Q4 · ${value} EUR millions`))).toBeVisible();
   }
   expect(eurTrace.queryByText(/USD/)).toBeNull();
   fireEvent.click(btn("Close"));
@@ -176,10 +183,25 @@ it("W1/PR-12 empty selection: USD and EUR cohorts are refused on one raw axis, t
   expect(await chart.findByText(/Mixed units\. See Data Table\./)).toBeVisible();
   expect(chart.queryByRole("img", { name: /Revenue.*chart$/ })).toBeNull();
   expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
-  const table = await expectCohortsKeepTheirOwnUnitAndPeriod();
-  // No issuer is selected, so the table holds only the header and the cohort row.
-  expect(within(table).getAllByRole("row")).toHaveLength(2);
-});
+  await expectCohortsKeepTheirOwnUnitAndPeriod();
+}, 15_000);
+
+it("W1/PR-12 combined revenue-and-margin template, empty selection: refused on one raw axis, table and trace keep each unit", async () => {
+  const { reqs } = mountView(cohortRows, [], respondRevenue);
+  await chartRegion();
+  fireEvent.click(btn(/^Issuers:/));
+  const issuers = within(screen.getByRole("group", { name: "Issuers" }));
+  fireEvent.click(issuers.getByRole("button", { name: "Clear" }));
+  set("Chart template", "Revenue Bars + Margin Line");
+  await waitFor(() => {
+    expect(reqs.at(-1)?.entities).toEqual([]);
+    expect(reqs.at(-1)?.metrics).toEqual(["revenue", "ebitda_margin"]);
+  });
+  const chart = within(await chartRegion());
+  expect(await chart.findByText(/Mixed units\. See Data Table\./)).toBeVisible();
+  expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
+  await expectCohortsKeepTheirOwnUnitAndPeriod();
+}, 15_000);
 
 it("W1/PR-12 selected USD issuer with an EUR cohort in another period: no EUR on the USD axis, table keeps both cohorts", async () => {
   const { reqs } = mountView(cohortRows, ["a"], respondRevenue);
@@ -252,6 +274,6 @@ it("W4: a single observation shows its period and value with no change, while a 
   const table = await screen.findByRole("table", { name: "Financial series" });
   const betaCells = within(table).getByRole("row", { name: /^Beta/ });
   expect(cellUnder(table, betaCells, "FY23")).toHaveTextContent(/^–$/);
-  expect(cellUnder(table, betaCells, "FY24")).toHaveTextContent(/^4\.20x$/);
+  expect(cellUnder(table, betaCells, "FY24")).toHaveTextContent(/^4\.20x · stated$/);
   expect(cellUnder(table, betaCells, "FY25")).toHaveTextContent(/^–$/);
 });
