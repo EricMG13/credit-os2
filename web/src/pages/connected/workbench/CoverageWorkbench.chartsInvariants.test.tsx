@@ -43,7 +43,7 @@ async function scatter() {
   return screen.findByRole("tabpanel", { name: "Scatter & Curves" });
 }
 
-it("offers Expand only on paired half-width charts and hides it on the Rating table tabs", async () => {
+it("offers Expand on paired half-width charts and on detail-revealing cards, and hides it on the Rating table tabs", async () => {
   mountWorkbench([issuer]);
   await screen.findByRole("table", { name: "Monitor Summary Table" });
   expect(within(region("Scope summary")).queryAllByRole("button", expand)).toHaveLength(0);
