@@ -71,7 +71,10 @@ function pick<T extends string>(options: readonly (readonly [T, string])[], key:
   return found[0];
 }
 
-const WINDOWS = [["all", "All"], ...SIGNAL_WINDOWS.map((value) => [value, value] as const)] as const;
+const WINDOWS = [
+  ["all", "All"],
+  ...SIGNAL_WINDOWS.map((value) => [value, value] as const),
+] as const;
 
 function FeedChoice<T extends string>({
   label,
@@ -105,7 +108,7 @@ function FeedChoice<T extends string>({
         className={cx(
           TARGET,
           FOCUS,
-          "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-2 text-small font-medium text-text-primary disabled:cursor-not-allowed disabled:opacity-50",
+          "min-h-9 min-w-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-2 text-small font-medium text-text-primary disabled:cursor-not-allowed disabled:opacity-50",
         )}
       >
         {options.map(([key, name]) => (
@@ -268,7 +271,10 @@ export function FeedControls({
               )}
             >
               Filters
-              <ChevronDown aria-hidden="true" className={cx("size-4", filtersOpen && "rotate-180")} />
+              <ChevronDown
+                aria-hidden="true"
+                className={cx("size-4", filtersOpen && "rotate-180")}
+              />
             </button>
             {!filtersOpen && marketFilter && onMarketFilter ? (
               <button

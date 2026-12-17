@@ -148,11 +148,12 @@ async function measure(page, { stage, expected, target = null, value = null }) {
   return page.evaluate(
     async ({ stage, expected, target, value, markSelector }) => {
       const mounting = stage === "ready" || stage === "ready with pill";
-      const tabChange = stage === "filter" || stage === "clear filter";
+      const kindChange = stage === "filter" || stage === "clear filter";
       const root = document.querySelector(mounting ? "#root" : "#signal-content");
+      const activePanel = () => root.querySelector('section[aria-label="Feed results"]');
       const sampleRoot =
         stage === "search" || stage === "clear search" || stage === "order"
-          ? root.querySelector('[role="tabpanel"]')
+          ? activePanel()
           : root;
       if (!sampleRoot) throw new Error(`Missing sample root for ${stage}`);
       const listSelector = "#signal-content .cs-sig-tile.divide-y";
@@ -219,10 +220,9 @@ async function measure(page, { stage, expected, target = null, value = null }) {
         };
       };
       const before = read();
-      const panel = root.querySelector('[role="tabpanel"]');
+      const panel = activePanel();
       const originalList = root.querySelector(listSelector);
       const originalLive = waiting()?.closest(liveSelector);
-      const activePanel = () => root.querySelector('[role="tabpanel"]');
       let panelAnimations = 0;
       let panelStyleMutations = 0;
       const pendingPanelStyles = [];
@@ -302,7 +302,10 @@ async function measure(page, { stage, expected, target = null, value = null }) {
         const detector = window.__motionProbe.sample(sampleRoot, {
           click() {
             if (mounting || stage === "pill") window.s16bShow(stage !== "ready");
-            else if (value !== null) {
+            else if (kindChange) {
+              target.value = value;
+              target.dispatchEvent(new Event("change", { bubbles: true }));
+            } else if (value !== null) {
               const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
               set.call(target, value);
               target.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
@@ -314,7 +317,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
           for (let i = 0; i < 150; i++) {
             const time = (await nextFrame()) - committedAt;
             frames.push({ time, state: read() });
-            if (tabChange) {
+            if (kindChange) {
               countPanelAnimations();
               if (i === 0) {
                 const currentPanel = activePanel();
@@ -595,11 +598,11 @@ async function offlineProof(page, reduced) {
     true,
   );
 
-  const tab = (name) => content(page).getByRole("tab", { name, exact: true });
+  const kindChoice = content(page).getByRole("combobox", { name: "Kind of story" });
   const search = content(page).getByRole("textbox", { name: "Search stories" });
   const controls = [
-    ["filter", [tessaly], tab("Regulatory cases")],
-    ["clear filter", [...shown, lenmark], tab("All")],
+    ["filter", [tessaly], kindChoice, "regulator"],
+    ["clear filter", [...shown, lenmark], kindChoice, "all"],
     ["search", [corvane], search, "Corvane"],
     ["clear search", [...shown, lenmark], search, ""],
     [
@@ -610,19 +613,19 @@ async function offlineProof(page, reduced) {
   ];
   const relists = [];
   for (const [stage, expected, locator, value] of controls) {
-    const tabChange = stage === "filter" || stage === "clear filter";
+    const kindChange = stage === "filter" || stage === "clear filter";
     const result = await measure(page, {
       stage,
       expected,
       target: await locator.elementHandle(),
       value,
     });
-    checkFrames(result, expected, !tabChange || reduced);
+    checkFrames(result, expected, !kindChange || reduced);
     assert.ok(
       result.frames.every(({ state }) => state.markCount === 0),
       `${stage} adds no mark`,
     );
-    if (tabChange) {
+    if (kindChange) {
       assert.equal(result.panelAnimations, 0, `${stage} has no active-panel animations`);
       assert.equal(
         result.panelStyleMutations,

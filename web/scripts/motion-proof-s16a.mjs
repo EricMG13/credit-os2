@@ -265,8 +265,8 @@ async function armFeed(page, target) {
       const shifts = [];
       const observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
       observer.observe({ type: "layout-shift" });
-      // The filtered feed sits in a tab panel whose top is set by the controls above it.
-      const panel = grid.closest('[role="tabpanel"]');
+      // The filtered feed sits in a results region whose top is set by the controls above it.
+      const panel = grid.closest('section[aria-label="Feed results"]');
       const place = (rect) => {
         if (!panel) return { offset: null, panelTop: null, aboveBottom: null };
         const { top: panelTop, x: panelLeft } = panel.getBoundingClientRect();
@@ -442,10 +442,10 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the filtered feed reserves the taller layer for the overlap and then fits the results",
     );
-    assert.notEqual(before.offset, null, "the filtered feed is measured inside its tab panel");
+    assert.notEqual(before.offset, null, "the filtered feed is measured inside its results region");
     assert.ok(
       frames.every(({ offset }) => offset === before.offset),
-      "the filtered feed keeps its position in the tab panel across the commit",
+      "the filtered feed keeps its position in the results region across the commit",
     );
     assert.ok(
       frames.every(({ panelTop }) => panelTop === before.panelTop),
@@ -505,7 +505,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
           (inLeft === null || inLeft === before.layerLeft) &&
           (outLeft === null || outLeft === before.layerLeft),
       ),
-      "the tab panel and the cell's layers do not move sideways",
+      "the results region and the cell's layers do not move sideways",
     );
     assert.ok(
       sources.every(
@@ -514,7 +514,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
           ((dx === 0 || isPanel || (gone && top >= cellBottom)) &&
             (dy === panelShift || top >= cellBottom)),
       ),
-      "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
+      "the filtered loading swap shifts nothing in its results region apart from the cell's growth",
     );
   } else {
     assert.deepEqual(shifts, [], "the loading swap has no layout-shift entries");
