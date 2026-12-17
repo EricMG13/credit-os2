@@ -215,9 +215,15 @@ it("U14-C01 adds intermediate ticks on a non-degenerate domain only", () => {
   const { container, rerender } = render(<ScatterAndCurveView {...props} rows={rows} />);
   select("X axis", "rec.credit_score");
   const ticks = (anchor: "end" | "middle") =>
-    Array.from(container.querySelectorAll(`svg text[text-anchor="${anchor}"]`), (t) => t.textContent);
+    Array.from(
+      container.querySelectorAll(`svg text[text-anchor="${anchor}"]`),
+      (t) => t.textContent,
+    );
   expect(container.querySelector("svg")).not.toBeNull();
-  const xTicks = Array.from(container.querySelectorAll("svg text.cs-cov-axis"), (t) => t.textContent);
+  const xTicks = Array.from(
+    container.querySelectorAll("svg text.cs-cov-axis"),
+    (t) => t.textContent,
+  );
   expect(xTicks).toContain("3");
   expect(ticks("end")).toContain("0.5");
   const flat = rows.map((r) => ({ ...r, rv: { ...r.rv, mid_3y_dm: 7 } }));
@@ -241,9 +247,7 @@ describe("U14-C02 credit curve tranches", () => {
     vi.stubGlobal("fetch", () =>
       Promise.resolve(Response.json({ data: { rvHistory: [] }, snapshotRevision: "r1" })),
     );
-    render(
-      <ScatterAndCurveView {...props} rows={[{ key: "curve", name: "Curve", tranches }]} />,
-    );
+    render(<ScatterAndCurveView {...props} rows={[{ key: "curve", name: "Curve", tranches }]} />);
     fireEvent.click(button("Credit Curve"));
   };
 

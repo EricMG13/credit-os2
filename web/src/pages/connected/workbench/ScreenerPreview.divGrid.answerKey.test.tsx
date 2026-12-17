@@ -501,7 +501,9 @@ it("U14-S01 marks each tranche's identity cell as a row header and inspects one 
   // Check GBP only, inspect USD: the check and the inspector mark stay on different rows.
   const gbpBox = within(table()).getByRole("checkbox", { name: /NB TL B GBP/ });
   fireEvent.click(gbpBox);
-  const usdDetails = within(table()).getByRole("button", { name: /Open details for .*NB TL B USD/ });
+  const usdDetails = within(table()).getByRole("button", {
+    name: /Open details for .*NB TL B USD/,
+  });
   fireEvent.click(usdDetails);
   const gbpRow = gbpBox.closest('[role="row"]');
   const usdRow = usdDetails.closest('[role="row"]');

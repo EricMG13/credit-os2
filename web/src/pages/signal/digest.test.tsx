@@ -295,7 +295,8 @@ describe("the channel list beside a digest", () => {
 });
 
 describe("U21-04 an earlier issue states its sentence once", () => {
-  const SAME = "No rating action reached this digest's sources. The next digest is due on Mon 16 Nov.";
+  const SAME =
+    "No rating action reached this digest's sources. The next digest is due on Mon 16 Nov.";
   const issueRow = (slice: unknown) => {
     show("/signal/main/digest/weekly-brief", slice);
     const title = document.querySelector('[data-issue="week-13-nov"]');

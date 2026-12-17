@@ -342,9 +342,7 @@ it("uses h2 section headings (no h1->h3 skip) and paginates issuers and timeline
   renderLens(rows);
   const grid = screen.getByRole("region", { name: "Research passages" });
   const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
-  expect(
-    within(grid).getByRole("heading", { level: 2, name: "Research passages" }),
-  ).toBeVisible();
+  expect(within(grid).getByRole("heading", { level: 2, name: "Research passages" })).toBeVisible();
   expect(
     within(tl).getByRole("heading", { level: 2, name: "Catalyst & decision timeline" }),
   ).toBeVisible();
@@ -415,7 +413,9 @@ describe("U14-Q01 reader-facing scope and evidence", () => {
     render(<QualitativeLens data={data} showRec={false} onIssuer={vi.fn()} onTrace={vi.fn()} />);
   const dates = () =>
     Array.from(
-      screen.getByRole("region", { name: "Catalyst and decision timeline" }).querySelectorAll("time"),
+      screen
+        .getByRole("region", { name: "Catalyst and decision timeline" })
+        .querySelectorAll("time"),
       (t) => t.textContent,
     );
 

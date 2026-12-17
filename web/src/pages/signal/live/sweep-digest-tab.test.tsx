@@ -209,7 +209,8 @@ it("does not let an earlier accepted submission clear a newer refused submission
   expect(service.writes()).toEqual([CREATE, CREATE]);
 });
 
-const formHeading = () => screen.getByRole("heading", { level: 3, name: /^(New digest|Create digest|Edit\b)/u });
+const formHeading = () =>
+  screen.getByRole("heading", { level: 3, name: /^(New digest|Create digest|Edit\b)/u });
 
 it("U21-13 titles the inline form New digest until an Edit opens it as Edit with that digest's name", async () => {
   serve(currentWith());

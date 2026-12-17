@@ -160,7 +160,10 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
   });
 });
 
-const lens = (rows: QueryRow[], initialPack?: ComponentProps<typeof ScreenerLens>["initialPack"]) => (
+const lens = (
+  rows: QueryRow[],
+  initialPack?: ComponentProps<typeof ScreenerLens>["initialPack"],
+) => (
   <ScreenerLens
     rows={rows}
     totalCount={rows.length}
@@ -217,7 +220,8 @@ describe("U14 Screener vocabulary and chooser", () => {
     const row = within(screen.getByRole("table", { name: "Screener table" })).getByRole("row", {
       name: /Capped Co/,
     });
-    for (const text of ["B+", "B1", "28 Feb 2025"]) expect(within(row).getByText(text)).toBeVisible();
+    for (const text of ["B+", "B1", "28 Feb 2025"])
+      expect(within(row).getByText(text)).toBeVisible();
   });
 
   it("U14-S04 shows a visible Custom state after a column change and groups the chooser", () => {
@@ -227,14 +231,16 @@ describe("U14 Screener vocabulary and chooser", () => {
     const panel = document.getElementById(columns.getAttribute("aria-controls") ?? "");
     if (!panel) throw new Error("Missing Columns panel");
     const groups = within(panel).getAllByRole("group");
-    const names = groups.map((group) => group.getAttribute("aria-label") ?? group.textContent ?? "");
+    const names = groups.map(
+      (group) => group.getAttribute("aria-label") ?? group.textContent ?? "",
+    );
     for (const expected of ["Issuer", "Financials", "Market & RV", "Scorecard", "Risk & Posture"])
       expect(names.some((name) => name.startsWith(expected))).toBe(true);
     const currency = within(panel).getByRole("checkbox", { name: "Currency" });
     const owner = groups.find((group) => group.contains(currency));
-    expect((owner?.getAttribute("aria-label") ?? owner?.textContent ?? "").startsWith("Issuer")).toBe(
-      true,
-    );
+    expect(
+      (owner?.getAttribute("aria-label") ?? owner?.textContent ?? "").startsWith("Issuer"),
+    ).toBe(true);
     fireEvent.click(currency);
     // "Customize columns" is the chooser's own heading; the state word is Custom on its own.
     const state = screen

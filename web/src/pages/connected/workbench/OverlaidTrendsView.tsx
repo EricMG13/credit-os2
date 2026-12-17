@@ -821,10 +821,7 @@ export function OverlaidTrendsView(p: Props) {
     </button>
   );
   return (
-    <div
-      ref={viewRef}
-      className="@container grid grid-cols-12 items-start gap-4 tabular-nums"
-    >
+    <div ref={viewRef} className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       {controls && (
         <div className={`${grid} @4xl:col-span-3 @4xl:@max-5xl:col-span-4`}>
           <div className="flex items-center justify-between gap-2">

@@ -248,7 +248,9 @@ describe("U21-09 a source's status and reason read once", () => {
     show(
       "/signal/main/settings/sources",
       withMain((scene) => {
-        const source = scene.snapshot.settings.sources.find((one) => one.id === "northgate-ratings");
+        const source = scene.snapshot.settings.sources.find(
+          (one) => one.id === "northgate-ratings",
+        );
         if (source === undefined) throw new Error("main has Northgate Ratings");
         Object.assign(source, { reason: SENTENCE, healthNote: SENTENCE });
       }),
@@ -262,7 +264,9 @@ describe("U21-09 a source's status and reason read once", () => {
     show(
       "/signal/main/settings/sources",
       withMain((scene) => {
-        const source = scene.snapshot.settings.sources.find((one) => one.id === "northgate-ratings");
+        const source = scene.snapshot.settings.sources.find(
+          (one) => one.id === "northgate-ratings",
+        );
         if (source === undefined) throw new Error("main has Northgate Ratings");
         Object.assign(source, { reason: SENTENCE, healthNote: NOTE });
       }),
