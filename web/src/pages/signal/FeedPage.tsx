@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { AnimatePresence, MotionGlobalConfig, motion, useIsPresent } from "motion/react";
 import { Alert } from "@/components/alert/Alert";
@@ -718,33 +719,37 @@ function useFeedView(
       reveal,
     ).then(({ cards, nextBefore, meta, loadedOlder, failure }) => {
       if (controller.signal.aborted) return;
-      if (failure?.unauthorized) readUnauthorized?.(failure.text);
-      const loaded: FeedEntry[] = cards.map((story) => ({ kind: "story", story }));
-      const latest = snapshotRef.current.snapshotStories;
-      const entries =
-        latest === started.snapshotStories ? loaded : reconcileFilteredEntries(loaded, latest);
-      setServerState({
-        key: requestKey,
-        snapshotStories: latest,
-        entries,
-        meta,
-        nextBefore,
-        loadedOlder,
-        revealRetry: failure && !failure.unauthorized ? reveal : null,
-        loadingMore: false,
-        error: failure?.kind ?? null,
+      // Motion starts CrossFade fades in a passive effect; a sync commit makes React run those
+      // effects in the same task so both fades exist before the next frame.
+      flushSync(() => {
+        if (failure?.unauthorized) readUnauthorized?.(failure.text);
+        const loaded: FeedEntry[] = cards.map((story) => ({ kind: "story", story }));
+        const latest = snapshotRef.current.snapshotStories;
+        const entries =
+          latest === started.snapshotStories ? loaded : reconcileFilteredEntries(loaded, latest);
+        setServerState({
+          key: requestKey,
+          snapshotStories: latest,
+          entries,
+          meta,
+          nextBefore,
+          loadedOlder,
+          revealRetry: failure && !failure.unauthorized ? reveal : null,
+          loadingMore: false,
+          error: failure?.kind ?? null,
+        });
+        if (!failure && reveal !== null) {
+          const revealedEntries = entries.filter(matchRef.current);
+          const keys = new Set(
+            revealedEntries
+              .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
+              .map(entryKey),
+          );
+          recordArrival(effectScope, { kind: "reveal", keys });
+          const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
+          setFocusAt(index < 0 ? "title" : index);
+        }
       });
-      if (!failure && reveal !== null) {
-        const revealedEntries = entries.filter(matchRef.current);
-        const keys = new Set(
-          revealedEntries
-            .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
-            .map(entryKey),
-        );
-        recordArrival(effectScope, { kind: "reveal", keys });
-        const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
-        setFocusAt(index < 0 ? "title" : index);
-      }
     });
     return () => {
       controller.abort();
