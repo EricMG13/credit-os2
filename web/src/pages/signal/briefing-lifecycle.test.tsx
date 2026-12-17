@@ -145,8 +145,9 @@ it("U21 Briefings associates the selected saved definition with its Run action",
     }),
   );
   showLive("#/signal/main/briefings");
-  await panel().findByRole("heading", { name: "Desk Market Brief", exact: true });
-  const choice = saved().getByRole("button", { name: /^Refinancing Research\b/u });
+  await within(await screen.findByRole("region", { name: "Briefing run details" })).findByRole("heading", { name: "Desk Market Brief", exact: true });
+  const choice = saved().getByRole("button", { name: /^Refinancing Research/u });
+  expect(within(choice).getByText("Refinancing Research", { exact: true })).toBeVisible();
   fireEvent.click(choice);
 
   const result = screen.getByRole("region", { name: "Briefing run details" });
