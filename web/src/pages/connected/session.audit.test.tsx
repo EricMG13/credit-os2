@@ -48,10 +48,7 @@ describe("a 401 with sign-in on", () => {
     serve();
     render(<ConnectedApp path={path} mode="live" signIn />);
     expect(await screen.findByRole("heading", ENDED)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
-      "href",
-      "/sign-in",
-    );
+    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/sign-in");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
