@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fcntl
 import hashlib
 import json
 import math
@@ -11,26 +12,41 @@ import os
 import posixpath
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from functools import partial
 from itertools import count
 from pathlib import Path
-from typing import Any, BinaryIO
+from threading import Event, Lock, current_thread, main_thread
+from types import FrameType
+from typing import Any, BinaryIO, overload
 
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
 VISIBLE_BYTES = 4096
 MIN_COVER = 32
 MAX_CANDIDATES = 1000
+MAX_BLOCKS = 4
+WAIT_POLL_SECONDS = 0.05
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
+REQUEST_CLOSING = (
+    "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
+)
+ANSWER_PARTIAL = ".{attempt}.answer.partial"
+ANSWER_PARTIAL_PATTERN = re.compile(
+    re.escape(ANSWER_PARTIAL).replace(re.escape("{attempt}"), r"[1-9][0-9]*")
+)
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
@@ -207,6 +223,7 @@ KNOWN_EVENTS = {
     "item.completed",
     "turn.completed",
 }
+RECONNECT_NOTICE = re.compile(r"^Reconnecting\.\.\. \d+/\d+")
 KNOWN_ITEMS = {"agent_message", "command_execution", "error", "reasoning"}
 TIERS = {"ultrafast": "ultrafast", "fast": "priority"}
 CODEX_ENV = (
@@ -264,6 +281,7 @@ class Telemetry:
     tokens_out: int | None = None
     cached_tokens_in: int | None = None
     compacted: bool = False
+    reconnects: int = 0
     observed: dict[str, str] = field(default_factory=dict)
     exit_code: int | None = None
     truncated_outputs: list[TruncatedOutput] = field(default_factory=list)
@@ -272,6 +290,7 @@ class Telemetry:
     outside_path_suspects: list[str] = field(default_factory=list)
     events_file: str | None = None
     answer_source: str | None = None
+    process_interval: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -286,6 +305,14 @@ class CodexRoute:
 class CallOptions:
     allow_truncated: bool = False
     module_retry: bool = False
+    log_dir: Path | None = None
+    start_process: (
+        Callable[
+            [list[str], tuple[BinaryIO, BinaryIO], dict[str, str]],
+            AbstractContextManager[Callable[[bytes], int]],
+        ]
+        | None
+    ) = None
 
 
 DEFAULT_CALL_OPTIONS = CallOptions()
@@ -429,6 +456,34 @@ def _request(output: str, directory: Path) -> Request:
     return Request(
         module, number, answer, inputs, feedback, record, _previous_answer(answer, number)
     )
+
+
+def _requests(lines: list[str], directory: Path) -> list[Request]:
+    starts = [index for index, line in enumerate(lines) if line.startswith("Answer needed:")]
+    if not 1 <= len(starts) <= MAX_BLOCKS:
+        raise ValueError(f"expected 1 to {MAX_BLOCKS} Answer needed: blocks, got {len(starts)}")
+    readiness = lines[: starts[0]]
+    for label in ("Modules:", "Manifest:"):
+        if not any(line.startswith(label) for line in readiness):
+            raise ValueError(f"expected launcher {label} line before the first request block")
+
+    requests = []
+    for start, stop in zip(starts, [*starts[1:], len(lines)], strict=True):
+        try:
+            end = lines.index(REQUEST_CLOSING, start + 1, stop)
+        except ValueError:
+            raise ValueError(f"missing request closing line for {lines[start]}") from None
+        if stop < len(lines) and any(line.strip() for line in lines[end + 1 : stop]):
+            raise ValueError(
+                f"unexpected launcher output between request blocks after {lines[start]}"
+            )
+        requests.append(_request("\n".join(lines[start:end]), directory))
+
+    if len({request.module for request in requests}) != len(requests):
+        raise ValueError("duplicate module in launcher request blocks")
+    if len({request.answer for request in requests}) != len(requests):
+        raise ValueError("duplicate Answer: path in launcher request blocks")
+    return requests
 
 
 def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
@@ -1380,8 +1435,10 @@ def _observe_route(event: dict[str, Any], result: Telemetry) -> None:
             result.observed[field_name] = observed
 
 
-def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
+def _scan_events(events: Path, bundle: Path, result: Telemetry) -> bool:
+    """Audit the stream and report whether a reconnect still awaits turn completion."""
     pending: dict[str, dict[str, Any]] = {}
+    reconnect_pending = False
     with events.open(encoding="utf-8") as stream:
         for line in stream:
             event = _event_row(line)
@@ -1391,9 +1448,15 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
             if "compact" in kind.lower():
                 result.compacted = True
             elif kind not in KNOWN_EVENTS:
+                message = event.get("message")
+                if kind == "error" and isinstance(message, str) and RECONNECT_NOTICE.match(message):
+                    result.reconnects += 1
+                    reconnect_pending = True
+                    continue
                 raise ValueError(f"unknown Codex event type: {kind}")
             if kind == "turn.completed":
                 _usage(event, result)
+                reconnect_pending = False
             if kind.startswith("item."):
                 item = event.get("item")
                 if not isinstance(item, dict):
@@ -1405,6 +1468,7 @@ def _scan_events(events: Path, bundle: Path, result: Telemetry) -> None:
         _audit_item(item, bundle, result, completed=False)
     if result.compacted:
         raise ValueError("Codex compacted this call")
+    return reconnect_pending
 
 
 @dataclass
@@ -1481,7 +1545,9 @@ def _watch_output(output: bytes, truncated: list[TruncatedOutput]) -> None:
         truncated[:] = [earlier for earlier in truncated if 1 in earlier.uncovered]
 
 
-def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
+def _codex_argv(
+    route: CodexRoute, bundle: Path, answer: Path, *, log_dir: Path | None = None
+) -> list[str]:
     permissions = {
         ":root": "read",
         "/Users": "deny",
@@ -1490,6 +1556,7 @@ def _codex_argv(route: CodexRoute, bundle: Path, answer: Path) -> list[str]:
         "/tmp": "deny",
         "/private/var/folders": "deny",
         "/var/folders": "deny",
+        **({str(log_dir): "deny"} if log_dir is not None else {}),
         str(bundle): "read",
         str(bundle / ".tmp"): "write",
     }
@@ -1557,17 +1624,45 @@ def _read_answer(path: Path, correction_bundle: Path | None) -> tuple[bytes, str
     return data, source
 
 
-def _save_answer(path: Path, answer: bytes) -> None:
-    # Exclusive creation prevents an overlapping writer from replacing a retained response.
+def _open_answer_directory(folder: Path) -> int:
+    return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+
+def _clear_answer_partials(folder: Path) -> None:
+    if folder.resolve() != folder:
+        raise ValueError(f"launcher request folder changed: {folder}")
+    directory = _open_answer_directory(folder)
+    try:
+        # A stopped driver may leave its temporary name linked to a previous answer.
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for name in os.listdir(directory):
+            if ANSWER_PARTIAL_PATTERN.fullmatch(name):
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    os.unlink(name, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def _save_answer(path: Path, data: bytes) -> None:
     if path.resolve() != path:
         raise ValueError(f"launcher Answer: path changed during the Codex call: {path}")
-    stream = path.open("xb")
+    attempt = path.name.removesuffix(".response.md")
+    temporary = path.with_name(ANSWER_PARTIAL.format(attempt=attempt))
+    # Protect the fixed temporary name from another driver writing the same request.
+    directory = _open_answer_directory(path.parent)
     try:
-        with stream:
-            stream.write(answer)
-    except OSError:
-        path.unlink()
-        raise
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        temporary.unlink(missing_ok=True)
+        stream = temporary.open("xb")
+        try:
+            with stream:
+                stream.write(data)
+            os.link(temporary, path)
+        finally:
+            temporary.unlink()
+    finally:
+        os.close(directory)
 
 
 def _log_record(path: Path, record: dict[str, object]) -> None:
@@ -1577,7 +1672,7 @@ def _log_record(path: Path, record: dict[str, object]) -> None:
 
 
 @contextmanager
-def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
+def _call_logs(events: Path, telemetry: Telemetry) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
     name = events.name.removesuffix(".events.jsonl").removesuffix(".jsonl")
     for attempt in count(1):
         stem = name if attempt == 1 else f"{name}.{attempt}"
@@ -1587,13 +1682,50 @@ def _call_logs(events: Path) -> Iterator[tuple[Path, BinaryIO, BinaryIO]]:
                 stream = stack.enter_context(chosen.open("xb"))
             except FileExistsError:
                 continue
+            error_log = events.with_name(f"{stem}.stderr.log")
             try:
-                log = stack.enter_context(events.with_name(f"{stem}.stderr.log").open("xb"))
+                log = stack.enter_context(error_log.open("x+b"))
             except FileExistsError:
                 chosen.unlink()
                 continue
-            yield chosen, stream, log
+            try:
+                yield chosen, stream, log
+            finally:
+                if telemetry.events_file is None:
+                    chosen.unlink()
+                    error_log.unlink()
             return
+
+
+@overload
+def _run_untracked(argv: list[str]) -> subprocess.CompletedProcess[str]: ...
+
+
+@overload
+def _run_untracked(
+    argv: list[str], *, prompt: bytes, stdout: BinaryIO, env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess[bytes]: ...
+
+
+def _run_untracked(
+    argv: list[str],
+    *,
+    prompt: bytes | None = None,
+    stdout: BinaryIO | None = None,
+    env: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        argv,
+        capture_output=stdout is None,
+        encoding="utf-8" if stdout is None else None,
+        input=prompt,
+        stdout=stdout,
+        stderr=None if stdout is None else subprocess.PIPE,
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
 
 
 def call_codex(
@@ -1618,30 +1750,41 @@ def call_codex(
     prompt = RETRY_PROMPT if options.module_retry else PROMPT
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
-        with _call_logs(events) as (saved_events, stream, log):
-            telemetry.events_file = saved_events.name
+        with _call_logs(events, telemetry) as (saved_events, stream, log):
+            if options.start_process is None:
+                telemetry.events_file = saved_events.name
+            argv = _codex_argv(route, bundle, output_path, log_dir=options.log_dir)
+            prompt_bytes = prompt.encode("utf-8")
+            started_at = time.monotonic()
             try:
-                process = subprocess.run(
-                    _codex_argv(route, bundle, output_path),
-                    input=prompt.encode("utf-8"),
-                    stdout=stream,
-                    stderr=subprocess.PIPE,
-                    env=env,
-                    timeout=route.timeout,
-                    check=False,
-                )
+                if options.start_process is None:
+                    process = _run_untracked(
+                        argv, prompt=prompt_bytes, stdout=stream, env=env, timeout=route.timeout
+                    )
+                else:
+                    with options.start_process(argv, (stream, log), env) as send_and_wait:
+                        telemetry.events_file = saved_events.name
+                        returncode = send_and_wait(prompt_bytes)
+                    stderr = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0)
+                    process = subprocess.CompletedProcess(argv, returncode, stderr=stderr)
             except subprocess.TimeoutExpired as error:
-                log.write(error.stderr or b"")
+                if options.start_process is None:
+                    telemetry.process_interval = (started_at, time.monotonic())
+                    log.write(error.stderr or b"")
                 raise
-            log.write(process.stderr)
+            if options.start_process is None:
+                telemetry.process_interval = (started_at, time.monotonic())
+                log.write(process.stderr)
         telemetry.exit_code = process.returncode
         message = process.stderr.decode(errors="replace")
         warning = next((line for line in message.splitlines() if CONFIG_WARNING.search(line)), None)
         if warning is not None:
             raise ValueError(f"Codex configuration warning: {warning}")
-        _scan_events(saved_events, bundle, telemetry)
+        reconnect_pending = _scan_events(saved_events, bundle, telemetry)
         if process.returncode:
             raise ValueError(f"Codex exit {process.returncode}: {message.strip()}")
+        if reconnect_pending:
+            raise ValueError("Codex events have no completed turn usage after the last reconnect")
         answer, telemetry.answer_source = _read_answer(
             output_path, bundle if options.module_retry else None
         )
@@ -1660,14 +1803,55 @@ class Driver:
     calls: int = 0
     writer: str | None = None
     sources_folder: Path | None = None
+    started: float = field(default_factory=time.monotonic, init=False)
+    _call_limit: int = field(default=3, init=False)  # One module's allowance before a batch.
+    _lock: Lock = field(default_factory=Lock, init=False)
+    _children: set[subprocess.Popen[bytes]] = field(default_factory=set, init=False)
+    _interrupted: bool = field(default=False, init=False)
+    _deferring_interrupt: bool = field(default=False, init=False)
 
-    def call(self, request: Request, *, retry: bool) -> None:
+    def log_launch(
+        self, batch: int, exit_code: int, lines: Sequence[str], *, run_directory: Path | None = None
+    ) -> None:
+        at_seconds = time.monotonic() - self.started
+        manifests = [
+            line.removeprefix("Manifest:").strip() for line in lines if line.startswith("Manifest:")
+        ]
+        if not manifests and run_directory is None:
+            print(
+                "host Codex driver: skipped launch log without a Manifest: line or launcher --out",
+                file=sys.stderr,
+            )
+            return
+        for path in manifests:
+            _separate_logs(self.logs, _absolute(path).parent.resolve())
+        self.logs.mkdir(parents=True, exist_ok=True)
+        _log_record(
+            self.logs / "driver-launches.jsonl",
+            {
+                "kind": "launch",
+                "batch": batch,
+                "exit": exit_code,
+                "blocks": [match[1] for line in lines if (match := HEADER.fullmatch(line))],
+                "accepted": [
+                    line.removeprefix("Accepted:").strip()
+                    for line in lines
+                    if line.startswith("Accepted:")
+                ],
+                "at_seconds": at_seconds,
+            },
+        )
+
+    def call(
+        self, request: Request, *, retry: bool, batch: int = 1, started: Event | None = None
+    ) -> None:
         name = f"{request.module}-{request.attempt}"
         if retry:
             name += ".retry"
         record: dict[str, object] = {
             "module": request.module,
             "attempt": request.attempt,
+            "batch": batch,
             "retry": retry,
             "truncated_unresolved": False,
             "requested_model": self.route.model,
@@ -1678,27 +1862,41 @@ class Driver:
         if request.previous_answer is not None:
             record["previous_answer_sha256"] = request.previous_answer.digest
         result = Telemetry()
+        start_process = None if started is None else partial(self._start_process, started, result)
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="host-", dir=self.logs) as temp:
                 bundle = Path(temp) / "bundle"
                 bundle.mkdir()
                 record["bundle_root"] = str(bundle)
+                _clear_answer_partials(request.answer.parent)
                 _build_bundle(request, self.pinned, bundle, self.sources_folder)
-                self.calls += 1
+                if started is None:
+                    reserved, limit = self._reserve(1)
+                    if not reserved:
+                        raise ValueError(f"max calls ({limit}) reached")
                 answer = call_codex(
                     self.route,
                     bundle,
                     self.logs / f"{name}.events.jsonl",
                     result,
-                    CallOptions(allow_truncated=retry, module_retry=request.attempt > 1),
+                    CallOptions(
+                        allow_truncated=retry,
+                        module_retry=request.attempt > 1,
+                        log_dir=self.logs.resolve(),
+                        start_process=start_process,
+                    ),
                 )
-            _save_answer(request.answer, answer)
+            with self._lock:
+                self._check_interrupted()
+                _save_answer(request.answer, answer)
             record["truncated_unresolved"] = bool(result.truncated_outputs)
-        except (OSError, TypeError, ValueError, subprocess.TimeoutExpired) as error:
-            record["error"] = str(error)
+        except Exception as error:
+            record["error"] = _call_error(error)
             raise
         finally:
+            end = time.monotonic()
+            interval = result.process_interval
             route_source = (
                 "codex events" if result.observed else "unknown: codex exec events carry no route"
             )
@@ -1709,12 +1907,15 @@ class Driver:
                 tokens_out=result.tokens_out,
                 cached_tokens_in=result.cached_tokens_in,
                 compacted=result.compacted,
+                reconnects=result.reconnects,
                 blocked_read=result.blocked_read,
                 outside_path_suspects=result.outside_path_suspects,
                 unaudited_commands=result.unaudited_commands,
                 unaudited_count=len(result.unaudited_commands),
                 exit=result.exit_code,
-                wall_seconds=time.monotonic() - start,
+                wall_seconds=end - start,
+                started_at_seconds=None if interval is None else interval[0] - self.started,
+                ended_at_seconds=None if interval is None else interval[1] - self.started,
                 events_file=result.events_file,
                 answer_source=result.answer_source,
                 observed_route_source=route_source,
@@ -1723,19 +1924,190 @@ class Driver:
                     for key in ("model", "effort", "tier")
                 },
             )
-            _log_record(self.logs / "driver-log.jsonl", record)
+            with self._lock:
+                _log_record(self.logs / "driver-log.jsonl", record)
 
-    def answer(self, request: Request, limit: int) -> None:
+    def _check_interrupted(self) -> None:
+        if self._interrupted:
+            raise RuntimeError("Codex call interrupted")
+
+    @contextmanager
+    def _start_process(
+        self,
+        started: Event,
+        result: Telemetry,
+        argv: list[str],
+        streams: tuple[BinaryIO, BinaryIO],
+        env: dict[str, str],
+    ) -> Iterator[Callable[[bytes], int]]:
+        stdout, stderr = streams
+        with self._lock:
+            self._check_interrupted()
+            started_at = time.monotonic()
+            # A descendant can inherit these log files without delaying our wait for Codex.
+            child = subprocess.Popen(
+                argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, env=env
+            )
+            self._children.add(child)
+            started.set()
         try:
-            self._within_cap(limit)
-            self.call(request, retry=False)
-        except TruncatedRead:
-            self._within_cap(limit)
-            self.call(request, retry=True)
+            with child:
+                try:
+                    yield partial(self._send_and_wait, child)
+                finally:
+                    with self._lock:
+                        if child.returncode is None:
+                            child.kill()
+                        # The context's final wait may now reap without a competing kill.
+                        self._children.remove(child)
+        finally:
+            result.process_interval = (started_at, time.monotonic())
 
-    def _within_cap(self, limit: int) -> None:
-        if self.calls >= limit:
-            raise ValueError(f"max calls ({limit}) reached")
+    def _send_and_wait(self, child: subprocess.Popen[bytes], prompt: bytes) -> int:
+        deadline = time.monotonic() + self.route.timeout
+        stdin = child.stdin
+        if stdin is None:
+            raise RuntimeError("Codex stdin pipe unavailable")
+        # The fixed prompts fit in one pipe write. As in communicate, a child can exit early.
+        try:
+            with stdin:
+                stdin.write(prompt)
+        except BrokenPipeError:
+            pass
+        while True:
+            # Serialize reaping and recording the return code with the interrupt's kill.
+            with self._lock:
+                returncode = child.poll()
+            if returncode is not None:
+                return returncode
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(child.args, self.route.timeout)
+            time.sleep(min(0.05, remaining))
+
+    def _interrupt(self) -> None:
+        with self._lock:
+            for child in self._children:
+                child.kill()
+
+    def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
+        # Also close the gates when cleanup starts from a non-signal exception.
+        self._interrupted = True
+        try:
+            while True:
+                try:
+                    self._interrupt()
+                    break
+                except KeyboardInterrupt:
+                    continue
+        finally:
+            while True:
+                try:
+                    _wait_batch(futures)
+                    break
+                except KeyboardInterrupt:
+                    continue
+
+    def _reserve(self, count: int, limit: int | None = None) -> tuple[int, int]:
+        with self._lock:
+            self._check_interrupted()
+            if limit is not None:
+                self._call_limit = limit
+            reserved = min(count, max(0, self._call_limit - self.calls))
+            self.calls += reserved
+            return reserved, self._call_limit
+
+    def answer(self, request: Request, limit: int, started: Event, *, batch: int) -> None:
+        try:
+            self.call(request, retry=False, batch=batch, started=started)
+        except TruncatedRead:
+            reserved, _ = self._reserve(1, limit)
+            if not reserved:
+                raise ValueError(f"max calls ({limit}) reached") from None
+            self.call(request, retry=True, batch=batch, started=started)
+        finally:
+            started.set()  # A call can fail while preparing its bundle or starting Codex.
+
+    def answer_batch(self, requests: Sequence[Request], limit: int, batch: int) -> bool:
+        reserved, _ = self._reserve(len(requests), limit)
+        workers = ThreadPoolExecutor(max_workers=MAX_BLOCKS)
+        futures: list[Future[None]] = []
+        starts: list[Event] = []
+
+        def answer_if_registered(request: Request, started: Event) -> None:
+            # An interrupt inside submit can enqueue work before returning its future.
+            with self._lock:
+                registered = started in starts
+            if registered:
+                self.answer(request, limit, started, batch=batch)
+
+        completed = False
+        try:
+            self._deferring_interrupt = True
+            try:
+                for request in requests[:reserved]:
+                    started = Event()
+                    with self._lock:
+                        futures.append(workers.submit(answer_if_registered, request, started))
+                        starts.append(started)
+                    if self._interrupted:
+                        break
+                # Timed startup waits let the main thread check the gate outside the Event lock.
+                for started in starts:
+                    while not self._interrupted and not started.wait(WAIT_POLL_SECONDS):
+                        pass
+            finally:
+                self._deferring_interrupt = False
+            if self._interrupted:
+                raise KeyboardInterrupt
+            _wait_batch(futures)
+            completed = True
+        finally:
+            try:
+                while not completed:
+                    try:
+                        self._stop_batch(futures)
+                        break
+                    except KeyboardInterrupt:
+                        # A signal that lands at _stop_batch entry, before it closes the gate,
+                        # is retried here.
+                        continue
+            finally:
+                workers.shutdown(wait=False)
+
+        errors = [future.exception(timeout=0) for future in futures]
+        errors.extend(ValueError(f"max calls ({limit}) reached") for _ in requests[reserved:])
+        for request, error in zip(requests, errors, strict=True):
+            if error is not None:
+                print(f"host Codex driver: {request.module}: {_call_error(error)}", file=sys.stderr)
+        return any(error is not None for error in errors)
+
+
+def _call_error(error: BaseException) -> str:
+    message = " ".join(str(error).splitlines())
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+# The C6 wait seam takes only futures. Bind the signal gate to the current driver context.
+_SIGNAL_DRIVER: ContextVar[Driver | None] = ContextVar("_SIGNAL_DRIVER", default=None)
+
+
+def _wait_batch(futures: Sequence[Future[None]]) -> None:
+    state = _SIGNAL_DRIVER.get()
+    if state is not None and state._interrupted:
+        state = None  # The cleanup wait drains after the gate has already closed.
+    if state is not None:
+        state._deferring_interrupt = True
+    try:
+        while not all(future.done() for future in futures):
+            if state is not None and state._interrupted:
+                raise KeyboardInterrupt
+            time.sleep(WAIT_POLL_SECONDS)
+    finally:
+        if state is not None:
+            state._deferring_interrupt = False
+    if state is not None and state._interrupted:
+        raise KeyboardInterrupt
 
 
 def _launcher_options(command: list[str]) -> argparse.Namespace:
@@ -1808,6 +2180,60 @@ def _validate_manifest_tasks(
     return tasks
 
 
+def _waiting_modules(lines: Sequence[str]) -> list[str]:
+    modules = _one(lines, "Modules:").split(", ")
+    if "CP-8" in modules:
+        raise ValueError(CP8_REFUSAL)
+    if not all(MODULE.fullmatch(module) for module in modules):
+        raise ValueError("invalid launcher Modules: line")
+    return modules
+
+
+@contextmanager
+def _driver_signals(driver: Driver) -> Iterator[None]:
+    if current_thread() is not main_thread():
+        yield
+        return
+
+    received = False
+    restoring = False
+
+    def interrupt(_signum: int, _frame: FrameType | None) -> None:
+        nonlocal received
+        # One statement reads and closes the gate (C8); nothing before it can be interrupted.
+        cleanup_started, driver._interrupted = driver._interrupted, True
+        received = True
+        # Batch waits raise after releasing library locks. Later signals join cleanup.
+        if not (cleanup_started or restoring or driver._deferring_interrupt):
+            raise KeyboardInterrupt
+
+    previous_int = signal.getsignal(signal.SIGINT)
+    previous_term = signal.getsignal(signal.SIGTERM)
+    previous_driver = _SIGNAL_DRIVER.get()
+    try:
+        _SIGNAL_DRIVER.set(driver)
+        signal.signal(signal.SIGINT, interrupt)
+        signal.signal(signal.SIGTERM, interrupt)
+        yield
+    finally:
+        restoring = True
+        _SIGNAL_DRIVER.set(previous_driver)
+        sigint_restored = False
+        while True:
+            try:
+                if not sigint_restored:
+                    signal.signal(signal.SIGINT, previous_int)
+                    sigint_restored = True
+                signal.signal(signal.SIGTERM, previous_term)
+                break
+            except KeyboardInterrupt:
+                # ponytail: without masking signals, another SIGINT in this retry handler can
+                # escape before the SIGTERM restore completes.
+                received = True
+        if received:
+            raise KeyboardInterrupt  # A recorded signal ends the drive as an interrupt (exit 130).
+
+
 def _drive(args: argparse.Namespace) -> int:
     command = args.launcher[1:]
     if args.launcher[:1] != ["--"] or not command:
@@ -1819,37 +2245,49 @@ def _drive(args: argparse.Namespace) -> int:
     driver = Driver(
         route, logs, _pinned_paths(args.pinned), writer=args.writer, sources_folder=sources_folder
     )
-    if options.out:
-        _separate_logs(logs, Path(options.out).expanduser().resolve())
+    run_directory = Path(options.out).expanduser().resolve() if options.out else None
+    if run_directory is not None:
+        _separate_logs(logs, run_directory)
     if args.restore_all_registers:
-        if not options.out:
+        if run_directory is None:
             raise ValueError("--restore-all-registers requires an explicit launcher --out")
-        scope = _restore_scope(Path(options.out).expanduser().resolve())
+        scope = _restore_scope(run_directory)
         command.extend(["--register-scope", str(scope)])
-    limit = args.max_calls
+    try:
+        with _driver_signals(driver):
+            return _launch_batches(driver, command, run_directory, args.max_calls)
+    except KeyboardInterrupt:
+        print("host Codex driver: interrupted", file=sys.stderr)
+        return 130
+
+
+def _launch_batches(
+    driver: Driver, command: list[str], run_directory: Path | None, limit: int | None
+) -> int:
+    batch = 0
     while True:
-        launch = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", check=False
-        )
+        batch += 1
+        launch = _run_untracked(command)
         print(launch.stderr, end="", file=sys.stderr)
-        if launch.returncode != 3:
-            print(launch.stdout, end="")
-            return launch.returncode
+        terminal = launch.returncode != 3
+        if terminal:
+            print(launch.stdout, end="", flush=True)
         lines = launch.stdout.splitlines()
-        modules = _one(lines, "Modules:").split(", ")
-        if "CP-8" in modules:
-            raise ValueError(CP8_REFUSAL)
-        if not all(MODULE.fullmatch(module) for module in modules):
-            raise ValueError("invalid launcher Modules: line")
+        driver.log_launch(batch, launch.returncode, lines, run_directory=run_directory)
+        if terminal:
+            return launch.returncode
+        modules = _waiting_modules(lines)
         manifest = _absolute(_one(lines, "Manifest:"))
         directory = manifest.parent.resolve()
-        _separate_logs(logs, directory)
-        logs.mkdir(parents=True, exist_ok=True)
+        if run_directory is not None and directory != run_directory:
+            raise ValueError(f"Manifest folder differs from --out: {directory} != {run_directory}")
         if limit is None:
             record = _read_record(manifest, "Launcher manifest")
             tasks = _validate_manifest_tasks(modules, record)
             limit = len(tasks) * 3
-        driver.answer(_request(launch.stdout, directory), limit)
+        requests = _requests(lines, directory)
+        if driver.answer_batch(requests, limit, batch):
+            return 2
 
 
 def _parser() -> argparse.ArgumentParser:

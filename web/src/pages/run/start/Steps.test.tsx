@@ -71,6 +71,28 @@ describe("Purpose with nothing chosen", () => {
   });
 });
 
+it("keeps the analytical scope and removes spending copy from an older saved Purpose example", () => {
+  const scope =
+    "Every module runs: business, financials, capital structure, liquidity, covenants, peers, forecast and recovery.";
+  const drafts = fixture.slice.drafts.map((draft) => {
+    if (draft["id"] !== "purpose") return draft;
+    const purposes = draft["purposes"] as { id: string; description: string }[];
+    return {
+      ...draft,
+      purposes: purposes.map((purpose) =>
+        purpose.id === "full-review"
+          ? { ...purpose, description: `${scope} The fullest library, and the most spend.` }
+          : purpose,
+      ),
+    };
+  });
+  show("/run/start/purpose", { ...fixture.slice, drafts });
+
+  const label = screen.getByRole("radio", { name: /Full credit review/ }).closest("label");
+  expect(label).toHaveTextContent(scope);
+  expect(label).not.toHaveTextContent("the most spend");
+});
+
 describe("Confirm (frame 04)", () => {
   beforeEach(() => {
     show("/run/start/confirm", fixture.slice);
@@ -78,11 +100,7 @@ describe("Confirm (frame 04)", () => {
 
   it("draws the heading, the sentence and the approval badge", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Confirm what was read" })).toBeVisible();
-    expect(
-      screen.getByText(
-        "This is what the documents say and what will run. Approving it costs nothing.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByText("This is what the documents say and what will run.")).toBeVisible();
     expect(screen.getByText("Awaiting your approval")).toBeVisible();
   });
 
@@ -92,7 +110,8 @@ describe("Confirm (frame 04)", () => {
     }
     expect(screen.getByText("TransDigm Group Incorporated")).toBeVisible();
     expect(screen.getByText("Q3 FY2026, nine months to 28 June 2026")).toBeVisible();
-    expect(screen.getByText("USD 25.00")).toBeVisible();
+    expect(screen.getByText("USD")).toBeVisible();
+    expect(screen.queryByText("Spending cap")).toBeNull();
   });
 
   it("draws a null value as n.a., never 0 or a dash", () => {
