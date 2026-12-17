@@ -291,7 +291,14 @@ def _recompute(
         return "operand_unresolved"
     if any(item.status == "accepted" for item in operands):
         return "operand_not_checked"
-    arithmetic = decimal.Context(prec=50, rounding=decimal.ROUND_HALF_EVEN)
+    arithmetic = decimal.Context(
+        prec=50,
+        rounding=decimal.ROUND_HALF_EVEN,
+        Emin=decimal.MIN_EMIN,
+        Emax=decimal.MAX_EMAX,
+        traps=[decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow],
+        flags=[],
+    )
     with decimal.localcontext(arithmetic) as context:
         checked = []
         for item in operands:
@@ -462,7 +469,7 @@ def _binding_audience(label: str, audience: str | Sequence[int]) -> str | list[i
         return "public"
     if (
         label != "private"
-        or isinstance(audience, str)
+        or isinstance(audience, (str, bytes, bytearray))
         or not isinstance(audience, Sequence)
         or not audience
     ):
@@ -481,6 +488,8 @@ def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
     destinations: Iterable[str],
 ) -> str:
     """Hash the versioned binding of sheet content to its signer and distribution."""
+    if type(content) is not str or not content:
+        raise ValueError("Content digest must be non-empty text")
     if not isinstance(kind, str) or not kind:
         raise ValueError("Sheet kind must be non-empty text")
     if type(signer_id) is not int or signer_id < 1:
