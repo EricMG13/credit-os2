@@ -86,7 +86,9 @@ describe("Library Table W-03 fixes", () => {
     render(<ReportLibrary />);
     const region = await screen.findByRole("region", { name: "Library" });
     expect(region.closest("[data-scroll-right]")).toHaveAttribute("data-scroll-right", "true");
-    const scrollBtn = await screen.findByRole("button", { name: /Scroll columns right/i });
+    const scrollBtn = screen.getByText(/^More columns/).closest("button");
+    if (!scrollBtn) throw new Error("Missing horizontal scroll button");
+    expect(scrollBtn).toHaveAccessibleName("More columns");
     expect(scrollBtn).toBeVisible();
 
     fireEvent.click(scrollBtn);
@@ -129,9 +131,11 @@ describe("Library Table W-03 fixes", () => {
     await screen.findByRole("rowheader", { name: /Allison Transmission/ });
 
     const legend = screen.getByRole("group", { name: /Stage badge legend/i });
-    for (const label of ["Report", "Forecast", "Covenants", "Market", "Signal"]) {
-      expect(within(legend).getByText(new RegExp(label))).toBeVisible();
+    for (const label of ["R Report", "F Forecast", "C Covenants", "M Market", "S Signal"]) {
+      expect(within(legend).getByRole("button", { name: label })).toBeVisible();
     }
+    const report = within(legend).getByRole("button", { name: "R Report" });
+    expect(report).toHaveAccessibleDescription("Published credit report readiness");
     const rChip = screen.getByRole("button", { name: /Report: Delivered/ });
     expect(within(rChip).getByText("R")).toHaveAttribute(
       "title",
