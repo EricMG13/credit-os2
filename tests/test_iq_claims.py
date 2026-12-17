@@ -8,6 +8,7 @@ from deploy_workflow import calc_checks
 from deploy_workflow.iq.claims import (
     Accepted,
     Evaluated,
+    PinnedRun,
     Policy,
     Quantity,
     Ready,
@@ -104,6 +105,12 @@ def test_f7_net_leverage_is_sourced():
 
 def test_f8_free_text_has_no_field():
     assert [field.name for field in fields(Sheet)] == ["pinned", "wording", "claims", "judgement"]
+    types = {field.name: field.type for field in fields(Sheet)}
+    assert {name for name, annotation in types.items() if annotation in (str, tuple[str, ...])} == {
+        "wording",
+        "judgement",
+    }
+    assert types["pinned"] == PinnedRun | None
     wording = _sheet(C1, wording=("Leverage doubled",))
     _check(wording, reasons=(("quantity_outside_claim", "doubled"),))
     judgement = _sheet(C1, judgement="Leverage doubled")
@@ -332,3 +339,56 @@ def test_content_digest_refuses_a_foreign_inventory():
     ):
         with pytest.raises(ValueError):
             content_digest(sheet, inventory)
+
+
+# Fix round 1
+def test_content_digest_refuses_equal_claims_with_different_serializations():
+    claim = Accepted("a1", "Sponsor support is firm", 1)
+    sheet = Sheet(None, ("Outlook",), (claim,), "")
+    inventory = (Evaluated(replace(claim, accepted_by=True), "accepted", None),)
+    with pytest.raises(ValueError, match="^Inventory does not match the sheet$"):
+        content_digest(sheet, inventory)
+
+
+def test_ready_carries_the_content_digest():
+    assert check_sign_off(_sheet(C1), TEST_POLICY, SIGNER, Resolver()) == Ready(
+        C1_DIGEST, (Evaluated(C1, "sourced", None),)
+    )
+
+
+def test_unapproved_policy_refuses_before_resolving_claims():
+    policy = Policy(DRAFT_QUANTITY_WORDS, approved=False)
+    resolver = Resolver()
+    assert check_sign_off(_sheet(C1, A1), policy, SIGNER, resolver) == Refused(
+        (("owner_decisions_pending", ""),), ()
+    )
+    assert resolver.calls == []
+
+
+def test_claim_and_row_must_match_both_run_identity_fields():
+    resolver = Resolver()
+    for run in (replace(PIN, digest=OTHER.digest), replace(PIN, run_id=OTHER.run_id)):
+        _claim(replace(C1, run=run), "unresolved", "not_pinned_run", resolver=resolver)
+    assert resolver.calls == []
+    _claim(C1, "unresolved", "row_not_in_pinned_run", resolver=_wrong_row(run_id=OTHER.run_id))
+
+
+def test_truthy_approval_other_than_true_is_refused():
+    policy = Policy(DRAFT_QUANTITY_WORDS, approved="false")
+    resolver = Resolver()
+    assert check_sign_off(_sheet(C1), policy, SIGNER, resolver) == Refused(
+        (("owner_decisions_pending", ""),), ()
+    )
+    assert resolver.calls == []
+
+
+def test_boolean_acceptance_cannot_sign():
+    claim = replace(A1, accepted_by=True)
+    assert check_sign_off(_sheet(claim), TEST_POLICY, 1, Resolver()) == Refused(
+        (("not_accepted", claim.id),), (Evaluated(claim, "unresolved", "not_accepted"),)
+    )
+
+
+def test_wording_must_be_a_tuple():
+    with pytest.raises(TypeError, match="^Sheet wording must be a tuple$"):
+        _sheet(C1, wording="Leverage doubled")
