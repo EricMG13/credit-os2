@@ -41,11 +41,11 @@ function directory(accounts: ReturnType<typeof account>[], write?: key.Handler) 
 
 const benRow = () => screen.findByRole("row", { name: /Ben Example/ });
 const resetButton = (scope: ReturnType<typeof within>) =>
-  scope.getByRole("button", { name: "Reset passcode", exact: true });
+  scope.getByRole("button", { name: "Reset passcode" });
 const newCode = () => [0, 1, 2].map(() => randomBytes(2).toString("hex").toUpperCase()).join("-");
 
 async function fillInvite(email: string) {
-  fireEvent.click(await screen.findByRole("button", { name: "Invite someone", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invite someone" }));
   const form = within(await screen.findByRole("dialog"));
   fireEvent.change(form.getByRole("textbox", { name: /^Full name(?:\s*\*)?$/ }), {
     target: { value: ben.display_name },
@@ -94,7 +94,7 @@ it("KW5.1/KW5.4: shows status and email, with no Reset on the Admin's own row", 
     expect(row.getByText(entry.email)).toBeVisible();
   }
   const self = within(screen.getByRole("row", { name: /Ada Example/ }));
-  expect(self.queryByRole("button", { name: "Reset passcode", exact: true })).toBeNull();
+  expect(self.queryByRole("button", { name: "Reset passcode" })).toBeNull();
   expect(resetButton(within(await benRow()))).toBeVisible();
 });
 
