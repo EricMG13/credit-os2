@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from functools import partial
@@ -1808,6 +1809,7 @@ class Driver:
     _lock: Lock = field(default_factory=Lock, init=False)
     _children: set[subprocess.Popen[bytes]] = field(default_factory=set, init=False)
     _interrupted: bool = field(default=False, init=False)
+    _deferring_interrupt: bool = field(default=False, init=False)
 
     def log_launch(
         self, batch: int, exit_code: int, lines: Sequence[str], *, run_directory: Path | None = None
@@ -2042,14 +2044,23 @@ class Driver:
 
         completed = False
         try:
-            for request in requests[:reserved]:
-                started = Event()
-                with self._lock:
-                    futures.append(workers.submit(answer_if_registered, request, started))
-                    starts.append(started)
-            # Wait for startup notifications before waiting for completion.
-            for started in starts:
-                started.wait()
+            self._deferring_interrupt = True
+            try:
+                for request in requests[:reserved]:
+                    started = Event()
+                    with self._lock:
+                        futures.append(workers.submit(answer_if_registered, request, started))
+                        starts.append(started)
+                    if self._interrupted:
+                        break
+                # Timed startup waits let the main thread check the gate outside the Event lock.
+                for started in starts:
+                    while not self._interrupted and not started.wait(WAIT_POLL_SECONDS):
+                        pass
+            finally:
+                self._deferring_interrupt = False
+            if self._interrupted:
+                raise KeyboardInterrupt
             _wait_batch(futures)
             completed = True
         finally:
@@ -2078,11 +2089,26 @@ def _call_error(error: BaseException) -> str:
     return f"{type(error).__name__}: {message}" if message else type(error).__name__
 
 
+# The C6 wait seam takes only futures. Bind the signal gate to the current driver context.
+_SIGNAL_DRIVER: ContextVar[Driver | None] = ContextVar("_SIGNAL_DRIVER", default=None)
+
+
 def _wait_batch(futures: Sequence[Future[None]]) -> None:
-    # Poll futures one at a time rather than concurrent.futures.wait, whose loop takes each
-    # future's lock in turn: an interrupt inside it leaves one held and its worker blocked (C8).
-    while not all(future.done() for future in futures):
-        time.sleep(WAIT_POLL_SECONDS)
+    state = _SIGNAL_DRIVER.get()
+    if state is not None and state._interrupted:
+        state = None  # The cleanup wait drains after the gate has already closed.
+    if state is not None:
+        state._deferring_interrupt = True
+    try:
+        while not all(future.done() for future in futures):
+            if state is not None and state._interrupted:
+                raise KeyboardInterrupt
+            time.sleep(WAIT_POLL_SECONDS)
+    finally:
+        if state is not None:
+            state._deferring_interrupt = False
+    if state is not None and state._interrupted:
+        raise KeyboardInterrupt
 
 
 def _launcher_options(command: list[str]) -> argparse.Namespace:
@@ -2178,23 +2204,33 @@ def _driver_signals(driver: Driver) -> Iterator[None]:
         # One statement reads and closes the gate (C8); nothing before it can be interrupted.
         cleanup_started, driver._interrupted = driver._interrupted, True
         received = True
-        # Raise only for the first signal and only before cleanup or restore has begun. A later
-        # signal is recorded, so no raise can land inside cleanup, a library lock or the restore.
-        if not (cleanup_started or restoring):
+        # Batch waits raise after releasing library locks. Later signals join cleanup.
+        if not (cleanup_started or restoring or driver._deferring_interrupt):
             raise KeyboardInterrupt
 
     previous_int = signal.getsignal(signal.SIGINT)
     previous_term = signal.getsignal(signal.SIGTERM)
+    previous_driver = _SIGNAL_DRIVER.get()
     try:
+        _SIGNAL_DRIVER.set(driver)
         signal.signal(signal.SIGINT, interrupt)
         signal.signal(signal.SIGTERM, interrupt)
         yield
     finally:
         restoring = True
-        try:
-            signal.signal(signal.SIGTERM, previous_term)
-        finally:
-            signal.signal(signal.SIGINT, previous_int)
+        _SIGNAL_DRIVER.set(previous_driver)
+        sigint_restored = False
+        while True:
+            try:
+                if not sigint_restored:
+                    signal.signal(signal.SIGINT, previous_int)
+                    sigint_restored = True
+                signal.signal(signal.SIGTERM, previous_term)
+                break
+            except KeyboardInterrupt:
+                # ponytail: without masking signals, another SIGINT in this retry handler can
+                # escape before the SIGTERM restore completes.
+                received = True
         if received:
             raise KeyboardInterrupt  # A recorded signal ends the drive as an interrupt (exit 130).
 

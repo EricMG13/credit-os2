@@ -144,15 +144,17 @@ section holds.
 - C8 (D1327; D-4b) D-4b's interrupt path covers SIGTERM to the host driver as well as Ctrl-C
   (SIGINT). The driver installs one handler for both signals:
   - The single SIGINT/SIGTERM handler closes the interrupt gate in its first statement.
-  - It raises `KeyboardInterrupt` only for the first signal, and only before cleanup or the
-    restore of the handlers has begun.
+  - It raises `KeyboardInterrupt` for the first signal outside batch submission and the real
+    wait loops, before cleanup or handler restoration begins. During submission and those waits,
+    it records the signal and returns. The startup and completion loops check the gate and raise
+    at a point where the main thread holds no lock. The startup loop uses a timed `Event.wait`.
   - A later signal (a second Ctrl-C, or any signal once cleanup has started) closes the gate, is
     recorded, and joins the cleanup already running.
-  - After both previous handlers are restored, a recorded signal ends the drive as an interrupt
-    (exit 130).
-  - `_wait_batch` polls each future's `done()` rather than calling `concurrent.futures.wait`,
-    because a signal inside `wait`'s lock loop could leave a future lock held and hang the
-    driver. C6 still holds: `_wait_batch` is the only completion wait and places no answer.
+  - The driver restores SIGINT first, then SIGTERM. If the restored SIGINT handler raises
+    `KeyboardInterrupt` during the SIGTERM restore, the driver records the interrupt and retries
+    that restore. A recorded signal ends the drive with exit 130 after both handlers are restored.
+  - `_wait_batch` polls each future's `done()`. C6 still holds: `_wait_batch` is the only
+    completion wait and places no answer.
 
   The four outcomes of the interrupt path are unchanged:
   - stop only the recorded child pids;
@@ -166,6 +168,8 @@ section holds.
   against fix round 1 (`4ee6c5040`): three Mediums against round 1, all from a handler that
   raised on every signal: a third signal could skip cleanup; a signal inside `wait()` left a
   lock held; a signal during the restore skipped the SIGTERM restore. Ruled by the coordinator.
+  D1396 extends that fix to the condition locks acquired by `Future.done()` and `Event.wait()`
+  and keeps the driver's SIGTERM handler installed until SIGINT has been restored.
   Implemented on branch `claude/parallel-host-s4b`.
 - C9 (Codex reconnects and the terminal launch log) Ruled by the coordinator, following the
   owner's "Fix driver first" during live run L-W1:

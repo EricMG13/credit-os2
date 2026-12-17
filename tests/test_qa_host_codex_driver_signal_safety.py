@@ -3,6 +3,8 @@
 import inspect
 import signal
 import sys
+from concurrent.futures import Future
+from threading import Condition, Event, current_thread, main_thread
 
 import pytest
 from test_qa_host_codex_driver import case as driver_case
@@ -159,3 +161,108 @@ def test_signal_during_handler_restore_still_restores_both(tmp_path, monkeypatch
     finally:
         install_handler(signal.SIGTERM, previous_term)
         install_handler(signal.SIGINT, previous_int)
+
+
+@pytest.mark.parametrize("waiting_for_start", [False, True], ids=["future-done", "started-wait"])
+def test_signal_during_condition_entry_defers_until_lock_is_released(
+    case, batch, monkeypatch, codex_children, waiting_for_start
+):
+    drive, first, second = batch
+    enter_condition = Condition.__enter__
+    stop_batch = driver.Driver._stop_batch
+    previous_trace = sys.gettrace()
+    previous_int = signal.getsignal(signal.SIGINT)
+    previous_term = signal.getsignal(signal.SIGTERM)
+    install_handler = signal.signal
+    target = Event.wait.__code__ if waiting_for_start else Future.done.__code__
+    conditions = []
+    handler_returned = []
+    cleanup_gates = []
+    leaked = []
+
+    def interrupt_after_acquire(condition):
+        if (
+            conditions
+            or current_thread() is not main_thread()
+            or sys._getframe(1).f_code is not target
+        ):
+            return enter_condition(condition)
+        if waiting_for_start and sys._getframe(2).f_code is not driver.Driver.answer_batch.__code__:
+            return enter_condition(condition)  # Skip Thread.start's internal Event.wait.
+        wait_until(lambda: both_started(case, codex_children), "both Codex children did not start")
+        result = enter_condition(condition)
+        conditions.append(condition)
+        assert condition._is_owned()
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler) and handler is not previous_term
+        handler(signal.SIGTERM, None)
+        handler_returned.append(True)
+        return result
+
+    def observe_cleanup(state, futures):
+        cleanup_gates.append(state._interrupted)
+        for condition in conditions:
+            if condition._is_owned():
+                leaked.append(condition)
+                # Let the pre-fix driver reap its children before reporting the leaked lock.
+                condition.release()
+        stop_batch(state, futures)
+
+    monkeypatch.setattr(Condition, "__enter__", interrupt_after_acquire)
+    monkeypatch.setattr(driver.Driver, "_stop_batch", observe_cleanup)
+    try:
+        code = drive(overlap=UNRELEASED)
+        assert signal.getsignal(signal.SIGINT) == previous_int
+        assert signal.getsignal(signal.SIGTERM) == previous_term
+    finally:
+        sys.settrace(previous_trace)
+        install_handler(signal.SIGINT, previous_int)
+        install_handler(signal.SIGTERM, previous_term)
+
+    assert len(conditions) == 1
+    assert handler_returned == [True]
+    assert leaked == []
+    assert cleanup_gates == [True]
+    assert code == 130
+    assert set(codex_children) == {FIRST, SECOND}
+    assert all(child.returncode is not None for child in codex_children.values())
+    assert not first.exists() and not second.exists()
+
+
+def test_restored_sigint_handler_can_interrupt_sigterm_restore(tmp_path, monkeypatch):
+    state = driver.Driver(driver.CodexRoute("m", "high", "default", 5.0), tmp_path, set())
+    previous_trace = sys.gettrace()
+    previous_int = signal.getsignal(signal.SIGINT)
+    previous_term = signal.getsignal(signal.SIGTERM)
+    install_handler = signal.signal
+    restores = []
+    interrupted = False
+
+    def interrupt_term_restore(signum, handler):
+        if signum == signal.SIGINT and handler is signal.default_int_handler:
+            restores.append(signum)
+        elif signum == signal.SIGTERM and handler == signal.SIG_DFL:
+            restores.append(signum)
+            if restores == [signal.SIGINT, signal.SIGTERM]:
+                current = signal.getsignal(signal.SIGINT)
+                assert current is signal.default_int_handler
+                current(signal.SIGINT, None)
+        return install_handler(signum, handler)
+
+    try:
+        install_handler(signal.SIGINT, signal.default_int_handler)
+        install_handler(signal.SIGTERM, signal.SIG_DFL)
+        monkeypatch.setattr(signal, "signal", interrupt_term_restore)
+        try:
+            with driver._driver_signals(state):
+                pass
+        except KeyboardInterrupt:
+            interrupted = True
+        assert restores == [signal.SIGINT, signal.SIGTERM, signal.SIGTERM]
+        assert interrupted
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        sys.settrace(previous_trace)
+        install_handler(signal.SIGINT, previous_int)
+        install_handler(signal.SIGTERM, previous_term)
