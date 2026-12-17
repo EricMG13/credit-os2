@@ -1783,7 +1783,7 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     click("Reader");
     const section = screen.getByRole("region", { name: "Model and forecast" });
     expect(section.querySelectorAll("button, input")).toHaveLength(0);
-    expect(screen.queryByTestId("model-reader-edits-note")).toBeNull();
+    expect(screen.queryByTestId("reader-edits-disclosure")).toBeNull();
     expect(screen.queryByTestId("scenario-summary")).toBeNull();
     expect(screen.queryByText("Select a cell to see how it is worked.")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Assumptions" })).toBeNull();
@@ -1851,10 +1851,11 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(scrubbedCell).toHaveAttribute("data-scrubbed", "true");
     expect(scrubbedCell).toHaveClass("text-pastel-amber-ink");
 
-    const note = screen.getByTestId("model-reader-edits-note");
+    const note = screen.getByTestId("reader-edits-disclosure");
     expect(note).toHaveTextContent(
-      "Highlighted amber figures reflect analyst edits layered over the run baseline.",
+      "Contains analyst edits layered over the immutable run baseline.",
     );
+    expect(screen.queryByText(/Highlighted amber figures reflect analyst edits/)).toBeNull();
     expect(note).toHaveClass("text-xs", "text-pastel-amber-ink");
     expect(note).not.toHaveClass("bg-pastel-amber-fill", "border-warning-edge");
 
@@ -1919,7 +1920,7 @@ describe("ICS-10 full quarterly horizon", () => {
     const region = screen.getByRole("region", { name: "Model grid" });
     const heads = within(region).getAllByRole("columnheader");
     expect(
-      heads.map((head) => head.textContent?.trim()).filter((label) => /^Q\d-/.test(label ?? "")),
+      heads.map((head) => head.textContent.trim()).filter((label) => /^Q\d-/.test(label)),
     ).toEqual(quarters);
     expect(quarters.map((id) => cellAt("r-rev", id).textContent)).toEqual(revenue);
     expect(cellAt("r-ebitda", "Q2-24").textContent).toBe("22.0");

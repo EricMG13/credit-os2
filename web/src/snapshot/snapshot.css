@@ -64,4 +64,31 @@
   tr {
     break-inside: avoid;
   }
+
+  .snap-model-print {
+    display: block !important;
+  }
+
+  .snap-model-print table {
+    width: 100%;
+    table-layout: fixed;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .snap-model-print table + table {
+    break-before: page;
+  }
+
+  .snap-model-print-label {
+    width: 28%;
+  }
+
+  .snap-model-print :is(th, td) {
+    height: auto;
+    padding: 3px 4px;
+    border-bottom: 1px solid var(--color-border-hairline);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

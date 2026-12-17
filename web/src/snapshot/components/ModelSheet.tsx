@@ -36,7 +36,7 @@ const AS_REPORTED = "As reported";
 const EMPTY_FOLDED: ReadonlySet<string> = new Set();
 const GRID_FRAME = "rounded-ds-sm border border-border-container bg-surface-card";
 const EDIT_WRAPPER = `relative z-0 isolate max-h-[70vh] overflow-auto ${GRID_FRAME}`;
-const READER_WRAPPER = `overflow-x-auto print:overflow-visible ${GRID_FRAME}`;
+const READER_WRAPPER = `snap-no-print overflow-x-auto print:overflow-visible ${GRID_FRAME}`;
 const CELL_BASE =
   "h-8 whitespace-nowrap border-l border-border-hairline px-3 text-right font-mono tabular-nums";
 
@@ -470,6 +470,7 @@ export function ModelSheet({
           </tbody>
         </table>
       </div>
+      {!editable && <PrintModelSheet periods={periods} lines={lines} evaluated={evaluated} />}
       {editable && (model.asReportedTables?.length ?? 0) > 0 && (
         <AsReportedTables tables={model.asReportedTables ?? []} />
       )}
@@ -490,6 +491,102 @@ const ONE_PLACE = new Intl.NumberFormat("en-US", {
 const LONG_DECIMAL = /^-?\d+\.\d{2,}$/;
 function tidyMoney(text: string): string {
   return LONG_DECIMAL.test(text) ? ONE_PLACE.format(Number(text)) : text;
+}
+
+const PRINT_PERIODS_PER_TABLE = 6;
+
+function PrintModelSheet({
+  periods,
+  lines,
+  evaluated,
+}: {
+  periods: readonly ModelPeriod[];
+  lines: readonly Line[];
+  evaluated: EvaluatedModel;
+}) {
+  // Keep each table within portrait paper width at the normal caption size.
+  const tables = Math.max(1, Math.ceil(periods.length / PRINT_PERIODS_PER_TABLE));
+  return (
+    <div className="snap-model-print" style={{ display: "none" }}>
+      {Array.from({ length: tables }, (_, index) => {
+        const start = index * PRINT_PERIODS_PER_TABLE;
+        const columns = periods.slice(start, start + PRINT_PERIODS_PER_TABLE);
+        const groups = bands(columns);
+        return (
+          <table key={index} aria-label="Model" className="border-separate border-spacing-0">
+            <colgroup>
+              <col className="snap-model-print-label" />
+            </colgroup>
+            {groups.map(({ span }, bandIndex) => (
+              <colgroup key={bandIndex} span={span} />
+            ))}
+            <thead>
+              <tr>
+                <th />
+                {groups.map(({ group, span }, bandIndex) => (
+                  <th
+                    key={bandIndex}
+                    scope="colgroup"
+                    colSpan={span}
+                    className={`border-l border-border-hairline ${GROUP_STYLE[group].tone}`}
+                  >
+                    {GROUP_STYLE[group].title}
+                  </th>
+                ))}
+              </tr>
+              <tr>
+                <th scope="col" className="text-left">
+                  Line item
+                </th>
+                {columns.map((period) => (
+                  <th
+                    key={period.id}
+                    scope="col"
+                    className="border-l border-border-hairline text-right"
+                  >
+                    {period.compactLabel}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((line) =>
+                line.kind === "section" ? (
+                  <tr key={line.section.id}>
+                    <th
+                      scope="rowgroup"
+                      colSpan={columns.length + 1}
+                      className="bg-surface-subtle text-left font-semibold"
+                    >
+                      {line.section.title}
+                    </th>
+                  </tr>
+                ) : (
+                  <tr key={line.row.id}>
+                    <th
+                      scope="row"
+                      className={`text-left ${isSubtotal(line.row) ? "font-medium" : "font-normal"}`}
+                      style={{ paddingLeft: `${String(0.25 + Math.min(3, line.depth) * 0.5)}rem` }}
+                    >
+                      {line.row.display}
+                    </th>
+                    {columns.map((period) => {
+                      const cell = evaluated.cells[keyOf(line.row.id, period.id)];
+                      return (
+                        <td key={period.id} className={sheetCellClass(line.row, cell)}>
+                          {sheetCellDisplay(line.row, cellDisplayText(cell))}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ),
+              )}
+            </tbody>
+          </table>
+        );
+      })}
+    </div>
+  );
 }
 
 function AsReportedTables({ tables }: { tables: readonly AsReportedTable[] }) {
@@ -584,6 +681,31 @@ const isSubtotal = (row: ModelRow): boolean => row.style === "subtotal";
 const isRatio = (row: ModelRow): boolean =>
   row.style === "ratio" || row.style === "memo" || row.formatKind !== "money";
 
+type RenderedCell = EvaluatedModel["cells"][string] | undefined;
+
+function cellDisplayText(cell: RenderedCell): string {
+  return cell === undefined || cell.display.trim() === "" ? "–" : cell.display;
+}
+
+function sheetCellDisplay(row: ModelRow, text: string): string {
+  return row.formatKind === "money" ? tidyMoney(text) : text;
+}
+
+function sheetCellClass(row: ModelRow, cell: RenderedCell): string {
+  return [
+    CELL_BASE,
+    cell?.isOverridden === true || cell?.isScrubbed === true
+      ? "text-pastel-amber-ink"
+      : isRatio(row)
+        ? "not-italic text-text-secondary"
+        : "text-text-primary",
+    isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
+    "border-b",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function SheetCell({
   cellKey,
   row,
@@ -616,22 +738,11 @@ function SheetCell({
   onCancel: () => void;
 }) {
   const cell = evaluated.cells[cellKey];
-  const text = cell === undefined || cell.display.trim() === "" ? "–" : cell.display;
-  const shown = row.formatKind === "money" ? tidyMoney(text) : text;
+  const text = cellDisplayText(cell);
+  const shown = sheetCellDisplay(row, text);
   const overridden = cell?.isOverridden === true;
   const scrubbed = cell?.isScrubbed === true;
-  const baseTone = [
-    CELL_BASE,
-    overridden || scrubbed
-      ? "text-pastel-amber-ink"
-      : isRatio(row)
-        ? "not-italic text-text-secondary"
-        : "text-text-primary",
-    isSubtotal(row) ? "border-t border-t-border-container font-medium" : "",
-    "border-b",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const baseTone = sheetCellClass(row, cell);
   if (!editable) {
     return (
       <td

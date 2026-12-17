@@ -408,11 +408,6 @@ export function ModelTab({
           onPaste={override}
           onPasteStatus={showPasteStatus}
         />
-        {changed && (
-          <p data-testid="model-reader-edits-note" className="text-xs text-pastel-amber-ink">
-            Highlighted amber figures reflect analyst edits layered over the run baseline.
-          </p>
-        )}
       </section>
     );
   }

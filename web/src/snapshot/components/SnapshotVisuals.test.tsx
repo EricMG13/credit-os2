@@ -195,6 +195,42 @@ function withLeverageGap(payload: SnapshotPayload) {
 }
 
 describe("LeverageChart", () => {
+  it.each(["reader", "print"] as const)(
+    "omits unwritten Downside from the historical figure in %s",
+    (view) => {
+      draw((payload) => {
+        withLeverage(payload, "adj_ebitda");
+        payload.model.periods = payload.model.periods.filter(
+          ({ group }) => group === "historic" || group === "ltm",
+        );
+      }, view === "reader" ? "reader" : "edit");
+      if (view === "print") {
+        act(() => {
+          window.dispatchEvent(new Event("beforeprint"));
+        });
+      }
+      const chart = within(screen.getByRole("region", { name: "Net leverage" }));
+      expect(seen.line.at(-1)).toMatchObject([
+        { periodId: "fy25", baseNetLeverage: 4.8 },
+        { periodId: "ltm", baseNetLeverage: 4.6 },
+      ]);
+      expect.soft(chart.queryByText("Downside", { exact: true })).toBeNull();
+      expect(must(seen.lineSeries.at(-1)).map(({ dataKey }) => dataKey)).toEqual([
+        "baseNetLeverage",
+      ]);
+    },
+  );
+
+  it("fills the Base marker and leaves the Downside marker hollow beside a gap", () => {
+    draw(withLeverageGap, "reader");
+    const series = must(seen.lineSeries.at(-1));
+    const base = must(series.find(({ dataKey }) => dataKey === "baseNetLeverage"));
+    const downside = must(series.find(({ dataKey }) => dataKey === "downsideNetLeverage"));
+    expect(base.stroke).toEqual(expect.any(String));
+    expect(base.dot).toMatchObject({ fill: base.stroke });
+    expect(downside.dot).toMatchObject({ fill: "none" });
+  });
+
   it("breaks each series at the written gap while keeping its period and provenance", () => {
     draw(withLeverageGap);
     const chart = screen.getByRole("region", { name: "Net leverage" });
