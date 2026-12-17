@@ -344,10 +344,8 @@ class ScriptedSession:
                 # A handler can request abort itself and return before cancellation is delivered.
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
-            if playback.disconnected:
+            if playback.disconnected or playback.aborts == self.aborted:
                 raise
-            if playback.aborts == self.aborted:
-                raise RuntimeDied("The scripted tool wait was cancelled.") from None
         finally:
             playback.waiting_for_tool = False
 
@@ -386,6 +384,12 @@ class ScriptedSession:
 
 
 class ScriptedClient:
+    """Play SDK sessions from scripted steps.
+
+    All clients from one factory share the session ID sequence (``s<n>``) and consume
+    creation barriers once per session ID, so a second client's first session is not ``s1``.
+    """
+
     def __init__(
         self,
         scripts: Callable[[str], Script],
@@ -496,7 +500,11 @@ def factory(
     catalogue: list[dict[str, Any]] = DEFAULT_CATALOGUE,
     create_barrier: dict[str, str] | None = None,
 ) -> ClientFactory:
-    """Share first-send scripts across clients. ``scripts("")`` selects setup activity."""
+    """Share first-send scripts across clients. ``scripts("")`` selects setup activity.
+
+    All clients from one factory share the session ID sequence (``s<n>``) and consume
+    creation barriers once per session ID, so a second client's first session is not ``s1``.
+    """
     history: dict[str, _SessionHistory] = {}
     barriers = dict(create_barrier or {})
     ids = count(1)
