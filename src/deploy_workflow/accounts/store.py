@@ -209,7 +209,7 @@ class Account:
 
 
 def pair_identity_key(tenant_id: str, object_id: str) -> str:
-    """The identity text of an Entra identity: the pair as compact JSON. Signal hashes it, so
+    """The stored legacy identity pair as compact JSON. Signal hashes it, so
     this one call is the only place the text is made."""
     return json.dumps((tenant_id, object_id), separators=(",", ":"))
 
@@ -505,13 +505,6 @@ def effective_analyst_name(account: Account) -> str | None:
     return analyst_names.derive_analyst_name(account.given_name, account.family_name)
 
 
-def account_by_identity(db: sqlite3.Connection, tenant_id: str, object_id: str) -> Account | None:
-    row = db.execute(
-        "SELECT * FROM accounts WHERE identity_key=?", (pair_identity_key(tenant_id, object_id),)
-    ).fetchone()
-    return _account(row) if row else None
-
-
 def account_by_id(db: sqlite3.Connection, account_id: int) -> Account | None:
     row = db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
     return _account(row) if row else None
@@ -617,53 +610,6 @@ def _display_name(db: sqlite3.Connection, cleaned: str, email: str) -> str:
         if reads_as not in RESERVED_DISPLAY_NAMES and not _name_taken(db, candidate):
             return candidate
     raise Conflict(f"the display name {cleaned!r} and its two bracketed forms are taken")
-
-
-def register_reader(  # noqa: PLR0913 - the interface is fixed: one keyword per account field
-    db: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    object_id: str,
-    name: str,
-    email: str,
-    given_name: str | None,
-    family_name: str | None,
-    now: datetime,
-) -> Account:
-    """Get or create the reader account for an identity, in one write transaction."""
-    created = utc_text(now)
-    for label, value in (("tenant id", tenant_id), ("object id", object_id), ("email", email)):
-        if not value.strip():
-            raise StoreError(f"the account has no {label}")
-    if any(unicodedata.category(ch) in _UNPRINTABLE for ch in email):
-        raise StoreError("the account's email holds characters that cannot be printed")
-    with write_transaction(db):
-        existing = account_by_identity(db, tenant_id, object_id)
-        if existing is not None:
-            return existing
-        cleaned = _clean(name)
-        if not cleaned:
-            raise StoreError("the account has no name")
-        display = _display_name(db, cleaned, email)
-        cursor = db.execute(
-            "INSERT INTO accounts(identity_key, display_name, email, given_name,"
-            " family_name, profile_type, created_at, disabled)"
-            " VALUES (?, ?, ?, ?, ?, 'reader', ?, 0)",
-            (
-                pair_identity_key(tenant_id, object_id),
-                display,
-                email,
-                given_name,
-                family_name,
-                created,
-            ),
-        )
-        if cursor.lastrowid is None:
-            raise StoreError("the new account has no row id")
-        account = account_by_id(db, cursor.lastrowid)
-        if account is None:  # raised inside the transaction, so nothing stays committed
-            raise StoreError("the new account could not be read back")
-    return account
 
 
 def _revoke_sessions(db: sqlite3.Connection, account_id: int) -> None:
@@ -871,7 +817,10 @@ def ensure_local_admin(db: sqlite3.Connection, display_name: str, *, now: dateti
     given_name = parts[0] if len(parts) >= 2 else None
     family_name = parts[-1] if len(parts) >= 2 else None
     with write_transaction(db):
-        existing = account_by_identity(db, "local", "local-user")
+        row = db.execute(
+            "SELECT * FROM accounts WHERE identity_key=?", (LOCAL_IDENTITY_KEY,)
+        ).fetchone()
+        existing = _account(row) if row else None
         if existing is not None:
             if existing.disabled:
                 raise StoreError("the local account is disabled")

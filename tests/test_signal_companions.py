@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from account_fixtures import legacy_account
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
@@ -248,10 +249,9 @@ def _account(
 ) -> tuple[store.Account, str]:
     db, now = store.open_db(accts), datetime.now(UTC)
     try:
-        kw: dict[str, Any] = {"given_name": None, "family_name": None, "now": now}
         tid = "00000000-0000-4000-8000-000000000001"
-        acc = store.register_reader(
-            db, tenant_id=tid, object_id=name, name=name, email=f"{name}@example.org", **kw
+        acc = legacy_account(
+            db, identity=(tid, name), name=name, email=f"{name}@example.org", now=now
         )
         if role != "reader":
             store.set_profile_type(db, acc.id, role)
