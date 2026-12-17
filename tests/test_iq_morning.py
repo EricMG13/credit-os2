@@ -87,6 +87,8 @@ def test_one_row_per_name_in_watchlist_order() -> None:
 def test_no_filer_is_never_up_to_date(
     dates_by_cik: dict[str, list[date] | None], run_date: date | None
 ) -> None:
+    import datetime
+
     from deploy_workflow.iq.morning import CheckFailed, Listed, MorningRow, WatchName, morning_rows
 
     checks = {
@@ -98,6 +100,13 @@ def test_no_filer_is_never_up_to_date(
     assert morning_rows(names, checks) == (
         MorningRow("id:u", run_date, None, "could_not_check", "no_filer"),
         MorningRow("id:m", run_date, None, "could_not_check", "no_filer"),
+    )
+
+    control_run_date = datetime.date(2026, 11, 30)
+    control_filing_date = datetime.date(2026, 12, 10)
+    control = WatchName("id:p", True, control_run_date, "101")
+    assert morning_rows((control,), {"101": Listed((control_filing_date,))}) == (
+        MorningRow("id:p", control_run_date, control_filing_date, "new_results", None),
     )
 
 
