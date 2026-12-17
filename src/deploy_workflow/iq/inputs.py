@@ -137,11 +137,16 @@ def issuer_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, IssuerM
     result: dict[str, IssuerMark] = {}
     for key, group in issuers(library).items():
         latest = group.runs[0]
+        public_run = latest.label == "public"
         rows = _issuer_inputs(key, snap, published)
         views = [row for row in rows if row.kind != "reviewed"]
-        reviews = [row for row in rows if row.kind == "reviewed" and row.run_id == latest.folder]
+        reviews = (
+            [row for row in rows if row.kind == "reviewed" and row.run_id == latest.folder]
+            if public_run
+            else []
+        )
         has = bool(views)
-        needs = not has if latest.label == "private" else not (
+        needs = not has if not public_run else not (
             reviews or any(row.run_id == latest.folder for row in views)
         )
         result[key] = IssuerMark(latest.folder, _mark(latest.folder, views, reviews), has, needs)
