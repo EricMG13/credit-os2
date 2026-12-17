@@ -1,3 +1,4 @@
+import { ChevronDown, Columns03, Sliders04 } from "@untitledui/icons";
 import { MotionConfigContext, MotionGlobalConfig, motion } from "motion/react";
 import {
   createElement as h,
@@ -9,20 +10,36 @@ import {
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
+import { Segmented } from "@/components/kit/Segmented";
 import { ENVELOPE } from "@/motion/tokens";
+import { cx } from "@/utils/cx";
 import * as P from "./screenerPacks";
 import type { ScreenerMode } from "./screenerPacks";
 
 export const FOCUS = "outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 export const BTN = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
 export const pill = (on: boolean) =>
-  `${BTN} ${on ? "border-border-strong bg-surface-selected text-text-primary" : "border-border-hairline bg-surface-card text-text-small-strong hover:bg-surface-subtle"}`;
+  `${BTN} ${on ? "border-success-edge bg-surface-selected text-pastel-blue-ink" : "border-border-hairline bg-surface-card text-text-small-strong hover:bg-surface-subtle"}`;
 type PillAttrs = ButtonHTMLAttributes<HTMLButtonElement> & { key?: string };
 export function pillButton(label: string, attrs: PillAttrs) {
   const className = pill(attrs["aria-pressed"] === true);
   return h("button", { type: "button", className, ...attrs }, label);
 }
-const chooser = `flex min-h-8 min-w-8 items-center ${FOCUS}`;
+
+const QUIET_TRIGGER = `inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 py-1 text-small font-medium whitespace-nowrap text-text-primary hover:bg-surface-subtle ${FOCUS}`;
+const POPOVER_PANEL =
+  "absolute right-0 z-40 mt-1 rounded-ds-sm border border-border-hairline bg-surface-raised p-2 shadow-2";
+const POPOVER_HEAD =
+  "mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong";
+const ICON_CLS = "size-4 shrink-0 text-text-small-strong";
+const Chevron = () => <ChevronDown aria-hidden="true" className={ICON_CLS} />;
+
+type DisplayOption = {
+  id: string;
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+};
 
 type ColumnProps = {
   mode: ScreenerMode;
@@ -33,7 +50,21 @@ type ColumnProps = {
 type ChooserState = "closed" | "open" | "closing";
 const columnOpacity = { open: { opacity: 1 }, closed: { opacity: 0 } };
 
-function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
+function PopoverMenu({
+  hostClassName,
+  title,
+  triggerContent,
+  panelClassName,
+  heading,
+  children,
+}: {
+  hostClassName: string;
+  title: string;
+  triggerContent: ReactNode;
+  panelClassName: string;
+  heading: string;
+  children: ReactNode;
+}) {
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -69,7 +100,7 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
   return (
     <div
       ref={host}
-      className="cs-cov-chooser"
+      className={hostClassName}
       onBlur={(event) => {
         const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
         if (open && next && !host.current?.contains(next)) setState(closedState);
@@ -78,20 +109,20 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
       <button
         ref={trigger}
         type="button"
-        className={chooser}
-        title="Customize columns"
+        className={QUIET_TRIGGER}
+        title={title}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => {
           setState((previous) => (previous === "open" ? closedState : "open"));
         }}
       >
-        Columns ({activeIds.length})
+        {triggerContent}
       </button>
       {/* Keep the controlled inputs mounted when closed, as in the native disclosure. */}
       <motion.ul
         id={id}
-        className={`absolute right-0 z-20 ${instant ? "opacity-100!" : ""}`}
+        className={`${panelClassName} ${instant ? "opacity-100!" : ""}`}
         data-motion={!open && !hidden ? "leaving" : ""}
         hidden={hidden}
         inert={!open}
@@ -106,23 +137,8 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
           }
         }}
       >
-        <li className="mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong">
-          Customize columns
-        </li>
-        {P.availableColumnsForMode(mode).map((column) => (
-          <li key={column.id}>
-            <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
-              <input
-                type="checkbox"
-                checked={activeIds.includes(column.id)}
-                onChange={() => {
-                  onToggleCol(column.id);
-                }}
-              />
-              {column.label}
-            </label>
-          </li>
-        ))}
+        <li className={POPOVER_HEAD}>{heading}</li>
+        {children}
       </motion.ul>
     </div>
   );
@@ -131,34 +147,109 @@ function ColumnChooser({ mode, activeIds, onToggleCol }: ColumnProps) {
 export function ScreenerControls(
   p: ColumnProps & {
     totalCount: number;
+    displayOptions?: readonly DisplayOption[];
     extraControls?: ReactNode;
     onMode: (m: ScreenerMode) => void;
   },
 ) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div role="group" aria-label="Screener mode" className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="text-small font-semibold text-text-primary tabular-nums">
           {p.totalCount}{" "}
           {p.totalCount === 1 ? (p.mode === "issuers" ? "issuer" : "instrument") : p.mode}
         </span>
-        {(["issuers", "instruments"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={p.mode === m}
-            onClick={() => {
-              p.onMode(m);
-            }}
-            className={pill(p.mode === m)}
-          >
-            {m === "issuers" ? "Issuers" : "Instruments"}
-          </button>
-        ))}
+        <Segmented
+          label="Screener mode"
+          current={p.mode}
+          onSelect={(key) => {
+            p.onMode(key as ScreenerMode);
+          }}
+          segments={[
+            { key: "issuers", label: "Issuers" },
+            { key: "instruments", label: "Instruments" },
+          ]}
+        />
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <PopoverMenu
+          hostClassName="cs-cov-chooser"
+          title="Customize columns"
+          heading="Customize columns"
+          panelClassName={`${POPOVER_PANEL} max-h-80 w-64 overflow-y-auto`}
+          triggerContent={
+            <>
+              <Columns03 aria-hidden="true" className={ICON_CLS} />
+              <span>Columns</span>{" "}
+              <span className="inline-flex min-w-5 items-center justify-center rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption font-semibold text-text-small-strong tabular-nums">
+                {p.activeIds.length}
+              </span>
+              <Chevron />
+            </>
+          }
+        >
+          {P.availableColumnsForMode(p.mode).map((column) => (
+            <li key={column.id}>
+              <label title={P.DESK_RV_IDS.includes(column.id) ? P.DESK_RV_HELP : undefined}>
+                <input
+                  type="checkbox"
+                  checked={p.activeIds.includes(column.id)}
+                  onChange={() => {
+                    p.onToggleCol(column.id);
+                  }}
+                />
+                {column.label}
+              </label>
+            </li>
+          ))}
+        </PopoverMenu>
+        {p.displayOptions && p.displayOptions.length > 0 && (
+          <PopoverMenu
+            hostClassName="relative text-small"
+            title="Display options"
+            heading="Display"
+            panelClassName={`${POPOVER_PANEL} w-56`}
+            triggerContent={
+              <>
+                <Sliders04 aria-hidden="true" className={ICON_CLS} />
+                <span>Display</span>
+                <Chevron />
+              </>
+            }
+          >
+            {p.displayOptions.map((opt) => (
+              <li key={opt.id}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={opt.checked}
+                  onClick={opt.onToggle}
+                  className={cx(
+                    "flex min-h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-ds-xs px-1 py-1 text-small font-medium text-text-primary hover:bg-surface-subtle",
+                    FOCUS,
+                  )}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={cx(
+                      "flex h-5 w-9 shrink-0 rounded-ds-full p-0.5 transition-colors duration-150 motion-reduce:transition-none",
+                      opt.checked ? "bg-action" : "bg-border-control",
+                    )}
+                  >
+                    <span
+                      className={cx(
+                        "size-4 rounded-ds-full transition-transform duration-150 motion-reduce:transition-none",
+                        opt.checked ? "translate-x-4 bg-text-on-action" : "bg-surface-card",
+                      )}
+                    />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </PopoverMenu>
+        )}
         {p.extraControls}
-        <ColumnChooser mode={p.mode} activeIds={p.activeIds} onToggleCol={p.onToggleCol} />
       </div>
     </div>
   );

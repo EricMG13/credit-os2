@@ -210,7 +210,7 @@ describe("desk RV columns", () => {
   });
   it("gives only the desk four a title in the Instruments chooser", () => {
     lens("instruments");
-    const chooserButton = screen.getByRole("button", { name: /^Columns \(/ });
+    const chooserButton = screen.getByRole("button", { name: /^Columns \d+$/ });
     fireEvent.click(chooserButton);
     const chooser = chooserButton.closest<HTMLElement>(".cs-cov-chooser");
     if (!chooser) throw new Error("missing chooser");
@@ -253,13 +253,13 @@ describe("desk RV columns", () => {
   });
   it("hands the pack's columns for the mode to onViewStateChange", () => {
     const issuers = lens("issuers");
-    clk("Market & RV");
+    fireEvent.click(screen.getByRole("tab", { name: "Market & RV" }));
     const ids = issuers.mock.lastCall?.[0] as string[];
     expect(ids).toContain("rv.ΔYTD");
     expect(ids.filter((id) => DESK.includes(id))).toEqual([]);
     cleanup();
     const instruments = lens("instruments");
-    clk("Market & RV");
+    fireEvent.click(screen.getByRole("tab", { name: "Market & RV" }));
     expect((instruments.mock.lastCall?.[0] as string[]).slice(-2)).toEqual([
       "rv.RV Signal",
       "rv.DM vs Peer",
@@ -444,7 +444,7 @@ describe("useVirtualRows & Screener live lens", () => {
     clk("Screener");
     const tbl = await screen.findByRole("table", { name: "Screener table" });
     expect(tbl).toHaveAttribute("aria-rowcount", "2");
-    const chooserButton = () => screen.getByRole("button", { name: /^Columns \(/ });
+    const chooserButton = () => screen.getByRole("button", { name: /^Columns \d+$/ });
     fireEvent.click(chooserButton());
     const ch = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!ch) throw new Error("missing chooser");
@@ -454,8 +454,8 @@ describe("useVirtualRows & Screener live lens", () => {
     const tr = await screen.findByRole("row", { name: /Beta Tranche/ });
     expect(tr).toHaveAttribute("aria-current", "true");
     expect(tr.className).toContain("bg-surface-selected");
-    expect(within(tr).getAllByText("computed")).toHaveLength(2);
-    expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
+    expect(within(tr).queryByText(/computed/i)).toBeNull();
+    expect(screen.queryByLabelText("Above cohort median")).toBeNull();
     fireEvent.click(chooserButton());
     const instrumentChooser = chooserButton().closest<HTMLElement>(".cs-cov-chooser");
     if (!instrumentChooser) throw new Error("missing instrument chooser");
@@ -498,25 +498,25 @@ describe("useVirtualRows & Screener live lens", () => {
     await settle("Issuers");
     for (const text of ["30 Sep 2024", "Proposed", "Moody's"])
       expect(screen.getByText(text)).toBeVisible();
-    expect(screen.getByLabelText("Above cohort median, computed")).toBeVisible();
-    expect(container.querySelector('[data-temperature="warm"]')).toHaveAttribute(
-      "data-band",
-      "5.5x–7.0x warm band",
-    );
-    clk("Pastel Shading");
+    expect(screen.getByLabelText("Above cohort median")).toBeVisible();
+    expect(container.querySelector("[data-temperature]")).toBeNull();
+    clk("Display");
+    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
     expect(container.querySelectorAll(".bg-pastel-amber-fill,.bg-pastel-green-fill")).toHaveLength(
       2,
     );
-    clk("Sparklines");
+    fireEvent.click(screen.getByRole("switch", { name: "Sparklines" }));
     const spark = screen.getByRole("img", { name: "Net leverage trend" });
     expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
     expect(spark.querySelectorAll("circle")).toHaveLength(2);
-    clk("Risk, Covenants & Posture");
+    fireEvent.click(screen.getByRole("tab", { name: "Risk, Covenants & Posture" }));
     await settle("Covenant headroom (×)");
     expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
     expect(screen.getByText("0.00x")).toBeVisible();
-    await settle("Credit Overview");
+    await act(() =>
+      Promise.resolve(fireEvent.click(screen.getByRole("tab", { name: "Credit Overview" }))),
+    );
     await act(() => Promise.resolve(fireEvent.click(screen.getByLabelText("Issuer"))));
     select("Zeta Corp");
     await settle("Export selected CSV");

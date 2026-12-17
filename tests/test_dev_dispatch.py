@@ -84,6 +84,7 @@ def test_codex_thread_identity_and_final_text_are_observed(
             "modelProvider": "openai",
             "reasoningEffort": "low",
             "approvalPolicy": "never",
+            "serviceTier": "default",
             "sandbox": {
                 "type": "workspaceWrite",
                 "networkAccess": False,
@@ -143,11 +144,14 @@ def test_codex_thread_identity_and_final_text_are_observed(
     monkeypatch.setattr(dev_dispatch.select, "select", ready)
     monkeypatch.setattr(dev_dispatch.os, "read", read)
 
+    tier_evidence: dict[str, object] = {}
     result = run_codex(
-        CodexRequest(["codex", "app-server"], root, "Say Ready", "gpt-6.2-luna", "low", 10)
+        CodexRequest(["codex", "app-server"], root, "Say Ready", "gpt-6.2-luna", "low", 10),
+        tier_evidence=tier_evidence,
     )
     assert result["model"] == "gpt-6.2-luna"
     assert result["effort"] == "low"
+    assert tier_evidence["observed_service_tier"] == "default"
     assert result["status"] == "completed"
     assert result["final_text"] == "Ready"
     assert result["turn_result_received"] is True
@@ -1108,7 +1112,7 @@ def run_dispatch_cli(case, monkeypatch, capsys, *, tier=None, candidate=None):
             id="K7.8-b_K7.10-1",
         ),
         pytest.param(
-            ("b_luna", "T2-B-LUNA", LUNA, None, None, "thread_start_untiered"),
+            ("b_luna", "T2-B-LUNA", LUNA, None, "default", "thread_start_untiered"),
             id="K7.8-c_K7.9-7_K7.10-4",
         ),
         pytest.param(
@@ -1412,6 +1416,7 @@ def test_dispatch_refuses_catalogue_fault(dispatch_case, monkeypatch, capsys, fa
         pytest.param(("ultrafast", "b_sol", "T2-B-SOL", SOL, "priority", 125), id="K7.10-2"),
         pytest.param((None, "b_luna", "T2-B-LUNA", LUNA, "priority", 125), id="K7.10-3"),
         pytest.param((None, "b_luna", "T2-B-LUNA", LUNA, "default", 0), id="K7.10-5"),
+        pytest.param((None, "b_luna", "T2-B-LUNA", LUNA, None, 125), id="K7.10-5u-null"),
         pytest.param(("ultrafast", "b_sol", "T2-B-SOL", SOL, None, 0), id="K7.10-5s"),
     ],
 )
@@ -1431,6 +1436,10 @@ def test_dispatch_observes_initial_tier(dispatch_case, monkeypatch, capsys, scen
         if rc == 125:
             assert output["error"] == event["error"]
             assert event["error"] is not None
+            if tier is None and obs is None:
+                assert output["error"] == (
+                    "Codex app-server service tier mismatch: expected 'default', observed None"
+                )
             assert not case.messages("turn/start")
         else:
             assert len(case.messages("turn/start")) == 1
@@ -1444,6 +1453,7 @@ def test_dispatch_observes_initial_tier(dispatch_case, monkeypatch, capsys, scen
         pytest.param(("sol_tier_null", None, 0), id="K7.10-6c-null"),
         pytest.param(("luna_tier_priority", "priority", 125), id="K7.10-6u-priority"),
         pytest.param(("luna_tier_default", "default", 0), id="K7.10-6u-default"),
+        pytest.param(("luna_tier_null", None, 125), id="K7.10-6u-null"),
     ],
 )
 def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, scenario):
@@ -1453,7 +1463,7 @@ def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, sce
     case.notification = notification
     tier = "ultrafast" if sol else None
     if not sol:
-        case.response = "luna_medium_observed_null"
+        case.response = "luna_medium_observed_default"
     with held_reader(case.db) as db:
         returned, output = run_dispatch_cli(case, monkeypatch, capsys, tier=tier)
         assert returned == rc
@@ -1462,7 +1472,7 @@ def test_dispatch_observes_mid_turn_tier(dispatch_case, monkeypatch, capsys, sce
             output,
             "T2-B-SOL" if sol else "T2-B-LUNA",
             SOL if sol else LUNA,
-            (rc, tier, tier),
+            (rc, tier, "ultrafast" if sol else "default"),
         )
         if rc == 125:
             assert output["error"] == "Worker interrupted after the approved route changed"
@@ -1550,13 +1560,14 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
     def astra_response(name):
         body = fixture(name)
         if name.startswith("thread_start_response_"):
-            body.update(model="gpt-6.3-astra", reasoningEffort="high", serviceTier=None)
+            body.update(model="gpt-6.3-astra", reasoningEffort="high", serviceTier="default")
         return body
 
     monkeypatch.setattr(case, "fixture", astra_response)
     with held_reader(case.db) as db:
         rc, output = run_dispatch_cli(case, monkeypatch, capsys, candidate=candidate)
         assert rc == 0, output
+        assert output["observed_service_tier"] == "default"
         assert db.execute("SELECT id,role,state FROM attempts").fetchall() == [
             ("a1", "reviewer", "settled")
         ]
@@ -1568,7 +1579,7 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
         )
         (request,) = case.messages("thread/start")
         assert request["params"]["model"] == "gpt-6.3-astra"
-        assert "serviceTier" not in request["params"]
+        assert request["params"]["serviceTier"] == "default"
         case.compare_catalogue(False)
 
 
@@ -1942,7 +1953,7 @@ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkey
     from tools import dev_dispatch
 
     case = dispatch_case("b_luna")
-    case.response = "luna_medium_observed_null"
+    case.response = "luna_medium_observed_default"
     check_output = dev_dispatch.subprocess.check_output
     listings = []
 
@@ -1955,7 +1966,7 @@ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkey
     with held_reader(case.db) as db:
         rc, output = run_dispatch_cli(case, monkeypatch, capsys)
         assert rc == 0, output
-        case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (0, None, None))
+        case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (0, None, "default"))
         case.argv[case.argv.index("--cwd") + 1] = str(case.worker.with_name("coordinator"))
         rc, output = run_dispatch_cli(case, monkeypatch, capsys)
         assert rc == 2, output

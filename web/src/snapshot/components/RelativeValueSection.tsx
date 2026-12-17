@@ -10,6 +10,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  computeEffectiveMid,
+  resetRvQuoteOverride,
+  resolveField,
+  resolveRvQuote,
+  rvFieldKey,
+  rvLegacyMeta,
+  setRvQuoteOverride,
+  type ResolvedField,
+  type RvField,
+  type RvGroup,
+  type RvLegacyMeta,
+} from "../engines/editableFields";
 import type { AnalystState, SnapshotPayload, ViewMode } from "../types";
 import {
   AXIS,
@@ -21,12 +34,19 @@ import {
   GRID,
   parseNum,
 } from "./ChartPrimitives";
-import { FIELD_BASE, orDash } from "./Panel";
+import { bindField, EditableText } from "./EditableField";
+import { orDash } from "./Panel";
 import { TraceButton, TraceContext } from "./TraceButton";
 
 type Row = SnapshotPayload["relativeValue"]["peerRows"][number];
 const SHOWN = 10;
 const SLOTS = ["Ratings", "Maturity", "Margin", "3Y DM"] as const;
+const SLOT_META: Record<(typeof SLOTS)[number], readonly [RvField, string]> = {
+  Ratings: ["ratings", "w-20"],
+  Maturity: ["maturity", "w-24"],
+  Margin: ["margin", "w-20"],
+  "3Y DM": ["dm3y", "w-20"],
+};
 const HEAD = [
   { label: "Name", align: "pr-2 text-left" },
   ...SLOTS.map((label) => ({ label, align: "px-2 text-left" })),
@@ -37,8 +57,8 @@ const HEAD = [
 ] as const;
 
 // The RV extract writes `31-Mar-31`; the two-year pivot matches the builder's `%y` (68).
-const yearOf = (row: Row): number | null => {
-  const text = row.figures["Maturity"] ?? "";
+const yearOf = (maturity: string | null): number | null => {
+  const text = maturity ?? "";
   const four = /\b(\d{4})\b/u.exec(text)?.[1];
   if (four !== undefined) return Number(four);
   const two = /(?:^|[-\s/])(\d{2})$/u.exec(text.trim())?.[1];
@@ -53,11 +73,17 @@ const figure = (row: Row, slot: (typeof SLOTS)[number]): string | null => {
   return f[slot] ?? null;
 };
 
-function points(rows: readonly Row[]) {
-  return rows.flatMap((row) => {
-    const x = yearOf(row);
-    const y = parseNum(figure(row, "3Y DM"));
-    return x === null || y === null ? [] : [{ x, y, name: row.name }];
+function points(
+  inputs: Readonly<Record<string, string>>,
+  rows: readonly Row[],
+  group: "issuer" | "peer",
+) {
+  const val = (i: number, f: RvField, base: string | null) =>
+    resolveField(inputs, rvFieldKey(group, i, f), base).effective;
+  return rows.flatMap((row, i) => {
+    const x = yearOf(val(i, "maturity", figure(row, "Maturity")));
+    const y = parseNum(val(i, "dm3y", figure(row, "3Y DM")));
+    return x === null || y === null ? [] : [{ x, y, name: orDash(val(i, "name", row.name)) }];
   });
 }
 
@@ -82,52 +108,90 @@ export function RelativeValueSection({
   )
     return null;
   const peers = rv.peerRows.slice(0, SHOWN);
-  const issuer = points(rv.issuerRows);
-  const others = points(peers);
+  const issuer = points(analyst.inputs, rv.issuerRows, "issuer");
+  const others = points(analyst.inputs, peers, "peer");
   const plotted = issuer.length + others.length >= 2;
   const edit = mode === "edit";
-  const quote = (row: Row, side: "bid" | "ask", index: number): ReactNode => {
-    const key = `${side}:${row.name}:${row.figures["FIGI"] ?? ""}:${String(index)}`;
-    return edit && row[side] === null ? (
-      <input
-        aria-label={`${side === "bid" ? "Bid" : "Ask"} ${row.name}`}
-        className={`${FIELD_BASE} w-20`}
-        value={analyst.inputs[key] ?? ""}
-        onChange={(e) => {
-          const { value } = e.target;
-          setAnalyst((s) => ({ ...s, inputs: { ...s.inputs, [key]: value } }));
-        }}
+  const heads = edit ? HEAD : HEAD.slice(0, -1);
+  const patchInputs = (fn: (i: AnalystState["inputs"]) => Record<string, string>) => {
+    setAnalyst((s) => ({ ...s, inputs: fn(s.inputs) }));
+  };
+  const quoteBox = (
+    row: Row,
+    group: RvGroup,
+    index: number,
+    side: "bid" | "ask",
+    field: ResolvedField,
+    legacy: RvLegacyMeta | null,
+  ) => (
+    <EditableText
+      label={`${side === "bid" ? "Bid" : "Ask"} ${row.name}`}
+      mode={mode}
+      inputClassName="w-20"
+      field={field}
+      onChange={(next) => {
+        patchInputs((i) => setRvQuoteOverride(i, group, index, side, next, row[side], legacy));
+      }}
+      onReset={() => {
+        patchInputs((i) => resetRvQuoteOverride(i, group, index, side, legacy));
+      }}
+    />
+  );
+  const line = (row: Row, group: RvGroup, className: string, index = 0, legacyIndex?: number) => {
+    const legacy = legacyIndex === undefined ? null : rvLegacyMeta(row, legacyIndex);
+    const bid = resolveRvQuote(analyst.inputs, group, index, "bid", row.bid, legacy);
+    const ask = resolveRvQuote(analyst.inputs, group, index, "ask", row.ask, legacy);
+    const quoteOverridden = bid.overridden || ask.overridden;
+    const mid = computeEffectiveMid(bid.effective, ask.effective, row.mid, quoteOverridden);
+    const baselineComputed =
+      !quoteOverridden && mid.mid !== null && traceById[row.traceId]?.kind === "computed";
+    const quoteSource =
+      bid.overridden && ask.overridden
+        ? "analyst quotes"
+        : bid.overridden
+          ? "analyst bid and run ask"
+          : "run bid and analyst ask";
+    const term = (labelPrefix: string, f: RvField, width: string, baseline: string | null) => (
+      <EditableText
+        label={`${labelPrefix} ${row.name}`}
+        mode={mode}
+        inputClassName={width}
+        {...bindField(analyst.inputs, setAnalyst, rvFieldKey(group, index, f), baseline)}
       />
-    ) : (
-      orDash(row[side] ?? analyst.inputs[key] ?? null)
+    );
+    return (
+      <tr
+        key={`${group}:${row.traceId}:${String(index)}`}
+        className={`border-t border-border-hairline ${className}`}
+      >
+        <th scope="row" className="py-1 pr-2 text-left font-normal">
+          {term("Name", "name", "w-36", row.name)}
+        </th>
+        {SLOTS.map((slot) => (
+          <td key={slot} className="px-2">
+            {term(slot, SLOT_META[slot][0], SLOT_META[slot][1], figure(row, slot))}
+          </td>
+        ))}
+        <td
+          className={`px-2 text-right tabular-nums ${mid.computed ? "text-pastel-amber-ink" : ""}`}
+        >
+          {orDash(mid.mid)}
+          {mid.computed && <span className="ml-1 text-xs">computed from {quoteSource}</span>}
+          {baselineComputed && <span className="ml-1 text-xs text-text-secondary">computed</span>}
+        </td>
+        <td className="px-2">{quoteBox(row, group, index, "bid", bid, legacy)}</td>
+        <td className="px-2">{quoteBox(row, group, index, "ask", ask, legacy)}</td>
+        {edit && (
+          <td className="pl-2">
+            <TraceButton
+              traceId={row.traceId}
+              label={quoteOverridden ? `${row.name} run baseline` : row.name}
+            />
+          </td>
+        )}
+      </tr>
     );
   };
-  const line = (row: Row, keyPrefix: string, className: string, withQuotes: boolean, index = 0) => (
-    <tr
-      key={`${keyPrefix}:${row.traceId}:${String(index)}`}
-      className={`border-t border-border-hairline ${className}`}
-    >
-      <th scope="row" className="py-1 pr-2 text-left font-normal">
-        {row.name}
-      </th>
-      {SLOTS.map((slot) => (
-        <td key={slot} className="px-2">
-          {orDash(figure(row, slot))}
-        </td>
-      ))}
-      <td className="px-2 text-right tabular-nums">
-        {orDash(row.mid)}
-        {row.mid !== null && traceById[row.traceId]?.kind === "computed" && (
-          <span className="ml-1 text-xs text-text-secondary">computed</span>
-        )}
-      </td>
-      <td className="px-2">{withQuotes ? quote(row, "bid", index) : orDash(row.bid)}</td>
-      <td className="px-2">{withQuotes ? quote(row, "ask", index) : orDash(row.ask)}</td>
-      <td className="pl-2">
-        <TraceButton traceId={row.traceId} label={row.name} />
-      </td>
-    </tr>
-  );
   const hasRows = rv.indexRow !== null || rv.issuerRows.length > 0 || peers.length > 0;
   const table = (rows: ReactNode, label: string) => (
     <ScrollRegion label={label}>
@@ -135,7 +199,7 @@ export function RelativeValueSection({
         <caption className="sr-only">{label}</caption>
         <thead>
           <tr>
-            {HEAD.map((h, i) => (
+            {heads.map((h, i) => (
               <th
                 key={i}
                 scope="col"
@@ -220,9 +284,9 @@ export function RelativeValueSection({
             {hasRows &&
               table(
                 <>
-                  {rv.indexRow !== null && line(rv.indexRow, "index", "", false)}
-                  {rv.issuerRows.map((r, i) => line(r, "issuer", "bg-surface-selected", true, i))}
-                  {peers.map((r, i) => line(r, "peer", "", true, rv.issuerRows.length + i))}
+                  {rv.indexRow !== null && line(rv.indexRow, "index", "")}
+                  {rv.issuerRows.map((r, i) => line(r, "issuer", "bg-surface-selected", i, i))}
+                  {peers.map((r, i) => line(r, "peer", "", i, rv.issuerRows.length + i))}
                 </>,
                 "Relative value table",
               )}
@@ -235,7 +299,7 @@ export function RelativeValueSection({
               <div className="mt-3 border-t border-border-hairline pt-2">
                 <h3 className="text-xs font-medium text-text-secondary">Valuation peers</h3>
                 {table(
-                  rv.valuationPeers.map((r, i) => line(r, "valuation", "", false, i)),
+                  rv.valuationPeers.map((r, i) => line(r, "valuation", "", i)),
                   "Valuation peers",
                 )}
               </div>

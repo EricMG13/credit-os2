@@ -66,7 +66,6 @@ export function MonitorKpiRow({
               />
             )}
           </>,
-          "computed",
         ]
       : ["RV book not loaded"];
   const coverage = fund
@@ -93,7 +92,6 @@ export function MonitorKpiRow({
             onTrace={onTrace}
           />
         )}
-        {" · computed"}
       </>,
       `${String(m.rated)} / ${String(total)} rated`,
       counts(Object.keys(m.outlooks).sort(), m.outlooks) || "–",

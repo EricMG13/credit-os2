@@ -322,8 +322,9 @@ def test_settings_and_the_queued_reply_say_the_day_is_full(tmp_path):
         1,
         True,
     )
-    note = ai_view.settings_ai(held, User("Olga", "owner"), NOW)["spend"]["note"]
-    assert note.endswith(
+    shown = ai_view.settings_ai(held, User("Olga", "owner"), NOW)
+    assert shown["spend"] is None
+    assert shown["statusNote"] == (
         "Digests have made today's 1 model calls, the most a day allows; the others are written"
         " after 00:00 UTC."
     )

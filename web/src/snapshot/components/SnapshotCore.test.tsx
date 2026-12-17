@@ -1,8 +1,11 @@
+import { act } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as save from "../engines/saveFinalizedHtml";
 import { SnapshotApp, type SnapshotAppProps } from "../SnapshotApp";
 import type { AnalystState, SnapshotPayload } from "../types";
+import { ChartPanel } from "./ChartPrimitives";
+import { EditableMultiline } from "./EditableField";
 import { makePayload } from "./payload.fixture";
 
 const PRISTINE = "<!doctype html><html></html>";
@@ -50,6 +53,8 @@ const saved = (extra: Partial<AnalystState>): AnalystState => ({
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", window.location.pathname);
 });
@@ -118,21 +123,26 @@ describe("transaction summary", () => {
   const withDeal = (p: SnapshotPayload) => {
     p.transaction = {
       rows: [
-        { key: "size", label: "Deal size", value: "500", analystSlot: false },
-        { key: "oid", label: "Issue price", value: null, analystSlot: true },
+        { key: "transaction|0", label: "Deal size", value: "500", analystSlot: false },
+        { key: "new-issue|1", label: "Issue price", value: null, analystSlot: true },
       ],
       traceId: "t.profile",
     };
   };
 
-  it("offers an input for an analyst slot and keeps the entry in Reader mode", () => {
+  it("edits every transaction row in Edit mode and renders static text in Reader mode", () => {
     draw(withDeal);
     const card = region("Transaction summary");
-    expect(within(card).getByText("500")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Deal size")).toHaveValue("500");
+    fireEvent.change(within(card).getByLabelText("Deal size"), { target: { value: "650" } });
     fireEvent.change(within(card).getByLabelText("Issue price"), { target: { value: "99.5" } });
+    expect(screen.getByRole("button", { name: "Reset text edits (2)" })).toBeInTheDocument();
     click("Reader");
-    expect(region("Transaction summary")).toHaveTextContent("99.5 · analyst entry");
-    expect(region("Transaction summary").querySelector("input")).toBeNull();
+    const readerCard = region("Transaction summary");
+    expect(readerCard).toHaveTextContent("650");
+    expect(readerCard).toHaveTextContent("99.5");
+    expect(readerCard.textContent).not.toContain("analyst entry");
+    expect(readerCard.querySelector("input, button")).toBeNull();
   });
 
   it("shows an empty analyst slot as a dash in Reader mode", () => {
@@ -238,6 +248,21 @@ describe("risk rubric", () => {
       "true",
     );
   });
+
+  it("renders static non-interactive tiles without basis in Reader mode", () => {
+    draw();
+    click("Scale factor: level 1");
+    click("Close");
+    click("Reader");
+    const rubric = region("Risk rubric");
+    expect(within(rubric).queryAllByRole("button")).toHaveLength(0);
+    expect(rubric.querySelector("[aria-pressed]")).toBeNull();
+    expect(rubric).not.toHaveTextContent("Scale rationale");
+    expect(rubric).toHaveTextContent("Scale1");
+    expect(within(rubric).getByText("Scale factor: level 1")).toHaveClass("sr-only");
+    expect(within(rubric).getByText("Policy factor: not scored")).toHaveClass("sr-only");
+    expect(within(rubric).getByText("Scale")).toHaveAttribute("aria-hidden", "true");
+  });
 });
 
 describe("tabs and modes", () => {
@@ -305,16 +330,32 @@ describe("tabs and modes", () => {
     expect(region("Portfolio recommendations")).toHaveTextContent("Analyst view: Pass");
   });
 
-  it("says so when a saved file has no thesis", () => {
-    draw(undefined, { initialAnalyst: saved({ thesis: "" }) });
-    expect(screen.getByText("No investment thesis recorded.")).toBeInTheDocument();
+  it("omits thesis and expands Catalysts to 12 cols when Reader thesis is blank", () => {
+    draw(undefined, { initialAnalyst: saved({ thesis: "   " }) });
+    expect(screen.queryByRole("region", { name: "Investment thesis" })).toBeNull();
+    expect(screen.queryByText("No investment thesis recorded.")).toBeNull();
+    expect(region("Catalysts and monitoring triggers").parentElement).toHaveClass("lg:col-span-12");
   });
 
-  it("prints through the browser", () => {
-    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+  it("prints after settling into Reader mode across two animation frames", () => {
+    vi.useFakeTimers();
+    let wasReader = false;
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      wasReader =
+        screen.queryByRole("list", { name: "Trace key" }) === null &&
+        region("Issuer profile").querySelector("input") === null;
+    });
     draw();
     click("Print");
+    expect(screen.queryByRole("list", { name: "Trace key" })).toBeNull();
+    expect(region("Issuer profile").querySelector("input")).toBeNull();
+    expect(print).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
     expect(print).toHaveBeenCalledOnce();
+    expect(wasReader).toBe(true);
+    expect(screen.getByRole("list", { name: "Trace key" })).toBeInTheDocument();
   });
 });
 
@@ -422,53 +463,372 @@ describe("Save HTML", () => {
 describe("profile and narrative", () => {
   it("draws the profile, credit summary, performance, catalysts and triggers", () => {
     const { container } = draw();
-    for (const text of [
-      "Northbridge Energy plc",
-      "Holdco 60%",
-      "Fund 40%",
-      "Adequate",
-      "Contracted revenue",
-      "High capital spend",
-      "Revenue rose in the quarter.",
-      "Refinancing",
-      "Net leverage",
-      "Above 5.5x",
-    ]) {
-      expect(container.textContent).toContain(text);
+    const box = (n: string) => within(region("Issuer profile")).getByRole("textbox", { name: n });
+    expect(box("Company")).toHaveValue("Northbridge Energy plc");
+    expect(box("Shareholder 1")).toHaveValue("Holdco 60%");
+    expect(box("Shareholder 2")).toHaveValue("Fund 40%");
+    expect(box("Management")).toHaveValue("Adequate");
+    expect(box("Sponsors")).toHaveValue("");
+    expect(box("Fitch")).toHaveValue("");
+    const editFields =
+      "Strengths 1=Contracted revenue|Weaknesses 1=High capital spend|Weaknesses 2=|" +
+      "Recent performance=Revenue rose in the quarter.|Event 1 date=|Event 1=Refinancing|" +
+      "Event 1 relevance=Maturity|Trigger 1=Net leverage|Trigger 1 signal=Above 5.5x";
+    for (const entry of editFields.split("|")) {
+      const [label = "", expected = ""] = entry.split("=");
+      expect(screen.getByRole("textbox", { name: label })).toHaveValue(expected);
     }
-    expect(within(region("Issuer profile")).getByRole("textbox", { name: "Fitch" })).toHaveValue(
-      "",
-    );
-    expect(region("Issuer profile")).toHaveTextContent("Sponsors–");
+    expect(screen.getByRole("textbox", { name: "Event 1 date" })).toHaveClass("min-w-0");
+    click("Reader");
+    const rp = region("Issuer profile");
+    expect(rp.querySelector("input")).toBeNull();
+    expect(region("Credit summary").querySelector("textarea, button")).toBeNull();
+    expect(region("Catalysts and monitoring triggers").querySelector("input, button")).toBeNull();
+    const readerTerms =
+      "Northbridge Energy plc|Holdco 60%|Fund 40%|Adequate|Sponsors–|Fitch–|" +
+      "Contracted revenue|High capital spend|Revenue rose in the quarter.|" +
+      "Refinancing|Maturity|Net leverage|Above 5.5x";
+    for (const text of readerTerms.split("|")) expect(container.textContent).toContain(text);
   });
 
-  it("G-M3: makes absent corporate ratings and issuer FIGI editable in Edit mode and shows entered value or dash in Reader mode", () => {
+  it("ICS-10: edits catalysts, strengths, weaknesses and recent performance cleanly", () => {
+    draw();
+    const perf = screen.getByRole("textbox", { name: "Recent performance" });
+    expect(perf).toHaveClass("overflow-hidden");
+    Object.defineProperties(perf, {
+      scrollHeight: { value: 64, configurable: true },
+      offsetHeight: { value: 66, configurable: true },
+      clientHeight: { value: 64, configurable: true },
+    });
+    const edits =
+      "Event 1 date=Q2 2027|Event 1=Bond maturity|Event 1 relevance=|Trigger 1=EBITDA drop|" +
+      "Trigger 1 signal=Below $350m|Strengths 1=Long contracts|Weaknesses 2=FX exposure|" +
+      "Recent performance=Margins widened.";
+    for (const entry of edits.split("|")) {
+      const [name = "", value = ""] = entry.split("=");
+      fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+    }
+    expect(perf.style.height).toBe("66px");
+    click("Reset Strengths 1 to run value");
+    expect(screen.getByRole("textbox", { name: "Strengths 1" })).toHaveValue("Contracted revenue");
+    expect(screen.getByRole("button", { name: "Reset text edits (7)" })).toBeInTheDocument();
+    click("Reader");
+    const cat = region("Catalysts and monitoring triggers");
+    const sum = region("Credit summary");
+    for (const t of ["Q2 2027", "Bond maturity", "–", "EBITDA drop", "Below $350m"]) {
+      expect(cat).toHaveTextContent(t);
+    }
+    for (const t of ["Contracted revenue", "FX exposure", "Margins widened."]) {
+      expect(sum).toHaveTextContent(t);
+    }
+  });
+
+  it("ICS-10: edits all profile terms and assessments, clears to dash, and resets", () => {
     draw((p) => {
       p.header.ratings.moodys = { value: null, traceId: "t.profile" };
-      p.header.ratings.sp = { value: null, traceId: "t.profile" };
     });
     const profile = region("Issuer profile");
-    for (const label of ["Moody's", "S&P", "Fitch", "Issuer FIGI"]) {
-      expect(within(profile).getByRole("textbox", { name: label })).toBeInTheDocument();
-    }
-    expect(within(profile).queryByRole("textbox", { name: "Sponsors" })).toBeNull();
-    fireEvent.change(within(profile).getByRole("textbox", { name: "Fitch" }), {
-      target: { value: "BB-" },
-    });
-    fireEvent.change(within(profile).getByRole("textbox", { name: "Issuer FIGI" }), {
-      target: { value: "   " },
-    });
+    const box = (name: string) => within(profile).getByRole("textbox", { name });
+    const set = (name: string, value: string) => {
+      fireEvent.change(box(name), { target: { value } });
+    };
+    const labels = (
+      "Company,Sector,Country,Sponsors,Shareholder 1,Shareholder 2," +
+      "Moody's,S&P,Fitch,Issuer FIGI,Management"
+    ).split(",");
+    for (const label of labels) expect(box(label)).toBeInTheDocument();
+    set("Company", "Northbridge Ltd");
+    click("Reset Company to run value");
+    expect(box("Company")).toHaveValue("Northbridge Energy plc");
+    expect(within(profile).queryByRole("button", { name: /Reset Company/ })).toBeNull();
+    set("S&P", "");
+    set("Fitch", "BB-");
+    set("Management", "Strong");
+    set("Issuer FIGI", "   ");
+    expect(within(profile).queryByRole("button", { name: /Reset Issuer FIGI/ })).toBeNull();
     click("Reader");
-    const readerProfile = region("Issuer profile");
-    expect(readerProfile.querySelector("input")).toBeNull();
-    expect(readerProfile).toHaveTextContent("FitchBB-");
-    expect(readerProfile).toHaveTextContent("Issuer FIGI–");
-    expect(readerProfile).toHaveTextContent("Moody's–");
-    expect(readerProfile).toHaveTextContent("S&P–");
+    const rp = region("Issuer profile");
+    expect(rp.querySelector("input, button")).toBeNull();
+    for (const item of "FitchBB-|ManagementStrong|Issuer FIGI–|Moody's–|S&P–".split("|")) {
+      expect(rp).toHaveTextContent(item);
+    }
   });
 
   it("says when there are no catalysts or triggers", () => {
     draw((p) => (p.narrative.catalysts = { events: [], triggers: [] }));
     expect(region("Catalysts and monitoring triggers")).toHaveTextContent("None recorded.");
+  });
+});
+
+function installPrintMedia(initial: boolean) {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  let matches = initial;
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: q === "print" && matches,
+    media: q,
+    addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.add(cb),
+    removeEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.delete(cb),
+  }));
+  return (next: boolean) => {
+    matches = next;
+    for (const cb of listeners) cb({ matches: next } as MediaQueryListEvent);
+  };
+}
+
+describe("ICS-10 reader, print parity, disclosure and text reset", () => {
+  it("omits blank Analyst view and blank sign-off fields in Reader mode", () => {
+    draw();
+    click("Reader");
+    const strip = region("Portfolio recommendations");
+    expect(strip).not.toHaveTextContent("Analyst view:");
+    expect(within(strip).queryByText("Analyst name")).toBeNull();
+    expect(within(strip).getByText("2026-12-01")).toBeInTheDocument();
+    click("Edit");
+    fireEvent.change(within(strip).getByLabelText("Review date"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Analyst view for CLO"), { target: { value: "Pass" } });
+    click("Confirm CLO");
+    click("Reader");
+    expect(strip).toHaveTextContent("Analyst view: Pass");
+    expect(strip.textContent.match(/Analyst view:/g)).toHaveLength(1);
+    expect(within(strip).queryByText("Analyst name")).toBeNull();
+    expect(within(strip).queryByText("Review date")).toBeNull();
+  });
+
+  it("hides Trace key, clears open trace on Reader/print, and forces ChartPanel figure", () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "print").mockImplementation(() => undefined);
+    const fireMedia = installPrintMedia(false);
+    const view = draw(undefined, {
+      renderVisuals: () => (
+        <ChartPanel title="Chart" traceId="t.profile" figure={<p>Fig</p>} table={<p>Tbl</p>} />
+      ),
+    });
+    const chart = region("Chart");
+    fireEvent.click(within(chart).getByRole("button", { name: "Table" }));
+    expect(within(chart).getByText("Tbl")).toBeInTheDocument();
+    click("Trace Chart (source)");
+    fireEvent.click(screen.getByRole("button", { name: "Reader", hidden: true }));
+    expect(screen.queryByRole("list", { name: "Trace key" })).toBeNull();
+    expect(within(chart).queryByRole("group", { name: "View" })).toBeNull();
+    expect(within(chart).getByText("Fig")).toBeInTheDocument();
+    click("Edit");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    for (const [enter, leave] of [
+      [
+        () => window.dispatchEvent(new Event("beforeprint")),
+        () => window.dispatchEvent(new Event("afterprint")),
+      ],
+      [
+        () => {
+          fireMedia(true);
+        },
+        () => {
+          fireMedia(false);
+        },
+      ],
+    ] as const) {
+      click("Trace Chart (source)");
+      act(() => {
+        enter();
+      });
+      expect(screen.queryByRole("list", { name: "Trace key" })).toBeNull();
+      expect(within(chart).getByText("Fig")).toBeInTheDocument();
+      act(() => {
+        leave();
+      });
+      expect(screen.getByRole("list", { name: "Trace key" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    click("Trace Chart (source)");
+    fireEvent.click(screen.getByRole("button", { name: "Print", hidden: true }));
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.unmount();
+    fireMedia(true);
+    draw();
+    expect(screen.queryByRole("list", { name: "Trace key" })).toBeNull();
+    expect(region("Issuer profile").querySelector("input")).toBeNull();
+  });
+
+  it("scopes text reset to managed keys, preserves unmanaged keys, and shows disclosure", () => {
+    vi.useFakeTimers();
+    const download = vi.spyOn(save, "downloadFinalizedHtml").mockReturnValue("x.html");
+    const base = saved({
+      initialMode: "edit",
+      thesis: "",
+      analystName: "",
+      reviewDate: "2026-12-01",
+      portfolios: {},
+      inputs: { "custom:unmanaged": "Keep unmanaged" },
+    });
+    const withTlb = (p: SnapshotPayload) => {
+      p.capitalStructure.instruments = [
+        JSON.parse(
+          '{"id":"tlb","name":"Term Loan B","currency":"USD","couponMargin":"S+450",' +
+            '"spreadBps":null,"maturity":"2030","outstanding":"500","structuringMultiple":null,' +
+            '"multiple":null,"figi":null,"facilityRatings":null,"bid":null,"ask":null,' +
+            '"proposedCode":null,"proposedName":null,"status":"Existing",' +
+            '"evShareComparable":false,"traceId":"t.profile"}',
+        ) as SnapshotPayload["capitalStructure"]["instruments"][number],
+      ];
+    };
+    draw(withTlb, { initialAnalyst: base });
+    expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
+    const box = (n: string) => within(region("Issuer profile")).getByRole("textbox", { name: n });
+    const bid = () => screen.getByLabelText("Bid Term Loan B");
+    fireEvent.change(bid(), { target: { value: "99.5" } });
+    fireEvent.change(box("Company"), { target: { value: "Edited Co" } });
+    fireEvent.change(thesisBox(), { target: { value: "Keep thesis" } });
+    click("Confirm CLO");
+    const resetBtn = screen.getByRole("button", { name: "Reset text edits (2)" });
+    expect(resetBtn).toHaveClass("snap-no-print");
+    fireEvent.click(resetBtn);
+    expect(screen.getByRole("button", { name: "Confirm reset?" })).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    click("Reset text edits (2)");
+    click("Confirm reset?");
+    expect(screen.queryByRole("button", { name: /Reset text edits/ })).toBeNull();
+    expect(box("Company")).toHaveValue("Northbridge Energy plc");
+    expect(bid()).toHaveValue("");
+    expect(thesisBox()).toHaveValue("Keep thesis");
+    expect(screen.getByTestId("status-clo")).toHaveTextContent("Confirmed");
+    click(/^Save HTML/);
+    expect(download).toHaveBeenCalledWith(
+      PRISTINE,
+      expect.objectContaining({ inputs: { "custom:unmanaged": "Keep unmanaged" } }),
+      "northbridge-energy",
+      "2026-12-01",
+    );
+    click("Reader");
+    const disclosure = screen.getByTestId("reader-edits-disclosure");
+    expect(disclosure).toHaveTextContent(
+      "Contains analyst edits layered over the immutable run baseline.",
+    );
+    expect(disclosure).toHaveClass("text-xs", "text-pastel-amber-ink");
+  });
+
+  it("gates Reader disclosure on effective edits only", () => {
+    const clean = saved({ thesis: "", analystName: "", reviewDate: "2026-12-01", portfolios: {} });
+    for (const [patch, expected] of [
+      [{ inputs: {} }, false],
+      [{ inputs: { "custom:unmanaged": "" } }, false],
+      [{ inputs: { "custom:unmanaged": "Custom" } }, true],
+      [{ inputs: { "rubric:basis:Scale": "" } }, true],
+      [{ inputs: { "rubric:basis:Scale": "Custom" } }, true],
+      [{ inputs: { "bid:tlb": "" } }, true],
+      [{ inputs: { "bid:tlb": "99.5" } }, true],
+      [{ analystName: "A. Analyst" }, true],
+      [{ reviewDate: "2026-12-09" }, true],
+      [{ portfolios: { clo: { confirmed: true } as AnalystState["portfolios"][string] } }, true],
+    ] as const) {
+      const view = draw(undefined, { initialAnalyst: { ...clean, ...patch } });
+      expect(screen.queryByTestId("reader-edits-disclosure") !== null).toBe(expected);
+      view.unmount();
+    }
+  });
+});
+
+describe("F1-S5 print lifecycle, textarea height and empty summary lists", () => {
+  const readerOnly = () => {
+    expect(region("Issuer profile").querySelectorAll("input")).toHaveLength(0);
+    expect(region("Credit summary").querySelectorAll("textarea")).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^Trace / })).toHaveLength(0);
+  };
+
+  it("SW-ICS10-02: stays in Reader on afterprint while print media still matches", () => {
+    const fireMedia = installPrintMedia(false);
+    draw();
+    act(() => {
+      fireMedia(true);
+    });
+    readerOnly();
+    act(() => {
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    readerOnly();
+  });
+
+  it("SW-ICS10-02: the browser's print lifecycle cancels a queued Print frame", () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      last += 1;
+      frames.set(last, cb);
+      return last;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    const flush = () => {
+      for (const [id, cb] of [...frames]) {
+        frames.delete(id);
+        cb(0);
+      }
+    };
+    // No charts, so every queued frame is one of Print's two.
+    draw(undefined, { renderVisuals: () => <p>Visuals</p> });
+    frames.clear();
+    click("Print");
+    act(flush);
+    expect(frames.size).toBe(1);
+    expect(print).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    act(flush);
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("SW-ICS10-04: re-reads the textarea height on resize and disconnects on unmount", () => {
+    let onResize: (() => void) | undefined;
+    const stop = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          onResize = cb;
+        }
+        observe = vi.fn();
+        disconnect = stop;
+      },
+    );
+    let scroll = 64;
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => scroll);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(64);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(66);
+    const view = render(
+      <EditableMultiline
+        label="Note"
+        mode="edit"
+        field={{ value: "Text", effective: "Text", overridden: false }}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+      />,
+    );
+    const box = screen.getByRole("textbox", { name: "Note" });
+    expect(box.style.height).toBe("66px");
+    scroll = 112;
+    act(() => {
+      onResize?.();
+    });
+    expect(box.style.height).toBe("114px");
+    view.unmount();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("P3: draws a dash under an empty Strengths or Weaknesses list in Reader", () => {
+    draw((p) => {
+      p.narrative.creditSummary.strengths = [];
+      p.narrative.creditSummary.weaknesses = [];
+    });
+    expect(region("Credit summary")).toHaveTextContent(/^Credit summaryStrengthsWeaknesses/);
+    click("Reader");
+    expect(region("Credit summary")).toHaveTextContent(
+      /^Credit summaryStrengths–Weaknesses–Recent performance/,
+    );
   });
 });
