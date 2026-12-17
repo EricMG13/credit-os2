@@ -363,7 +363,7 @@ def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
         raise ValueError(f"cpos_provider_cap: {pathway} has a ceiling of USD {ceiling}")
 
 
-class CustomCapRefused(ValueError):
+class ApprovedCapRefused(ValueError):
     """A supplied cap approval is contradicted or a required approval is missing."""
 
 
@@ -3239,7 +3239,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     if request.provider_cap_usd != approved_cap_usd and (
         approved_cap_usd is not None or request.run.pathway == "custom"
     ):
-        raise CustomCapRefused(
+        raise ApprovedCapRefused(
             "cpos_provider_cap: execution must match its independently approved cap"
         )
     # A live executor writes state during construction, before run_handoffs takes over.

@@ -37,7 +37,7 @@ def test_approved_cap_is_enforced_after_manifest_pathway_changes(
     manifest["provider_cap_usd"] = "50"
     prepared.manifest.write_text(json.dumps(manifest), encoding="utf-8")
 
-    with pytest.raises(cpos.CustomCapRefused, match=key.CAP_REFUSAL):
+    with pytest.raises(cpos.ApprovedCapRefused, match=key.CAP_REFUSAL):
         cpos.run_live_handoffs(
             prepared.manifest,
             prepared.directory,

@@ -20,6 +20,7 @@ from deploy_workflow.credit_os import library_store as store
 from deploy_workflow.inbox.layout import Layout
 from react_frontend import admission, library
 
+# Budget allowance for the memory bound, independent of any production batch size.
 _PERSISTENCE_BATCH = 500
 _RUN_COUNT = 640
 _EXPANDED_RUN_COUNT = 1280

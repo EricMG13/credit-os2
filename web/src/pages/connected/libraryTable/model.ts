@@ -73,7 +73,7 @@ export type LibraryTableRow = ReportSummary & {
     line?: number;
     source?: { output: string; sha256: string };
   }[];
-  /** More text the search reads: the drawn run's as-of date as written and in the long form, every run's ticker. */
+  /** The selected and latest run dates in both forms, plus every run's ticker and issuer id. */
   searchText?: readonly string[];
 };
 
@@ -285,6 +285,8 @@ function matchesQuery(row: LibraryTableRow, query: string): boolean {
     row.sectorL2,
     row.pathway,
     row.period,
+    row.latestRun?.pathway ?? null,
+    row.latestRun?.period ?? null,
     row.rating,
     ...(row.searchText ?? []),
   ]
@@ -293,8 +295,8 @@ function matchesQuery(row: LibraryTableRow, query: string): boolean {
   return words.every((word) => haystack.some((field) => field.includes(word)));
 }
 
-const isEqualOrUnset = (filter: string | null, value: string | null) =>
-  filter === null || filter === value;
+const isEqualOrUnset = (filter: string | null, value: string | null, alternate?: string) =>
+  filter === null || filter === value || filter === alternate;
 
 export function filterLibraryRows(
   rows: readonly LibraryTableRow[],
@@ -304,9 +306,9 @@ export function filterLibraryRows(
     (row) =>
       isEqualOrUnset(filters.sectorL1, row.sectorL1) &&
       isEqualOrUnset(filters.sectorL2, row.sectorL2) &&
-      isEqualOrUnset(filters.pathway, row.pathway) &&
+      isEqualOrUnset(filters.pathway, row.pathway, row.latestRun?.pathway) &&
       isEqualOrUnset(filters.rating, row.rating) &&
-      isEqualOrUnset(filters.period, row.period) &&
+      isEqualOrUnset(filters.period, row.period, row.latestRun?.period) &&
       matchesQuery(row, filters.query),
   );
 }
@@ -377,8 +379,8 @@ export function libraryFilterChoices(rows: readonly LibraryTableRow[]) {
       (a, b) => compareSector(a, b),
     ),
     sectorL2: distinct(rows.map((row) => row.sectorL2)),
-    pathway: distinct(rows.map((row) => row.pathway)),
+    pathway: distinct(rows.flatMap((row) => [row.pathway, row.latestRun?.pathway ?? null])),
     rating: distinct(rows.map((row) => row.rating)),
-    period: distinct(rows.map((row) => row.period)),
+    period: distinct(rows.flatMap((row) => [row.period, row.latestRun?.period ?? null])),
   };
 }

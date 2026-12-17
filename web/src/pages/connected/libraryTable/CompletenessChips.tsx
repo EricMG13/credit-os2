@@ -58,10 +58,11 @@ const DESC: Record<Key, (c?: CompletenessChip, sig?: Sig) => ReturnType<typeof m
   },
 };
 
+const ASSESSMENT_BASIS = "Representative assessment";
 const STAGE_DESC: Readonly<Record<Key, string>> = {
-  R: "Published credit report readiness",
-  F: "Financial forecast model availability",
-  C: "Covenants and legal terms coverage",
+  R: `Published credit report readiness · ${ASSESSMENT_BASIS}`,
+  F: `Financial forecast model availability · ${ASSESSMENT_BASIS}`,
+  C: `Covenants and legal terms coverage · ${ASSESSMENT_BASIS}`,
   M: "Secondary market pricing match",
   S: "Recent issuer news signal updates",
 };
@@ -94,7 +95,7 @@ export function CompletenessChips({
   };
   return (
     <span className="inline-flex items-center whitespace-nowrap xl:gap-1">
-      <span role="group" aria-label="Representative assessment" className="inline-flex xl:gap-1">
+      <span role="group" aria-label={ASSESSMENT_BASIS} className="inline-flex xl:gap-1">
         {ASSESSMENT_KEYS.map(chip)}
       </span>
       {DESK_KEYS.map(chip)}
