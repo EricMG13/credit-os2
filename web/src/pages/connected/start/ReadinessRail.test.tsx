@@ -15,13 +15,10 @@ const ROWS = [
 function rail(
   modules = moduleReadiness(["CP-0", "CP-1", "CP-MODEL", "CP-4", "CP-6"]),
   source: ReadinessSource = "unchecked",
-  cap: string | null = "USD 30.00",
 ) {
   render(
     <ReadinessRail
       rows={ROWS}
-      cap={cap}
-      capTitle="Spending cap for this run"
       pathway="Full credit assessment"
       modules={modules}
       source={source}
@@ -31,18 +28,11 @@ function rail(
 }
 
 describe("the readiness rail", () => {
-  it("states the cap as its largest figure, in mono, with no meter before anything is spent", () => {
+  it("hides spending cap and unavailable text before anything is spent", () => {
     const aside = rail();
-    const figure = within(aside).getByText("USD 30.00", { exact: true });
-    expect(figure).toHaveClass("font-mono", "tabular-nums", "text-metric");
-    expect(aside).toHaveTextContent("Cap · Full credit assessment");
+    expect(within(aside).queryByText(/USD|Spending cap|Unavailable/)).toBeNull();
     expect(within(aside).queryByRole("progressbar")).toBeNull();
-    expect(within(aside).getByText("Spending cap for this run")).toBeInTheDocument();
-  });
-
-  it("says the cap is unavailable when the service sent none", () => {
-    const aside = rail(undefined, "unchecked", null);
-    expect(within(aside).getByText("Unavailable")).toBeInTheDocument();
+    expect(within(aside).getByText("Before Submit")).toBeInTheDocument();
   });
 
   it("lists what Submit still needs as four status rows", () => {
@@ -144,8 +134,6 @@ describe("the readiness rail", () => {
     render(
       <ReadinessRail
         rows={ROWS}
-        cap="USD 30.00"
-        capTitle="Spending cap for this run"
         pathway="Full credit assessment"
         modules={moduleReadiness([], { modules: ["CP-0"], items: [] })}
         source="review"
@@ -153,11 +141,8 @@ describe("the readiness rail", () => {
       />,
     );
     expect(screen.getByRole("region", { name: "Modules by stage" })).toHaveClass("max-xl:hidden");
-    // The review's own cost figure is the page's one metric; the rail's cap steps down.
-    const cap = screen.getByText("USD 30.00", { exact: true });
-    expect(cap).toHaveClass("font-mono", "text-h4");
-    expect(cap).not.toHaveClass("text-metric");
     const aside = screen.getByRole("complementary", { name: "Readiness" });
+    expect(within(aside).queryByText(/USD|Spending cap|Unavailable/)).toBeNull();
     expect(aside.className).toContain("xl:max-h-[calc(100dvh-2rem)]");
     expect(aside.className).toContain("xl:overflow-y-auto");
   });
