@@ -87,7 +87,7 @@ export function WorkbenchBentoCard({
   return (
     <section
       aria-labelledby={heading}
-      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || isExpanded ? "col-span-12" : "col-span-6"}`}
+      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || (isExpanded && !singleRow) ? "col-span-12" : "col-span-6"}`}
     >
       <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="mr-auto">
