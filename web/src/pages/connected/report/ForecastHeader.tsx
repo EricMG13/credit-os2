@@ -504,7 +504,12 @@ function fundingStat(view: ReportView, folder: string): Stat {
       /^(?:[-–—]|n\/?\.?[am]\.?|not\s+(?:stated|reported|supplied|available|calculated|calculable|applicable)(?::.*)?)?$/iu.test(
         figure.text.trim(),
       ));
-  const shown = missingMarker ? null : displayNumber(figure.text, gap.unit);
+  // A sentence the module wrote in the value cell is read as written, in body type under the
+  // label, never set as the figure itself.
+  const written =
+    figure.value === null &&
+    figure.text.split(/\s+/u).filter((word) => /^[A-Za-z]{3,}[.,;]?$/u.test(word)).length >= 4;
+  const shown = missingMarker || written ? null : displayNumber(figure.text, gap.unit);
   const horizon = gap.horizon || "Horizon not stated";
   const [, span, count] = /^(year|month|quarter)s?:\s*(\d+(?:\.\d+)?)$/iu.exec(horizon) ?? [];
   const horizonLabel =
@@ -522,7 +527,7 @@ function fundingStat(view: ReportView, folder: string): Stat {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
     value: shown,
-    gap: figure.text,
+    ...(written ? { prose: figure.text } : { gap: figure.text }),
     trace: (
       <PublishedSource
         href={evidencePath(folder, gap.entry, gap.line)}

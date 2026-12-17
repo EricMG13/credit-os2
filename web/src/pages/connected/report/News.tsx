@@ -6,7 +6,12 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { moduleName, moduleSlug } from "../api";
-import { evidencePath, type OutputEntry, type PublishedRun } from "../publishedReport";
+import {
+  evidencePath,
+  publishedNewsPack,
+  type OutputEntry,
+  type PublishedRun,
+} from "../publishedReport";
 import type { ReportView } from "../reportView";
 import {
   buildNewsModel,
@@ -20,6 +25,8 @@ import {
 } from "./newsModel";
 import { PublishedSource } from "./PublishedTrace";
 import { Bento, Figure, GapNote, Tile } from "./overview/Tile";
+
+const NO_DATED_PLACEHOLDER = /^Not supplied: no dated (?:events|catalysts)\.?$/iu;
 
 function NewsTrace({
   run,
@@ -334,7 +341,7 @@ function NewsOmittedGap({ run }: { run: PublishedRun }) {
               <EmptyState.Title as="h3">Issuer news was not included in this run</EmptyState.Title>
               <EmptyState.Description>
                 {isCustom
-                  ? "This custom assessment ran without the Issuer news module, so no news pack or external news synthesis was published."
+                  ? "This custom assessment ran without the Issuer news module, so no external news synthesis was published."
                   : "This report predates or omits the Issuer news module."}
               </EmptyState.Description>
             </EmptyState.Content>
@@ -396,6 +403,14 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
   }
 
   const targetModule = moduleName(entry.output.module, run.pathway);
+  // A run whose news pack was omitted and that has no dated event or catalyst says so once, in one tile.
+  const noDated =
+    !publishedNewsPack(run) &&
+    model.timeline.items.length === 0 &&
+    model.catalysts.items.length === 0;
+  const datedGaps = [...model.timeline.statedGaps, ...model.catalysts.statedGaps].filter(
+    ({ text }) => !NO_DATED_PLACEHOLDER.test(text),
+  );
   return (
     <section aria-labelledby="news-title" className="grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -520,49 +535,53 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
           )}
         </Tile>
 
-        <Tile
-          span={12}
-          label="Credit event timeline"
-          title="Credit event timeline"
-          kicker={frozenDate ? `Dated credit events through ${frozenDate}` : undefined}
-        >
-          <StatedGaps
-            run={run}
-            entry={entry}
-            gaps={model.timeline.statedGaps}
-            name="timeline gap"
-          />
-          {model.timeline.items.length > 0 ? (
-            <TimelineTable run={run} entry={entry} items={model.timeline.items} />
-          ) : model.timeline.statedGaps.length === 0 ? (
-            <GapNote>No dated credit news events were recorded for this window.</GapNote>
-          ) : null}
-        </Tile>
+        {noDated ? (
+          <Tile
+            span={12}
+            label="Dated events and forward catalysts"
+            title="Dated events and forward catalysts"
+            head="small"
+          >
+            <div className="grid min-w-0 gap-3">
+              <StatedGaps run={run} entry={entry} gaps={datedGaps} name="dated events gap" />
+              <GapNote>
+                No dated credit news events or forward catalysts were recorded for this run.
+              </GapNote>
+            </div>
+          </Tile>
+        ) : (
+          <>
+            <Tile span={12} label="Credit event timeline" title="Credit event timeline">
+              <StatedGaps
+                run={run}
+                entry={entry}
+                gaps={model.timeline.statedGaps}
+                name="timeline gap"
+              />
+              {model.timeline.items.length > 0 ? (
+                <TimelineTable run={run} entry={entry} items={model.timeline.items} />
+              ) : model.timeline.statedGaps.length === 0 ? (
+                <GapNote>No dated credit news events were recorded for this window.</GapNote>
+              ) : null}
+            </Tile>
 
-        <Tile span={7} label="Forward catalysts" title="Forward catalysts" head="small">
-          <div className="grid min-w-0 gap-3">
-            <StatedGaps
-              run={run}
-              entry={entry}
-              gaps={model.catalysts.statedGaps}
-              name="catalyst gap"
-            />
-            {model.catalysts.items.length > 0 ? (
-              <CatalystsList run={run} entry={entry} items={model.catalysts.items} />
-            ) : model.catalysts.statedGaps.length === 0 ? (
-              <GapNote>No dated forward catalysts were recorded in this run.</GapNote>
-            ) : null}
-            <Button
-              href="#calendar"
-              color="link-gray"
-              size="sm"
-              iconTrailing={ArrowRight}
-              className="w-fit min-h-8 max-[480px]:min-h-11"
-            >
-              Open Issuer calendar
-            </Button>
-          </div>
-        </Tile>
+            <Tile span={7} label="Forward catalysts" title="Forward catalysts" head="small">
+              <div className="grid min-w-0 gap-3">
+                <StatedGaps
+                  run={run}
+                  entry={entry}
+                  gaps={model.catalysts.statedGaps}
+                  name="catalyst gap"
+                />
+                {model.catalysts.items.length > 0 ? (
+                  <CatalystsList run={run} entry={entry} items={model.catalysts.items} />
+                ) : model.catalysts.statedGaps.length === 0 ? (
+                  <GapNote>No dated forward catalysts were recorded in this run.</GapNote>
+                ) : null}
+              </div>
+            </Tile>
+          </>
+        )}
 
         <Tile span={5} label="Limitations" title="Limitations" head="small">
           {limitations.length > 0 ? (

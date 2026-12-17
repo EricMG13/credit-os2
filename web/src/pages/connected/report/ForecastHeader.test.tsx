@@ -572,3 +572,49 @@ it("avoids duplicate #modules/CP-2G links in ForecastHeader and draws funding ga
     .filter((link) => link.getAttribute("href") === "#modules/CP-2G");
   expect(moduleLinks).toHaveLength(1);
 });
+
+it("U17-07 keeps a written sentence out of the Funding gap statistic cell", () => {
+  const prose = "The funding need is described only as the revolver covering the shortfall";
+  const cp2d: OutputEntry = {
+    selected: true,
+    output: {
+      id: "cp2d",
+      sha256: "c".repeat(64),
+      module: "CP-2D",
+      label: "",
+      href: "",
+      state: { established: true, declared: null },
+    },
+    sections: [
+      { heading: "Findings", level: 2, line: 1, blocks: [] },
+      {
+        heading: "T2E.5 Funding gap",
+        level: 3,
+        line: 3,
+        blocks: [
+          {
+            type: "table",
+            line: 5,
+            headers: ["Line", "Value", "Unit"],
+            rows: [{ line: 7, cells: ["Funding gap", prose, "USD millions"] }],
+          },
+        ],
+      },
+    ],
+  };
+  render(
+    <ForecastStats
+      view={view([cp2d])}
+      folder="current"
+      leverage={leverageOf(modelOf({}))}
+      cover={coverOf(modelOf({}))}
+      group="Base case"
+      caseName="Base case"
+      basis="Base case · Adj EBITDA"
+    />,
+  );
+  const strip = within(screen.getByLabelText("Forecast figures"));
+  const shown = strip.queryByText(prose);
+  // The sentence may sit as small supporting text beside its source, never as the figure itself.
+  expect(shown?.className ?? "").not.toMatch(/text-h2|font-mono/u);
+});
