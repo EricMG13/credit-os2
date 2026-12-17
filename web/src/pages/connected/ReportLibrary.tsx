@@ -1250,9 +1250,7 @@ export function ReportReader({ id, mode }: { id: string; mode: Mode }) {
 
 function sectionSlot(rest: string[]) {
   const [kind, id] = rest;
-  return kind === "section" && rest.length === 2 && id && /^[a-z0-9-]+$/.test(id)
-    ? id
-    : undefined;
+  return kind === "section" && rest.length === 2 && id && /^[a-z0-9-]+$/.test(id) ? id : undefined;
 }
 
 /** A module's default section, or its output index, records and table, each optional. */

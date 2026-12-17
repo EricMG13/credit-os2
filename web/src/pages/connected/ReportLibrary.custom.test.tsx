@@ -254,7 +254,8 @@ it("Covenant Capacity opens and focuses the published CP-5 support map", async (
       expect(map).toContainElement(document.activeElement as HTMLElement);
     });
   } finally {
-    if (scrollIntoView === undefined) Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    if (scrollIntoView === undefined)
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     else Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoView);
   }
 });

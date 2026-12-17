@@ -269,9 +269,9 @@ it("names the waterfall tones and keeps fixed sections in order", () => {
 it("keeps allocation, recovery and plan in order in the module grid and rail", () => {
   render(recoveryPage(restructuring()));
   const nav = within(screen.getByRole("list", { name: "On this page" }));
-  const buttons = nav.getAllByRole("button").filter(({ textContent }) =>
-    ["Allocation", "Recovery", "Plan"].includes(textContent.trim()),
-  );
+  const buttons = nav
+    .getAllByRole("button")
+    .filter(({ textContent }) => ["Allocation", "Recovery", "Plan"].includes(textContent.trim()));
   expect(buttons.map(({ textContent }) => textContent.trim())).toEqual([
     "Allocation",
     "Recovery",
