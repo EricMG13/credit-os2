@@ -102,10 +102,11 @@ it("keeps a saved failure explanation about bond prices and its recovery action"
   };
   const failed = saved.runs.find((run) => run.id === "failed");
   if (!failed) throw new Error("The saved failed run is missing from the fixture.");
-  failed.alert.text = "Recovery stopped because the filing lists no bond prices.";
+  const explanation = "Recovery stopped because the filing lists no bond prices.";
+  failed.alert.text = explanation;
   show("/run/activity/failed", saved);
   const alert = within(screen.getByRole("alert"));
-  expect(alert.getByText("Recovery stopped because the filing lists no bond prices.")).toBeVisible();
+  expect(alert.getByText(explanation)).toBeVisible();
   expect(alert.getByRole("link", { name: "Open what finished" })).toHaveAttribute(
     "href",
     "#/library/transdigm/activity-failed/overview",
