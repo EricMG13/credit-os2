@@ -2,11 +2,12 @@
 // the service's raw error code.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as IqApi from "../../iq/api";
 import type { InputsReply } from "../../iq/api";
 import { AnalystViewRow } from "./AnalystViewRow";
 
 vi.mock("../../iq/api", async (original) => ({
-  ...(await original<typeof import("../../iq/api")>()),
+  ...(await original<typeof IqApi>()),
   useIqInputs: () => true,
 }));
 
@@ -56,11 +57,13 @@ describe("a refused write", () => {
     render(<AnalystViewRow folder="P2" />);
     fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
     const dialog = within(await screen.findByRole("dialog"));
-    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Spoke to management" } });
+    fireEvent.change(dialog.getByRole("textbox", { name: /^Note\*?$/ }), {
+      target: { value: "Spoke to management" },
+    });
     fireEvent.click(dialog.getByLabelText("This note holds only public information"));
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(generic)).toBeVisible();
     expect(screen.queryByText(/invalid_note/)).not.toBeInTheDocument();
-    expect(dialog.getByLabelText("Note")).toHaveValue("Spoke to management");
+    expect(dialog.getByRole("textbox", { name: /^Note\*?$/ })).toHaveValue("Spoke to management");
   });
 });

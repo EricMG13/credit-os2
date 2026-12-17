@@ -2,12 +2,13 @@
 // 2026-12-14-iq.md section 7). Implementers MUST NOT edit this file.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as IqApi from "../../iq/api";
 import type { InputsReply, PublishedInput } from "../../iq/api";
 import { AnalystViewRow } from "./AnalystViewRow";
 
-const iq = vi.hoisted(() => ({ enabled: true as boolean | undefined }));
+const iq = vi.hoisted((): { enabled: boolean | undefined } => ({ enabled: true }));
 vi.mock("../../iq/api", async (original) => ({
-  ...(await original<typeof import("../../iq/api")>()),
+  ...(await original<typeof IqApi>()),
   useIqInputs: () => iq.enabled,
 }));
 
@@ -55,7 +56,8 @@ let profile = "analyst";
 function serve(reads: () => Reply, writes: Writes = () => ({ json: {} })) {
   const fetch = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    const body =
+      typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     seen.push({ url, method, body });
     let reply: Reply;
     if (url === "/auth/me") {
@@ -271,7 +273,7 @@ describe("Add note", () => {
     const dialog = await screen.findByRole("dialog");
     return {
       dialog: within(dialog),
-      text: within(dialog).getByLabelText("Note"),
+      text: within(dialog).getByRole("textbox", { name: /^Note\*?$/ }),
       tick: within(dialog).getByLabelText("This note holds only public information"),
       save: within(dialog).getByRole("button", { name: "Save" }),
     };
@@ -335,7 +337,9 @@ describe("Add note", () => {
     fireEvent.click(form.save);
     expect(await form.dialog.findByText(new RegExp(words))).toBeVisible();
     expect(screen.queryByText(new RegExp(stale))).not.toBeInTheDocument();
-    expect(form.dialog.getByLabelText("Note")).toHaveValue("Spoke to management");
+    expect(form.dialog.getByRole("textbox", { name: /^Note\*?$/ })).toHaveValue(
+      "Spoke to management",
+    );
     expect(reads()).toBe(1);
   });
 });
@@ -344,7 +348,11 @@ describe("Withdraw", () => {
   async function withdraw(label: string, reason: string) {
     fireEvent.click(await screen.findByRole("button", { name: label }));
     const dialog = within(await screen.findByRole("dialog"));
-    if (reason) fireEvent.change(dialog.getByLabelText("Reason"), { target: { value: reason } });
+    if (reason) {
+      fireEvent.change(dialog.getByRole("textbox", { name: /^Reason\*?$/ }), {
+        target: { value: reason },
+      });
+    }
     fireEvent.click(dialog.getByRole("button", { name: "Withdraw" }));
     return dialog;
   }
@@ -387,7 +395,9 @@ describe("Withdraw", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Withdraw note by Analyst B" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByRole("button", { name: "Withdraw" })).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("Reason"), { target: { value: "wrong issuer" } });
+    fireEvent.change(dialog.getByRole("textbox", { name: /^Reason\*?$/ }), {
+      target: { value: "wrong issuer" },
+    });
     fireEvent.click(dialog.getByRole("button", { name: "Withdraw" }));
     await waitFor(() => {
       expect(reads()).toBe(2);
