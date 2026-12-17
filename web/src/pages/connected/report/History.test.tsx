@@ -246,7 +246,7 @@ it("shows pathway, finished state, labels, modules run and the two links", () =>
   const items = rows();
   expect(within(row(items, 0)).getByText("full")).toBeTruthy();
   // Every listed run is finished: the tile explains the timeline once, and no row repeats it.
-  expect(screen.getAllByText(/Finished runs, newest as-of date first\./u)).toHaveLength(1);
+  expect(screen.getAllByText(/Finished runs, newest first\./u)).toHaveLength(1);
   expect(within(row(items, 0)).queryByText(/Finished/)).toBeNull();
   // D646: The names remain in the mounted panel, initially closed.
   for (const at of [0, 1]) {
@@ -271,7 +271,9 @@ it("says who started each run is not published", () => {
 it("explains the run ordering basis and labels missing call times", () => {
   rows();
   expect(
-    screen.getByText(/same as-of date.*recorded first model-call time come first/u),
+    screen.getByText(
+      /same as-of date.*recorded first model-call time come first, latest to earliest, followed by runs without one/u,
+    ),
   ).toBeVisible();
   expect(screen.getAllByText("First model-call time unavailable")).toHaveLength(4);
 });

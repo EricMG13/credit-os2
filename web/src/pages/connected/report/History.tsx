@@ -199,9 +199,9 @@ export function RunHistory({
     <Bento>
       <Tile span={12} as="h2" label={`Runs of ${issuer}`} title={`Runs of ${issuer}`}>
         <p className="text-caption text-text-tertiary">
-          Finished runs, newest as-of date first. For runs with the same as-of date, those with a
-          recorded first model-call time come first. A run’s scope is the standard pathway scope
-          unless its row says otherwise.
+          Finished runs, newest first. For runs with the same as-of date, those with a recorded
+          first model-call time come first, latest to earliest, followed by runs without one. A
+          run’s scope is the standard pathway scope unless its row says otherwise.
         </p>
         <p className="text-caption text-gap-text">
           Who started each run is not published with the report.
