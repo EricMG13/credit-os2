@@ -361,6 +361,39 @@ def test_a_hold_with_a_recorded_charge_is_never_released(store, spend):
         assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
 
 
+@pytest.mark.parametrize("state", ["stopped", "interrupted"])
+def test_forcing_a_hold_that_sent_nothing_but_has_a_charge_leaves_it_unknown(store, spend, state):
+    with store.write() as db:
+        answer = _reserve(db, spend, begin=False)
+        chat.set_state(db, answer.id, "sending", now=START)
+        assert _charge(db, spend, answer, "r1", 75_000_000_000) == "charge"
+        hold = _finish(db, spend, answer, state, forced_unknown=True)
+        _assert_unknown(hold)
+        assert hold.forced is False
+        assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
+        assert spend.open_stops(db, 1) == ()
+
+
+def test_unkeyed_usage_on_a_hold_that_sent_nothing_leaves_it_unknown(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend, begin=False)
+        chat.set_state(db, answer.id, "sending", now=START)
+        assert _charge(db, spend, answer, None, 25_000_000_000) == "counted"
+        hold = _finish(db, spend, answer)
+        _assert_unknown(hold)
+        assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
+
+
+def test_a_charge_on_a_recovered_unsent_message_is_never_released(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend, begin=False)
+        chat.recover(db, now=END)
+        assert _charge(db, spend, answer, "r1", 75_000_000_000) == "charge"
+        hold = _finish(db, spend, answer, "failed", cause="not sent")
+        _assert_unknown(hold)
+        assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
+
+
 def test_stop_before_the_first_authorisation(store, spend):
     with store.write() as db:
         answer = _reserve(db, spend, begin=False)
