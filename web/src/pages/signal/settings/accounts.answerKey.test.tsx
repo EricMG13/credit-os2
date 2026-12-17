@@ -188,9 +188,8 @@ it.each([
 });
 
 it("A11: draws the same last-Admin refusal on disable and demote", async () => {
-  const calls = directory(
-    [ada, ben],
-    () => key.reply(409, { error: "keep at least one enabled Admin" }),
+  const calls = directory([ada, ben], () =>
+    key.reply(409, { error: "keep at least one enabled Admin" }),
   );
   render(<AccountsSection profileType="admin" />);
   const self = within(await screen.findByRole("row", { name: /Ada Example/ }));
