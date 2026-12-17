@@ -105,8 +105,10 @@ class Refused(Exception):
         self.keys = keys
 
 
-def _validate_integrity(criteria: Sequence[Criterion], evidence: Sequence[Evidence]) -> None:
-    if any(item.claim.status not in STATUSES for item in evidence):
+def _validate_integrity(
+    criteria: Sequence[Criterion], evidence: Sequence[Evidence], inventory: Sequence[Evidence]
+) -> None:
+    if any(item.claim.status not in STATUSES for item in inventory):
         raise ValueError("invalid claim status")
     if any(criterion.period_kind not in PERIOD_KINDS for criterion in criteria):
         raise ValueError("invalid criterion period kind")
@@ -210,18 +212,18 @@ def build(
     order: Sequence[str],
 ) -> Sheet:
     """Build the content to be signed from the saved names, claims and analyst order."""
-    _validate_integrity(criteria, evidence)
+    issuer_keys = [name.key for name in names]
+    known = set(issuer_keys)
+    inventory = _inventory(criteria, known, evidence)
+    _validate_integrity(criteria, evidence, inventory)
     if not criteria:
         raise Refused("no_criteria")
     if len({(item.metric, item.unit, item.period_kind) for item in criteria}) != len(criteria):
         raise Refused("repeated_criterion")
-    issuer_keys = [name.key for name in names]
     repeats = _repeated(issuer_keys)
     if repeats:
         raise Refused("repeated_issuer", repeats)
 
-    known = set(issuer_keys)
-    inventory = _inventory(criteria, known, evidence)
     by_issuer_metric: dict[tuple[str, str], list[Evidence]] = defaultdict(list)
     for item in inventory:
         by_issuer_metric[item.claim.issuer, item.claim.metric].append(item)
