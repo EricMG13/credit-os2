@@ -4487,6 +4487,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             module_width=width,
             signal_root=args.signal_root,
             prior_workspace=prepared.prior_workspace,
+            approved_cap_usd=prepared.plan.provider_cap_usd,
         )
     except (ValueError, RuntimeError) as error:
         print(

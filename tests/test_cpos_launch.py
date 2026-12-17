@@ -8044,7 +8044,11 @@ def test_live_execution_enforces_the_pathway_ceiling(tmp_path, monkeypatch, path
         expected = pytest.raises(ValueError, match=rf"{pathway}.*{ceiling}")
     with expected:
         cpos.run_live_handoffs(
-            prepared.manifest, prepared.directory, ruling=RULING, check=checker(prepared.layout)
+            prepared.manifest,
+            prepared.directory,
+            ruling=RULING,
+            check=checker(prepared.layout),
+            approved_cap_usd=prepared.plan.provider_cap_usd if custom and cap is None else None,
         )
 
 

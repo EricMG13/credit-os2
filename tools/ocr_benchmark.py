@@ -993,6 +993,7 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
             web_lookup=opts.web_lookup,
             lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, settings.run.cutoff),
             module_width=opts.parallel_modules,
+            approved_cap_usd=prepared.plan.provider_cap_usd,
         )
         completed_arms.append(prepared.directory)
         arm_reports.append(
@@ -1131,6 +1132,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         run_live_benchmark(_live_from_args(args))
+    except cpos.CustomCapRefused as exc:
+        print(f"Stopped: {exc}", file=sys.stderr)
+        return 1
     except (LaunchRefused, ValueError, OSError, LivePauseInForce) as exc:
         print(exc, file=sys.stderr)
         return 2
