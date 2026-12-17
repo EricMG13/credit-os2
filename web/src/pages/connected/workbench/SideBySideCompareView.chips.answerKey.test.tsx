@@ -120,7 +120,7 @@ it("U14-C03 exposes one labelled trace per entity and retains the field delta pr
     ["Alpha Telecom", "alpha"],
     ["Beta Telecom", "beta"],
     ["Gamma Telecom", "gamma"],
-  ]) {
+  ] as const) {
     const trace = table.getByRole("button", {
       name: new RegExp(`(?:Trace|sources).*${name}|${name}.*(?:Trace|sources)`, "i"),
     });

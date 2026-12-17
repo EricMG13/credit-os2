@@ -16,10 +16,18 @@ export const FORWARD_SLOT = {
   title: "Forward model",
 } as const;
 
+type ForwardSlotProps = {
+  entry: LeadProps["entry"];
+  // EvidenceGaps can supply just the handoff entries. Slot callers can also lack a run manifest.
+  view: Pick<LeadProps["view"], "entries" | "previewForecast"> &
+    Partial<Pick<LeadProps["view"], "models">>;
+  run: Pick<LeadProps["run"], "folder" | "forecastWithheld"> &
+    Partial<Pick<LeadProps["run"], "modules">>;
+};
+
 /** Resolve presence against the output that actually owns the forecast or retained preview. */
-export function forwardSlotState({ entry, view, run }: Pick<LeadProps, "entry" | "view" | "run">) {
+export function forwardSlotState({ entry, view, run }: ForwardSlotProps) {
   if (drawsNothing(entry)) return null;
-  // Evidence can be rendered with a handoff-only view.
   const published =
     view.models?.some((model) => forecastHandoff(model, view.entries, run.folder) === entry) ??
     false;

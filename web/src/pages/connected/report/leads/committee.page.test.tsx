@@ -499,7 +499,9 @@ it("U16-07 expands exact long challenge passages once and keeps the row source",
     const toggle = content.getByRole("button", { name: /^(?:Show )?More$/iu });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(content.getAllByText(words, { exact: true })[0]).toBeVisible();
-    act(() => toggle.focus());
+    act(() => {
+      toggle.focus();
+    });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveFocus();

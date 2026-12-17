@@ -41,7 +41,7 @@ const TITLES = [
   "Hedge dates",
   "Macro and hedging view",
   "Statements and records",
-];
+] as const;
 
 const macroPage = (entry: OutputEntry) =>
   modulePage(entry, "CP-2E", "Rates, FX & hedging", "2024-09-30");
