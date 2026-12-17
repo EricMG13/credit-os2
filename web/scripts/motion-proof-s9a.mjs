@@ -208,7 +208,7 @@ async function checkSortAndChooser(page, table, frame) {
     assert.equal(await column.getAttribute("aria-sort"), order);
     assert.equal(await frame.evaluate((node) => node.scrollTop), 0);
   }
-  const chooser = page.getByText("Columns (2)", { exact: true });
+  const chooser = page.getByRole("button", { name: "Columns 2", exact: true });
   await chooser.click();
   await page.getByRole("checkbox", { name: "Currency", exact: true }).check();
   const currency = table.getByRole("columnheader", { name: "Currency", exact: true });

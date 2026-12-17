@@ -20,10 +20,13 @@ import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
 import { checkDesignGrillS6a } from "./design-grill-proof-s6a.mjs";
+import { checkDesignGrillS1 } from "./design-grill-proof-s1.mjs";
+import { checkDesignGrillS5 } from "./design-grill-proof-s5.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
 import { checkMotionS4 } from "./motion-proof-s4.mjs";
+import { checkDesignGrillS6b } from "./design-grill-proof-s6b.mjs";
 import { checkMotionS5b } from "./motion-proof-s5b.mjs";
 import { checkMotionS7b } from "./motion-proof-s7b.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
@@ -32,7 +35,10 @@ import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkDesignGrillS2 } from "./design-grill-proof-s2.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import { checkDesignGrillS3a1a } from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
+import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
+import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -447,6 +453,7 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
       animations: "disabled",
     });
   } else {
+    assert.doesNotMatch(await dialog.innerText(), /USD/);
     await page.screenshot({
       path: path.join(artifacts, `${channel}-run-confirmation.png`),
       animations: "disabled",
@@ -2022,19 +2029,16 @@ async function checkLibrarySearch(context, endpoint) {
   library.setDefaultTimeout(15000);
   try {
     await library.goto(endpoint);
-    // G-19: the Library is a table; the search box is named "Search the library" and each row's link "Open <issuer>".
     const search = library.getByRole("searchbox", { name: "Search the library" });
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("Northbridge");
-    await library.getByRole("link", { name: /^Open Northbridge/ }).waitFor();
+    const grid = library.getByRole("grid", { name: "Library" });
+    await grid.getByRole("link", { name: /^Northbridge/ }).waitFor();
     await search.fill("zz again");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("");
-    await library
-      .getByRole("link", { name: /^Open / })
-      .first()
-      .waitFor();
+    await grid.getByRole("rowheader").first().waitFor();
   } finally {
     await library.close();
   }
@@ -2309,7 +2313,7 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "four-step intake, document drop zone and responsive readiness panel",
       "approved submission",
       "paid confirmation without USD figures and cancel without submission",
-      "synthetic confirmation and exactly one submission",
+      "synthetic confirmation without USD figures and exactly one submission",
       "run activity without spend figures, module count, elapsed time and delivery feed",
       "run with no module limit shows four modules running, two finished, the rest waiting",
       "finished publication and retired library pages unavailable",
@@ -3289,7 +3293,9 @@ for (const [channel, brand, envName] of browserCases) {
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS6a(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS5(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS3b(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS4({ context, endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),
@@ -3300,6 +3306,50 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  test(`${brand} design-grill S6b provenance and expand proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s6b", checkDesignGrillS6b),
+  );
+  test(`${brand} DG S3a-1a Start run no-prices proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const dgS3a1a = await checkDesignGrillS3a1a({
+        context,
+        endpoint: service.endpoint,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-dg-s3a1a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), dgS3a1a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} DG S3a-1b Run progress and Record no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a1b", checkDesignGrillS3a1b),
+  );
+  test(`${brand} DG-S1 trends proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s1", checkDesignGrillS1),
+  );
 }
 
 async function checkMotionWithFinishedRun(channel, envName, slice, check) {

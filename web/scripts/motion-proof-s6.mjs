@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { reducedState } from "./motion-probe.mjs";
+import { reducedState, withTransformPrint } from "./motion-probe.mjs";
 
 const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
 const navSelector = 'nav[aria-label="Coverage lenses"]';
@@ -438,7 +438,7 @@ async function chooser(page, nav, reduced) {
   const screener = button(nav, "Screener");
   if ((await screener.getAttribute("aria-current")) !== "page") await screener.click();
   const host = page.locator(".cs-cov-chooser");
-  const trigger = host.getByRole("button", { name: /^Columns \(\d+\)$/u });
+  const trigger = host.getByRole("button", { name: /^Columns \d+$/u });
   const id = await trigger.getAttribute("aria-controls");
   assert.ok(id, "Columns controls an inline panel");
   const selector = `[id="${id}"]`;
@@ -549,21 +549,7 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
   const results = {};
   for (const medium of ["forced-colours", "print"]) {
     const printing = medium === "print";
-    let flight = null;
-    try {
-      if (printing && !reduced) {
-        await monitor.click();
-        flight = await page.waitForFunction(
-          (selector) => {
-            const node = document.querySelector(selector);
-            const value = node && getComputedStyle(node).transform;
-            return value && value !== "none" && !new DOMMatrixReadOnly(value).isIdentity;
-          },
-          `${navSelector} ${marker}`,
-          { timeout: 1500 },
-        );
-      }
-      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+    const readMedia = async () => {
       const selected = current.locator("[data-motion]");
       const neighbour = printing && !reduced ? button(nav, "Screener") : monitor;
       if (printing) {
@@ -600,9 +586,16 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
         `${name} ${medium}: selected lens contrast ${ratio.toFixed(2)}:1 < 3:1`,
       );
       results[medium] = { ratio, capture, midAnimation: printing && !reduced };
+    };
+    if (printing && !reduced) {
+      await withTransformPrint(monitor, { selector: marker, springMs }, readMedia);
+      continue;
+    }
+    try {
+      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+      await readMedia();
     } finally {
       await page.emulateMedia({ media: "screen", forcedColors: "none" });
-      if (flight) await flight.dispose();
     }
   }
   return results;

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { useBentoExpanded } from "@/components/kit/Bento";
 import { Segmented } from "@/components/kit/Segmented";
 import { PublishedSource } from "@/pages/connected/report/PublishedTrace";
 import { ChartPrintContext } from "./ChartPrintContext";
@@ -35,6 +36,7 @@ export function ChartFrame({
     setDrawnIn(true);
   }, []);
   const print = useContext(ChartPrintContext);
+  const expanded = useBentoExpanded();
   const hasSubtitle = subtitle !== undefined && subtitle !== "";
   const titleId = useId();
   const subtitleId = useId();
@@ -80,6 +82,7 @@ export function ChartFrame({
                 { key: "chart", label: "Figure" },
                 { key: "table", label: "Table" },
               ]}
+              className={expanded ? "hidden" : undefined}
               current={view}
               onSelect={(key) => {
                 setView(key === "table" ? "table" : "chart");
@@ -104,12 +107,15 @@ export function ChartFrame({
           </div>
         )}
       </div>
-      {print || view === "chart" ? (
+      {print || expanded || view === "chart" ? (
         <RevealFigure played={drawnIn} onPlayed={onDrawnIn}>
           {children("chart")}
         </RevealFigure>
       ) : (
         children("table")
+      )}
+      {expanded && !print && (
+        <div className="border-t border-border-hairline pt-3">{children("table")}</div>
       )}
       {print && note !== undefined && (
         // Print has no pane to read the note in: its unit and qualification stay under the chart.

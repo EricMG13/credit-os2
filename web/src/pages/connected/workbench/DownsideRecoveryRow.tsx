@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { exactDifference, readDecimal } from "@/utils/decimalText";
 import { serviceText } from "../api";
 import { IssuerNameLink } from "../IssuerNameLink";
+import { scrollRegion } from "../report/overview/useFrameWidth";
 import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { badge, fmtNum, numOf, safeUnit, traceBtn } from "./MaturityCovenantsCards";
 import type { OnIss, OnTrc, Val } from "./MaturityCovenantsCards";
@@ -17,7 +19,7 @@ type DsRow = { row: QueryRow; db: NonNullable<QueryRow["downside"]>["dumbbells"]
 const BASE = ["Base", "Downside", "Severe"] as const;
 const DOT = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full";
 const PILL = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
-const P_ON = "border-border-strong bg-surface-selected text-text-primary";
+const P_ON = "border-success-edge bg-surface-selected text-pastel-blue-ink";
 const P_OFF =
   "border-border-hairline bg-surface-card text-text-small-strong hover:bg-surface-subtle";
 const VAL_R =
@@ -120,9 +122,13 @@ function railEl(bPos: number | null, dPos: number | null) {
   );
 }
 
+const scenName = (names: ReadonlyMap<string, string>, id: string) => names.get(id) || id;
+const scenarioNames = (row: QueryRow) =>
+  new Map((row.downside?.scenarios ?? []).map((s) => [s.scenario_id, s.name]));
+const scenarioLabel = (names: ReadonlyMap<string, string>, db: DsRow["db"]) =>
+  `${scenName(names, db.base_scenario)} → ${scenName(names, db.downside_scenario)}`;
 function dsRowEl({ row, db }: DsRow, b: [number, number, string], onI: OnIss, onT?: OnTrc) {
-  const nm = new Map((row.downside?.scenarios ?? []).map((s) => [s.scenario_id, s.name]));
-  const scen = `${nm.get(db.base_scenario) || db.base_scenario} → ${nm.get(db.downside_scenario) || db.downside_scenario}`;
+  const scen = scenarioLabel(scenarioNames(row), db);
   const rHdr = (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-caption text-text-small-strong">{serviceText(scen)}</span>
@@ -150,10 +156,73 @@ const legDot = (c: string, l: string) => (
   </span>
 );
 
-function recRowEl(row: QueryRow, active: string, onIssuer: OnIss, onTrace?: OnTrc) {
-  const match = Object.entries(row.recovery?.scenarios ?? {}).find(
+const findScenario = (row: QueryRow, active: string) =>
+  Object.entries(row.recovery?.scenarios ?? {}).find(
     ([k]) => k.toLowerCase() === active.toLowerCase(),
   )?.[1];
+function downsideDelta(base: Val, down: Val, unit?: string) {
+  if (base == null || down == null) return "–";
+  const diff = exactDifference(String(down), String(base));
+  if (diff == null) return "–";
+  const dec = readDecimal(diff);
+  return fmtNum(dec && dec.n > 0n ? `+${diff}` : diff, unit, "table");
+}
+function shockText(row: QueryRow, scenarioId: string) {
+  const scenarios = row.downside?.scenarios ?? [];
+  const key = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/\s+[—–-]\s+/u, " — ");
+  const id = key(scenarioId);
+  if (!id) return "–";
+  const exact = scenarios.find((s) => s.scenario_id === scenarioId);
+  const ids = exact ? [exact] : scenarios.filter((s) => key(s.scenario_id) === id);
+  const matches = ids.length
+    ? ids
+    : scenarios.filter((s) => key(s.name) === id || key(`${s.scenario_id} — ${s.name}`) === id);
+  const sc = matches.length === 1 ? matches[0] : undefined;
+  if (!sc) return "–";
+  const parts = [
+    sc.ebitda_decline && `EBITDA ${sc.ebitda_decline}`,
+    sc.interest_increase && `Interest ${sc.interest_increase}`,
+  ].filter(Boolean);
+  return parts.length ? serviceText(parts.join(" · ")) : "–";
+}
+
+function BreakdownTable({
+  label,
+  headers,
+  children,
+}: {
+  label: string;
+  headers: readonly string[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-border-hairline pt-3">
+      <div
+        className="cs-cov-table-wrap w-full max-w-full overflow-x-auto"
+        {...scrollRegion(true, label)}
+      >
+        <table className="cs-cov-table tabular-nums" aria-label={label}>
+          <thead>
+            <tr>
+              {headers.map((col) => (
+                <th key={col} scope="col">
+                  {col}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+function recRowEl(row: QueryRow, active: string, onIssuer: OnIss, onTrace?: OnTrc) {
+  const match = findScenario(row, active);
   const ful = match?.fulcrum_class || match?.classes.find((c) => c.is_fulcrum)?.class_name;
   const tr = traceBtn(row.traceId, `Trace ${written(row.name)} recovery`, onTrace);
   return (
@@ -201,6 +270,7 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
     <WorkbenchBentoCard
       {...C6}
       {...{ title, subtitle, headerActions: act }}
+      expandRevealsDetail
       expanded={expanded === id}
       onToggleExpand={tog(id)}
     >
@@ -216,11 +286,79 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
       <ul className="divide-y divide-border-hairline text-small tabular-nums">
         {dsItems.map((it) => dsRowEl(it, bnd, onIssuer, onTrace))}
       </ul>
+      {expanded === "downside" && (
+        <BreakdownTable
+          label="Downside scenario breakdown"
+          headers={["Issuer", "Metric", "Scenario", "Shocks", "Base", "Downside", "Δ"]}
+        >
+          {dsRows.flatMap((row) => {
+            const nm = scenarioNames(row);
+            return (row.downside?.dumbbells ?? []).map((db, idx) => {
+              const mUnit = /\(([^)]+)\)\s*$/.exec(db.metric)?.[1];
+              const scen = scenarioLabel(nm, db);
+              return (
+                <tr key={`${row.key}-${db.metric}-${String(idx)}`}>
+                  <th scope="row">{written(row.name)}</th>
+                  <td>{serviceText(db.metric)}</td>
+                  <td>{serviceText(scen)}</td>
+                  <td>{shockText(row, db.downside_scenario)}</td>
+                  <td>{fmtNum(db.base_value, mUnit, "table")}</td>
+                  <td>{fmtNum(db.downside_value, mUnit, "table")}</td>
+                  <td>
+                    {db.gap_reason
+                      ? badge("gap", db.gap_reason)
+                      : downsideDelta(db.base_value, db.downside_value, mUnit)}
+                  </td>
+                </tr>
+              );
+            });
+          })}
+        </BreakdownTable>
+      )}
     </div>
   );
+  const hasRecAmounts = recRows.some((r) =>
+    Object.values(r.recovery?.scenarios ?? {}).some((s) =>
+      s.classes.some((c) => c.claim != null || c.recovery_amount != null),
+    ),
+  );
+  const recHeaders = hasRecAmounts
+    ? ["Issuer", "Scenario", "Debt class", "Fulcrum", "Claim", "Recovery", "Recovery %"]
+    : ["Issuer", "Scenario", "Debt class", "Fulcrum", "Recovery %"];
   const recBody = (
-    <div className="divide-y divide-border-hairline">
-      {recRows.map((r) => recRowEl(r, activeScenario, onIssuer, onTrace))}
+    <div className="grid min-w-0 gap-3">
+      <div className="divide-y divide-border-hairline">
+        {recRows.map((r) => recRowEl(r, activeScenario, onIssuer, onTrace))}
+      </div>
+      {expanded === "recovery" && (
+        <BreakdownTable label="Recovery scenario breakdown" headers={recHeaders}>
+          {recRows.flatMap((row) =>
+            scenarios.flatMap((scen) => {
+              const match = findScenario(row, scen);
+              if (!match?.classes.length) return [];
+              return match.classes.map((c, idx) => {
+                const fulcrum =
+                  c.is_fulcrum || match.fulcrum_class?.toLowerCase() === c.class_name.toLowerCase();
+                return (
+                  <tr key={`${row.key}-${scen}-${c.class_name}-${String(idx)}`}>
+                    <th scope="row">{written(row.name)}</th>
+                    <td>{serviceText(scen)}</td>
+                    <td>{serviceText(c.class_name)}</td>
+                    <td>{fulcrum ? badge("warning", "Fulcrum") : "–"}</td>
+                    {hasRecAmounts && <td>{fmtNum(c.claim, c.unit, "table")}</td>}
+                    {hasRecAmounts && <td>{fmtNum(c.recovery_amount, c.unit, "table")}</td>}
+                    <td>
+                      {c.recovery_pct == null && c.gap_reason
+                        ? badge("gap", c.gap_reason)
+                        : fmtNum(c.recovery_pct, "%", "table")}
+                    </td>
+                  </tr>
+                );
+              });
+            }),
+          )}
+        </BreakdownTable>
+      )}
     </div>
   );
   const mPills = pills("Downside metric", metrics, activeMetric, setMetricChoice);

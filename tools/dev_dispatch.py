@@ -508,8 +508,7 @@ def _start_thread(
             },
         },
     }
-    if request.service_tier is not None:
-        params["serviceTier"] = request.service_tier
+    params["serviceTier"] = request.service_tier or "default"
     rpc_send(process, {"id": 2, "method": "thread/start", "params": params}, deadline)
     return rpc_response(process, 2, deadline, buffer)
 
@@ -614,11 +613,14 @@ def _settings_match(settings: object, request: CodexRequest) -> bool:
     if not isinstance(settings, dict):
         return False
     policy = settings.get("sandboxPolicy")
-    expected_tiers: tuple[object, ...] = (
-        (request.service_tier,)
-        if request.require_service_tier and request.service_tier
-        else (None, request.service_tier or "default")
-    )
+    if request.service_tier is None:
+        expected_tiers: tuple[object, ...] = ("default",)
+    else:
+        expected_tiers = (
+            (request.service_tier,)
+            if request.require_service_tier and request.service_tier
+            else (None, request.service_tier or "default")
+        )
     return (
         isinstance(policy, dict)
         and settings.get("model") == request.model
@@ -810,7 +812,9 @@ def run_codex(
         thread_id, writable_roots = _validate_thread(thread, request)
         expected_tier = request.service_tier or "default"
         if observed_tier != expected_tier and (
-            observed_tier is not None or (request.require_service_tier and request.service_tier)
+            request.service_tier is None
+            or observed_tier is not None
+            or (request.require_service_tier and request.service_tier)
         ):
             raise TierMismatch(expected_tier, observed_tier)
         sandbox = cast(dict[str, Any], thread["sandbox"])
