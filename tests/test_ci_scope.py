@@ -24,6 +24,7 @@ import ci_scope
 BOTH = (True, True)  # (Python shards, web suite)
 WEB_ONLY = (False, True)
 NEITHER = (False, False)
+IQ_ONLY = (True, False)
 
 
 def modified(*paths: str) -> list[tuple[str, str]]:
@@ -72,6 +73,60 @@ def modified(*paths: str) -> list[tuple[str, str]]:
 )
 def test_scope_of_changed_files(paths, expected):
     assert ci_scope.scope(modified(*paths)) == expected
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (("src/deploy_workflow/iq/store.py", "tests/test_iq_store.py"), IQ_ONLY),
+        (
+            (
+                "src/deploy_workflow/iq/store.py",
+                "tests/iq_1b_fixtures.py",
+                ".importlinter",
+                "docs/superpowers/plans/2026-12-14-iq-slice-1b.md",
+            ),
+            IQ_ONLY,
+        ),
+        (("tests/test_iq_store.py",), IQ_ONLY),
+        ((".importlinter",), IQ_ONLY),
+        (("src/deploy_workflow/iq/store.py", "src/deploy_workflow/changes.py"), BOTH),
+        (("src/deploy_workflow/iq/store.py", "web/src/pages/Kit.tsx"), BOTH),
+        (("src/deploy_workflow/iq_other.py",), BOTH),
+        (("tests/test_iqfoo.py",), BOTH),
+        (("tests/iq_fixture.json",), BOTH),
+        (("src/deploy_workflow/iq/store.py", ".github/workflows/checks.yml"), BOTH),
+    ],
+)
+def test_iq_only_changes_skip_the_web_suite(paths, expected):
+    assert ci_scope.scope(modified(*paths)) == expected
+
+
+@pytest.mark.parametrize("status", ["A", "D"])
+def test_iq_adds_and_deletes_skip_the_web_suite(status):
+    assert ci_scope.scope([(status, "src/deploy_workflow/iq/store.py")]) == IQ_ONLY
+
+
+def test_a_rename_inside_iq_runs_everything():
+    assert ci_scope.scope([("R100", "src/deploy_workflow/iq/new.py")]) == BOTH
+
+
+def test_no_application_module_imports_iq():
+    """D1332 skips the web suite for IQ-only changes, which holds only while nothing outside
+    src/deploy_workflow/iq/ imports IQ. When this fails, remove IQ from WEB_UNREAD_* in
+    tools/ci_scope.py in the same change."""
+    pattern = re.compile(
+        r"deploy_workflow\.iq\b|deploy_workflow import iq\b|from \.+iq\b|from \.+ import iq\b"
+    )
+    importers = sorted(
+        path.relative_to(ROOT).as_posix()
+        for top in ("src", "apps", "react_frontend")
+        if (ROOT / top).is_dir()
+        for path in (ROOT / top).rglob("*.py")
+        if not path.relative_to(ROOT).as_posix().startswith("src/deploy_workflow/iq/")
+        and pattern.search(path.read_text(encoding="utf-8", errors="replace"))
+    )
+    assert importers == []
 
 
 @pytest.mark.parametrize(
