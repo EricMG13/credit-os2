@@ -1,0 +1,309 @@
+"""Authorise IQ outbound calls and commit their notices before dispatch."""
+
+import json
+import logging
+import math
+import re
+import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from typing import Literal, TypeGuard
+
+from deploy_workflow.intel.leak_guard import check_outbound_text
+from deploy_workflow.iq import safelog
+
+Label = Literal["public", "private"]
+TOOLS = ("web_search", "mcp", "sec_fetch")
+HOST_TOOLS: Mapping[str, str] = {"web_search": "web_search", "mcp_tools": "mcp", "mcp_call": "mcp"}
+MAX_SEARCH_CHARS = 400
+MAX_MCP_CHARS = 16 * 1024
+MAX_NAME_CHARS = 200
+UNENCODABLE = "[arguments could not be stored]"
+OVERSIZED = "<oversized>"
+NOTICE_KINDS = ("web_search", "mcp_list", "mcp_call", "sec_fetch", "malformed", "unknown_tool")
+
+# Forms from run_start/public_sources.py:133-135. IQ requires the filer as sent.
+_CIK = re.compile(r"[0-9]{1,10}")
+_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
+_DOCUMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
+_SEC_FIELDS = {"cik", "accession", "document"}
+_CONVERSION_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
+_LOG = logging.getLogger(__name__)
+_MALFORMED = "A tool call was refused: its arguments were not in the expected form."
+
+
+@dataclass(frozen=True)
+class SecAsk:
+    cik: str
+    accession: str
+    document: str
+
+
+@dataclass(frozen=True)
+class Query:
+    tool: str
+    name: str
+    text: str | None
+    sec: SecAsk | None
+    server_id: int | None
+    malformed: bool = False
+
+
+@dataclass(frozen=True)
+class Turn:
+    session_id: int
+    message_id: int | None
+    call_key: str
+
+    def __post_init__(self) -> None:
+        if not self.call_key:
+            raise ValueError("call_key is required")
+
+
+@dataclass(frozen=True)
+class Guard:
+    private_names: tuple[str, ...] = ()
+    protected_prose: tuple[str, ...] = ()
+
+
+Notify = Callable[[sqlite3.Connection, Turn, str], None]
+
+
+@dataclass(frozen=True)
+class Policy:
+    guard: Guard
+    notify: Notify | None
+
+
+class OutboundRefused(Exception):
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def oversized(length: int) -> str:
+    return f"{OVERSIZED} {length}"
+
+
+def _integer(value: object) -> TypeGuard[int]:
+    return type(value) is int and -(2**63) <= value < 2**63
+
+
+def _text(value: object) -> TypeGuard[str]:
+    if type(value) is not str:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def json_value(value: object) -> bool:
+    try:
+        if type(value) is list:
+            return all(json_value(item) for item in value)
+        if type(value) is dict:
+            return all(_text(key) and json_value(item) for key, item in value.items())
+        if type(value) is float:
+            return math.isfinite(value)
+        return value is None or type(value) is bool or _integer(value) or _text(value)
+    except _CONVERSION_ERRORS:
+        return False
+
+
+def _json(value: object) -> str | None:
+    if not json_value(value):
+        return None
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    except _CONVERSION_ERRORS:
+        return None
+
+
+def sec_ask(cik: object, accession: object, document: object) -> SecAsk:
+    if not (_text(cik) and _text(accession) and _text(document)):
+        raise OutboundRefused("bad_ask")
+    if (
+        not _CIK.fullmatch(cik)
+        or not _ACCESSION.fullmatch(accession)
+        or not _DOCUMENT.fullmatch(document)
+        or ".." in document
+    ):
+        raise OutboundRefused("bad_ask")
+    return SecAsk(cik, accession, document)
+
+
+def query_of(tool_name: str, arguments: object) -> Query | None:
+    if type(tool_name) is not str or (tool := HOST_TOOLS.get(tool_name)) is None:
+        return None
+    if type(arguments) is dict and all(type(key) is str for key in arguments):
+        match tool_name, arguments:
+            case "web_search", {"query": text, **extra} if not extra and _text(text):
+                return Query(tool, tool_name, text, None, None)
+            case "mcp_tools", {"server_id": server, **extra} if not extra and _integer(server):
+                return Query(tool, tool_name, "tools/list", None, server)
+            case "mcp_call", {"server_id": server, "tool": name, "arguments": payload, **extra}:
+                if not extra and _integer(server) and _text(name) and type(payload) is dict:
+                    if (encoded := _json({"tool": name, "arguments": payload})) is not None:
+                        return Query(tool, tool_name, encoded, None, server)
+    return Query(tool, tool_name, _json(arguments), None, None, malformed=True)
+
+
+def sec_query(arguments: object) -> Query:
+    raw = _json(arguments)
+    if type(arguments) is not dict or raw is None:
+        return Query("sec_fetch", "sec_fetch", raw, None, None, malformed=True)
+    try:
+        ask = sec_ask(*(arguments.get(field) for field in ("cik", "accession", "document")))
+    except OutboundRefused:
+        ask = None
+    if arguments.keys() - _SEC_FIELDS:
+        return Query("sec_fetch", "sec_fetch", raw, ask, None)
+    return Query("sec_fetch", "sec_fetch", raw if ask is None else None, ask, None, ask is None)
+
+
+def unknown_query(tool_name: object, arguments: object) -> Query:
+    name = tool_name if _text(tool_name) else UNENCODABLE
+    return Query("unknown", name, _json(arguments), None, None)
+
+
+def notice_kind(query: Query) -> str:
+    if query.tool not in TOOLS:
+        return "unknown_tool"
+    if query.malformed or (query.text is not None and not _text(query.text)):
+        return "malformed"
+    if query.tool == "sec_fetch" and (query.sec is None or _json(asdict(query.sec)) is None):
+        return "malformed"
+    if query.tool == "mcp":
+        return "mcp_list" if query.text == "tools/list" else "mcp_call"
+    return query.tool
+
+
+def shown(query: Query) -> str:
+    match notice_kind(query):
+        case "web_search":
+            return f"Web search: {query.text}"
+        case "mcp_list":
+            return f"Outside tool list, server {query.server_id}"
+        case "mcp_call":
+            return f"Outside tool call, server {query.server_id}: {query.text}"
+        case "sec_fetch" if (ask := query.sec) is not None:
+            filer = f"filer {ask.cik}, filing {ask.accession}"
+            return f"SEC filing fetch: {filer}, document {ask.document}"
+        case "unknown_tool":
+            return "A tool call was refused: the tool is not one this chat offers."
+        case _:
+            return _MALFORMED
+
+
+def _query_text(query: Query) -> str:
+    text = query.text
+    if text is None and query.sec is not None:
+        text = _json(asdict(query.sec))
+    return text if _text(text) else UNENCODABLE
+
+
+def _check_sec(query: Query) -> None:
+    if len(_query_text(query)) > MAX_MCP_CHARS:
+        raise OutboundRefused("bad_ask")
+    if query.text is not None:
+        raise OutboundRefused("free_text")
+    if (ask := query.sec) is None or query.server_id is not None:
+        raise OutboundRefused("bad_ask")
+    sec_ask(ask.cik, ask.accession, ask.document)
+
+
+def check(label: Label, query: Query, guard: Guard) -> None:
+    if query.tool not in TOOLS:
+        raise OutboundRefused("bad_ask" if len(query.name) > MAX_NAME_CHARS else "unknown_tool")
+    if label == "private" and query.tool != "sec_fetch":
+        raise OutboundRefused("private_session")
+    if query.malformed:
+        raise OutboundRefused("bad_ask")
+    if query.tool == "sec_fetch":
+        _check_sec(query)
+        return
+    text = query.text
+    search = query.tool == "web_search"
+    limit = MAX_SEARCH_CHARS if search else MAX_MCP_CHARS
+    valid_server = query.server_id is None if search else _integer(query.server_id)
+    if not _text(text) or not 1 <= len(text) <= limit or not valid_server or query.sec is not None:
+        raise OutboundRefused("bad_ask")
+    if search and text != text.strip():
+        raise OutboundRefused("bad_ask")
+    reason = check_outbound_text(
+        text, private_names=guard.private_names, protected_prose=guard.protected_prose
+    )
+    if reason is not None:
+        raise OutboundRefused(f"leak:{reason}")
+
+
+def _outcome(db: sqlite3.Connection, label: Label, query: Query, guard: Guard) -> str:
+    try:
+        check(label, query, guard)
+    except OutboundRefused as error:
+        return error.code
+    if query.tool == "mcp":
+        lookup = "SELECT state FROM mcp_servers WHERE id = ?"
+        server = db.execute(lookup, (query.server_id,)).fetchone()
+        if server is None or server[0] != "approved":
+            return "bad_ask"
+    return "allowed"
+
+
+def _bounded(value: str, limit: int) -> str:
+    return oversized(len(value)) if len(value) > limit else value
+
+
+def authorise(
+    db: sqlite3.Connection, turn: Turn, query: Query, *, now: datetime, policy: Policy
+) -> int:
+    if db.in_transaction:
+        raise ValueError("authorise requires its own transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        replay = "SELECT outcome FROM outbound_log WHERE call_key = ?"
+        prior = db.execute(replay, (turn.call_key,)).fetchone()
+        if prior is not None:
+            raise OutboundRefused("replayed" if prior[0] == "allowed" else prior[0])
+        row = db.execute("SELECT label FROM sessions WHERE id = ?", (turn.session_id,)).fetchone()
+        if row is None:
+            _LOG.warning("no_session %s", turn.session_id)
+            raise OutboundRefused("no_session")
+        label: Label = row[0]
+        outcome = _outcome(db, label, query, policy.guard)
+        sentence = shown(query)
+        at = now.isoformat()
+        tool = query.tool if query.tool in TOOLS else "unknown"
+        name = _bounded(query.name, MAX_NAME_CHARS) if _text(query.name) else UNENCODABLE
+        server = query.server_id if _integer(query.server_id) else None
+        text = _bounded(_query_text(query), MAX_MCP_CHARS)
+        identity = (turn.session_id, turn.message_id, turn.call_key, tool, name, server, label)
+        row_id = db.execute(
+            "INSERT INTO outbound_log (session_id, message_id, call_key, tool, tool_name, "
+            "server_id, label, query, outcome, notice_kind, shown, at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*identity, text, outcome, notice_kind(query), sentence, at),
+        ).lastrowid
+        if row_id is None:
+            raise sqlite3.IntegrityError("outbound log id missing")
+        if policy.notify is None:
+            db.execute(
+                "INSERT INTO outbound_notice (outbound_log_id, session_id, sentence, at) "
+                "VALUES (?, ?, ?, ?)",
+                (row_id, turn.session_id, sentence, at),
+            )
+        else:
+            policy.notify(db, turn, sentence)
+        db.execute("COMMIT")
+    except sqlite3.Error as error:
+        safelog.error_frames(_LOG, "authorise", error)
+        raise OutboundRefused("not_recorded") from None
+    finally:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+    if outcome != "allowed":
+        raise OutboundRefused(outcome)
+    return row_id
