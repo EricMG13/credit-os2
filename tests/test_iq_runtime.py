@@ -4,6 +4,8 @@ import asyncio
 import ast
 import functools
 import inspect
+import io
+import logging
 import re
 from collections.abc import Callable
 from importlib.metadata import version
@@ -119,6 +121,21 @@ def test_resume_options_pass_the_callback_and_no_pending_work() -> None:
     assert options == _options(on_event=callback)
 
 
+def test_the_frozen_restrictions_cannot_be_edited() -> None:
+    agents = runtime.RESTRICTIONS["excluded_builtin_agents"]
+    assert not hasattr(agents, "append") and not hasattr(agents, "clear")
+    assert agents == ("explore", "task", "general-purpose", "rubber-duck")
+    sent = _options()["excluded_builtin_agents"]
+    assert isinstance(sent, list)
+    sent.clear()
+    assert _options(resume=True)["excluded_builtin_agents"] == [
+        "explore",
+        "task",
+        "general-purpose",
+        "rubber-duck",
+    ]
+
+
 def test_client_is_in_the_analysts_folder(tmp_path: Path) -> None:
     options = _client_options(tmp_path)
     assert set(options) == {
@@ -137,6 +154,19 @@ def test_client_is_in_the_analysts_folder(tmp_path: Path) -> None:
     assert options["github_token"] == TOKEN
     assert options["use_logged_in_user"] is False
     assert TOKEN not in repr({k: v for k, v in options.items() if k != "github_token"})
+
+
+def test_client_options_hide_credentials_in_repr_and_str(tmp_path: Path) -> None:
+    marker = "fixture private proxy value"
+    options = runtime.client_options(
+        ClientOptions("/runtime", TOKEN, str(tmp_path), {"HTTPS_PROXY": marker})
+    )
+    assert TOKEN not in repr(options)
+    assert marker not in repr(options)
+    assert TOKEN not in str(options)
+    assert marker not in str(options)
+    assert options["github_token"] == TOKEN and options["env"] == {"HTTPS_PROXY": marker}
+    inspect.signature(copilot.CopilotClient.__init__).bind(None, **options)
 
 
 def test_the_runtime_sees_only_the_allow_listed_environment(
@@ -184,6 +214,59 @@ def _use_ruling(monkeypatch: pytest.MonkeyPatch, ruling: Path) -> None:
         return original(config, ruling, **kwargs)
 
     monkeypatch.setattr(adapter, "check_ruling", check)
+
+
+def test_sdk_start_failure_exposes_no_runtime_text(
+    tmp_path: Path,
+    launch_env: dict[str, str],
+    ruling: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _ruling(ruling, LUNA)
+    _use_ruling(monkeypatch, ruling)
+    marker = "fixture private runtime detail"
+    monkeypatch.setattr(
+        copilot.CopilotClient,
+        "_start_cli_server",
+        AsyncMock(side_effect=ProcessExitedError(marker)),
+    )
+    client = runtime.real_client(runtime.ClientRequest(7, LUNA, tmp_path, launch_env))
+    with (
+        caplog.at_level(logging.WARNING, logger="copilot.client"),
+        pytest.raises(Exception) as caught,
+    ):
+        asyncio.run(client.start())
+    assert marker not in caplog.text
+    assert marker not in str(caught.value)
+    assert isinstance(caught.value, runtime.RuntimeDied)
+    (record,) = (item for item in caplog.records if item.name == "copilot.client")
+    assert record.getMessage() == "copilot.client WARNING ProcessExitedError"
+    assert not record.args and record.exc_info is record.exc_text is record.stack_info is None
+
+
+def test_the_runtimes_own_text_reaches_no_log(caplog: pytest.LogCaptureFixture) -> None:
+    runtime._sdk_bindings()
+    rpc = JsonRpcClient(SimpleNamespace(stderr=io.BytesIO(b"text the runtime wrote\n")))
+    rpc._running = True
+    with caplog.at_level(logging.DEBUG):
+        rpc._stderr_loop()
+    assert "text the runtime wrote" not in caplog.text
+    assert [record.getMessage() for record in caplog.records] == ["copilot._jsonrpc WARNING"]
+
+
+def test_sdk_logger_filter_is_installed_once_and_clears_stack(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime._sdk_bindings()
+    logger = logging.getLogger("copilot")
+    filters = tuple(logger.filters)
+    runtime._sdk_bindings()
+    assert filters and filters == tuple(logger.filters)
+    logger.warning("runtime message: %s", "runtime argument", stack_info=True)
+    (record,) = caplog.records
+    assert record.getMessage() == "copilot WARNING"
+    assert not record.args and record.stack_info is None
 
 
 def test_real_client_refuses_whatever_calls_it(
@@ -253,6 +336,66 @@ def test_resume_of_an_unknown_session_is_session_not_found(
         with pytest.raises(ValueError, match="resume failed"):
             await client.resume_session("s1", **_options(resume=True))
         sdk.resume_session.assert_awaited_once()
+
+    asyncio.run(probe())
+
+
+@pytest.mark.parametrize("replace", [False, True], ids=["withdrawn", "different-config"])
+def test_a_ruling_withdrawn_while_the_runtime_starts_creates_no_session(
+    sdk_client: tuple[runtime.IqClient, Any], ruling: Path, replace: bool
+) -> None:
+    client, sdk = sdk_client
+    sdk._client = None
+
+    async def start() -> None:
+        if replace:
+            _ruling(ruling, OPUS)
+        else:
+            ruling.unlink()
+        sdk._client = SimpleNamespace(on_close=None)
+
+    sdk.start.side_effect = start
+    with pytest.raises(runtime.RuntimeUnavailable, match="pause_in_force") as caught:
+        asyncio.run(client.create_session(**_options()))
+    assert caught.value.reason == "pause_in_force"
+    sdk.create_session.assert_not_awaited()
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["first-start", "restart"])
+def test_a_runtime_that_dies_while_starting_is_runtime_died(
+    sdk_client: tuple[runtime.IqClient, Any], restart: bool
+) -> None:
+    client, sdk = sdk_client
+
+    async def probe() -> None:
+        if restart:
+            await client.start()
+            sdk._client = None
+        sdk.start.side_effect = RuntimeError(
+            "CLI process exited with code 1\nstderr: text the runtime wrote"
+        )
+        with pytest.raises(runtime.RuntimeDied) as died:
+            await client.start()
+        assert "text the runtime wrote" not in str(died.value)
+
+    asyncio.run(probe())
+
+
+def test_resume_never_lets_the_sdk_start_an_unhooked_runtime(
+    sdk_client: tuple[runtime.IqClient, Any],
+) -> None:
+    client, sdk = sdk_client
+
+    async def stopped_meanwhile(session_id: str) -> object:
+        sdk._client = None
+        return object()
+
+    async def probe() -> None:
+        await client.start()
+        sdk.get_session_metadata.side_effect = stopped_meanwhile
+        with pytest.raises(runtime.RuntimeDied):
+            await client.resume_session("s1", **_options(resume=True))
+        sdk.resume_session.assert_not_awaited()
 
     asyncio.run(probe())
 
@@ -371,17 +514,53 @@ def test_transport_exceptions_become_runtime_died(
     asyncio.run(probe())
 
 
+def _sdk_import(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return node.level == 0 and (node.module or "").split(".")[0] == "copilot"
+    return isinstance(node, ast.Import) and any(
+        name.name.split(".")[0] == "copilot" for name in node.names
+    )
+
+
 def test_the_sdk_is_imported_in_one_place() -> None:
-    imports: set[Path] = set()
-    for path in Path(runtime.__file__).parent.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "copilot":
-                imports.add(path)
-            if isinstance(node, ast.Import) and any(
-                name.name.split(".")[0] == "copilot" for name in node.names
-            ):
-                imports.add(path)
-    assert imports == {Path(runtime.__file__)}
+    boundary = Path(runtime.__file__).resolve()
+    repo = boundary.parents[3]
+    adapter_path = repo / "src/deploy_workflow/model/copilot_adapter.py"
+    for source in ("src", "react_frontend"):
+        for path in (repo / source).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            nodes = set(ast.walk(tree))
+            imports = {node for node in nodes if _sdk_import(node)}
+            client_names = {
+                node
+                for node in nodes
+                if (isinstance(node, ast.Attribute) and node.attr == "CopilotClient")
+                or (isinstance(node, ast.Name) and node.id == "CopilotClient")
+                or (isinstance(node, ast.alias) and "CopilotClient" in (node.name, node.asname))
+            }
+            if path not in (boundary, adapter_path):
+                assert not imports and not client_names, path
+                continue
+            factory = next(
+                node
+                for node in tree.body
+                if isinstance(node, ast.FunctionDef) and node.name == "real_client"
+            )
+            assert client_names and client_names <= set(ast.walk(factory)), path
+            if path == adapter_path:
+                # The module adapter already has its own SDK factory.
+                assert {ast.unparse(node) for node in imports} == {
+                    "from copilot import CopilotClient, RuntimeConnection, Tool, ToolResult",
+                    "from copilot.generated.rpc import PermissionDecisionReject",
+                }
+                assert len(imports) == 2 and imports <= set(ast.walk(factory))
+                continue
+            helper = next(
+                node
+                for node in tree.body
+                if isinstance(node, ast.FunctionDef) and node.name == "_sdk_bindings"
+            )
+            assert imports and imports <= set(ast.walk(helper))
 
 
 def test_the_close_hook_is_where_the_wheel_calls_it() -> None:
@@ -412,3 +591,35 @@ def test_the_close_hook_chains_once_and_is_reinstalled_on_restart(
         assert seen == ["first SDK hook", "IQ", "second SDK hook", "IQ"]
 
     asyncio.run(probe())
+
+
+def test_a_late_close_of_a_replaced_connection_is_not_reported(
+    sdk_client: tuple[runtime.IqClient, Any],
+) -> None:
+    client, sdk = sdk_client
+    seen: list[str] = []
+
+    async def probe() -> None:
+        client.on_close(lambda: seen.append("IQ"))
+        await client.start()
+        first = sdk._client
+        sdk._client = SimpleNamespace(on_close=None)
+        await client.start()
+        first.on_close()
+        await asyncio.sleep(0)
+        assert seen == []
+
+    asyncio.run(probe())
+
+
+def test_a_close_after_loop_shutdown_is_logged(
+    sdk_client: tuple[runtime.IqClient, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    client, sdk = sdk_client
+    seen: list[str] = []
+    client.on_close(lambda: seen.append("IQ"))
+    asyncio.run(client.start())
+    with caplog.at_level(logging.DEBUG):
+        sdk._client.on_close()
+    assert seen == []
+    assert caplog.messages == ["IQ runtime close notification reached a closed event loop."]
