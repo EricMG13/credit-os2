@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from itertools import chain, groupby
+from typing import Literal
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import holds
+from deploy_workflow.iq import chat, holds
 from deploy_workflow.model.budget import exact_sum
 from deploy_workflow.model.pricing import money_text
 
@@ -49,6 +50,21 @@ class Hold:
     first_settled_at: datetime | None
     state: str
     forced: bool
+
+
+@dataclass(frozen=True)
+class Sent:
+    analyst: chat.Message
+    answer: chat.Message
+    hold: Hold
+
+
+@dataclass(frozen=True)
+class Refused:
+    analyst: chat.Message
+    answer: chat.Message
+    status: Literal[402, 413]
+    cause: str
 
 
 @dataclass(frozen=True)
@@ -197,3 +213,89 @@ class Spend:
             (account_id, ABOVE_HOLD, BUDGET, month),
         ).fetchone()
         return None if row is None else _stop(row)
+
+    def _budget_refusal(
+        self, db: sqlite3.Connection, account_id: int, month: str, amount: Decimal
+    ) -> str | None:
+        stop = self.blocking(db, account_id, month)
+        if stop is not None:
+            return stop.cause
+        budget = self.budget(db, account_id, month)
+        if budget is None:
+            return BUDGET
+        total_with_hold = exact_sum((self.month_total(db, account_id, month), amount))
+        if total_with_hold > budget[0]:
+            return BUDGET
+        return None
+
+    def send(  # noqa: PLR0913 - signature fixed by plan Task 14
+        self,
+        db: sqlite3.Connection,
+        s: chat.Session,
+        *,
+        rev: int,
+        text: str,
+        pins: Sequence[chat.Pin],
+        private_pick: bool,
+        accept_private: bool,
+        seat_tokens: int | None,
+        now: datetime,
+    ) -> Sent | Refused:
+        """Reserve a turn inside the caller's BEGIN IMMEDIATE transaction."""
+        chat.check_turn(db, s, rev=rev)
+        # The label and context can change without a revision change.
+        current = chat.session(db, s.id)
+        raise_private = private_pick and current.label == "public"
+        if raise_private and not accept_private:
+            raise LabelWouldRise("Reading this would turn the chat private.")
+
+        settings = self.settings(db)
+        amount = holds.hold(current.model, settings.cap, settings.allowance, call=self._call)
+        context_tokens = holds.ceiling(seat_tokens)
+        context_bytes = current.context_bytes + len(text.encode("utf-8"))
+        if not holds.fits(current.model, context_bytes, context_tokens):
+            analyst, answer = chat.refuse_turn(db, current, text=text, cause=TOO_LONG, now=now)
+            return Refused(analyst, answer, 413, TOO_LONG)
+
+        month = month_of(now)
+        cause = self._budget_refusal(db, current.owner_id, month, amount)
+        if cause is not None:
+            analyst, answer = chat.refuse_turn(db, current, text=text, cause=cause, now=now)
+            return Refused(analyst, answer, 402, cause)
+
+        with chat._savepoint(db):
+            analyst, answer = chat.add_turn(
+                db, current, text=text, pins=pins, raise_private=raise_private, now=now
+            )
+            (hold_id,) = db.execute(
+                """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
+                                      context_tokens, usd, state)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held') RETURNING id""",
+                (
+                    current.owner_id,
+                    answer.id,
+                    month,
+                    current.model,
+                    settings.cap,
+                    settings.allowance,
+                    context_tokens,
+                    money_text(amount),
+                ),
+            ).fetchone()
+            db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, answer.id))
+            hold = Hold(
+                id=hold_id,
+                account_id=current.owner_id,
+                message_id=answer.id,
+                month=month,
+                model=current.model,
+                cap=settings.cap,
+                allowance=settings.allowance,
+                context_tokens=context_tokens,
+                usd=amount,
+                settled_usd=None,
+                first_settled_at=None,
+                state="held",
+                forced=False,
+            )
+            return Sent(analyst, replace(answer, hold_id=hold_id), hold)
