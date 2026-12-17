@@ -264,6 +264,41 @@ function readableTextLines(nodes) {
   return 0;
 }
 
+async function focusLibraryIssuer(page, grid, row, link, description) {
+  const containsFocus = (locator) =>
+    locator.evaluate((node) => node.contains(window.document.activeElement));
+  for (let step = 0; step < 3 && !(await containsFocus(grid)); step += 1) {
+    await page.keyboard.press("Tab");
+  }
+  assert.ok(await containsFocus(grid), `${description}: Tab must enter the Library grid`);
+
+  // Library's Home handler focuses the first drawn row on the next frame.
+  await page.keyboard.press("Home");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  const rowCount = await grid.getByRole("row").count();
+  for (let step = 0; step < rowCount && !(await containsFocus(row)); step += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  assert.ok(await containsFocus(row), `${description}: ArrowDown must reach the issuer row`);
+
+  // React Aria's default arrow navigation moves through the controls in the Issuer cell.
+  const isFocused = () => link.evaluate((node) => node === window.document.activeElement);
+  for (let step = 0; step < 3 && !(await isFocused()); step += 1) {
+    await page.keyboard.press("ArrowRight");
+  }
+  assert.ok(await isFocused(), `${description}: ArrowRight must reach the issuer link`);
+}
+
+async function waitForReadableName(page, text) {
+  // The clipped-link tooltip waits one frame before mounting and may still be positioning.
+  for (let frame = 0; frame < 12; frame += 1) {
+    const lines = await text.evaluateAll(readableTextLines);
+    if (lines > 0) return lines;
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  }
+  return text.evaluateAll(readableTextLines);
+}
+
 export async function checkLibraryNames({ context, endpoint, artifacts, channel, surface }) {
   const pair = [
     ["r-alpha", "Northbridge Services International Holdings First Lien plc"],
@@ -310,18 +345,26 @@ export async function checkLibraryNames({ context, endpoint, artifacts, channel,
         const views = page.getByRole("group", { name: "Library table view" });
         await views.getByRole("button", { name: "Credit metrics", exact: true }).waitFor();
         for (const view of ["Credit metrics", "Status & schedule"]) {
-          await views.getByRole("button", { name: view, exact: true }).press("Enter");
+          const control = views.getByRole("button", { name: view, exact: true });
           for (const [folder, name] of pair) {
-            const link = grid.getByRole("link", { name, exact: true });
-            assert.equal(await link.getAttribute("href"), `/report/${folder}`);
+            await control.press("Enter");
+            const description = `${view} · ${theme} · ${width}px: ${name}`;
+            const locator = { name, exact: true };
+            const link = grid.getByRole("link", locator);
+            const row = grid.getByRole("row").filter({ has: page.getByRole("link", locator) });
+            const href = `/report/${folder}`;
+            assert.equal(await link.getAttribute("href"), href);
             assert.equal(await link.count(), 1);
-            await link.focus();
-            assert.equal(await link.evaluate((el) => el === window.document.activeElement), true);
+            assert.equal(await grid.locator(`a[href=${JSON.stringify(href)}]`).count(), 1);
+            await focusLibraryIssuer(page, grid, row, link, description);
             const text = page.getByText(name, { exact: true });
-            await text.first().waitFor();
             assert.ok(
-              (await text.evaluateAll(readableTextLines)) > 0,
-              `${view} · ${theme} · ${width}px: ${name} must be readable with its link focused`,
+              (await waitForReadableName(page, text)) > 0,
+              `${description} must be readable with its link focused`,
+            );
+            assert.ok(
+              await link.evaluate((node) => node === window.document.activeElement),
+              `${description}: the issuer link must retain keyboard focus during the reveal`,
             );
           }
         }
