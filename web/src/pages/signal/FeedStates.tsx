@@ -116,7 +116,10 @@ function wordsFor(context: EmptyContext): Words {
   if (context.view === "for-you" && context.noneFollowed && context.topics.length === 0)
     return {
       title: "No stories yet",
-      hint: "No topic is listed. Open an issuer below and follow it to fill this view.",
+      hint:
+        context.issuers.length > 0
+          ? "No topic is listed. Open an issuer below and follow it to fill this view."
+          : "No topic or issuer is listed to follow yet.",
     };
   if (context.view === "for-you" && context.noneFollowed)
     return {
