@@ -1,11 +1,12 @@
 """Frozen cases and state invariants for the IQ document grid."""
 
+import dataclasses
 from dataclasses import fields
 from types import ModuleType
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 SESSION = "example-l-session"
@@ -468,17 +469,183 @@ def test_queue_leaves_queued_and_answered_cells_alone() -> None:
     assert third.attempt is not None and third.attempt.n == 1
 
 
+def test_late_answer_against_superseded_revs_is_not_recorded_answered() -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    model = grid.new("example-l-session", "public")
+    model = grid.add_file(model, grid.File("Example L facility.pdf", "a" * 64, "public"))
+    model = grid.add_question(model, "When does the facility mature?")
+    model = grid.queue(model, None, covered=1)
+    first = grid.cell(model, 1, 1).attempt
+    assert first is not None and first.n == 1
+    model = grid.edit_question(model, 1, model.columns[0].rev, "What is the amended maturity?")
+    model = grid.fail(model, 1, 1, attempt=1)
+    model = grid.queue(model, None, covered=1)
+    current = grid.cell(model, 1, 1)
+    assert current.state == "queued" and current.attempt is not None and current.attempt.n == 2
+
+    reading = grid.Reading("It matures in June.", "Maturity: June.", "page 1")
+    after = grid.cell(grid.answer(model, 1, 1, attempt=1, reading=reading), 1, 1)
+
+    assert (after.state, after.attempt, after.result) == (
+        current.state,
+        current.attempt,
+        current.result,
+    )
+    late = after.earlier[-1]
+    assert late.late is True and late.attempt == first
+    assert late.attempt.column_rev != model.columns[0].rev
+    assert late.outcome == "stale"
+
+
+@pytest.mark.parametrize("row", [0, -1])
+def test_trial_refuses_keys_below_row_one(row: int) -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    model = grid.new("example", "public")
+    model = grid.add_file(model, grid.File("Example L.pdf", "a" * 64, "public"))
+    model = grid.add_question(model, "When does the facility mature?")
+    with pytest.raises(grid.TrialNotContinued):
+        grid.queue(model, [(row, 1)], covered=1)
+
+
+def test_a_constructed_public_grid_with_a_private_row_queues_nothing() -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    private = grid.File("Example L private.pdf", "c" * 64, "private")
+    column = grid.Column(1, 1, QUESTION)
+    with pytest.raises(ValueError):
+        model = grid.Grid(SESSION, "public", rows=(grid.Row(1, 1, private),), columns=(column,))
+        grid.queue(model, None, covered=1)
+
+
+def test_a_lowered_label_on_a_grid_holding_a_private_file_queues_nothing() -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    private = grid.File("Example L private.pdf", "c" * 64, "private")
+    model = grid.add_file(grid.new(SESSION, "public"), private, confirmed=True)
+    model = grid.add_question(model, QUESTION)
+    assert model.label == "private"
+    with pytest.raises(ValueError):
+        lowered = dataclasses.replace(model, label="public")
+        grid.queue(lowered, None, covered=1)
+
+
+def test_a_public_grid_whose_replaced_file_was_private_queues_nothing() -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    private = grid.File("Example L private.pdf", "c" * 64, "private")
+    public = grid.File("Example L facility.pdf", ORIGINAL_SHA, "public")
+    column = grid.Column(1, 1, QUESTION)
+    with pytest.raises(ValueError):
+        model = grid.Grid(
+            SESSION, "public", rows=(grid.Row(1, 2, public, (private,)),), columns=(column,)
+        )
+        grid.queue(model, None, covered=1)
+
+
+@pytest.mark.parametrize("mark", ["Private", "PRIVATE", "private ", "", None])
+def test_an_odd_mark_on_add_needs_confirmation_on_a_public_grid(mark: Any) -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    model = grid.add_question(grid.new(SESSION, "public"), QUESTION)
+    odd = grid.File("Example L file.pdf", "d" * 64, mark)
+    with pytest.raises(ValueError):
+        grid.add_file(model, odd)
+
+
+@pytest.mark.parametrize("mark", ["Private", "PRIVATE", "private ", "", None])
+def test_an_odd_mark_on_replace_needs_confirmation_on_a_public_grid(mark: Any) -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    public = grid.File("Example L facility.pdf", "a" * 64, "public")
+    seeded = grid.add_question(grid.add_file(grid.new(SESSION, "public"), public), QUESTION)
+    odd = grid.File("Example L file.pdf", "d" * 64, mark)
+    with pytest.raises(ValueError):
+        grid.replace_file(seeded, 1, odd)
+
+
+@pytest.mark.parametrize("first", ("answer", "fail", "stale"))
+@pytest.mark.parametrize("second", ("answer", "fail", "refuse"))
+def test_duplicate_outcome_on_current_attempt_changes_no_state(first: str, second: str) -> None:
+    import deploy_workflow.iq.grid
+
+    grid = deploy_workflow.iq.grid
+    reading = grid.Reading("It matures in June.", "Maturity: June.", "page 1")
+    model = grid.new("example-l-session", "public")
+    model = grid.add_file(model, grid.File("Example L facility.pdf", "a" * 64, "public"))
+    model = grid.add_question(model, "When does the facility mature?")
+    model = grid.queue(model, None, covered=1)
+    if first == "fail":
+        model = grid.fail(model, 1, 1, attempt=1)
+    else:
+        model = grid.answer(model, 1, 1, attempt=1, reading=reading)
+    if first == "stale":
+        model = grid.edit_question(model, 1, model.columns[0].rev, "What is the amended maturity?")
+    before = grid.cell(model, 1, 1)
+    assert before.state in ("answered", "failed", "stale")
+
+    if second == "answer":
+        model = grid.answer(model, 1, 1, attempt=1, reading=reading)
+    elif second == "fail":
+        model = grid.fail(model, 1, 1, attempt=1)
+    else:
+        model = grid.refuse(model, 1, 1, attempt=1, code="size")
+    after = grid.cell(model, 1, 1)
+
+    assert (after.state, after.attempt, after.result) == (
+        before.state,
+        before.attempt,
+        before.result,
+    )
+    assert after.earlier[:-1] == before.earlier
+    assert after.earlier[-1].late is True and after.earlier[-1].attempt == before.attempt
+
+
 @given(
     steps=st.lists(
         st.tuples(
-            st.sampled_from(("queue", "answer", "refuse", "fail", "replace", "edit")),
-            st.integers(1, 2),
-            st.integers(1, 2),
+            st.sampled_from(
+                (
+                    "queue",
+                    "answer",
+                    "refuse",
+                    "fail",
+                    "replace",
+                    "edit",
+                    "add_file",
+                    "add_question",
+                    "raise_label",
+                    "continue_trial",
+                )
+            ),
+            st.integers(1, 40),
+            st.integers(1, 40),
             st.booleans(),
         ),
         min_size=1,
         max_size=40,
     )
+)
+@example(
+    steps=[
+        ("add_file", 1, 1, False),
+        *[
+            (action, row, column, True)
+            for row, column in TRIAL_KEYS
+            for action in ("queue", "answer")
+        ],
+        ("continue_trial", 1, 1, True),
+        ("add_file", 1, 1, True),
+        ("add_question", 1, 1, True),
+    ]
 )
 @settings(max_examples=200)
 def test_an_answered_cell_always_matches_its_row_and_column(
@@ -488,7 +655,12 @@ def test_an_answered_cell_always_matches_its_row_and_column(
 
     grid = deploy_workflow.iq.grid
     model = _model(grid, 2, (QUESTION, REVISED))
-    for action, row, column, flag in steps:
+    for action, row_seed, column_seed, flag in steps:
+        row_count = len(model.rows)
+        if action == "queue" and model.phase == "trial":
+            row_count = min(row_count, 3)
+        row = (row_seed - 1) % row_count + 1
+        column = (column_seed - 1) % len(model.columns) + 1
         attempt = grid.cell(model, row, column).attempt
         if action == "replace":
             sha256 = ORIGINAL_SHA if flag else REPLACEMENT_SHA
@@ -497,6 +669,26 @@ def test_an_answered_cell_always_matches_its_row_and_column(
             model = grid.edit_question(model, column, model.columns[column - 1].rev, REVISED)
         elif action == "queue":
             model = grid.queue(model, [(row, column)], covered=int(flag))
+        elif action == "add_file":
+            file = grid.File(AMENDMENT, REPLACEMENT_SHA, "private" if flag else "public")
+            model = grid.add_file(model, file, confirmed=flag)
+        elif action == "add_question":
+            model = grid.add_question(model, REVISED)
+        elif action == "raise_label":
+            model = grid.raise_label(model)
+        elif action == "continue_trial":
+            if (
+                model.phase == "trial"
+                and len(model.rows) >= 3
+                and all(
+                    grid.cell(model, trial_row, trial_column.n).state
+                    in ("answered", "stale", "failed")
+                    for trial_row in (1, 2, 3)
+                    for trial_column in model.columns
+                )
+            ):
+                model = grid.continue_trial(model)
+                assert model.phase == "open"
         elif attempt is not None:
             issued = attempt.n if flag else 1
             if action == "answer":
