@@ -122,18 +122,24 @@ section holds.
   already-placed sibling answer, raised by the slot A re-review, needs placement outside the wait
   seam. D-4b's "writes no answer from a call that had not finished" and "Answers already placed
   stay" are unchanged.
-- C7 (D1317; P6 and the S3 answer key) D1313 changes the host default width to 2, so three S3
-  answer-key tests in `tests/test_cpos_launch_host.py`, each of which assumes the old host
-  default of 1, are amended to set width 1 explicitly. Each keeps what it proves:
-  1. `test_s3_width_two_by_flag_matches_the_serial_fingerprints_and_answers`: the serial
-     reference launch passes `--parallel-modules 1`.
+- C7 (D1317 and D1318; P6 and the host answer keys) D1313 changes the host default width to 2.
+  The S3 answer-key tests in `tests/test_cpos_launch_host.py`, and five older host answer-key
+  tests (AK04, AK12, AK13, AK14, AK15), assumed the old host default of one request per launch.
+  The owner chose (D1318, as the coordinator relayed it) that the two shared host test fixtures,
+  `offline` in `tests/test_cpos_launch_host.py` and `case` in
+  `tests/test_qa_host_codex_driver.py`, set `CREDIT_OS_PARALLEL_MODULES=1`, so every existing
+  serial answer-key test keeps its assertions. For the three S3 tests first named under D1317:
+  1. `test_s3_width_two_by_flag_matches_the_serial_fingerprints_and_answers`: its serial
+     reference launch is covered by the fixture pin, with no edit of its own.
   2. `test_s3_serial_relaunch_refuses_two_waiting_requests`: sets `CREDIT_OS_PARALLEL_MODULES=1`
-     instead of unsetting it.
-  3. `test_s3_unbounded_default_width_is_refused_before_writing`: patches the host default
-     (`HOST_MODULE_WIDTH`) to `None`, as well as `MODULE_WIDTH`.
+     explicitly.
+  3. `test_s3_unbounded_default_width_is_refused_before_writing`: unsets the variable and
+     patches both `MODULE_WIDTH` and `HOST_MODULE_WIDTH` to `None`.
 
-  No other edit to the answer key is allowed. Ruled by the coordinator (D1317), following from
-  the owner's D1313.
+  No assertion changes anywhere, and no other edit to the answer key is allowed. D1317 is the
+  coordinator's ruling, following from the owner's D1313; D1318 is the owner's and replaces
+  D1317's per-test edits where the two differ. Implemented in commit `ee057b0890` on branch
+  `claude/parallel-host-width2`.
 
 ## Decisions
 
