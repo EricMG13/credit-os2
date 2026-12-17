@@ -12,6 +12,7 @@ import { evidencePath } from "../../publishedReport";
 import { traceKey } from "../../reportView";
 import { ChartTable, type TableRowData } from "@/components/chart/ChartTable";
 import { Missing } from "@/components/gap/Missing";
+import { useBentoExpanded } from "@/components/kit/Bento";
 import { Expanding } from "@/components/kit/Expanding";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
@@ -421,12 +422,13 @@ export function LeadFigure({
   className?: string;
 }) {
   const [view, setView] = useState<string>("figure");
+  const expanded = useBentoExpanded();
   const showing = table && view === "table" ? "table" : "figure";
   const head =
     table || trace || controls ? (
       <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         {controls}
-        {table && (
+        {table && !expanded && (
           <Segmented
             label={`${label}: figure or table`}
             segments={VIEWS}
@@ -458,7 +460,8 @@ export function LeadFigure({
           {legend && <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">{legend}</div>}
         </div>
       )}
-      {showing === "table" && table ? <TableRegion label={label} table={table} /> : figure}
+      {(expanded || showing === "figure") && figure}
+      {table && (expanded || showing === "table") && <TableRegion label={label} table={table} />}
       {notes && <Notes notes={notes} />}
     </LeadTile>
   );
