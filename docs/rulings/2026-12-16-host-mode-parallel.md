@@ -122,6 +122,17 @@ section holds.
   already-placed sibling answer, raised by the slot A re-review, needs placement outside the wait
   seam. D-4b's "writes no answer from a call that had not finished" and "Answers already placed
   stay" are unchanged.
+- C7 (D1314; P6 and the S3 answer key) D1313 changes the host default width to 2, so three S3
+  answer-key tests in `tests/test_cpos_launch_host.py`, each of which assumes the old host
+  default of 1, are amended to set width 1 explicitly. Each keeps what it proves:
+  1. `test_s3_width_two_by_flag_matches_the_serial_fingerprints_and_answers`: the serial
+     reference launch passes `--parallel-modules 1`.
+  2. `test_s3_serial_relaunch_refuses_two_waiting_requests`: sets `CREDIT_OS_PARALLEL_MODULES=1`
+     instead of unsetting it.
+  3. `test_s3_unbounded_default_width_is_refused_before_writing`: patches the host default
+     (`HOST_MODULE_WIDTH`) to `None`, as well as `MODULE_WIDTH`.
+
+  No other edit to the answer key is allowed.
 
 ## Decisions
 
