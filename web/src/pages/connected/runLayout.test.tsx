@@ -578,14 +578,30 @@ describe("Run activity layout", () => {
       expect(screen.getByRole("region", { name: label ?? "" }).className).toBe(classes);
   });
 
-  it("draws nothing as a run when the service cannot be reached, only a gap that says so", async () => {
+  it("shows one recovery alert and no runs when the service cannot be reached", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
     render(<ConnectedApp path="/runs" mode="live" />);
-    expect(await screen.findByText("Run activity could not be read")).toBeVisible();
-    expect(screen.getByText(/is not known\./)).toBeVisible();
+    const alert = await screen.findByRole("alert");
+    const recovery = within(alert);
+    expect(recovery.getByText("Run activity could not be read")).toBeVisible();
+    expect(
+      recovery.getByText(
+        "Run status is unknown. This page retries every few seconds. Finished reports are in the library.",
+      ),
+    ).toBeVisible();
+    expect(recovery.getByRole("link", { name: "Open the library" })).toHaveAttribute("href", "/");
+
+    const runs = within(screen.getByRole("region", { name: "Runs" }));
+    expect(runs.queryByRole("term")).toBeNull();
+    expect(
+      runs.queryByRole("region", {
+        name: /^(?:Running|Ended without a report|Completed|Waiting|Runs unknown)$/u,
+      }),
+    ).toBeNull();
+    expect(runs.queryByText("No run in progress")).toBeNull();
   });
 
   it("explains a read-only preview of either run screen as a gap with a way back", () => {
