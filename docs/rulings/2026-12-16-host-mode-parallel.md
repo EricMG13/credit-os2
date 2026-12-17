@@ -87,6 +87,12 @@ section holds.
   existing driver tests, which the plan keeps unedited, read every row of `driver-log.jsonl` as a
   Codex call. The live-run scoring reads `blocks` and `accepted` from `driver-launches.jsonl` and
   the call intervals from `driver-log.jsonl`. Ruled by the coordinator during S4a-T0.
+- C5 (D-2b and Section 8's "the unedited `tests/test_qa_host_codex_driver.py` passes") D-2b's
+  resolved `--log-dir` `deny` entry supersedes the exact permission map expected by
+  `tests/test_qa_host_codex_driver.py::test_d680_codex_argv_environment_and_bundle_cleanup`.
+  S4b-T0 updates that one expected dictionary in place, adding the entry and keeping every other
+  entry. This is the only edit S4b makes to that file; it narrows the spec's and the plan's
+  statement that the file stays unedited. Ruled by the coordinator during S4b-T0.
 
 ## Decisions
 
