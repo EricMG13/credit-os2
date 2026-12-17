@@ -754,7 +754,7 @@ function AuditRecord({
       <Disclosure
         id="evidence-record-run"
         title="Show the run record"
-        hint="Calls, cap, spend, models and comparison"
+        hint="Calls, models and comparison"
         open={
           recordTarget === "run" ||
           recordTarget === "comparison" ||
