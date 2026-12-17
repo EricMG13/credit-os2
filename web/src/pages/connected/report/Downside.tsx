@@ -1,7 +1,7 @@
 import { displayNumber, MISSING } from "@/utils/displayNumber";
 import { readDecimal } from "@/utils/decimalText";
 import { MissingMark } from "@/components/gap/MissingValue";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import {
   blocked,
   containsReference,
@@ -578,6 +578,7 @@ function SmallMultiples({
   cases: readonly ChartCase[];
   panels: readonly MultiplePanel[];
 }) {
+  const descriptionId = useId();
   const reading = panels
     .map(
       (panel) =>
@@ -603,16 +604,21 @@ function SmallMultiples({
           .join(", ")}`,
     )
     .join(". ");
-  const designations = cases.flatMap(({ name, designation }) =>
-    designation ? [`${name}: ${designation}`] : [],
-  );
+  const designations = cases
+    .flatMap(({ name, designation }) => (designation ? [`${name}: ${designation}`] : []))
+    .join(". ");
   return (
     <div
       role="img"
       aria-label={closed(`${label}. ${reading}`)}
-      aria-description={designations.length ? closed(designations.join(". ")) : undefined}
+      aria-describedby={designations ? descriptionId : undefined}
       className="@container min-w-0"
     >
+      {designations && (
+        <span id={descriptionId} hidden>
+          {closed(designations)}
+        </span>
+      )}
       <div
         aria-hidden="true"
         className="grid grid-cols-1 gap-x-6 gap-y-5 @lg:grid-cols-2 @3xl:grid-cols-3"

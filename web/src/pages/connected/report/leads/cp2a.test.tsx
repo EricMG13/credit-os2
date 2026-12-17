@@ -329,7 +329,7 @@ describe("CP-2A independent scenario absence and result provenance", () => {
       } else {
         expect(card.queryByText(/Parser found different widths|\| different widths \|/)).toBeNull();
       }
-      const tableSwitch = card.queryByRole("button", { name: "Table", exact: true });
+      const tableSwitch = card.queryByRole("button", { name: /^Table$/u });
       if (tableSwitch) fireEvent.click(tableSwitch);
       const results = card.getByRole("table");
       expect(results).toHaveTextContent(/(?:All-in cover|Cover)/i);
