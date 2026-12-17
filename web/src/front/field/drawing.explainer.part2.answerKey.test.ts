@@ -22,11 +22,12 @@ interface KeyPicture {
 // Use method signatures so the same key type-checks against W3 and W4. These are
 // the real functions: on W3 the new inputs still reach the missing scene cases.
 const { sceneDots, sceneLight }: {
-  sceneDots(scene: KeyScene, width: number, height: number): Float32Array;
-  sceneLight(picture: KeyPicture): Light;
+  sceneDots(this: void, scene: KeyScene, width: number, height: number): Float32Array;
+  sceneLight(this: void, picture: KeyPicture): Light;
 } = scenes;
 const { drawStill }: {
   drawStill(
+    this: void,
     canvas: HTMLCanvasElement,
     width: number,
     height: number,
@@ -105,8 +106,9 @@ function expectCoverage(dots: Dot[], box: ReturnType<typeof stage>) {
   for (const x of [0.12, 0.45, 0.65])
     expectNear(fit, left + x * width, top + (0.94 - x * 0.76) * height, 3 * cell, 1);
   const bubbles = dots.filter(({ light }) => light >= 0.7);
-  const sample = (dots: Dot[], x: number, y: number) =>
+  const sample = (dots: Dot[], x: number, y: number) => {
     expectNear(dots, left + x * width, top + (1 - y) * height, 3 * cell, 12);
+  };
   sample(bubbles, 0.17, 0.22);
   sample(bubbles, 0.82, 0.78);
   sample(bubbles.filter(({ light }) => light > 1), 0.64, 0.63);

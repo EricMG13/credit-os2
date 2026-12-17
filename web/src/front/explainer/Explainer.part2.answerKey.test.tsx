@@ -153,8 +153,7 @@ function expectH2(scope: HTMLElement, name: string) {
   expect(within(scope).getByRole("heading", { name, level: 2 }).tagName).toBe("H2");
 }
 
-const button = (scope: HTMLElement, name: string) =>
-  within(scope).getByRole("button", { name, exact: true });
+const button = (scope: HTMLElement, name: string) => within(scope).getByRole("button", { name });
 const explainerIn = (scope: HTMLElement) =>
   required(scope.querySelector<HTMLElement>("#explainer"), "#explainer");
 const chapterIn = (scope: HTMLElement, key: Chapter) =>

@@ -17,6 +17,7 @@ import {
   LANES,
   LEAD,
   NAV,
+  PARTS,
   REPAIR,
   STAGES,
   STEPS,
