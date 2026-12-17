@@ -362,6 +362,11 @@ describe("U21-01 For you with nothing followed and no topic to follow", () => {
     const { channels, feed } = scene.snapshot;
     // No topic is listed and no issuer is followed; For you holds nothing. Issuers still exist.
     channels.topics.length = 0;
+    // The reader requires Settings to list the channel list's topics and no others, and a group to post only listed topics.
+    scene.snapshot.settings.topics.length = 0;
+    for (const group of scene.snapshot.settings.groups) {
+      if (group.topics !== null) group.topics = [];
+    }
     for (const key of Object.keys(feed.topics)) Reflect.deleteProperty(feed.topics, key);
     for (const issuer of channels.issuers) issuer.followed = false;
     const forYou = feed.views["for-you"];
