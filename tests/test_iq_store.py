@@ -1,8 +1,6 @@
 """Store acceptance examples from IQ slice 0, Task 2."""
 
-import json
 import os
-import re
 import sqlite3
 import subprocess
 import sys
@@ -335,13 +333,11 @@ def test_move_into_an_existing_topic(store, path):
         (2, 2, "published", 2),
         (3, 2, "published", 1),
     ]
-    (audit,) = _sql(
+    assert _sql(
         path,
         "SELECT from_topic_id, to_topic_id, source_rev, target_rev, actor_id, reason, at, "
         "input_ids FROM topic_moves",
-    )
-    assert audit[:-1] == (1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00")
-    assert json.loads(audit[-1]) == [1, 2]
+    ) == [(1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00", "[1, 2]")]
 
 
 def test_move_stale_source_rev_is_refused(store, path):
@@ -411,17 +407,15 @@ def test_snapshot_is_one_read_transaction(store, monkeypatch):
 def test_snapshot_never_straddles_a_move(store, monkeypatch):
     _add(store)
     _add(store, author=2)
-    moved = False
+    moves = []
 
     def trace(sql):
-        nonlocal moved
-        if not moved and re.search(r"(?is)^SELECT\b.+\bFROM\s+inputs\b", sql):
-            moved = True
-            _move(store, rev=2)
+        if sql == "SELECT * FROM inputs ORDER BY id" and not moves:
+            moves.append(_move(store, rev=2))
 
     _trace(monkeypatch, trace)
     before = store.snapshot(frozenset())
-    assert moved
+    assert len(moves) == 1
     after = store.snapshot(frozenset())
     assert [(item.id, item.topic_id) for item in before.inputs] == [(1, 1), (2, 1)]
     assert {key: topic.rev for key, topic in before.topics.items()} == {SOURCE: 2}
