@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
+
+- **Scope:** Slice 1 typed cost and source refusals and the run-page bond-price filter; Slice 2 overlaid trends mixed units and single observations; Slice 3 Library latest run, status and next event; Slice 4 Library cache keeps no source blobs; Slice 5 execution bound to the approved cap from `Prepared.plan`, explainer copy and the host ruling record. One PR by owner instruction (D1440), over the 800-line ceiling.
+- **Reviews:** each slice's Codex-written answer key reviewed by Claude, then Claude task review pass (Slices 4 and 5 also `mx-adversary`; Slice 5 one fix). Combined diff: confidence-review and rewrite-tournament pass, sweep discovery 0 confirmed defects, `/code-review` (one false positive, three Lows parked), `/security-review` no findings, pre-merge Claude seat one Medium (Library search ignored the latest run) fixed and re-reviewed pass. Astra and Neon combined passes are not approved routes for this run.
+- **Hosted (Claude cloud, Linux x86_64, offline, candidate `f2e4a467c`):** Library set 307 passed; cpos/custom set 1,473 passed with two `test_qa_s9c_ready.py` driver tests hanging on base too (fixed on main by #956); three `ak_dg9` activity-fallback cases fail on base too; three Slice 3 key failures (issuer name word boundary) fixed after. Red baselines: Slice 3, 4 and 5 keys fail on their key-only commits for the reported causes; the Slice 5 pathway regression fails at `fa1badf6f`. Slice 4 benchmark, 7 interleaved rounds: cold traced peak 16,388 to 14,425 KiB, latency and RSS within noise.
+- task=mpr-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=n
+- task=mpr-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s4 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+- task=mpr-s5 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-combined agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- Not verified: hosted tests on head `52fc64ff2` (no fast-test run is required before merge); browser proof and Impeccable for Slices 1 to 3; the benchmark against sweep `a8da3ed30`; live or paid execution.
+
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
 - Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
@@ -976,21 +989,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
 - Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
 
-## 2026-12-13 — QA root-cause S1c: signature scan (#638, merged `10f26b657`, head `0c0176a6e`, D793)
-- **Scope:** `tools/qa_signature_scan.py`, an offline scan of retained runs for the six fault signatures used by the baselines and pass rule D-C3.
-- **Reviews:** task review (two gaps parked, D702); pre-merge Neon 1 High + Mediums, Astra 3 Medium, Fable 1 Medium, fixed and re-reviewed clean; owner's extra (third) round D771 for three `/code-review` scan-logic findings, slots A and B pass. Parked: S4 compaction count (answer-key change), base-scenario rows (D776). Size accepted (D771).
-- **Gates:** 58 tests passed; quality gate and `--checks security` 0 findings; 70-run corpus parity with the base except the intended S2 change; CI 20 of 20.
-- task=S1c agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
-- task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
-- Not verified: runs with several deliveries or several request folders per module (none retained).
-
-## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
-- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
-- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
-- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
-- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
-- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+[Archived QA root-cause S1c and S2 verification for #638 and #641](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L979)
 
 [Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
