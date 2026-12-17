@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Unslop Coverage Monitor and inspector
+
+- Application revision `0255c03dd735662ef49091faef3ea33599c4435f`, target `3d4c38848166984b2a626ff20174f6fa535aec19`. The scope is the Monitor rating medians, trend and distribution, market quotes, sector moves, mandate, scope controls, and inspector.
+- Cloud Vitest passed 124 checks with one existing skip. Scoped ESLint, Prettier, TypeScript and the project quality gate passed. The independent populated Chromium fixture passed 27 checks, including 13 at each of 1024 and 1440 px.
+- The browser proof exercises exact medians and operands, unchanged and broken rating lines, histogram scaling, quote units, missing data, cohort positions and signed sector scales. Captures and gate runs are linked in the draft PR.
+- Not verified: Filter drawer, saved view and watchlist follow-ups, additional browser channels and themes, or live issuers.
+
 ## 2026-12-17 — Start Run draft preservation (#896)
 
 - Start Run counts a carried-file exclusion as an input edit and uses the existing issuer-field comparison before a different-issuer reset. Cancelling preserves the draft in both reproduced cases. No draft or paid submission is created by the confirmation.
@@ -986,13 +993,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
 - task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
 - Not verified: the search and compaction contracts are proven offline only (spec Limits).
-
-## 2026-12-13 — Motion S0b: MotionRoot, policy scan, probe fixes, S0 docs (#644, head `683bde3e9`, base `1e3e63113`)
-- **Scope:** `web/src/motion/` (`MotionRoot`, tokens, setup), `web/scripts/motion-policy*.mjs` and `motion-probe*.mjs`, `connected-proof.mjs`, DESIGN.md and design-system.md S0 rows, the bundle table in `docs/rulings/2026-12-12-motion-dependencies.md`. No product screen animates yet. 2,298 changed lines without locks (799 frozen answer key `f4335882d`, 1,499 the rest): one PR under D799.
-- **Reviews:** task review Sol xhigh and `mx-precise`; fix round 1, then the root-cause round (`mx-autonomous`). D811 parked M3/M4; D539 pre-merge Fable FAIL (1 High), Astra FAIL (4 Mediums), Gemini PASS; D815 final pass for F1/W1/W2/W4; owner-directed pass for `/code-review` 4–7 (`683bde3e9`), `mx-precise` PASS. Impeccable: detector clean, reduce lands every scene at frame 1. Parked Lows in the Motion end batch.
-- **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
-- task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
-- Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
 
 [Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
 
