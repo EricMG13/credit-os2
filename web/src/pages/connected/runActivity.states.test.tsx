@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { pathwayName } from "./api";
 import { ConnectedApp } from "./ConnectedApp";
 
 const live = (over: Record<string, unknown> = {}) => ({
@@ -338,4 +339,17 @@ it("U20-06 uses one announcement and no duplicate unknown card on a first read r
   );
   expect(screen.queryByRole("region", { name: /^Runs unknown$/u })).toBeNull();
   expect(screen.queryByText("No run in progress")).toBeNull();
+});
+
+it("U20-06 leads a running row's badges with its state, ahead of the pathway", async () => {
+  serve(ok(list([live()])));
+  await open();
+  const running = screen.getByRole("region", { name: "Running" });
+  const row = within(running).getByRole("link", { name: "Alpha" }).closest("li") as HTMLElement;
+  const text = row.textContent;
+  const pathway = text.indexOf(pathwayName("credit_snapshot"));
+  expect(pathway).toBeGreaterThan(-1);
+  const state = text.indexOf("Running");
+  expect(state).toBeGreaterThan(-1);
+  expect(state).toBeLessThan(pathway);
 });

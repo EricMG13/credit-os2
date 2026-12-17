@@ -849,3 +849,18 @@ describe("RunActivity fault-tolerant resume", () => {
     expect(screen.getByRole("link", { name: "Northbridge" })).toHaveFocus();
   });
 });
+
+it("U20-07 says once in the resume preview that accepted modules are skipped without re-paying", async () => {
+  stubRoutes((url) => {
+    if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
+    if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview());
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  render(<RunProgress id={RUN_ID} mode="live" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+  await within(dialog).findByRole("checkbox");
+  expect(within(dialog).getByText("Skipped (already accepted)")).toBeVisible();
+  expect(within(dialog).getByText("Remaining to run")).toBeVisible();
+  expect(dialog.textContent.match(/without re-paying/gu) ?? []).toHaveLength(1);
+});
