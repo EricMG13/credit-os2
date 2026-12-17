@@ -33,6 +33,7 @@ def _model(grid: ModuleType, rows: int = 1, questions: tuple[str, ...] = (QUESTI
 
 def test_g1_two_files_three_questions_six_empty_cells_in_the_trial() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     first = grid.File(FACILITY, ORIGINAL_SHA, "public")
     second = grid.File(AMENDMENT, REPLACEMENT_SHA, "public")
@@ -51,6 +52,7 @@ def test_g1_two_files_three_questions_six_empty_cells_in_the_trial() -> None:
 
 def test_g2_private_file_needs_confirmation_and_changes_nothing() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     public = grid.File(FACILITY, ORIGINAL_SHA, "public")
     private = grid.File(AMENDMENT, REPLACEMENT_SHA, "private")
@@ -67,6 +69,7 @@ def test_g2_private_file_needs_confirmation_and_changes_nothing() -> None:
 
 def test_g2_confirmed_private_file_makes_the_grid_private_before_any_queue() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     private = grid.File(FACILITY, ORIGINAL_SHA, "private")
     start = grid.add_question(grid.new(SESSION, "public"), QUESTION)
@@ -79,6 +82,7 @@ def test_g2_confirmed_private_file_makes_the_grid_private_before_any_queue() -> 
 
 def test_g3_a_private_grid_stays_private_when_its_file_is_replaced_by_a_public_one() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     private = grid.File(FACILITY, ORIGINAL_SHA, "private")
     public = grid.File(AMENDMENT, REPLACEMENT_SHA, "public")
@@ -92,6 +96,7 @@ def test_g3_a_private_grid_stays_private_when_its_file_is_replaced_by_a_public_o
 
 def test_g4_editing_question_two_stales_column_two_only() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     before = _model(grid, questions=("What is the commitment?", QUESTION))
     before = grid.queue(before, None, covered=2)
@@ -111,6 +116,7 @@ def test_g4_editing_question_two_stales_column_two_only() -> None:
 @pytest.mark.parametrize("replacement_sha", (REPLACEMENT_SHA, ORIGINAL_SHA))
 def test_g5_a_replaced_file_stales_its_row(replacement_sha: str) -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid, 2), None, covered=2)
     original = model.rows[0].file
@@ -130,6 +136,7 @@ def test_g5_a_replaced_file_stales_its_row(replacement_sha: str) -> None:
 
 def test_g6_an_answered_cell_holds_sha256_quote_and_locator_and_is_not_checked() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     queued = grid.queue(_model(grid), None, covered=1)
     assert {field.name for field in fields(grid.Reading)} == {"text", "quote", "locator"}
@@ -147,6 +154,7 @@ def test_g6_an_answered_cell_holds_sha256_quote_and_locator_and_is_not_checked()
 
 def test_g7_six_requested_two_queued_four_refused_with_budget() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 2, (QUESTION, "What is the margin?", "What is the commitment?"))
 
@@ -164,6 +172,7 @@ def test_g7_six_requested_two_queued_four_refused_with_budget() -> None:
 
 def test_g8_trial_of_three_then_a_column_edit_then_the_rest() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 5, ("What is the commitment?", QUESTION))
     remaining_keys = ((4, 1), (4, 2), (5, 1), (5, 2))
@@ -211,6 +220,7 @@ def test_g8_trial_of_three_then_a_column_edit_then_the_rest() -> None:
 
 def test_g8_a_column_added_in_the_trial_must_be_tried_on_all_three_rows_before_continuing() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 3)
     model = grid.queue(model, None, covered=3)
@@ -228,6 +238,7 @@ def test_g8_a_column_added_in_the_trial_must_be_tried_on_all_three_rows_before_c
 
 def test_g8_a_file_added_in_the_trial_beyond_row_three_waits() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 3)
     model = grid.queue(model, None, covered=3)
@@ -242,6 +253,7 @@ def test_g8_a_file_added_in_the_trial_beyond_row_three_waits() -> None:
 
 def test_g9_an_answer_after_an_edit_lands_stale() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     captured = grid.cell(model, 1, 1).attempt
@@ -258,6 +270,7 @@ def test_g9_an_answer_after_an_edit_lands_stale() -> None:
 
 def test_g9_an_answer_for_an_attempt_never_issued_raises() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     model = grid.edit_question(model, 1, model.columns[0].rev, REVISED)
@@ -270,6 +283,7 @@ def test_g9_an_answer_for_an_attempt_never_issued_raises() -> None:
 
 def test_g9_a_late_result_of_an_earlier_attempt_is_kept_and_changes_nothing() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     model = grid.edit_question(model, 1, model.columns[0].rev, REVISED)
@@ -298,6 +312,7 @@ def test_g9_a_late_result_of_an_earlier_attempt_is_kept_and_changes_nothing() ->
 
 def test_g9_an_answer_after_an_identical_byte_replacement_lands_stale() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     model = grid.replace_file(model, 1, model.rows[0].file)
@@ -313,6 +328,7 @@ def test_g9_an_answer_after_an_identical_byte_replacement_lands_stale() -> None:
 @pytest.mark.parametrize("change", ("edit", "replace"))
 def test_g9_a_failure_after_an_edit_is_failed(change: str) -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     if change == "edit":
@@ -331,6 +347,7 @@ def test_g9_a_failure_after_an_edit_is_failed(change: str) -> None:
 
 def test_g10_a_partial_trial_cannot_continue() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 5)
     model = grid.queue(model, [(1, 1)], covered=1)
@@ -342,6 +359,7 @@ def test_g10_a_partial_trial_cannot_continue() -> None:
 
 def test_g10_a_grid_of_two_files_queues_both_and_cannot_continue() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid, 2), None, covered=2)
     assert [grid.cell(model, row, 1).state for row in (1, 2)] == ["queued", "queued"]
@@ -355,6 +373,7 @@ def test_g10_a_grid_of_two_files_queues_both_and_cannot_continue() -> None:
 
 def test_g10_a_failed_cell_counts_as_tried() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 5)
     model = grid.queue(model, None, covered=3)
@@ -366,6 +385,7 @@ def test_g10_a_failed_cell_counts_as_tried() -> None:
 
 def test_g10_a_budget_refused_cell_is_not_tried() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 5)
     model = grid.queue(model, None, covered=2)
@@ -382,6 +402,7 @@ def test_g10_a_budget_refused_cell_is_not_tried() -> None:
 
 def test_a_late_answer_for_a_replaced_file_is_stale() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     model = grid.replace_file(model, 1, grid.File(AMENDMENT, REPLACEMENT_SHA, "public"))
@@ -397,6 +418,7 @@ def test_a_late_answer_for_a_replaced_file_is_stale() -> None:
 
 def test_a_requeued_cell_keeps_its_old_result() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     model = grid.edit_question(model, 1, model.columns[0].rev, REVISED)
@@ -415,6 +437,7 @@ def test_a_requeued_cell_keeps_its_old_result() -> None:
 
 def test_edit_with_an_old_rev_is_refused_with_column_and_rev_only() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.add_question(grid.new(SESSION, "public"), QUESTION)
     original_rev = model.columns[0].rev
@@ -431,6 +454,7 @@ def test_edit_with_an_old_rev_is_refused_with_column_and_rev_only() -> None:
 
 def test_queue_leaves_queued_and_answered_cells_alone() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, questions=(QUESTION, "What is the margin?", "What is the commitment?"))
     model = grid.queue(model, [(1, 1), (1, 2)], covered=2)
@@ -461,6 +485,7 @@ def test_an_answered_cell_always_matches_its_row_and_column(
     steps: list[tuple[str, int, int, bool]],
 ) -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = _model(grid, 2, (QUESTION, REVISED))
     for action, row, column, flag in steps:
@@ -501,6 +526,7 @@ def test_an_answered_cell_always_matches_its_row_and_column(
 @settings(max_examples=200)
 def test_label_only_rises(initially_private: bool, steps: list[tuple[str, bool]]) -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.new(SESSION, "private" if initially_private else "public")
     model = grid.add_file(model, grid.File(FACILITY, ORIGINAL_SHA, "public"))
@@ -527,6 +553,7 @@ def test_label_only_rises(initially_private: bool, steps: list[tuple[str, bool]]
 @settings(max_examples=200)
 def test_no_result_is_ever_dropped(steps: list[tuple[str, bool]]) -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.queue(_model(grid), None, covered=1)
     expected = 0
@@ -554,6 +581,7 @@ def test_no_result_is_ever_dropped(steps: list[tuple[str, bool]]) -> None:
 
 def test_wrong_transitions_raise() -> None:
     import deploy_workflow.iq.grid
+
     grid = deploy_workflow.iq.grid
     model = grid.add_file(grid.new(SESSION, "public"), grid.File(FACILITY, ORIGINAL_SHA, "public"))
     with pytest.raises(ValueError):
