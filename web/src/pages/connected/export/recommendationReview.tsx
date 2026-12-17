@@ -3,6 +3,8 @@ import { useResource } from "../useResource";
 
 export type Review = {
   label: string;
+  /** A warning can still be displayed if the completion indicator is absent. */
+  ran?: boolean;
   contradictions: { factor: string; level: number; figures: [string, string] }[];
 };
 const REVIEW_CHIP =
@@ -11,18 +13,34 @@ const REVIEW_CHIP =
 // Built, not quoted: the class-coverage gate reads a quoted "to-review" as a `to-*` utility.
 const TO_REVIEW = ["to", "review"].join("-");
 
-export function useRecommendationReview(folder: string, available: boolean): Review | undefined {
+export function useRecommendationReview(folder: string, available: boolean) {
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (!available) return;
       const url = `/connected/deliverables/${encodeURIComponent(folder)}/recommendation-review.json`;
       const response = await fetch(url, { cache: "no-store", signal });
-      const review = response.ok ? ((await response.json()) as Review) : undefined;
-      return Array.isArray(review?.contradictions) ? review : undefined;
+      if (!response.ok) throw new Error(`Recommendation review read failed (${response.status})`);
+      const review = (await response.json()) as Review | null;
+      if (!review || !Array.isArray(review.contradictions)) {
+        throw new Error("Invalid recommendation review");
+      }
+      return review;
     },
     [folder, available],
   );
-  return useResource(load).value;
+  const { value: review, error } = useResource(load);
+  let status;
+  if (error) {
+    status = "Recommendation review unavailable";
+  } else if (review?.ran === false) {
+    status = "Recommendation review not completed";
+  } else if (review?.contradictions.length === 0) {
+    status =
+      review.ran === true
+        ? "Recommendation review completed. No contradictions found."
+        : "Recommendation review unavailable";
+  }
+  return { review, status };
 }
 
 export function CreditSnapshotReview({ review }: { review?: Review }) {
