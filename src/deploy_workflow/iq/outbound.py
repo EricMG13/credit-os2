@@ -133,7 +133,7 @@ def sec_ask(cik: object, accession: object, document: object) -> SecAsk:
 
 
 def _valid_ask(ask: SecAsk | None) -> TypeGuard[SecAsk]:
-    if ask is None:
+    if type(ask) is not SecAsk:
         return False
     try:
         sec_ask(ask.cik, ask.accession, ask.document)
@@ -189,7 +189,7 @@ def notice_kind(query: Query) -> str:
 
 
 def shown(query: Query) -> str:
-    text = _bounded(query.text, MAX_MCP_CHARS) if query.text is not None else None
+    text = _bounded(query.text, MAX_MCP_CHARS) if _text(query.text) else None
     match notice_kind(query):
         case "web_search":
             return f"Web search: {text}"
@@ -208,7 +208,7 @@ def shown(query: Query) -> str:
 
 def _check_sec(query: Query) -> None:
     if query.text is not None:
-        if len(query.text) > MAX_MCP_CHARS:
+        if not _text(query.text) or len(query.text) > MAX_MCP_CHARS:
             raise OutboundRefused("bad_ask")
         raise OutboundRefused("free_text")
     if not _valid_ask(query.sec) or query.server_id is not None:
@@ -241,9 +241,8 @@ def _check_mcp_strings(text: str, guard: Guard) -> None:
     except _CONVERSION_ERRORS:
         decoded = None
     match decoded:
-        case {"tool": str() as name, "arguments": dict() as arguments}:
-            _check_text(name, guard)
-            for item in _strings(arguments):
+        case {"tool": str(), "arguments": dict()} if len(decoded) == 2:
+            for item in _strings(decoded):
                 _check_text(item, guard)
         case _:
             raise OutboundRefused("bad_ask")
@@ -251,10 +250,11 @@ def _check_mcp_strings(text: str, guard: Guard) -> None:
 
 def check(label: Label, query: Query, guard: Guard) -> None:
     if query.tool not in TOOLS:
-        raise OutboundRefused("bad_ask" if len(query.name) > MAX_NAME_CHARS else "unknown_tool")
+        long_name = not _text(query.name) or len(query.name) > MAX_NAME_CHARS
+        raise OutboundRefused("bad_ask" if long_name else "unknown_tool")
     if label != "public" and query.tool != "sec_fetch":
         raise OutboundRefused("private_session")
-    if query.malformed:
+    if query.malformed or not _text(query.name):
         raise OutboundRefused("bad_ask")
     if query.tool == "sec_fetch":
         _check_sec(query)
@@ -268,7 +268,7 @@ def check(label: Label, query: Query, guard: Guard) -> None:
     if search and text != text.strip():
         raise OutboundRefused("bad_ask")
     _check_text(text, guard)
-    if query.tool == "mcp" and query.name == "mcp_call":
+    if query.tool == "mcp" and text != "tools/list":
         _check_mcp_strings(text, guard)
 
 
