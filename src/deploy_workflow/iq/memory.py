@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
-from datetime import datetime
+from dataclasses import astuple, dataclass, replace
+from datetime import UTC, datetime
 from typing import Literal
 from unicodedata import category
 
@@ -98,9 +99,9 @@ class _Scope:
 
 @contextmanager
 def _store_operation(db: sqlite3.Connection, *, write: bool) -> Iterator[None]:
-    if write and db.in_transaction:
-        raise ValueError("memory operation requires its own transaction")
     try:
+        if write and db.in_transaction:
+            raise ValueError("memory operation requires its own transaction")
         if not write:
             yield
             return
@@ -113,7 +114,10 @@ def _store_operation(db: sqlite3.Connection, *, write: bool) -> Iterator[None]:
                 db.execute("ROLLBACK")
     except sqlite3.Error as error:
         error_frames(_LOGGER, "IQ memory store", error)
-        raise sqlite3.OperationalError("memory store operation failed") from None
+        error_type: type[sqlite3.Error] = sqlite3.OperationalError
+        if isinstance(error, sqlite3.IntegrityError):
+            error_type = sqlite3.IntegrityError
+        raise error_type("memory store operation failed") from None
 
 
 def _sqlite_int(value: object) -> bool:
@@ -133,7 +137,7 @@ def _validate_label(label: Label) -> None:
 
 
 def _timestamp(now: datetime) -> str:
-    if type(now) is not datetime:
+    if type(now) is not datetime or now.tzinfo is not UTC:
         raise ValueError("invalid memory timestamp")
     return now.isoformat()
 
@@ -174,9 +178,11 @@ WITH latest AS (
     WHERE memory_revs.state = 'active'
 )
 """
+# Keep creation order independently of the exposed memory IDs.
 _LIST_ROWS = (
     _ACTIVE_ROWS + "SELECT " + _COLUMNS + " FROM active"
-    " WHERE (? OR label = 'public') ORDER BY memory_id"
+    " WHERE (? OR label = 'public')"
+    " ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = 1)"
 )
 _PRIVATE_PART = _ACTIVE_ROWS + "SELECT 1 FROM active WHERE label = 'private' LIMIT 1"
 
@@ -186,6 +192,9 @@ def _current(db: sqlite3.Connection, scope: _Scope, memory_id: int) -> MemoryRow
         raise Missing()
     row = db.execute(_CURRENT_ROW, (memory_id, scope.owner_id)).fetchone()
     if row is None or (scope.session_label == "public" and row[2] == "private"):
+        raise Missing()
+    holder = Holder("memory", memory_id)
+    if scope.session_id is not None and not signal_carry.loadable(db, (holder,)):
         raise Missing()
     return MemoryRow(*row)
 
@@ -204,36 +213,37 @@ def _append(db: sqlite3.Connection, row: MemoryRow, now: datetime) -> MemoryRow:
             memory_id, owner_id, label, text, state, rev, written_in_session, created_at, changed_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (
-            row.id,
-            row.owner_id,
-            row.label,
-            row.text,
-            row.state,
-            row.rev,
-            row.written_in_session,
-            row.created_at,
-            row.changed_at,
-        ),
+        astuple(row),
     )
     if row.written_in_session is not None:
         session = Holder("session", row.written_in_session)
-        signal_carry.copy(db, session, Holder("memory", row.id), now=now)
+        holder = Holder("memory", row.id)
+        if row.rev > 1:
+            signal_carry.copy(db, holder, session, now=now)
+        signal_carry.copy(db, session, holder, now=now)
     return row
+
+
+def _allocate_id(db: sqlite3.Connection) -> int:
+    for _ in range(8):
+        candidate = secrets.randbelow(_MAX_INTEGER) + 1
+        used = db.execute("SELECT 1 FROM memory_revs WHERE memory_id = ?", (candidate,)).fetchone()
+        if used is None:
+            return candidate
+    raise sqlite3.IntegrityError("memory id allocation exhausted")
 
 
 def add(
     db: sqlite3.Connection, writer: Writer, text: str, *, now: datetime, label: Label = "public"
 ) -> MemoryRow:
     """Create a row under the verified writer's owner and effective label."""
+    at = _timestamp(now)
     with _store_operation(db, write=True):
         scope = _writer_scope(db, writer)
         _validate_text(text)
         _validate_label(label)
-        at = _timestamp(now)
-        latest_id = db.execute("SELECT coalesce(max(memory_id), 0) FROM memory_revs").fetchone()[0]
         row = MemoryRow(
-            latest_id + 1,
+            _allocate_id(db),
             scope.owner_id,
             scope.raise_label(label),
             text,
@@ -250,6 +260,7 @@ def edit(
     db: sqlite3.Connection, memory_id: int, writer: Writer, change: Edit, *, now: datetime
 ) -> MemoryRow:
     """Append a revision after checking visibility, state, revision, text and label."""
+    at = _timestamp(now)
     with _store_operation(db, write=True):
         scope = _writer_scope(db, writer)
         old = _current(db, scope, memory_id)
@@ -267,7 +278,7 @@ def edit(
             text=change.text,
             rev=old.rev + 1,
             written_in_session=scope.session_id,
-            changed_at=_timestamp(now),
+            changed_at=at,
         )
         return _append(db, row, now)
 
@@ -276,6 +287,7 @@ def remove(
     db: sqlite3.Connection, memory_id: int, writer: Writer, *, rev: int, now: datetime
 ) -> MemoryRow:
     """Append a removal revision while retaining the old content."""
+    at = _timestamp(now)
     with _store_operation(db, write=True):
         scope = _writer_scope(db, writer)
         old = _current(db, scope, memory_id)
@@ -286,7 +298,7 @@ def remove(
             state="removed",
             rev=old.rev + 1,
             written_in_session=scope.session_id,
-            changed_at=_timestamp(now),
+            changed_at=at,
         )
         return _append(db, row, now)
 
@@ -310,9 +322,9 @@ def load(db: sqlite3.Connection, owner_id: int, session: Holder, *, now: datetim
     """Load visible memory and copy its retained provenance in one transaction."""
     if type(session) is not Holder or session.kind != "session":
         raise ValueError("memory load requires a session holder")
+    _timestamp(now)
     with _store_operation(db, write=True):
         scope = _session_scope(db, owner_id, session.id)
-        _timestamp(now)
         private = scope.session_label == "private"
         rows = _active(db, scope.owner_id, include_private=private)
         private_part = (
