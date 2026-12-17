@@ -104,11 +104,11 @@ it("U21 Briefings has one composer mode control and no Run action with an empty 
   const switches = screen.getAllByRole("group", { name: modeName });
   expect(switches).toHaveLength(1);
   expect(switches[0]).toBe(composer.getByRole("group", { name: modeName }));
-  expect(composer.getByRole("button", { name: "Pulse", exact: true })).toHaveAttribute(
+  expect(composer.getByRole("button", { name: /^Pulse$/u })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  expect(screen.queryByRole("button", { name: "Run briefing", exact: true })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Run briefing$/u })).toBeNull();
 });
 
 it("U21 Briefings associates the selected saved definition with its Run action", async () => {
@@ -145,22 +145,22 @@ it("U21 Briefings associates the selected saved definition with its Run action",
     }),
   );
   showLive("#/signal/main/briefings");
-  await within(await screen.findByRole("region", { name: "Briefing run details" })).findByRole("heading", { name: "Desk Market Brief", exact: true });
+  await within(await screen.findByRole("region", { name: "Briefing run details" })).findByRole("heading", { name: /^Desk Market Brief$/u });
   const choice = saved().getByRole("button", { name: /^Refinancing Research/u });
   expect(within(choice).getByText("Refinancing Research", { exact: true })).toBeVisible();
   fireEvent.click(choice);
 
   const result = screen.getByRole("region", { name: "Briefing run details" });
   const active = within(result);
-  await active.findByRole("heading", { name: "Refinancing Research", exact: true });
+  await active.findByRole("heading", { name: /^Refinancing Research$/u });
   expect(choice).toHaveAttribute("aria-pressed", "true");
   const composer = within(screen.getByRole("region", { name: "Create briefing" }));
-  expect(composer.getByRole("button", { name: "Pulse", exact: true })).toHaveAttribute(
+  expect(composer.getByRole("button", { name: /^Pulse$/u })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   expect.soft(screen.getAllByRole("group", { name: modeName })).toHaveLength(1);
-  const run = active.getByRole("button", { name: "Run briefing", exact: true });
+  const run = active.getByRole("button", { name: /^Run briefing$/u });
   expect(run).toBeEnabled();
   expect(result).toHaveTextContent(/Focused Research\b.*\bDesk all/u);
   expect.soft(active.queryByText(/How has refinancing changed\?/u)).toBeVisible();
@@ -168,9 +168,9 @@ it("U21 Briefings associates the selected saved definition with its Run action",
   expect.soft(result).toHaveTextContent(
     /(?:2026-11-01|1 Nov(?:ember)? 2026|Nov(?:ember)? 1,? 2026).*?(?:2026-11-30|30 Nov(?:ember)? 2026|Nov(?:ember)? 30,? 2026)|1\s*[–-]\s*30 Nov(?:ember)? 2026|Nov(?:ember)? 1\s*[–-]\s*30,? 2026/u,
   );
-  expect.soft(result).toHaveTextContent(
-    /Public (?:web )?(?:search|sources)\s*:?\s*(?:on|included|enabled|yes)\b/iu,
-  );
+  const searchLabel = active.queryByText(/^Public (?:web )?(?:search|sources)$/iu);
+  expect.soft(searchLabel).toBeVisible();
+  expect.soft(searchLabel?.nextElementSibling).toHaveTextContent(/^(?:on|included|enabled|yes)$/iu);
 
   fireEvent.click(run);
   expect(await active.findByText("Queued", { exact: true })).toBeVisible();
