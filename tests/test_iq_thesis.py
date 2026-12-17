@@ -138,7 +138,7 @@ def test_conflict_and_invalid_value_hold_no_text(db, draft):
         errors.append(exc.value)
     for error in errors:
         for representation in (str(error), repr(error), repr(error.args), repr(vars(error))):
-            for secret in (TITLE, TEXT, ISSUER):
+            for secret in [w for w in f"{TITLE} {TEXT}".split() if len(w) >= 4] + [ISSUER]:
                 assert secret not in representation
 
 
