@@ -174,7 +174,7 @@ def test_1b_2_the_fetch_is_not_a_model_tool():
     folders = (root / "src/deploy_workflow/iq", root / "react_frontend")
     for folder in folders:
         for path in sorted(folder.rglob("*.py")):
-            if path.name != "sec_fetch.py":
+            if path != root / "src/deploy_workflow/iq/sec_fetch.py":
                 source = path.read_text(encoding="utf-8")
                 assert "sec_fetch.handle" not in source, path
                 assert "import sec_fetch" not in source, path

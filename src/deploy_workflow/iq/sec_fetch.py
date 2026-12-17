@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+import stat
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -101,12 +102,23 @@ def no_redirect(desk: public_sources.Desk) -> tuple[public_sources.Desk, NoRedir
     return wrapped, connector
 
 
-def _put(path: Path, body: bytes, sha256: str) -> None:
-    if (existing := public_origin.file_sha256(path)) is not None:
-        if existing != sha256:
-            raise NameTaken()
-        return
+def _reuse(path: Path, sha256: str) -> bool:
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:
+        raise NameTaken()
+    if public_origin.file_sha256(path) != sha256:
+        raise NameTaken()
+    return True
+
+
+def _put(path: Path, body: bytes, sha256: str) -> bool:
+    if _reuse(path, sha256):
+        return False
     fd, staged = tempfile.mkstemp(dir=path.parent, suffix=".part")
+    created = False
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(body)
@@ -114,14 +126,26 @@ def _put(path: Path, body: bytes, sha256: str) -> None:
             # Creating the final name by link keeps an interrupted write off that name.
             os.link(staged, path)
         except FileExistsError:
-            if public_origin.file_sha256(path) != sha256:
-                raise NameTaken() from None
+            # Another writer published first. Check its file below.
+            pass
+        else:
+            created = True
+        if not created and not _reuse(path, sha256):
+            raise NameTaken()
     finally:
-        Path(staged).unlink()
+        try:
+            Path(staged).unlink(missing_ok=True)
+        except OSError:
+            if created:
+                path.unlink(missing_ok=True)
+            raise
+    return created
 
 
 def _store(into: Into, origin: Origin, body: bytes) -> Stored:
     db = into.db
+    path = into.folder / origin.name
+    created = committed = False
     db.execute("BEGIN IMMEDIATE")
     try:
         prior = db.execute(
@@ -131,7 +155,9 @@ def _store(into: Into, origin: Origin, body: bytes) -> Stored:
         ).fetchone()
         if prior is not None:
             saved = public_origin.parse(json.loads(prior[0]), legacy=True)
-            if not isinstance(saved, Origin) or saved.sha256 != origin.sha256:
+            if not isinstance(saved, Origin) or saved != replace(
+                origin, fetched_at=saved.fetched_at
+            ):
                 raise NameTaken()
             origin = saved
         else:
@@ -143,22 +169,33 @@ def _store(into: Into, origin: Origin, body: bytes) -> Stored:
                 (into.turn.session_id, raw),
             )
         into.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        _put(into.folder / origin.name, body, origin.sha256)
+        created = _put(path, body, origin.sha256)
         db.execute("COMMIT")
+        committed = True
     finally:
-        if db.in_transaction:
-            db.execute("ROLLBACK")
+        # Remove this call's file before releasing the writer lock.
+        try:
+            if created and not committed:
+                path.unlink(missing_ok=True)
+        finally:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
     return Stored(origin.name, origin.sha256, origin, "public")
 
 
 def handle(desk: public_sources.Desk, into: Into, arguments: object, *, now: datetime) -> Stored:
     """Commit the audit and notice, then fetch and store only the selected public document."""
+    if type(now) is not datetime or now.utcoffset() is None:
+        raise SecRefused("sec_refused")
+    if not isinstance(desk, public_sources.Desk):
+        raise SecRefused("sec_refused")
     query = outbound.sec_query(arguments)
     outbound.authorise(into.db, into.turn, query, now=now, policy=into.policy)
     sec = query.sec
-    if sec is None or now.utcoffset() is None:
+    if sec is None:
         raise SecRefused("sec_refused")
     wrapped, connector = no_redirect(desk)
+    code: Literal["sec_refused", "redirect_refused"]
     try:
         ask = public_sources.Ask(sec.cik, sec.accession, sec.document, now.astimezone(UTC).date())
         got = public_sources.fetch_document(wrapped, ask)
@@ -166,7 +203,8 @@ def handle(desk: public_sources.Desk, into: Into, arguments: object, *, now: dat
         origin = public_sources.origin_of(wrapped, got, name)
         return _store(into, origin, got.body)
     except public_sources.Refused:
-        raise SecRefused("redirect_refused" if connector.refused else "sec_refused") from None
+        code = "redirect_refused" if connector.refused else "sec_refused"
     except (OSError, sqlite3.Error, ValueError, OverflowError, RecursionError) as error:
         safelog.error_frames(_LOG, "sec_fetch", error)
-        raise SecRefused("sec_refused") from None
+        code = "sec_refused"
+    raise SecRefused(code) from None
