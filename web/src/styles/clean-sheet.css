@@ -296,7 +296,7 @@
 }
 .cs-rail-item[aria-current="page"],
 .cs-rail-item[aria-pressed="true"] {
-  @apply bg-surface-selected text-text-link forced-colors:border-s-2 forced-colors:border-[CanvasText] print:border-s-2 print:border-[var(--cs-ink)] print:bg-transparent;
+  @apply bg-surface-selected text-text-link forced-colors:border forced-colors:border-[Highlight] print:border print:border-[var(--cs-ink)] print:bg-transparent;
 }
 .cs-rail-highlight {
   @apply pointer-events-none absolute inset-0 -z-10 rounded-ds-sm bg-surface-subtle forced-colors:z-0 forced-colors:border forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:z-0 print:border print:border-[var(--cs-ink)] print:bg-transparent;
