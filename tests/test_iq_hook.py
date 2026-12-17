@@ -2,6 +2,8 @@
 
 import logging
 import sqlite3
+import sys
+import traceback
 from contextlib import closing
 from dataclasses import replace
 
@@ -89,6 +91,53 @@ def test_every_exceptional_exit_rolls_back(store, caplog):
     assert _rows(db) == _notices(db) == []
 
 
+def _at_depth(frames, call):
+    if frames == 0:
+        return call()
+    return _at_depth(frames - 1, call)
+
+
+@pytest.mark.parametrize("stack_edge", [False, True], ids=["log-sink-failure", "stack-edge"])
+def test_hook_denies_when_logging_fails(store, monkeypatch, stack_edge):
+    db, _ = store
+    attempts = []
+
+    class BrokenSink(logging.Handler):
+        def emit(self, record):
+            attempts.append(record)
+            if stack_edge:
+                _at_depth(60, lambda: None)
+                return
+            raise OSError("log sink unavailable")
+
+    def notify(db, turn, sentence):
+        _notify(db, turn, sentence)
+        raise RuntimeError("notice writer unavailable")
+
+    def decide():
+        call = Call("web_search", SEARCH, REGISTERED)
+        return _hook(db, call, session=2, policy=Policy(Guard(), notify))
+
+    logger = logging.getLogger(hook_decision.__module__)
+    monkeypatch.setattr(logger, "handlers", [BrokenSink()])
+    monkeypatch.setattr(logger, "propagate", False)
+    if stack_edge:
+        limit = sys.getrecursionlimit()
+        try:
+            # Leave room to write the notice, then run out of stack in the sink.
+            sys.setrecursionlimit(min(1000, len(traceback.extract_stack()) + 120))
+            decision = _at_depth(70, decide)
+        finally:
+            sys.setrecursionlimit(limit)
+    else:
+        decision = decide()
+
+    assert decision == "deny"
+    assert attempts
+    assert not db.in_transaction
+    assert _rows(db) == _notices(db) == []
+
+
 @pytest.mark.parametrize("notify", [None, _notify])
 def test_the_log_round_trips_after_a_reopen(store, notify):
     db, path = store
@@ -159,7 +208,44 @@ def test_hook_decision(store):
         ("sec", "sec_fetch", "unknown_tool"),
         ("unknown", "web_search", "unknown_tool"),
         ("malformed", "web_search", "bad_ask"),
+        ("invalid-inbound", "find_issuer", "bad_ask"),
     ]
+
+
+@pytest.mark.parametrize("notify", [None, _notify])
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (
+            Call("web_search", {"query": "Example P"}, {"web_search"}),
+            ("web_search", '{"query":"Example P"}', "unknown_tool", "unknown_tool", UNKNOWN),
+        ),
+        (
+            Call("find_issuer", ["Example P"], REGISTERED),
+            ("find_issuer", '["Example P"]', "bad_ask", "malformed", MALFORMED),
+        ),
+        (
+            Call("a" * 201, b"x", frozenset({"a" * 201})),
+            (
+                "<oversized> 201",
+                "[arguments could not be stored]",
+                "bad_ask",
+                "malformed",
+                MALFORMED,
+            ),
+        ),
+    ],
+)
+def test_refused_hook_calls_commit_one_row_and_notice(store, notify, call, expected):
+    db, path = store
+    assert _hook(db, call, policy=Policy(Guard(), notify)) == "deny"
+    assert not db.in_transaction
+    with closing(sqlite3.connect(path)) as reader:
+        rows = reader.execute(
+            "SELECT call_key, tool, tool_name, query, outcome, notice_kind, shown FROM outbound_log"
+        ).fetchall()
+        assert rows == [("hook", "unknown", *expected)]
+        assert [sentence for _, sentence in _notices(reader)] == [expected[-1]]
 
 
 @pytest.mark.parametrize("field", ["tool_name", "arguments", "registered"])
@@ -167,5 +253,5 @@ def test_hook_decision(store):
 def test_hand_built_calls_are_total(store, field, value):
     db, _ = store
     call = replace(Call("web_search", SEARCH, REGISTERED), **{field: value})
-    assert _hook(db, call) in ("allow", "deny")
+    assert _hook(db, call) == "deny"
     assert not db.in_transaction
