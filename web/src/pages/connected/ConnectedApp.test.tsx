@@ -1117,7 +1117,7 @@ describe("connected run start", () => {
     testingFetch();
     render(<ConnectedApp path="/start" mode="synthetic" />);
     expect(await screen.findByRole("heading", { name: "Documents" })).not.toHaveFocus();
-    expect(screen.getByText("Add at least one document to continue.")).toBeInTheDocument();
+    expect(screen.getByText("No documents yet.")).toBeInTheDocument();
     await fillInputs();
     fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
     expect(
