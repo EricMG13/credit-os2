@@ -6,16 +6,29 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## 2026-12-17 — Integrated Unslop repairs (#967)
 
-[Draft PR and landing checklist](https://github.com/EricMG13/credit-os2/pull/967). Audit baseline `3d4c38848166984b2a626ff20174f6fa535aec19`. Current target `f42bc9a8cc6306d6349a8eff665cd7c392c37a51`. The prior scoped drafts carry their review evidence. The combined draft is still in verification.
+[Draft PR and landing checklist](https://github.com/EricMG13/credit-os2/pull/967). Audit baseline `3d4c38848166984b2a626ff20174f6fa535aec19`. Target `main` `f42bc9a8cc6306d6349a8eff665cd7c392c37a51`. Candidate `782cdc7e8` (tree same as `ed832921` plus one test-label line). All runs on the Google Cloud job `verify-b4-baseline-cpu`; results under `.superpowers/unslop-repairs-v1/INT-*` in the evidence folder.
 
-- On `26521d180`, 292 focused front tests passed. The exact Chrome and Edge banner observer cleared the previous overlap at 1440×900, 1024×500 and 1440×841. [Chrome](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-jbbhb?project=586536784663) · [Edge](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-fx95s?project=586536784663). The same revision passed code, imports, dependency security and both secret scans. [CI](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-zl5cs?project=586536784663)
-- On `8fcf56d0`, the five purpose routes produced 10 A4 PDFs across 1024 and 1440 px using the tracked synthetic cases. Each page preserved the expected figures or text, and the computed hierarchy matched all ten approved checks. [Purpose print](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-rz9kc?project=586536784663)
-- On `d3e8d7ed`, 254 focused Library tests passed, and the Chrome Evidence name and existing-destination link proof passed. Issuer-name keyboard proof was updated to exercise native grid navigation; the combined replay remains pending.
-- On `2e8ebaa0`, 58 Snapshot valuation tests passed, including exact issuer and peer values, reported zero versus no price and mixed-currency maturity buckets. Rendered valuation and print shape comparison remain pending.
-- On `e3cd9e05`, actual Chrome passed the Start Run repair walkthrough and Coverage browser CSV comparison. Untouched target `f42bc9a8` also passed the same Chrome CSV comparison. [Start Run](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-flqnm?project=586536784663) · [Coverage](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-m4zds?project=586536784663)
-- CP-3/3D’s independent test set confirmed the missing signed badge and coincident graphic labels. The source patch passed 120 tests on pinned `f890b832` with exact source rows before incorporation into the combined draft at `96d56f2b`. [Source patch checks](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-m4cgs?project=586536784663)
+- Each of the 12 slices was built against a frozen test-only answer key: the key failed on its base, passed after the repair, and the slice passed task review. Rulings U-35, U-37–U-41 cover older tests and key setup lines.
+- Quality gate (Prettier, ESLint, types, Python quality) exited 0 on `d9e9373e`, `8e7f2823` and `ed832921`.
+- Full web vitest on `d9e9373e` in 14 splits plus the 21 top-level files on `8e7f2823` (301 passed). The only failures are ones that also fail on `f42bc9a8`: `runLayout` ×4, `runReaderGate` ×3, `StartRun.basicAdvanced` ×1, `admin-settings` Reader ×1. C1-014 failed once under split load and passed alone. Python tests for the changed files passed (62, then 15 on `ed832921`).
+- Real Chromium proofs pass: S1, S2, S3a, S3b, S4, S5a, S5b, S6, S6b, S7, S7a, S7b, S8a, S8c, S12a, S14, U12 Library names on `d1a608b4`; DG S3a-1a/1b/2, Start Run walkthrough, first start on `a2060abf`; Snapshot, front motion, purpose print (U-18-PURPOSE-A2) on `d9e9373e`; S3b, S13, S15 on `8e7f2823`; targeted front (186 checks), S16a, S16b, DG-S1, S5b on `ed832921`. S9a and QA S8b fail on `f42bc9a8` too (S8b: the cloud checkout has no `origin/main`). The full functional front proof exceeds its 525 s budget with no failed assertion.
+- S16a/S16b regressed at `78e87085e` (compact Signal feed filters; exact bisect). Root cause: the removed react-aria tab panel had forced passive effects into the commit task, and the Signal rail grew with the feed. Fixed with `flushSync` on the filtered-listing commit and a viewport-bounded rail.
+- Final Opus 5.5 xhigh CLI review of every slice on `8e7f2823`: approve, no High or Medium. In-diff Lows and two Impeccable items introduced by the PR were fixed on `ed832921`; the rest are in the end batch. Impeccable on rendered captures, compared with captures from `f42bc9a8`: none of the eight material items is introduced by #967.
 
-**Not verified:** Remaining finding dispositions, full combined cloud and browser checks, the qualified historical HTML Model, physical printer output, and final Sol and Opus reviews on the same landing revision.
+- Ledger (this coordinator session, Claude writers):
+  - task=U16-SCREENING agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U16-17-NEWS-FORECAST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U14-COVERAGE-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U12-SHELL-RECOVERY agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U12-LIBRARY-TAB agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=y
+  - task=U21-SIGNAL-DASHBOARD agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U21-SIGNAL-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U20-START-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=INT-LINT-TYPES agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=S16-SIGNAL-MOTION agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=2 gates-first-pass=y
+  - task=FINAL-LOWS agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=DG-S1-PROOF-LABELS agent=mx-scaffold route=claude/sonnet-5.5/low/subscription fix-rounds=0 gates-first-pass=y
+**Not verified:** Sol final seat (owner D1446); qualified historical HTML Model (U18-08); U-40 conflicting observations; unkeyed rows U21-07, U21-10, U21-14, U21-16; earlier-revision browser proofs not repeated on `782cdc7e8`; physical print; live or paid runs.
 
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
@@ -935,25 +948,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Checks at `518ae9d1f`:** Coverage, live, projections, answer keys and repo rules with sockets 1,153 passed, perf budget included.
 - **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
 - **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
-
-## 2026-12-07 — Signal S2 integration (#549–#556)
-
-- **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
-- **Reviews:**
-  - Codex adversary review: four Mediums, fixed in fix 1 (HTML-encoded portal hosts, redirect hops, parallel identical retains, the unconfigured Signal gap).
-  - Re-review 1: one regression (repair of an unreadable retained file), fixed in fix 2; re-review 2 passed.
-  - Pre-merge `mx-architect` (Fable, second account): one Medium (the CP-NEWS turn screen ended a run on the model's own text). An `mx-autonomous` plan led to fix 3, which screens host-supplied turns only; re-review 3 passed.
-  - `/security-review`: no findings.
-  - `/code-review`: two important findings (binary-mode atomic writes, a false excerpt redaction), fixed at `18328856f`.
-  - Browser check with Impeccable: one P1 (valid CP-NEWS `news_pack:` citations labelled "Basis item not recognised" in Trace and Evidence), fixed at `9a09adf0e` with a failing-first test; three P2s parked for the end batch.
-- **Checks:**
-  - With sockets at `18328856f`: Signal, run start, auth and answer keys, 1,707 passed.
-  - The connected browser proof passed in Chrome and Edge at `387c4af7e`.
-  - S1a frozen probes: 15 pass, plus their 8 accepted failures. S1b: 23 pass, plus D327 and a stale control that expects 12 migrations.
-  - Browser re-check at `9a09adf0e` (Chrome, 1440×900): the resolved citation keeps its `Vendor login` link with no gap text, an unknown id is still flagged, and News shows no vendor URL or id. Loopback suites at `9a09adf0e`: 887 passed.
-  - `lint-imports` and the quality gate exit 0.
-- **Ledger:** S2 integration agent=mx-feature fix-rounds=3 gates-first-pass=n (fix 3 followed an `mx-autonomous` plan; the CI and `/code-review` fixes are not counted as rounds).
-- **Not verified:** native Windows I/O; live providers and vendor portals; the full suite (weekly).
 
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
