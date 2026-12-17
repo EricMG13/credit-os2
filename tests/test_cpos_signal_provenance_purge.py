@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_cpos_signal_authority_runtime import CUTOFF, _Ad, _V, _ok, _rt, _seed, _upd
+from test_cpos_signal_authority_runtime import _V, CUTOFF, _Ad, _ok, _rt, _seed, _upd
 
 from deploy_vii.registry import dependencies
 from deploy_vii.registry import plan as plan_modules
@@ -568,7 +568,9 @@ def test_second_revocation_after_interrupted_join_purges_its_own_request(
             _run_revocation_case(tmp_path, out, executor)
         assert raised.value is second
         _assert_two_revocation_cleanups(
-            requests, cp0, purge_calls,
+            requests,
+            cp0,
+            purge_calls,
             partial(_revoke_worker, db, ids["v_ok"], release["CP-1A"], futures["CP-1A"]),
         )
     finally:

@@ -829,8 +829,17 @@ def test_predecessor_staged_hybrid_resume_keeps_the_approved_legacy_contract(tmp
         )
         plan = submissions.inspect_resume(lay, old.id)
     accepted = [
-        "CP-0", "CP-5Q0", "CP-1", "CP-5Q1", "CP-1A", "CP-5Q1A",
-        "CP-2", "CP-5Q2", "CP-3", "CP-5Q3", "CP-5",
+        "CP-0",
+        "CP-5Q0",
+        "CP-1",
+        "CP-5Q1",
+        "CP-1A",
+        "CP-5Q1A",
+        "CP-2",
+        "CP-5Q2",
+        "CP-3",
+        "CP-5Q3",
+        "CP-5",
     ]
     assert [handoff.module_id for handoff in plan.accepted] == accepted
     assert plan.remaining == ("CP-6",)

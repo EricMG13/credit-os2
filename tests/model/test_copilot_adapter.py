@@ -2974,7 +2974,9 @@ def _timeout_script(scenario: str) -> list[Step]:
     from tests.model._compaction import COMPLETE_CP8, START_CP8
 
     start = Emit(wire("session.compaction_start", START_CP8))
-    empty_id_start = Emit(wire("session.compaction_start", {**START_CP8, "compactionAttemptId": ""}))
+    empty_id_start = Emit(
+        wire("session.compaction_start", {**START_CP8, "compactionAttemptId": ""})
+    )
 
     def empty_id_done(nano: int) -> Emit:
         used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": nano}}
