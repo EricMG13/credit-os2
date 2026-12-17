@@ -179,6 +179,14 @@ def test_the_repository_adapter_answers_through_a_connector_double(db, caplog):
     assert TEST_KEY not in f"{caplog.text}\n{dict(row)!r}\n{result.text}"
 
 
+def test_engine_refuses_a_query_that_cannot_encode_as_utf8():
+    net = FakeNet()
+    engine = web_search.engine(_runtime(net), NOW.date())
+
+    assert engine("a\ud800b", 8) == weblookup.Refused("search query must be valid UTF-8")
+    assert net.connections == net.requests == []
+
+
 @pytest.mark.usefixtures("test_enabled_web_search")
 def test_a_padded_query_is_refused_and_a_redirect_is_not_followed(db):
     net = FakeNet(handler=lambda host, _path: (302, {"Location": f"https://{host}/other"}, b""))
@@ -226,6 +234,7 @@ def test_an_engine_that_raises_is_engine_failed(db, caplog):
     engine = Mock(side_effect=RuntimeError(reason))
     with pytest.raises(web_search.SearchRefused) as failed:
         _call(db, engine)
+    assert failed.value.__context__ is None
 
     free_reason = "Example provider refused this request"
     engine = Mock(return_value=weblookup.Refused(free_reason))
