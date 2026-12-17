@@ -62,7 +62,11 @@ class Quarter:
     quarter: int
 
     def __post_init__(self) -> None:
-        if type(self.quarter) is not int or not 1 <= self.quarter <= 4:
+        if (
+            type(self.year) is not int
+            or type(self.quarter) is not int
+            or not 1 <= self.quarter <= 4
+        ):
             raise ValueError("invalid quarter")
 
 
@@ -112,6 +116,8 @@ def _validate_integrity(
         raise ValueError("invalid claim status")
     if any(criterion.period_kind not in PERIOD_KINDS for criterion in criteria):
         raise ValueError("invalid criterion period kind")
+    if any(criterion.direction not in ("higher_first", "lower_first") for criterion in criteria):
+        raise ValueError("invalid criterion direction")
     if len({item.claim_id for item in evidence}) != len(evidence):
         raise ValueError("duplicate claim id")
 
