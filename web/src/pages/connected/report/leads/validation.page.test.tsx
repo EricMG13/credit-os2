@@ -275,7 +275,11 @@ it.each([false, true])(
     renderValidationPage(entry);
     const clearance = within(region("Clearance"));
     expect(clearance.getByText("Restricted", { exact: true, selector: "span" })).toBeVisible();
-    expect(clearance.getByText("Synthetic review only", { exact: true })).toBeVisible();
+    // The Table view stays mounted (hidden) beside the Figure and repeats the Scope cell, so the
+    // visible scope is selected by its element, as the Restricted badge above is.
+    expect(
+      clearance.getByText("Synthetic review only", { exact: true, selector: "p" }),
+    ).toBeVisible();
     const severities = clearance.queryByRole("group", { name: "Gaps by severity" });
     if (statedZero) {
       if (!severities) throw new Error("The explicit zero source must keep the severity counts");
