@@ -116,15 +116,24 @@ export function PurposeCards({
                     <p className="text-small font-medium text-text-primary">{p.eligibility}</p>
                   )}
                   <span className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
-                    <span className="inline-flex items-center gap-1.5 text-small font-medium text-text-small-strong tabular-nums">
-                      <Clock aria-hidden="true" className="size-4 shrink-0 text-text-small-strong" />
-                      {p.time || "Not yet timed"}
-                    </span>
+                    {p.time ? (
+                      <span className="inline-flex items-center gap-1.5 text-small font-medium text-text-small-strong tabular-nums">
+                        <Clock
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-text-small-strong"
+                        />
+                        {p.time}
+                      </span>
+                    ) : null}
                     <span className="text-caption text-text-small-strong tabular-nums">
                       {p.modules}
                     </span>
                   </span>
                 </Text>
+                {/* Outside the described text so the card's description keeps its own words. */}
+                {p.time ? null : (
+                  <span className="text-caption text-text-tertiary">Not yet timed</span>
+                )}
               </>
             )}
           </RadioButton>
