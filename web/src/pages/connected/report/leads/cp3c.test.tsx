@@ -259,16 +259,16 @@ it("draws no source reference in a period or a cell of the need table", () => {
   expect(tile.textContent).not.toMatch(/facility_agreement|CP-3C/);
 });
 
-// Review 4, Q6: a year the module states no row for says so in its slot.
-it("says No row stated in a year's slot that has no row", () => {
+// Review 4, Q6, superseded by U16-02 (coordinator ruling U-34): years with no row share one
+// visible explanation; the per-year meaning is in the figure's reading.
+it("says No row stated once for the years that have no row", () => {
   const spaced = MARKDOWN.replace("| FY2027 | 1,250 |", "| FY2029 | 1,250 |");
   render(refinancingPage(made(spaced)));
   const tile = screen.getByRole("region", { name: "Refinancing need" }); // G-6
-  const empty = within(tile).getAllByText("No row stated");
-  expect(empty).toHaveLength(2);
-  // In the slot of its year, with no figure beside it.
-  expect(empty[0]?.parentElement).toHaveTextContent(/^FY27No row stated$/);
-  expect(empty[0]?.parentElement?.querySelector("[data-figure]")).toBeNull();
+  const empty = within(tile).getAllByText(/No row stated/);
+  expect(empty).toHaveLength(1);
+  expect(empty[0]).toHaveTextContent("No row stated for FY27, FY28");
+  expect(within(tile).getByRole("img")).toHaveAccessibleName(/FY2027: no row stated/i);
 });
 
 const lanes = (count: number) => {

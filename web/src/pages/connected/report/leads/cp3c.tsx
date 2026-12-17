@@ -122,6 +122,8 @@ function YearAxis({
   scale: { value: number; label: string }[];
 }) {
   const columns = { gridTemplateColumns: `repeat(${String(slots.length)}, minmax(0, 1fr))` };
+  // The years with no row share one explanation; each keeps its place on the axis.
+  const empty = slots.filter((slot) => !slot.row);
   const barWidth = slots.length <= 4 ? "sm:w-5" : "sm:w-4";
   return (
     <div
@@ -193,9 +195,6 @@ function YearAxis({
             >
               {periodLabel(slot.label)}
             </span>
-            {!slot.row && (
-              <span className="text-caption text-text-small-strong">No row stated</span>
-            )}
             {slot.row?.cells.map((cell, at) =>
               placeable(cell) ? (
                 <span
@@ -211,6 +210,14 @@ function YearAxis({
           </div>
         ))}
       </div>
+      {empty.length > 0 && (
+        <>
+          <span />
+          <p className="pt-1.5 text-caption text-text-small-strong">
+            No row stated for {empty.map((slot) => periodLabel(slot.label)).join(", ")}
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -321,12 +328,18 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
       ({ row }) => row?.cells.flatMap((cell) => (placeable(cell) ? [cell.value] : [])) ?? [],
     ),
   );
-  const reading = `Debt maturing against committed resources in ${unitLabel(unit)}. ${rows
-    .map(
-      ({ period, cells: [debt, resources] }) =>
-        `${period}: debt maturing ${debt ? spoken(debt) : "not supplied"}, committed resources ${resources ? spoken(resources) : "not supplied"}.`,
-    )
-    .join(" ")}`;
+  const statement = (period: string, [debt, resources]: NeedRow["cells"]) =>
+    `${period}: debt maturing ${debt ? spoken(debt) : "not supplied"}, committed resources ${resources ? spoken(resources) : "not supplied"}.`;
+  // Years on the axis read in order, a year with no row as "no row stated"; other rows follow.
+  const readings = slots.length
+    ? [
+        ...slots.map(({ row, label }) =>
+          row ? statement(row.period, row.cells) : `${label}: no row stated.`,
+        ),
+        ...unplaced.map((row) => statement(row.period, row.cells)),
+      ]
+    : rows.map((row) => statement(row.period, row.cells));
+  const reading = `Debt maturing against committed resources in ${unitLabel(unit)}. ${readings.join(" ")}`;
   const notes = sectionParagraphs(entry, "Chart data: refinancing need").flatMap(({ text }) =>
     text ? [text] : [],
   );
