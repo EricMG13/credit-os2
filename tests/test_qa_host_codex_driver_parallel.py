@@ -352,6 +352,12 @@ def test_sigterm_uses_the_interrupt_cleanup_path(case, batch, monkeypatch, codex
     previous_int = signal.getsignal(signal.SIGINT)
     wait_batch = driver._wait_batch
     interrupted = False
+    gate_before_cleanup = []
+    stop_batch = driver.Driver._stop_batch
+
+    def observe_cleanup(state, futures):
+        gate_before_cleanup.append(state._interrupted)
+        stop_batch(state, futures)
 
     def interrupt_with_sigterm(*args, **kwargs):
         nonlocal interrupted
@@ -369,8 +375,10 @@ def test_sigterm_uses_the_interrupt_cleanup_path(case, batch, monkeypatch, codex
         pytest.fail("the SIGTERM handler returned without interrupting the driver")
 
     monkeypatch.setattr(driver, "_wait_batch", interrupt_with_sigterm)
+    monkeypatch.setattr(driver.Driver, "_stop_batch", observe_cleanup)
     assert drive(overlap={FIRST: "unreleased", SECOND: "unreleased"}) == 130
     assert interrupted
+    assert gate_before_cleanup == [True]
     assert signal.getsignal(signal.SIGTERM) == previous_term
     assert signal.getsignal(signal.SIGINT) == previous_int
     assert all(child.returncode is not None for child in codex_children.values())
