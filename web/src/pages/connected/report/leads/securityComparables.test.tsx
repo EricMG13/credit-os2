@@ -376,3 +376,22 @@ it("keeps the exact written price in the trace when the matrix rounds it", () =>
   fireEvent.click(matrix.getByRole("button", { name: /Show sources for Reference loan/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent("102.8571");
 });
+
+it("U16-01 leads with the typed instrument recommendation before its comparisons", () => {
+  publish(COMPARISONS);
+  const recommendation = screen.getByRole("heading", { name: /^Recommendation by instrument$/u });
+  const support = regionNamed("Comparables");
+  expect(recommendation.compareDocumentPosition(support) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const decisions = within(screen.getByRole("grid", { name: /^Instrument decisions$/u }));
+  const reference = within(decisions.getByRole("row", { name: /^Reference loan\b/u }));
+  expect(reference.getByText("Requires More Work", { exact: true })).toBeVisible();
+  expect(reference.getByText("99.25", { exact: true })).toBeVisible();
+  expect(reference.getByRole("link", { name: "Source for Reference loan" })).toHaveAttribute(
+    "href",
+    `/report/run#evidence/run%2FCP-3~${"a".repeat(64)}-20`,
+  );
+  const comparison = within(comparisons());
+  for (const delta of ["+17", "0", "-10"]) {
+    expect(comparison.getByText(delta, { exact: true })).toBeVisible();
+  }
+});

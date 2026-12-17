@@ -147,10 +147,13 @@ async function serveFixture(page, endpoint, fixture) {
 }
 
 async function disclosure(page, scope, name, includeHidden = false) {
-  const trigger = scope.getByRole("button", { name, exact: true, includeHidden });
-  await trigger.waitFor({ state: "attached" });
-  const id = await trigger.getAttribute("aria-controls");
+  const initialTrigger = scope.getByRole("button", { name, exact: true, includeHidden });
+  await initialTrigger.waitFor({ state: "attached" });
+  const id = await initialTrigger.getAttribute("aria-controls");
   assert.ok(id, name + " must name its mounted panel");
+  // Keep following the same control when it changes from Show more to Show less.
+  const trigger = scope.locator("button[aria-controls=" + JSON.stringify(id) + "]");
+  assert.equal(await trigger.count(), 1, name + " must uniquely control this panel");
   const panel = page.locator("[id=" + JSON.stringify(id) + "]");
   assert.equal(await panel.count(), 1, name + " must control exactly one panel");
   return { trigger, panel, id };
@@ -475,7 +478,21 @@ async function checkScene(
   if (outer) await checkToggle(outer, true, reduced);
   assert.equal(await target.trigger.locator('svg[aria-hidden="true"]').count(), 1);
   const opening = await checkToggle(target, true, reduced);
+  if (scene.nested)
+    assert.equal(
+      await target.trigger
+        .and(page.getByRole("button", { name: "Show less", exact: true }))
+        .count(),
+      1,
+    );
   const closing = await checkToggle(target, false, reduced);
+  if (scene.nested)
+    assert.equal(
+      await target.trigger
+        .and(page.getByRole("button", { name: scene.label, exact: true }))
+        .count(),
+      1,
+    );
   await checkFocus(page, target);
 
   let print;
