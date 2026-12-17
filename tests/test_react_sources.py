@@ -24,7 +24,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model import handoff
 from deploy_workflow.model.handoff import _pages
-from react_frontend import _visible_publication, make_server, sources
+from react_frontend import _strip_snapshot_costs, _visible_publication, make_server, sources
 from tests.test_pdf_form_text import make as form_pdf
 
 NAME = "Issuer report.txt"
@@ -616,6 +616,26 @@ def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_clean
     )
     src_missing_rev = _run_source(form_pdf())
     assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem
+
+
+def test_redacting_enriched_snapshot_preserves_retained_costs(
+    published: tuple[Layout, dict[str, Any]],
+) -> None:
+    layout, snapshot = published
+    evidence = snapshot["workspace"]["runs"]["run-key"]["evidence"]
+    evidence["record"] = {"cap": "16.00", "calls": [{"settled_usd": "2.25"}]}
+
+    redacted = sources.enrich(snapshot, layout.runs)
+    redacted_runs = redacted["workspace"]["runs"]
+    _strip_snapshot_costs(redacted_runs)
+    redacted_record = redacted_runs["run-key"]["evidence"]["record"]
+    assert "cap" not in redacted_record
+    assert "settled_usd" not in redacted_record["calls"][0]
+
+    assert evidence["record"] == {"cap": "16.00", "calls": [{"settled_usd": "2.25"}]}
+    authorized = sources.enrich(snapshot, layout.runs)
+    authorized_record = authorized["workspace"]["runs"]["run-key"]["evidence"]["record"]
+    assert authorized_record == evidence["record"]
 
 
 def test_enrich_uses_zero_deepcopy_and_preserves_input_immutability(
