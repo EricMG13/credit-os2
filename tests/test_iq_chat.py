@@ -10,6 +10,7 @@ from threading import Barrier
 
 import pytest
 
+from deploy_workflow.accounts.store import StoreError
 from deploy_workflow.iq import chat
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.store import Store
@@ -98,6 +99,36 @@ def test_an_old_rev_stores_nothing(store):
         assert chat.session(db, stale.id).label == "public"
 
 
+@pytest.mark.parametrize("refuse", [False, True])
+def test_turn_writes_refuse_a_stale_session(store, refuse):
+    stale = _session(store)
+    with store.write() as db:
+        db.execute("UPDATE sessions SET rev = 2 WHERE id = ?", (stale.id,))
+    with pytest.raises(chat.RevConflict) as error, store.write() as db:
+        if refuse:
+            chat.refuse_turn(db, stale, text="x", cause="monthly budget", now=NOW)
+        else:
+            _turn(db, stale, private=True)
+    assert error.value.rev == 2
+    with store.read() as db:
+        assert chat.transcript(db, stale.id) == ()
+        assert _events(db, stale.id) == []
+        assert (chat.session(db, stale.id).label, chat.session(db, stale.id).rev) == ("public", 2)
+
+
+def test_a_stale_session_is_refused_after_another_turn_commits(store):
+    stale = _session(store)
+    with store.write() as db:
+        _turn(db, stale)
+        db.execute("UPDATE messages SET state = 'complete' WHERE session_id = ?", (stale.id,))
+    with pytest.raises(chat.RevConflict) as error, store.write() as db:
+        _turn(db, stale)
+    assert error.value.rev == 2
+    with store.read() as db:
+        assert len(chat.transcript(db, stale.id)) == 2
+        assert chat.session(db, stale.id).rev == 2
+
+
 def test_a_second_turn_while_an_answer_runs_is_refused(store, monkeypatch):
     session = _session(store)
     with store.write() as db:
@@ -118,6 +149,60 @@ def test_a_second_turn_while_an_answer_runs_is_refused(store, monkeypatch):
         assert len(_events(db, session.id)) == 1
 
 
+def test_unique_index_rejection_leaves_no_session_changes(store):
+    s = _session(store)
+    with store.write() as db:
+        first_turn = _turn(db, s, text="café")
+    with store.write() as db:
+        current = chat.session(db, s.id)
+        with pytest.raises(sqlite3.IntegrityError, match=r"UNIQUE.*messages\.session_id"):
+            _turn(db, current, text="Next", private=True)
+        saved = chat.session(db, s.id)
+        assert (saved.rev, saved.label) == (2, "public")
+    with store.read() as db:
+        saved = chat.session(db, s.id)
+        assert (saved.rev, saved.context_bytes, saved.label) == (2, 1239, "public")
+        assert chat.transcript(db, s.id) == first_turn
+        assert [event[2] for event in _events(db, s.id)] == ["state"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        ("naive_now", StoreError),
+        ("cause", sqlite3.IntegrityError),
+        ("pin", TypeError),
+        ("kind", ValueError),
+        ("opening", ValueError),
+    ],
+)
+def test_a_turn_that_raises_leaves_nothing_even_when_caught(store, bad, error):
+    s = _session(store)
+    calls = {
+        "naive_now": lambda db: chat.add_turn(
+            db, s, text="x", pins=(), raise_private=True, now=NOW.replace(tzinfo=None)
+        ),
+        "cause": lambda db: chat.refuse_turn(db, s, text="x", cause="other", now=NOW),
+        "pin": lambda db: chat.add_turn(
+            db, s, text="x", pins=({"key": "k"},), raise_private=False, now=NOW
+        ),
+        "kind": lambda db: chat.add_turn(
+            db, s, text="x", pins=(), raise_private=False, kind="other", now=NOW
+        ),
+        "opening": lambda db: chat.add_turn(
+            db, s, text="x", pins=(), raise_private=False, kind="opening", now=NOW
+        ),
+    }
+    with store.write() as db:
+        with pytest.raises(error):
+            calls[bad](db)
+    with store.read() as db:
+        saved = chat.session(db, s.id)
+        assert (saved.rev, saved.label, saved.context_bytes) == (1, "public", 1234)
+        assert chat.transcript(db, s.id) == ()
+        assert _events(db, s.id) == []
+
+
 def test_rev_is_compared_before_running_and_closed(store):
     running = _session(store)
     archived = _session(store)
@@ -132,6 +217,24 @@ def test_rev_is_compared_before_running_and_closed(store):
             assert error.value.rev == 2
         with pytest.raises(chat.Closed):
             chat.check_turn(db, chat.session(db, archived.id), rev=2)
+
+
+def test_closed_is_checked_before_running(store):
+    s = _session(store)
+    with store.write() as db:
+        _turn(db, s)
+        db.execute("UPDATE sessions SET state = 'archived' WHERE id = ?", (s.id,))
+    with store.read() as db, pytest.raises(chat.Closed):
+        chat.check_turn(db, chat.session(db, s.id), rev=2)
+
+
+def test_seq_counts_within_each_session(store):
+    first, second = _session(store), _session(store)
+    with store.write() as db:
+        _turn(db, first, private=True)
+        analyst, answer = _turn(db, second)
+        assert (analyst.seq, answer.seq) == (1, 2)
+        assert [event[0] for event in _events(db, second.id)] == [1]
 
 
 def test_two_threads_add_one_turn(store):
@@ -157,6 +260,34 @@ def test_two_threads_add_one_turn(store):
                 assert [row.state for row in rows] == ["complete", "saved"]
                 assert chat.session(db, session.id).rev == 2
                 assert len(_events(db, session.id)) == 1
+
+
+def test_add_and_refuse_race_one_wins(store):
+    def send(session_id, ready, refuse):
+        ready.wait(timeout=WAIT)
+        try:
+            with store.write() as db:
+                current = chat.session(db, session_id)
+                chat.check_turn(db, current, rev=1)
+                if refuse:
+                    chat.refuse_turn(db, current, text="x", cause="monthly budget", now=NOW)
+                else:
+                    _turn(db, current, private=True)
+        except chat.RevConflict as error:
+            return error.rev
+        return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for _ in range(100):
+            s = _session(store)
+            ready = Barrier(2)
+            results = [pool.submit(send, s.id, ready, refuse) for refuse in (False, True)]
+            assert {result.result(timeout=WAIT) for result in results} == {None, 2}
+            with store.read() as db:
+                assert chat.session(db, s.id).rev == 2
+                events = _events(db, s.id)
+                assert [event[0] for event in events] == list(range(1, len(events) + 1))
+                assert [event[2] for event in events].count("state") == 1
 
 
 def test_accepting_private_raises_rev_once(store):
@@ -220,19 +351,49 @@ def test_a_label_rises_once(store):
     with store.write() as db:
         statements = []
         db.set_trace_callback(statements.append)
+        before = db.total_changes
         assert chat.raise_label(db, session.id, now=NOW) is False
+        assert db.total_changes == before
         assert db.execute("SELECT changes()").fetchone()[0] == 0
         assert not any(statement.lstrip().upper().startswith("INSERT") for statement in statements)
         assert _events(db, session.id) == events
         assert chat.session(db, session.id).label == "private"
 
 
+def test_repeat_label_test_detects_an_earlier_update(store, monkeypatch):
+    original = chat.raise_label
+
+    def write_before_retry(db, session_id, *, now):
+        db.execute(
+            "UPDATE sessions SET rev = rev + 1 WHERE id = ? AND label = 'private'",
+            (session_id,),
+        )
+        return original(db, session_id, now=now)
+
+    monkeypatch.setattr(chat, "raise_label", write_before_retry)
+    with pytest.raises(AssertionError):
+        test_a_label_rises_once(store)
+
+
+def test_a_label_raise_that_raises_leaves_the_label(store):
+    s = _session(store)
+    with store.write() as db:
+        with pytest.raises(StoreError):
+            chat.raise_label(db, s.id, now=NOW.replace(tzinfo=None))
+    with store.read() as db:
+        assert chat.session(db, s.id).label == "public"
+        assert _events(db, s.id) == []
+
+
 def test_one_statement_sets_the_label():
     iq_dir = Path(chat.__file__).parent
+    sources = [(path.name, path.read_text(encoding="utf-8")) for path in iq_dir.rglob("*.py")]
+    update_label = re.compile(r'(?is)UPDATE\s+sessions\s+SET\b[^;"]*?\blabel\s*=')
+    assert sum(len(update_label.findall(source)) for _, source in sources) == 1
     matches = [
-        (path.name, match.group())
-        for path in iq_dir.rglob("*.py")
-        for match in re.finditer(r"SET\s+label\b[^\n]*(?:\n[^\n]*WHERE[^\n]*)?", path.read_text())
+        (name, match.group())
+        for name, source in sources
+        for match in re.finditer(r"SET\s+label\b[^\n]*(?:\n[^\n]*WHERE[^\n]*)?", source)
     ]
     assert len(matches) == 1
     name, statement = matches[0]
