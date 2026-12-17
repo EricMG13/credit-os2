@@ -93,8 +93,12 @@ uv run python tools/work_pc_delta.py generate
 uv run python tools/work_pc_delta.py prune
 ```
 
-Commit `docs/work-pc/` and merge it by PR. To download the pack, use the SHA of that PR's
-head commit (the commit that added the pack, not a later `main`):
+Commit `docs/work-pc/` alone and merge it by PR: do not modify files outside `docs/work-pc/` in a
+pack PR after `generate` (or merge any `VERIFICATION.md`/reconcile edits to `main` first and
+regenerate), because `manifest.json` records hashes from `--head` (`origin/main`) and any later
+change outside `docs/work-pc/` makes `work_pc_delta.py check` fail on the pack PR's commit. To
+download the pack, use the SHA of that PR's head commit (the commit that added the pack, not a
+later `main`):
 `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`. Confirm the extracted
 `docs/work-pc/manifest.json` `head` equals the newest pack's `SYNC.json` `head`. Use the
 extracted repository folder as `<DOWNLOAD>`, and run

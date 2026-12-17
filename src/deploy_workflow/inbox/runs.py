@@ -18,11 +18,13 @@ from typing import Literal, cast, get_args
 from pydantic import TypeAdapter
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.registry import LAYER_AUDIT_IDS, audit_id, audited
 from deploy_workflow import platform_io
 from deploy_workflow.handoff_contract import LEGACY_RESUME_ORIGINS_VARIABLE, LegacySignalOrigin
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.owners.cpos_history import APPROVED_SET
+from deploy_workflow.owners.cpos_launch import RESUME_HYBRID_VARIABLE, ResumeHybridPin
 from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
@@ -159,6 +161,7 @@ def child_environment() -> dict[str, str]:
     env = dict(os.environ)
     env.pop(TEAMS_WEBHOOK_VARIABLE, None)
     env.pop(LEGACY_RESUME_ORIGINS_VARIABLE, None)
+    env.pop(RESUME_HYBRID_VARIABLE, None)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
     env["PYTHONUTF8"] = "1"
@@ -377,6 +380,9 @@ def known_module(name: object, pathway: str = "") -> bool:
     )
 
 
+_AUDIT_IDS = LAYER_AUDIT_IDS | frozenset(audit_id(m) for m in audited(tuple(METHODS)))
+
+
 def _check_resume_options(record: Record) -> None:
     """Validate resume provenance and retained module names on a record."""
     if not isinstance(record.resumed_from, str) or (
@@ -396,7 +402,7 @@ def _check_resume_options(record: Record) -> None:
         )
     seen: set[str] = set()
     for name in record.retained_modules:
-        if not isinstance(name, str) or name not in METHODS:
+        if not isinstance(name, str) or (name not in METHODS and name not in _AUDIT_IDS):
             raise ValueError(f"run {record.id}: {name!r} is not a retained module")
         if name in seen:
             raise ValueError(f"run {record.id}: duplicate retained module {name!r}")
@@ -478,10 +484,17 @@ def start(
     argv: Sequence[str],
     *,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
+    resume_hybrid: ResumeHybridPin | None = None,
 ) -> subprocess.Popen[bytes]:
     """Start the checked command as a child; stdout and stderr append to logs/<id>.log."""
     env = child_environment()
     env[PID_FILE_VARIABLE] = str(pid_file(layout, record.id))
+    if resume_hybrid is not None:
+        if not record.resumed_from or not record.digest:
+            raise ValueError("a CP-5 resume pin needs an approved resume record")
+        env[RESUME_HYBRID_VARIABLE] = json.dumps(
+            (str((layout.runs / record.id).resolve()), resume_hybrid)
+        )
     if legacy_signal_origins:
         env[LEGACY_RESUME_ORIGINS_VARIABLE] = (
             TypeAdapter(dict[str, LegacySignalOrigin])

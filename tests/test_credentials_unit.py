@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from deploy_workflow.accounts import credentials, passcodes, sessions, store
+from deploy_workflow.accounts import credentials, sessions, store
 
 NOW = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
@@ -81,10 +81,6 @@ def test_the_comparison_goes_through_compare_digest(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(credentials.hashlib, "scrypt", lambda _p, **_k: b"\x07" * 64)
     assert credentials.check_passcode(secrets.token_urlsafe(9), b"\x07" * 64, bytes(16))
     assert seen == [(b"\x07" * 64, b"\x07" * 64)]
-
-
-def test_the_old_passcodes_share_the_four_places() -> None:
-    assert passcodes._hash is credentials.hash_passcode
 
 
 def test_set_passcode_hashes_outside_the_write_lock(

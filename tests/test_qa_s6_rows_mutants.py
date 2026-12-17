@@ -1,6 +1,7 @@
 """Forecast acceptance and delivery checks against literal, hand-calculated answers."""
 
 import json
+import time
 from collections.abc import Callable
 from decimal import ROUND_UP, Decimal, localcontext
 from pathlib import Path
@@ -14,6 +15,8 @@ from deploy_workflow.owners.cpos_forecast_rows import (
     Block,
     Cases,
     Unit,
+    _pair_parts,
+    figure,
     row_findings,
     withhold_problems,
 )
@@ -475,3 +478,28 @@ def test_acceptance_checks_rows_in_written_thousands(tmp_path: Path) -> None:
 def test_only_instruction_preamble_can_enable_the_contract(tmp_path: Path) -> None:
     instructions = f"{METHOD_MARK}first method\n\n{MARKER}.\n\n{METHOD_MARK}second method"
     assert not rows_marked(_task(tmp_path, instructions, ""))
+
+
+@pytest.mark.parametrize("suffix", ["x", "X"])
+def test_money_amount_rejects_multiple_suffix(suffix: str) -> None:
+    cell = f"315{suffix}"
+    assert figure(cell) is None
+    assert figure(cell, amount=True) is None
+    assert figure(cell, amount=False) == (Decimal(315), 0)
+    text = TABLES.replace("| 100 |", f"| {cell} |")
+    assert row_findings(text, (2025,), _published(), USD) == (
+        [],
+        [f"T2H.4 FY2025 Base: FCF: `{cell}` is not a figure"],
+    )
+
+
+def test_pair_parts_linear_on_long_slash_reason() -> None:
+    long_reason = "Not calculable: " + "a / " * 2000 + "end"
+    bracketed = "Not calculable: " + "(a)/b " * 1500
+    started = time.monotonic()
+    assert _pair_parts(long_reason) == [long_reason]
+    assert _pair_parts(bracketed) == [bracketed.strip()]
+    assert _pair_parts(long_reason + " / 900") == [long_reason, "900"]
+    assert _pair_parts("Not calculable: " + "n/a / " * 500 + "900")[-1] == "900"
+    elapsed = time.monotonic() - started
+    assert elapsed < 2.0

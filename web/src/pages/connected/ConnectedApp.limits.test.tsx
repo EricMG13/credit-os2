@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 import { SelectField, carriedModules, stepOfField } from "./StartRun";
 import { moduleName, pathwayModules } from "./api";
-import { chooseControl } from "./start/testControls";
+import { confirmDraftChange, chooseControl } from "./start/testControls";
 import {
   context,
   file,
@@ -103,11 +103,11 @@ describe("connected run start: what an acceptance carries to", () => {
         : Promise.resolve(Response.json({ ...plan, cap: "50", items: cascade }));
     });
     render(<ConnectedApp path="/start" mode="live" />);
-    await acceptThenEdit("Edit purpose and modules");
+    await acceptThenEdit("Edit purpose");
     fireEvent.click(screen.getByRole("radio", { name: "Deep credit assessment" }));
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    await screen.findByRole("button", { name: "Submit, spend up to USD 50.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     expect(await limitBox()).not.toBeChecked();
     expect(approvalBox()).toBeDisabled();
   });
@@ -121,8 +121,8 @@ describe("connected run start: what an acceptance carries to", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(await limitBox()).toBeChecked();
     approve();
-    fireEvent.click(screen.getByRole("button", { name: "Submit, spend up to USD 30.00" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start run, up to USD 30.00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Review the run again before submitting.",
     );
@@ -193,7 +193,7 @@ describe("connected run start: what an acceptance carries to", () => {
     fireEvent.click(await limitBox());
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     typeDate();
     typeName();
@@ -451,7 +451,7 @@ describe("connected run start: readiness after going back, and repeated announce
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
-    expect(screen.getByText(/of 4 ready · Paid-run cap USD 50\.00$/)).toBeVisible();
+    expect(screen.getByText(/of 4 ready$/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     await screen.findByRole("heading", { name: "Documents" });
@@ -475,7 +475,7 @@ describe("connected run start: readiness after going back, and repeated announce
     fireEvent.click(screen.getByRole("button", { name: "Go back to Documents" }));
     fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     expect(rowOf("Purpose chosen")).toHaveTextContent("Not met");
     typeDate();
@@ -483,7 +483,7 @@ describe("connected run start: readiness after going back, and repeated announce
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Go back to Documents" }));
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     expect(rowOf("Purpose chosen")).toHaveTextContent("Not met");
   });
 
@@ -539,13 +539,13 @@ describe("connected run start: readiness after going back, and repeated announce
     expect(row).not.toHaveTextContent("Not met");
   });
 
-  it("says the cap is unavailable on the one line when the service sends none", async () => {
+  it("never shows a cap on the readiness count even when the service sends none", async () => {
     testingFetch(plan, undefined, {
       "/connected/context": { ...context, submission_caps_usd: {} },
     });
     render(<ConnectedApp path="/start" mode="live" />);
     await fillInputs();
-    expect(screen.getByText("1 of 5 ready · Cap unavailable")).toBeInTheDocument();
+    expect(screen.getByText("1 of 5 ready")).toBeInTheDocument();
   });
 
   it("leaves focus alone when the pressed button became a different control", async () => {

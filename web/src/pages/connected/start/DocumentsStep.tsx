@@ -1,6 +1,6 @@
 import { SectorRvBanner } from "./SectorRvBanner";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { File05, Folder } from "@untitledui/icons";
+import { File05, FileSearch02, Folder } from "@untitledui/icons";
 import { FileUpload } from "@/components/application/file-upload/file-upload-base";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -441,8 +441,9 @@ export function DocumentFields({
             Choose a folder
           </Button>
           <Button
-            color="secondary"
+            color="action-subtle"
             className={TARGET}
+            iconLeading={FileSearch02}
             aria-describedby={!view.canRead ? "run-inspect-hint" : undefined}
             isDisabled={!view.canRead || view.busy !== undefined}
             onPress={view.inspectDocuments}
@@ -458,7 +459,7 @@ export function DocumentFields({
               : "Optional. Continue reads the documents too."}
           </p>
         </div>
-        <p role="status" className="text-small text-text-small-strong empty:hidden">
+        <p role="status" className="text-small text-text-small-strong empty:sr-only">
           {view.read && view.documentRows.length > 0 ? (
             <span key={view.inspections}>
               {documentsRead(view.shownDocs.length, view.ignored.size, unreadShown(view))}
@@ -654,11 +655,21 @@ export function DocumentFields({
         />
       </div>
       {view.copy ? (
-        <Button color="secondary" className={TARGET} onPress={view.resetIssuer}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.resetIssuer}
+        >
           This is a different issuer
         </Button>
       ) : (
-        <Button color="secondary" className={TARGET} onPress={view.carryLatest}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.carryLatest}
+        >
           Use inputs from latest run
         </Button>
       )}

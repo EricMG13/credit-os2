@@ -11,10 +11,8 @@ import { readAccount } from "../pages/connected/account";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
-import { formatCapUsd } from "./opsData";
 
 type ContextSnapshot = {
-  caps: Record<string, string>;
   copilotModels?: Record<string, string[]>;
   runAccess?: RunAccess;
 };
@@ -44,17 +42,12 @@ function MarketFileShortcut() {
   );
 }
 
-/**
- * The Account-menu line. Where the service runs locally (the account read says `local`) there is
- * no passcode and no sign-in, so it names who sets the profile; until that read says so, and when
- * it fails, the Entra sentence stands.
- */
 function AccountSentence({ signIn }: { signIn: boolean }) {
   return signIn ? <SignedInSentence /> : <Sentence text={OFF_SENTENCE} />;
 }
 
 const OFF_SENTENCE =
-  "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
+  "Sign-in is off in this local session. Accounts and invites are managed when sign-in is on.";
 
 function Sentence({ text }: { text: string }) {
   return <p className="text-body text-[var(--cs-ink-secondary)]">{text}</p>;
@@ -67,7 +60,7 @@ function SignedInSentence() {
       text={
         value?.local === true
           ? "This device's profile is set by whoever starts the service."
-          : "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
+          : "Use the Account menu to see your profile or sign out. Admins invite people and reset passcodes in Settings, under Accounts."
       }
     />
   );
@@ -75,7 +68,7 @@ function SignedInSentence() {
 
 /**
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
- * runtime metadata, pathway USD caps, model configuration, and session permissions.
+ * runtime metadata, configured pathways, model configuration, and session permissions.
  */
 export function AdminConsole({
   mode,
@@ -105,7 +98,6 @@ export function AdminConsole({
       .then((result) => {
         if (controller.signal.aborted) return;
         setData({
-          caps: result.caps,
           copilotModels: result.copilotModels,
           runAccess: result.runAccess,
         });
@@ -132,7 +124,7 @@ export function AdminConsole({
     },
     {
       title: "Start a run",
-      description: "Inspect or submit governed analysis runs against configured pathway caps.",
+      description: "Inspect or submit governed analysis runs on configured pathways.",
       href: "/start",
       visible: !readOnly,
     },
@@ -157,7 +149,7 @@ export function AdminConsole({
         <div className="flex flex-col gap-1.5">
           <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Admin console</h1>
           <p className="reading-copy text-small text-text-small-strong">
-            Review run access, pathway spending caps, and model routing.
+            Review run access, configured pathways, and model routing.
           </p>
         </div>
         {signIn && mode === "live" && !readOnly && <MarketFileShortcut />}
@@ -165,8 +157,8 @@ export function AdminConsole({
 
       {readOnly && (
         <InlineLimitation tone="warning" label="Read-only preview">
-          This preview serves static reports without a writable run-start engine. Run submission and
-          profile elevation are disabled.
+          This preview serves static reports without a writable run-start engine. Run submission is
+          disabled.
         </InlineLimitation>
       )}
 
@@ -220,29 +212,27 @@ export function AdminConsole({
       </section>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <section aria-label="Pathway spending caps" className="cs-ops-card lg:col-span-7">
-          <h2 id="pathway-caps-title" className="mb-3 text-h4 font-semibold text-text-primary">
-            Pathway USD caps
+        <section aria-label="Configured pathways" className="cs-ops-card lg:col-span-7">
+          <h2 id="pathways-title" className="mb-3 text-h4 font-semibold text-text-primary">
+            Configured pathways
           </h2>
           {loading && !data ? (
             <Skeleton lines={5} />
           ) : (
             <div className="overflow-x-auto">
               <table
-                aria-labelledby="pathway-caps-title"
+                aria-labelledby="pathways-title"
                 className="w-full border-collapse text-left text-small"
               >
                 <thead>
                   <tr className="border-b border-[var(--cs-border)] text-caption text-text-small-strong">
                     <th className="py-2 pr-3 font-medium">Pathway</th>
                     <th className="px-3 py-2 text-right font-medium">Base modules</th>
-                    <th className="py-2 pl-3 text-right font-medium">Spending cap</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--cs-border)]">
                   {Object.entries(PATHWAYS).map(([id, pathway]) => {
                     const moduleCount = drawnModules(pathway.modules).length;
-                    const capText = formatCapUsd(data?.caps[id]);
                     return (
                       <tr key={id}>
                         <td className="py-2.5 pr-3 font-medium text-text-primary">
@@ -250,9 +240,6 @@ export function AdminConsole({
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-text-primary">
                           {id === "custom" ? "Analyst selection" : String(moduleCount)}
-                        </td>
-                        <td className="py-2.5 pl-3 text-right font-semibold tabular-nums whitespace-nowrap text-text-primary">
-                          {id === "custom" && capText !== "Unavailable" ? `≤ ${capText}` : capText}
                         </td>
                       </tr>
                     );
@@ -289,9 +276,7 @@ export function AdminConsole({
           </section>
 
           <section aria-label="Account and governance access" className="cs-ops-card-soft">
-            <h2 className="mb-2 text-h4 font-semibold text-text-primary">
-              Account &amp; passcode elevation
-            </h2>
+            <h2 className="mb-2 text-h4 font-semibold text-text-primary">Accounts and sign-in</h2>
             <AccountSentence signIn={signIn} />
           </section>
 

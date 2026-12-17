@@ -29,7 +29,13 @@ from types import MappingProxyType
 from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
-from deploy_vii.registry import dependencies
+from deploy_vii.registry import (
+    dependencies,
+    hybrid_dependencies,
+    hybrid_order,
+    is_audit_id,
+    is_layer_audit_id,
+)
 from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
 from deploy_workflow import sector_rv_refresh as srv
@@ -82,7 +88,7 @@ from deploy_workflow.model.handoff import (
     web_search_offered,
     web_source_issues,
 )
-from deploy_workflow.owners import cpos, cpos_custom, cpos_history, cpos_launch
+from deploy_workflow.owners import cpos, cpos_cp5_plan, cpos_custom, cpos_history, cpos_launch
 from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
@@ -155,6 +161,16 @@ _PENDING: dict[str, dict[str, tuple[str, int]]] = {}  # sid -> temporary name ->
 
 class Refused(ValueError):
     """The upload or request cannot be accepted; the message says why."""
+
+
+class CostRefused(Refused):
+    """A refusal whose message states a cost figure or cap. ``public`` is the figure-free text an
+    account that may not see costs is shown instead (ruling F-5: no UI price for any role). A
+    refusal is classed by this type where it is raised, never by what its text happens to say."""
+
+    def __init__(self, message: str, public: str = "") -> None:
+        super().__init__(message)
+        self.public = public
 
 
 class CapChanged(Refused):
@@ -1694,7 +1710,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         modules=answers["modules"] or None,
                         # What the launch will send at high effort: the launcher's own set
                         # (--balanced), so the summary and the launch compute one cap.
-                        high_modules=_high_modules(answers) if custom else (),
+                        high_modules=_high_modules(answers),
                         web_search=web_search_run(config, STANDING_RULING),
                         # The summary prepares in a temporary folder, so it names where the
                         # earlier runs are: the launcher's own `_engine` folder.
@@ -1903,6 +1919,7 @@ class ResumePlan:
     prior_history: tuple[dict[str, str], ...] = ()
     overflow_count: int = 0
     prior_handoffs: tuple[tuple[str, str], ...] = ()
+    resume_hybrid: cpos_launch.ResumeHybridPin | None = None
 
 
 def _fp_dir_accepted_fast(fp_dir: Path, *, require_sealed: bool = False) -> bool:
@@ -2092,6 +2109,8 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
     same = (
         prepared.plan.run == old_plan.run
         and prepared.plan.publish_forecast == old_plan.publish_forecast
+        and prepared.plan.cp5_hybrid == old_plan.cp5_hybrid
+        and prepared.plan.cp5_hybrid_mode == old_plan.cp5_hybrid_mode
         and prepared.plan.selection == old_plan.selection
         and prepared.plan.prior == old_plan.prior
         and prepared.plan.prior_runs == old_plan.prior_runs
@@ -2325,7 +2344,7 @@ def _legacy_attempt_source(
     layout: Layout, record: runs.Record, module_id: str, fingerprint: str
 ) -> tuple[str, Path] | None:
     """Trace a retained module to the approved run that originally accepted it."""
-    if module_id == "CP-NEWS":
+    if module_id == "CP-NEWS" or is_audit_id(module_id):
         return None
     seen = {record.id}
     while record.resumed_from and module_id in record.retained_modules:
@@ -2453,6 +2472,14 @@ def _module_task_sources(
     return module_sources(non_prior, module_id)
 
 
+def _task_plan(prepared: Prepared) -> tuple[tuple[str, ...], dict[str, set[str]]]:
+    producers = dependencies(prepared.ordered)
+    mode = cpos.effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    if mode is None:
+        return prepared.ordered, producers
+    return hybrid_order(prepared.ordered, mode=mode), hybrid_dependencies(producers, mode=mode)
+
+
 def _module_task_inputs_with_signal(
     prepared: Prepared,
     module_id: str,
@@ -2462,7 +2489,8 @@ def _module_task_inputs_with_signal(
 ) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
     sources, instructions = pinned
     accepted_bytes, producers = deps
-    supplied = {m: accepted_bytes[m] for m in prepared.ordered if m in producers[module_id]}
+    task_order, _ = _task_plan(prepared)
+    supplied = {m: accepted_bytes[m] for m in task_order if m in producers[module_id]}
     task_sources = _module_task_sources(prepared, module_id, sources, supplied, signal_root)
     if task_sources is None:
         return None
@@ -2509,6 +2537,92 @@ def _verify_signal_sets(
         raise Refused(str(exc)) from exc
 
 
+@dataclass(frozen=True)
+class _ReuseContext:
+    prepared: Prepared
+    task_order: tuple[str, ...]
+    producers: Mapping[str, set[str]]
+    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]]
+    req_root: Path
+    require_sealed: bool
+    check_fn: Callable[[cpos.HandoffTask, bytes], tuple[str, ...]]
+    expected_web_search: bool
+    expected_web_lookup: str
+    old_run_dir: Path
+    origin: tuple[Layout, runs.Record] | None
+
+
+def _reusable_module_handoff(
+    ctx: _ReuseContext,
+    module_id: str,
+    accepted_bytes: Mapping[str, bytes],
+) -> tuple[AcceptedHandoff, AdmittedSignalSet, bytes] | None:
+    _, instructions = ctx.pinned
+    layout_root = ctx.origin[0].root if ctx.origin else None
+    built = _module_task_inputs_with_signal(
+        ctx.prepared, module_id, ctx.pinned, (accepted_bytes, ctx.producers), layout_root
+    )
+    if built is None:
+        return None
+    task_sources, supplied, fp, expected_req = built
+    mod_dir = ctx.req_root / module_id
+    fp_dir = mod_dir / fp
+    if mod_dir.is_symlink() or fp_dir.is_symlink():
+        raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    loaded = (
+        _read_accepted_fp(
+            fp_dir, expected_req, module_id=module_id, require_sealed=ctx.require_sealed
+        )
+        if fp_dir.is_dir()
+        else None
+    )
+    if loaded is None:
+        return None
+    req_bytes, resp_bytes, review_bytes, comp_sha, chk_sha, bridge_sha, sig_sha, sig_set = loaded
+    task = cpos.HandoffTask(
+        ctx.prepared.plan.run,
+        module_id,
+        instructions[module_id],
+        MappingProxyType(task_sources),
+        MappingProxyType(supplied),
+        1,
+        (),
+        accepted=cpos.check_reads(ctx.task_order, ctx.producers, accepted_bytes, module_id),
+        prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
+    )
+    case_kind = ctx.prepared.plan.run.case_kind
+    if cpos._checked_task(
+        replace(task, feedback=request_notices(task)), resp_bytes, ctx.check_fn
+    ) or (
+        web_lookup_offered(ctx.expected_web_lookup, module_id, case_kind)
+        and not _verify_module_web_citations(
+            ctx.old_run_dir / "live",
+            module_id,
+            resp_bytes,
+            hosted_search=web_search_offered(ctx.expected_web_search, module_id, case_kind),
+        )
+    ):
+        return None
+    handoff = AcceptedHandoff(
+        module_id=module_id,
+        fingerprint=fp,
+        folder=fp_dir,
+        request_sha256=_sha256_bytes(req_bytes),
+        response_sha256=_sha256_bytes(resp_bytes),
+        review_sha256=_sha256_bytes(review_bytes),
+        compaction_sha256=comp_sha,
+        method_checks_sha256=chk_sha,
+        cash_bridge_sha256=bridge_sha,
+        signal_authority_sha256=sig_sha,
+    )
+    legacy_bad = (
+        ctx.origin is not None
+        and not sig_sha
+        and _verified_legacy_attempt(*ctx.origin, handoff) is None
+    )
+    return None if legacy_bad else (handoff, sig_set, resp_bytes)
+
+
 def _collect_reusable_accepted(
     old_run_dir: Path,
     prepared: Prepared,
@@ -2524,89 +2638,36 @@ def _collect_reusable_accepted(
     from it at any depth, and collection goes on (D1085)."""
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
-    producers = dependencies(prepared.ordered)
+    task_order, producers = _task_plan(prepared)
     check_fn = checker(prepared.layout)
     req_root = old_run_dir / "requests"
     if req_root.is_symlink():
         raise Refused("The earlier run's request artifacts contain a symbolic link.")
     layout_root = origin[0].root if origin else None
     require_sealed = origin is None and _run_requires_signal_seal(req_root)
+    ctx = _ReuseContext(
+        prepared=prepared,
+        task_order=task_order,
+        producers=producers,
+        pinned=(sources, instructions),
+        req_root=req_root,
+        require_sealed=require_sealed,
+        check_fn=check_fn,
+        expected_web_search=expected_web_search,
+        expected_web_lookup=expected_web_lookup,
+        old_run_dir=old_run_dir,
+        origin=origin,
+    )
     accepted_bytes: dict[str, bytes] = {}  # only the reused modules
     accepted_list: list[AcceptedHandoff] = []
     accepted_signal_sets: list[AdmittedSignalSet] = []
-    case_kind = prepared.plan.run.case_kind
-    for module_id in prepared.ordered:
-        if any(m in prepared.ordered and m not in accepted_bytes for m in producers[module_id]):
+    for module_id in task_order:
+        if any(m in task_order and m not in accepted_bytes for m in producers[module_id]):
             continue  # reads a module that is not reused: never built on a missing upstream
-        built = _module_task_inputs_with_signal(
-            prepared, module_id, (sources, instructions), (accepted_bytes, producers), layout_root
-        )
-        if built is None:
+        reused = _reusable_module_handoff(ctx, module_id, accepted_bytes)
+        if reused is None:
             continue
-        task_sources, supplied, fp, expected_req = built
-        mod_dir = req_root / module_id
-        fp_dir = mod_dir / fp
-        if mod_dir.is_symlink() or fp_dir.is_symlink():
-            raise Refused("The earlier run's request artifacts contain a symbolic link.")
-        if not fp_dir.is_dir():
-            continue
-        loaded = _read_accepted_fp(
-            fp_dir, expected_req, module_id=module_id, require_sealed=require_sealed
-        )
-        if loaded is None:
-            continue
-        (
-            req_bytes,
-            resp_bytes,
-            review_bytes,
-            comp_sha,
-            chk_sha,
-            bridge_sha,
-            sig_sha,
-            sig_set,
-        ) = loaded
-        task = cpos.HandoffTask(
-            prepared.plan.run,
-            module_id,
-            instructions[module_id],
-            MappingProxyType(task_sources),
-            MappingProxyType(supplied),
-            1,
-            (),
-            accepted=cpos.check_reads(prepared.ordered, producers, accepted_bytes, module_id),
-            prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
-        )
-        if cpos._checked_handoff(
-            replace(task, feedback=request_notices(task)), resp_bytes, check_fn
-        ):
-            continue
-        if web_lookup_offered(expected_web_lookup, module_id, case_kind) and not (
-            _verify_module_web_citations(
-                old_run_dir / "live",
-                module_id,
-                resp_bytes,
-                hosted_search=web_search_offered(expected_web_search, module_id, case_kind),
-            )
-        ):
-            continue
-        handoff = AcceptedHandoff(
-            module_id=module_id,
-            fingerprint=fp,
-            folder=fp_dir,
-            request_sha256=_sha256_bytes(req_bytes),
-            response_sha256=_sha256_bytes(resp_bytes),
-            review_sha256=_sha256_bytes(review_bytes),
-            compaction_sha256=comp_sha,
-            method_checks_sha256=chk_sha,
-            cash_bridge_sha256=bridge_sha,
-            signal_authority_sha256=sig_sha,
-        )
-        if (
-            origin is not None
-            and not sig_sha
-            and _verified_legacy_attempt(*origin, handoff) is None
-        ):
-            continue
+        handoff, sig_set, resp_bytes = reused
         accepted_list.append(handoff)
         accepted_signal_sets.append(sig_set)
         accepted_bytes[module_id] = resp_bytes
@@ -2619,13 +2680,37 @@ def _collect_reusable_accepted(
     return accepted_list
 
 
+def _module_estimate_usd(
+    module_id: str,
+    audits: set[str],
+    high_set: set[str],
+    fan_in: Mapping[str, set[str]],
+) -> Decimal:
+    if module_id in audits:
+        figures = MODULE_ESTIMATE_USD["CP-5"]
+        figure = figures.high if module_id in high_set else figures.medium
+    else:
+        figures = MODULE_ESTIMATE_USD[module_id]
+        figure = figures.high if module_id in high_set else figures.medium
+        if module_id == "CP-5":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP5_MEASURED_HANDOFFS
+        elif module_id == "CP-8":
+            figure = figure * len(fan_in[module_id]) / cpos_custom.CP8_MEASURED_HANDOFFS
+    return figure.quantize(cpos_custom.CENT, rounding=ROUND_HALF_UP)
+
+
 def _estimate_remaining(
     old_record: runs.Record,
-    ordered: tuple[str, ...],
+    prepared: Prepared,
     remaining: tuple[str, ...],
     balanced: bool,
 ) -> Decimal | None:
-    if old_record.model != DEFAULT_MODEL or not all(m in MODULE_ESTIMATE_USD for m in remaining):
+    ordered = prepared.ordered
+    mode = cpos.effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    audits = {aid for aid, _ in cpos_cp5_plan.audit_targets(ordered, mode)} if mode else set()
+    if old_record.model != DEFAULT_MODEL or not all(
+        m in MODULE_ESTIMATE_USD or m in audits for m in remaining
+    ):
         return None
     if not remaining:
         return Decimal("0.00")
@@ -2634,17 +2719,13 @@ def _estimate_remaining(
         if old_record.effort == "high"
         else (set(BALANCED_HIGH_MODULES) if balanced else set())
     )
+    if mode is not None:
+        high_set.update(cpos_cp5_plan.high_audits(ordered, high_set, mode))
     fan_in = dependencies(ordered)
-    total = Decimal("0.00")
-    for module_id in remaining:
-        figures = MODULE_ESTIMATE_USD[module_id]
-        figure = figures.high if module_id in high_set else figures.medium
-        if module_id == "CP-5":
-            figure = figure * len(fan_in[module_id]) / cpos_custom.CP5_MEASURED_HANDOFFS
-        elif module_id == "CP-8":
-            figure = figure * len(fan_in[module_id]) / cpos_custom.CP8_MEASURED_HANDOFFS
-        total += figure.quantize(cpos_custom.CENT, rounding=ROUND_HALF_UP)
-    return total
+    return sum(
+        (_module_estimate_usd(m, audits, high_set, fan_in) for m in remaining),
+        Decimal("0.00"),
+    )
 
 
 def _compute_resume_budget(
@@ -2654,15 +2735,17 @@ def _compute_resume_budget(
     balanced: bool,
     cap_ceiling: Decimal,
 ) -> tuple[Decimal | None, Decimal, str]:
-    estimated_remaining = _estimate_remaining(old_record, prepared.ordered, remaining, balanced)
+    estimated_remaining = _estimate_remaining(old_record, prepared, remaining, balanced)
     if old_record.pathway == CUSTOM:
         if prepared.estimate is None:
             raise Refused("the launcher gave no estimate for this custom selection")
         fresh_cap = Decimal(prepared.estimate.cap)
         if fresh_cap > cap_ceiling:
-            raise Refused(
+            raise CostRefused(
                 "The custom selection's spending cap now exceeds the earlier run's cap; "
-                "start a new run from these files instead."
+                "start a new run from these files instead.",
+                "This run's limit configuration changed and needs review. "
+                "Start a new run from these files instead.",
             )
         return (
             estimated_remaining,
@@ -2716,6 +2799,7 @@ class _ResumeDigestInput:
     reference_portfolio_files: tuple[tuple[str, str], ...]
     prior_handoffs: tuple[tuple[str, str], ...] = ()
     preset_modules: tuple[str, ...] | None = None
+    resume_hybrid: cpos_launch.ResumeHybridPin | None = None
 
 
 def _resume_digest(data: _ResumeDigestInput) -> str:
@@ -2750,6 +2834,8 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         payload["newest_document_date"] = data.newest_document_date
     if data.preset_modules is not None:
         payload["preset_modules"] = list(data.preset_modules)
+    if data.resume_hybrid is not None:
+        payload["cp5_hybrid"] = data.resume_hybrid
     text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return _sha256_bytes(text.encode("ascii"))
 
@@ -2787,7 +2873,7 @@ def _read_old_plan(old_run_dir: Path) -> cpos.HandoffPlan:
     if workflow_path.is_symlink():
         raise Refused("The earlier run's workflow.json is a symbolic link.")
     try:
-        old_plan = cpos.HandoffPlan.model_validate_json(_read_regular_bytes(workflow_path))
+        old_plan = cpos.HandoffPlan.validate_historical_json(_read_regular_bytes(workflow_path))
     except (ValueError, Refused) as err:
         raise Refused("The earlier run's workflow.json could not be read.") from err
     if (
@@ -2843,18 +2929,47 @@ def _prepare_resume_candidate(
             cap=None if custom else cap_ceiling,
             modules=old_record.modules or None,
             approved_preset_modules=old_record.preset_modules,
-            high_modules=high_modules if custom else (),
+            high_modules=high_modules,
             web_search=web_search_run(config, STANDING_RULING),
             workspace=layout.engine,
             approved_history=prior_arg,
             refresh_rv=False,
             signal_root=layout.root,
+            resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
         shown = _without_path(str(err), layout.runs / old_record.id)
         raise Refused(_without_path(shown, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
+
+
+def _collect_live_web_files(
+    old_run_dir: Path,
+    prepared: Prepared,
+    exp_lookup: str,
+    require_search_counts: bool,
+) -> tuple[tuple[str, str], ...]:
+    live_dir = old_run_dir / "live"
+    lookup_modules = web_lookup_modules(prepared.ordered, exp_lookup, prepared.plan.run.case_kind)
+    has_web_module = any(module in WEB_LOOKUP_MODULES for module in prepared.ordered)
+    if not (
+        require_search_counts
+        or lookup_modules
+        or (has_web_module and os.path.lexists(live_dir / "web"))
+    ):
+        return ()
+    verified = _verify_live_web_folder(
+        live_dir,
+        require_search_counts=require_search_counts,
+        required_modules=tuple(m for m in prepared.ordered if m in WEB_LOOKUP_MODULES),
+    )
+    if verified is None:
+        raise Refused(
+            "The earlier run's web lookup artifacts are missing or invalid; "
+            "start a new run from these files instead."
+        )
+    return verified
 
 
 def _build_resume_plan(
@@ -2879,30 +2994,12 @@ def _build_resume_plan(
         expected_web_lookup=exp_lookup,
         origin=(layout, old_record),
     )
-    live_web_files: tuple[tuple[str, str], ...] = ()
-    live_dir = old_run_dir / "live"
-    lookup_modules = web_lookup_modules(prepared.ordered, exp_lookup, prepared.plan.run.case_kind)
-    if (
-        require_search_counts
-        or lookup_modules
-        or (
-            any(module in WEB_LOOKUP_MODULES for module in prepared.ordered)
-            and os.path.lexists(live_dir / "web")
-        )
-    ):
-        verified = _verify_live_web_folder(
-            live_dir,
-            require_search_counts=require_search_counts,
-            required_modules=tuple(m for m in prepared.ordered if m in WEB_LOOKUP_MODULES),
-        )
-        if verified is None:
-            raise Refused(
-                "The earlier run's web lookup artifacts are missing or invalid; "
-                "start a new run from these files instead."
-            )
-        live_web_files = verified
+    live_web_files = _collect_live_web_files(
+        old_run_dir, prepared, exp_lookup, require_search_counts
+    )
     reused = {h.module_id for h in accepted_list}
-    remaining = tuple(m for m in prepared.ordered if m not in reused)
+    task_order, _ = _task_plan(prepared)
+    remaining = tuple(m for m in task_order if m not in reused)
     est_rem, fresh_cap, est_note = _compute_resume_budget(
         old_record, prepared, remaining, balanced, cap_ceiling
     )
@@ -2930,6 +3027,7 @@ def _build_resume_plan(
             "pathway": prepared.prior.pathway,
         }
     )
+    resume_hybrid = (prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
     digest_value = _resume_digest(
         _ResumeDigestInput(
             resumed_from=old_record.id,
@@ -2948,6 +3046,7 @@ def _build_resume_plan(
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=old_record.preset_modules,
+            resume_hybrid=resume_hybrid,
         )
     )
     return ResumePlan(
@@ -2980,6 +3079,7 @@ def _build_resume_plan(
         web_search=exp_search,
         digest=digest_value,
         prior_handoffs=prior_handoffs,
+        resume_hybrid=resume_hybrid,
     )
 
 
@@ -3221,6 +3321,10 @@ def _copy_resume_trees(
     _require_plain_dir(old_run, "earlier run folder")
     _require_plain_dir(old_run / "requests", "earlier requests folder")
     targets.run_stage.mkdir(parents=True)
+    if plan.resume_hybrid is not None:
+        (targets.run_stage / cpos_launch.RESUME_HYBRID_PIN).write_text(
+            json.dumps(plan.resume_hybrid), encoding="utf-8"
+        )
     _stage_accepted_handoffs(targets.run_stage, plan.accepted)
     if plan.live_web_files:
         old_live = old_run / "live"
@@ -3376,6 +3480,7 @@ def _read_staged_live_web(run_dir: Path) -> tuple[tuple[str, str], ...]:
 
 def _validate_staged_run_children(run_dir: Path) -> None:
     run_children = {entry.name: entry for entry in run_dir.iterdir()}
+    run_children.pop(cpos_launch.RESUME_HYBRID_PIN, None)  # verified by read_resume_hybrid
     if not run_children.keys() <= {"requests", "live"} or "requests" not in run_children:
         raise Refused("unexpected entry in staged run folder")
     if any(entry.is_symlink() or not entry.is_dir() for entry in run_children.values()):
@@ -3437,6 +3542,7 @@ def _staged_prior_handoffs(
 class StagedResumeApproval:
     digest: str
     legacy_signal_origins: dict[str, LegacySignalOrigin]
+    resume_hybrid: cpos_launch.ResumeHybridPin | None
 
 
 def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
@@ -3464,6 +3570,26 @@ def _staged_signal_origins(
     return origins
 
 
+def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.ResumeHybridPin:
+    """Recover the older approval only from agreeing parent records and staged audit receipts."""
+    parent = layout.runs / record.resumed_from
+    _require_plain_dir(parent, "earlier run folder")
+    plan = _read_old_plan(parent)
+    hybrid, mode = plan.cp5_hybrid, plan.cp5_hybrid_mode
+    identity = json.loads(_read_regular_bytes(parent / "identity.json"))
+    if not isinstance(identity, dict) or (
+        identity.get("cp5_hybrid", False) is not hybrid
+        or identity.get("cp5_hybrid_mode") != mode
+        or mode == "layer"
+        or any(
+            is_layer_audit_id(module) or (not hybrid and is_audit_id(module))
+            for module in record.retained_modules
+        )
+    ):
+        raise Refused("The earlier run's CP-5 contract does not match its approved audit records.")
+    return hybrid, mode
+
+
 def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
     """Verify staged inputs and retain the origin of each legacy attempt bound by the digest."""
     _require_run_id(record.id)
@@ -3478,10 +3604,10 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     refuse_deactivated(record.pathway)
     if record.pathway == CUSTOM:
         if not custom_cap_ok(record.cap):
-            raise Refused("invalid custom cap")
+            raise CostRefused("invalid custom cap")
     else:
         if not record.cap:
-            raise Refused("missing cap")
+            raise CostRefused("missing cap")
         runs.cap_of(record)
     _require_plain_dir(drop, "staged drop")
     context_raw = _read_regular_bytes(drop / _CONTEXT_NAME)
@@ -3508,6 +3634,7 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     live_web_files = _read_staged_live_web(run_dir)
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
+    resume_hybrid = cpos_launch.read_resume_hybrid(run_dir)
     digest = _resume_digest(
         _ResumeDigestInput(
             resumed_from=record.resumed_from,
@@ -3526,9 +3653,12 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=record.preset_modules,
+            resume_hybrid=resume_hybrid,
         )
     )
-    return StagedResumeApproval(digest, origins)
+    if resume_hybrid is None and digest == record.digest:
+        resume_hybrid = _predecessor_resume_pin(layout, record)
+    return StagedResumeApproval(digest, origins, resume_hybrid)
 
 
 _MAX_RUN_LOCAL_COUNT = 50

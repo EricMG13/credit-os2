@@ -1,7 +1,7 @@
 // Signal in the connected app: the Signal screens on the service's snapshot. The page sits at the
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { CrossFade } from "@/motion/CrossFade";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
@@ -64,26 +64,19 @@ async function readWatchlists(signal: AbortSignal) {
 
 function CompanionsProvider({
   readOnly,
-  profileRevision,
   children,
 }: {
   readOnly: boolean;
-  profileRevision: number;
   children: React.ReactNode;
 }) {
-  const [selection, select] = useState({ revision: profileRevision, value: "" });
-  const scope =
-    selection.revision !== profileRevision ||
-    (readOnly && selection.value.startsWith("watchlistId="))
-      ? ""
-      : selection.value;
+  const [selection, select] = useState("");
+  const scope = readOnly && selection.startsWith("watchlistId=") ? "" : selection;
   const reads = useMemo(
     () => ({
-      profileRevision,
       lists: (signal: AbortSignal) => (readOnly ? Promise.resolve([]) : readWatchlists(signal)),
       base: (signal: AbortSignal) => request<CompanionReply>(runChangesPath, { signal }),
     }),
-    [readOnly, profileRevision],
+    [readOnly],
   );
   const lists = useResource(reads.lists);
   const base = useResource(reads.base);
@@ -110,7 +103,7 @@ function CompanionsProvider({
     scope,
     options,
     onScopeChange: (value) => {
-      select({ revision: reads.profileRevision, value: value === "all" ? "" : value });
+      select(value === "all" ? "" : value);
     },
     scopeIssuerKeys: scope ? (keys ?? (current.value === undefined ? null : [])) : null,
     runChanges: current.value?.runChanges ?? [],
@@ -191,13 +184,7 @@ function useLogos(): LiveLogos {
   return logos;
 }
 
-export function SignalLive({
-  profileRevision = 0,
-  readOnly = false,
-}: {
-  profileRevision?: number;
-  readOnly?: boolean;
-}) {
+export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
   const route = useHashRoute();
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
@@ -212,13 +199,6 @@ export function SignalLive({
     }),
     [rawActions, logos],
   );
-  const lastProfileRevision = useRef(profileRevision);
-  useEffect(() => {
-    if (lastProfileRevision.current === profileRevision) return;
-    lastProfileRevision.current = profileRevision;
-    logos.reset();
-    actions.refresh();
-  }, [actions, logos, profileRevision]);
   const quickItems = useMemo<PaletteDestination[]>(() => {
     if (source === null) return [];
     const slice = readSlice(source.signal);
@@ -273,7 +253,7 @@ export function SignalLive({
             <SignalAsOfContext value={asOf}>
               <SignalLogosContext value={logos}>
                 <SignalLibraryProvider route={route}>
-                  <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
+                  <CompanionsProvider readOnly={readOnly}>
                     <SourceContext value={source}>
                       {place.matched.route.render(place.matched.params)}
                     </SourceContext>

@@ -18,6 +18,7 @@ from unittest.mock import patch
 import pytest
 
 from deploy_workflow.cp2_scorecard import Assessment, FactorScore
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -33,7 +34,9 @@ LOCAL = Principal(None, "local_user")
 PREVIEW = Principal(None, "preview")
 PRECISE_AMOUNT = "1234567890.012345678901234567890"
 # Captured from the approved base (728a28f3e) using these same publication bytes.
-LIVE_WIRE = "8cc263a3b2ebac88e39b0f1dfde8a19b46e9d7431a1487cf76c2af442cdc7d2f"
+# Re-pinned 2026-12-15 (#662 rewrote proof/handoffs/CP-2A.md and CP-2G.md): the only decoded change
+# against 8a4a3834a is the sha256 of trace operands 8 (CP-2A) and 9 (CP-2G), the new file hashes.
+LIVE_WIRE = "6f4e5216f1509e5288a5a14e717e2a6802b27880aa16c767d193523d3d03c692"
 
 
 class _JsonCache:
@@ -409,9 +412,9 @@ def test_persistent_hook_is_disabled_for_preview_and_readonly(published, preview
 @pytest.mark.parametrize(
     ("mode", "digest"),
     [
-        ("preview", "274b3e8b799262b90ba2fa0770f55962951ecba4a120f1bb93b08a0ec5b61f4b"),
-        ("model-excluded", "08dd1ed7925e3a94febdb29c3032310e390cbe2332cd6307bc016dcbce8db2e4"),
-        ("withheld", "fd52fe1823fd2edb8e6d953d69bab4f5ef31e5901d2f77bb9643b3e97f0fce42"),
+        ("preview", "c5f2c125ed86744cfa3328c78535a91f97b6dccd5bef9818b7f18d3067bd08ac"),
+        ("model-excluded", "74bf3d22063be9e376b7a0126bb179d22d5e8e6664679e79daf809b306a6c8c5"),
+        ("withheld", "2c19bb0010ea7c6669faf099a820a2b1c40128f1a083d7f01167aa7cad939f3d"),
     ],
 )
 def test_dynamic_modes_match_approved_base(published, mode, digest):
@@ -541,3 +544,101 @@ assert live.extractor_version() == baseline
         check=True,
         timeout=30,
     )
+
+
+def _publish_sqlite(layout: Layout, snapshot: dict) -> Path:
+    directory = layout.engine / "library"
+    writes = []
+    for entry in snapshot["catalogue"]["real"]:
+        folder = entry["id"]
+        run = snapshot["workspace"]["runs"][folder]
+        outputs = {
+            oid: val
+            for oid, val in snapshot["workspace"]["outputs"].items()
+            if val["run"] == folder
+        }
+        hashes = {out["sha256"] for out in outputs.values()}
+        handoffs = {
+            sha: val for sha, val in snapshot["workspace"]["handoffs"].items() if sha in hashes
+        }
+        row: library_store.RunRow = {
+            "folder": folder,
+            "run_key": folder,
+            "issuer_key": run["issuerKey"],
+            "issuer_name": entry["name"],
+            "as_of": entry["date"],
+            "pathway": run.get("pathway"),
+            "publication_verified": int(bool(run.get("publicationVerified"))),
+            "latest": 1,
+            "delivery_sha256": "1" * 64,
+            "workflow_sha256": "2" * 64,
+            "completion_sha256": "3" * 64,
+            "run_fingerprint_sha256": "4" * 64,
+            "catalogue_json": json.dumps(entry),
+            "run_summary_json": json.dumps(
+                {k: v for k, v in run.items() if k not in {"modules", "evidence"}}
+            ),
+            "not_assessable_json": "[]",
+            "delivered_with_gaps_json": "[]",
+            "updated_at": NOW.isoformat(),
+        }
+        payload = {
+            "run": run,
+            "outputs": outputs,
+            "handoffs": handoffs,
+            "inputs": {},
+            "chips": {},
+            "catalogue": entry,
+        }
+        writes.append(library_store.RunWrite(row, payload))
+    with closing(library_store.open_db(directory, create=True)) as db:
+        library_store.rebuild_atomic(
+            db,
+            runs=writes,
+            meta_updates={
+                "models_json": json.dumps(snapshot["workspace"]["models"]),
+                "catalogue_order_json": json.dumps(
+                    [entry["id"] for entry in snapshot["catalogue"]["real"]]
+                ),
+            },
+        )
+    (directory / "data.js").unlink()
+    return directory
+
+
+def test_sqlite_load_populates_and_hits_intrinsic_cache(published, monkeypatch):
+    layout, snapshot = published
+    _publish_sqlite(layout, snapshot)
+    cache = _JsonCache()
+    deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=cache)
+    with closing(live.SignalProjectionReader()) as reader:
+        cold = live.build_live_universe(deps, LOCAL, reader)
+        assert (cache.reads, cache.writes) == (2, 2)
+
+        def fail_sqlite_read(*_args, **_kwargs):
+            pytest.fail("warm intrinsic_cache fell back to SQLite run_cache deserialization")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(library_store, "get_cached", fail_sqlite_read)
+            patch.setattr(live, "extract_run_intrinsic", fail_sqlite_read)
+            warm = live.build_live_universe(deps, LOCAL, reader)
+        assert warm == cold
+        assert (cache.reads, cache.writes) == (4, 2)
+
+        # A fresh in-memory cache reads from SQLite run_cache once, then warms intrinsic_cache.
+        fresh_cache = _JsonCache()
+        fresh_deps = live.LiveDeps(layout, clock=lambda: NOW, intrinsic_cache=fresh_cache)
+        with monkeypatch.context() as patch:
+            patch.setattr(live, "extract_run_intrinsic", fail_sqlite_read)
+            restarted = live.build_live_universe(fresh_deps, LOCAL, reader)
+            assert (fresh_cache.reads, fresh_cache.writes) == (2, 2)
+            patch.setattr(library_store, "get_cached", fail_sqlite_read)
+            assert live.build_live_universe(fresh_deps, LOCAL, reader) == restarted
+        assert (fresh_cache.reads, fresh_cache.writes) == (4, 2)
+
+        ro_cache = _JsonCache()
+        ro_deps = live.LiveDeps(layout, clock=lambda: NOW, read_only=True, intrinsic_cache=ro_cache)
+        live.build_live_universe(ro_deps, LOCAL, reader)
+        live.build_live_universe(deps, PREVIEW, reader)
+        assert (ro_cache.reads, ro_cache.writes) == (0, 0)
+        assert (cache.reads, cache.writes) == (4, 2)

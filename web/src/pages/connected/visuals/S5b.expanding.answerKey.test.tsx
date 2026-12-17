@@ -233,7 +233,7 @@ it("keeps dated ratings initially closed and preserves the median and weighted t
   await section.toggle(false);
 });
 
-it("starts the enabled OLS trace collapsed and preserves the computed badge, caption and operands", async () => {
+it("starts the enabled OLS trace collapsed without a computed badge and keeps operands", async () => {
   render(
     <ScatterAndCurveView
       rows={[1, 2, 3, 4, 5].map((n) => ({
@@ -252,11 +252,9 @@ it("starts the enabled OLS trace collapsed and preserves the computed badge, cap
   );
   fireEvent.change(screen.getByLabelText("X axis"), { target: { value: "rec.credit_score" } });
   expect(screen.queryByText("OLS fit Trace")).toBeNull();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Show OLS fit (computed)" }));
-  const section = disclosure(/^computed R²: 0\.50 · n = 5 · OLS fit Trace$/u);
-  expect(within(section.trigger).getByText("computed", { exact: true })).toHaveClass(
-    "cs-cov-computed",
-  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show OLS fit" }));
+  const section = disclosure(/^R²: 0\.50 · n = 5 · OLS fit Trace$/u);
+  expect(within(section.trigger).queryByText("computed")).toBeNull();
   await section.toggle(true);
   expect(section.content.getByText("Slope -1/5 · Intercept 4/5")).toBeVisible();
   expect(section.content.getByText("Issuer 1 · 2/5 bps above line")).toBeVisible();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Alert, Callout } from "@/components/alert/Alert";
+import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
 import { CleanEmptyState, CleanErrorState } from "../../clean-sheet/Limitations";
@@ -167,7 +168,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
 
   const preview = Boolean(index.preview);
   const hideScopes = readOnly || preview;
-  const { watchlists, canPin, isPinned, toggle, pending, error } = usePinnedIssuers({
+  const { watchlists, canPin, isPinned, toggle, pending, error, clearError } = usePinnedIssuers({
     watchlists: index.watchlists,
     readOnly,
     preview,
@@ -251,7 +252,17 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
           <span>{DESK_NOTICE}</span>
         </div>
       )}
-      {error && !hideScopes && <Alert tone="error" title={error} />}
+      {error && !hideScopes && (
+        <Alert
+          tone="error"
+          title={error}
+          action={
+            <Button size="sm" color="secondary" onPress={clearError}>
+              Dismiss
+            </Button>
+          }
+        />
+      )}
       <LibraryFilterBar
         choices={choices}
         fields={LIBRARY_FIELDS}

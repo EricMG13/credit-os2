@@ -1183,6 +1183,16 @@ def test_progress_reads_two_running_modules():
     assert stopped.stop == "provider"
 
 
+@pytest.mark.parametrize("start", ["launch_started", "module_started", "delivery_started"])
+def test_ak9_a_relaunch_clears_the_previous_causal_module(start):
+    stop = {"event": "stopped", "reason": "checker", "module": "CP-1"}
+    assert progress([stop]).stopped_module == "CP-1"
+    relaunched = progress([stop, {"event": start, "module": "CP-1A"}])
+    assert relaunched.stop is None
+    assert relaunched.stopped_module is None
+    assert not relaunched.stopped_module_recorded
+
+
 def test_what_a_killed_launch_left_running_ends_at_the_next_launch_not_at_a_repeated_module():
     """A killed launch writes no `stopped`. The relaunch's `launch_started` ends the two modules
     it left running; the relaunch then starts modules the log already has, CP-1 and CP-1A both
@@ -2490,6 +2500,57 @@ def test_a_halt_reported_while_the_ledger_check_waits_for_its_lock_stops_the_cal
     _released_unsent(executor, tmp_path / "live", "halt")
 
 
+@pytest.mark.parametrize("own_revoked", [False, True])
+def test_peer_halt_during_dispatch_authority_check(tmp_path, monkeypatch, own_revoked):
+    from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+
+    entered, halted = threading.Event(), threading.Event()
+    admitted = AdmittedSignalSet(
+        "store", (AdmittedSignalItem(1, "news", "https://n.test/story", False, 1, 1),)
+    )
+
+    def verify(found):
+        if own_revoked and halted.is_set() and found == admitted:
+            raise cpos.SignalAuthorityRevoked("signal_ai_revoked")
+
+    executor = HandoffExecutor(
+        tmp_path,
+        adapter=_NeverCalled(),
+        check=lambda _task, _raw: (),
+        cap_usd=Decimal(20),
+        events=tmp_path,
+        admitted_signal=admitted,
+        signal_authority_verifier=verify,
+    )
+    board = cpos._Board(("CP-1", "CP-1A"), {})
+    task = _task("CP-1", lambda: board.proceed("CP-1"))
+    original_verify, original_release = executor._verify_signal_authority, Budget.release
+    released = []
+
+    def slow_verify(task, *args):
+        if not args:
+            entered.set()
+            assert halted.wait(WAIT)
+        original_verify(task, *args)
+
+    def release(budget, call_id):
+        released.append(call_id)
+        return original_release(budget, call_id)
+
+    monkeypatch.setattr(executor, "_verify_signal_authority", slow_verify)
+    monkeypatch.setattr(Budget, "release", release)
+    worker, result = _in_thread(lambda: executor(task))
+    assert entered.wait(WAIT)
+    board.report("CP-1A", LedgerStop("peer stopped"))
+    halted.set()
+    worker.join(WAIT)
+    (error,) = result
+    assert type(error) is (cpos.SignalAuthorityRevoked if own_revoked else ModuleHalted)
+    assert _turns(tmp_path).count(("turn_not_sent", "CP-1", 1)) == 1
+    assert len(released) == 1
+    _released_unsent(executor, tmp_path, "halt")
+
+
 class _NotSent:
     """The adapter reports the exchange was never sent (a rate limit before the request left)."""
 
@@ -2710,36 +2771,42 @@ def test_a_halted_modules_unreleased_hold_is_noted_on_the_launchs_failure(case, 
 # ---------------------------------------------------------------- the launcher's setting
 
 
-def test_the_default_is_no_limit_and_fewer_is_asked_for():
-    """Unset, a live run has no limit on the modules in flight; the flag or variable asks for fewer
-    (docs/rulings/2026-12-14-start-when-ready.md). `run_handoffs` keeps its own default of one."""
+def test_the_default_is_one_at_a_time_and_parallel_is_opted_in():
+    """Unset, a live run keeps one module at a time (REM-D4); the flag or variable asks for
+    parallel execution (2..4) or no limit (``run_live_handoffs(..., module_width=None)``)."""
     import inspect
 
     from deploy_workflow.owners import cpos
 
     width = cpos_launch.module_width
-    assert width(None, {}) is None
-    assert width(None, {cpos_launch.PARALLEL_VARIABLE: " "}) is None
+    assert cpos.MODULE_WIDTH == 1
+    assert width(None, {}) == 1
     assert inspect.signature(cpos.run_handoffs).parameters["width"].default == 1
-    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default is None
+    assert inspect.signature(cpos.run_live_handoffs).parameters["module_width"].default == 1
     assert width(None, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 1
     assert width(None, {cpos_launch.PARALLEL_VARIABLE: "2"}) == 2
     assert width(3, {cpos_launch.PARALLEL_VARIABLE: "1"}) == 3
-    for bad in ("0", "5", "two", "-1", "1.5"):
+    for bad in ("", " ", "   ", "0", "5", "two", "-1", "1.5"):
         with pytest.raises(cpos_launch.LaunchRefused, match="whole number from 1 to 4"):
             width(None, {cpos_launch.PARALLEL_VARIABLE: bad})
+    for bad_asked in (True, False, 0, 5):
+        with pytest.raises(cpos_launch.LaunchRefused, match="--parallel-modules"):
+            width(bad_asked, {})  # type: ignore[arg-type]
+    for bad_width in (True, False):
+        with pytest.raises(ValueError, match="cpos_width"):
+            cpos._check_width(bad_width)
     parser = cpos_launch._parser()
     base = ["--context", "c", "--sources", "s", "--config", CONFIG]
     assert parser.parse_args(base).parallel_modules is None
     assert parser.parse_args([*base, "--parallel-modules", "2"]).parallel_modules == 2
     with pytest.raises(SystemExit):
         parser.parse_args([*base, "--parallel-modules", "5"])
-    for text in (cpos_launch.parallel_line(None, False), parser.format_help()):
-        assert "no limit" in text
+    assert "no limit" in cpos_launch.parallel_line(None, False)
+    assert "default 1 (one at a time)" in parser.format_help()
     assert "None" not in cpos_launch.parallel_line(None, False)
     assert "None" not in cpos_launch.parallel_line(None, True)
     [action] = [a for a in parser._actions if "--parallel-modules" in a.option_strings]
-    assert "no limit" in (action.help or "")
+    assert "default 1 (one at a time)" in (action.help or "")
     assert "None" not in (action.help or "")
     assert list(action.choices or ()) == [1, 2, 3, 4]
 
@@ -2816,10 +2883,6 @@ def _launched(root: Path, width: str | None, monkeypatch) -> dict[str, str]:
 
 
 RETAINED_LINE = "Parallel: one module at a time: the plan has retained handoffs"
-NO_LIMIT_LINE = (
-    "Parallel: no limit; every module starts when its upstream is accepted; "
-    "ask for fewer with --parallel-modules or CREDIT_OS_PARALLEL_MODULES"
-)
 
 
 @pytest.mark.parametrize(
@@ -2830,7 +2893,7 @@ NO_LIMIT_LINE = (
         ("1", False, "Parallel: up to 1 at once, as asked"),
         ("1", True, RETAINED_LINE),
         (None, True, RETAINED_LINE),
-        (None, False, NO_LIMIT_LINE),
+        (None, False, "Parallel: up to 1 at once, as asked"),
     ],
 )
 def test_the_launcher_states_the_width_the_run_uses(
@@ -2878,6 +2941,68 @@ def test_the_launcher_states_the_width_the_run_uses(
     assert "None" not in said
 
 
+def test_deep_layer_audits_share_slots_without_blocking_the_next_layer(tmp_path, monkeypatch):
+    from test_cpos_launch import all_instructions
+    from test_qa_s9_hybrid import LAYER_ANSWER
+
+    from deploy_vii import registry
+
+    pathway = "deep_credit_assessment"
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({pathway}))
+    prepared, _ = all_instructions(tmp_path, pathway)
+    layer1 = {"CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D"}
+    layers = {"CP-5QL1", "CP-5QL2", "CP-5QL3", "CP-5QL4"}
+    assert prepared.plan.cp5_hybrid_mode == "layer"
+    manifest = prepared.manifest.with_name("synthetic.json")
+    manifest.write_text(
+        prepared.plan.model_copy(
+            update={"execution": "synthetic", "provider_cap_usd": Decimal(0)}
+        ).model_dump_json()
+    )
+    overlap, cp2_started = threading.Barrier(2, timeout=WAIT), threading.Event()
+    accepted = []
+
+    def execute(task: HandoffTask) -> bytes:
+        module = task.module_id
+        if module in ("CP-1", "CP-1A"):
+            overlap.wait()
+        if module == "CP-2":
+            cp2_started.set()
+        if module == "CP-5QL1":
+            assert set(task.handoffs) == layer1 <= set(accepted)
+            assert cp2_started.wait(WAIT)
+        if module == "CP-5":
+            assert set(task.handoffs) == (set(prepared.ordered) - {"CP-5", "CP-6"}) | layers
+            assert set(task.handoffs) <= set(accepted)
+        if module in layers:
+            return LAYER_ANSWER
+        return ("\n\n".join(f"## {h}\nObserved." for h in cpos.HEADINGS) + "\n").encode()
+
+    def stop(task: HandoffTask, _: bytes) -> None:
+        accepted.append(task.module_id)
+        if task.module_id == "CP-5":
+            raise RuntimeError("CP-5 accepted")
+
+    out = tmp_path / "run"
+
+    def launch():
+        return run_handoffs(
+            manifest,
+            out,
+            execute=execute,
+            check=lambda *_: (),
+            on_handoff=stop,
+            events=out,
+            width=4,
+        )
+
+    with pytest.raises(RuntimeError, match="CP-5 accepted"):
+        _bounded(launch)
+    assert all(accepted.count(aid) == 1 for aid in layers)
+    assert read_events(out / EVENTS)[0]["modules_at_once"] == 4
+    assert "one module at a time" in cpos_launch.parallel_line(4, False, host=True)
+
+
 def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_path, monkeypatch):
     """Scope: the synthetic proof case through the launcher, `HandoffExecutor`, the budget, the
     delivery and the library build, with canned replies (no model, no latency). The earlier a
@@ -2910,27 +3035,25 @@ def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_pa
         events = read_events(tmp_path / run / "runs" / "example-run" / EVENTS)
         return [(e["event"], e.get("module")) for e in events]
 
-    # the width-1 run is one at a time: every module is accepted before the next one starts
-    marks = [n for n in named("serial") if n[0] in ("module_started", "module_accepted")]
-    assert marks == [(e, m) for m in order for e in ("module_started", "module_accepted")]
+    # width-1 and default runs execute one at a time: each module is accepted before the next starts
+    expected_marks = [(e, m) for m in order for e in ("module_started", "module_accepted")]
+    for run in ("serial", "default"):
+        marks = [n for n in named(run) if n[0] in ("module_started", "module_accepted")]
+        assert marks == expected_marks
     widths = {
         run: read_events(tmp_path / run / "runs" / "example-run" / EVENTS)[0]
-        for run in ("serial", "two")
+        for run in ("serial", "two", "default")
     }
-    assert [widths[run]["modules_at_once"] for run in ("serial", "two")] == [1, 2]
-    # no limit: the first event states every module of the plan (the scheduler counts its `ordered`)
-    first = read_events(tmp_path / "default" / "runs" / "example-run" / EVENTS)[0]
-    assert first["event"] == "launch_started"
-    assert first["modules_at_once"] == len(order)
-    # the default run has no limit: CP-1A started before CP-1 was accepted, as in the width-2 run
-    default_names = named("default")
-    assert default_names.index(("module_started", "CP-1A")) < default_names.index(
-        ("module_accepted", "CP-1")
-    )
-    # and the width-2 run did overlap: CP-1A started before CP-1 was accepted
+    assert [widths[run]["modules_at_once"] for run in ("serial", "two", "default")] == [1, 2, 1]
+    assert widths["default"]["event"] == "launch_started"
+    # and the width-2 and widest runs did overlap: CP-1A started before CP-1 was accepted
     events = read_events(tmp_path / "two" / "runs" / "example-run" / EVENTS)
     names = named("two")
     assert names.index(("module_started", "CP-1A")) < names.index(("module_accepted", "CP-1"))
+    widest_names = named("widest")
+    assert widest_names.index(("module_started", "CP-1A")) < widest_names.index(
+        ("module_accepted", "CP-1")
+    )
     assert sorted(m for e, m in names if e == "module_accepted") == sorted(order)
     states = progress(events)
     assert set(states.modules.values()) == {"done"} and states.delivered
@@ -2987,6 +3110,41 @@ def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeyp
         )
     )
     assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered
+
+
+def test_ak9_the_live_stop_names_the_earlier_cause_without_a_draft(tmp_path, monkeypatch):
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+
+    prepared, run_dir = _prepare_h02(tmp_path), tmp_path / "live-run"
+
+    def complete(self, request, **_identity):
+        context = json.loads(request.messages[1].text)
+        module = context["module_id"]
+        if module == "CP-1A":
+            return Priced.reply("# CP-1A\n\nnot a handoff\n")
+        if module == "CP-1":
+            _until(lambda: _events(run_dir, "draft_rejected"), "CP-1A's draft rejection")
+            return Priced.reply(None)
+        return Priced.reply(canned_handoff(context, case_text, gated=True))
+
+    run = prepared.plan.run
+    case_text = f"{run.issuer_name} as of {run.as_of}."
+    monkeypatch.setattr(CopilotAdapter, "complete", complete)
+    with pytest.raises(RuntimeError, match="cpos_live_not_accepted: CP-1 not accepted"):
+        _bounded(
+            lambda: cpos.run_live_handoffs(
+                prepared.manifest,
+                run_dir,
+                ruling=RULING,
+                check=cpos_launch.checker(prepared.layout),
+                config=CONFIG,
+                module_width=2,
+                environ={},
+            )
+        )
+    assert {item["module"] for item in _events(run_dir, "draft_rejected")} == {"CP-1A"}
+    [stop] = _events(run_dir, "stopped")
+    assert (stop.get("reason"), stop.get("module")) == ("checker", "CP-1")
 
 
 def test_a_whole_event_missing_only_its_newline_is_kept_when_appended_to(tmp_path: Path) -> None:

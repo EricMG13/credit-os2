@@ -19,7 +19,7 @@ or needs owner decision.
 | 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
 | Open decisions | Sign-in with no client secret; passcode rotation and wrong-attempt limit; the accounts folder | Platform P19 | |
 | 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
-| 14 (Credit Snapshot) | Bloomberg formulas in the Credit Snapshot workbook (parked; owner ruling first) | [Report](work-pc/checklists/REPORT.md) R21 | |
+| 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Report](work-pc/checklists/REPORT.md) R21 | |
 | 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
 | W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
 | W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps shown to bind; owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
@@ -93,17 +93,16 @@ Owner actions before Signal's sources and AI are switched on (none is taken by t
 - AI pass: set the cap with `signal ai cap` (at most USD 25 a month) and start the application
   with `CREDIT_OS_SIGNAL_AI=1`.
 
-## Credit Snapshot workbook
+## Credit Snapshot workbook (retired)
 
-Owner, 2026-11-26: Bloomberg is not installed on this Mac, so cells fed by Bloomberg formulas
-cannot be populated here, and formulas other than arithmetic stay unfilled. The spec
-(`docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md`, R4 and R9b) keys the
-Bloomberg-fed cells on each instrument's FIGI, extracted from the RV book; that extraction, of
-the FIGI and the Bloomberg ID, merged in #124. The current deployment acceptance uses the maintained RV workbook as an input under item 26.
+Owner, 2026-12-14: the `.xlsx` Credit Snapshot workbook is retired and replaced by the interactive
+HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`). The
+Bloomberg-formula work below is closed with it. The maintained RV workbook stays an input under
+item 26.
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 14 | **Bloomberg formulas in the Credit Snapshot workbook: the Bloomberg-fed cells (R4) filled by formulas keyed on each instrument's FIGI or Bloomberg ID cell** | Owner ruling, then Work PC if applicable | Parked. `AGENTS.md` permits the one Credit Snapshot workbook, and `docs/rulings/2026-12-03-credit-snapshot-redesign.md` is the ruling for its redesign; only the formulas stay work-PC work. The formulas must treat the placeholder word `FIGI` in a FIGI cell as blank (CS-R11). |
+| 14 | **Bloomberg formulas in the Credit Snapshot workbook** | None | Retired. The workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); `AGENTS.md` permits no generated workbook. Earlier note: formulas had to treat the placeholder word `FIGI` in a FIGI cell as blank (CS-R11). |
 
 ## Bloomberg refresh for Sector RV inputs
 

@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import re
+import stat
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from deploy_vii.registry import dependencies, plan
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
@@ -25,14 +31,245 @@ from deploy_workflow.intel.news_pack import (
 from deploy_workflow.library_index import Refused, chain_execution, read_inside
 from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.pricing import money_text
-from deploy_workflow.owners.cpos import request_fingerprint
 from deploy_workflow.owners.cpos_launch import METHODS
 from deploy_workflow.run_events import EVENTS, CheckerReason, progress, read_events
 from deploy_workflow.run_start import submissions
 
-from . import run_metadata
-from .library_cards import response_assessment
+from . import admission, run_metadata
+from .admission import _is_link
+from .admission import _open_regular_reader as _open_record_file
 from .run_metadata import execution, library_admission, module_outputs
+
+_DEFAULT_LOAD_READABLE = runs.load_readable
+_DEFAULT_RUN_LOAD = runs._load
+
+_MAX_STATE_DIRS = 64
+_MAX_RECORDS_PER_DIR = 2048
+
+type _StatToken = tuple[int | None, ...]
+type _DirKey = tuple[str, int, int]
+type _Candidate = tuple[str, os.stat_result | None]
+type _CachedRecord = tuple[_StatToken, runs.Record]
+
+
+@dataclass
+class _DirCache:
+    generation: int
+    records: OrderedDict[str, _CachedRecord]
+
+
+type _CacheVersion = tuple[_DirCache | None, int]
+
+
+_RECORD_LOCK = threading.Lock()
+_RECORD_CACHE: OrderedDict[_DirKey, _DirCache] = OrderedDict()
+# Invalidates scans that observed no directory entry before a structural removal.
+_CACHE_EPOCH: int = 0
+
+
+def clear_record_cache() -> None:
+    """Discard cached run records and stat tokens."""
+    global _CACHE_EPOCH
+    with _RECORD_LOCK:
+        _RECORD_CACHE.clear()
+        _CACHE_EPOCH += 1
+
+
+def _stat_token(i: os.stat_result) -> _StatToken:
+    base = (i.st_dev, i.st_ino, i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns)
+    return base
+
+
+def _clone_record(record: runs.Record) -> runs.Record | None:
+    cloned = copy.copy(record)
+    limits = record.approved_summary_limits
+    if limits is not None:
+        try:
+            cloned.approved_summary_limits = copy.deepcopy(limits) if limits else []
+        except RecursionError:
+            return None
+    return cloned
+
+
+def _is_record_name(name: str) -> bool:
+    if name == runs._REGISTRY or name.startswith("."):
+        return False
+    return name.endswith(".json")
+
+
+def _scan_state_entries(state: Path) -> list[_Candidate]:
+    candidates: list[_Candidate] = []
+    with os.scandir(state) as entries:
+        for entry in entries:
+            name = entry.name
+            if not _is_record_name(name):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                candidates.append((name, None))
+                continue
+            plain = stat.S_ISREG(info.st_mode) and not _is_link(info)
+            candidates.append((name, info if plain else None))
+    return candidates
+
+
+def _plain_state_identity(state: Path) -> tuple[int, int] | None:
+    try:
+        for folder in (*reversed(state.parents), state):
+            info = folder.lstat()
+            if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+                return None
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _scan_plain_state(state: Path) -> tuple[_DirKey, _CacheVersion, list[_Candidate]] | None:
+    identity = _plain_state_identity(state)
+    if identity is None:
+        return None
+    try:
+        dir_key: _DirKey = (str(state.resolve()), *identity)
+        with _RECORD_LOCK:
+            entry = _RECORD_CACHE.get(dir_key)
+            version: _CacheVersion = (
+                entry,
+                entry.generation if entry is not None else _CACHE_EPOCH,
+            )
+        candidates = _scan_state_entries(state)
+    except OSError:
+        return None
+    return (dir_key, version, candidates) if _plain_state_identity(state) == identity else None
+
+
+def _same_record(info: os.stat_result, opened: os.stat_result) -> bool:
+    expected, actual = _stat_token(info), _stat_token(opened)
+    return expected == actual
+
+
+def _read_guarded_record(path: Path, info: os.stat_result) -> runs.Record | None:
+    try:
+        reader = _open_record_file(path)
+        if reader is None:
+            return None
+        with reader:
+            opened = os.fstat(reader.fileno())
+            if not _same_record(info, opened):
+                return None
+            raw = reader.read()
+            if _stat_token(os.fstat(reader.fileno())) != _stat_token(opened):
+                return None
+    except OSError:
+        # The original loader decides readability when the guarded read cannot be used.
+        return None
+    return admission._decode_record(raw)
+
+
+def _load_record_miss(
+    path: Path, info: os.stat_result | None
+) -> tuple[runs.Record | None, _CachedRecord | None]:
+    try:
+        if info is not None and (record := _read_guarded_record(path, info)) is not None:
+            cloned = _clone_record(record)
+            return record, (_stat_token(info), cloned) if cloned is not None else None
+        record = runs._load(path)
+    except (ValueError, TypeError, AttributeError):
+        return None, None
+    return (record if isinstance(record.id, str) else None), None
+
+
+def _lookup_cached_records(
+    dir_key: _DirKey, candidates: Sequence[_Candidate]
+) -> tuple[dict[str, runs.Record], bool]:
+    hits: dict[str, runs.Record] = {}
+    with _RECORD_LOCK:
+        entry = _RECORD_CACHE.get(dir_key)
+        if entry is None:
+            return hits, False
+        _RECORD_CACHE.move_to_end(dir_key)
+        for name, info in candidates:
+            cached = entry.records.get(name)
+            if info is not None and cached is not None and cached[0] == _stat_token(info):
+                entry.records.move_to_end(name)
+                hits[name] = cached[1]
+        return hits, len(entry.records) != len(hits)
+
+
+def _update_dir_cache(
+    dir_key: _DirKey,
+    version: _CacheVersion,
+    hits: Mapping[str, runs.Record],
+    newly_loaded: dict[str, _CachedRecord],
+) -> None:
+    """Prune deleted entries and commit records if the cache version still matches."""
+    global _CACHE_EPOCH
+    with _RECORD_LOCK:
+        current = _RECORD_CACHE.get(dir_key)
+        expected_entry, expected_version = version
+        if current is None:
+            if expected_entry is not None or _CACHE_EPOCH != expected_version or not newly_loaded:
+                return
+            current = _DirCache(generation=0, records=OrderedDict())
+            _RECORD_CACHE[dir_key] = current
+        elif current is not expected_entry or current.generation != expected_version:
+            return
+        for stale in [k for k in current.records if k not in hits and k not in newly_loaded]:
+            del current.records[stale]
+        for name, item in newly_loaded.items():
+            current.records[name] = item
+            current.records.move_to_end(name)
+            if len(current.records) > _MAX_RECORDS_PER_DIR:
+                current.records.popitem(last=False)
+        if not current.records:
+            _RECORD_CACHE.pop(dir_key, None)
+            _CACHE_EPOCH += 1
+            return
+        current.generation += 1
+        _RECORD_CACHE.move_to_end(dir_key)
+        if len(_RECORD_CACHE) > _MAX_STATE_DIRS:
+            _RECORD_CACHE.popitem(last=False)
+            _CACHE_EPOCH += 1
+
+
+def _load_readable_cached(layout: Layout) -> tuple[list[runs.Record], list[str]]:
+    """Stat-validated per-workspace cache preserving runs.load_readable(layout) semantics."""
+    # Windows file ctime is creation time and cannot detect an in-place edit with restored mtime.
+    if os.name == "nt":
+        return runs.load_readable(layout)
+    if runs.load_readable is not _DEFAULT_LOAD_READABLE or runs._load is not _DEFAULT_RUN_LOAD:
+        return runs.load_readable(layout)
+    state = layout.state.absolute()
+    scan = _scan_plain_state(state)
+    if scan is None:
+        return runs.load_readable(layout)
+
+    dir_key, version, candidates = scan
+    hits, has_stale = _lookup_cached_records(dir_key, candidates)
+    records: list[runs.Record] = []
+    bad_files: list[str] = []
+    newly_loaded: dict[str, _CachedRecord] = {}
+    for name, info in candidates:
+        if (cached := hits.get(name)) is not None:
+            if (cloned := _clone_record(cached)) is not None:
+                records.append(cloned)
+                continue
+            del hits[name]
+            has_stale = True
+            info = None
+        record, cache_entry = _load_record_miss(state / name, info)
+        if record is None:
+            bad_files.append(name)
+        else:
+            records.append(record)
+            if cache_entry is not None:
+                newly_loaded[name] = cache_entry
+    if (len(hits) != len(candidates) or has_stale) and _plain_state_identity(state) != dir_key[1:]:
+        return runs.load_readable(layout)
+    if newly_loaded or has_stale:
+        _update_dir_cache(dir_key, version, hits, newly_loaded)
+    return sorted(records, key=lambda r: r.id), sorted(bad_files)
+
 
 _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected"})
 _RUN_EVENTS = frozenset(
@@ -86,19 +323,38 @@ def _milestone(raw: dict[str, Any], modules: set[str]) -> dict[str, str] | None:
     return None
 
 
-def _feed(directory: Path, modules: set[str]) -> list[dict[str, str]] | None:
+def _audit_open_at_last_stop(events: Sequence[dict[str, Any]]) -> bool:
+    # Replay up to the stop: progress marks open tasks as stopped at the boundary, the same
+    # state it keeps for interrupted tasks from older launches.
+    for index in reversed(range(len(events))):
+        if events[index].get("event") == "stopped":
+            before_stop = progress(islice(events, index))
+            return any(
+                state == "running" and is_audit_id(code)
+                for code, state in before_stop.modules.items()
+            )
+    return False
+
+
+def _event_fields(
+    directory: Path, modules: set[str]
+) -> dict[str, list[dict[str, str]] | str | None]:
     try:
-        events = read_events(directory / EVENTS)
+        events = [raw for raw in read_events(directory / EVENTS) if isinstance(raw, dict)]
     except FileNotFoundError:
-        return []
+        return {"events": []}
     except (OSError, ValueError):
-        return None
-    milestones = [
-        item
-        for raw in events
-        if isinstance(raw, dict) and (item := _milestone(raw, modules)) is not None
-    ]
-    return milestones[-_FEED_LIMIT:]
+        return {"events": None}
+    state = progress(events)
+    milestones = [item for raw in events if (item := _milestone(raw, modules)) is not None]
+    fields: dict[str, list[dict[str, str]] | str | None] = {"events": milestones[-_FEED_LIMIT:]}
+    if state.stopped_module_recorded:
+        module = state.stopped_module
+        valid = module in modules and module != "Report" and not is_audit_id(module)
+        fields["stopped_module"] = module if valid else None
+    elif state.stop == "checker" and _audit_open_at_last_stop(events):
+        fields["stopped_module"] = None
+    return fields
 
 
 def _log_ended(directory: Path) -> bool:
@@ -395,7 +651,7 @@ def listing(layout: Layout) -> http_base.Reply:
     # are not strings, is left out of the list and counted in ``unreadable``. The scheduler skips a
     # file it cannot read (one slot, one daily start, a ``held`` note); a record whose text fields
     # are not strings it tracks like any other.
-    readable, bad_files = runs.load_readable(layout)
+    readable, bad_files = _load_readable_cached(layout)
     saved = [item for item in readable if _texts_are_strings(item)]
     unreadable = len(bad_files) + len(readable) - len(saved)
     records = [item for item in saved if item.status in ("running", "queued")]
@@ -528,10 +784,7 @@ def _expected_module_sources(
         for name, digest in run_metadata._source_hashes(workflow, code).items()
         if not is_news_pack_reserved(name)
     }
-    if code == "CP-8":
-        extra = req_sources.get("changes.json")
-        if isinstance(extra, str) and run_metadata._SHA.fullmatch(extra):
-            base["changes.json"] = extra
+    run_metadata._with_cp8_changes(base, code, req_sources)
     if code == "CP-NEWS" and _cpnews_has_view_pin(workflow):
         view_hash = _cpnews_view_hash(reader, workflow)
         if view_hash is None:
@@ -540,198 +793,27 @@ def _expected_module_sources(
     return base
 
 
-def _origin_for_module(
-    request: dict[str, Any],
-    workflow: dict[str, Any],
-    code: str,
-    digest: str,
-    expected_sources: dict[str, str],
-) -> str:
-    if "retained_response_sha256" not in request:
-        raise Refused("response provenance not recorded")
-    retained = workflow.get("retained_handoffs", {})
-    if not isinstance(retained, dict):
-        raise Refused("retained response pins invalid")
-    pin = retained.get(code)
-    recorded = request["retained_response_sha256"]
-    if pin is None and recorded is None:
-        return "new-response"
-    if not isinstance(pin, dict) or recorded != digest or pin.get("sha256") != digest:
-        raise Refused("retained response identity differs")
-    if pin.get("upstream") != request["handoffs"]:
-        raise Refused("retained upstream identities differ")
-    pin_sources = pin.get("source_hashes")
-    valid_sources = (
-        expected_sources,
-        run_metadata._source_hashes(workflow, "CP-8"),
-        run_metadata._source_hashes(workflow, code),
-    )
-    if pin_sources not in valid_sources:
-        raise Refused("retained source identities differ")
-    return "retained-response"
-
-
-def _validate_module_request(
-    reader: run_metadata._Reads,
-    path: str,
-    workflow: dict[str, Any],
-    code: str,
-    upstream: dict[str, str],
-) -> tuple[dict[str, Any], dict[str, str], str]:
-    match = run_metadata._RESPONSE.fullmatch(path)
-    if match is None:
-        raise Refused("response is not in a module request folder")
-    mod, fingerprint, attempt = match.groups()
-    stem = path.removesuffix(".response.md")
-    request = reader.object(f"{stem}.request.json")
-    inputs = {key: value for key, value in request.items() if key not in {"attempt", "feedback"}}
-    if type(request.get("attempt")) is not int or request["attempt"] != int(attempt):
-        raise Refused("request attempt differs")
-    if request_fingerprint(inputs) != fingerprint:
-        raise Refused("request fingerprint differs")
-    if request.get("module_id") != code or mod != code or request.get("run") != workflow["run"]:
-        raise Refused("request names another run or module")
-    instructions = request.get("instructions")
-    instr_pin = workflow["instructions"].get(code)
-    if not isinstance(instructions, str) or not isinstance(instr_pin, dict):
-        raise Refused("request instructions unavailable")
-    if run_metadata._sha(instructions.encode()) != instr_pin.get("sha256"):
-        raise Refused("request instructions differ from workflow")
-    expected_sources = _expected_module_sources(reader, workflow, code, request.get("sources"))
-    if (
-        expected_sources is None
-        or request.get("sources") != expected_sources
-        or request.get("handoffs") != upstream
-    ):
-        raise Refused("request source or upstream identities differ")
-    return request, expected_sources, stem
-
-
-def _checked_module_response(
-    reader: run_metadata._Reads,
-    path: str,
-    workflow: dict[str, Any],
-    code: str,
-    upstream: dict[str, str],
-) -> dict[str, str | None]:
-    request, expected_sources, stem = _validate_module_request(
-        reader, path, workflow, code, upstream
-    )
-    raw = reader.raw(path)
-    digest = run_metadata._sha(raw)
-    review = reader.object(f"{stem}.review.json")
-    if review.get("response_sha256") != digest or review.get("issues") != []:
-        raise Refused("response was not accepted by its recorded review")
-    return {
-        "module": code,
-        "assessment": response_assessment(raw),
-        "provenance": _origin_for_module(request, workflow, code, digest, expected_sources),
-        "response_sha256": digest,
-    }
-
-
-def _one_module_output(
-    reader: run_metadata._Reads,
-    workflow: dict[str, Any],
-    code: str,
-    context: dict[str, Any],
-) -> dict[str, str | None]:
-    unknown: dict[str, str | None] = {
-        "module": code,
-        "assessment": None,
-        "provenance": None,
-        "response_sha256": None,
-    }
-    try:
-        if context["latest"].get(code) in {"module_started", "draft_rejected"}:
-            return unknown
-        upstream = {module: context["hashes"][module] for module in context["producers"][code]}
-        pin = context["selected"].get(code)
-        paths = [pin["path"]] if pin else run_metadata._paths(reader, code)
-        checked = []
-        for path in paths:
-            try:
-                value = _checked_module_response(reader, path, workflow, code, upstream)
-            except (Refused, OSError, ValueError, RecursionError):
-                continue
-            if not pin or value["response_sha256"] == pin.get("sha256"):
-                checked.append(value)
-        return checked[0] if len(checked) == 1 else unknown
-    except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
-        _LOG.warning("response identity of %s unknown: %s: %s", code, type(error).__name__, error)
-        return unknown
-
-
-def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
-    retained = workflow.get("retained_handoffs")
-    if not isinstance(retained, dict):
-        return {}
-    result: dict[str, list[str]] = {}
-    for code, pin in retained.items():
-        if (
-            isinstance(code, str)
-            and isinstance(pin, dict)
-            and isinstance(pin.get("upstream"), dict)
-        ):
-            result[code] = [dep for dep in pin["upstream"] if isinstance(dep, str)]
-    return result
-
-
-def _module_outputs_with_sources(
-    reader: run_metadata._Reads, workflow: dict[str, Any]
-) -> list[dict[str, str | None]] | None:
-    selected = run_metadata._selection(reader, workflow)
-    events = run_metadata._events(reader)
-    if events is None and not selected:
-        return None
-    states = progress(events or []).modules
-    accepted = {code for code, state in states.items() if state == "done"}
-    accepted.update(code for code in selected if code not in states)
-    ordered = tuple(code for code in plan(workflow["instructions"]) if code in accepted)
-    producers = dependencies(
-        tuple(workflow["instructions"]), retained=_retained_dependency_map(workflow)
-    )
-    context: dict[str, Any] = {
-        "selected": selected,
-        "hashes": {},
-        "producers": producers,
-        "latest": {
-            event["module"]: event["event"]
-            for event in events or []
-            if event.get("event") in {"module_started", "module_accepted", "draft_rejected"}
-            and isinstance(event.get("module"), str)
-        },
-    }
-    result: list[dict[str, str | None]] = []
-    for code in ordered:
-        value = _one_module_output(reader, workflow, code, context)
-        result.append(value)
-        if value["response_sha256"] is not None:
-            context["hashes"][code] = value["response_sha256"]
-    return result
+_SOURCE_RESOLUTION_OPTIONS = run_metadata._ProvenanceOptions(
+    log=_LOG,
+    expected_sources=_expected_module_sources,
+    retained_dependencies=run_metadata._retained_dependencies,
+    allow_module_retained_sources=True,
+)
 
 
 def _module_outputs(directory: Path, record: runs.Record) -> list[dict[str, str | None]] | None:
-    if not os.path.lexists(directory / "workflow.json"):
-        return None
-    reader = run_metadata._Reads(directory)
-    try:
-        workflow = run_metadata._workflow(reader, record)
+    def resolve(
+        reader: run_metadata._Reads, workflow: dict[str, Any]
+    ) -> list[dict[str, str | None]] | None:
         if not _needs_module_source_resolution(workflow):
             return module_outputs(directory, record)
-        return _module_outputs_with_sources(reader, workflow)
-    except (Refused, OSError, ValueError, KeyError, TypeError, RecursionError) as error:
-        _LOG.warning(
-            "run %s module outputs unavailable: %s: %s",
-            record.id,
-            type(error).__name__,
-            error,
-        )
-        return None
+        return run_metadata._resolve_module_outputs(reader, workflow, _SOURCE_RESOLUTION_OPTIONS)
+
+    return run_metadata._module_outputs_with_policy(directory, record, resolve, log=_LOG)
 
 
 def reply(layout: Layout, run_id: str) -> http_base.Reply:
-    readable, bad_files = runs.load_readable(layout)
+    readable, bad_files = _load_readable_cached(layout)
     if f"{run_id}.json" in bad_files:
         # A run whose own record cannot be read is an error, not an answer: the page is told in
         # words, and the cause (the exception's class, not its text or path) goes to the log.
@@ -798,7 +880,7 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             if record.status == "queued" or (record.status == "running" and _log_ended(directory))
             else "",
             "modules": modules,
-            "events": _feed(directory, {code for code, _ in modules}),
+            **_event_fields(directory, {code for code, _ in modules}),
         },
         {"Cache-Control": "no-store"},
     )

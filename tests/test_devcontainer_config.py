@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import errno
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -19,6 +22,7 @@ DEVCONTAINER = REPO / ".devcontainer"
 CONFIG = DEVCONTAINER / "devcontainer.json"
 POST_CREATE = DEVCONTAINER / "post-create.sh"
 BOOTSTRAP = DEVCONTAINER / "bootstrap-worktree.sh"
+CLEAR_TMP_ACL = DEVCONTAINER / "clear-tmp-acl.py"
 CACHE_ENV = {
     "UV_CACHE_DIR": "/var/cache/credit-os2/uv",
     "npm_config_cache": "/var/cache/credit-os2/npm",
@@ -653,7 +657,8 @@ def test_post_create_exposes_agy_after_verified_install(
 
 
 def test_devcontainer_has_no_credential_or_secret_patterns(config: dict[str, Any]) -> None:
-    contents = "\n".join((json.dumps(config), _read(POST_CREATE), _read(BOOTSTRAP)))
+    parts = (json.dumps(config), _read(POST_CREATE), _read(BOOTSTRAP), _read(CLEAR_TMP_ACL))
+    contents = "\n".join(parts)
     assert not re.search(
         r"(?i)(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})", contents
     )
@@ -663,7 +668,7 @@ def test_devcontainer_has_no_credential_or_secret_patterns(config: dict[str, Any
     assert not re.search(
         r"(?i)(curl|wget)\b[^\n]*(\$[A-Z_]*(TOKEN|SECRET|KEY)|Authorization:)", contents
     )
-    for path in (CONFIG, POST_CREATE, BOOTSTRAP):
+    for path in (CONFIG, POST_CREATE, BOOTSTRAP, CLEAR_TMP_ACL):
         assert path.is_file()
 
 
@@ -671,6 +676,320 @@ def test_every_start_clears_the_default_acl_on_tmp(config):
     assert config["postStartCommand"] == (
         'sudo "$(command -v python3)" .devcontainer/clear-tmp-acl.py'
     )
+
+
+def _load_clear_tmp_acl() -> Any:
+    spec = importlib.util.spec_from_file_location("clear_tmp_acl", CLEAR_TMP_ACL)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_clear_tmp_acl_exits_cleanly_off_linux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load_clear_tmp_acl()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delattr(os, "listxattr", raising=False)
+    assert mod.main(str(tmp_path)) == 0
+
+
+def _track_fd_open_close(
+    monkeypatch: pytest.MonkeyPatch,
+    on_open: Any = None,
+) -> tuple[dict[int, Path], list[int], set[int]]:
+    real_open = os.open
+    real_close = os.close
+    fd_paths: dict[int, Path] = {}
+    open_flags_seen: list[int] = []
+    closed_fds: set[int] = set()
+
+    def tracking_open(
+        path: str | bytes, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        open_flags_seen.append(flags)
+        if on_open is not None:
+            on_open(os.fsdecode(path), flags, dir_fd)
+        fd = real_open(path, flags, mode, dir_fd=dir_fd)
+        base = fd_paths[dir_fd] if dir_fd is not None else Path()
+        fd_paths[fd] = base / os.fsdecode(path)
+        return fd
+
+    def tracking_close(fd: int) -> None:
+        closed_fds.add(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(os, "open", tracking_open)
+    monkeypatch.setattr(os, "close", tracking_close)
+    return fd_paths, open_flags_seen, closed_fds
+
+
+def test_clear_tmp_acl_uses_nofollow_skips_symlinks_and_clears_both_acl_attrs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load_clear_tmp_acl()
+    root = tmp_path / "root"
+    nested = root / "sub" / "nested"
+    nested.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("x", encoding="utf-8")
+    sym_dir = root / "sym"
+    sym_dir.symlink_to(outside)
+    (root / "sym_file").symlink_to(outside / "secret.txt")
+
+    fd_paths, open_flags_seen, closed_fds = _track_fd_open_close(monkeypatch)
+    listed: list[Path] = []
+    removed: list[tuple[Path, str]] = []
+
+    def fake_listxattr(fd: int) -> list[str]:
+        assert isinstance(fd, int)
+        listed.append(fd_paths[fd])
+        return ["system.posix_acl_default", "system.posix_acl_access", "user.keep"]
+
+    def fake_removexattr(fd: int, attr: str) -> None:
+        assert isinstance(fd, int)
+        removed.append((fd_paths[fd], attr))
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+    monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
+
+    assert mod.main(str(root)) == 0
+    assert mod.main(str(sym_dir)) == 0
+
+    required_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    assert open_flags_seen
+    assert all((flags & required_flags) == required_flags for flags in open_flags_seen)
+    assert set(fd_paths) == closed_fds
+
+    expected_paths = {root, root / "sub", nested}
+    assert set(listed) == expected_paths
+    assert set(removed) == {
+        (path, attr)
+        for path in expected_paths
+        for attr in ("system.posix_acl_default", "system.posix_acl_access")
+    }
+
+
+def test_clear_tmp_acl_rejects_symlink_target_even_with_trailing_slash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_clear_tmp_acl()
+    outside = tmp_path / "outside"
+    (outside / "inner").mkdir(parents=True)
+    sym_target = tmp_path / "sym_target"
+    sym_target.symlink_to(outside)
+
+    open_calls: list[tuple[str, int]] = []
+    listed: list[int] = []
+    removed: list[tuple[int, str]] = []
+    real_open = os.open
+
+    def recording_open(
+        path: str | bytes, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        open_calls.append((os.fsdecode(path), flags))
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def fake_listxattr(fd: int) -> list[str]:
+        listed.append(fd)
+        return ["system.posix_acl_default"]
+
+    def fake_removexattr(fd: int, attr: str) -> None:
+        removed.append((fd, attr))
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+    monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
+
+    assert mod.main(f"{sym_target}{os.sep}") == 0
+    assert f"clear-tmp-acl: cannot open {sym_target}:" in capsys.readouterr().err
+    required_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    assert len(open_calls) == 1
+    assert open_calls[0][0] == str(sym_target)
+    assert (open_calls[0][1] & required_flags) == required_flags
+    assert listed == []
+    assert removed == []
+
+    def eloop_open(
+        path: str | bytes, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links", os.fsdecode(path))
+
+    monkeypatch.setattr(os, "open", eloop_open)
+    assert mod.main(str(outside)) == 0
+    assert f"clear-tmp-acl: cannot open {outside}:" in capsys.readouterr().err
+    assert listed == []
+    assert removed == []
+
+
+def test_clear_tmp_acl_rejects_intermediate_symlink_swap_during_traversal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod = _load_clear_tmp_acl()
+    root = tmp_path / "root"
+    safe = root / "safe"
+    victim = root / "victim"
+    eloop_dir = root / "eloop_dir"
+    for folder in (safe, victim, eloop_dir):
+        folder.mkdir(parents=True)
+
+    outside = tmp_path / "outside"
+    (outside / "secret").mkdir(parents=True)
+
+    def swap_before_open(name: str, flags: int, dir_fd: int | None) -> None:
+        assert (flags & os.O_NOFOLLOW) == os.O_NOFOLLOW
+        if dir_fd is None:
+            return
+        if name == "victim" and victim.is_dir() and not victim.is_symlink():
+            victim.rmdir()
+            victim.symlink_to(outside)
+        elif name == "eloop_dir":
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links", name)
+
+    fd_paths, _, closed_fds = _track_fd_open_close(monkeypatch, on_open=swap_before_open)
+    listed: list[Path] = []
+    removed: list[tuple[Path, str]] = []
+
+    def fake_listxattr(fd: int) -> list[str]:
+        listed.append(fd_paths[fd])
+        return ["system.posix_acl_default"]
+
+    def fake_removexattr(fd: int, attr: str) -> None:
+        removed.append((fd_paths[fd], attr))
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+    monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
+
+    assert mod.main(str(root)) == 0
+    err = capsys.readouterr().err
+    assert "clear-tmp-acl: skipped victim:" in err
+    assert "clear-tmp-acl: skipped eloop_dir:" in err
+    assert set(fd_paths) == closed_fds
+    assert set(listed) == {root, safe}
+    assert set(removed) == {
+        (root, "system.posix_acl_default"),
+        (safe, "system.posix_acl_default"),
+    }
+
+
+def test_clear_tmp_acl_ignores_transient_and_unsupported_errnos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load_clear_tmp_acl()
+    root = tmp_path / "root"
+    vanished = root / "vanished"
+    noxattr = root / "noxattr"
+    raced = root / "raced"
+    for folder in (vanished, noxattr, raced):
+        folder.mkdir(parents=True)
+
+    fd_paths, _, closed_fds = _track_fd_open_close(monkeypatch)
+
+    def fake_listxattr(fd: int) -> list[str]:
+        path = fd_paths[fd]
+        if path == vanished:
+            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
+        if path == noxattr:
+            raise OSError(errno.EOPNOTSUPP, "unsupported", str(path))
+        if path == raced:
+            return ["system.posix_acl_default"]
+        return []
+
+    def fake_removexattr(fd: int, attr: str) -> None:
+        path = fd_paths[fd]
+        if path == raced:
+            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+    monkeypatch.setattr(os, "removexattr", fake_removexattr, raising=False)
+
+    assert mod.main(str(root)) == 0
+    assert set(fd_paths) == closed_fds
+
+
+def test_clear_tmp_acl_propagates_unexpected_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _load_clear_tmp_acl()
+
+    def fake_listxattr(fd: int) -> list[str]:
+        assert isinstance(fd, int)
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+
+    with pytest.raises(PermissionError):
+        mod.main(str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        PermissionError(errno.EACCES, "denied"),
+        OSError(errno.EIO, "i/o error"),
+    ],
+    ids=["eacces", "eio"],
+)
+def test_clear_tmp_acl_logs_and_propagates_unexpected_root_oserror(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc: OSError,
+) -> None:
+    mod = _load_clear_tmp_acl()
+
+    def failing_open(
+        path: str | bytes, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        raise exc
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "open", failing_open)
+
+    with pytest.raises(type(exc)):
+        mod.main(str(tmp_path))
+    assert f"clear-tmp-acl: cannot open {tmp_path}:" in capsys.readouterr().err
+
+
+def test_clear_tmp_acl_bounds_walk_depth_and_avoids_hardcoded_tmp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = _read(CLEAR_TMP_ACL)
+    tree = ast.parse(source)
+    doc = ast.get_docstring(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value == doc:
+                continue
+            assert not node.value.startswith("/tmp"), f"hardcoded tmp literal: {node.value!r}"
+
+    mod = _load_clear_tmp_acl()
+    current = tmp_path / "d0"
+    current.mkdir()
+    for i in range(1, mod.MAX_DEPTH + 3):
+        current = current / f"d{i}"
+        current.mkdir()
+
+    seen: list[int] = []
+
+    def fake_listxattr(fd: int) -> list[str]:
+        assert isinstance(fd, int)
+        seen.append(fd)
+        return []
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "listxattr", fake_listxattr, raising=False)
+
+    assert mod.main(str(tmp_path / "d0")) == 0
+    assert len(seen) == mod.MAX_DEPTH + 1
+    assert f"clear-tmp-acl: max depth {mod.MAX_DEPTH} reached" in capsys.readouterr().err
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="POSIX ACL attributes are Linux")

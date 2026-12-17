@@ -105,7 +105,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(f.mock.lastCall?.[0]).toBe(`${url}?snapshotRevision=rev&${qs}`);
   expect(d.getAllByText("B+")).toHaveLength(2);
   expect(d.getByTitle("on watch *-")).toBeVisible();
-  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
+  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating"]);
   expect(d.getAllByText("–")).toHaveLength(9);
   const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
   expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
@@ -210,6 +210,11 @@ it("draws 3Y DM and YTM as the Screener rounds them, without the unit", async ()
   const legC = await draw(neg);
   expect(legC.dm).toHaveTextContent(/^\(120\)$/);
   expect(titled(legC.dm)).toEqual(["-120.4"]);
+  const pctInBps = await draw({ mid_ytm: "340bps", mid_3y_dm: "3.40%" });
+  expect(pctInBps.dm).toHaveTextContent(/^3\.40%$/);
+  expect(titled(pctInBps.dm)).toEqual(["3.40%"]);
+  expect(pctInBps.ytm).toHaveTextContent(/^340bps$/);
+  expect(titled(pctInBps.ytm)).toEqual(["340bps"]);
 });
 
 it.each([

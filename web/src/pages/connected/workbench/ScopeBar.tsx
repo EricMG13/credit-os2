@@ -7,6 +7,7 @@ import { SPRING } from "@/motion/tokens";
 import { serviceText } from "../api";
 import { appliedChipItems, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import { isCompletenessFlag, type FilterSet } from "./FilterDrawerTabs";
+import { ALL_COVERAGE, NO_REC_REFERENCE } from "./workbenchApi";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
@@ -20,8 +21,8 @@ export type Selection = {
   filters: FilterSet;
 };
 export const DEFAULT_SELECTION: Selection = {
-  scope: { label: "All Coverage", selector: { kind: "all" } },
-  reference: { label: "None", selector: { kind: "none" } },
+  scope: { label: "All Coverage", selector: ALL_COVERAGE },
+  reference: { label: "None", selector: NO_REC_REFERENCE },
   period: { label: "Latest", selector: { kind: "latest" } },
   filters: NO_FILTERS,
 };
@@ -276,7 +277,9 @@ export function ScopeBar({
         <RemovableChips
           label="Active filters"
           items={chips}
-          className={`mt-4 items-center gap-2 ${chips.length ? "relative" : "pointer-events-none absolute inset-x-0 top-full z-10"}`}
+          className={(hasVisibleChips) =>
+            `mt-4 items-center gap-2 ${hasVisibleChips ? "relative" : "pointer-events-none absolute inset-x-0 top-full z-10"}`
+          }
           focusFallback={() => filtersTrigger.current}
           action={
             <Button

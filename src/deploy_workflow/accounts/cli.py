@@ -1,12 +1,9 @@
 """The accounts command line.
 
-Commands: `passcode set <type>`, `accounts list`, `accounts disable <id>`, `accounts enable <id>`,
+Commands: `accounts list`, `accounts disable <id>`, `accounts enable <id>`,
 `accounts type <id> <type>`, `accounts analyst-name <id> <name>` and
 `accounts invite-admin --email <email> [--name <name>]`. `--accounts-dir` goes before
 the group, between the group and the action, or after the action; the rightmost one wins.
-
-A passcode is read only with `getpass.getpass` at a terminal, never from an argument, an
-environment variable or a pipe. Nothing here logs, and no message carries a passcode.
 
 `invite-admin` shows an invite code once, on standard output at a terminal; the code is never
 logged, put in a message, an argument, the environment or a file. What it says before the question,
@@ -16,32 +13,22 @@ the question and the invite go to standard output; a refusal goes only to the er
 from __future__ import annotations
 
 import argparse
-import getpass
 import os
 import sqlite3
 import sys
-import warnings
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, NoReturn, TextIO
 
-from deploy_workflow.accounts import credentials, invites, passcodes, store
+from deploy_workflow.accounts import credentials, invites, store
 
 _ENV_FOLDER = "CREDIT_OS_ACCOUNTS_DIR"
 _NO_FOLDER = f"error: name the account store's folder with --accounts-dir or {_ENV_FOLDER}"
-_NO_ARGUMENT = (
-    "error: a passcode is never taken as an argument; run the command without it and type the"
-    " passcode at the prompt"
-)
-_NEEDS_TERMINAL = "error: a passcode is read only at a terminal prompt; nothing was set"
-_NO_ENTRY = "error: no passcode was entered; nothing was set"
 _NOT_UNDERSTOOD = (
     "error: the command was not understood; see python -m deploy_workflow.accounts --help"
 )
 _NO_STORE = f"error: there is no account store in {{folder}}; check --accounts-dir or {_ENV_FOLDER}"
-_NOT_TEXT = "error: the passcode could not be read as text; nothing was set"
-_DIFFER = "error: the two entries differ; nothing was set"
 _NO_TERMINAL = (
     "error: run this at a terminal: the invite code is shown once on screen and written nowhere"
 )
@@ -95,10 +82,7 @@ def _parser() -> argparse.ArgumentParser:
         parsed.add_argument("--accounts-dir", default=argparse.SUPPRESS)
         return parsed
 
-    groups = parser.add_subparsers(dest="group", required=True)
-    passcode = command(groups, "passcode").add_subparsers(dest="action", required=True)
-    set_cmd = command(passcode, "set")
-    set_cmd.add_argument("type", choices=passcodes.PASSCODE_TYPES)
+    groups = parser.add_subparsers(required=True)
     accounts = command(groups, "accounts").add_subparsers(dest="action", required=True)
     command(accounts, "list")
     command(accounts, "disable").add_argument("id", type=_account_id)
@@ -110,48 +94,19 @@ def _parser() -> argparse.ArgumentParser:
     analyst_name.add_argument("id", type=_account_id)
     analyst_name.add_argument("name", nargs="+")
     invite_admin = command(accounts, "invite-admin")
-    invite_admin.add_argument("--name", default=None)
-    invite_admin.add_argument("--email", default=None)  # a missing one is refused in order
+    invite_admin.add_argument("--name", action="append", default=None)
+    invite_admin.add_argument("--email", action="append", default=None)
     return parser
 
 
-def _read_passcode(profile_type: str) -> str | None:
-    """Prompt twice at the terminal; print the error and return None if it cannot be done."""
-    if sys.stdin is None or not sys.stdin.isatty():
-        print(_NEEDS_TERMINAL, file=sys.stderr)
-        return None
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            first = getpass.getpass(f"New {profile_type} passcode: ")
-            second = getpass.getpass(f"Repeat the {profile_type} passcode: ")
-    except getpass.GetPassWarning:
-        print(_NEEDS_TERMINAL, file=sys.stderr)
-        return None
-    except EOFError:
-        print(_NO_ENTRY, file=sys.stderr)
-        return None
-    except UnicodeDecodeError:  # the message would carry the typed byte, so print a fixed one
-        print(_NOT_TEXT, file=sys.stderr)
-        return None
-    if first != second:
-        print(_DIFFER, file=sys.stderr)
-        return None
-    return first
-
-
 def _run(db: sqlite3.Connection, args: argparse.Namespace) -> int:
-    if args.group == "passcode":
-        value = _read_passcode(args.type)
-        if value is None:
-            return 2
-        passcodes.set_passcode(db, args.type, passcode=value, now=datetime.now(UTC))
-        print(f"{args.type} passcode set")
-    elif args.action == "list":
-        accounts = store.list_accounts(db)
-        for a in accounts:
-            state = "disabled" if a.disabled else "active"
-            print(f"{a.id}\t{a.display_name}\t{a.email}\t{a.profile_type}\t{state}")
+    if args.action == "list":
+        accounts = store.account_directory(db, states_at=datetime.now(UTC))
+        for account in accounts:
+            print(
+                f"{account['id']}\t{account['display_name']}\t{account['email']}\t"
+                f"{account['profile_type']}\t{account['state']}"
+            )
         if not accounts:
             print("no accounts")
     elif args.action == "disable":
@@ -188,18 +143,9 @@ def _absent(path: Path) -> bool:
     return False
 
 
-def _usage_error(parser: argparse.ArgumentParser) -> int:
-    try:
-        parser.error("")
-    except SystemExit as exit_:
-        return int(exit_.code) if isinstance(exit_.code, int) else 2
-    return 2
-
-
 def _serve(folder: Path, args: argparse.Namespace) -> int:
     database = folder / "accounts.db"
-    new_store = _absent(database)
-    if args.group == "accounts" and new_store and folder.is_absolute():
+    if folder.is_absolute() and _absent(database):
         print(_NO_STORE.format(folder=folder), file=sys.stderr)
         return 2
     try:
@@ -228,7 +174,7 @@ def _console(stream: TextIO) -> bool:
 
         try:
             descriptor = stream.fileno()
-        except (OSError, ValueError):
+        except (AttributeError, OSError, ValueError):
             return True
         try:
             handle = msvcrt.get_osfhandle(descriptor)
@@ -241,7 +187,13 @@ def _console(stream: TextIO) -> bool:
 
 
 def _is_terminal(stream: TextIO | None) -> bool:
-    return stream is not None and stream.isatty() and (not _WINDOWS or _console(stream))
+    if stream is None:
+        return False
+    try:
+        tty = stream.isatty()
+    except (OSError, ValueError):
+        return False
+    return tty and (not _WINDOWS or _console(stream))
 
 
 def _both_terminals() -> bool:
@@ -326,20 +278,16 @@ def _show(account: store.Account, invite: invites.Invite) -> int:
 
 def _invite_in(
     db: sqlite3.Connection, email: str, name: str | None, *, name_given: bool, email_key: str
-) -> int:
+) -> tuple[store.Account, invites.Invite] | None:
     account = _holder(db, email_key)
     if account is not None:
-        done = _recover(db, account, name_given=name_given)
-    elif name is None:
+        return _recover(db, account, name_given=name_given)
+    if name is None:
         print(_NAME_NEEDED, file=sys.stderr)
-        return 2
-    else:
-        done = invites.create_account(
-            db, name=name, email=email, profile_type="admin", now=datetime.now(UTC)
-        )
-    if done is None:
-        return 2
-    return _show(*done)  # only after the commit
+        return None
+    return invites.create_account(
+        db, name=name, email=email, profile_type="admin", now=datetime.now(UTC)
+    )
 
 
 class _Checked(NamedTuple):
@@ -356,30 +304,32 @@ def _checked(
     refusal sentence (it never echoes what was typed)."""
     if not _both_terminals():
         return _NO_TERMINAL
-    if extra:  # never repeated: it may be a code or a passcode
+    emails: Sequence[str] = args.email or ()
+    names: Sequence[str] = args.name or ()
+    if extra or len(emails) > 1 or len(names) > 1:  # never repeated: may be a secret
         return _EXTRA
-    email_key = None if args.email is None else credentials.normalise_email(args.email)
-    if email_key is None:
+    raw_email = emails[0] if emails else None
+    email_key = None if raw_email is None else credentials.normalise_email(raw_email)
+    if raw_email is None or email_key is None:
         return _BAD_EMAIL
+    raw_name = names[0] if names else None
     name = None
-    if args.name is not None:
+    if raw_name is not None:
         try:
-            name = invites._check_name(args.name)
+            name = invites._check_name(raw_name)
         except invites.InvalidName:
             return _BAD_NAME
     folder = _folder(args.accounts_dir, env)
-    if folder is None:
-        return _NO_FOLDER
-    return _Checked(args.email, email_key, name, folder)
+    return _NO_FOLDER if folder is None else _Checked(raw_email, email_key, name, folder)
 
 
-def _close(db: sqlite3.Connection, *, shown: bool) -> None:
-    """Close the store. After a shown invite a failure is only noted (the change and the invite
+def _close(db: sqlite3.Connection, *, committed: bool) -> None:
+    """Close the store. After a committed invite a failure is only noted (the change and the invite
     stand; the error text never holds the code); on any other run it is the run's error."""
     try:
         db.close()
     except sqlite3.Error as error:
-        if not shown:
+        if not committed:
             raise
         print(f"{_NOT_CLOSED} {error}", file=sys.stderr)
 
@@ -397,14 +347,21 @@ def _invite_admin(args: argparse.Namespace, extra: Sequence[str], env: Mapping[s
     try:
         # only a run with a name may create the store; a relative folder is open_db's refusal
         db = store.open_db(folder, create=name is not None)
-        code = 2
+        committed = False
         try:
-            code = _invite_in(
-                db, email, name, name_given=args.name is not None, email_key=email_key
+            done = _invite_in(
+                db,
+                email,
+                name,
+                name_given=args.name is not None,
+                email_key=email_key,
             )
+            if done is None:
+                return 2
+            committed = True
+            return _show(*done)  # only after the commit
         finally:
-            _close(db, shown=code == 0)
-        return code
+            _close(db, committed=committed)
     except store.StoreError as error:
         print(f"error: {error}", file=sys.stderr)
     except (sqlite3.Error, OSError) as error:
@@ -420,17 +377,12 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     try:
         parser = _parser()
         args, extra = parser.parse_known_args(argv)
-        if args.group == "accounts" and args.action == "invite-admin":
+        if args.action == "invite-admin":
             return _invite_admin(args, extra, env)
-        if any(item.startswith("-") for item in extra):  # an unknown or abbreviated option
+        if extra:
             parser.error("")
     except SystemExit as exit_:
         return int(exit_.code) if isinstance(exit_.code, int) else 2
-    if extra:
-        if args.group != "passcode":
-            return _usage_error(parser)
-        print(_NO_ARGUMENT, file=sys.stderr)
-        return 2
     folder = _folder(args.accounts_dir, env)
     if folder is None:
         print(_NO_FOLDER, file=sys.stderr)

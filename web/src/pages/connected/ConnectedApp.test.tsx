@@ -92,10 +92,8 @@ describe("connected run start", () => {
     const action = screen.getByRole("button", { name: "Continue to purpose" });
     expect(action).toBeDisabled();
     expect(
-      within(screen.getByRole("complementary", { name: "Readiness" })).getByText("USD 30.00", {
-        exact: true,
-      }),
-    ).toBeVisible();
+      within(screen.getByRole("complementary", { name: "Readiness" })).queryByText(/USD/),
+    ).toBeNull();
     const dropZone = container.querySelector("[data-dropzone]");
     if (!dropZone) throw new Error("Missing intake drop zone");
     fireEvent.drop(dropZone, { dataTransfer: { files: [file] } });
@@ -138,7 +136,7 @@ describe("connected run start", () => {
     });
   });
 
-  it("offers Deep in Lite/Full/Deep order and binds its 20 analytical modules to USD 50", async () => {
+  it("offers Deep in Lite/Full/Deep order and selects its analytical modules", async () => {
     const fetchMock = testingFetch({ ...plan, cap: "50" });
     render(<ConnectedApp path="/start" mode="live" />);
     await fillInputs();
@@ -161,10 +159,8 @@ describe("connected run start", () => {
     ]);
     fireEvent.click(within(pathways).getByRole("radio", { name: "Deep credit assessment" }));
     expect(
-      within(screen.getByRole("complementary", { name: "Readiness" })).getByText("USD 50.00", {
-        exact: true,
-      }),
-    ).toBeVisible();
+      within(screen.getByRole("complementary", { name: "Readiness" })).queryByText(/USD/),
+    ).toBeNull();
     expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     chooseControl("Run form level", "advanced");
     advanceToContext();
@@ -172,9 +168,9 @@ describe("connected run start", () => {
     expect(screen.queryByRole("checkbox", { name: "Cash flow model" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Source readiness" }));
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    await screen.findByRole("button", { name: "Submit, spend up to USD 50.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     const summaryRequest = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
-    expect(summaryRequest?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "50" });
+    expect(summaryRequest?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
     const rawAnswers = summaryRequest?.[1]?.body;
     const reviewedAnswers = JSON.parse(typeof rawAnswers === "string" ? rawAnswers : "null") as {
       context: { run: { pathway: string } };
@@ -186,23 +182,23 @@ describe("connected run start", () => {
     expect(reviewedAnswers.modules).not.toContain("CP-0");
   });
 
-  it("rejects a summary with a missing or different cap before enabling submission", async () => {
+  it("accepts summaries regardless of cap and never sends X-Shown-Cap", async () => {
     for (const cap of ["50", undefined]) {
-      const mismatched = { ...plan, cap };
-      const fetchMock = testingFetch(mismatched as typeof plan);
+      const fetchMock = testingFetch({ ...plan, cap } as typeof plan);
       render(<ConnectedApp path="/start" mode="live" />);
       await fillInputs();
       await advanceToPurpose();
       advanceToContext();
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent("cap changed while preparing");
-      expect(screen.queryByRole("button", { name: "Submit, spend up to USD 30.00" })).toBeNull();
-      expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
+      await screen.findByRole("button", { name: "Submit run" });
+      expect(screen.queryByRole("alert")).toBeNull();
+      const call = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
+      expect(call?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
       cleanup();
     }
   });
 
-  it("locks pathway answers while summary cap approval is pending", async () => {
+  it("locks pathway answers while summary review is pending", async () => {
     let resolveSummary!: (response: Response) => void;
     const delayed = new Promise<Response>((resolve) => {
       resolveSummary = resolve;
@@ -219,9 +215,9 @@ describe("connected run start", () => {
     expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
     expect(screen.getByLabelText("Anything the analysis should know")).toBeDisabled();
     resolveSummary(Response.json(plan));
-    await screen.findByRole("button", { name: "Submit, spend up to USD 30.00" });
+    await screen.findByRole("button", { name: "Submit run" });
     const summaryRequest = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
-    expect(summaryRequest?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "30" });
+    expect(summaryRequest?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
   });
 
   it("uploads raw bytes, reads the files, and submits only the reviewed answers and digest", async () => {
@@ -256,7 +252,7 @@ describe("connected run start", () => {
     );
     expect(previewRequest?.[1]).toMatchObject({ method: "POST" });
     const summaryRequest = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
-    expect(summaryRequest?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "30" });
+    expect(summaryRequest?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
     const rawAnswers = summaryRequest?.[1]?.body;
     expect(typeof rawAnswers).toBe("string");
     const body = JSON.parse(rawAnswers as string) as unknown;
@@ -417,7 +413,7 @@ describe("connected run start", () => {
     const requests = fetchMock.mock.calls.filter(([path]) => path.endsWith("/submit"));
     expect(requests).toHaveLength(2);
     expect(requests[0]).toEqual(requests[1]);
-    expect(requests[0]?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "30" });
+    expect(requests[0]?.[1]?.headers).not.toHaveProperty("X-Shown-Cap");
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/summary"))).toHaveLength(1);
   });
 
@@ -547,7 +543,7 @@ describe("connected run start", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     expect(screen.queryByRole("button", { name: "Edit inputs" })).toBeNull();
     openSection(/^Everything Submit sends\b/u);
-    fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit purpose" }));
     expect(screen.getByRole("heading", { name: "Purpose" })).toHaveFocus();
   });
 
@@ -1098,7 +1094,7 @@ describe("connected run start", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
     expect(panel.getByText("Decisions made").closest("li")).toHaveTextContent("0 of 1");
-    expect(screen.getByText(/of 4 ready · Paid-run cap USD 30\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/of 4 ready$/)).toBeInTheDocument();
   });
 
   it("keeps a section edited at Advanced drawn at Basic: Valuation and the assumptions groups", async () => {

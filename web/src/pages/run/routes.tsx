@@ -3,8 +3,8 @@
 // to visit each in a browser, and a test fails if it cannot see one. A page reads its data with
 // `readSlice(useSource().run)`. Edit only this folder and fixtures/run.json.
 import type { Route } from "../route-table";
-import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../source";
+import { RunEmptyState } from "./RunEmptyState";
 import { ActivityPage, RunsIndex } from "./activity/ActivityPage";
 import { readSlice } from "./slice";
 import { StartPage } from "./start/StartPage";
@@ -14,20 +14,15 @@ export { readSlice } from "./slice";
 
 function EmptyStart({ title }: { title: string }) {
   return (
-    <EmptyState>
-      <EmptyState.Header>
-        <EmptyState.FeaturedIcon />
-      </EmptyState.Header>
-      <EmptyState.Content>
-        <EmptyState.Title>{title}</EmptyState.Title>
-        <EmptyState.Description>This library holds no saved run forms.</EmptyState.Description>
-      </EmptyState.Content>
-      <EmptyState.Footer>
+    <RunEmptyState
+      title={title}
+      description="This library holds no saved run forms."
+      footer={
         <a href="#/" className="text-small text-text-link">
           Back to the Library
         </a>
-      </EmptyState.Footer>
-    </EmptyState>
+      }
+    />
   );
 }
 

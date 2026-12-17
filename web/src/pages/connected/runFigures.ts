@@ -1,76 +1,6 @@
 import type { ActivityLine, ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
 import { moduleName, serviceText, type ConnectedRun as Run, type RunEvent } from "./api";
 
-function amount(text: string | null | undefined): { value: number; text: string } | undefined {
-  if (!text || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) return;
-  const value = Number(text);
-  if (Number.isFinite(value)) return { value, text };
-}
-
-/** Round the service's decimal text half up; binary floats are used only for bar geometry. */
-function usd({ text }: { text: string }) {
-  const [mantissa = "", exponent = "0"] = text.toLowerCase().split("e");
-  const [whole = "", fraction = ""] = mantissa.split(".");
-  const digits = whole + fraction;
-  if (BigInt(digits) === 0n) return "USD 0.00";
-  const shift = Number(exponent) - fraction.length + 2;
-  let cents: bigint;
-  if (shift >= 0) cents = BigInt(digits) * 10n ** BigInt(shift);
-  else if (-shift > digits.length) cents = 0n;
-  else {
-    const divisor = 10n ** BigInt(-shift);
-    cents = (BigInt(digits) + divisor / 2n) / divisor;
-  }
-  return `USD ${String(cents / 100n)}.${String(cents % 100n).padStart(2, "0")}`;
-}
-
-export function spendFigure(run: Run): RunFigure {
-  const spent = amount(run.spent);
-  if (spent === undefined)
-    return {
-      value: null,
-      bar: null,
-      note: "Cap usage is unavailable; the budget journal could not be read",
-    };
-  const settled = amount(run.settled_spent);
-  const held = amount(run.held);
-  const breakdown =
-    settled !== undefined && held !== undefined
-      ? `; ${usd(settled)} settled, ${usd(held)} reserved or unknown`
-      : "";
-  const cap = amount(run.cap);
-  if (!cap?.value)
-    return {
-      value: usd(spent),
-      bar: null,
-      note: `${cap?.value === 0 ? "Configured cap is USD 0.00" : "Cap is unavailable"}${breakdown}`,
-    };
-  return {
-    value: usd(spent),
-    bar: {
-      value: Math.min(spent.value, cap.value),
-      max: cap.value,
-      label: `${usd(spent)} of ${usd(cap)} cap usage${breakdown}`,
-    },
-  };
-}
-
-/**
- * The cap and the two parts of cap usage as separate figures, each the service's amount through the
- * same rounding as `spendFigure`; null where the service gave none (the two parts only together).
- */
-export function spendParts(run: Pick<Run, "cap" | "settled_spent" | "held">) {
-  const cap = amount(run.cap);
-  const settled = amount(run.settled_spent);
-  const held = amount(run.held);
-  const both = settled !== undefined && held !== undefined;
-  return {
-    cap: cap?.value ? usd(cap) : null,
-    settled: both ? usd(settled) : null,
-    held: both ? usd(held) : null,
-  };
-}
-
 export function finishedFigure(run: Pick<Run, "modules">): RunFigure {
   const modules = run.modules.filter(([code]) => code !== "Report");
   const max = modules.length;
@@ -229,43 +159,55 @@ export function moduleWord(
   return live ? "Queued" : "Not run";
 }
 
-/** The module the checks stopped the run at, in a failed run whose recorded stop was the checks':
- * the earliest in plan order (`run.modules`: modules can run at once and the others in flight are
- * bystanders) of the open modules (started and not accepted since) whose drafts the record says
- * were rejected; where it names none, the earliest open module in plan order, then the last
- * started module. A module that ended without ever submitting a draft leaves no `draft_rejected`
- * event, so it cannot be named by its drafts; the fallbacks apply. A run that ended any other way (a model provider's call, the ruling, an
- * interruption, a launcher that exited, a failure the scheduler found after a clean exit) has
- * none. */
+function lastOpenStart(events: readonly RunEvent[], code: string) {
+  let start = -1;
+  let accepted = -1;
+  events.forEach((event, index) => {
+    if (event.module !== code) return;
+    if (event.kind === "module_started") start = index;
+    if (event.kind === "module_accepted") accepted = index;
+  });
+  return start > accepted ? start : -1;
+}
+
+/** Use the recorded checker cause. A legacy stop can only name a single open module. */
 function refusedModule(run: Run) {
   if (run.status !== "failed" || run.stopped_by !== "checker") return;
-  const started = new Map<string, number>();
-  const accepted = new Map<string, number>();
-  (run.events ?? []).forEach((event, index) => {
-    if (!event.module) return;
-    if (event.kind === "module_started") started.set(event.module, index);
-    if (event.kind === "module_accepted") accepted.set(event.module, index);
-  });
-  const open = (code: string) => (started.get(code) ?? -1) > (accepted.get(code) ?? -1);
-  // The first module in plan order with a rejected draft is where the run stopped: the failure
-  // reported is the earliest in plan order, and a later rejection elsewhere is a bystander's.
-  const rejectedCodes = new Set(
-    (run.events ?? [])
-      .filter((event) => event.kind === "draft_rejected" && event.module && open(event.module))
-      .map((event) => event.module),
+  const cause = run.stopped_module;
+  const modules = run.modules.filter(([code]) => code !== "Report" && !code.startsWith("CP-5Q"));
+  if (cause !== undefined) {
+    return cause !== null && modules.some(([code]) => code === cause) ? cause : undefined;
+  }
+  const events = run.events ?? [];
+  const stop = events.map(({ kind }) => kind).lastIndexOf("stopped");
+  const attempt = stop < 0 ? events : events.slice(0, stop);
+  const boundary = attempt.reduce(
+    (last, { kind }, index) => (kind === "stopped" || kind === "delivery_started" ? index : last),
+    -1,
   );
-  const rejected = run.modules.map(([code]) => code).find((code) => rejectedCodes.has(code));
-  return (
-    rejected ??
-    run.modules.map(([code]) => code).find((code) => code !== "Report" && open(code)) ??
-    (run.events ?? []).filter((event) => event.kind === "module_started").at(-1)?.module
+  const started = new Map<string, boolean>();
+  for (const { kind, module } of attempt.slice(boundary + 1)) {
+    if (module && (kind === "module_started" || kind === "module_accepted")) {
+      started.set(module, kind === "module_started");
+    }
+  }
+  // An interrupted module without a feed entry may have started before the retained feed.
+  const [only, other] = modules.filter(
+    ([code, state]) => (state === "stopped" || state === "running") && started.get(code) !== false,
   );
+  return only && !other && started.get(only[0]) === true ? only[0] : undefined;
 }
 
 function stoppedDetail(run: Run, code: string) {
-  const rejected = (run.events ?? []).filter(
-    (event) => event.kind === "draft_rejected" && event.module === code,
-  ).length;
+  const events = run.events ?? [];
+  const start = lastOpenStart(events, code);
+  const rejected =
+    start < 0
+      ? 0
+      : events.filter(
+          (event, index) =>
+            event.kind === "draft_rejected" && event.module === code && index > start,
+        ).length;
   if (rejected === 0) return "The run stopped here.";
   const times = rejected === 1 ? "once" : `${String(rejected)} times`;
   return `The run stopped here after the checks rejected its draft ${times}.`;

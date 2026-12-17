@@ -37,7 +37,6 @@ import { StatusBadge } from "@/components/status/StatusBadge";
 import { Figure, GapNote, Tile, Well } from "../report/overview/Tile";
 import { decided, groupLimits, leaveOut, type LimitGroup } from "./limits";
 import { moduleNames, OUTCOME_STATE, scopeText } from "./limitWords";
-import { ReviewedEstimate } from "./CustomEstimate";
 import { CUSTOM } from "./customSelection";
 import { moduleReadiness } from "./moduleReadiness";
 import { StagePipeline } from "./StagePipeline";
@@ -54,10 +53,10 @@ import {
   type InputGroup,
 } from "./reviewInputs";
 import { hasPinnedAssumptions, readAssumptions } from "./assumptions";
-import type { EditedSections } from "./intake";
+import type { EditedSections, IntakeEditTarget } from "./intake";
 import { hasModuleOptions, hasNonDefaultValuation, readValuation } from "./valuation";
 
-type EditStep = "documents" | "purpose" | "context";
+type EditStep = IntakeEditTarget;
 type SheetReview = {
   answers: Answers;
   summary: Summary;
@@ -89,6 +88,7 @@ function Facts({ rows }: { rows: readonly (readonly [string, string | number | u
 function Block({
   title,
   edit,
+  editLabel,
   onEdit,
   disabled,
   notGiven,
@@ -96,6 +96,7 @@ function Block({
 }: {
   title: string;
   edit?: EditStep;
+  editLabel?: string;
   onEdit: (step: EditStep) => void;
   disabled: boolean;
   /** When every input the block holds is not given: their names, and the block is one line. */
@@ -113,7 +114,7 @@ function Block({
         onEdit(edit);
       }}
     >
-      {`Edit ${title.toLowerCase()}`}
+      {editLabel ?? `Edit ${title.toLowerCase()}`}
     </Button>
   );
   return (
@@ -597,24 +598,22 @@ function inputNames(group: InputGroup): string[] {
 }
 
 /**
- * The parts of the decision the review step draws: its heading and mode, the cap, the notes that
- * qualify the run, and the consent with Submit.
+ * The parts of the decision the review step draws: its heading and mode, the notes that qualify
+ * the run, and the consent with Submit.
  */
 export type DecisionParts = {
   head: ReactNode;
   mode: ReactNode;
-  /** The cap; null for an account that may not see costs, which draws no cost region. */
-  cost: ReactNode;
   notes: ReactNode;
   submit: ReactNode;
 };
 
 /**
  * Review and start: one decision tile, then everything Submit sends behind one closed disclosure.
- * The tile leads with the run and its cap, then each limit with the control that decides it, then
- * the modules by stage (below xl only: from xl the rail beside the tile draws those, so the tile
- * does not draw them twice), and last what leaves the building beside the consent and Submit, so
- * Submit ends the tile at every width.
+ * The tile leads with the run, then each limit with the control that decides it, then the modules
+ * by stage (below xl only: from xl the rail beside the tile draws those, so the tile does not
+ * draw them twice), and last what leaves the building beside the consent and Submit, so Submit ends
+ * the tile at every width.
  */
 export function ReviewSheet({
   review,
@@ -657,14 +656,6 @@ export function ReviewSheet({
             </div>
             <RunFacts answers={answers} summary={summary} />
           </div>
-          {decision?.cost !== null && (
-            <section
-              aria-label="What it will cost"
-              className="grid min-w-0 content-start gap-0.5 wrap-anywhere sm:justify-items-end sm:text-right"
-            >
-              {decision?.cost}
-            </section>
-          )}
         </div>
         <SectorRvBanner
           readiness={summary.sector_rv}
@@ -678,7 +669,6 @@ export function ReviewSheet({
           onAccept={onAccept}
           choice={choice}
         />
-        {summary.estimate && <ReviewedEstimate estimate={summary.estimate} />}
         <section
           aria-label="Modules by stage"
           className="grid min-w-0 content-start gap-2 border-t border-border-hairline pt-4 xl:hidden"
@@ -836,7 +826,7 @@ function EverythingSubmitSends({
                 )}
               />
             </Block>
-            <Block title="Purpose and modules" edit="purpose" {...block}>
+            <Block title="Purpose and modules" edit="purpose" editLabel="Edit purpose" {...block}>
               <Facts
                 rows={[
                   ["Pathway", pathwayName(run.pathway)],
@@ -898,7 +888,12 @@ function EverythingSubmitSends({
                 <GroupBody group={group} depth={0} />
               </Block>
             ))}
-            <Block title="Advanced choices" {...block}>
+            <Block
+              title="Advanced choices"
+              edit={advanced ? "model" : "purpose"}
+              editLabel={advanced ? "Edit model and modules" : "Edit form level"}
+              {...block}
+            >
               <Facts
                 rows={[
                   ["Model and effort", modelAndEffort(summary)],

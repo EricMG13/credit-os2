@@ -136,8 +136,8 @@ export function FilterDrawer({ meta, filters, onApply, triggerRef }: Props) {
           <RemovableChips
             label="Applied filters"
             items={appliedChipItems(filters, remove)}
-            className={
-              count
+            className={(hasVisibleChips) =>
+              hasVisibleChips
                 ? "relative max-h-28 gap-1.5 overflow-y-auto overscroll-contain"
                 : "pointer-events-none absolute inset-x-4 bottom-3 z-10 md:inset-x-6"
             }

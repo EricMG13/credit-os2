@@ -79,36 +79,13 @@ describe("Run progress layout", () => {
     expect(pipeline.querySelector(".pipeline-flow, .pipeline-flow-y")).toBeNull();
   });
 
-  it("draws spend against the cap as one meter with a visible track, the cap marked and stated once", async () => {
+  it("hides the Spend section and Spend against cap meter from ConnectedApp", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    const amount = await screen.findByText("USD 7.40");
-    expect(amount).toHaveClass("font-mono");
-    const region = screen.getByRole("region", { name: "Spend" });
-    const meter = within(region).getByRole("progressbar", { name: "Spend against cap" });
-    expect(meter).toHaveAttribute(
-      "aria-valuetext",
-      expect.stringMatching(/USD 7.40 of USD 25.00 cap usage/),
-    );
-    expect(meter).toHaveClass("border", "bg-surface-subtle");
-    // The cap is read once, as a figure beside the amount; the sentence is the meter's text only.
-    expect(document.body.textContent.match(/USD 25\.00/g)).toHaveLength(1);
-    const cap = within(region).getByText("USD 25.00");
-    expect(cap).toHaveClass("font-mono");
-    expect(cap.parentElement).toHaveTextContent("of USD 25.00");
-    expect(cap.parentElement).not.toHaveClass("font-mono");
-    expect(within(region).queryByText(/cap usage/)).toBeNull();
-    // Settled and reserved are two items, each amount as the service's figure, in mono.
-    const parts = [
-      ["Settled", "USD 6.10"],
-      ["Reserved or unknown", "USD 1.30"],
-    ];
-    for (const [term = "", value = ""] of parts) {
-      const dd = within(region).getByText(term, { selector: "dt" }).nextElementSibling;
-      expect(dd).toHaveTextContent(value);
-      expect(within(region).getByText(value)).toHaveClass("font-mono");
-    }
-    expect(within(region).getAllByRole("progressbar")).toHaveLength(1);
+    await screen.findByRole("region", { name: "Activity" });
+    expect(screen.queryByRole("region", { name: "Spend" })).toBeNull();
+    expect(screen.queryByRole("progressbar", { name: "Spend against cap" })).toBeNull();
+    expect(screen.queryByText(/USD/)).toBeNull();
     expect(screen.queryByText("Synthetic test")).toBeNull();
   });
 
@@ -125,19 +102,12 @@ describe("Run progress layout", () => {
     ]);
   });
 
-  it("gives the page's two meters distinct names, and the module meter says how many modules", async () => {
+  it("draws the Modules finished meter and states how many modules", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
-    const meters = screen.getAllByRole("progressbar");
-    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
-      "Spend against cap",
-      "Modules finished",
-    ]);
-    expect(screen.getByRole("progressbar", { name: "Modules finished" })).toHaveAttribute(
-      "aria-valuetext",
-      "1 of 3 modules",
-    );
+    const meter = await screen.findByRole("progressbar", { name: "Modules finished" });
+    expect(screen.getAllByRole("progressbar")).toEqual([meter]);
+    expect(meter).toHaveAttribute("aria-valuetext", "1 of 3 modules");
     // The numerals are the figure; the word "modules" is text, as on Run activity.
     const figure = screen.getByText("1 of 3");
     expect(figure).toBeVisible();
@@ -157,18 +127,17 @@ describe("Run progress layout", () => {
     expect(node("Report")).toHaveTextContent("Queued");
   });
 
-  it("puts spend before the pipeline in reading order, beside it from lg up", async () => {
+  it("renders the pipeline cleanly without a spend region", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    const spend = await screen.findByRole("region", { name: "Spend" });
-    const pipeline = screen.getByRole("region", { name: "Pipeline" });
-    expect(pipeline.contains(spend)).toBe(true);
-    const title = within(pipeline).getByRole("heading", { level: 2 });
-    expect(spend.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(spend).toHaveClass("lg:col-start-2", "lg:row-start-1");
-    expect(
-      within(pipeline).getByRole("heading", { level: 2 }).parentElement?.parentElement,
-    ).toHaveClass("lg:col-start-1", "lg:row-start-1");
+    const pipeline = await screen.findByRole("region", { name: "Pipeline" });
+    expect(screen.queryByRole("region", { name: "Spend" })).toBeNull();
+    const heading = within(pipeline).getByRole("heading", { level: 2 });
+    expect(heading).toHaveTextContent("Module pipeline");
+    expect(heading.parentElement?.parentElement?.className ?? "").not.toMatch(
+      /lg:grid-cols-|lg:col-start-/,
+    );
+    expect(within(pipeline).getByRole("list", { name: "Modules in this run" })).toBeVisible();
   });
 
   it("draws the loading page in the same layout as the loaded one", async () => {
@@ -212,9 +181,10 @@ describe("Run progress layout", () => {
     ended_at: "2026-11-24T21:03:30Z",
   };
 
-  it("names the module whose drafts the record says were rejected, not an earlier one still in flight", async () => {
+  it("names the recorded cause and reports its rejected drafts", async () => {
     serve({
       ...stopped,
+      stopped_module: "CP-2A",
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -233,7 +203,6 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    // Fundamental credit is earlier in plan order and still open, but the record rejected Downside's drafts.
     expect(
       within(alert).getByText(
         "Where it stopped: Downside. The run stopped here after the checks rejected its draft 2 times.",
@@ -242,9 +211,10 @@ describe("Run progress layout", () => {
     expect(alert).not.toHaveTextContent("Fundamental credit");
   });
 
-  it("names the earliest module in plan order when the record names none it rejected", async () => {
+  it.each([undefined, null])("keeps the alert at run level for cause %s", async (cause) => {
     serve({
       ...stopped,
+      stopped_module: cause,
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -259,7 +229,9 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/Where it stopped: Fundamental credit\./)).toBeVisible();
+    expect(within(alert).getByText("Where it stopped: the run record does not say.")).toBeVisible();
+    expect(alert).not.toHaveTextContent("Fundamental credit");
+    expect(alert).not.toHaveTextContent("Downside");
   });
 
   it("draws the stop notice, with its action inside, when the record gives no reason", async () => {
@@ -303,8 +275,7 @@ describe("Run progress layout", () => {
   it("reads the feed as one list, newest first, each event across one row", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
-    const activity = screen.getByRole("region", { name: "Activity" });
+    const activity = await screen.findByRole("region", { name: "Activity" });
     const feed = activity.querySelector("ul");
     // No newspaper columns: the order down the page is the order in time.
     expect(feed?.className ?? "").not.toMatch(/columns-/);
@@ -324,8 +295,7 @@ describe("Run progress layout", () => {
       ]),
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
-    const activity = screen.getByRole("region", { name: "Activity" });
+    const activity = await screen.findByRole("region", { name: "Activity" });
     const all = activity.querySelectorAll("article");
     // Twelve module events and the run's start: nothing recorded is dropped.
     expect(all).toHaveLength(13);
@@ -351,9 +321,11 @@ describe("Run progress layout", () => {
     const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
     // The action is not inside a sentence, and its note sits beside it.
     expect(again.closest("p")).toBeNull();
-    expect(again.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+    expect(again.parentElement).toHaveTextContent(
+      "Review the inputs in a new draft before starting a fresh run.",
+    );
     expect(again).toHaveAccessibleDescription(
-      "Review the inputs in a new draft. The new run has its own spending cap.",
+      "Review the inputs in a new draft before starting a fresh run.",
     );
   });
 
@@ -397,7 +369,7 @@ describe("Run progress layout", () => {
     expect(screen.queryByRole("link", { name: "Open report" })).toBeNull();
   });
 
-  it("draws the three tiles as gaps, not blanks or zeros, when the service cannot be reached", async () => {
+  it("draws non-cost gap tiles without spend gaps when unreachable", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
@@ -405,8 +377,9 @@ describe("Run progress layout", () => {
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     expect(await screen.findByText("The service cannot be reached")).toBeVisible();
     expect(screen.getByText("Progress is not known while this run cannot be read.")).toBeVisible();
-    expect(screen.getByText("Spend is not known.")).toBeVisible();
-    expect(screen.queryByText(/USD 0/)).toBeNull();
+    expect(screen.getByText("No activity is known.")).toBeVisible();
+    expect(screen.queryByText("Spend is not known.")).toBeNull();
+    expect(screen.queryByText(/USD/)).toBeNull();
   });
 });
 
@@ -633,8 +606,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
   it("pulses the running badge and states when the service last answered, a cue that needs no motion", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
-    expect(screen.getByText("Running", { selector: "[role=status] *" })).toBeVisible();
+    expect(await screen.findByText("Running", { selector: "[role=status] *" })).toBeVisible();
     expect(document.querySelector("[role=status] .status-halo")).not.toBeNull();
     // The service's own observation time, as it sent it: 2026-11-24T21:04:10Z.
     const checked = screen.getByText("21:04:10");
@@ -669,8 +641,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
   it("keeps the key when the modules are in more than one state", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
-    expect(screen.getByRole("list", { name: "Pipeline key" })).toBeVisible();
+    expect(await screen.findByRole("list", { name: "Pipeline key" })).toBeVisible();
   });
 
   it("marks the module the checks stopped a failed run at in the failure tone, apart from a bystander", async () => {
@@ -678,6 +649,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
       ...run,
       status: "failed",
       stopped_by: "checker",
+      stopped_module: "CP-2",
       reason: "The checks rejected a draft.",
       ended_at: "2026-11-24T21:03:30Z",
       modules: [
@@ -726,7 +698,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
   it("puts the state first in the tab's title", async () => {
     serve(run);
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    await screen.findByText("USD 7.40");
+    await screen.findByRole("list", { name: "Modules in this run" });
     await waitFor(() => {
       expect(document.title).toBe("Running · Northbridge run — Credit OS");
     });

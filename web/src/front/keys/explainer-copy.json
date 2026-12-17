@@ -1,0 +1,224 @@
+{
+ "stages": [
+  [
+   "Sources",
+   [
+    "Filings and results",
+    "Loan and bond terms",
+    "Presentations",
+    "Spreadsheets",
+    "Market data"
+   ],
+   "You add the issuer’s own documents: filings, presentations, scans and workbooks. The link back to each page is kept."
+  ],
+  [
+   "Readiness",
+   [
+    "Source readiness"
+   ],
+   "Before anything is spent, you see which parts of the analysis your files can support and what is missing."
+  ],
+  [
+   "Facts",
+   [
+    "Financial foundation",
+    "Business & governance",
+    "Earnings changes",
+    "Earnings quality",
+    "Peer benchmark",
+    "Research questions"
+   ],
+   "The first modules set down the facts once. Every later module works from the same set."
+  ],
+  [
+   "Credit view",
+   [
+    "Fundamental credit",
+    "Downside",
+    "Liquidity",
+    "Forward credit model",
+    "Refinancing & LME",
+    "Legal & covenants",
+    "Security selection"
+   ],
+   "Each specialist module answers one question: can it service its debt, what breaks first, what do the documents allow, which security to own."
+  ],
+  [
+   "Challenge",
+   [
+    "Evidence validation",
+    "Committee decision",
+    "Changes since last run"
+   ],
+   "The case for and against is argued, support is checked, and the result is set beside the issuer’s earlier runs."
+  ],
+  [
+   "Report",
+   [
+    "Overview",
+    "Changes",
+    "Modules",
+    "Forecast",
+    "Evidence",
+    "Deliverables"
+   ],
+   "Findings become one report. Nothing is added here: it only selects and orders what the modules wrote."
+  ]
+ ],
+ "steps": [
+  [
+   "Choose files and purpose",
+   "A person decides what the assessment is for and which documents it may use."
+  ],
+  [
+   "Check what the files support",
+   "Code tests the files first, so a gap is known before any money is spent."
+  ],
+  [
+   "Approve the run summary",
+   "A person reviews the pathway and modules, approves the summary, and selects Submit to start the run."
+  ],
+  [
+   "Analyse, one module at a time",
+   "An AI model takes one question at a time, with its own instructions and only the sources it needs."
+  ],
+  [
+   "Check figures and sources",
+   "Code tests the arithmetic and the source references. What fails goes back for repair, a limited number of times."
+  ],
+  [
+   "Argue both sides",
+   "An AI model sets the case for against the case against, and says what would change the view."
+  ],
+  [
+   "Assemble, adding nothing",
+   "Code builds the report from what the modules wrote. It writes no analysis of its own."
+  ],
+  [
+   "Decide",
+   "The recommendation stays proposed until an analyst confirms it."
+  ]
+ ],
+ "parts": [
+  [
+   "Coverage",
+   "Compare issuers and securities across your market: spread against leverage, refinancing walls, covenant headroom."
+  ],
+  [
+   "Library",
+   "Every published report, with the names that moved since the last run first."
+  ],
+  [
+   "Signal",
+   "Credit news and research from approved sources, matched to the issuers you follow."
+  ],
+  [
+   "Runs",
+   "See what an assessment will do and its limit before you submit, then watch each module finish."
+  ]
+ ],
+ "nav": [
+  [
+   "flow",
+   "Information flow"
+  ],
+  [
+   "ai",
+   "How it uses AI"
+  ],
+  [
+   "trace",
+   "Tracing a figure"
+  ],
+  [
+   "parts",
+   "The parts"
+  ],
+  [
+   "gain",
+   "What you get"
+  ]
+ ],
+ "lanes": [
+  "People",
+  "AI models",
+  "Code"
+ ],
+ "table": [
+  [
+   "Total debt",
+   "2,750"
+  ],
+  [
+   "Less cash",
+   "(150)"
+  ],
+  [
+   "Net debt",
+   "2,600"
+  ],
+  [
+   "Adjusted EBITDA",
+   "500"
+  ],
+  [
+   "Net debt ÷ EBITDA",
+   "5.2x"
+  ]
+ ],
+ "issuers": [
+  "Issuer A",
+  "Issuer B",
+  "Issuer C",
+  "Issuer D",
+  "Issuer E",
+  "Issuer F",
+  "Issuer G"
+ ],
+ "changeLabels": [
+  "Changed",
+  "No change"
+ ],
+ "signalSources": [
+  "Filings",
+  "Ratings",
+  "Research",
+  "News",
+  "Regulators",
+  "Markets"
+ ],
+ "strings": [
+  "Thousands of pages in. One credit view out.",
+  "Credit OS reads an issuer’s documents, works through the credit the way an analyst would, and writes a report where every figure leads back to its source.",
+  "Built for leveraged loan and high-yield teams.",
+  "How information flows",
+  "AI does the reasoning. Code does the checking. People decide.",
+  "Repair",
+  "Every figure leads back to its page",
+  "Pick any number in a report and open the calculation behind it, then the page it came from.",
+  "Net leverage, as a report states it",
+  "Illustrative figures, $m",
+  "Adjusted EBITDA",
+  "The page in the filing",
+  "Four places to work",
+  "Spread",
+  "Leverage",
+  "Your issuers",
+  "Each block is a module; it fills as the module finishes",
+  "What you get",
+  "Portfolio managers",
+  "The call, the reason and the doubt, in that order. Act, wait or pass without reading the source documents first.",
+  "Analysts",
+  "Statements, debt and forecasts set out from the filings, with the gaps named, so more of the day goes on judgement.",
+  "Reviewers",
+  "Start at any sentence and reach the page behind it. See what was left out as clearly as what was found.",
+  "What it will not do",
+  "Fill a gap.",
+  "Missing information is shown as missing, never as zero.",
+  "Spend without a limit.",
+  "A person approves the limit before a run starts.",
+  "Decide for you.",
+  "A recommendation stays proposed until an analyst confirms it.",
+  "Sign in to Credit OS"
+ ]
+}

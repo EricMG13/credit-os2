@@ -144,7 +144,7 @@ describe("E-SH-06 landing", () => {
 });
 
 describe("E-SH-09 profile text", () => {
-  const props = { signIn: true, readOnly: false, signal: false, profileRevision: 0 };
+  const props = { signIn: true, readOnly: false, signal: false };
   it("local mode: the profile is set by whoever starts the service, no passcode instruction", async () => {
     stub({
       "/auth/me": () =>
@@ -160,7 +160,7 @@ describe("E-SH-09 profile text", () => {
 });
 
 describe("E-SH-10 Admin console copy", () => {
-  it("names the Account menu in the left rail", async () => {
+  it("names the Account menu and account administration", async () => {
     stub({
       "/connected/context": () =>
         Response.json({
@@ -174,7 +174,7 @@ describe("E-SH-10 Admin console copy", () => {
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
     expect(
       await screen.findByText(
-        "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out.",
+        "Use the Account menu to see your profile or sign out. Admins invite people and reset passcodes in Settings, under Accounts.",
       ),
     ).toBeVisible();
   });
@@ -183,7 +183,7 @@ describe("E-SH-10 Admin console copy", () => {
     stub({ "/connected/context": () => new Response("{}", { status: 500 }) });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
-    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    const line = await screen.findByText(/Use the Account menu to see your profile/);
     expect(line.className).toContain("text-[var(--cs-ink-secondary)]");
     expect(line.className).not.toContain("text-[var(--cs-ink)]");
   });

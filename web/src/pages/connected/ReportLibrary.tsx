@@ -1,4 +1,4 @@
-import { Download01 } from "@untitledui/icons";
+import { LinkExternal01 } from "@untitledui/icons";
 import { motion } from "motion/react";
 import {
   lazy,
@@ -28,7 +28,6 @@ import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
 import {
   comparisonForRun,
   getSnapshot,
-  outputEntries,
   publishedNewsPack,
   publishedRunForFolder,
   runLabels,
@@ -68,6 +67,7 @@ import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
 import { overviewView, retainedPreviewLead } from "./report/overview/decision";
+import type { RowProps } from "./report/overview/read";
 import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
@@ -392,6 +392,33 @@ function ReportNav({ tab }: { tab: Tab }) {
   );
 }
 
+/** These tiles use the report inputs. The entrance flag and sidebar updates need no new pass. */
+const OverviewTiles = memo(function OverviewTiles({
+  snapshot,
+  run,
+  view,
+  animate,
+}: RowProps & { animate: boolean }) {
+  // The Overview's lead is the run's published credit view, never a decision module's passage.
+  const reading = overviewView(view, run);
+  const preview = Boolean(snapshot.preview);
+  const previewLead = retainedPreviewLead(reading, run, preview);
+  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
+  const props = { snapshot, run, view: reading };
+  return (
+    <Bento animate={animate}>
+      <CallRow {...props} retainedPreview={preview} />
+      <OverviewCreditGauges {...props} />
+      <JudgementRow {...props} view={judgementView} />
+      <StructureRow {...props} />
+      <StressRow {...props} />
+      <ModuleViewsRow {...props} view={judgementView} />
+      <DatesRow {...props} />
+      <NewsStrip run={run} view={reading} />
+    </Bento>
+  );
+});
+
 /** The credit view, its evidence, and key dates in the Redo reading order. */
 function Overview({
   snapshot,
@@ -414,11 +441,6 @@ function Overview({
   useEffect(() => {
     onEntered(run.folder);
   }, [onEntered, run.folder]);
-  // The Overview's lead is the run's published credit view, never a decision module's passage.
-  const reading = useMemo(() => overviewView(view, run), [view, run]);
-  const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
-  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
-  const props = { snapshot, run, view: reading };
   const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
@@ -430,16 +452,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento animate={animate}>
-            <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
-            <OverviewCreditGauges {...props} />
-            <JudgementRow {...props} view={judgementView} />
-            <StructureRow {...props} />
-            <StressRow {...props} />
-            <ModuleViewsRow {...props} view={judgementView} />
-            <DatesRow {...props} />
-            <NewsStrip run={run} view={reading} />
-          </Bento>
+          <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
           aria-label="Resources and Signal"
@@ -539,7 +552,7 @@ const ReportPage = memo(function ReportPage({
       .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
       ?.focus();
   }, [tab]);
-  const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  const labels = useMemo(() => runLabels(view.entries, run), [view, run]);
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(true);
@@ -708,17 +721,19 @@ function Deliverables({
             <a
               data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
-              href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
+              href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.html`}
+              target="_blank"
+              rel="noopener noreferrer"
             >
               <DeliverableTileBody
                 title="Credit Snapshot"
-                caption="Excel model workbook filled from this run"
+                caption="Interactive credit report and cash-flow model filled from this run"
                 action={
                   <>
-                    <Download01 aria-hidden="true" className="size-4 shrink-0" />
-                    Download Excel workbook
+                    <LinkExternal01 aria-hidden="true" className="size-4 shrink-0" />
+                    Open interactive report
                     <span className="font-mono text-caption font-normal text-text-small-strong">
-                      XLSX
+                      HTML
                     </span>
                   </>
                 }
@@ -1015,19 +1030,48 @@ async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded>
 }
 
 /**
- * The report, and with an Evidence address that opens Audit records, the run's file list too, so
- * that block draws the list in its first render. A failed list is logged and left to the block,
- * which asks again and shows that the files could not be listed.
+ * Maximum wait after the report arrives for the artifact preload to settle, keeping first-paint
+ * stillness for normal list responses without letting a hung endpoint stall the report.
+ */
+const PRELOAD_GRACE_MS = 250;
+
+function waitForPreloadGrace(preload: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, PRELOAD_GRACE_MS);
+    signal.addEventListener("abort", finish, { once: true });
+    void preload.then(finish, finish);
+  });
+}
+
+/**
+ * Starts loading the report and, when the address opens Audit records, preloads the run's file
+ * list in parallel. Waits briefly after the report arrives so a normal list response still renders
+ * on first paint, while a hung listing never blocks the report. A failed preload is logged and left
+ * to the block, which asks again and shows that the files could not be listed.
  */
 async function loadReportPage(signal: AbortSignal, id: string): Promise<Loaded> {
   const route = reportRoute(window.location.hash);
-  const files =
-    route.tab === "evidence" && opensAuditRecords(route.parts.join("/"))
-      ? preloadArtifactList(id).catch((error: unknown) => {
+  const preloading = route.tab === "evidence" && opensAuditRecords(route.parts.join("/"));
+  const preload = preloading
+    ? preloadArtifactList(id, signal).catch((error: unknown) => {
+        if (!signal.aborted) {
           console.error("Could not preload the run's model and calculation files", error);
-        })
-      : undefined;
-  const [loaded] = await Promise.all([loadReport(signal, id), files]);
+        }
+      })
+    : undefined;
+  const loaded = await loadReport(signal, id);
+  if (preload && "snapshot" in loaded) {
+    await waitForPreloadGrace(preload, signal);
+  }
   return loaded;
 }
 

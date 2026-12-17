@@ -1,4 +1,4 @@
-"""Session tokens: minted at sign-in, stored only as a SHA-256 hash, valid for 12 hours."""
+"""Session tokens: minted at sign-in, stored only as a SHA-256 hash, valid for 30 days."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from deploy_workflow.accounts.store import (
     write_transaction,
 )
 
-SESSION_LENGTH = timedelta(hours=12)
+SESSION_LENGTH = timedelta(days=30)
 REFRESH_AFTER = timedelta(hours=1)  # a session in use is extended at most once in this time
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)  # 32 random bytes, URL-safe base64
 
@@ -30,7 +30,7 @@ def _hash(token: str) -> str:
 def _mint_locked(db: sqlite3.Connection, account_id: int, *, now: datetime) -> str:
     """Insert a new session row while the caller holds the account store write lock."""
     utc_text(now)  # rejects a naive time
-    start = now.astimezone(UTC)  # add the 12 hours in UTC, not on a zoned wall clock
+    start = now.astimezone(UTC)
     created = utc_text(start)
     expires = utc_text(start + SESSION_LENGTH)
     token = secrets.token_urlsafe(32)
@@ -76,16 +76,22 @@ def _is_due(last_used_at: object, now: datetime) -> bool:
 
 
 def refresh_due(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:
-    """Whether ``token`` names a session whose last use is ``REFRESH_AFTER`` or more ago. A read:
-    it writes and locks nothing, and no session means not due. ``refresh`` decides for itself,
-    under the write lock, whether the session may be extended."""
+    """Whether ``token`` names a live session whose last use is ``REFRESH_AFTER`` or more ago. A
+    read: it writes and locks nothing, and an unknown, revoked, expired or disabled-account session
+    means not due. ``refresh`` decides for itself, under the write lock, whether the session may be
+    extended."""
     utc_text(now)  # rejects a naive time
     if not TOKEN.fullmatch(token):
         return False
     row = db.execute(
-        "SELECT last_used_at FROM sessions WHERE token_hash=?", (_hash(token),)
+        "SELECT s.last_used_at, s.expires_at FROM sessions AS s"
+        " JOIN accounts AS a ON a.id=s.account_id"
+        " WHERE s.token_hash=? AND a.disabled=0 AND s.expires_at != s.created_at",
+        (_hash(token),),
     ).fetchone()
-    return row is not None and _is_due(row["last_used_at"], now)
+    if row is None or datetime.fromisoformat(str(row["expires_at"])) <= now:
+        return False
+    return _is_due(row["last_used_at"], now)
 
 
 def refresh(db: sqlite3.Connection, token: str, *, now: datetime) -> bool:

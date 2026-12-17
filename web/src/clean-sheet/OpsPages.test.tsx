@@ -78,7 +78,7 @@ describe("LandingPage", () => {
     const browse = within(overview).getByRole("link", { name: "Browse reports" });
     expect(browse).toHaveAttribute("href", "/");
     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
-    // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
+    // E-SH-06: a viewer with a session is never offered "Sign in" (local mode has no sign-in page).
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
     const readiness = screen.getByRole("region", { name: "Workspace readiness" });
     expect(await within(readiness).findByText("2")).toBeVisible();
@@ -164,7 +164,7 @@ it("renders exactly one Start run link pointing to /start inside ConnectedApp on
 });
 
 it("uses cs-standard-card without an inert gap override on account cards and gap-4 without cs-standard-card on Market file", async () => {
-  render(<AccountSettings readOnly signIn={false} signal={false} profileRevision={0} />);
+  render(<AccountSettings readOnly signIn={false} signal={false} />);
   const accountCard = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
   expect(accountCard).toHaveClass("cs-standard-card");
   expect(accountCard?.className).not.toMatch(/\bgap-\S+/);
@@ -360,7 +360,7 @@ describe("NotificationsBell screen notifications", () => {
 });
 
 describe("AdminConsole", () => {
-  it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
+  it("shows configured pathways without USD caps and renders models from context", async () => {
     stubRoutes({
       "/auth/me": () =>
         Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
@@ -383,12 +383,12 @@ describe("AdminConsole", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     const shortcut = await screen.findByRole("link", { name: "RV book settings" });
     expect(shortcut).toHaveClass("min-h-8 text-text-link");
-    const caps = screen.getByRole("region", { name: "Pathway spending caps" });
-    expect(await within(caps).findByText("USD 20.00")).toBeVisible();
-    expect(within(caps).getByText("USD 30.00")).toBeVisible();
-    expect(within(caps).getByText("USD 50.00")).toBeVisible();
-    expect(within(caps).getByText("USD 10.00")).toBeVisible();
-    expect(within(caps).getByText("≤ USD 50.00")).toBeVisible();
+    const pathways = screen.getByRole("region", { name: "Configured pathways" });
+    expect(within(pathways).getByRole("columnheader", { name: "Pathway" })).toBeVisible();
+    expect(within(pathways).getByRole("columnheader", { name: "Base modules" })).toBeVisible();
+    expect(within(pathways).queryByRole("columnheader", { name: /Spending cap/i })).toBeNull();
+    expect(within(pathways).queryByText(/USD|Unavailable/i)).toBeNull();
+    expect(within(pathways).getByText("Full credit assessment")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
   });
@@ -432,7 +432,7 @@ describe("AdminConsole", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     stubRoutes({ "/connected/context": () => new Response("{}", { status: 500 }) });
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
-    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    const line = await screen.findByText(/Use the Account menu to see your profile/);
     expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
     expect(line).not.toHaveClass("text-small");
     expect(line.className).not.toContain("text-[var(--cs-ink)]");
@@ -440,12 +440,12 @@ describe("AdminConsole", () => {
 });
 
 describe("RecoveryStates", () => {
-  it("renders PageNotFound, SessionExpiredRecovery with strict /auth/start href, and OfflineRecovery", () => {
+  it("renders the missing page, the single sign-in link, and offline recovery", () => {
     const onRetry = vi.fn();
     render(
       <>
         <PageNotFound readOnly={false} />
-        <SessionExpiredRecovery returnTo="/runs?filter=active" />
+        <SessionExpiredRecovery />
         <OfflineRecovery onRetry={onRetry} />
       </>,
     );
@@ -460,30 +460,13 @@ describe("RecoveryStates", () => {
         href,
       );
     }
-    const signInLink = screen.getByRole("link", { name: "Sign in again" });
-    expect(signInLink).toHaveAttribute("href", "/auth/start");
-    expect(signInLink.getAttribute("href")).not.toContain("?next=");
-    expect(screen.getByText(/After signing in, return to \/runs\?filter=active\./)).toBeVisible();
+    const card = within(screen.getByRole("region", { name: "Your session has ended" }));
+    expect(card.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/sign-in");
+    expect(card.getAllByRole("link")).toHaveLength(1);
+    expect(card.getByText("Sign in again to continue.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
-
-  it.each([
-    "/\\evil.com",
-    "/\t/evil.com",
-    "//evil.example",
-    "/.//evil.com",
-    "/..//evil.com",
-    "javascript:alert(1)",
-  ])(
-    "rejects unsafe returnTo %j without mutating /auth/start or showing guidance",
-    (unsafeReturn) => {
-      render(<SessionExpiredRecovery returnTo={unsafeReturn} />);
-      const signInLink = screen.getByRole("link", { name: "Sign in again" });
-      expect(signInLink).toHaveAttribute("href", "/auth/start");
-      expect(screen.queryByText(/After signing in, return to/)).toBeNull();
-    },
-  );
 });
 
 describe("clean-sheet stylesheets", () => {

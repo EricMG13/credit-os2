@@ -246,11 +246,28 @@ def _check_path(path: Path, *, directory: bool = False) -> None:
         raise LibraryStoreError(f"Invalid library publication path: {path}")
 
 
+def _is_macos_system_link(ancestor: Path) -> bool:
+    return (
+        sys.platform == "darwin"
+        and ancestor.parent == Path("/")
+        and ancestor.name in ("tmp", "var", "etc")
+        and ancestor.resolve() == Path("/private") / ancestor.name
+    )
+
+
+def _check_ancestors(library_dir: Path) -> None:
+    _check_path(library_dir, directory=True)
+    for ancestor in library_dir.parents:
+        if _is_macos_system_link(ancestor):
+            continue
+        _check_path(ancestor, directory=True)
+
+
 def validate_local_library_dir(library_dir: Path, *, check_existing_files: bool = True) -> Path:
     """Resolve a local library directory after refusing links and non-regular store paths."""
     try:
         _check_local(library_dir)
-        _check_path(library_dir, directory=True)
+        _check_ancestors(library_dir)
         resolved = library_dir.resolve()
         if resolved != library_dir:
             _check_local(resolved)
@@ -362,21 +379,33 @@ def _publish_staged(path: Path) -> None:
         staged.unlink(missing_ok=True)
 
 
+def _is_non_writable_dir(directory: Path) -> bool:
+    if os.name == "nt":
+        return False
+    if sys.platform != "win32":
+        st_rdonly = int(getattr(os, "ST_RDONLY", 0))
+        if st_rdonly and (os.statvfs(directory).f_flag & st_rdonly):
+            return True
+    return (stat.S_IMODE(directory.lstat().st_mode) & 0o222) == 0
+
+
 def _read_only_query(path: Path, *, immutable: bool) -> str:
     """Choose the SQLite read-only URI query.
 
-    SQLite WAL cannot create ``-shm`` in a non-writable (``0o555``) directory without sidecars,
-    so ``mode=ro&immutable=1`` is used strictly for non-writable checkpointed directories; live
-    concurrent publishing requires a writable directory or active WAL sidecars.
+    SQLite WAL cannot create ``-shm`` in a non-writable (``0o555`` or read-only mount) directory
+    without sidecars, so ``mode=ro&immutable=1`` is used strictly when explicitly requested or
+    when the parent directory itself is non-writable and has no WAL sidecars; mutable directories
+    always use ``mode=ro`` so locking and change detection remain active.
     """
-    if not immutable and os.access(path.parent, os.W_OK):
-        return "mode=ro"
-    if any(
+    has_sidecars = any(
         path.with_name(f"{path.name}-{suffix}").exists(follow_symlinks=False)
         for suffix in ("wal", "shm")
-    ):
-        if immutable:
+    )
+    if immutable:
+        if has_sidecars:
             raise LibraryStoreError("Immutable library publication requires absent WAL sidecars")
+        return "mode=ro&immutable=1"
+    if has_sidecars or os.access(path.parent, os.W_OK) or not _is_non_writable_dir(path.parent):
         return "mode=ro"
     return "mode=ro&immutable=1"
 

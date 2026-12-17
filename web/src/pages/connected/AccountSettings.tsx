@@ -86,9 +86,9 @@ function Administration({ local }: { local: boolean }) {
         </li>
         <li className="pb-2 last:pb-0">
           <TextLink href="/signal#/signal/main/settings/ai" className={link}>
-            View AI spend
+            View AI settings
           </TextLink>
-          <p className={copy}>View Signal’s spending against its monthly AI cap.</p>
+          <p className={copy}>Review Signal’s AI status and feature switches.</p>
         </li>
       </ul>
     </nav>
@@ -121,16 +121,14 @@ function SignedInSettings({ signal }: { signal: boolean }) {
                 You can read issuer reports and view run setup. Preparing and submitting a run
                 requires Analyst or Admin access.
               </p>
-              <p className={copy}>
-                {account.local
-                  ? "This device’s profile is set by whoever starts the service."
-                  : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
-              </p>
+              {account.local && (
+                <p className={copy}>This device’s profile is set by whoever starts the service.</p>
+              )}
             </>
           ) : (
             <p className={copy}>
-              Your profile permits you to prepare issuer runs. Where paid runs are enabled, review
-              the summary and per-run spending cap before you submit.
+              Your profile permits you to prepare issuer runs. Where live runs are enabled, review
+              the summary before you submit.
             </p>
           )}
         </section>
@@ -160,12 +158,10 @@ export function AccountSettings({
   signIn,
   readOnly,
   signal,
-  profileRevision,
 }: {
   signIn: boolean;
   readOnly: boolean;
   signal: boolean;
-  profileRevision: number;
 }) {
   const [restores, setRestores] = useState(0);
   useEffect(() => {
@@ -181,7 +177,7 @@ export function AccountSettings({
     <div className="mx-auto grid w-full max-w-[96rem] gap-4">
       <PageHeader title="Account & settings" />
       {signIn && !readOnly ? (
-        <SignedInSettings key={`${String(profileRevision)}-${String(restores)}`} signal={signal} />
+        <SignedInSettings key={restores} signal={signal} />
       ) : (
         <div className={settingsGrid}>
           <section className={settingsCard}>

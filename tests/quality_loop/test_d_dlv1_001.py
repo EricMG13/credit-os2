@@ -7,17 +7,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import credit_snapshot_case as cs
 import pytest
-from openpyxl import load_workbook
 
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 
 REGISTERS = (
     "\n### T4.10 Operating KPIs\n\n"
@@ -39,45 +37,66 @@ def _debt(text: str) -> str:
     return text
 
 
-def _sheets(tmp_path: Path, cp1: str) -> tuple[Any, list[dict[str, Any]]]:
-    """The saved workbook's Model sheet and Sources rows, with `cp1` as the Model's CP-1."""
+def _payload(tmp_path: Path, cp1: str) -> dict[str, Any]:
+    """The payload with `cp1` as the Model's CP-1."""
     built = cs.build_case(tmp_path / "workspace", cs.CASES["full"])
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     handoffs = {**snapshot.model_handoffs, "CP-1": cp1.encode()}
-    book = load_workbook(BytesIO(writer.workbook_bytes(replace(snapshot, model_handoffs=handoffs))))
-    rows = iter(book["Sources"].values)
-    header = next(rows)
-    return book["Model"], [dict(zip(header, row, strict=True)) for row in rows]
+    return payload_mod.build_payload(replace(snapshot, model_handoffs=handoffs))
+
+
+def _model_rows(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The payload's model rows by id (`<section title>|<drawn label>`)."""
+    return {row["id"]: row for section in payload["model"]["sections"] for row in section["rows"]}
+
+
+def _strings(tree: object) -> list[str]:
+    if isinstance(tree, str):
+        return [tree]
+    if isinstance(tree, dict):
+        return [t for key, item in tree.items() for t in (key, *_strings(item))]
+    if isinstance(tree, list):
+        return [t for item in tree for t in _strings(item)]
+    return []
+
+
+def _register(payload: dict[str, Any], **where: str) -> list[dict[str, Any]]:
+    return [r for r in payload["sources"]["register"] if all(r[k] == v for k, v in where.items())]
+
+
+def _drawn(payload: dict[str, Any]) -> list[str]:
+    """Every string the report draws: all of the payload outside `sources`."""
+    return [t for name, tree in payload.items() if name != "sources" for t in _strings(tree)]
 
 
 def test_model_labels_are_reader_text_and_rows_stay_apart(tmp_path: Path) -> None:
     text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
-    model, sources = _sheets(tmp_path, _debt(text) + REGISTERS)
-    shown = [c.value for row in model.iter_rows() for c in row if isinstance(c.value, str)]
-    assert not [t for t in shown if "CP-1D" in t or ".pdf" in t]
-    assert "Orders shipped (Earnings quality) (units)" in shown
-    assert "Held (Earnings quality)" in shown
-    assert "Secured." in shown  # a reference-bearing cell keeps its own words
-    # a basis cell without a reference keeps its own words in Sources context
-    bases = {
-        r["Handoff text"]
-        for r in sources
-        if r["Sheet"] == "Model" and r["Column"] == "Reported basis"
-    }
-    assert "Audited count." in bases
+    payload = _payload(tmp_path, _debt(text) + REGISTERS)
+    assert not [t for t in _drawn(payload) if "CP-1D" in t or ".pdf" in t]
+    rows = _model_rows(payload)
+    # the workbook drew "Orders shipped (Earnings quality) (units)": the unit is the row's `unit`
+    assert "Credit metrics|Orders shipped (Earnings quality)" in rows
+    assert rows["Credit metrics|Orders shipped (Earnings quality)"]["unit"] == "units"
 
-    figures = {
-        r["Row"]: model[r["Cell"]]
-        for r in sources
-        if r["Sheet"] == "Model" and r["Block"] == "Credit metrics" and r["Column"] == "FY2025"
-    }
-    churn = figures["Churn per NBG_annual_2025.pdf"]
-    returns = figures["Returns per NBG_interim_2025.pdf"]
-    assert (churn.value, returns.value) == (11, 12)
-    assert churn.row != returns.row
-    assert figures["Orders shipped (CP-1D)"].value == 240
-    written = {r["Handoff text"] for r in sources if r["Column"] == "As written"}
-    assert "Secured. Per NBG_x.pdf, page 3." in written
+    def row_of(value: str) -> dict[str, Any]:
+        (found,) = [
+            row
+            for row in rows.values()
+            if row["id"].startswith("Credit metrics|")
+            and any(c["value"] == value for c in row["cells"].values())
+        ]
+        return found
+
+    churn, returns = row_of("11"), row_of("12")
+    assert churn["id"] != returns["id"]
+    assert row_of("240")["id"] == "Credit metrics|Orders shipped (Earnings quality)"
+    # Sources keeps the written row names exactly
+    written = {r["row"] for r in _register(payload, sheet="Model", block="Credit metrics")}
+    assert {
+        "Churn per NBG_annual_2025.pdf",
+        "Returns per NBG_interim_2025.pdf",
+        "Orders shipped (CP-1D)",
+    } <= written
 
 
 CITED_LABELS = (
@@ -98,31 +117,48 @@ CITED_LABELS = (
 )
 
 
-def test_a_cited_row_name_keeps_its_own_words_and_stays_distinct(tmp_path: Path) -> None:
-    model, sources = _sheets(tmp_path, CITED_LABELS)
-    names = {
-        (r["Block"], r["Row"]): model[r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model" and r["Column"] == "Row label"
-    }
+def test_a_cited_row_name_stays_distinct_and_reference_free(tmp_path: Path) -> None:
+    payload = _payload(tmp_path, CITED_LABELS)
+    rows = _model_rows(payload)
     kpis = {
-        raw: shown
-        for (block, raw), shown in names.items()
-        if block == "Credit metrics" and (raw.startswith(("Backlog", "Headcount", "Churn", "NBG_")))
+        value: row
+        for row in rows.values()
+        if row["id"].startswith("Credit metrics|")
+        for value in (c["value"] for c in row["cells"].values())
+        if value in {"900", "1200", "901", "902", "11", "21", "22"}
     }
-    assert kpis == {
-        "Backlog": "Backlog (units)",
-        "Backlog (annual report p. 14)": "Backlog (2) (units)",
-        "Backlog (annual report p. 15)": "Backlog (3) (units)",
-        "Headcount (annual report p. 52)": "Headcount (units)",
-        "Churn per NBG_annual_2025.pdf": "Churn (units)",
-        "NBG_annual_2025.pdf, page 7": "Unnamed row, name on Sources (units)",
-        "NBG_interim_2025.pdf p. 2": "Unnamed row, name on Sources (2) (units)",
+    assert set(kpis) == {"900", "1200", "901", "902", "11", "21", "22"}
+    assert len({row["id"] for row in kpis.values()}) == 7  # seven rows, none merged
+    assert not [t for t in _drawn(payload) if snap.contains_reference(t)]
+    assert kpis["902"]["label"] == "Backlog"
+    written = {r["row"] for r in _register(payload, sheet="Model", block="Credit metrics")}
+    assert {
+        "Backlog (annual report p. 14)",
+        "Headcount (annual report p. 52)",
+        "NBG_annual_2025.pdf, page 7",
+        "NBG_interim_2025.pdf p. 2",
+    } <= written  # Sources keeps the written names
+
+
+def test_a_cited_row_name_keeps_its_own_words(tmp_path: Path) -> None:
+    rows = _model_rows(_payload(tmp_path, CITED_LABELS))
+    by_value = {
+        c["value"]: row["label"]
+        for row in rows.values()
+        if row["id"].startswith(("Credit metrics|", "As reported|"))
+        for c in row["cells"].values()
+        if c["value"] in {"900", "1200", "901", "902", "11", "21", "22"}
     }
-    financials = {raw: shown for (block, raw), shown in names.items() if block == "As reported"}
-    assert financials["Order intake"] == "Order intake"
-    assert financials["Order intake (Per NBG_annual_2025.pdf, page 3.)"] == "Order intake (2)"
-    assert not [t for t in names.values() if snap.contains_reference(t)]
+    assert by_value == {
+        "902": "Backlog",
+        "900": "Backlog (2)",
+        "901": "Backlog (3)",
+        "1200": "Headcount",
+        "11": "Churn",
+        "21": "Unnamed row, name on Sources",
+        "22": "Unnamed row, name on Sources (2)",
+    }
+    assert "As reported|Order intake (2)" in rows
 
 
 def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
@@ -142,31 +178,19 @@ def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
         "| --- | --- | --- | --- |\n"
         "| f1 | Term Loan | fy24 | 500 |\n"
     )
-    model, sources = _sheets(tmp_path, raw + period_reg + debt_table)
-    leaked = [
-        (c.coordinate, c.value)
-        for row in model.iter_rows()
-        for c in row
-        if isinstance(c.value, str) and snap.contains_reference(c.value)
-    ]
-    assert leaked == []
-    basis_rows = [
-        r
-        for r in sources
-        if r["Block"] == "Balance sheet"
-        and r["Row"] == "Term Loan"
-        and r["Column"] == "Amount basis"
-    ]
-    assert len(basis_rows) == 1
-    assert basis_rows[0]["Kind"] == "context"
-    assert basis_rows[0]["Line"] is None
-    assert basis_rows[0]["Handoff text"] == "carrying value"
-    written = {
-        r["Handoff text"]
-        for r in sources
-        if r["Block"] == "Debt instruments" and r["Column"] == "As written"
-    }
-    assert "carrying value (20261204-120000-01)" in written
+    payload = _payload(tmp_path, raw + period_reg + debt_table)
+    assert [t for t in _drawn(payload) if snap.contains_reference(t)] == []
+    # GAP (reported): the payload draws no `Amount basis` caption and no debt-instrument "As
+    # written" cell, so the basis row `carrying value` and the written column heading
+    # `carrying value (20261204-120000-01)` have no payload counterpart. What remains: the dated
+    # debt amount is drawn under its facility, and the written text is kept by the register.
+    rows = _model_rows(payload)
+    (drawn,) = [r for r in rows.values() if r["id"] == "Balance sheet|Term Loan"]
+    assert [c["value"] for c in drawn["cells"].values() if c["value"]] == ["500"]
+    (kept,) = _register(
+        payload, sheet="Model", block="Balance sheet", row="Term Loan", kind="copied"
+    )
+    assert kept["written"] == "500"
 
 
 @pytest.mark.parametrize(
@@ -224,70 +248,61 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
     case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
     built = cs.build_case(tmp_path / "workspace", case)
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+    payload = payload_mod.build_payload(snapshot)
 
-    rows = iter(book["Sources"].values)
-    header = next(rows)
-    sources = [dict(zip(header, row, strict=True)) for row in rows]
+    # #429 the Liquidity cash unit is GBP millions: the payload draws it as the card's unit.
+    assert payload["kpis"]["liquidity"]["unit"] == "£m"
+    assert payload["meta"]["reportingCurrency"] == "GBP"
 
-    # #429 Liquidity cash unit header is preserved on Snapshot.
-    liquidity_headers = [
-        book["Snapshot"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Snapshot"
-        and r["Block"] == "Key figures"
-        and r["Column"] == "Liquidity"
-        and str(r["Row"]).startswith("(header")
-    ]
-    assert liquidity_headers == ["Liquidity (GBP millions)"]
+    # Zero citations, run-code headers or Bloomberg codes leak into anything the report draws.
+    drawn = _drawn(payload)
+    for leaked in ("see p. 4", "20261204-120000-01", "BL1111111", "BL2222222", "BL9999999"):
+        assert not [t for t in drawn if leaked in t], leaked
 
-    # #429 + #365: Debt money unit attaches to the reference-stripped column caption.
-    debt_commitment_headers = [
-        book["Model"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and r["Column"] == "Commitment (20261204-120000-01)"
-        and str(r["Row"]) == "(Debt instruments header)"
-    ]
-    assert debt_commitment_headers == ["Commitment (GBP millions)"]
-
-    # #365 + #412: Cited + Bloomberg-coded row labels stay distinct without refs or BL codes.
-    debt_rows = {
-        r["Row"]: book["Model"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and r["Column"] == "Row label"
-        and r["Row"].startswith("Term Loan B")
-    }
-    assert debt_rows["Term Loan B / BL2222222"] == "Term Loan B"
-    assert debt_rows["Term Loan B (see p. 4) / BL1111111"] == "Term Loan B (2)"
-    assert len(set(debt_rows.values())) == len(debt_rows)
-
-    # Zero citations leak onto Model, and zero Bloomberg codes or run-code headers leak onto any
-    # reader sheet.
-    for sheet_name in ("Snapshot", "Model", "Inputs", "Matrix"):
-        for row in book[sheet_name].iter_rows():
-            for cell in row:
-                if isinstance(cell.value, str) and not cell.value.startswith("="):
-                    if sheet_name == "Model":
-                        assert "see p. 4" not in cell.value
-                    assert "20261204-120000-01" not in cell.value
-                    assert "BL1111111" not in cell.value
-                    assert "BL2222222" not in cell.value
-                    assert "BL9999999" not in cell.value
+    # #365 + #412: the cited + coded instruments stay two instruments with their own ids.
+    instruments = payload["capitalStructure"]["instruments"]
+    assert len({i["id"] for i in instruments}) == len(instruments)
+    names = [i["name"] for i in instruments]
+    assert "Term Loan B" in names  # the BL2222222 name, code closed off
 
     # Sources preserves the written names and never stores drawn `· 2` in Row/Handoff text.
-    written_rows = {r["Row"] for r in sources if r["Block"] == "As reported"}
+    written_rows = {
+        r["row"] for r in _register(payload, sheet="Snapshot", block="Capital structure")
+    }
     assert {"Term Loan B (see p. 4) / BL1111111", "Term Loan B / BL2222222"} <= written_rows
-    assert any(r["Handoff text"] == "First lien / BL9999999" for r in sources)
+    assert not [r for r in payload["sources"]["register"] if "· 2" in (r["written"] or "")]
+    # GAP (reported): the old `Liquidity (GBP millions)` column header, the Model's debt
+    # `Commitment (GBP millions)` header and the written `First lien / BL9999999` cell are not
+    # drawn by the payload, so they have no counterpart.
 
 
-def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: Path) -> None:
+def test_a_cited_and_a_coded_instrument_draw_distinct_names(tmp_path: Path) -> None:
+    text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    for old, new in (
+        ("| Term Loan B | Term loan |", "| Term Loan B (see p. 4) / BL1111111 | Term loan |"),
+        ("| Revolving Credit Facility |", "| Term Loan B / BL2222222 |"),
+    ):
+        text = text.replace(old, new, 1)
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(text, encoding="utf-8")
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
+    built = cs.build_case(tmp_path / "workspace", case)
+    payload = payload_mod.build_payload(
+        snap.gather(snap.load_run(built.folder, built.stores.both()))
+    )
+    instruments = payload["capitalStructure"]["instruments"]
+    names = [i["name"] for i in instruments]
+    assert "Term Loan B" in names
+    assert "Source reference: see Sources" not in names
+    assert len({i["id"] for i in instruments}) == len(instruments)
+    balance = next(s for s in payload["model"]["sections"] if s["title"] == "Balance sheet")
+    labels = {r["label"] for r in balance["rows"]}
+    assert {"Term Loan B", "Term Loan B (2)"} <= labels
+
+
+def _suffix_case(tmp_path: Path) -> dict[str, Any]:
     """M1 + L1: a synthesized `row_suffix` containing kept words and a citation strips the
-    citation without breaking closing Bloomberg code removal, and `_debt_caption` avoids
-    colliding with a non-money column sharing `<column> (<unit>)`."""
+    citation without breaking closing Bloomberg code removal."""
     base = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
     anchor = (
         "| Closing Cash | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 55 |"
@@ -320,91 +335,56 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
     case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
     built = cs.build_case(tmp_path / "ws", case)
     snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
-    book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+    return payload_mod.build_payload(snapshot)
 
-    rows = iter(book["Sources"].values)
-    header = next(rows)
-    sources = [dict(zip(header, row, strict=True)) for row in rows]
 
-    model_strings = [
-        cell.value
-        for row in book["Model"].iter_rows()
-        for cell in row
-        if isinstance(cell.value, str)
-    ]
-    leaked_tokens = (
-        "BL4444444",
-        "BL5555555",
-        "BL8888888",
-        "p. 4",
-        "p. 5",
-        "p. 6",
+def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: Path) -> None:
+    """M1 + L1: a synthesized `row_suffix` containing kept words and a citation strips the
+    citation without breaking closing Bloomberg code removal. GAP (reported): the second Term Loan
+    Z row's written key (`... (second FY2024 / Coupon (p. 4) value)`) and the `_debt_caption`
+    header-collision check (L1) have no payload counterpart."""
+    payload = _suffix_case(tmp_path)
+    drawn = _drawn(payload)
+    for leaked in (
+        *("BL4444444", "BL5555555", "BL8888888", "p. 4", "p. 5", "p. 6"),
         "20261204-120000-01",
-    )
-    for leaked in leaked_tokens:
-        assert not [v for v in model_strings if leaked in v], (leaked, model_strings)
+    ):
+        assert not [t for t in drawn if leaked in t], leaked
 
-    src_rows = {
-        r["Row"]: book["Model"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and r["Column"] == "Row label"
-        and r["Row"].startswith("Tranche X")
+    rows = _model_rows(payload)
+    assert rows["As reported|Tranche X"]["unit"] == "USD millions"
+    assert rows["As reported|Tranche X (200)"]["unit"] == "EUR thousands"
+    assert "As reported|Term Loan Z" in rows
+    written = {
+        r["row"]
+        for r in _register(payload, sheet="Model", block="As reported")
+        if r["row"].startswith(("Tranche X", "Term Loan Z"))
     }
-    assert src_rows == {
-        "Tranche X / BL4444444": "Tranche X",
-        "Tranche X / BL4444444 (USD (p. 4))": "Tranche X (USD)",
-        "Tranche X / BL4444444 (200)": "Tranche X (200)",
-        "Tranche X (see p. 5) / BL8888888": "Tranche X (2)",
-        "Tranche X (see p. 5) / BL8888888 (USD (p. 6))": "Tranche X (2) (USD)",
-        "Tranche X (see p. 5) / BL8888888 (400)": "Tranche X (400)",
-    }
-    src_units = {
-        r["Row"]: r["Handoff text"]
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and r["Column"] == "Unit"
-        and r["Row"].startswith("Tranche X")
-    }
-    assert src_units["Tranche X / BL4444444 (200)"] == "EUR thousands"
-    assert src_units["Tranche X (see p. 5) / BL8888888 (400)"] == "EUR thousands"
+    assert {
+        "Tranche X / BL4444444",
+        "Tranche X / BL4444444 (200)",
+        "Tranche X (see p. 5) / BL8888888",
+        "Tranche X (see p. 5) / BL8888888 (400)",
+        "Term Loan Z / BL5555555",
+    } <= written
 
-    debt_rows = {
-        r["Row"]: book["Model"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and r["Column"] == "Row label"
-        and r["Row"].startswith("Term Loan Z")
-    }
-    assert debt_rows == {
-        "Term Loan Z / BL5555555": "Term Loan Z",
-        "Term Loan Z / BL5555555 (second FY2024 / Coupon (p. 4) value)": (
-            "Term Loan Z (second FY2024 / Coupon value)"
-        ),
-    }
 
-    # L1: Commitment (20261204-120000-01) with unit does not collide with non-money
-    # "Commitment (GBP millions)" on Model!Debt instruments.
-    debt_headers = {
-        r["Column"]: book["Model"][r["Cell"]].value
-        for r in sources
-        if r["Sheet"] == "Model"
-        and r["Block"] == "As reported"
-        and str(r["Row"]) == "(Debt instruments header)"
+def test_model_row_suffix_with_citation_keeps_its_own_words(tmp_path: Path) -> None:
+    rows = _model_rows(_suffix_case(tmp_path))
+    drawn = {r["label"] for r in rows.values() if r["id"].startswith("As reported|Tranche X")}
+    assert drawn == {
+        "Tranche X",
+        "Tranche X (USD)",
+        "Tranche X (200)",
+        "Tranche X (2)",
+        "Tranche X (2) (USD)",
+        "Tranche X (400)",
     }
-    literal_header = "FY2024 / Commitment (GBP millions)"
-    assert debt_headers[literal_header] == literal_header
-    commit_header = debt_headers["FY2024 / Commitment (20261204-120000-01)"]
-    assert commit_header != literal_header
-    assert "GBP millions" in commit_header
 
 
 def test_snapshot_matrix_labels_and_model_comments_strip_citations_paths_and_urls(tmp_path):
-    """D-DLV1-001: T4.18 instrument citations never appear on Snapshot or Matrix, and Model cell
-    comments never expose server paths, URLs, or page citations from module gap reasons."""
+    """D-DLV1-001: T4.18 instrument citations never appear on anything the report draws, and Model
+    reasons never expose server paths, URLs, or page citations from module gap reasons."""
     import json
 
     base = cs.CASES["full"]
@@ -433,20 +413,17 @@ def test_snapshot_matrix_labels_and_model_comments_strip_citations_paths_and_url
         model_files={**snap_adj.model_files, "calculation.json": json.dumps(calc).encode()},
     )
 
-    book_full = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
-    for sheet_name in ("Snapshot", "Matrix"):
-        assert not any(
-            "(see p. 12)" in str(c.value)
-            for row in book_full[sheet_name].iter_rows()
-            for c in row
-            if c.value is not None
-        ), sheet_name
+    drawn_full = _drawn(payload_mod.build_payload(snapshot))
+    assert not [t for t in drawn_full if "(see p. 12)" in t]
 
-    book_adj = load_workbook(BytesIO(writer.workbook_bytes(snap_adj)))
-    for row in book_adj["Model"].iter_rows():
-        for cell in row:
-            if cell.comment is not None:
-                text = cell.comment.text
-                assert "/Users/secret/run1" not in text
-                assert "http://127.0.0.1:8080" not in text
-                assert "p. 12" not in text
+    # The Model cell comments of the workbook are the payload's `reason` and trace texts.
+    payload_adj = payload_mod.build_payload(snap_adj)
+    drawn_adj = _drawn(payload_adj)
+    # the reason reached the payload, and only Sources holds its text as written
+    assert "See /Users/secret/run1 p. 12 http://127.0.0.1:8080/x" in {
+        r["written"] for r in payload_adj["sources"]["register"]
+    }
+    for text in drawn_adj:
+        assert "/Users/secret/run1" not in text
+        assert "http://127.0.0.1:8080" not in text
+        assert "p. 12" not in text

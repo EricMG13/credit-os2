@@ -21,6 +21,8 @@ For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](ch
 2. To obtain `<DOWNLOAD>`, ask the owner for the commit that added the newest pack and download
    `https://github.com/EricMG13/credit-os2/archive/<commit>.zip`
    ([Making a pack](README.md#making-a-pack)). Never use a later `main` or a branch ZIP.
+   Confirm that `<DOWNLOAD>/docs/work-pc/manifest.json` `head` equals the newest pack's
+   `SYNC.json` `head` before running anything from it.
    Then run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
    prints `identical`. Otherwise, stop and ask.
 3. Read `head` and `last_pack` from `<ADAPTED>/docs/work-pc/manifest.json`. On the first sync,

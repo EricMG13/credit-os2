@@ -18,10 +18,10 @@ import { copilotEfforts, copilotPairVerified, refusalLines } from "./plain";
 import {
   PREFLIGHT_GUIDANCE,
   type FormStep,
+  type IntakeEditTarget,
   STEPPER_STEPS,
   STEP_TOTAL,
   FORM_STEP_KEYS,
-  PURPOSE_GUIDANCE_NO_COSTS,
   STEP_GUIDANCE,
   EARNINGS_CONTEXT_GUIDANCE,
   type Review,
@@ -30,7 +30,6 @@ import {
 } from "./intake";
 import { DocumentFields } from "./DocumentsStep";
 import { PurposeFields } from "./PurposeStep";
-import { CUSTOM } from "./customSelection";
 import { ContextFields } from "./ContextStep";
 import { ReviewConfirmation } from "./ReviewStep";
 import { HEADING_FOCUS, focusStep, invalidMessage, openHolders, type FieldKey } from "./fields";
@@ -65,8 +64,6 @@ type IntakePanelsProps = {
   checksComplete: boolean;
   busy?: "review" | "submit" | "documents" | "copy";
   submitUncertain: boolean;
-  capText: string | null;
-  cap: number | null;
   synthetic: boolean;
   view: IntakeView;
   folderInput: RefObject<HTMLInputElement | null>;
@@ -77,7 +74,7 @@ type IntakePanelsProps = {
   focusHeading: boolean;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onApprove: (value: boolean) => void;
-  onEdit: (step: FormStep) => void;
+  onEdit: (step: IntakeEditTarget) => void;
   onModules: (modules: string[]) => void;
   onSubmit: () => void;
   onAdvance: (event: SubmitEvent<HTMLFormElement>) => void;
@@ -102,18 +99,6 @@ function RefusalNotice({ lines }: { lines: readonly string[] }) {
   );
 }
 
-/** What the rail's cap is: a custom run's is an estimate until its summary issues the cap. */
-function capTitle(synthetic: boolean, estimated: boolean, step: FormStep, reviewed: boolean) {
-  if (synthetic) {
-    return !reviewed && step === "documents"
-      ? "Default paid-run cap (set at Step 2)"
-      : "Configured cap for paid runs";
-  }
-  if (estimated) return "Estimated cap from earlier runs";
-  if (!reviewed && step === "documents") return "Default spending cap (set at Step 2)";
-  return "Spending cap for this run";
-}
-
 export function IntakePanels(props: IntakePanelsProps) {
   const {
     step,
@@ -125,8 +110,6 @@ export function IntakePanels(props: IntakePanelsProps) {
     checksComplete,
     busy,
     submitUncertain,
-    capText,
-    cap,
     synthetic,
     view,
     folderInput,
@@ -143,7 +126,6 @@ export function IntakePanels(props: IntakePanelsProps) {
     onAdvance,
     onPrevious,
   } = props;
-  const shownCap = cap && capText ? capText : null;
   const catalogue = view.copilotModels;
   const reviewOnly =
     !synthetic &&
@@ -167,10 +149,8 @@ export function IntakePanels(props: IntakePanelsProps) {
               : "Select a verified pair",
         },
       ];
-  const capLabel = synthetic ? "Paid-run cap" : "Cap";
-  const counted = `${String(readiness.filter((row) => row.met).length)} of ${String(readiness.length)} ready`;
-  const ready =
-    view.showCosts !== false ? `${counted} · ${capLabel} ${shownCap ?? "unavailable"}` : counted;
+  const metCount = readiness.filter((row) => row.met).length;
+  const ready = `${String(metCount)} of ${String(readiness.length)} ready`;
   const planned = view.modules.length ? view.modules : view.requested;
   const checked = review?.summary ?? view.checked;
   const source: ReadinessSource = review ? "review" : view.checked ? "last" : "unchecked";
@@ -222,9 +202,6 @@ export function IntakePanels(props: IntakePanelsProps) {
               busy={busy}
               error={error}
               submitUncertain={submitUncertain}
-              capText={capText}
-              capAvailable={view.showCosts === false || Boolean(cap)}
-              showCosts={view.showCosts}
               synthetic={synthetic}
               modelVerified={modelVerified}
               reviewOnly={reviewOnly}
@@ -252,14 +229,6 @@ export function IntakePanels(props: IntakePanelsProps) {
         </div>
         <ReadinessRail
           rows={readiness}
-          cap={shownCap}
-          showCap={view.showCosts !== false}
-          capTitle={capTitle(
-            synthetic,
-            view.run.pathway === CUSTOM && !review,
-            step,
-            review !== undefined,
-          )}
           pathway={pathwayName(view.run.pathway)}
           modules={moduleReadiness(planned, checked, view.run.pathway)}
           source={source}
@@ -316,9 +285,7 @@ function InputStepForm({
           <p className="reading-copy text-body text-text-secondary">
             {view.step === "context" && view.earnings
               ? EARNINGS_CONTEXT_GUIDANCE
-              : view.step === "purpose" && view.showCosts === false
-                ? PURPOSE_GUIDANCE_NO_COSTS
-                : STEP_GUIDANCE[view.step]}
+              : STEP_GUIDANCE[view.step]}
           </p>
         </div>
         <fieldset

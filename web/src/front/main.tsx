@@ -2,7 +2,11 @@ import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./theme.css";
 import "./front.css";
+import { Banner } from "./explainer/Banner";
+import { Explainer } from "./explainer/Explainer";
+import { scrollBehavior } from "./explainer/motion";
 import { DotField } from "./field/DotField";
+import { DEFAULT_PICTURE, type Picture } from "./field/scenes";
 import { Mark } from "./Mark";
 import { SignInPanel } from "./SignInPanel";
 
@@ -33,25 +37,38 @@ const watchWidth = (notify: () => void) => {
 };
 const isWide = () => window.matchMedia(WIDE).matches;
 
+// The explainer's "Sign in" goes back to the form, where the first field takes the focus.
+const toSignIn = () => {
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  document.getElementById("front-email")?.focus({ preventScroll: true });
+};
+
 function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
+  const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
+  // A field that comes back starts on the symbol. The wide explainer then sends its current picture.
+  if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
   // The field sweeps first where there is one. Below 1024, or when the window narrows during the sweep (the
   // field is then gone and could not report), the page leaves at once.
   useEffect(() => {
     if (signedIn && !wide) leave();
   }, [signedIn, wide]);
   return (
-    <main className="ground">
-      {wide ? <DotField sweeping={signedIn} onSwept={leave} /> : <Mark />}
-      <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
-        <SignInPanel
-          onSignedIn={() => {
-            setSignedIn(true);
-          }}
-        />
-      </div>
-    </main>
+    <>
+      <main className="ground" inert={signedIn}>
+        {wide ? <DotField picture={picture} sweeping={signedIn} onSwept={leave} /> : <Mark />}
+        <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
+          <SignInPanel
+            onSignedIn={() => {
+              setSignedIn(true);
+            }}
+          />
+        </div>
+        <Banner />
+      </main>
+      {!signedIn && <Explainer narrow={!wide} onSignIn={toSignIn} onPicture={setPicture} />}
+    </>
   );
 }
 

@@ -38,6 +38,7 @@ import {
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
   listViews,
+  monitorQuerySpec,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
 import type {
@@ -85,7 +86,7 @@ function Pending({
 
 type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
 function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
-  const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener, bands } = p;
+  const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
   const [selected, setSelected] = p.checked;
   const [collapsed, setCollapsed] = useState(false);
   const rows = data.rows.slice(0, 15);
@@ -186,8 +187,8 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 </th>
                 <td>{serviceText(row.runAsOf || "–")}</td>
                 <td>{written(row.composite === "NR" ? null : row.composite)}</td>
-                <td>{ratio(row, periodKey, "netLeverage", bands, stats)}</td>
-                <td>{ratio(row, periodKey, "interestCover", bands)}</td>
+                <td>{ratio(row, periodKey, "netLeverage", stats)}</td>
+                <td>{ratio(row, periodKey, "interestCover")}</td>
                 <td>{rvText(row.rv?.mid_3y_dm, "bps")}</td>
                 <td>{rvText(row.rv?.["Δ1M"], "pts")}</td>
                 {showRec && (
@@ -202,7 +203,7 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
             <tfoot className="border-t border-border-hairline">
               <tr>
                 <th scope="row" colSpan={4}>
-                  Cohort median · computed · n = {stats.count}
+                  Cohort median · n = {stats.count}
                 </th>
                 <td className="px-3 text-right">
                   {serviceText(displayNumber(stats.median, "x", "grid"))}
@@ -239,16 +240,14 @@ function buildQuerySpec(
   queryMode: "issuers" | "instruments",
   activeSort: ViewState["screener"]["sort"] | undefined,
 ) {
-  return {
-    snapshotRevision,
+  return monitorQuerySpec(snapshotRevision, {
     scope: selection.scope.selector,
     recommendationReference: selection.reference.selector,
     periodKey,
-    ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
-    ...(activeSort ? { sort: activeSort } : {}),
-    cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
+    mode: queryMode === "instruments" ? queryMode : undefined,
+    sort: activeSort,
     filter: filterAst({ ...selection.filters, heatmap: undefined }),
-  };
+  });
 }
 
 function derivePendingFlags(
@@ -656,7 +655,7 @@ function MonitorLensContent({
 }) {
   const { view, meta, periodKey, error, retry, reloadRevision, getRevision } = q;
   const { selection, setSelection, lens, setLens, unsupported } = view;
-  const { result, data, rows, bands, failure, showScreener, linked } = state;
+  const { result, data, rows, failure, showScreener, linked } = state;
   const scope = selection.scope.selector;
   const recRef = selection.reference.selector;
   if (unsupported) return <Alert tone="info" title={unsupported} />;
@@ -730,7 +729,6 @@ function MonitorLensContent({
           issuer={linked}
           periodKey={periodKey}
           showRec={showRec}
-          bands={bands}
           onIssuer={onIssuer}
           onTrace={onTrace}
           onOpenScreener={setLens.bind(null, "screener")}

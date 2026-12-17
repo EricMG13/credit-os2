@@ -26,13 +26,15 @@ import sys
 import tempfile
 import textwrap
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, TypedDict, Unpack, cast
+
+from pydantic import TypeAdapter
 
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
@@ -43,7 +45,7 @@ from deploy_vii.contracts import (
     Run,
 )
 from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
-from deploy_vii.registry import hybrid_order, is_audit_id, modules, plan
+from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
     method_scripts,
@@ -73,12 +75,12 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os_chips import BASIS as BASIS_LINE
 from deploy_workflow.credit_os_chips import (
     BASIS_OCR,
-    FILE_START,
-    MARKER,
-    MAX_PAGE_DIGITS,
-    NUMBERS,
-    cited_spans,
+    SOURCE_ID_HEADERS,
+    KeyIndex,
+    Resolved,
+    key_index,
     module_names,
+    scan,
 )
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
@@ -176,6 +178,7 @@ from deploy_workflow.owners import (
     pins,
 )
 from deploy_workflow.owners.cpos import (
+    HOST_MODULE_WIDTH,
     MAX_MODULE_WIDTH,
     MODULE_WIDTH,
     TEST_DISTRESS_GRANT,
@@ -183,6 +186,8 @@ from deploy_workflow.owners.cpos import (
     HandoffPlan,
     HandoffTask,
     _require_live_route,
+    effective_hybrid_mode,
+    effective_width,
     grant_ruled,
     make_signal_authority_verifier,
     run_live_handoffs,
@@ -1740,13 +1745,14 @@ def _custom_resume_advice(
         (sent_at_high(config, BALANCED_HIGH_MODULES, ordered), "with --balanced"),
     )
     advice = "with the --high-modules it was started with"
+    mode = effective_hybrid_mode(request.cp5_hybrid, request.cp5_hybrid_mode)
     for high, words in options:
         estimate = estimate_for(high)
         candidate: cpos_custom.Estimate | None = estimate
-        if request.cp5_hybrid and config != HOST:
+        if mode is not None and config != HOST:
             try:
                 candidate = cpos_cp5_plan.audited_estimate(
-                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused
+                    estimate, ordered, request.run, (high, estimate.hold), LaunchRefused, mode=mode
                 )
             except LaunchRefused:
                 continue  # An over-cap option could never have started this folder.
@@ -1898,6 +1904,11 @@ def pin_rv_history_for_plan(
     )
 
 
+ResumeHybridPin = tuple[bool, HybridMode | None]
+RESUME_HYBRID_PIN = "resume-cp5-hybrid.json"
+RESUME_HYBRID_VARIABLE = "DEPLOY_WORKFLOW_RESUME_CP5_HYBRID"
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
@@ -1921,6 +1932,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     signal_root: Path | None = None,
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
+    resume_hybrid: ResumeHybridPin | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1944,7 +1956,10 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
+    other cap is refused. A preset needs ``cap`` and uses ``high_modules`` for hybrid pricing.
+
+    ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
+    scheduler's verified resume approval at launch.
 
     ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
@@ -2007,6 +2022,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             web_lookup=web_lookup,
             signal_root=signal_root,
             host_writer=host_writer,
+            resume_hybrid=resume_hybrid,
             _write_stack=write_stack,
         )
 
@@ -2187,6 +2203,46 @@ def _verify_approved_preset_plan(approved: Sequence[str] | None, ordered: Sequen
         )
 
 
+def read_resume_hybrid(directory: Path) -> ResumeHybridPin | None:
+    """Read the audit contract staged with the accepted requests."""
+    pin_path = directory / RESUME_HYBRID_PIN
+    if not os.path.lexists(pin_path):
+        return None
+    return _validate_resume_hybrid(
+        TypeAdapter(ResumeHybridPin).validate_json(_read_regular_bytes(pin_path), strict=True)
+    )
+
+
+def _validate_resume_hybrid(pin: ResumeHybridPin) -> ResumeHybridPin:
+    if not pin[0] and pin[1] is not None:
+        raise ValueError("resume cp5_hybrid_mode requires cp5_hybrid")
+    return pin
+
+
+def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
+    raw = os.environ.pop(RESUME_HYBRID_VARIABLE, None)
+    if raw is None:
+        return None
+    approved_out, pin = TypeAdapter(tuple[str, ResumeHybridPin]).validate_json(raw, strict=True)
+    if out is None or out.expanduser().resolve() != Path(approved_out):
+        raise LaunchRefused("resume approval belongs to another run folder")
+    return _validate_resume_hybrid(pin)
+
+
+def _hybrid_pin(
+    pathway: str, held: HandoffPlan | None, ordered: Sequence[str], approved: ResumeHybridPin | None
+) -> ResumeHybridPin:
+    if held is not None:
+        pin = (held.cp5_hybrid, held.cp5_hybrid_mode)
+        if approved is not None and pin != approved:
+            raise LaunchRefused("existing run manifest differs from the approved CP-5 contract")
+        return pin
+    if approved is not None:
+        return _validate_resume_hybrid(approved)
+    mode = cpos_cp5_plan.planned_mode(pathway, None, ordered)
+    return mode is not None, mode
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     target: tuple[Path, Path, bytes, RunContext, Path],
     *,
@@ -2209,6 +2265,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     web_lookup: str = "default",
     signal_root: Path | None = None,
     host_writer: str | None = None,
+    resume_hybrid: ResumeHybridPin | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2282,9 +2339,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = (*requested, *(("CP-8",) if prior is not None else ()))
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
-    hybrid = cpos_cp5_plan.planned(settings.run.pathway, held, ordered)  # D653, flag off: False
+    hybrid, pinned_mode = _hybrid_pin(settings.run.pathway, held, ordered, resume_hybrid)
+    mode = effective_hybrid_mode(hybrid, pinned_mode)
     host_pins = host_instruction_pins(
-        directory, held if host else None, hybrid_order(ordered) if hybrid else ordered
+        directory,
+        held if host else None,
+        hybrid_order(ordered, mode=mode) if mode is not None else ordered,
     )
     requested = requested or ordered
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
@@ -2341,7 +2401,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     scope_note = upstream_scope_note(ordered, phase_selection)
     texts = (
-        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note) if hybrid and texts else texts
+        cpos_cp5_plan.with_audits(run, texts, ordered, scope_note, mode=mode)
+        if mode is not None and texts
+        else texts
     )
     options = settings.module_options
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
@@ -2440,8 +2502,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     # With the hybrid the audits count inside the pathway's cap, or the plan is refused.
     estimate = (
-        cpos_cp5_plan.audited_estimate(estimate, ordered, run, (high, hold), LaunchRefused)
-        if hybrid and not host
+        cpos_cp5_plan.audited_estimate(
+            estimate, ordered, run, (high, hold), LaunchRefused, mode=mode
+        )
+        if mode is not None and not host
         else estimate
     )
     provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
@@ -2482,6 +2546,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         selection=selection,
         direction_comparison=direction_comparison,
         cp5_hybrid=hybrid,
+        cp5_hybrid_mode=pinned_mode,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
@@ -2726,40 +2791,101 @@ def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
     return found
 
 
+_TABLE_SEP = re.compile(r":?-{3,}:?")
+
+
 def _marked_ocr(line: str) -> bool:
-    """The line carries `read by OCR` as an item of its own, as the library reads it: a Basis
-    line's items split at `; ` (`credit_os_chips.basis_locators`), else a table cell's."""
-    line = line.strip()
-    if line.startswith(BASIS_LINE):
-        items = line.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
+    """The segment (a Basis line or one table cell) carries `read by OCR` as its own item."""
+    segment = line.strip()
+    if segment.startswith(BASIS_LINE):
+        items = segment.removeprefix(BASIS_LINE).removesuffix(".").split("; ")
     else:
-        items = [item for cell in line.split("|") for item in cell.strip().split("; ")]
-        items = [item.removesuffix(".") for item in items]  # a cell or list line's full stop
+        items = [item.removesuffix(".") for item in segment.split("; ")]
     return BASIS_OCR in (item.strip() for item in items)
 
 
+def _table_cells(line: str) -> list[str]:
+    inner = line.strip()[1:]
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    return [cell.replace("\\|", "|").strip() for cell in re.split(r"(?<!\\)\|", inner)]
+
+
+def _row_source(
+    cells: Sequence[str], headers: Sequence[str] | None, sources: Mapping[str, str]
+) -> str | None:
+    if headers is not None:
+        for index, header in enumerate(headers):
+            if (
+                header.strip("`* ").lower() in SOURCE_ID_HEADERS
+                and index < len(cells)
+                and (found := sources.get(" ".join(cells[index].strip("`* ").split())))
+            ):
+                return found
+    return sources.get(" ".join(cells[0].strip("`* ").split())) if cells else None
+
+
+def _ocr_segments(
+    lines: Sequence[str], source_names: Mapping[str, str]
+) -> Iterator[tuple[str, str | None]]:
+    headers: list[str] | None = None
+    for idx, line in enumerate(lines):
+        if not line.lstrip().startswith("|"):
+            headers = None
+            yield line, None
+            continue
+        cells = _table_cells(line)
+        if headers is None and idx + 1 < len(lines) and lines[idx + 1].lstrip().startswith("|"):
+            sep = _table_cells(lines[idx + 1])
+            if len(sep) == len(cells) and all(_TABLE_SEP.fullmatch(c) for c in sep):
+                headers = cells
+                continue
+        if all(_TABLE_SEP.fullmatch(c) for c in cells):
+            continue
+        row_src = _row_source(cells, headers, source_names)
+        for col_index, cell in enumerate(cells):
+            yield cell, row_src if col_index > 0 else None
+
+
+def _scan_ocr_segment(
+    segment: str,
+    index: KeyIndex,
+    ocr_pages: Mapping[str, frozenset[int]],
+    row_src: str | None,
+    flagged: dict[tuple[str, int], None],
+) -> None:
+    if _marked_ocr(segment):
+        return
+    row_key = Resolved(row_src, None, row_src) if row_src else None
+    for _, loc in scan(segment, index, row_key=row_key):
+        if loc["kind"] != "issuer_page":
+            continue
+        target = loc["source"]
+        first = loc["page"]
+        if target is None or first is None or target not in ocr_pages:
+            continue
+        span = range(first, (loc["page_end"] or first) + 1)
+        flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
+
+
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
-    """A line that cites a page read by OCR, in any page form the issuer library draws as that
-    file's page (`credit_os_chips` patterns), must carry `read by OCR` as its own item: OCR
-    digits are not trusted unchecked (CP1H-R23.23). One issue per page. A recheck repeats it only
-    where the answer's first judgement gave it (`HandoffTask.prior_issues`), as `_unstated_scale`
-    does: an answer judged before OCR could read its page never saw OCR text."""
+    """A line or table cell that cites a page read by OCR, in any page form the issuer library
+    draws as that file's page (`credit_os_chips` patterns, including table `row_source`), must
+    carry `read by OCR` as its own item: OCR digits are not trusted unchecked (CP1H-R23.23). One
+    issue per page. A recheck repeats it only where the answer's first judgement gave it
+    (`HandoffTask.prior_issues`), as `_unstated_scale` does: an answer judged before OCR could
+    read its page never saw OCR text."""
     prior = task.prior_issues
     if prior == ():
         return ()  # accepted before: nothing to repeat, and no page is read again for it
+    ocr_pages = _ocr_pages(task)
+    if not ocr_pages:
+        return ()
+    index = key_index(tuple(sorted(task.sources)))
+    source_names = {" ".join(name.split()): name for name in task.sources}
     flagged: dict[tuple[str, int], None] = {}
-    for name, pages in _ocr_pages(task).items():
-        words = r"\s+".join(map(re.escape, name.split()))  # as `key_index` joins a key's words
-        cited = re.compile(rf"{FILE_START}{words}(?:\s*,\s*|\s+){MARKER}{NUMBERS}")
-        for line in text.splitlines():
-            if _marked_ocr(line):
-                continue
-            for match in cited.finditer(line):
-                for first, last in cited_spans(match):
-                    if max(len(first), len(last)) > MAX_PAGE_DIGITS:
-                        continue  # no page number: the library draws it as a gap
-                    span = range(int(first), int(last or first) + 1)
-                    flagged |= {(name, number): None for number in sorted(pages) if number in span}
+    for segment, row_src in _ocr_segments(text.splitlines(), source_names):
+        _scan_ocr_segment(segment, index, ocr_pages, row_src, flagged)
     issues = (
         f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
         "figure taken from it against the original's arithmetic or another page, then add "
@@ -3969,10 +4095,10 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="at most N independent modules in flight at once, each one provider session: "
-        "default no limit (every module starts when its upstream is accepted), or "
-        f"{PARALLEL_VARIABLE} when set; more than one at a time has not been run against a "
-        "live provider",
+        help=f"default {MODULE_WIDTH} (one at a time), or {HOST_MODULE_WIDTH} in host mode. "
+        "At most N independent modules in flight at once (waiting requests count in host mode). "
+        f"{PARALLEL_VARIABLE} overrides the default when no flag is given. "
+        "Widths above one have yet to be tested against a live provider",
     )
     parser.add_argument(
         "--no-library",
@@ -3983,30 +4109,53 @@ def _parser() -> argparse.ArgumentParser:
 
 
 # The launching environment's setting for --parallel-modules, so the run start service, which
-# passes no such flag, can be given a limit without a code change. Unset, a run has no limit.
+# passes no such flag, can opt into parallel modules without a code change.
 PARALLEL_VARIABLE = "CREDIT_OS_PARALLEL_MODULES"
 
 
-def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
-    """How many modules the run keeps in flight: the flag, else the environment's setting, else
-    default (None, no limit). A setting outside 1 to the maximum is refused, never rounded."""
+def module_width(
+    asked: int | None, environ: Mapping[str, str], *, default: int | None = MODULE_WIDTH
+) -> int | None:
+    """Use the flag, then the environment, then the caller's default to set the width.
+
+    Explicit settings outside 1 to the maximum are refused.
+    """
     if asked is not None:
+        if (
+            isinstance(asked, bool)
+            or not isinstance(asked, int)
+            or not 1 <= asked <= MAX_MODULE_WIDTH
+        ):
+            raise LaunchRefused(
+                f"--parallel-modules must be a whole number from 1 to {MAX_MODULE_WIDTH}, "
+                f"not {asked!r}"
+            )
         return asked
-    text = environ.get(PARALLEL_VARIABLE, "").strip()
-    if not text:
-        return MODULE_WIDTH
-    if not text.isascii() or not text.isdigit() or not 1 <= int(text) <= MAX_MODULE_WIDTH:
+    if PARALLEL_VARIABLE not in environ:
+        return default
+    raw = environ[PARALLEL_VARIABLE]
+    text = raw.strip()
+    if (
+        not text
+        or not text.isascii()
+        or not text.isdigit()
+        or not 1 <= int(text) <= MAX_MODULE_WIDTH
+    ):
         raise LaunchRefused(
-            f"{PARALLEL_VARIABLE} must be a whole number from 1 to {MAX_MODULE_WIDTH}, not {text!r}"
+            f"{PARALLEL_VARIABLE} must be a whole number from 1 to {MAX_MODULE_WIDTH}, not {raw!r}"
         )
     return int(text)
 
 
-def parallel_line(width: int | None, retained: bool) -> str:
-    """What the launcher says of the width the run uses: no limit, or the number asked for. A plan
-    with retained handoffs is run one module at a time whatever is asked (``cpos.run_handoffs``)."""
-    if retained:
-        return "Parallel: one module at a time: the plan has retained handoffs"
+def parallel_line(
+    width: int | None, retained: bool, *, per_module_audits: bool = False, host: bool = False
+) -> str:
+    """Describe the same effective width used by the run loop."""
+    width, reason = effective_width(
+        width, retained=retained, per_module_audits=per_module_audits, host=host
+    )
+    if reason:
+        return f"Parallel: {reason}"
     if width is None:
         return (
             "Parallel: no limit; every module starts when its upstream is accepted; "
@@ -4119,7 +4268,6 @@ def _refuse_host_options(args: argparse.Namespace) -> None:
             "--web-lookup": args.web_lookup != "default",
             "--web-host": bool(args.web_host),
             "--signal-root": args.signal_root is not None,
-            "--parallel-modules": args.parallel_modules is not None,
             "--reading-notes": args.reading_notes is not None,
             "--approved-history": args.approved_history is not None,
             "--test-assume-distress": args.test_assume_distress,
@@ -4130,11 +4278,14 @@ def _refuse_host_options(args: argparse.Namespace) -> None:
 
 def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
     """``--config host``: prepare, then one step of the host loop (`cpos_launch_host.run_host`).
-    Reads no key, ruling or `PARALLEL_VARIABLE` and builds no adapter."""
+    Reads the module width, uses no provider credentials and builds no adapter."""
     try:
         if not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         _refuse_host_options(args)
+        width = module_width(args.parallel_modules, os.environ, default=HOST_MODULE_WIDTH)
+        if width is None:
+            raise LaunchRefused("host mode needs a bounded module width")
         context = load_context(Path(args.context).expanduser().read_bytes())
         refuse_deactivated(context.run.pathway)
         prepared = prepare(
@@ -4153,11 +4304,19 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
         print(error, file=sys.stderr)
         return 2
     print(_readiness(prepared, HOST), flush=True)
+    if width > 1:
+        print(
+            parallel_line(
+                width, bool(prepared.plan.retained_handoffs), host=prepared.plan.cp5_hybrid
+            ),
+            flush=True,
+        )
     return run_host(
         prepared.manifest,
         prepared.directory,
         check=checker(prepared.layout),
         refresh_library=None if args.no_library else _refresh_library,
+        width=width,
     )
 
 
@@ -4202,6 +4361,46 @@ def _handle_launch_prepare_error(
     return 2
 
 
+def _planned_efforts(args: argparse.Namespace, prepared: Prepared) -> dict[str, str]:
+    efforts = (
+        _high_efforts(
+            args.config,
+            [m for m in BALANCED_HIGH_MODULES if m in prepared.ordered],
+            flag="--balanced",
+        )
+        if args.balanced
+        else _high_efforts(args.config, args.high_modules)
+        if args.high_modules
+        else {}
+    )
+    mode = effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    if mode is not None and efforts:
+        efforts.update(
+            dict.fromkeys(cpos_cp5_plan.high_audits(prepared.ordered, efforts, mode), "high")
+        )
+    return efforts
+
+
+def _validate_launch_options(args: argparse.Namespace, *, allow_live: bool) -> int:
+    cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
+    validate_host_writer(args.host_writer, host=False)
+    if args.live and not allow_live:
+        raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+    max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns
+    if not 1 <= max_turns <= 64:
+        raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
+    _check_cli_route(args.config, args.live, args.ruling)
+    if args.balanced and args.high_modules:
+        raise LaunchRefused("--balanced and --high-modules cannot be combined")
+    if args.balanced or args.high_modules:
+        _high_efforts(
+            args.config,
+            args.high_modules,
+            flag="--balanced" if args.balanced else "--high-modules",
+        )
+    return max_turns
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -4213,24 +4412,9 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         return _main_host(args, allow_live=allow_live)
     context: RunContext | None = None
     try:
-        cpos_launch_methods.require_host_register_scope(args.register_scope, host=False)
-        validate_host_writer(args.host_writer, host=False)
-        if args.live and not allow_live:
-            raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
-        max_turns = DEFAULT_MAX_TURNS if args.max_turns is None else args.max_turns
-        if not 1 <= max_turns <= 64:
-            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
-        _check_cli_route(args.config, args.live, args.ruling)
+        max_turns = _validate_launch_options(args, allow_live=allow_live)
         adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)
-        if args.balanced and args.high_modules:
-            raise LaunchRefused("--balanced and --high-modules cannot be combined")
-        if args.balanced or args.high_modules:
-            _high_efforts(
-                args.config,
-                args.high_modules,
-                flag="--balanced" if args.balanced else "--high-modules",
-            )
         context = load_context(Path(args.context).expanduser().read_bytes())
         refuse_deactivated(context.run.pathway)
         prepared = prepare(
@@ -4251,18 +4435,9 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
+            resume_hybrid=_launch_resume_hybrid(args.out) if args.live else None,
         )
-        efforts = (
-            _high_efforts(
-                args.config,
-                [m for m in BALANCED_HIGH_MODULES if m in prepared.ordered],
-                flag="--balanced",
-            )
-            if args.balanced
-            else _high_efforts(args.config, args.high_modules)
-            if args.high_modules
-            else {}
-        )
+        efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
         lookup = settled_web_lookup(
             args.web_lookup, prepared.ordered, prepared.plan.run.case_kind, recorded
@@ -4288,7 +4463,13 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     if not args.live:
         print(_offline_hint(prepared))
         return 0
-    print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
+    mode = effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    print(
+        parallel_line(
+            width, bool(prepared.plan.retained_handoffs), per_module_audits=mode == "per_module"
+        ),
+        flush=True,
+    )
     try:
         receipt = run_live_handoffs(
             prepared.manifest,

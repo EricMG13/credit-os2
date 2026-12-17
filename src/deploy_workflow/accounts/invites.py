@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import secrets
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -82,11 +83,14 @@ class PendingInvite:
     `account_id` tells whether the email exists: a caller never logs it, sends it or branches on it.
     """
 
-    account_id: int | None
+    account_id: int | None = field(repr=False)
     code_hash: bytes = field(repr=False)
     code_salt: bytes = field(repr=False)
     receipt: attempts.Receipt = field(repr=False)
     matched: bool | None = field(default=None, init=False, repr=False)
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
 
 def normalise_code(text: str) -> str | None:
@@ -118,7 +122,8 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
     email: str,
     profile_type: str,
     now: datetime,
-) -> tuple[store.Account, Invite]:
+    with_summary: bool = False,
+) -> tuple[store.Account, Invite, dict[str, object] | None]:
     created = store.utc_text(now)
     cleaned = _check_name(name)
     shown = email.strip(" ")
@@ -153,7 +158,12 @@ def _make_account(  # noqa: PLR0913 - one keyword per account field, as the inte
             raise store.StoreError("the new account could not be read back")
         _store_invite(db, account.id, made)
         attempts.clear_in(db, attempts.invite_bucket(email_key), attempts.new_bucket(email_key))
-    return account, Invite(print_code(made.code), made.expires)
+        summary: dict[str, object] | None = None
+        if with_summary:
+            summary = store.account_summary(db, account.id, states_at=now)
+            if summary is None:
+                raise store.StoreError("the new account could not be read back")
+    return account, Invite(print_code(made.code), made.expires), summary
 
 
 def _make_invite(now: datetime) -> _NewInvite:
@@ -188,7 +198,10 @@ def create_account(
     db: sqlite3.Connection, *, name: str, email: str, profile_type: str, now: datetime
 ) -> tuple[store.Account, Invite]:
     """Make an invited account and its code, shown once. InvalidName, InvalidEmail, EmailInUse."""
-    return _make_account(db, None, name=name, email=email, profile_type=profile_type, now=now)
+    account, invite, _ = _make_account(
+        db, None, name=name, email=email, profile_type=profile_type, now=now
+    )
+    return account, invite
 
 
 def create_account_as_admin(  # noqa: PLR0913 - the interface is fixed: one keyword per field
@@ -201,7 +214,34 @@ def create_account_as_admin(  # noqa: PLR0913 - the interface is fixed: one keyw
     now: datetime,
 ) -> tuple[store.Account, Invite]:
     """`create_account` with the actor rechecked as an enabled Admin inside the transaction."""
-    return _make_account(db, actor_id, name=name, email=email, profile_type=profile_type, now=now)
+    account, invite, _ = _make_account(
+        db, actor_id, name=name, email=email, profile_type=profile_type, now=now
+    )
+    return account, invite
+
+
+def create_account_summary_as_admin(  # noqa: PLR0913 - one keyword per field, matching above
+    db: sqlite3.Connection,
+    actor_id: int,
+    *,
+    name: str,
+    email: str,
+    profile_type: str,
+    now: datetime,
+) -> tuple[dict[str, object], Invite]:
+    """`create_account_as_admin`, returning the Admin summary computed in the same transaction."""
+    _, invite, summary = _make_account(
+        db,
+        actor_id,
+        name=name,
+        email=email,
+        profile_type=profile_type,
+        now=now,
+        with_summary=True,
+    )
+    if summary is None:
+        raise store.StoreError("the new account could not be read back")
+    return summary, invite
 
 
 def _reset_locked(db: sqlite3.Connection, account_id: int, made: _NewInvite) -> store.Account:
@@ -242,18 +282,36 @@ def reset(
     return account, Invite(print_code(made.code), made.expires)
 
 
-def reset_as_admin(
+def _reset_as_admin(
     db: sqlite3.Connection, actor_id: int, account_id: int, *, now: datetime
-) -> tuple[store.Account, Invite]:
-    """`reset` with the actor rechecked as an enabled Admin inside the transaction; ResetYourself
-    for the actor's own account, checked right after the actor."""
+) -> tuple[store.Account, Invite, dict[str, object]]:
     made = _make_invite(now)
     with store.write_transaction(db):
         store._require_enabled_admin(db, actor_id)
         if actor_id == account_id:
             raise ResetYourself("an Admin may not reset their own passcode")
         account = _reset_locked(db, account_id, made)
-    return account, Invite(print_code(made.code), made.expires)
+        summary = store.account_summary(db, account.id, states_at=now)
+        if summary is None:
+            raise store.Missing(f"no account {account_id}")
+    return account, Invite(print_code(made.code), made.expires), summary
+
+
+def reset_as_admin(
+    db: sqlite3.Connection, actor_id: int, account_id: int, *, now: datetime
+) -> tuple[store.Account, Invite]:
+    """`reset` with the actor rechecked as an enabled Admin inside the transaction; ResetYourself
+    for the actor's own account, checked right after the actor."""
+    account, invite, _ = _reset_as_admin(db, actor_id, account_id, now=now)
+    return account, invite
+
+
+def reset_summary_as_admin(
+    db: sqlite3.Connection, actor_id: int, account_id: int, *, now: datetime
+) -> tuple[dict[str, object], Invite]:
+    """`reset_as_admin`, returning the Admin summary computed in the same transaction."""
+    _, invite, summary = _reset_as_admin(db, actor_id, account_id, now=now)
+    return summary, invite
 
 
 def begin(db: sqlite3.Connection, email_key: str, *, now: datetime) -> PendingInvite | None:
@@ -282,15 +340,16 @@ def judge(pending: PendingInvite, typed_code: str) -> bool:
     A `pending` is judged once: StoreError for a second judge. It is set to not matched before
     anything that can raise, so a judge that raises leaves it unable to finish.
     """
-    if pending.matched is not None:
-        raise store.StoreError("this invite was already judged")
-    pending.matched = False
-    code = normalise_code(typed_code)
-    digest = credentials.hash_passcode(_NOT_A_CODE if code is None else code, pending.code_salt)
-    same = hmac.compare_digest(digest, pending.code_hash)
-    verdict = same and code is not None and pending.account_id is not None
-    pending.matched = verdict
-    return verdict
+    with pending._lock:
+        if pending.matched is not None:
+            raise store.StoreError("this invite was already judged")
+        pending.matched = False
+        code = normalise_code(typed_code)
+        digest = credentials.hash_passcode(_NOT_A_CODE if code is None else code, pending.code_salt)
+        same = hmac.compare_digest(digest, pending.code_hash)
+        verdict = same and code is not None and pending.account_id is not None
+        pending.matched = verdict
+        return verdict
 
 
 def finish(  # noqa: PLR0913 - the interface is fixed by the brief
@@ -311,18 +370,27 @@ def finish(  # noqa: PLR0913 - the interface is fixed by the brief
     `begin`. StoreError when `judge` did not say True for this `pending`, or it already finished.
     """
     store.utc_text(now)
-    if pending.matched is not True or pending.account_id is None:
-        raise store.StoreError("redeeming needs an invite code that matched")
-    with store.write_transaction(db):
-        signed = None
-        account = _take_invite(db, pending, pending.account_id, now)
-        if account is not None:
-            credentials.write_passcode_in(db, account.id, passcode_hash, now=now)
-            attempts.take_back_in(db, pending.receipt)
-            signed = credentials.start_session_in(
-                db, account.id, now=now, old_session=old_session, device=device
-            )
-    pending.matched = False  # reached only when the transaction completed, even with None
+    with pending._lock:
+        if pending.matched is not True or pending.account_id is None:
+            raise store.StoreError("redeeming needs an invite code that matched")
+        account_id = pending.account_id
+        pending.matched = False
+    committed = False
+    try:
+        with store.write_transaction(db):
+            signed: credentials.SignedIn | None = None
+            account = _take_invite(db, pending, account_id, now)
+            if account is not None:
+                credentials.write_passcode_in(db, account.id, passcode_hash, now=now)
+                attempts.take_back_in(db, pending.receipt)
+                signed = credentials.start_session_in(
+                    db, account.id, now=now, old_session=old_session, device=device
+                )
+        committed = True
+    finally:
+        if not committed:
+            with pending._lock:
+                pending.matched = True
     return signed
 
 

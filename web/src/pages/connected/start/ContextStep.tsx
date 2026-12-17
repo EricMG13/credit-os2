@@ -74,11 +74,13 @@ function Section({
   children,
 }: SectionProps & { children: ReactNode }) {
   const panelId = useId();
+  const triggerId = `${panelId}-trigger`;
   const bodyRef = useDisclosureReveal(onOpenChange);
   return (
     <div className="min-w-0">
       <h3 className="sr-only">{title}</h3>
       <button
+        id={triggerId}
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
@@ -96,7 +98,7 @@ function Section({
           className="col-start-2 row-span-2 row-start-1 size-4 self-center text-text-tertiary group-aria-expanded/section:rotate-180 sm:col-start-3 sm:row-span-1"
         />
       </button>
-      <ExpandingPanel id={panelId} open={open} onOpenChange={onOpenChange}>
+      <ExpandingPanel id={panelId} open={open} onOpenChange={onOpenChange} labelledBy={triggerId}>
         <div ref={bodyRef} className={BODY}>
           {children}
         </div>

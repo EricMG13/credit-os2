@@ -2,7 +2,7 @@
 // fixed list (never from the request path), opens /front.html in a real browser and checks what is
 // drawn. Captures go to proof-artifacts/front/<commit SHA>/. Exit status is non-zero when a check fails.
 //
-//   node web/scripts/front-proof.mjs [--channel msedge] [--dist <folder>] [--out <folder>]
+//   node web/scripts/front-proof.mjs [--channel msedge] [--mode full|functional|frames] [--dist <folder>] [--out <folder>] [--mock <file>]
 //
 // There is no service behind the page. A path the proof has not set gets a 404, which the page
 // words as "could not be reached"; proveAnswers sets /auth/... replies to drive every other ending.
@@ -11,15 +11,22 @@
 // sign-in redirect and proves nothing about the Workspace.
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
 import { createServer } from "node:http";
+import os from "node:os";
 import path from "node:path";
-import { chromium } from "playwright";
+import { pathToFileURL } from "node:url";
+import { chromium, errors } from "playwright";
 import { sourceProvenance } from "./source-provenance.mjs";
 
 // The words come from the frozen copy key, never from the page being proved.
 const copy = JSON.parse(
   await readFile(path.resolve(import.meta.dirname, "../src/front/keys/panel-copy.json"), "utf8"),
+);
+const explainer = JSON.parse(
+  await readFile(
+    path.resolve(import.meta.dirname, "../src/front/keys/explainer-copy.json"),
+    "utf8",
+  ),
 );
 const FOCUS = "3px rgb(143, 189, 255)";
 const HOVER = "rgb(47, 107, 240)";
@@ -44,16 +51,45 @@ const TYPES = {
 const GROUND = "rgb(4, 7, 19)";
 const SYMBOL = "rgb(115, 173, 255)";
 
-function option(name, fallback) {
-  const at = process.argv.indexOf(`--${name}`);
-  const value = at === -1 ? undefined : process.argv[at + 1];
-  return value ?? fallback;
+const CHANNELS = ["chrome", "msedge"];
+
+export function option(name, fallback, argv = process.argv) {
+  const flag = `--${name}`;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === flag) {
+      const value = argv[i + 1];
+      if (value === undefined || value === "" || value.startsWith("--")) {
+        throw new Error(`missing value for ${flag}`);
+      }
+      return value;
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      const value = arg.slice(flag.length + 1);
+      if (value === "") throw new Error(`missing value for ${flag}`);
+      return value;
+    }
+  }
+  return fallback;
 }
 
-const channel = option("channel", "msedge");
-const givenDist = option("dist", undefined);
-const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
-const out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
+export function parseChannel(argv = process.argv) {
+  const chosen = option("channel", "msedge", argv);
+  if (!CHANNELS.includes(chosen)) {
+    throw new Error(`--channel must be chrome or msedge, not ${JSON.stringify(chosen)}`);
+  }
+  return chosen;
+}
+
+export function parseProofMode(argv = process.argv) {
+  const chosen = option("mode", "full", argv);
+  if (!["full", "functional", "frames"].includes(chosen)) {
+    throw new Error(`Unknown front-page proof mode: ${JSON.stringify(chosen)}`);
+  }
+  return chosen;
+}
+
+let out = "";
 
 const WIDE = 1024;
 const isWide = (page) => page.viewportSize().width >= WIDE;
@@ -170,7 +206,10 @@ function buildFront(outDir) {
 const answers = new Map();
 // Every /auth/ address the page asked for, query included.
 const asked = [];
-const WORKSPACE = ["200", "<!doctype html><title>Landing</title><p>Landing place.</p>"];
+const WORKSPACE = [
+  "200",
+  '<!doctype html><link rel="icon" href="data:,"><title>Landing</title><p>Landing place.</p>',
+];
 
 function serve(files) {
   const server = createServer((request, response) => {
@@ -213,13 +252,73 @@ function serve(files) {
 }
 
 const records = [];
-function record(viewport, state, expected, observed, capture) {
+function record(viewport, state, expected, observed, capture, { judged = true } = {}) {
+  if (!judged) {
+    records.push({
+      viewport,
+      state,
+      expected,
+      observed,
+      capture,
+      judged: false,
+      status: "unjudged",
+      ok: null,
+    });
+    console.warn(`UNJUDGED ${viewport} ${state}`);
+    return;
+  }
   const ok = JSON.stringify(expected) === JSON.stringify(observed);
   records.push({ viewport, state, expected, observed, capture, ok });
   if (!ok)
     console.error(
       `FAIL ${viewport} ${state}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(observed)}`,
     );
+}
+
+function checks(name, shot = "", prefix = "") {
+  return (state, expected, observed) => record(name, prefix + state, expected, observed, shot);
+}
+
+export function summarizeRecords(entries) {
+  const judged = entries.filter((one) => one.judged !== false);
+  const failedCount = judged.filter((one) => !one.ok).length;
+  return {
+    total: judged.length,
+    failedCount,
+    unjudgedCount: entries.length - judged.length,
+    failed: failedCount > 0,
+  };
+}
+
+export function judgeFrames(gaps, { load = os.loadavg()[0], cores = os.cpus().length } = {}) {
+  if (!Array.isArray(gaps) || gaps.length === 0) return { empty: true };
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const median = sorted[sorted.length >> 1];
+  const slowest = sorted[Math.floor(sorted.length * 0.95)];
+  if (!Number.isFinite(median) || !Number.isFinite(slowest)) return { empty: true };
+  const judged = cores > 0 && load < cores;
+  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
+  return {
+    empty: false,
+    judged,
+    words,
+    pass: median <= 17 && slowest <= 34,
+  };
+}
+
+export function trackProblems(target, problems = []) {
+  const attach = (page) => {
+    page.on("console", (message) => {
+      // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
+      if (message.location().url.includes("/auth/")) return;
+      if (message.type() === "error" || /content security policy|refused/iu.test(message.text()))
+        problems.push(message.text());
+    });
+    page.on("pageerror", (error) => problems.push(error.message));
+  };
+  if (typeof target.newPage === "function") target.on("page", attach);
+  else attach(target);
+  return problems;
 }
 
 async function proveShell(page, viewport, problems) {
@@ -268,11 +367,36 @@ async function proveShell(page, viewport, problems) {
   record(name, "no overflow hidden on html, body or the ground", false, seen.clipped, shot);
   record(name, "both Geist faces loaded", 2, seen.fonts, shot);
   record(name, "no sideways scroll", false, seen.sideways, shot);
+  if (isWide(page)) {
+    const inert = await page.evaluate(
+      () => document.querySelector("#explainer header")?.inert === true,
+    );
+    record(name, "the explainer's bar is inert at the top", true, inert, shot);
+  }
   record(name, "policy and script errors in the console", [], problems.splice(0), shot);
 }
 
-const labelled = (page, label) => page.getByLabel(label, { exact: true });
+// An init script for a page whose browser has no WebGL2.
+const WEBGL_OFF = () => {
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    return kind === "webgl2" ? null : get.call(this, kind, ...rest);
+  };
+};
+const labelled = (page, label) => page.locator(".panel").getByLabel(label, { exact: true });
+// The explainer's bar has its own, inert Sign in button, which Playwright's role lookup still matches: look in the form.
+const formButton = (page, name) =>
+  page.locator(".panel").getByRole("button", { name, exact: true });
 const slug = (text) => text.replaceAll(/\W+/gu, "-");
+const chapter = (page, key) => page.locator(`#explainer-${key}`);
+const buttonNamed = (scope, name) => scope.getByRole("button", { name, exact: true });
+const CLOSING_SIGN_IN = explainer.strings.at(-1);
+
+async function capturePage(page, label) {
+  const shot = path.join(out, `${label}.png`);
+  await page.screenshot({ path: shot });
+  return shot;
+}
 
 // Click a submit button and wait for the reply to that very post, then for the button to be idle.
 async function submitAndWait(page, button, endpoint, idleName) {
@@ -282,7 +406,7 @@ async function submitAndWait(page, button, endpoint, idleName) {
     ),
     button.click(),
   ]);
-  const idle = page.getByRole("button", { name: idleName, exact: true });
+  const idle = formButton(page, idleName);
   await idle.waitFor();
   await page.waitForFunction(() => !document.querySelector("button[type=submit]")?.disabled);
 }
@@ -333,8 +457,10 @@ async function tabOrder(page, name, mode, expected) {
   const shot = path.join(out, `${name}-${mode}-tab-end.png`);
   await page.screenshot({ path: shot });
   await page.keyboard.press("Tab");
-  // Edge leaves the page's controls for its own chrome and reports the body as the active element.
-  const leaves = await page.evaluate(() => document.activeElement === document.body);
+  // The next stop is the banner that leads to the explainer at every width.
+  const leaves = await page.evaluate(
+    () => document.activeElement?.classList.contains("banner") === true,
+  );
   record(name, `${mode}: tab order`, expected, seen, shot);
   record(
     name,
@@ -344,7 +470,13 @@ async function tabOrder(page, name, mode, expected) {
     shot,
   );
   record(name, `${mode}: each control keeps its corners while focused`, resting, radii, shot);
-  record(name, `${mode}: one more Tab rests the focus on document.body`, true, leaves, shot);
+  record(
+    name,
+    `${mode}: one more Tab leaves the form for the explainer banner`,
+    true,
+    leaves,
+    shot,
+  );
 }
 
 // The whole form can be reached by scrolling, at any window height.
@@ -361,7 +493,9 @@ async function reachable(page, name, state, lastControl) {
     ({ selector, markRight, markFound }) => {
       window.scrollTo(0, 0);
       const top = document.querySelector("h1").getBoundingClientRect().top;
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      // The foot of the sign-in screen, which the explainer now follows.
+      const ground = document.querySelector(".ground");
+      window.scrollTo(0, Math.max(0, ground.offsetHeight - innerHeight));
       const bottom = document.querySelector(selector).getBoundingClientRect().bottom;
       const form = document.querySelector("form").getBoundingClientRect();
       window.scrollTo(0, 0);
@@ -397,7 +531,7 @@ async function symbolSteady(page, name) {
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
   const before = await symbolOf(side);
-  await side.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(side, copy.signIn.button).click();
   await side.locator('[role="alert"]').waitFor();
   const after = await symbolOf(side);
   record(
@@ -412,7 +546,7 @@ async function symbolSteady(page, name) {
 
 async function proveSignIn(page, name) {
   const words = copy.signIn;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   await page.screenshot({ path: path.join(out, `${name}-sign-in.png`) });
   await button.hover();
   record(
@@ -483,9 +617,9 @@ async function proveSignIn(page, name) {
 
 async function proveInvite(page, name) {
   const words = copy.invite;
-  const button = page.getByRole("button", { name: words.button, exact: true });
+  const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await formButton(page, copy.signIn.switch).click();
   await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
   await email.fill("");
   await button.click();
@@ -514,7 +648,7 @@ async function proveInvite(page, name) {
     words.button,
     words.switch,
   ]);
-  const show = page.getByRole("button", { name: words.showPasscode, exact: true });
+  const show = formButton(page, words.showPasscode);
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
   const clear = await page.evaluate(() => {
@@ -545,7 +679,7 @@ async function proveInvite(page, name) {
     await outlineOf(page),
     "",
   );
-  await page.getByRole("button", { name: words.switch, exact: true }).click();
+  await formButton(page, words.switch).click();
   record(
     name,
     "back to sign in: Show passcode does not carry over",
@@ -591,8 +725,9 @@ async function proveAnswers(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "reduce",
   });
+  const problems = trackProblems(context);
   const page = await context.newPage();
-  const fresh = async (state, reply) => {
+  const fresh = async (reply) => {
     answers.clear();
     answers.set("/workspace", WORKSPACE);
     for (const [route, one] of Object.entries(reply)) answers.set(route, one);
@@ -601,10 +736,10 @@ async function proveAnswers(browser, base) {
     await ready(page);
   };
   const [email, passcode] = copy.signIn.fields.map((label) => labelled(page, label));
-  const signInButton = page.getByRole("button", { name: copy.signIn.button, exact: true });
+  const signInButton = formButton(page, copy.signIn.button);
 
   let state = "sign-in 401";
-  await fresh(state, { "/auth/sign-in": ["401", '{"error":"no"}'] });
+  await fresh({ "/auth/sign-in": ["401", '{"error":"no"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.signIn401);
@@ -618,20 +753,20 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 429 locked";
-  await fresh(state, { "/auth/sign-in": ["429", '{"error":"locked"}'] });
+  await fresh({ "/auth/sign-in": ["429", '{"error":"locked"}'] });
   await fillSignIn(page, "proof-passcode-not-real");
   await signInButton.click();
   await expectAlert(page, name, state, copy.messages.locked429);
   await cleanAddress(page, name, state, base);
 
   state = "invite 401 with Show on";
-  await fresh(state, { "/auth/invite": ["401", '{"error":"no"}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["401", '{"error":"no"}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.showPasscode, exact: true }).click();
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.showPasscode).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
@@ -646,12 +781,12 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "invite 200 then no account";
-  await fresh(state, { "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
-  await page.getByRole("button", { name: copy.signIn.switch, exact: true }).click();
+  await fresh({ "/auth/invite": ["200", "{}"], "/auth/me": ["200", '{"account":null}'] });
+  await formButton(page, copy.signIn.switch).click();
   await labelled(page, copy.invite.fields[0]).fill("proof@example.org");
   await labelled(page, copy.invite.fields[1]).fill("ABCD-EFGH-JKLM");
   await labelled(page, copy.invite.fields[2]).fill("proof-passcode-not-real");
-  await page.getByRole("button", { name: copy.invite.button, exact: true }).click();
+  await formButton(page, copy.invite.button).click();
   await expectAlert(page, name, state, copy.messages.cookieNotKept);
   record(
     name,
@@ -668,7 +803,7 @@ async function proveAnswers(browser, base) {
   await cleanAddress(page, name, state, base);
 
   state = "sign-in 200 with an account, then Back";
-  await fresh(state, {
+  await fresh({
     "/auth/sign-in": ["200", "{}"],
     "/auth/me": ["200", '{"account":{"id":"proof"}}'],
   });
@@ -684,7 +819,9 @@ async function proveAnswers(browser, base) {
       undefined,
       { timeout: 5000 },
     )
-    .catch(() => undefined);
+    .catch((error) => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+    });
   await ready(page);
   record(
     name,
@@ -711,6 +848,7 @@ async function proveAnswers(browser, base) {
     await email.inputValue(),
     "",
   );
+  record(name, "answers: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
@@ -718,8 +856,10 @@ async function proveAnswers(browser, base) {
 // pictures at the same time can be compared; everything else runs on the real clock.
 async function proveField(browser, base, viewport) {
   const name = viewport.name;
+  const problems = [];
   const open = async (options, { clock = false, init } = {}) => {
     const context = await browser.newContext({ viewport, ...options });
+    trackProblems(context, problems);
     if (init) await context.addInitScript(init);
     const page = await context.newPage();
     if (clock) {
@@ -749,12 +889,16 @@ async function proveField(browser, base, viewport) {
   await page.context().close();
 
   page = await open(still, { clock: true });
+  const stillWebgl = await page.evaluate(() => {
+    const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+    return Boolean(moving && flat && !moving.hidden && flat.hidden);
+  });
   const resting = await shot(page, "rest");
   await page.clock.runFor(500);
   await pairs(
-    "field: under reduced motion a symbol, and two frames 500 ms apart are the same",
-    [true, true],
-    [(await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
+    "field: under reduced motion WebGL is shown, a symbol, and two frames 500 ms apart are the same",
+    [true, true, true],
+    [stillWebgl, (await symbolOf(page)).found, resting.equals(await shot(page, "after-500ms"))],
   );
   await page.context().close();
 
@@ -791,7 +935,7 @@ async function proveField(browser, base, viewport) {
   // Each ending that leaves a symbol and a working form.
   const works = async (state) => {
     const symbol = await symbolOf(page);
-    await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+    await formButton(page, copy.signIn.button).click();
     await page.locator('[role="alert"]').filter({ hasText: copy.messages.emailEmpty }).waitFor();
     await pairs(
       `field: ${state}: a symbol and a working form`,
@@ -799,14 +943,7 @@ async function proveField(browser, base, viewport) {
       [symbol.found && near(symbol.fill, SYMBOL), true],
     );
   };
-  page = await open(moving, {
-    init: () => {
-      const get = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
-        return kind === "webgl2" ? null : get.call(this, kind, ...rest);
-      };
-    },
-  });
+  page = await open(moving, { init: WEBGL_OFF });
   await works("WebGL off");
   await page.context().close();
 
@@ -832,7 +969,7 @@ async function proveField(browser, base, viewport) {
     again = (await symbolOf(page)).found;
   }
   const stillHidden = await page.evaluate(
-    () => document.querySelectorAll("canvas.dotfield")[1].hidden,
+    () => document.querySelectorAll("canvas.dotfield")[1]?.hidden === true,
   );
   const [one, two] = [
     await page.screenshot(),
@@ -863,15 +1000,16 @@ async function proveField(browser, base, viewport) {
     page.evaluate((value) => {
       window.is_hidden = value;
       document.dispatchEvent(new Event("visibilitychange"));
+      return window.frames_asked;
     }, hidden);
-  await hide(true);
-  await page.waitForTimeout(200);
-  const [before, after] = [await asked(), await page.waitForTimeout(500).then(asked)];
+  const before = await hide(true);
+  const after = await page.waitForTimeout(700).then(asked);
   await pairs("field: no frame is asked for while hidden", before, after);
   await hide(false);
   await page.waitForTimeout(300);
   await pairs("field: frames are asked for again when shown", true, (await asked()) > after);
   await page.context().close();
+  record(name, "field: policy and script errors in the console", [], problems, "");
 }
 
 // The mean distance of a capture's pixels from the Workspace's ground, decoded in `decoder`: a page that is
@@ -899,6 +1037,7 @@ async function proveSweep(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "no-preference",
   });
+  const problems = trackProblems(context);
   const page = await context.newPage();
   answers.clear();
   answers.set("/workspace", WORKSPACE);
@@ -938,7 +1077,7 @@ async function proveSweep(browser, base) {
     Number.parseInt(restingLayers.canvasZ, 10) < Number.parseInt(restingLayers.panelZ, 10),
     "",
   );
-  await page.getByRole("button", { name: copy.signIn.button, exact: true }).click();
+  await formButton(page, copy.signIn.button).click();
   await page.waitForSelector(".panel.leaving");
   const during = await layers();
   record(
@@ -971,7 +1110,7 @@ async function proveSweep(browser, base) {
     const picture = await page.screenshot({ path: path.join(out, `${name}-sweep-${label}.png`) });
     return [picture, page.url()];
   };
-  const [, earlyAddress] = await at(200, "300ms");
+  const [, earlyAddress] = await at(300, "300ms");
   const [late, lateAddress] = await at(600, "900ms");
   const front = `${base}/front.html`;
   record(name, "sweep: at 300 ms the page is still the front page", front, earlyAddress, "");
@@ -981,6 +1120,7 @@ async function proveSweep(browser, base) {
     viewport: { width: 1440, height: 900 },
     reducedMotion: "no-preference",
   });
+  trackProblems(control, problems);
   const idle = await control.newPage();
   await idle.clock.install({ time: 0 });
   await idle.clock.pauseAt(1000);
@@ -1000,108 +1140,767 @@ async function proveSweep(browser, base) {
     swept < quiet * 0.8,
     "",
   );
+  // Frames land on 16 ms steps under the fake clock, so the total (300 + 600 + 300 = 1.2 s) must pass 1.1 s by a frame.
   await page.clock.runFor(300);
   await page.waitForURL(`${base}/workspace`);
   record(name, "sweep: after 1.1 s the address is /workspace", `${base}/workspace`, page.url(), "");
+  record(name, "sweep: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
-// Frame times at 1920 x 1080 over five seconds, judged only when the machine is not busy.
-async function proveFrames(browser, base) {
+// Move the page to the middle of a pinned chapter, or to the sign-in screen.
+const placeIn = ({ id, fraction = 0.5 }) => {
+  if (!id) {
+    window.scrollTo(0, 0);
+    return;
+  }
+  const section = document.getElementById(id);
+  if (!section) throw new Error(`Missing chapter: ${id}`);
+  const top = section.getBoundingClientRect().top + window.scrollY;
+  const span = Math.max(section.offsetHeight - innerHeight, 0);
+  window.scrollTo(0, top + span * fraction);
+};
+
+// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
+// the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
+// cannot pass by keeping its canvas visible.
+async function proveFrames(browser, base, requireL4) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
     reducedMotion: "no-preference",
   });
+  const problems = trackProblems(context);
+  await context.addInitScript(() => {
+    window.pointDraws = 0;
+    const draw = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (mode, first, count) {
+      if (mode === this.POINTS) window.pointDraws += 1;
+      return draw.call(this, mode, first, count);
+    };
+  });
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
-  // The WebGL canvas, not the still, must be the one shown at both ends of the five seconds.
-  const live = () =>
-    page.evaluate(() => {
-      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
-      return !moving.hidden && flat.hidden;
-    });
-  const startedLive = await live();
-  const gaps = await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const found = [];
-        let last = 0;
-        const end = performance.now() + 5000;
-        const next = (now) => {
-          if (last) found.push(now - last);
-          last = now;
-          if (now < end) requestAnimationFrame(next);
-          else resolve(found);
-        };
-        requestAnimationFrame(next);
-      }),
-  );
-  const endedLive = await live();
-  if (gaps.length === 0 || !startedLive || !endedLive) {
+  if (requireL4) {
+    const renderer = await page
+      .locator("canvas.dotfield")
+      .first()
+      .evaluate((canvas) => {
+        const gl = canvas.getContext("webgl2");
+        const info = gl?.getExtension("WEBGL_debug_renderer_info");
+        return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+      });
+    console.log("Front proof WebGL renderer:", renderer);
     record(
       "1920x1080",
-      "frames: the WebGL canvas shown at both ends, with at least one gap",
-      [true, true, true],
-      [startedLive, endedLive, gaps.length > 0],
+      "frame sampling uses ANGLE Vulkan on the NVIDIA L4",
+      true,
+      typeof renderer === "string" && /ANGLE.*Vulkan.*NVIDIA L4\b/iu.test(renderer),
       "",
     );
-    await context.close();
-    return;
   }
-  gaps.sort((a, b) => a - b);
-  const [median, slowest] = [gaps[gaps.length >> 1], gaps[Math.floor(gaps.length * 0.95)]];
-  const [load, cores] = [os.loadavg()[0], os.cpus().length];
-  const judged = load < cores;
-  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
-  record(
-    "1920x1080",
-    words,
-    judged ? true : "not judged",
-    judged ? median <= 17 && slowest <= 34 : "not judged",
-    "",
-  );
+  for (const [place, id, fraction] of [
+    ["sign-in", ""],
+    ["introduction", "explainer-intro"],
+    ["information flow", "explainer-flow"],
+    ["AI", "explainer-ai"],
+    ["tracing a figure", "explainer-trace", 0.35],
+    ...explainer.parts.map(([part], i) => [part, "explainer-parts", (i + 0.6) / 4]),
+    ["what you get", "explainer-gain", 0],
+  ]) {
+    await page.evaluate(placeIn, { id, fraction });
+    await page.waitForTimeout(1500);
+    const { start, end, gaps } = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const sample = () => {
+            const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+            return {
+              shown: Boolean(moving && flat && !moving.hidden && flat.hidden),
+              buffer: moving ? [moving.width, moving.height] : null,
+              pointDraws: window.pointDraws,
+            };
+          };
+          const gaps = [];
+          let start;
+          let last;
+          let until;
+          const next = (now) => {
+            if (last === undefined) {
+              start = sample();
+              until = now + 5000;
+            } else gaps.push(now - last);
+            last = now;
+            if (now < until) requestAnimationFrame(next);
+            else resolve({ start, end: sample(), gaps });
+          };
+          requestAnimationFrame(next);
+        }),
+    );
+    const frameResult = judgeFrames(gaps);
+    const liveBuffer = ({ shown, buffer }) => shown && buffer.every((length) => length > 0);
+    const dimensions = (sample) => sample.buffer?.join("x") ?? "missing";
+    const pointDraws = end.pointDraws - start.pointDraws;
+    const valid = [
+      liveBuffer(start),
+      liveBuffer(end),
+      !frameResult.empty,
+      pointDraws >= gaps.length,
+    ];
+    record(
+      "1920x1080",
+      `frames (${place}): WebGL buffers ${dimensions(start)} → ${dimensions(end)}, ${pointDraws} point draws across ${gaps.length} gaps`,
+      [true, true, true, true],
+      valid,
+      "",
+    );
+    if (!valid.every(Boolean)) continue;
+    if (requireL4) {
+      console.log(frameResult.words, `(${place})`);
+      record("1920x1080", `${place}: L4 timing sample is judged`, true, frameResult.judged, "");
+    }
+    record("1920x1080", `${place}: ${frameResult.words}`, true, frameResult.pass, "", {
+      judged: frameResult.judged,
+    });
+  }
+  record("1920x1080", "frames: policy and script errors in the console", [], problems, "");
   await context.close();
 }
 
-await mkdir(out, { recursive: true });
-const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
-let browser;
-let server;
-let failed = false;
-try {
-  let dist;
-  let built;
-  if (givenDist) {
-    dist = path.resolve(givenDist);
-    built = `unverified: ${dist}`;
+// The explainer's chapters: each [key, step names, sentences].
+const CHAPTERS = [
+  ["flow", explainer.stages.map((one) => one[0]), explainer.stages.map((one) => one[2])],
+  ["ai", explainer.steps.map((one) => one[0]), explainer.steps.map((one) => one[1])],
+];
+
+// Trace's three buttons name parts of one example.
+const TRACE_STEPS = [
+  "Net leverage, as a report states it",
+  "Illustrative figures, $m",
+  "The page in the filing",
+];
+const TRACE_BREAKS = [0, 0.22, 0.5, 1];
+const W4_STEPS = [
+  ["trace", TRACE_STEPS, TRACE_STEPS],
+  ["parts", explainer.parts.map((one) => one[0]), explainer.parts.map((one) => one[1])],
+];
+const LABELS_BY_PART = [
+  ["Spread", "Leverage"],
+  [...explainer.issuers, ...explainer.changeLabels],
+  [...explainer.signalSources, "Your issuers"],
+  ["Each block is a module; it fills as the module finishes"],
+];
+const EXPLAINER_TEXT = [
+  ...explainer.strings,
+  ...explainer.stages.flat(2),
+  ...explainer.steps.flat(),
+  ...explainer.parts.flat(),
+  ...explainer.lanes,
+  ...explainer.table.flat(),
+  ...LABELS_BY_PART.flat(),
+];
+
+const visibleText = (scope, text) => scope.getByText(text, { exact: true });
+const inWindow = (locator) =>
+  locator.evaluateAll((elements) =>
+    elements.some((element) => {
+      const box = element.getBoundingClientRect();
+      return (
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+        box.width > 1 &&
+        box.height > 1 &&
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.top >= 0 &&
+        box.bottom <= innerHeight
+      );
+    }),
+  );
+
+const missingText = async (scope, strings) => {
+  const tree = await scope.ariaSnapshot();
+  return [...new Set(strings)].filter((one) => !tree.includes(one));
+};
+
+const traceTable = (section) => section.getByRole("table", { name: TRACE_STEPS[1], exact: true });
+const currentSteps = (section) => section.locator('button[aria-current="step"]');
+
+async function stepCounts(section, name) {
+  const current = currentSteps(section);
+  return [await current.count(), await current.and(buttonNamed(section, name)).count()];
+}
+
+async function proveNewStepText(section, key, index, mode, check) {
+  if (key === "trace") {
+    const table = traceTable(section);
+    const tableRows = table.getByRole("row");
+    const rows = await tableRows.evaluateAll((items) =>
+      items.map((row) => [...row.cells].map((cell) => cell.textContent.trim())),
+    );
+    check("Trace example, exact rows and caption", explainer.table, rows);
+    // The table is the readable ratio when the still canvas cannot form the numeral.
+    const landmarks = [
+      await inWindow(buttonNamed(section, TRACE_STEPS[index])),
+      await inWindow(table),
+      await inWindow(visibleText(table, explainer.table.at(-1)[1])),
+    ];
+    check("Trace caption, table and ratio fit", [true, true, true], landmarks);
   } else {
-    dist = path.join(temporary, "dist");
-    buildFront(dist);
-    built = "from source";
+    const labels = [explainer.parts[index][1], ...LABELS_BY_PART[index]];
+    const seen = await Promise.all(labels.map((words) => inWindow(visibleText(section, words))));
+    const missing = labels.filter((_, i) => !seen[i]);
+    check("active description and labels fit", [], missing);
   }
-  const served = await serve(await servedFiles(dist, givenDist ? dist : path.join(web, "public")));
-  server = served.server;
-  const port = served.port;
-  browser = await chromium.launch({ channel, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
-  const version = browser.version();
+  if (mode === "reduced") {
+    const playing = await section.evaluate(
+      (element) => element.getAnimations({ subtree: true }).length,
+    );
+    check("no text animations in reduced motion", 0, playing);
+  }
+}
+// The page's own pictures, without its words: the explainer, the banner and the form are hidden for a capture.
+const pictureOnly = (page) =>
+  page.evaluate(() => {
+    for (const selector of ["#explainer", ".banner", ".panel"])
+      document.querySelector(selector).style.visibility = "hidden";
+  });
+const wordsBack = (page) =>
+  page.evaluate(() => {
+    for (const selector of ["#explainer", ".banner", ".panel"])
+      document.querySelector(selector).style.visibility = "";
+  });
+
+async function proveChapterPicture(page, name, mode, label, shot) {
+  const visibility = () =>
+    page.evaluate(() => {
+      const [moving, flat] = document.querySelectorAll("canvas.dotfield");
+      if (!moving || !flat) return null;
+      const shown = (canvas) => {
+        const style = getComputedStyle(canvas);
+        return !canvas.hidden && style.display !== "none" && style.visibility === "visible";
+      };
+      return [shown(moving), shown(flat)];
+    });
+  const expected = mode === "no-webgl" ? [false, true] : [true, false];
+  const canvas = page.locator("canvas.dotfield:visible").first();
+  await pictureOnly(page);
+  try {
+    const start = await visibility();
+    const first = await canvas.screenshot();
+    await page.waitForTimeout(500);
+    const second = await canvas.screenshot();
+    const end = await visibility();
+    record(
+      name,
+      `${label}: canvas visibility at both captures`,
+      [expected, expected],
+      [start, end],
+      shot,
+    );
+    record(
+      name,
+      `${label}: pixels change over 500 ms`,
+      mode === "moving",
+      !first.equals(second),
+      shot,
+    );
+    if (mode === "no-webgl") {
+      const hasInk = await canvas.evaluate((element) => {
+        const paint = element.getContext("2d");
+        const { data } = paint.getImageData(0, 0, element.width, element.height);
+        return data.some((value, index) => index % 4 === 3 && value !== 0);
+      });
+      record(name, `${label}: the 2D still contains painted points`, true, hasInk, shot);
+    }
+    return first;
+  } finally {
+    await wordsBack(page);
+  }
+}
+
+// Each chapter at each step, moving, under reduced motion and without WebGL2: the step is marked, its sentence
+// is in the window, the picture changed, and the sentence animates only where motion is allowed.
+async function proveSteps(browser, base, viewport) {
+  const name = viewport.name;
+  const modes = [
+    ["moving", { reducedMotion: "no-preference" }, undefined],
+    ["reduced", { reducedMotion: "reduce" }, undefined],
+    ["no-webgl", { reducedMotion: "no-preference" }, WEBGL_OFF],
+  ];
+  for (const [mode, options, init] of modes) {
+    const context = await browser.newContext({ viewport, ...options });
+    const problems = trackProblems(context);
+    if (init) await context.addInitScript(init);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await ready(page);
+    await page.evaluate(() => document.fonts.ready);
+    const settle = () => page.waitForTimeout(mode === "moving" ? 1600 : 200);
+    await page.evaluate(placeIn, { id: "explainer-intro" });
+    await settle();
+    const intro = path.join(out, `${name}-explainer-${mode}-intro.png`);
+    await page.screenshot({ path: intro });
+    let before = await proveChapterPicture(page, name, mode, `explainer ${mode}: intro`, intro);
+    for (const [key, names, sentences] of CHAPTERS)
+      for (const [i, step] of names.entries()) {
+        const label = `explainer ${mode}: ${key} step ${i + 1}`;
+        await page.getByRole("button", { name: step, exact: true }).click();
+        // A fixed canvas can be cropped at different scroll positions while the page is moving.
+        // Compare stills after the selected step has reached its place in the viewport.
+        await page.waitForFunction(
+          ({ chapter, fraction }) => {
+            const section = document.getElementById(`explainer-${chapter}`);
+            if (!section) return false;
+            const offset = (section.offsetHeight - innerHeight) * fraction;
+            return Math.abs(section.getBoundingClientRect().top + offset) <= 1;
+          },
+          { chapter: key, fraction: (i + 0.5) / names.length },
+        );
+        await settle();
+        const seen = await page.evaluate(
+          ({ names: all, sentence, chapter }) => {
+            // The chapter's own sentences: the other chapter's current one would answer for this one.
+            const inChapter = document.querySelectorAll(
+              `#explainer-${chapter} .say, #explainer-${chapter} .stepsay`,
+            );
+            const holder = [...inChapter].find((one) => one.textContent.includes(sentence));
+            const box = holder.getBoundingClientRect();
+            const marked = [...document.querySelectorAll("[aria-current='step']")];
+            return {
+              marked: marked.map((one) => one.textContent).filter((text) => all.includes(text)),
+              inWindow:
+                box.width > 40 &&
+                box.left >= 0 &&
+                box.right <= innerWidth &&
+                box.top >= 0 &&
+                box.bottom <= innerHeight,
+              animation: getComputedStyle(holder).animationName,
+            };
+          },
+          { names, sentence: sentences[i], chapter: key },
+        );
+        const shot = path.join(out, `${name}-explainer-${mode}-${key}-${i + 1}.png`);
+        await page.screenshot({ path: shot });
+        record(
+          name,
+          `${label}: marked, its sentence in the window`,
+          [[step], true],
+          [seen.marked, seen.inWindow],
+          shot,
+        );
+        record(
+          name,
+          `${label}: the sentence animates only where motion is allowed`,
+          mode === "reduced" ? "none" : "up",
+          seen.animation,
+          shot,
+        );
+        const picture = await proveChapterPicture(page, name, mode, label, shot);
+        record(
+          name,
+          `${label}: the picture differs from the previous view`,
+          true,
+          !picture.equals(before),
+          shot,
+        );
+        before = picture;
+      }
+    await proveW4Steps(page, name, mode, settle, before);
+    record(name, `explainer ${mode}: policy and script errors in the console`, [], problems, "");
+    await context.close();
+  }
+}
+
+async function proveW4Steps(page, name, mode, settle, previous) {
+  const capture = (step) => capturePage(page, `${name}-explainer-${mode}-${step}`);
+  let before = previous;
+  for (const [key, names] of W4_STEPS) {
+    const section = chapter(page, key);
+    for (const [i, step] of names.entries()) {
+      await buttonNamed(section, step).click();
+      await page.waitForFunction(
+        ({ key, fraction, interval }) => {
+          const section = document.getElementById(`explainer-${key}`);
+          const span = section.offsetHeight - innerHeight;
+          const top = -section.getBoundingClientRect().top;
+          if (interval) return top >= span * interval[0] - 1 && top < span * interval[1];
+          return Math.abs(top - span * fraction) <= 1;
+        },
+        {
+          key,
+          fraction: (i + 0.6) / names.length,
+          interval: key === "trace" ? TRACE_BREAKS.slice(i, i + 2) : undefined,
+        },
+      );
+      await settle();
+      const shot = await capture(`${key}-${i + 1}`);
+      const label = `explainer ${mode}: ${key} step ${i + 1}`;
+      const check = checks(name, shot, `${label}: `);
+      check("one current button matches the step", [1, 1], await stepCounts(section, step));
+      await proveNewStepText(section, key, i, mode, check);
+      const picture = await proveChapterPicture(page, name, mode, label, shot);
+      check("the picture differs from the previous view", true, !picture.equals(before));
+      before = picture;
+    }
+  }
+  await page.evaluate(placeIn, { id: "explainer-gain", fraction: 0 });
+  await settle();
+  const shot = await capture("gain");
+  const label = `explainer ${mode}: closing`;
+  const picture = await proveChapterPicture(page, name, mode, label, shot);
+  record(name, `${label}: the picture differs from Runs`, true, !picture.equals(before), shot);
+}
+
+const NAV_LABEL = "What is Credit OS";
+const banner = (page) => page.locator("button.banner");
+const chapterNav = (page) => page.getByRole("navigation", { name: NAV_LABEL, exact: true });
+
+// Record page-initiated scrolls without replacing their browser behavior.
+const watchScrolls = () => {
+  window.proofScrolls = [];
+  const scrollTo = window.scrollTo;
+  window.scrollTo = function (...args) {
+    if (typeof args[0] === "object") window.proofScrolls.push(args[0].behavior ?? null);
+    return scrollTo.apply(this, args);
+  };
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...args) {
+    window.proofScrolls.push(args[0]?.behavior ?? null);
+    return scrollIntoView.apply(this, args);
+  };
+};
+
+async function proveChapterNavigation(page, name) {
+  const check = checks(name);
+  await banner(page).press("Enter");
+  const header = page.locator("#explainer header:not([inert])");
+  await header.waitFor();
+  const nav = chapterNav(page);
+  const labels = await nav.getByRole("button").allTextContents();
+  const expected = explainer.nav.map(([, label]) => label);
+  check("chapter buttons in order", expected, labels);
+  const tabTo = async (control, label) => {
+    await page.keyboard.press("Tab");
+    const focused = await control.evaluate((element) => element === document.activeElement);
+    check(`chapter bar: Tab reaches ${label}`, [true, FOCUS], [focused, await outlineOf(page)]);
+  };
+  await tabTo(buttonNamed(header, "Credit OS"), "Credit OS");
+  for (const [key, label] of explainer.nav) {
+    const control = buttonNamed(nav, label);
+    await tabTo(control, label);
+    await page.keyboard.press("Enter");
+    const current = await control.getAttribute("aria-current");
+    const headingFits = await inWindow(chapter(page, key).getByRole("heading").first());
+    check(`chapter bar: Enter opens ${label}`, ["true", true], [current, headingFits]);
+  }
+  await tabTo(buttonNamed(header, "Sign in"), "Sign in");
+  for (const label of ["Credit OS", "Sign in", CLOSING_SIGN_IN]) {
+    await page.evaluate(placeIn, { id: "explainer-gain" });
+    await header.waitFor();
+    const scope = label === CLOSING_SIGN_IN ? chapter(page, "gain") : header;
+    await buttonNamed(scope, label).press("Enter");
+    check(`Enter on ${label}: returns to top`, 0, await page.evaluate(() => scrollY));
+    if (label !== "Credit OS")
+      check(`Enter on ${label}: focuses email`, "front-email", await activeId(page));
+  }
+}
+
+// Use real scrolling, without activating a step control, to traverse the W4 intervals in both directions.
+async function proveScrollSteps(page, name) {
+  const check = checks(name);
+  for (const [key, names] of W4_STEPS) {
+    const fractions = key === "trace" ? [0.1, 0.23, 0.51] : [0.15, 0.4, 0.65, 0.9];
+    for (const index of [...names.keys(), 0]) {
+      await page.evaluate(placeIn, { id: `explainer-${key}`, fraction: fractions[index] });
+      // The scrolling event updates the selected step before the browser paints.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+      const counts = await stepCounts(chapter(page, key), names[index]);
+      check(`${key}: scrolling alone selects ${names[index]}`, [1, 1], counts);
+    }
+  }
+}
+
+// Tab reaches every step and Enter marks it. The accessibility tree holds every sentence.
+async function proveKeyboard(browser, base, viewport) {
+  const name = viewport.name;
+  const check = checks(name);
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+  const problems = trackProblems(context);
+  await context.addInitScript(watchScrolls);
+  const page = await context.newPage();
+  await page.goto(`${base}/front.html`);
+  await ready(page);
+  await page.mouse.click(2, 2);
+  const wanted = [...CHAPTERS, ...W4_STEPS].flatMap(([, names]) => names);
+  const reached = new Set();
+  const outlined = new Set();
+  for (let tabs = 0; tabs < 80 && reached.size < wanted.length; tabs += 1) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const now = document.activeElement;
+      return {
+        text: now?.getAttribute("aria-label") ?? now?.textContent.trim() ?? "",
+        step: now?.matches("#explainer li button") ?? false,
+      };
+    });
+    if (!stop.step || reached.has(stop.text)) continue;
+    if ((await outlineOf(page)) === FOCUS) outlined.add(stop.text);
+    await page.keyboard.press("Enter");
+    const now = await page.evaluate(() => document.activeElement?.getAttribute("aria-current"));
+    if (now === "step") reached.add(stop.text);
+  }
+  const marked = wanted.filter((one) => reached.has(one));
+  check("explainer: Tab and Enter reach and mark every step", wanted, marked);
+  const withOutline = wanted.filter((one) => outlined.has(one));
+  check("explainer: focus outline per step", wanted, withOutline);
+  await proveChapterNavigation(page, name);
+  const scrolls = await page.evaluate(() => window.proofScrolls);
+  const expectedScrolls = Array.from({ length: wanted.length + 9 }, () => "auto");
+  check("explainer: keyboard scrolls are instant in reduced motion", expectedScrolls, scrolls);
+  await proveScrollSteps(page, name);
+  const root = page.locator("#explainer");
+  const missing = await missingText(root, EXPLAINER_TEXT);
+  check("explainer: the accessibility tree holds all frozen chapter text", [], missing);
+  const liveRegions = root.locator("[aria-live], [role='alert'], [role='status'], [role='log']");
+  check("explainer: no live region", 0, await liveRegions.count());
+  const canvases = page.locator("canvas:not([aria-hidden=true])");
+  check("explainer: every canvas is aria-hidden", 0, await canvases.count());
+  check("explainer keyboard: policy and script errors in the console", [], problems);
+  await context.close();
+}
+
+const CHAPTER_HEADINGS = [
+  "Thousands of pages in. One credit view out.",
+  "How information flows",
+  "AI does the reasoning. Code does the checking. People decide.",
+  "Every figure leads back to its page",
+  "Four places to work",
+  "What you get",
+  "What it will not do",
+];
+
+async function proveNarrow(page, name) {
+  const root = page.locator("#explainer");
+  const form = page.locator("form");
+  const email = labelled(page, copy.signIn.fields[0]);
+  const panelShot = await capturePage(page, `${name}-narrow-sign-in`);
+  const panelCheck = checks(name, panelShot, "narrow: ");
+  const fillsWidth = await page.locator(".panel").evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    return box.left === 0 && box.right === document.documentElement.clientWidth;
+  });
+  panelCheck("panel fills the viewport width", true, fillsWidth);
+  await email.fill("proof@example.org");
+  await formButton(page, copy.signIn.button).click();
+  const message = await form.getByRole("alert").textContent();
+  panelCheck("form validates a missing passcode", copy.messages.passcodeEmpty, message);
+
+  await banner(page).press("Enter");
+  const intro = await capturePage(page, `${name}-narrow-explainer`);
+  const check = checks(name, intro, "narrow: ");
+  const introHeading = chapter(page, "intro").getByRole("heading").first();
+  check("banner reaches the introduction", true, await inWindow(introHeading));
+  check("no canvas or bar", 0, await page.locator("canvas, #explainer header").count());
+  const headings = await root.getByRole("heading", { level: 2 }).allTextContents();
+  check("chapter headings in order", CHAPTER_HEADINGS, headings);
+  const missing = await missingText(root, [
+    ...EXPLAINER_TEXT,
+    ...explainer.nav.map(([, label]) => label),
+  ]);
+  check("accessibility tree holds all frozen chapter text", [], missing);
+  const layout = await root.evaluate((element) => {
+    const sections = [...element.querySelectorAll(":scope > section")];
+    const boxes = sections.map((section) => section.getBoundingClientRect());
+    const defects = [...element.querySelectorAll("section, h2, ol, ul, dl, li, p, table")]
+      .filter((node) => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        return (
+          /absolute|fixed|sticky/u.test(style.position) ||
+          style.clipPath !== "none" ||
+          box.width < 2 ||
+          box.height < 2 ||
+          box.left < 0 ||
+          box.right > document.documentElement.clientWidth + 1
+        );
+      })
+      .map((node) => node.textContent.trim().slice(0, 80));
+    return {
+      sections: sections.length,
+      ordered: boxes.every((box, i) => i === 0 || box.top >= boxes[i - 1].bottom - 1),
+      defects,
+    };
+  });
+  const expectedLayout = { sections: 6, ordered: true, defects: [] };
+  check("six chapters, in order, normal flow without clipping", expectedLayout, layout);
+  for (const [key, , sentences] of [...CHAPTERS, ...W4_STEPS]) {
+    const items = await chapter(page, key).getByRole("listitem").allTextContents();
+    const absent = sentences.filter((sentence) => !items.some((item) => item.includes(sentence)));
+    check(`${key} text in lists`, [], absent);
+  }
+  await buttonNamed(root, CLOSING_SIGN_IN).press("Enter");
+  const scroll = await page.evaluate(() => scrollY);
+  const observed = [scroll, await activeId(page), await email.inputValue()];
+  const expected = [0, "front-email", "proof@example.org"];
+  panelCheck("closing sign-in restores the form and its value", expected, observed);
+}
+
+// At 1024 wide the diagrams fit. Below that the complete explainer is laid out as normal text.
+async function proveWidths(browser, base) {
+  for (const width of [1024, 1000, 320]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 768 },
+      reducedMotion: "reduce",
+    });
+    const problems = trackProblems(context);
+    const page = await context.newPage();
+    await page.goto(`${base}/front.html`);
+    await page.waitForSelector("form");
+    const name = `${String(width)}x768`;
+    if (width < WIDE) {
+      await proveNarrow(page, name);
+    } else {
+      await ready(page);
+      await page.getByRole("button", { name: CHAPTERS[0][1][0], exact: true }).click();
+      const fit = await page.evaluate(() => {
+        const extent = (element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect();
+        };
+        const stages = [...document.querySelectorAll(".stages > li")].map((stage) =>
+          [...stage.querySelectorAll("button, li")].map(extent),
+        );
+        const right = stages.map((boxes) => Math.max(...boxes.map((box) => box.right)));
+        const left = stages.map((boxes) => Math.min(...boxes.map((box) => box.left)));
+        return {
+          outside: right.some((edge) => edge > innerWidth),
+          crossing: right.some((edge, i) => i + 1 < left.length && edge > left[i + 1]),
+        };
+      });
+      record(
+        name,
+        "explainer: no stage leaves the window or crosses the next",
+        [false, false],
+        [fit.outside, fit.crossing],
+        "",
+      );
+    }
+    const sideways = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    record(name, "explainer: no sideways scroll", false, sideways, "");
+    record(name, "explainer width: policy and script errors in the console", [], problems, "");
+    await context.close();
+  }
+}
+
+// Each chapter beside the approved mock at 1440 x 900, for a person to compare (--mock <file>).
+async function proveBesideMock(browser, base, mockFile) {
+  const name = "1440x900";
+  if (!mockFile) {
+    record(name, "explainer: captured beside the mock", true, null, "", { judged: false });
+    return;
+  }
+  const viewport = { width: 1440, height: 900 };
+  const problems = [];
+  const open = async (address) => {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    trackProblems(context, problems);
+    const page = await context.newPage();
+    await page.goto(address);
+    await page.evaluate(() => document.fonts.ready);
+    return page;
+  };
+  const step = (page, label) => page.getByRole("button", { name: label, exact: true }).click();
+  const [mine, mock] = [
+    await open(`${base}/front.html`),
+    await open(pathToFileURL(path.resolve(mockFile)).href),
+  ];
+  // Where the introduction begins in each page; the chapters are reached by their own step buttons.
+  const showChapter = (heading, fraction) => (page) =>
+    page.getByRole("heading", { name: heading, exact: true }).evaluate((title, progress) => {
+      const section = title.closest("section");
+      const top = section.getBoundingClientRect().top + scrollY;
+      window.scrollTo(0, top + Math.max(section.offsetHeight - innerHeight, 0) * progress);
+    }, fraction);
+  const views = [
+    ["sign-in", (page) => page.evaluate(() => scrollTo(0, 0))],
+    [
+      "introduction",
+      (page) =>
+        page.evaluate(() => {
+          const start =
+            document.getElementById("explainer-intro") ?? document.querySelector(".what");
+          window.scrollTo(0, start.getBoundingClientRect().top + scrollY + 100);
+        }),
+    ],
+    ["information flow", (page) => step(page, CHAPTERS[0][1][3])],
+    ["AI", (page) => step(page, CHAPTERS[1][1][3])],
+    ...[0.11, 0.36, 0.75].map((fraction, i) => [
+      `trace-${i + 1}`,
+      showChapter(CHAPTER_HEADINGS[3], fraction),
+    ]),
+    ...explainer.parts.map(([label], i) => [
+      label,
+      showChapter(CHAPTER_HEADINGS[4], (i + 0.6) / 4),
+    ]),
+    ["what you get", showChapter(CHAPTER_HEADINGS[5], 0)],
+  ];
+  for (const [view, show] of views) {
+    await Promise.all([mine, mock].map((page) => show(page)));
+    await Promise.all([mine, mock].map((page) => page.waitForTimeout(400)));
+    const [left, right] = await Promise.all([mine, mock].map((page) => page.screenshot()));
+    const both = await mine.context().newPage();
+    const picture = (shot) =>
+      `<img width="720" src="data:image/png;base64,${shot.toString("base64")}">`;
+    await both.setContent(
+      `<body style="margin:0;display:flex">${picture(left)}${picture(right)}</body>`,
+    );
+    const shot = path.join(out, `${name}-explainer-beside-mock-${slug(view)}.png`);
+    await both.screenshot({ path: shot });
+    await both.close();
+    const words = `explainer: ${view} captured beside the mock (build left, mock right)`;
+    record(name, words, true, true, shot);
+  }
+  record(name, "explainer beside mock: policy and script errors in the console", [], problems, "");
+  await Promise.all([mine, mock].map((page) => page.context().close()));
+}
+
+async function proveTraceSpacing(page, name) {
+  await page.evaluate(placeIn, { id: "explainer-trace", fraction: 0.75 });
+  const trace = chapter(page, "trace");
+  const filing = buttonNamed(trace, TRACE_STEPS[2]);
+  await filing.and(currentSteps(trace)).waitFor();
+  const shot = await capturePage(page, `${name}-trace-filing-spacing`);
+  const table = await traceTable(trace).boundingBox();
+  const caption = await filing.boundingBox();
+  const row = await trace.locator(".filing-row").boundingBox();
+  // The filing caption starts at the dotted page's left edge. Both must clear the table.
+  const gap = table && caption && row ? Math.min(caption.x, row.x) - (table.x + table.width) : null;
+  record(
+    name,
+    `Trace table and filing have at least 12 px of horizontal space (measured ${gap})`,
+    true,
+    gap >= 12,
+    shot,
+  );
+}
+
+async function provePages(browser, base, mockFile) {
   for (const viewport of VIEWPORTS) {
     const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+    const problems = trackProblems(context);
     const page = await context.newPage();
-    const problems = [];
-    page.on("console", (message) => {
-      // The page's own posts get a 404 or are aborted here, which the browser logs as an error.
-      if (message.location().url.includes("/auth/")) return;
-      if (message.type() === "error" || /content security policy|refused/iu.test(message.text()))
-        problems.push(message.text());
-    });
-    page.on("pageerror", (error) => problems.push(error.message));
-    await page.goto(`http://127.0.0.1:${port}/front.html`);
+    await page.goto(`${base}/front.html`);
     await ready(page);
     await page.evaluate(() => document.fonts.ready);
     await proveShell(page, viewport, problems);
     await proveSignIn(page, viewport.name);
     await proveInvite(page, viewport.name);
+    if (isWide(page)) await proveTraceSpacing(page, viewport.name);
     record(
       viewport.name,
       "no sideways scroll after the states",
@@ -1115,31 +1914,88 @@ try {
     await context.close();
   }
   for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
-    await proveField(browser, `http://127.0.0.1:${port}`, viewport);
-  await proveSweep(browser, `http://127.0.0.1:${port}`);
-  await proveFrames(browser, `http://127.0.0.1:${port}`);
-  await proveAnswers(browser, `http://127.0.0.1:${port}`);
-  failed = records.some((one) => !one.ok);
-  await writeFile(
-    path.join(out, "record.json"),
-    `${JSON.stringify(
-      {
-        commit: sha,
-        built,
-        source: await sourceProvenance(repo),
-        browser: `${channel} ${version}`,
-        records,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-} finally {
-  await browser?.close();
-  server?.close();
-  if (temporary) await rm(temporary, { recursive: true, force: true });
+    await proveField(browser, base, viewport);
+  for (const viewport of VIEWPORTS.slice(0, 2)) {
+    await proveSteps(browser, base, viewport);
+    await proveKeyboard(browser, base, viewport);
+  }
+  await proveWidths(browser, base);
+  await proveBesideMock(browser, base, mockFile);
+  await proveSweep(browser, base);
 }
-console.log(
-  `${records.length} checks, ${records.filter((one) => !one.ok).length} failed; captures in ${out}`,
-);
-process.exit(failed ? 1 : 0);
+
+async function main() {
+  const channel = parseChannel();
+  const mode = parseProofMode();
+  const mockFile = option("mock", undefined);
+  const givenDist = option("dist", undefined);
+  const sha = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: repo,
+    encoding: "utf8",
+  }).stdout.trim();
+  out = path.resolve(option("out", path.join(repo, "proof-artifacts", "front", sha)));
+  await mkdir(out, { recursive: true });
+  const temporary = givenDist ? null : await mkdtemp(path.join(os.tmpdir(), "front-proof-"));
+  let browser;
+  let server;
+  let summary = { total: 0, failedCount: 0, unjudgedCount: 0, failed: false };
+  try {
+    let dist;
+    let built;
+    if (givenDist) {
+      dist = path.resolve(givenDist);
+      built = `unverified: ${dist}`;
+    } else {
+      dist = path.join(temporary, "dist");
+      buildFront(dist);
+      built = "from source";
+    }
+    const served = await serve(
+      await servedFiles(dist, givenDist ? dist : path.join(web, "public")),
+    );
+    server = served.server;
+    const port = served.port;
+    browser = await chromium.launch({
+      channel,
+      ignoreDefaultArgs: ["--disable-back-forward-cache"],
+      args:
+        mode === "frames"
+          ? ["--enable-gpu", "--use-gl=angle", "--use-angle=vulkan", "--enable-features=Vulkan"]
+          : [],
+    });
+    const version = browser.version();
+    const base = `http://127.0.0.1:${port}`;
+    if (mode !== "frames") await provePages(browser, base, mockFile);
+    if (mode !== "functional") await proveFrames(browser, base, mode === "frames");
+    if (mode !== "frames") await proveAnswers(browser, base);
+    summary = summarizeRecords(records);
+    await writeFile(
+      path.join(out, "record.json"),
+      `${JSON.stringify(
+        {
+          commit: sha,
+          built,
+          mode,
+          source: await sourceProvenance(repo),
+          browser: `${channel} ${version}`,
+          records,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } finally {
+    await browser?.close();
+    server?.close();
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+  }
+  const unjudgedNote = summary.unjudgedCount ? `, ${summary.unjudgedCount} unjudged` : "";
+  console.log(
+    `${summary.total} checks, ${summary.failedCount} failed${unjudgedNote}; captures in ${out}`,
+  );
+  process.exit(summary.failed ? 1 : 0);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
+}

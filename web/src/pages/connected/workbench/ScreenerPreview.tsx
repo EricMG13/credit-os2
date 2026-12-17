@@ -1,15 +1,17 @@
+import { Download01 } from "@untitledui/icons";
 import { useContext, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
+import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
+import { cx } from "@/utils/cx";
 import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
 import { IssuerNameLink } from "../IssuerNameLink";
 import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { AgencyMark } from "../coverage/AgencyMark";
-import { TemperatureDot } from "../coverage/TemperatureDot";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { DivGrid, GridCell, GridGroup, GridRow, GridSpacer } from "./grid/DivGrid";
 import { medianMark, toggleKey } from "./MonitorLens";
-import { BTN, FOCUS, pill, ScreenerControls } from "./ScreenerControls";
+import { BTN, FOCUS, ScreenerControls } from "./ScreenerControls";
 import * as P from "./screenerPacks";
 import type { ScreenerColumn, ScreenerMode, ScreenerPackId } from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
@@ -19,7 +21,7 @@ import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 type Pending = { from: ScreenerMode; ids: string[]; issuers: string[] };
 const ROW_HEIGHT = 46;
 const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
-const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:opacity-50`;
+const ACT = `${BTN} cursor-pointer border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:border-border-subtle disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle`;
 const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
 const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-primary`;
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
@@ -32,10 +34,9 @@ function instrumentLabel(row: QueryRow) {
   return [row.currency, id ?? row.key].filter(Boolean).join(" · ");
 }
 type Tap = (e: { currentTarget: Element }) => void;
-function btn(label: string, onClick: Tap, on?: boolean, disabled = false) {
-  const className = on === undefined ? ACT : pill(on);
+function btn(label: string, onClick: Tap, disabled = false) {
   return (
-    <button key={label} type="button" aria-pressed={on} {...{ disabled, onClick, className }}>
+    <button key={label} type="button" {...{ disabled, onClick, className: ACT }}>
       {label}
     </button>
   );
@@ -232,7 +233,7 @@ export function ScreenerLens(
   };
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn) => {
-    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
+    const { text, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
     const series = flags.spark ? P.screenerSeries(r, c) : [];
     const comparable =
       c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
@@ -259,7 +260,6 @@ export function ScreenerLens(
         ) : c.id === "rating.rank" ? (
           <span className="inline-flex flex-wrap items-baseline gap-2">
             <span className="font-medium">{text}</span>
-            {text !== "–" && <span className="cs-cov-computed">computed</span>}
             {r.ratings?.map((a, i) => (
               <span key={`${a.agency}-${String(i)}`} className="inline-flex items-baseline gap-1">
                 <span className="text-caption text-text-small-strong">{serviceText(a.agency)}</span>
@@ -269,10 +269,8 @@ export function ScreenerLens(
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5">
-            {mark && <TemperatureDot mark={mark} />}
             {med}
             <span>{text}</span>
-            {computed && <span className="cs-cov-computed">computed</span>}
             {rec && r.status === "proposed" && text !== "–" && (
               <span className="cs-cov-flag">Proposed</span>
             )}
@@ -293,34 +291,70 @@ export function ScreenerLens(
   const allChecked = rowKeys.length > 0 && rowKeys.every((k) => selectedIds.has(k));
   return (
     <section className="cs-cov-card grid min-w-0 gap-2" aria-label="Screener workspace">
+      <Tabs
+        selectedKey={customIds ? "" : packId}
+        onSelectionChange={(key) => {
+          const next = P.SCREENER_PACKS.find((k) => k.id === key);
+          if (!next) return;
+          sync(
+            null,
+            P.packColumns(next.id, p.mode).map((c) => c.id),
+            next.id,
+          );
+        }}
+      >
+        <TabList
+          aria-label="Column packs"
+          size="sm"
+          className="flex-wrap border-b border-border-hairline"
+        >
+          {P.SCREENER_PACKS.map((k) => (
+            <Tab
+              key={k.id}
+              id={k.id}
+              className={({ isSelected }) =>
+                cx(
+                  "min-h-8 min-w-8 pt-1 pb-2 text-small",
+                  isSelected ? "text-pastel-blue-ink" : "text-text-small-strong",
+                )
+              }
+            >
+              {k.label}
+            </Tab>
+          ))}
+        </TabList>
+      </Tabs>
       <ScreenerControls
         totalCount={p.totalCount}
         mode={p.mode}
         activeIds={activeIds}
         onMode={switchMode}
         onToggleCol={toggleCol}
+        displayOptions={[
+          { id: "spark", label: "Sparklines", checked: flags.spark, onToggle: flip("spark") },
+          {
+            id: "pastel",
+            label: "Pastel Shading",
+            checked: flags.pastel,
+            onToggle: flip("pastel"),
+          },
+        ]}
         extraControls={
-          <>
-            {btn("Sparklines", flip("spark"), flags.spark)}
-            {btn("Pastel Shading", flip("pastel"), flags.pastel)}
-            {btn(busy ? "Exporting…" : "Export CSV", goExport(false), undefined, exportDisabled)}
-          </>
+          <button
+            type="button"
+            disabled={exportDisabled}
+            aria-label="Export CSV"
+            onClick={goExport(false)}
+            className={cx(
+              "inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 py-1 text-small font-medium whitespace-nowrap text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:border-border-subtle disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle",
+              FOCUS,
+            )}
+          >
+            <Download01 aria-hidden="true" className="size-4 shrink-0" />
+            <span>{busy ? "Exporting…" : "Export"}</span>
+          </button>
         }
       />
-      <div role="group" aria-label="Column packs" className="flex flex-wrap gap-1.5">
-        {P.SCREENER_PACKS.map((k) =>
-          btn(
-            k.label,
-            sync.bind(
-              null,
-              null,
-              P.packColumns(k.id, p.mode).map((c) => c.id),
-              k.id,
-            ),
-            !customIds && packId === k.id,
-          ),
-        )}
-      </div>
       {toast && (
         <div role="status" aria-live="polite" className={TOAST}>
           <span>{toast}</span>
@@ -336,9 +370,9 @@ export function ScreenerLens(
             {selectedIds.size} selected
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {btn("Clear selection", setSelectedIds.bind(null, new Set()), undefined, off)}
-            {btn("Inspect first", inspect, undefined, off)}
-            {btn("Export selected CSV", goExport(true), undefined, exportDisabled)}
+            {btn("Clear selection", setSelectedIds.bind(null, new Set()), off)}
+            {btn("Inspect first", inspect, off)}
+            {btn("Export selected CSV", goExport(true), exportDisabled)}
           </div>
         </div>
       )}
@@ -362,7 +396,7 @@ export function ScreenerLens(
             <GridGroup className="cs-cov-div-grid-head">
               <GridRow aria-rowindex={1}>
                 <GridCell role="columnheader">
-                  {chk("Select all visible rows", allChecked, rowKeys)}
+                  {chk("Select all matching rows", allChecked, rowKeys)}
                 </GridCell>
                 {cols.map((c) => {
                   const on = sId === c.id;
@@ -399,7 +433,7 @@ export function ScreenerLens(
                 return (
                   <GridRow
                     key={r.key}
-                    style={{ height: ROW_HEIGHT }}
+                    style={{ minHeight: ROW_HEIGHT }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
                     className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}

@@ -1,14 +1,14 @@
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
-import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Card } from "@/components/card/Card";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { PageHeader } from "@/shell/PageHeader";
 import { useSource } from "../../source";
+import { RunEmptyState } from "../RunEmptyState";
 import { TextLink } from "../TextLink";
-import { readSlice } from "../slice";
+import { readSlice, withoutRunPricing } from "../slice";
 import type { StartDraft } from "../slice-start";
 import type { ActivityRecord, RunRecord } from "../slice-activity";
 import { Feed } from "./Feed";
@@ -24,11 +24,13 @@ function Frame({ children }: { children: React.ReactNode }) {
 function Empty({
   title,
   trail = false,
+  description,
   action,
   children,
 }: {
   title: string;
   trail?: boolean;
+  description?: string;
   action?: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -36,16 +38,9 @@ function Empty({
     <Frame>
       {trail ? <span className="text-sm text-text-tertiary">Runs</span> : null}
       <PageHeader title="Run activity" />
-      <EmptyState>
-        <EmptyState.Header>
-          <EmptyState.FeaturedIcon />
-        </EmptyState.Header>
-        <EmptyState.Content>
-          <EmptyState.Title>{title}</EmptyState.Title>
-          {children}
-        </EmptyState.Content>
-        {action === undefined ? null : <EmptyState.Footer>{action}</EmptyState.Footer>}
-      </EmptyState>
+      <RunEmptyState title={title} description={description} footer={action}>
+        {children}
+      </RunEmptyState>
     </Frame>
   );
 }
@@ -58,6 +53,7 @@ function NoRun({ draft }: { draft: StartDraft | undefined }) {
     <Empty
       title="No run to watch"
       trail
+      description={NOTHING_STARTED}
       action={
         draft === undefined ? undefined : (
           <Button href={`#/run/start/${draft.id}`} size="lg" color="primary">
@@ -65,9 +61,7 @@ function NoRun({ draft }: { draft: StartDraft | undefined }) {
           </Button>
         )
       }
-    >
-      <EmptyState.Description>{NOTHING_STARTED}</EmptyState.Description>
-    </Empty>
+    />
   );
 }
 
@@ -138,15 +132,11 @@ function Modules({ run, live }: { run: RunRecord; live: boolean }) {
           </div>
         ) : null}
         {modules.kind === "none" ? (
-          <EmptyState>
-            <EmptyState.Header>
-              <EmptyState.FeaturedIcon />
-            </EmptyState.Header>
-            <EmptyState.Content>
-              <EmptyState.Title as="h3">{modules.title}</EmptyState.Title>
-              <EmptyState.Description>{modules.text}</EmptyState.Description>
-            </EmptyState.Content>
-          </EmptyState>
+          <RunEmptyState
+            title={modules.title}
+            titleAs="h3"
+            description={withoutRunPricing(modules.text)}
+          />
         ) : null}
       </Card>
     </section>
@@ -175,7 +165,7 @@ function Run({ run }: { run: RunRecord }) {
         }
       />
       {run.line === null ? null : (
-        <p className="max-w-2xl text-body text-text-secondary">{run.line}</p>
+        <p className="max-w-2xl text-body text-text-secondary">{withoutRunPricing(run.line)}</p>
       )}
       {run.alert === null ? null : <RunAlert state={run.state} alert={run.alert} />}
       <Summary run={run} />
@@ -186,7 +176,12 @@ function Run({ run }: { run: RunRecord }) {
             <h2 id="run-feed" className="mb-6 font-display text-h3 text-text-primary">
               Activity
             </h2>
-            <Feed lines={run.feed} />
+            <Feed
+              lines={run.feed.map((line) => ({
+                ...line,
+                text: withoutRunPricing(line.text) || line.state,
+              }))}
+            />
           </Card>
         </section>
       </div>
@@ -201,14 +196,13 @@ export function ActivityPage({ run: id }: { run: string | null }) {
     return (
       <Empty
         title="No run data in this library"
+        description="This library holds no run records."
         action={
           <Button href="#/" color="secondary">
             Back to the library
           </Button>
         }
-      >
-        <EmptyState.Description>This library holds no run records.</EmptyState.Description>
-      </Empty>
+      />
     );
   const wanted = id ?? slice.data.current;
   const record = slice.data.runs.find((r) => r.id === wanted);
@@ -265,24 +259,17 @@ function RunRow({ run, ended }: { run: Listed; ended: boolean }) {
 
 function NoRuns({ title, draft }: { title: string; draft?: StartDraft | undefined }) {
   return (
-    <EmptyState>
-      <EmptyState.Header>
-        <EmptyState.FeaturedIcon />
-      </EmptyState.Header>
-      <EmptyState.Content>
-        <EmptyState.Title>{title}</EmptyState.Title>
-        {draft === undefined ? null : (
-          <EmptyState.Description>{NOTHING_STARTED}</EmptyState.Description>
-        )}
-      </EmptyState.Content>
-      {draft === undefined ? null : (
-        <EmptyState.Footer>
+    <RunEmptyState
+      title={title}
+      description={draft === undefined ? undefined : NOTHING_STARTED}
+      footer={
+        draft === undefined ? undefined : (
           <Button href={`#/run/start/${draft.id}`} size="lg" color="primary">
             Start a run
           </Button>
-        </EmptyState.Footer>
-      )}
-    </EmptyState>
+        )
+      }
+    />
   );
 }
 

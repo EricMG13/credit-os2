@@ -4,14 +4,24 @@ import json
 from decimal import Decimal
 
 import pytest
-from test_qa_s9_hybrid import AUDITED, CHOSEN, HEAD, LIMIT, ORDER, Hybrid, _audit, _row
+from test_qa_s9_hybrid import (
+    AUDITED,
+    CHOSEN,
+    HEAD,
+    LIMIT,
+    ORDER,
+    Hybrid,
+    _audit,
+    _row,
+    use_legacy_hybrid,
+)
 
 from deploy_workflow.credit_os.evidence import instruction_rows, run_hashes
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.library_index import assessment_scope, verified_delivery
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos import run_handoffs
-from deploy_workflow.owners.cpos_cp5_audit import audit_issues
+from deploy_workflow.owners.cpos_cp5_audit import audit_issues, layer_audit_issues
 from deploy_workflow.owners.cpos_launch_prompts import UPSTREAM_SCOPE_NOTE
 from deploy_workflow.run_events import ResponseRefused
 from deploy_workflow.update_library import run_record
@@ -24,12 +34,14 @@ def _run(hybrid: Hybrid, name: str, **options):
     )
 
 
-def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch):
-    hybrid = Hybrid(tmp_path, monkeypatch)
+@pytest.mark.parametrize("layer", [False, True])
+def test_hybrid_delivers_and_publishes_only_modules(tmp_path, monkeypatch, layer):
+    hybrid = Hybrid(tmp_path, monkeypatch, layer=layer)
     out, run = _run(hybrid, "prepared")
     (out / "workflow.json").write_bytes(hybrid.manifest.read_bytes())
     assert run().is_file()
-    assert tuple(hybrid.calls) == ORDER
+    expected_calls = ("CP-0", "CP-1", "CP-1A", "CP-5QL1", "CP-5") if layer else ORDER
+    assert tuple(hybrid.calls) == expected_calls
     done = json.loads(next(out.glob("completed-*.json")).read_text())
     assert set(done["modules"]) == {"CP-0", "CP-1", "CP-1A", "CP-5"}  # no audit is delivered
     assert set(done["module_execution"]) == set(done["modules"])
@@ -63,6 +75,7 @@ def test_scoped_audits_receive_cp5_note_once(tmp_path, monkeypatch):
 
 
 def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
+    use_legacy_hybrid(monkeypatch)
     Hybrid(tmp_path, monkeypatch)
     estimate = cpos_launch.prepare(
         tmp_path / "context.json",
@@ -81,6 +94,34 @@ def test_custom_estimate_folds_audit_cost_into_cp5(tmp_path, monkeypatch):
     assert review.added == note and "CP-" not in review.added
     assert (estimate.total, estimate.hold, estimate.cap) == (Decimal("8.72"), Decimal("7.17"), 16)
     assert sum(row.figure for row in estimate.rows) == estimate.total
+
+
+@pytest.mark.parametrize(
+    ("high", "qa_and_cp5", "total_and_cap"),
+    [
+        ((), "2.94", ("4.20", 12)),
+        (("CP-5",), "3.64", ("4.90", 13)),
+        (("CP-1A",), "3.48", ("4.85", 13)),
+    ],
+)
+def test_layer_custom_estimate_rounds_after_pricing_one_audit(
+    tmp_path, monkeypatch, high, qa_and_cp5, total_and_cap
+):
+    Hybrid(tmp_path, monkeypatch, layer=True)
+    estimate = cpos_launch.prepare(
+        tmp_path / "context.json",
+        tmp_path / "drop",
+        tmp_path / "estimate",
+        config="copilot-sol-medium",
+        cap=None,
+        prior="none",
+        modules=CHOSEN,
+        high_modules=high,
+    ).estimate
+    assert estimate is not None
+    total, cap = total_and_cap
+    assert estimate.rows[-1].figure == Decimal(qa_and_cp5)
+    assert (estimate.total, estimate.hold, estimate.cap) == (Decimal(total), Decimal("7.17"), cap)
 
 
 EXACT = "not in the audited handoff word for word"  # refused, and told to copy the passage exactly
@@ -231,6 +272,17 @@ def test_one_message_names_every_quote_that_is_not_word_for_word():
 def test_audit_requires_one_table(audit):
     assert audit_issues(AUDITED, audit)
     assert not audit_issues(AUDITED, _audit())
+
+
+def test_layer_audit_requires_the_module_column_header() -> None:
+    handoffs = {"CP-0": "Ready."}
+    audit = (
+        "### Audit findings\n"
+        "| # | Module | Severity | Finding | Quoted text |\n"
+        "| --- | --- | --- | --- | --- |\n"
+    )
+    assert layer_audit_issues(handoffs, audit) == ()
+    assert layer_audit_issues(handoffs, audit.replace("| Module |", "| Producer |"))
 
 
 def test_audit_cannot_have_a_legacy_signal_origin(tmp_path, monkeypatch):

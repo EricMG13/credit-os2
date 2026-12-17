@@ -262,9 +262,18 @@ def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_id_and_email(
 
 def test_an_email_held_only_by_an_account_without_a_key_is_a_new_email(tmp_path, monkeypatch):
     db = open_store(tmp_path)  # Entra sign-in leaves no email_key: such a person is invited afresh
-    old = make_account(
-        db, "Entra P", "Entra.P@Example.org", now=now(), tenant_id="t", object_id="o"
+    # make_account always sets email_key since #781; register_reader (Entra) leaves it NULL.
+    old = store.register_reader(
+        db,
+        tenant_id="t",
+        object_id="o",
+        name="Entra P",
+        email="Entra.P@Example.org",
+        given_name=None,
+        family_name=None,
+        now=now(),
     )
+    assert old.email_key is None
     session = sessions.mint_session(db, old.id, now=now())
     with store.write_transaction(db):
         attempts.mint_device_in(db, old.id, now=now())

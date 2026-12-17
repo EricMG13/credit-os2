@@ -15,10 +15,11 @@ should not be waiting". The scope below is what the build gives those words (app
 ## Rules
 
 - R1 A module starts when every module it reads from is accepted. Plan order decides among the
-  modules that are ready. There is no limit by default. `--parallel-modules N` on the launcher, or
-  `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment, asks for fewer; `N` is 1 to 4, and 1 is
-  the rollback (one at a time). `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in
-  `src/deploy_workflow/owners/cpos.py`.
+  modules that are ready. Amended 2026-12-15 (`REM-D4`, `D1046` hold): the default on `main` is
+  `MODULE_WIDTH = 1` (one at a time) until a live paid Copilot trial completes;
+  `--parallel-modules N` on the launcher, or `CREDIT_OS_PARALLEL_MODULES=N` in the launching
+  environment, opts into concurrent execution (`N` is 1 to `MAX_MODULE_WIDTH`, 4).
+  `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in `src/deploy_workflow/owners/cpos.py`.
 - R2 A module is accepted when its own checks pass, not in plan order.
 - R3 Its check reads its upstream chain only, at every setting, so unrelated modules may state the
   same limitation. The reuse re-check follows the same rule.
@@ -34,7 +35,12 @@ should not be waiting". The scope below is what the build gives those words (app
   whatever `_land` does, so the relaunch reuses it without a call.
 - R7 The reported failure, in order of precedence: a revocation, then the module whose call stopped
   the ledger, then the plain failure earliest in plan order.
-- R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time.
+- R8 Unchanged: CP-8 runs last and alone; retained plans and host mode run one at a time. Amended
+  2026-12-16 (D1173, [`2026-12-16-host-mode-parallel.md`](2026-12-16-host-mode-parallel.md)), from
+  the merge SHA of the single combined PR recorded there: CP-8 runs last and alone; retained
+  plans run one at a time; host mode runs up to 2 at once by default (D1313, owner, 2026-12-17, from
+  the same merge) and up to `MAX_MODULE_WIDTH` with `--parallel-modules N` or
+  `CREDIT_OS_PARALLEL_MODULES`.
 - R9 Resume reuses every accepted module of the stopped run whose own upstream is also reused, and
   runs the rest (D1085). With modules overlapping, accepted modules can come after the one that
   failed. A withdrawn Signal item in any reused answer still refuses the Resume.
@@ -70,3 +76,27 @@ time has not been confirmed live.
 ## The build's choice, accepted by the owner
 
 Running modules spend to their end after a failure (R5).
+
+## Amendment (2026-12-15 — REM-D4 / D1046 hold)
+
+Under the `D1046` hold (`REM-D4`), the owner ruled to revert the default on `main` back to
+`MODULE_WIDTH = 1` (one module at a time) until a live paid Copilot trial completes, while preserving
+opt-in `--parallel-modules N` and `CREDIT_OS_PARALLEL_MODULES=N` for concurrent execution.
+
+In a layer-hybrid plan, a layer-end handoff quality check is ready when its last producer is accepted.
+It takes one slot under R1, and downstream analysts start as soon as their own producers
+are accepted. CP-5 waits for all audits and their producers. Retained plans and legacy
+per-module hybrid plans run at width one. For eligible host launches, the host-mode
+amendment below governs width. The D1046 hold remains in effect.
+
+## Amendment (2026-12-16, D1173: host mode width)
+
+[`2026-12-16-host-mode-parallel.md`](2026-12-16-host-mode-parallel.md) amends R8 for host mode only,
+from the merge SHA of the single combined PR recorded there: host mode stays one module at a time
+by default and may keep up to `MAX_MODULE_WIDTH` requests waiting with `--parallel-modules N` or
+`CREDIT_OS_PARALLEL_MODULES`. CP-8 and retained plans are as before, R1 to R7 and R9 are not
+changed, and the D1046 hold and the paid-run pause stand.
+
+Owner, 2026-12-17 (D1313, "apply width of 2", rule P6 of that ruling), from the merge SHA of the same combined PR:
+host mode keeps 2 modules in flight when neither the flag nor the variable is given; either still
+wins, 1 included. Every other mode keeps R1's default of `MODULE_WIDTH = 1` under the D1046 hold.

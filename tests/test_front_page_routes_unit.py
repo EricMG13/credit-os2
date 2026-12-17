@@ -28,7 +28,7 @@ CLEARED = "credit_os_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
 def live(web: Path, accounts: Path) -> Iterator[Server]:
     with (
         TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
-        g.serving(Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s,
+        g.serving(Path(root), web, sign_in=True, accounts_dir=accounts) as s,
     ):
         yield s
 
@@ -66,6 +66,8 @@ def test_every_reply_of_the_routes_says_no_referrer(tmp_path: Path) -> None:
             (client.send("/auth/sign-out?x=1", "POST"), 400, SIGN_OUT),
             (client.send("/auth/sign-out", "POST"), 204, b""),
             (g.Client(server, None).send("/sign-in", "GET"), 302, b""),  # Host 127.0.0.1
+            (client.send("/auth/accounts", "GET"), 401, b'{"error": "sign in first"}'),
+            (client.send("/library", "GET"), 303, b""),
         ]
         for (status, body, headers), wanted, text in rows:
             assert (status, body) == (wanted, text)
@@ -79,6 +81,7 @@ def test_sign_out_ends_the_session_and_an_asset_comes_from_the_list(tmp_path: Pa
         status, body, headers = client.send("/front-assets/plain.js", "GET")
         assert (status, body) == (200, g.SERVED["plain.js"])
         assert headers["Cache-Control"] == "no-store"  # a name with no hash is never immutable
+        assert headers["Referrer-Policy"] == NO_REFERRER
         (web / "front-assets" / "plain.js").unlink()  # gone after the start
         status, body, headers = client.send("/front-assets/plain.js", "GET")
         assert (status, body) == (404, b'{"error": "not found"}')
@@ -86,12 +89,6 @@ def test_sign_out_ends_the_session_and_an_asset_comes_from_the_list(tmp_path: Pa
         status, body, headers = client.send("/auth/sign-out", "POST")
         assert (status, body, headers["Set-Cookie"]) == (204, b"", CLEARED)
         assert client.send("/connected/reports", "GET")[0] == 401  # the session is over
-
-
-def test_the_switch_refuses_a_local_user_or_an_entra_provider() -> None:
-    for local_user, factory in (("x", None), (None, object()), ("x", object())):
-        with pytest.raises(ValueError, match="cannot be combined with local-user mode or Entra"):
-            passcode_routes.check_switch(local_user, factory)
 
 
 def test_the_page_and_the_assets_answer_only_for_their_own_paths(tmp_path: Path) -> None:

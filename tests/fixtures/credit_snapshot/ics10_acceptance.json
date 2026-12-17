@@ -1,0 +1,79 @@
+{
+  "_note": "Offline literal answer key for ICS-10 criteria A1-A6 (synthetic and retained).",
+  "tabs": ["Snapshot", "Model and forecast", "Valuation and matrix", "Sources"],
+  "viewports": [1024, 1280, 1440],
+  "forbiddenMainSubstrings": ["Trace key", "Preview:", "Show all", "Reset text edits",
+    "Confirm reset?", "Analyst view: \u2013", "Analyst view: -"],
+  "forbiddenStandaloneLabels": ["Figure", "Table", "More", "Less", "Clear", "Reset",
+    "Reset preview", "Reset cell", "Clear all"],
+  "syntheticFull": {
+    "slug": "synthetic-full",
+    "scope": "Synthetic full case (Northbridge Holdings plc as of 2026-03-31; invented fixtures)",
+    "meta": {
+      "issuer": "Northbridge Holdings plc", "asOf": "2026-03-31", "liquidityDisplay": "\u00a3174.3m"
+    },
+    "sources": {
+      "digestFiles": [
+        "CP-1.md", "CP-1A.md", "CP-1B.md", "CP-1C.md", "CP-1D.md", "CP-2.md", "CP-DR.md"
+      ],
+      "expectedReaderRowsCap": 100, "expectedTotalRows": 837
+    },
+    "a1": {"blankThesisHeading": "Investment thesis", "modelRevenueDisplay": "1,234.5"},
+    "a3": {
+      "profileField": {
+        "region": "Issuer profile", "label": "Company",
+        "original": "Northbridge Holdings plc", "edited": "Northbridge Amended Holdco"
+      },
+      "summaryField": {
+        "region": "Credit summary", "label": "Strengths 1",
+        "originalPrefix": "Aftermarket annuity:",
+        "edited": "Recurring aftermarket share verified at 38% of revenue."
+      },
+      "crossTabAssessment": {
+        "tab1Region": "Issuer profile", "tab3Region": "Risk rubric factors", "label": "Management",
+        "original": "Positive", "tab1Edited": "Strong", "tab3Edited": "Cautious"
+      },
+      "capitalStructure": {
+        "firstInstrumentLabel": "Instrument Term Loan B", "firstInstrumentOriginal": "Term Loan B",
+        "firstInstrumentEdited": "Senior Secured TLB",
+        "lockedOutstanding": "600.0", "lockedTotalDebtDisplay": "1,450"
+      },
+      "relativeValue": {
+        "peerName": "Alder Valves plc", "bidValue": "99.125",
+        "askValue": "99.250", "expectedMid": "99.1875"
+      },
+      "modelEdit": {
+        "cellKey": "Income statement|Revenue:FY2025 / 2025-12-31",
+        "editedValue": "1300", "expectedDisplay": "1,300.0"
+      },
+      "expectedResetButtonLabel": "Reset text edits (6)"
+    }
+  },
+  "retainedTdg": {
+    "slug": "retained-tdg",
+    "scope": "Deterministic retained-data offline proof (outdated FY2024 evidence; not a live run)",
+    "instrumentCount": 18, "totalDebt": "24880",
+    "reportedEbitda": "3813", "structuringEbitda": "4173",
+    "meta": {
+      "issuer": "TransDigm Group Incorporated", "asOf": "2024-09-30", "liquidityDisplay": "$6,261m"
+    },
+    "sources": {
+      "digestFiles": ["CP-0.md", "CP-1.md", "CP-2.md", "CP-2G.md"],
+      "limitation": "The Strengths and weaknesses table of Fundamental credit could not be read.",
+      "expectedReaderRowsCap": 100
+    },
+    "a1": {"blankThesisHeading": "Investment thesis", "modelRevenueDisplay": "7940"},
+    "a3": {
+      "profileField": {
+        "region": "Issuer profile", "label": "Company",
+        "original": "TransDigm Group Incorporated", "edited": "TransDigm Group Inc. (Amended)"
+      },
+      "capitalStructure": {
+        "firstInstrumentLabel": "Instrument Tranche I", "firstInstrumentOriginal": "Tranche I",
+        "firstInstrumentEdited": "Term Loan Tranche I",
+        "lockedOutstanding": "1871", "lockedTotalDebtDisplay": "24,880"
+      },
+      "expectedResetButtonLabel": "Reset text edits (2)"
+    }
+  }
+}

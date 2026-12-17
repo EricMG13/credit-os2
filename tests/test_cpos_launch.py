@@ -953,14 +953,15 @@ ONE_WIDTH = "one_width"  # the marker of a test that cannot run a launch at two 
 
 
 def pytest_generate_tests(metafunc):
-    """Run each launcher test that uses the fake provider at one module at a time, at two at
-    once and with no limit (the variable unset, the default). A test marked `one_width` makes no
-    launch that reads the width (it refuses before the module loop, or calls `run_live_handoffs`
-    itself, whose default is no limit), so it runs once."""
+    """Run each launcher test that uses the fake provider at the default width (1, variable unset),
+    explicit ``CREDIT_OS_PARALLEL_MODULES=1``, and opted into two at once
+    (``CREDIT_OS_PARALLEL_MODULES=2``). A test marked `one_width` makes no launch that reads the
+    width (it refuses before the module loop, or calls `run_live_handoffs` itself), so it runs
+    once."""
     if "provider" in metafunc.fixturenames:
         once = metafunc.definition.get_closest_marker(ONE_WIDTH) is not None
-        widths = (1,) if once else (1, 2, None)
-        ids = [{1: "one-at-a-time", 2: "two-at-once", None: "no-limit"}[w] for w in widths]
+        widths = (None,) if once else (None, 1, 2)
+        ids = [{None: "default-one", 1: "explicit-one", 2: "two-at-once"}[w] for w in widths]
         metafunc.parametrize("provider", widths, indirect=True, ids=ids)
 
 
@@ -990,27 +991,21 @@ def provider(monkeypatch, request, tmp_path):
     """Historical HTTP integration fake; it never creates a real transport or makes a request."""
     calls = []
     monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
-    # Each test that takes this fixture runs three times (`pytest_generate_tests`): one module at a
-    # time (the variable set to 1, since the default is no limit), two at once, and with no limit
-    # (the variable unset). The width is the launching environment's setting, so it reaches every
-    # launch the test makes through `main`. A wider case must really have launched wider, which is
-    # checked when the test ends.
-    width = getattr(request, "param", 1)  # another file that borrows the fixture runs it once
+    # Each test that takes this fixture runs three times (`pytest_generate_tests`): at the default
+    # width (1, variable unset), explicit 1 (CREDIT_OS_PARALLEL_MODULES=1), and two at once
+    # (CREDIT_OS_PARALLEL_MODULES=2). A launch test checks that its width reached the launch.
+    width = getattr(request, "param", None)  # another file that borrows the fixture runs it once
     if width is None:
         monkeypatch.delenv(cpos_launch.PARALLEL_VARIABLE, raising=False)
     else:
-        # set even to 1: unset would mean no limit
         monkeypatch.setenv(cpos_launch.PARALLEL_VARIABLE, str(width))
-    provider.width = width
+    provider.width = 1 if width is None else width
     yield from _provider(monkeypatch, calls)
-    if width is None:
-        # No limit launches every module of its plan at once: more than one for any plan here.
-        assert any(w > 1 for w in launched_widths(tmp_path)), (
-            f"no launch of this test ran with no limit: mark it `{ONE_WIDTH}` with the reason"
-        )
-    elif width > 1:
-        assert width in launched_widths(tmp_path), (
-            f"no launch of this test ran at width {width}: mark it `{ONE_WIDTH}` with the reason"
+    once = request.node.get_closest_marker(ONE_WIDTH) is not None
+    if hasattr(request, "param") and not once:
+        expected = 1 if width is None else width
+        assert expected in launched_widths(tmp_path), (
+            f"no launch of this test ran at width {expected}: mark it `{ONE_WIDTH}` with the reason"
         )
 
 
@@ -1410,8 +1405,8 @@ def test_the_offline_cap_check_holds_the_research_modules_search_fee_when_it_wil
             **extra,
         ).hold
 
-    plain = hold("50", "a")
-    assert hold("50", "b", web_search=True) - plain == Decimal("0.16")
+    plain = hold("20", "a")
+    assert hold("20", "b", web_search=True) - plain == Decimal("0.16")
     between = str(plain + Decimal("0.05"))  # fits one call without search, not with it
     hold(between, "c")
     with pytest.raises(LaunchRefused, match="--cap"):
@@ -1690,7 +1685,7 @@ def test_cp_l10_is_a_prose_module_sent_the_reader_passages_and_its_own_method(tm
     assert "financial change screen" not in method.lower()
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_a_short_snapshot_still_runs_end_to_end_through_the_lower_level_functions(
     tmp_path, provider, capsys
 ):
@@ -2395,7 +2390,7 @@ def good_task(tmp_path: Path, module: str = "CP-2", pathway: str | None = None):
         issuer_folder(tmp_path),
         tmp_path / "out",
         config="sol-medium",
-        cap="15",
+        cap="10" if pathway == "credit_screening" else "15",
     )
     upstream = {"CP-1": UPSTREAM}
     task = HandoffTask(
@@ -2838,8 +2833,9 @@ def test_capital_structure_goes_to_cp3_only_when_cp4_stops_at_its_source_gate(
     tmp_path, pathway, legal, owner
 ):
     context = with_legal(context_file(tmp_path, pathway), legal)
+    cap = "30" if pathway == "credit_snapshot" else "40"
     prepared = prepare(
-        context, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap="40"
+        context, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap=cap
     )
     routes = prepared.plan.layout.routes
     assert [r.module_id for r in routes if r.block_id == "capital-structure"] == [owner]
@@ -3440,7 +3436,7 @@ def test_cpdr_runs_one_method_text_the_cp_os_version_2_skill():
     assert "a gap row, which records a search that found nothing, takes `gap`" in text
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_cpdr_open_web_limit_is_conditional_on_the_web_search_rules(tmp_path, provider):
     """Named edit 2a. The skill said there is no open-web discovery in this host while the project
     offers `web_search` with WEB_SEARCH_RULES appended to the system text. The condition is named as
@@ -4223,7 +4219,7 @@ def all_instructions(tmp_path, pathway="distressed_restructuring", modules=None,
         issuer_folder(tmp_path),
         tmp_path / "out",
         config="copilot-sol-medium" if custom else "sol-medium",
-        cap=None if custom else "15",
+        cap=None if custom else LAUNCH_CAP.get(pathway, "15"),
         modules=modules,
     )
     return prepared, {
@@ -6683,7 +6679,7 @@ def test_h_without_the_variable_no_file_is_written(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is no limit
+@pytest.mark.one_width  # calls run_live_handoffs itself, whose default is 1
 def test_web_search_follows_the_ruling_and_reaches_only_the_research_module(
     tmp_path, provider, capsys
 ):
@@ -8010,6 +8006,68 @@ def test_run_live_handoffs_hands_the_effort_map_to_the_executor(tmp_path, monkey
             effort_by_module={"CP-4": "high"},
         )
     assert seen["effort_by_module"] == {"CP-4": "high"}
+
+
+@pytest.mark.parametrize(
+    ("pathway", "cap", "ceiling"),
+    [
+        ("lite_credit_assessment", "25", 20),
+        ("custom", "51", 50),
+        ("lite_credit_assessment", "15", None),
+        ("credit_snapshot", "25", None),
+        ("custom", None, None),
+    ],
+)
+def test_live_execution_enforces_the_pathway_ceiling(tmp_path, monkeypatch, pathway, cap, ceiling):
+    from deploy_workflow.owners import cpos
+
+    custom = pathway == "custom"
+    prepared = prepare(
+        context_file(tmp_path, pathway),
+        issuer_folder(tmp_path),
+        tmp_path / "prepared",
+        config="copilot-sol-medium",
+        cap=None if custom else "15",
+        modules=("CP-1",) if custom else None,
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    if cap is not None:
+        plan["provider_cap_usd"] = cap
+    prepared.manifest.write_text(json.dumps(plan))
+
+    def adapter(*args, **kwargs):
+        raise LookupError("adapter reached")
+
+    monkeypatch.setattr(cpos, "live_adapter_for", adapter)
+    expected = pytest.raises(LookupError, match="adapter reached")
+    if ceiling is not None:
+        expected = pytest.raises(ValueError, match=rf"{pathway}.*{ceiling}")
+    with expected:
+        cpos.run_live_handoffs(
+            prepared.manifest, prepared.directory, ruling=RULING, check=checker(prepared.layout)
+        )
+
+
+def test_credit_screening_resume_reads_the_legacy_ceiling_without_authorizing_it(tmp_path):
+    from deploy_workflow.owners import cpos
+    from deploy_workflow.run_start import submissions
+
+    prepared = prepare(
+        context_file(tmp_path, "credit_screening"),
+        issuer_folder(tmp_path),
+        tmp_path / "retained",
+        config="copilot-sol-medium",
+        cap="10",
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    plan["provider_cap_usd"] = "20"
+    raw = json.dumps(plan)
+    prepared.manifest.write_text(raw)
+
+    old_plan = submissions._read_old_plan(prepared.manifest.parent)
+    assert old_plan.provider_cap_usd == Decimal(20)
+    with pytest.raises(ValueError, match=r"credit_screening.*10"):
+        cpos.HandoffPlan.model_validate_json(raw)
 
 
 def test_run_live_handoffs_refuses_unverifiable_signal_archive_but_keeps_legacy_reader(
