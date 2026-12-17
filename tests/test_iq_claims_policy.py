@@ -270,7 +270,14 @@ def _sheets(draw):
         st.lists(st.sampled_from(tuple(C.values())), max_size=5, unique_by=lambda claim: claim.id),
     )
     changed_sources = [
-        replace(claim, value=draw(st.sampled_from((claim.value, "6.20", "n/a"))))
+        replace(
+            claim,
+            issuer=draw(st.sampled_from((claim.issuer, claim.issuer.lower()))),
+            metric=draw(st.sampled_from((claim.metric, "EBITDA"))),
+            period=draw(st.sampled_from((claim.period, "FY2017"))),
+            unit=draw(st.sampled_from((claim.unit, "%"))),
+            value=draw(st.sampled_from((claim.value, "6.20", "n/a"))),
+        )
         for claim in sourced
     ]
     templates = draw(
