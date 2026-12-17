@@ -8,9 +8,9 @@ export function traceGeo({ width, height, margin, cell }: Dims) {
   const tx = margin + w * 0.47;
   const tw = Math.min(320, w * 0.25);
   const room = Math.max(0, width - margin - tx - tw);
-  // Leave at least one dot cell or 12 CSS pixels, plus room for layout rounding at 12.
-  const gap = Math.min(Math.max(13, cell), room / 2);
-  const filingUnit = Math.min(cell, (room - gap) / 40);
+  // Leave room for the curved link and keep the filing label on one line.
+  const gap = Math.min(Math.max(41, cell), room / 2);
+  const filingUnit = Math.min(Math.max(4, cell), (room - gap) / 40);
   const pw = 40 * filingUnit;
   return {
     fs,
@@ -116,7 +116,7 @@ export function traceDots(d: Dims): Float32Array {
   glyph(g, d, q.fs, q.y);
   link([d.margin + 1.91 * q.fs + 2 * d.cell, q.y], [q.tx - 18, q.y + 2 * q.row], 0.3, 0.5);
   const tableRight = q.tx + q.tw;
-  const inset = (q.px - tableRight) / 3;
+  const inset = (q.px - tableRight) / 4;
   link(
     [tableRight + Math.min(14, inset), q.y + q.row],
     [q.px - Math.min(2 * d.cell, inset), q.y - 7.5 * q.filingUnit],
