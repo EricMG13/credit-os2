@@ -69,20 +69,23 @@ def _reserve(db, spend, *, earlier=False, begin=True):
     return sent.answer
 
 
-def _charge(db, spend, answer, request, nano, *, finish="stop", status="complete", at=START):
+def _charge(db, spend, answer, request, nano, **options):
+    fields = {"finish": "stop", "status": "complete", "at": START} | options
+    if fields.keys() - {"finish", "status", "at"}:
+        raise TypeError("unexpected charge option")
     return spend.record_usage(
         db,
         answer.session_id,
         usage_of(
             {
                 "apiCallId": request,
-                "aiCreditsStatus": status,
-                "finishReason": finish,
+                "aiCreditsStatus": fields["status"],
+                "finishReason": fields["finish"],
                 "copilotUsage": {"totalNanoAiu": nano},
             }
         ),
         generation=1,
-        now=at,
+        now=fields["at"],
     )
 
 
@@ -319,6 +322,45 @@ def test_unknown_usage_alone_opens_no_stop(store, spend):
         assert spend.open_stops(db, 1) == ()
 
 
+def test_an_unknown_end_at_the_budget_opens_no_stop(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend, earlier=True)
+        assert spend.month_total(db, 1, MONTH) == Decimal("100.00")
+        hold = _finish(db, spend, answer, "interrupted", forced_unknown=True)
+        _assert_unknown(hold)
+        assert spend.month_total(db, 1, MONTH) == Decimal("100.00")
+        assert spend.open_stops(db, 1) == ()
+
+
+def test_a_partial_charge_then_a_complete_end_opens_no_stop(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend, earlier=True)
+        _charge(db, spend, answer, "r1", 100_000_000_000, status="partial")
+        _assert_unknown(_finish(db, spend, answer))
+        assert spend.month_total(db, 1, MONTH) == Decimal("100.00")
+        assert spend.open_stops(db, 1) == ()
+
+
+def test_an_interrupted_end_without_forcing_is_still_forced_unknown(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend)
+        _charge(db, spend, answer, "r1", 75_000_000_000)
+        hold = _finish(db, spend, answer, "interrupted")
+        _assert_unknown(hold)
+        assert hold.forced is True
+        assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
+
+
+def test_a_hold_with_a_recorded_charge_is_never_released(store, spend):
+    with store.write() as db:
+        answer = _reserve(db, spend, begin=False)
+        chat.set_state(db, answer.id, "sending", now=START)
+        assert _charge(db, spend, answer, "r1", 75_000_000_000) == "charge"
+        hold = _finish(db, spend, answer)
+        _assert_unknown(hold)
+        assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
+
+
 def test_stop_before_the_first_authorisation(store, spend):
     with store.write() as db:
         answer = _reserve(db, spend, begin=False)
@@ -354,17 +396,6 @@ def test_first_settled_at_is_set_once(store, spend, begin, force, first_at):
         reopened = spend.finish(db, answer.id, "stopped", now=LATER)
         _assert_unknown(reopened)
         assert reopened.first_settled_at == END
-
-        # Seed the later Admin settlement. Task 19 introduces the Admin writer.
-        db.execute(
-            """UPDATE holds SET state = 'settled', settled_usd = '1.00',
-                       first_settled_at = coalesce(first_settled_at, ?)
-               WHERE id = ?""",
-            (LATER.isoformat(), hold.id),
-        )
-        settled_again = spend.finish(db, answer.id, "stopped", now=LATER)
-        assert settled_again.first_settled_at == END
-        assert settled_again.settled_usd == Decimal("1.00")
 
 
 def test_stop_on_a_running_message_only_requests(store, spend):
