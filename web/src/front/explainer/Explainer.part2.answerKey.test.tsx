@@ -31,7 +31,7 @@ import type * as ReactDOMClient from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { env, installDoubles, pendingNow, states, step, stillDraws } from "../field/canvasDouble";
 import { DotField } from "../field/DotField";
-import { recordContexts } from "../field/glRecorder";
+import { dotReads, recordContexts, type GlLog } from "../field/glRecorder";
 import type { Picture } from "../field/scenes";
 import copy from "../keys/explainer-copy.json";
 import forbidden from "../keys/forbidden-terms.json";
@@ -61,6 +61,14 @@ const SIGN_IN = "Sign in to Credit OS";
 const NAV_LABEL = "What is Credit OS";
 const PART_SCENES = ["coverage", "library", "signal", "runs"] as const;
 const CHAPTERS = ["intro", "flow", "ai", "trace", "parts", "gain"] as const;
+type Chapter = (typeof CHAPTERS)[number];
+type W4Scene = "trace" | (typeof PART_SCENES)[number] | "end";
+// The mock labels the report, calculation and filing, but supplies no Trace buttons.
+const TRACE_STEPS = [
+  "Net leverage, as a report states it",
+  "Illustrative figures, $m",
+  "The page in the filing",
+] as const;
 const TRACE_TITLE = "Every figure leads back to its page";
 const TRACE_LABELS = [
   "Pick any number in a report and open the calculation behind it, then the page it came from.",
@@ -145,10 +153,11 @@ function expectH2(scope: HTMLElement, name: string) {
   expect(within(scope).getByRole("heading", { name, level: 2 }).tagName).toBe("H2");
 }
 
-const button = (scope: HTMLElement, name: string) => within(scope).getByRole("button", { name });
+const button = (scope: HTMLElement, name: string) =>
+  within(scope).getByRole("button", { name, exact: true });
 const explainerIn = (scope: HTMLElement) =>
   required(scope.querySelector<HTMLElement>("#explainer"), "#explainer");
-const chapterIn = (scope: HTMLElement, key: (typeof CHAPTERS)[number]) =>
+const chapterIn = (scope: HTMLElement, key: Chapter) =>
   required(scope.querySelector<HTMLElement>(`#explainer-${key}`), `#explainer-${key}`);
 
 interface Scroll {
@@ -201,17 +210,44 @@ function layOutWide(root: HTMLElement) {
       },
     });
   }
-  for (const name of ["scrollY", "pageYOffset"]) replace(window, name, env.height);
+  scrollToPosition(chapterTop("intro"));
+}
+
+// The test layout is two viewports per chapter, with a one-viewport sticky span.
+const chapterTop = (chapter: Chapter) => env.height * (1 + 2 * CHAPTERS.indexOf(chapter));
+const positionAt = (chapter: Chapter, fraction = 0) => chapterTop(chapter) + env.height * fraction;
+const partPosition = (index: number) => positionAt("parts", (index + 0.6) / 4);
+
+function scrollToPosition(top: number) {
+  for (const name of ["scrollY", "pageYOffset"]) replace(window, name, top);
   act(() => {
     window.dispatchEvent(new Event("scroll"));
   });
   step(16);
 }
 
+function expectStepScroll(top: unknown, chapter: "trace" | "parts", index: number) {
+  if (chapter === "parts") {
+    expect(top).toBeCloseTo(partPosition(index), 5);
+    return;
+  }
+  // The mock has no Trace step buttons. Its scroll breakpoints define where each step belongs.
+  const intervals = [
+    [0, 0.22],
+    [0.22, 0.5],
+    [0.5, 1],
+  ] as const;
+  const [start, end] = required(intervals[index], "Trace step interval");
+  if (typeof top !== "number") throw new Error("Missing Trace scroll destination");
+  expect(top).toBeGreaterThanOrEqual(positionAt("trace", start));
+  if (index === 2) expect(top).toBeLessThanOrEqual(positionAt("trace", end));
+  else expect(top).toBeLessThan(positionAt("trace", end));
+}
+
 async function withPage(width: number, check: (host: HTMLElement) => void) {
   env.width = width;
   vi.resetModules();
-  const baseMatchMedia = window.matchMedia;
+  const baseMatchMedia = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((query) => {
     const media = baseMatchMedia(query);
     return query === "(min-width: 1024px)" ? { ...media, matches: width >= 1024 } : media;
@@ -219,7 +255,7 @@ async function withPage(width: number, check: (host: HTMLElement) => void) {
   const host = document.createElement("div");
   host.id = "root";
   document.body.append(host);
-  const listening = vi.mocked(window.addEventListener);
+  const listening = vi.mocked(window).addEventListener;
   const before = listening.mock.calls.length;
   try {
     await act(async () => {
@@ -268,9 +304,10 @@ function expectListButtons(controls: HTMLElement[]) {
 }
 
 function traceButtons(root: HTMLElement) {
-  const controls = within(chapterIn(root, "trace")).getAllByRole("button");
-  expect(controls).toHaveLength(3);
-  return controls;
+  const trace = chapterIn(root, "trace");
+  const named = TRACE_STEPS.map((name) => button(trace, name));
+  expect(within(trace).getAllByRole("button")).toEqual(named);
+  return named;
 }
 
 const partButtons = (root: HTMLElement) =>
@@ -322,7 +359,9 @@ describe("W4 wide chapters", () => {
       expectTexts(item, [required(sentence, "frozen part sentence")]);
     });
 
-    const pick = (controls: HTMLElement[], index: number, scene: string, stepIndex: number) => {
+    const pick = (chapter: "trace" | "parts", controls: HTMLElement[], index: number) => {
+      const scene = chapter === "trace" ? "trace" : required(PART_SCENES[index], "part scene");
+      const stepIndex = chapter === "trace" ? index : 0;
       const control = required(controls[index], "step button");
       noLiveRegions(root);
       const before = scrolls.length;
@@ -332,12 +371,55 @@ describe("W4 wide chapters", () => {
         control,
       ]);
       expect(onPicture.mock.calls).toEqual([[{ scene, step: stepIndex }]]);
-      expect(scrolls.length).toBeGreaterThan(before);
+      const triggered = scrolls.slice(before);
+      expect(triggered).toHaveLength(1);
+      const requested = required(triggered[0], "step scroll");
+      expect(requested.behavior).toBe("smooth");
+      expectStepScroll(requested.top, chapter, index);
       noLiveRegions(root);
     };
-    for (const index of [2, 1, 0]) pick(trace, index, "trace", index);
-    for (const index of [1, 2, 3, 0])
-      pick(parts, index, required(PART_SCENES[index], "part scene"), 0);
+    for (const index of [2, 1, 0]) pick("trace", trace, index);
+    for (const index of [1, 2, 3, 0]) pick("parts", parts, index);
+  });
+
+  it("KW3.2: scrolling alone changes the selected step, diagram and closing picture", () => {
+    const onPicture = vi.fn<(picture: Picture) => void>();
+    const scrolls = watchScrolls();
+    const { container } = render(<Explainer onSignIn={vi.fn()} onPicture={onPicture} />);
+    const root = explainerIn(container);
+    layOutWide(root);
+    const trace = traceButtons(root);
+    const parts = partButtons(root);
+
+    const tracePositions = [
+      [0, 0],
+      [0.23, 1],
+      [0.51, 2],
+      [0.2, 0],
+    ] as const;
+    for (const [fraction, index] of tracePositions) {
+      onPicture.mockClear();
+      scrollToPosition(positionAt("trace", fraction));
+      expect(onPicture.mock.calls).toEqual([[{ scene: "trace", step: index }]]);
+      expect(trace.filter((control) => control.getAttribute("aria-current") === "step")).toEqual([
+        required(trace[index], "Trace step at scroll position"),
+      ]);
+    }
+
+    for (const [index, scene] of PART_SCENES.entries()) {
+      onPicture.mockClear();
+      scrollToPosition(partPosition(index));
+      expect(onPicture.mock.calls).toEqual([[{ scene, step: 0 }]]);
+      expect(parts.filter((control) => control.getAttribute("aria-current") === "step")).toEqual([
+        required(parts[index], "Part at scroll position"),
+      ]);
+    }
+
+    onPicture.mockClear();
+    scrollToPosition(positionAt("gain"));
+    expect(onPicture.mock.calls).toEqual([[{ scene: "end", step: 0 }]]);
+    expect(button(navIn(root), "What you get")).toHaveAttribute("aria-current", "true");
+    expect(scrolls).toEqual([]);
   });
 
   it("KW3.2: the closing chapter has paired audience copy, limits and the sign-in action", () => {
@@ -364,9 +446,28 @@ describe("W4 wide chapters", () => {
     watchScrolls();
     const { container } = render(<Wide onPicture={vi.fn()} />);
     const root = explainerIn(container);
-    for (const control of [...traceButtons(root), ...partButtons(root)]) {
+    layOutWide(root);
+    const activations = [
+      ...traceButtons(root).map((control) => ({ control, scene: "trace" as const })),
+      ...partButtons(root).map((control, index) => ({
+        control,
+        scene: required(PART_SCENES[index], "part scene"),
+      })),
+      { control: button(navIn(root), "What you get"), scene: "end" as const },
+    ];
+    const readStill = webgl2 ? null : watchStillDots(container);
+    for (const { control, scene } of activations) {
+      const before = stillDraws();
       fireEvent.click(control);
       step(16);
+      if (readStill) {
+        expect(stillDraws()).toBeGreaterThan(before);
+        expectStillScene(readStill(), scene);
+        expect(pendingNow()).toBe(0);
+        const after = stillDraws();
+        step(16);
+        expect(stillDraws()).toBe(after);
+      }
     }
     const canvases = [...container.querySelectorAll("canvas")];
     expect(canvases.length).toBeGreaterThan(0);
@@ -375,8 +476,7 @@ describe("W4 wide chapters", () => {
       expect(canvas.childNodes).toHaveLength(0);
     }
     expect(root.querySelector("canvas")).toBeNull();
-    const draws = webgl2 ? states().flatMap((state) => state.draws).length : stillDraws();
-    expect(draws).toBeGreaterThan(0);
+    if (webgl2) expect(states().flatMap((state) => state.draws).length).toBeGreaterThan(0);
     expect(recorder.calls2d.filter((name) => /^(fillText|strokeText)$/.test(name))).toEqual([]);
 
     const trace = chapterIn(root, "trace");
@@ -397,29 +497,167 @@ describe("W4 wide chapters", () => {
   });
 });
 
+interface PaintedDot {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+function watchStillDots(container: HTMLElement) {
+  const canvas = required(
+    container.querySelector<HTMLCanvasElement>("canvas:not([hidden])"),
+    "visible still canvas",
+  );
+  const context = required(canvas.getContext("2d"), "still drawing context");
+  const path: PaintedDot[] = [];
+  const painted: PaintedDot[] = [];
+  const paint = new Proxy(context, {
+    get(target, name, receiver) {
+      if (name === "clearRect")
+        return (...args: Parameters<CanvasRenderingContext2D["clearRect"]>) => {
+          painted.length = 0;
+          target.clearRect(...args);
+        };
+      if (name === "beginPath")
+        return () => {
+          path.length = 0;
+          target.beginPath();
+        };
+      if (name === "arc")
+        return (...args: Parameters<CanvasRenderingContext2D["arc"]>) => {
+          const [x, y, radius] = args;
+          path.push({ x, y, radius });
+          target.arc(...args);
+        };
+      if (name === "fill")
+        return () => {
+          painted.push(...path);
+          target.fill();
+        };
+      const value: unknown = Reflect.get(target, name, receiver);
+      return value;
+    },
+  });
+  vi.spyOn(canvas, "getContext").mockImplementation(() => paint);
+  return () => {
+    const halfMaxRadius = Math.max(...painted.map(({ radius }) => radius)) / 2;
+    const visible = painted.filter(({ radius }) => radius > halfMaxRadius);
+    painted.length = 0;
+    return visible;
+  };
+}
+
+function expectEndBounds(points: { x: number; y: number }[]) {
+  const left = env.width * 0.6;
+  const top = env.height * 0.24;
+  const side = Math.min(env.height * 0.52, env.width * 0.32);
+  const xs = points.map(({ x }) => x);
+  const ys = points.map(({ y }) => y);
+  expect(points.length).toBeGreaterThan(1300);
+  for (const [actual, expected] of [
+    [Math.min(...xs), left],
+    [Math.max(...xs), left + side],
+    [Math.min(...ys), top],
+    [Math.max(...ys), top + side],
+  ] as const)
+    expect(Math.abs(actual - expected)).toBeLessThanOrEqual((2 * env.height) / 150);
+}
+
+function expectStillScene(points: PaintedDot[], scene: W4Scene) {
+  const { width, height } = env;
+  const left = width * 0.47;
+  const span = width * 0.53 - Math.max(40, (width - 1320) / 2);
+  const top = height * 0.2;
+  const tall = height * 0.62;
+  const cell = height / 150;
+  const near = (x: number, y: number) =>
+    points.filter((dot) => Math.hypot(dot.x - x, dot.y - y) < 3 * cell).length;
+  // Sample what the 2D canvas painted at different landmarks in the mock's pictures.
+  switch (scene) {
+    case "trace":
+      expect(points.filter(({ x }) => x < width * 0.3).length).toBeGreaterThan(75);
+      expect(near(width - (width - 1320) / 2, height * 0.6 - 27 * cell)).toBeGreaterThan(2);
+      break;
+    case "coverage":
+      expect(near(left, top + tall * 0.5)).toBeGreaterThan(2);
+      expect(near(left + span * 0.64, top + tall * 0.37)).toBeGreaterThan(10);
+      break;
+    case "library":
+      for (const row of [0, 3, 6])
+        expect(near(left + span * 0.55, top + ((row + 0.3) * tall) / 7 + 2 * cell)).toBeGreaterThan(
+          4,
+        );
+      expect(near(left + span * 0.55, top + tall / 7)).toBe(0);
+      break;
+    case "signal":
+      expect(near(left + span * 0.5, top + tall * 0.5)).toBe(0);
+      expect(near(left + span * 0.5, top + tall * 0.76)).toBeGreaterThan(8);
+      expect(near(left + span * 0.98, top + tall * 0.56)).toBeGreaterThan(8);
+      break;
+    case "runs": {
+      expect(near(left + span * 0.125, top + tall * 0.125)).toBeGreaterThan(15);
+      expect(near(left + span * 0.625, top + tall * 0.375)).toBeGreaterThan(15);
+      const gutter = left + span / 4 - cell * 2;
+      const row = top + tall / 8;
+      expect(
+        points.some(({ x, y }) => Math.abs(x - gutter) < cell && Math.abs(y - row) < cell),
+      ).toBe(false);
+      break;
+    }
+    case "end":
+      expectEndBounds(points);
+      break;
+  }
+}
+
+function expectWebglEnd(log: GlLog) {
+  const reads = dotReads(log).filter((data) => data.length === 17_000 * 4);
+  expect(reads.length).toBeGreaterThan(0);
+  for (const data of reads) {
+    const points: { x: number; y: number }[] = [];
+    for (let i = 0; i < data.length; i += 4) {
+      if (required(data[i + 2], "dot light") >= 0.14)
+        points.push({ x: required(data[i], "dot x"), y: required(data[i + 1], "dot y") });
+    }
+    expectEndBounds(points);
+  }
+}
+
 describe("KW3.4: reduced motion on the real entry", () => {
   it("uses instant scrolls for the W4 controls and draws each changed picture once", async () => {
     env.reduced = true;
     const scrolls = watchScrolls();
+    const recorder = recordContexts();
     await withPage(1440, (host) => {
       const root = explainerIn(host);
       layOutWide(root);
       const nav = navIn(root);
       const trace = traceButtons(root);
       const parts = partButtons(root);
-      const controls = [
-        button(nav, "Information flow"),
-        button(nav, "How it uses AI"),
-        button(nav, "Tracing a figure"),
-        ...[...trace].reverse(),
-        button(nav, "The parts"),
-        ...parts.slice(1),
-        required(parts[0], "Coverage button"),
-        button(nav, "What you get"),
+      const runs = required(parts[3], "Runs button");
+      const gain = button(nav, "What you get");
+      type Choice =
+        | { control: HTMLElement; top: number }
+        | { control: HTMLElement; traceIndex: number };
+      const choices: Choice[] = [
+        { control: button(nav, "Information flow"), top: positionAt("flow") },
+        { control: button(nav, "How it uses AI"), top: positionAt("ai") },
+        { control: button(nav, "Tracing a figure"), top: positionAt("trace") },
+        ...[2, 1, 0].map((index) => ({
+          control: required(trace[index], "Trace button"),
+          traceIndex: index,
+        })),
+        { control: button(nav, "The parts"), top: positionAt("parts") },
+        ...[1, 2, 3, 0].map((index) => ({
+          control: required(parts[index], "Parts button"),
+          top: partPosition(index),
+        })),
+        { control: gain, top: positionAt("gain") },
       ];
       const pointDraws = () =>
         states().flatMap((state) => state.draws.filter(({ count }) => count === 17_000)).length;
-      for (const control of controls) {
+      for (const choice of choices) {
+        const { control } = choice;
         const before = scrolls.length;
         const drawn = pointDraws();
         const state = required(states()[0], "reduced-motion WebGL context");
@@ -427,15 +665,19 @@ describe("KW3.4: reduced motion on the real entry", () => {
         fireEvent.click(control);
         step(16);
         const triggered = scrolls.slice(before);
-        expect(triggered.length, control.textContent ?? "").toBeGreaterThan(0);
-        expect(new Set(triggered.map(({ behavior }) => behavior))).toEqual(new Set(["auto"]));
+        expect(triggered).toHaveLength(1);
+        const request = required(triggered[0], "instant scroll");
+        expect(request.behavior).toBe("auto");
+        if ("traceIndex" in choice) expectStepScroll(request.top, "trace", choice.traceIndex);
+        else expect(request.top).toBeCloseTo(choice.top, 5);
         expect(pointDraws()).toBe(drawn + 1);
         expect(pendingNow()).toBe(0);
-        if (control.textContent === "Runs") {
+        if (control === runs) {
           const light = state.uniforms.slice(uniforms).filter((values) => values.length === 4);
           expect(light).toHaveLength(2);
           expect(light[1]?.[0]).toBe(0.6);
         }
+        if (control === gain) expectWebglEnd(recorder.glLog());
         step(16);
         expect(pointDraws()).toBe(drawn + 1);
       }

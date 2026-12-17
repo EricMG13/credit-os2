@@ -26,13 +26,15 @@ export function drawStill(
   const dots = shownDots(picture.scene, width, height);
   // Beyond the step's light the dots are dim, as on the moving field.
   const [head] = sceneLight(picture);
+  // Compare the Runs edge at the same precision as the vertex phase and the shader uniform.
+  const edge = picture.scene === "runs" ? Math.fround(head) : head + 0.01;
   const cell = height / 150;
   // Dots of near the same light share one path and one fill.
   const levels = Array.from({ length: LEVELS }, () => [] as number[]);
   for (let i = 0; i < dots.length; i += 4) {
     const phase = dots[i + 3] ?? 0;
     const strength = dots[i + 2] ?? 0;
-    const light = phase < 0 ? strength * 0.93 : strength * (phase > head + 0.01 ? 0.2 : 1);
+    const light = phase < 0 ? strength * 0.93 : strength * (phase > edge ? 0.2 : 1);
     if (light >= 0.004)
       levels[Math.min(LEVELS - 1, Math.floor(light * LEVELS))]?.push(
         dots[i] ?? 0,

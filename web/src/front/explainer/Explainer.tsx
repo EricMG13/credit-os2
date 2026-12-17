@@ -1,13 +1,14 @@
 // "What is Credit OS?" below the sign-in screen: a bar that appears once the page has scrolled past it, an
-// introduction, and two chapters whose steps change the picture the dot field draws. Every sentence is real
+// introduction, and chapters whose steps change the picture the dot field draws. Every sentence is real
 // text and stays in the page (the ones not current are clipped, not removed); every step is a button.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Mark } from "../Mark";
 import { viewportSize } from "../field/ratio";
 import type { Picture } from "../field/scenes";
 import { flowGeo } from "../field/scenes/flow";
-import { dims } from "../field/scenes/grid";
+import { at, dims } from "../field/scenes/grid";
 import { laneGeo } from "../field/scenes/lanes";
+import { Closing } from "./Closing";
 import {
   AI_TITLE,
   AUDIENCE,
@@ -19,42 +20,35 @@ import {
   REPAIR,
   STAGES,
   STEPS,
+  type ChapterLink,
 } from "./copy";
 import { scrollBehavior } from "./motion";
+import { PART_SCENES, Parts } from "./Parts";
+import { TextExplainer } from "./TextExplainer";
+import { TRACE_BREAKS, TRACE_TARGETS, Trace } from "./Trace";
 
 interface Props {
   onSignIn: () => void;
   onPicture: (picture: Picture) => void;
 }
-type Chapter = "intro" | "flow" | "ai";
-interface View {
-  /** The chapter the bar marks. */
-  nav: string;
-  stage: number;
-  step: number;
-}
+type Chapter = "intro" | ChapterLink;
+type StepChapter = Exclude<ChapterLink, "gain">;
+type View = { nav: ChapterLink | "" } & Record<StepChapter, number>;
+const FIRST_VIEW: View = { nav: "", flow: 0, ai: 0, trace: 0, parts: 0 };
 
 // The explainer is a labelled region of its own below the page's one <main>; the bar's chapter list shares the name.
 const NAV_LABEL = "What is Credit OS";
-// The bar can be used once the page has scrolled past this share of the window's height.
+// The bar appears after the hero. The next chapter takes over half a window before it starts.
 const BAR_AFTER = 0.75;
-// A chapter counts as reached this share of a window before its top.
 const REACH = 0.5;
-// A scroll the page started has arrived within this many pixels of where it was going.
+// Treat a scroll that lands within four pixels as having arrived.
 const ARRIVED = 4;
-interface BarChapter {
-  key: "flow" | "ai";
-  label: string;
-}
-// W3's chapters in the bar; the others come with the second half.
-const BAR_CHAPTERS = NAV.flatMap(([key, label]): BarChapter[] =>
-  key === "flow" || key === "ai" ? [{ key, label }] : [],
-);
+const SCENES = { flow: "flow", ai: "lanes", trace: "trace", gain: "end" } as const;
 
 const mark = (index: number, now: number) =>
   index === now ? "now" : index < now ? "was" : undefined;
-const marked = (old: View, key: "flow" | "ai", step: number): View =>
-  key === "flow" ? { ...old, nav: key, stage: step } : { ...old, nav: key, step };
+const pictureOf = (key: ChapterLink, step: number): Picture =>
+  key === "parts" ? { scene: at(PART_SCENES, step), step: 0 } : { scene: SCENES[key], step };
 const unit = (value: number) => Math.min(Math.max(value, 0), 1);
 const sectionOf = (key: Chapter) => document.getElementById(`explainer-${key}`);
 const topOf = (element: HTMLElement) => element.getBoundingClientRect().top + window.scrollY;
@@ -68,15 +62,33 @@ function readScroll(y = window.scrollY): { view: View; picture: Picture } {
     const laid = element !== null && element.offsetHeight > 0;
     return { top: laid ? topOf(element) : Infinity, span: (element?.offsetHeight ?? 0) - height };
   };
-  const [intro, flow, ai] = [place("intro"), place("flow"), place("ai")];
-  const through = (chapter: { top: number; span: number }, count: number) =>
-    Math.min(Math.floor(unit((y - chapter.top) / Math.max(chapter.span, 1)) * count), count - 1);
-  const reached = (chapter: { top: number }) => y >= chapter.top - height * REACH;
-  const [stage, step] = [through(flow, STAGES.length), through(ai, STEPS.length)];
-  const view = { nav: reached(ai) ? "ai" : reached(flow) ? "flow" : "", stage, step };
-  if (reached(ai)) return { view, picture: { scene: "lanes", step } };
-  if (reached(flow)) return { view, picture: { scene: "flow", step: stage } };
-  return { view, picture: { scene: reached(intro) ? "pages" : "symbol", step: 0 } };
+  const chapters = {
+    flow: place("flow"),
+    ai: place("ai"),
+    trace: place("trace"),
+    parts: place("parts"),
+    gain: place("gain"),
+  };
+  const progress = (key: StepChapter) => {
+    const { top, span } = chapters[key];
+    return unit((y - top) / Math.max(span, 1));
+  };
+  const through = (key: StepChapter, count: number) =>
+    Math.min(Math.floor(progress(key) * count), count - 1);
+  const reached = ({ top }: { top: number }) => y >= top - height * REACH;
+  const nav = NAV.filter(([key]) => reached(chapters[key])).at(-1)?.[0] ?? "";
+  const traced = progress("trace");
+  const view: View = {
+    nav,
+    flow: through("flow", STAGES.length),
+    ai: through("ai", STEPS.length),
+    trace: TRACE_BREAKS.filter((fraction) => traced >= fraction).length,
+    parts: through("parts", PARTS.length),
+  };
+  const picture: Picture = nav
+    ? pictureOf(nav, nav === "gain" ? 0 : view[nav])
+    : { scene: reached(place("intro")) ? "pages" : "symbol", step: 0 };
+  return { view, picture };
 }
 
 /** What the page last asked the field to show, so a picture is asked for once. */
@@ -98,16 +110,28 @@ function apply(
   feed: Feed,
 ) {
   setView((old) =>
-    old.nav === next.view.nav && old.stage === next.view.stage && old.step === next.view.step
+    old.nav === next.view.nav &&
+    old.flow === next.view.flow &&
+    old.ai === next.view.ai &&
+    old.trace === next.view.trace &&
+    old.parts === next.view.parts
       ? old
       : next.view,
   );
   ask(feed, next.picture);
 }
 
-export function Explainer({ onSignIn, onPicture }: Props) {
+export function Explainer({ narrow = false, ...props }: Props & { narrow?: boolean }) {
+  return narrow ? (
+    <TextExplainer label={NAV_LABEL} onSignIn={props.onSignIn} />
+  ) : (
+    <WideExplainer {...props} />
+  );
+}
+
+function WideExplainer({ onSignIn, onPicture }: Props) {
   const [size, setSize] = useState(viewportSize);
-  const [view, setView] = useState<View>({ nav: "", stage: 0, step: 0 });
+  const [view, setView] = useState(FIRST_VIEW);
   const [usable, setUsable] = useState(false);
   const feed = useRef<Feed>({ send: onPicture, last: "" });
   // Keep the selected view until the scroll arrives or moves away from its closest point.
@@ -203,18 +227,19 @@ export function Explainer({ onSignIn, onPicture }: Props) {
     apply(readScroll(top), setView, feed.current);
     hold(top);
   };
-  const go = (key: Chapter, fraction: number) => {
+  const go = (key: ChapterLink, fraction = 0, step = 0) => {
     const element = sectionOf(key);
     if (!element) return;
+    // Show the selection as soon as the button is pressed, even during a smooth scroll.
+    setView((old) => key === "gain" ? { ...old, nav: key } : { ...old, nav: key, [key]: step });
+    ask(feed.current, pictureOf(key, step));
     const top = topOf(element) + (element.offsetHeight - window.innerHeight) * fraction;
     hold(top);
     window.scrollTo({ top, behavior: scrollBehavior() });
   };
-  // A person picks a step: it is marked and shown at once, and the page scrolls to it.
-  const choose = (key: "flow" | "ai", step: number, fraction: number) => {
-    setView((old) => marked(old, key, step));
-    ask(feed.current, { scene: key === "flow" ? "flow" : "lanes", step });
-    go(key, fraction);
+  const returnToSignIn = () => {
+    arrive(0);
+    onSignIn();
   };
   const [repairFrom, repairTo] = [lanes.p(3), lanes.p(4)];
 
@@ -237,13 +262,13 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           <span>Credit OS</span>
         </button>
         <nav aria-label={NAV_LABEL}>
-          {BAR_CHAPTERS.map(({ key, label }) => (
+          {NAV.map(([key, label]) => (
             <button
               type="button"
               key={key}
               aria-current={view.nav === key ? "true" : undefined}
               onClick={() => {
-                choose(key, 0, 0);
+                go(key);
               }}
             >
               {label}
@@ -253,11 +278,7 @@ export function Explainer({ onSignIn, onPicture }: Props) {
         <button
           type="button"
           className="primary small"
-          onClick={() => {
-            // The page goes back to the form as the home button does.
-            arrive(0);
-            onSignIn();
-          }}
+          onClick={returnToSignIn}
         >
           Sign in
         </button>
@@ -283,13 +304,13 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           </h2>
           <ol className="stages">
             {STAGES.map(([name, rows, sentence], k) => (
-              <li key={name} className={mark(k, view.stage)}>
+              <li key={name} className={mark(k, view.flow)}>
                 <button
                   type="button"
                   style={{ left: flow.x(k), top: size.height * 0.265, width: flow.seg }}
-                  aria-current={k === view.stage ? "step" : undefined}
+                  aria-current={k === view.flow ? "step" : undefined}
                   onClick={() => {
-                    choose("flow", k, (k + 0.5) / STAGES.length);
+                    go("flow", (k + 0.5) / STAGES.length, k);
                   }}
                 >
                   {name}
@@ -332,13 +353,13 @@ export function Explainer({ onSignIn, onPicture }: Props) {
             {STEPS.map(([name, sentence], i) => {
               const [x, y] = lanes.p(i);
               return (
-                <li key={name} className={mark(i, view.step)}>
+                <li key={name} className={mark(i, view.ai)}>
                   <button
                     type="button"
                     style={{ left: x, top: y }}
-                    aria-current={i === view.step ? "step" : undefined}
+                    aria-current={i === view.ai ? "step" : undefined}
                     onClick={() => {
-                      choose("ai", i, (i + 0.5) / STEPS.length);
+                      go("ai", (i + 0.5) / STEPS.length, i);
                     }}
                   >
                     {name}
@@ -361,6 +382,32 @@ export function Explainer({ onSignIn, onPicture }: Props) {
           </span>
         </div>
       </section>
+
+      <section id="explainer-trace" className="chap">
+        <div className="pin" style={pin}>
+          <Trace
+            layout={d}
+            step={view.trace}
+            choose={(step) => {
+              go("trace", at(TRACE_TARGETS, step), step);
+            }}
+          />
+        </div>
+      </section>
+
+      <section id="explainer-parts" className="chap">
+        <div className="pin" style={pin}>
+          <Parts
+            layout={d}
+            selected={view.parts}
+            choose={(step) => {
+              go("parts", (step + 0.6) / PARTS.length, step);
+            }}
+          />
+        </div>
+      </section>
+
+      <Closing onSignIn={returnToSignIn} />
     </section>
   );
 }

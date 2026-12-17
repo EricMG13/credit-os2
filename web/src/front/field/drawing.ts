@@ -18,9 +18,9 @@ export interface Drawing {
   draw(frame: Frame): void;
   /**
    * Show another figure, lit as at `step` of its chapter. The dots move to it over MORPH_SECONDS, or at once
-   * when `instant`. The same figure at another step only changes the light, which follows over time.
+   * when `instant`. A drawing rebuilt for moving frames can place the figure instantly and keep its fill moving.
    */
-  setScene(scene: SceneName, step?: number, instant?: boolean): void;
+  setScene(scene: SceneName, step?: number, instant?: boolean, moving?: boolean): void;
   dispose(): void;
 }
 
@@ -29,6 +29,8 @@ const CURRENT_START = 4; // the currents are already mid-flow at the first frame
 const MORPH_SECONDS = 1.1;
 // How quickly the lit part of a figure follows a step, per second.
 const LIGHT_RATE = 4;
+const RUNS_FILL_RATE = 0.13;
+const RUNS_CYCLE = 1.25; // Hold once filled before starting the next cycle.
 const unit = (value: number) => Math.min(Math.max(value, 0), 1);
 // A dot that stands still (a phase below zero) shines at about this share of its light, the shimmer's mean.
 const STILL_LIGHT = 0.86;
@@ -38,10 +40,11 @@ const smooth = (from: number, to: number, value: number) => {
   return k * k * (3 - 2 * k);
 };
 /** A dot's light under a figure's settings, as the dot program works it out without the running wave. */
-const shown = (strength: number, phase: number, [head]: Light) =>
-  phase < 0
-    ? strength * STILL_LIGHT
-    : strength * (0.2 + 0.8 * (1 - smooth(head, head + 0.02, phase)));
+const shown = (strength: number, phase: number, [head, , , crest]: Light) => {
+  if (phase < 0) return strength * STILL_LIGHT;
+  const filled = crest === 0 ? Number(phase <= Math.fround(head)) : 1 - smooth(head, head + 0.02, phase);
+  return strength * (0.2 + 0.8 * filled);
+};
 
 interface Morph {
   /** The dots where the morph set off, and where they are going. */
@@ -170,6 +173,7 @@ export function createDrawing(
   let lightFrom: Light = calm;
   let lightTo: Light = calm;
   let head = calm[0];
+  let runsMoving = false;
   let lastSeconds = 0;
   const lightNow = (): Light => [head, lightTo[1], lightTo[2], lightTo[3]];
   // The buffer of a figure, made on first use; null where the context cannot make one.
@@ -232,7 +236,8 @@ export function createDrawing(
         progress = unit((seconds - startedAt) / MORPH_SECONDS);
       }
       const dt = Math.min(Math.max(seconds - lastSeconds, 0), 0.1);
-      head += (lightTo[0] - head) * (1 - Math.exp(-dt * LIGHT_RATE));
+      if (runsMoving) head = (seconds * RUNS_FILL_RATE) % RUNS_CYCLE;
+      else head += (lightTo[0] - head) * (1 - Math.exp(-dt * LIGHT_RATE));
       lastSeconds = seconds;
 
       gl.useProgram(dots);
@@ -260,7 +265,7 @@ export function createDrawing(
       gl.uniform1f(onSymbol("u_sweep"), sweep);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    setScene(scene, step = 0, instant = false) {
+    setScene(scene, step = 0, instant = false, moving = !instant) {
       const buffer = figure(scene);
       if (!buffer) return;
       const next = sceneLight({ scene, step });
@@ -281,6 +286,7 @@ export function createDrawing(
         head = next[0];
       }
       lightTo = next;
+      runsMoving = scene === "runs" && moving;
       if (instant) head = next[0];
     },
     dispose() {
