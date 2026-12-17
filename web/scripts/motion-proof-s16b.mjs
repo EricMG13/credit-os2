@@ -339,7 +339,7 @@ async function measure(page, { stage, expected, target = null, value = null }) {
         };
         const tail = commit.then(markTail);
         const [sample, initial] = await Promise.all([detector, commit.then(capture)]);
-        if (tabChange) {
+        if (kindChange) {
           countPanelAnimations();
           countPanelStyleWrites();
         }
