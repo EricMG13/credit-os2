@@ -1,0 +1,277 @@
+"""IQ slice 1b tables, created inside the caller's migration transaction."""
+
+import sqlite3
+from collections.abc import Mapping
+
+
+def _table(
+    name: str,
+    ddl: str,
+    refuse_duplicate: str,
+    *,
+    indexes: tuple[str, ...] = (),
+    refuse_update: str = "1",
+) -> tuple[str, ...]:
+    # A replacing insert can delete a row without firing a delete trigger.
+    # Guard the keys before SQLite applies its conflict policy.
+    # Keep rowids positive so an unassigned NEW rowid cannot match a saved row.
+    return (
+        ddl.strip(),
+        *indexes,
+        refuse_duplicate.strip(),
+        f"""
+CREATE TRIGGER {name}_positive_rowid AFTER INSERT ON {name}
+WHEN NEW.rowid <= 0
+BEGIN
+    SELECT RAISE(ABORT, 'invalid row id');
+END;
+""".strip(),
+        f"""
+CREATE TRIGGER {name}_guard_update BEFORE UPDATE ON {name}
+WHEN {refuse_update}
+BEGIN
+    SELECT RAISE(ABORT, 'update refused');
+END;
+""".strip(),
+        f"""
+CREATE TRIGGER {name}_no_delete BEFORE DELETE ON {name}
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;
+""".strip(),
+    )
+
+
+_STATEMENTS = {
+    "outbound_log": _table(
+        "outbound_log",
+        """
+CREATE TABLE outbound_log (
+    id INTEGER PRIMARY KEY NOT NULL,
+    session_id INTEGER NOT NULL,
+    message_id INTEGER,
+    call_key TEXT NOT NULL UNIQUE,
+    tool TEXT NOT NULL CHECK (tool IN ('web_search', 'mcp', 'sec_fetch', 'unknown')),
+    tool_name TEXT NOT NULL,
+    server_id INTEGER,
+    label TEXT NOT NULL CHECK (label IN ('public', 'private')),
+    query TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN (
+        'allowed', 'private_session', 'free_text', 'bad_ask', 'unknown_tool',
+        'leak:blocked_bloomberg_loan_id', 'leak:blocked_email_address',
+        'leak:blocked_private_marker', 'leak:blocked_portal_host',
+        'leak:blocked_private_name', 'leak:blocked_protected_prose'
+    )),
+    notice_kind TEXT NOT NULL CHECK (notice_kind IN (
+        'web_search', 'mcp_list', 'mcp_call', 'sec_fetch', 'malformed', 'unknown_tool'
+    )),
+    shown TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+""",
+        """
+CREATE TRIGGER outbound_log_no_replacement BEFORE INSERT ON outbound_log
+WHEN EXISTS (SELECT 1 FROM outbound_log WHERE id = NEW.id OR call_key = NEW.call_key)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+    "outbound_notice": _table(
+        "outbound_notice",
+        """
+CREATE TABLE outbound_notice (
+    id INTEGER PRIMARY KEY NOT NULL,
+    outbound_log_id INTEGER NOT NULL UNIQUE,
+    session_id INTEGER NOT NULL,
+    sentence TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+""",
+        """
+CREATE TRIGGER outbound_notice_no_replacement BEFORE INSERT ON outbound_notice
+WHEN EXISTS (
+    SELECT 1 FROM outbound_notice WHERE id = NEW.id OR outbound_log_id = NEW.outbound_log_id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+    "signal_carry": _table(
+        "signal_carry",
+        """
+CREATE TABLE signal_carry (
+    holder_kind TEXT NOT NULL CHECK (holder_kind IN (
+        'session', 'message', 'memory', 'subagent', 'draft'
+    )),
+    holder_id INTEGER NOT NULL,
+    source_id INTEGER NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    used_excerpt INTEGER NOT NULL CHECK (used_excerpt IN (0, 1)),
+    ai_epoch INTEGER NOT NULL,
+    excerpt_epoch INTEGER NOT NULL,
+    store_id TEXT NOT NULL CHECK (
+        length(store_id) = 16 AND store_id NOT GLOB '*[^0-9a-f]*'
+        AND instr(store_id, char(0)) = 0 AND typeof(store_id) = 'text'
+    ),
+    at TEXT NOT NULL,
+    PRIMARY KEY (
+        holder_kind, holder_id, store_id, source_id, source_kind, source_url,
+        used_excerpt, ai_epoch, excerpt_epoch
+    )
+);
+""",
+        """
+CREATE TRIGGER signal_carry_no_replacement BEFORE INSERT ON signal_carry
+WHEN EXISTS (
+    SELECT 1 FROM signal_carry
+    WHERE rowid = NEW.rowid OR (
+        holder_kind = NEW.holder_kind AND holder_id = NEW.holder_id AND store_id = NEW.store_id
+        AND source_id = NEW.source_id AND source_kind = NEW.source_kind
+        AND source_url = NEW.source_url AND used_excerpt = NEW.used_excerpt
+        AND ai_epoch = NEW.ai_epoch AND excerpt_epoch = NEW.excerpt_epoch
+    )
+)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+    "signal_closed": _table(
+        "signal_closed",
+        """
+CREATE TABLE signal_closed (
+    session_id INTEGER NOT NULL UNIQUE,
+    message_id INTEGER,
+    at TEXT NOT NULL
+);
+""",
+        """
+CREATE TRIGGER signal_closed_no_replacement BEFORE INSERT ON signal_closed
+WHEN EXISTS (SELECT 1 FROM signal_closed WHERE rowid = NEW.rowid OR session_id = NEW.session_id)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+    "memory_revs": _table(
+        "memory_revs",
+        """
+CREATE TABLE memory_revs (
+    memory_id INTEGER NOT NULL,
+    rev INTEGER NOT NULL,
+    owner_id INTEGER NOT NULL,
+    label TEXT NOT NULL CHECK (label IN ('public', 'private')),
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('active', 'removed')),
+    written_in_session INTEGER,
+    created_at TEXT NOT NULL,
+    changed_at TEXT NOT NULL,
+    PRIMARY KEY (memory_id, rev)
+);
+""",
+        """
+CREATE TRIGGER memory_revs_no_replacement BEFORE INSERT ON memory_revs
+WHEN EXISTS (
+    SELECT 1 FROM memory_revs
+    WHERE rowid = NEW.rowid OR (memory_id = NEW.memory_id AND rev = NEW.rev)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+    "sec_files": _table(
+        "sec_files",
+        """
+CREATE TABLE sec_files (
+    id INTEGER PRIMARY KEY NOT NULL,
+    session_id INTEGER NOT NULL,
+    origin TEXT NOT NULL CHECK (json_valid(origin))
+);
+""",
+        """
+CREATE TRIGGER sec_files_no_replacement BEFORE INSERT ON sec_files
+WHEN EXISTS (
+    SELECT 1 FROM sec_files
+    WHERE id = NEW.id OR (
+        session_id = NEW.session_id AND json_extract(origin, '$.name') =
+            CASE WHEN json_valid(NEW.origin) THEN json_extract(NEW.origin, '$.name') END
+    )
+)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+        indexes=(
+            "CREATE UNIQUE INDEX sec_files_session_name "
+            "ON sec_files (session_id, json_extract(origin, '$.name'));",
+        ),
+    ),
+    "mcp_servers": _table(
+        "mcp_servers",
+        """
+CREATE TABLE mcp_servers (
+    id INTEGER PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    host TEXT NOT NULL,
+    label TEXT NOT NULL CHECK (label IN ('public', 'private')),
+    state TEXT NOT NULL CHECK (state IN ('approved', 'removed')),
+    rev INTEGER NOT NULL,
+    approved_by INTEGER NOT NULL,
+    approved_at TEXT NOT NULL,
+    removed_by INTEGER,
+    removed_at TEXT,
+    removed_reason TEXT
+);
+""",
+        """
+CREATE TRIGGER mcp_servers_no_replacement BEFORE INSERT ON mcp_servers
+WHEN EXISTS (SELECT 1 FROM mcp_servers WHERE id = NEW.id OR name = NEW.name)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+        # An UPDATE OR REPLACE must not be able to evict another server either.
+        refuse_update="""
+    NEW.id IS NOT OLD.id OR NEW.name IS NOT OLD.name OR NEW.url IS NOT OLD.url
+    OR NEW.label IS NOT OLD.label
+    OR (NEW.state IS NOT OLD.state AND NOT (OLD.state = 'approved' AND NEW.state = 'removed'))
+        """.strip(),
+    ),
+    "drafts": _table(
+        "drafts",
+        """
+CREATE TABLE drafts (
+    id INTEGER PRIMARY KEY NOT NULL,
+    session_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    stored_in INTEGER NOT NULL,
+    label TEXT NOT NULL CHECK (label IN ('public', 'private')),
+    origin TEXT NOT NULL CHECK (origin IN ('model', 'sandbox')),
+    replaces INTEGER,
+    made_at TEXT NOT NULL
+);
+""",
+        """
+CREATE TRIGGER drafts_no_replacement BEFORE INSERT ON drafts
+WHEN EXISTS (SELECT 1 FROM drafts WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;
+""",
+    ),
+}
+
+TABLES: Mapping[str, str] = {name: "\n".join(statements) for name, statements in _STATEMENTS.items()}
+
+
+def create_all(db: sqlite3.Connection) -> None:
+    """Install each schema statement without taking ownership of the transaction."""
+    for statements in _STATEMENTS.values():
+        for statement in statements:
+            db.execute(statement)
