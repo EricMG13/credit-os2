@@ -155,7 +155,7 @@ class Spend:
     ) -> tuple[Decimal, str] | None:
         row = db.execute(
             """SELECT limit_usd, model FROM budgets WHERE account_id = ? AND month <= ?
-               ORDER BY month DESC, id DESC LIMIT 1""",
+               ORDER BY id DESC LIMIT 1""",
             (account_id, month),
         ).fetchone()
         if row is None:
