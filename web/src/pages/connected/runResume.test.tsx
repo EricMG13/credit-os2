@@ -470,9 +470,12 @@ describe("RunProgress fault-tolerant resume", () => {
     expect(await screen.findByText("Resumed")).toBeVisible();
     const link = screen.getByRole("link", { name: "View earlier stopped run" });
     expect(link).toHaveAttribute("href", `/run/${RUN_ID}`);
-    const carriedList = screen.getByRole("list", { name: "Carried-over modules" });
-    expect(within(carriedList).getByText("Source readiness")).toBeVisible();
-    expect(within(carriedList).getByText("Financial foundation")).toBeVisible();
+    expect(screen.getByText(/carrying over 2 accepted modules/u)).toBeVisible();
+    const pipeline = await screen.findByRole("list", { name: "Modules in this run" });
+    for (const name of ["Source readiness", "Financial foundation"]) {
+      const node = within(pipeline).getByText(name).closest("li") as HTMLElement;
+      expect(node).toHaveTextContent("Carried over");
+    }
     expect(document.body.textContent).not.toMatch(/CP-/);
   });
 
