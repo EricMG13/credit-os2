@@ -15,10 +15,11 @@ should not be waiting". The scope below is what the build gives those words (app
 ## Rules
 
 - R1 A module starts when every module it reads from is accepted. Plan order decides among the
-  modules that are ready. There is no limit by default. `--parallel-modules N` on the launcher, or
-  `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment, asks for fewer; `N` is 1 to 4, and 1 is
-  the rollback (one at a time). `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in
-  `src/deploy_workflow/owners/cpos.py`.
+  modules that are ready. Amended 2026-12-15 (`REM-D4`, `D1046` hold): the default on `main` is
+  `MODULE_WIDTH = 1` (one at a time) until a live paid Copilot trial completes;
+  `--parallel-modules N` on the launcher, or `CREDIT_OS_PARALLEL_MODULES=N` in the launching
+  environment, opts into concurrent execution (`N` is 1 to `MAX_MODULE_WIDTH`, 4).
+  `MODULE_WIDTH` and `MAX_MODULE_WIDTH` in `src/deploy_workflow/owners/cpos.py`.
 - R2 A module is accepted when its own checks pass, not in plan order.
 - R3 Its check reads its upstream chain only, at every setting, so unrelated modules may state the
   same limitation. The reuse re-check follows the same rule.
@@ -70,3 +71,9 @@ time has not been confirmed live.
 ## The build's choice, accepted by the owner
 
 Running modules spend to their end after a failure (R5).
+
+## Amendment (2026-12-15 — REM-D4 / D1046 hold)
+
+Under the `D1046` hold (`REM-D4`), the owner ruled to revert the default on `main` back to
+`MODULE_WIDTH = 1` (one module at a time) until a live paid Copilot trial completes, while preserving
+opt-in `--parallel-modules N` and `CREDIT_OS_PARALLEL_MODULES=N` for concurrent execution.

@@ -119,12 +119,109 @@ def _report_page(path: str) -> bool:
     return _valid_report_folder(folder)
 
 
+_RUN_ACTIVITY_JS = "window.RUN_ACTIVITY="
+_ACTIVITY_SUFFIXES = frozenset({";window.onRunActivity&&window.onRunActivity();", ";", ""})
+_SAFE_ACTIVITY_REASONS = frozenset({run_activity._CAPPED, *run_activity._STOPS.values()})
+
+
+def _reject_json_constant(constant: str) -> Any:
+    raise ValueError(f"invalid JSON constant {constant}")
+
+
+def _sanitize_activity_row(row: Any) -> dict[str, Any] | None:
+    """The row without cost keys and cap reasons; ``None`` for a row that is not an object, which
+    fails closed (the caller drops it) because nothing in it can be checked."""
+    if not isinstance(row, dict):
+        logging.getLogger(__name__).warning("non-object activity row dropped fail-closed")
+        return None
+    clean = without_costs(row)
+    reason = clean.get("reason")
+    if isinstance(reason, str) and reason not in _SAFE_ACTIVITY_REASONS:
+        clean["reason"] = service.visible_cost_error(reason)
+    return clean
+
+
+def _sanitized_rows(rows: Any) -> list[dict[str, Any]]:
+    """The rows, cleaned; anything but a list gives none, and non-object rows are dropped."""
+    if not isinstance(rows, list):
+        logging.getLogger(__name__).warning("non-list activity rows dropped fail-closed")
+        return []
+    return [row for row in map(_sanitize_activity_row, rows) if row is not None]
+
+
+def _strip_call_costs(calls: Any) -> None:
+    if not isinstance(calls, list):
+        return
+    for call in calls:
+        if isinstance(call, dict):
+            call.pop("settled_usd", None)
+
+
+def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
+    for record in runs.values():
+        if not isinstance(record, dict):
+            continue
+        evidence = record.get("evidence")
+        run_record = evidence.get("record") if isinstance(evidence, dict) else None
+        if isinstance(run_record, dict):
+            run_record.pop("cap", None)
+            _strip_call_costs(run_record.get("calls"))
+
+
+def _strip_activity_js_payload(raw: bytes) -> bytes | None:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
+        return None
+    if not text.startswith(_RUN_ACTIVITY_JS):
+        return None
+    try:
+        payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
+            text, len(_RUN_ACTIVITY_JS)
+        )
+    except (ValueError, RecursionError) as error:
+        logging.getLogger(__name__).warning("activity.js JSON parse failed: %s", error)
+        return None
+    suffix = text[end:]
+    if not isinstance(payload, dict) or suffix.rstrip() not in _ACTIVITY_SUFFIXES:
+        return None
+    clean = without_costs(payload)
+    if isinstance(payload.get("held"), str):
+        clean["held"] = payload["held"]
+    if "runs" in clean:
+        rows = clean["runs"]
+        if not isinstance(rows, list):
+            logging.getLogger(__name__).warning("non-list activity.js runs emptied fail-closed")
+            rows = []
+        clean["runs"] = [row for row in map(_sanitize_activity_row, rows) if row is not None]
+    try:
+        encoded = json.dumps(clean, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
+    except (ValueError, RecursionError) as error:
+        logging.getLogger(__name__).warning("activity.js JSON encode failed: %s", error)
+        return None
+    return f"{_RUN_ACTIVITY_JS}{encoded}{suffix}".encode()
+
+
+def _sanitized_activity_js(reply: http_base.Reply) -> http_base.Reply:
+    """Serve /activity.js with cost keys stripped, failing closed on non-standard payloads."""
+    body = _strip_activity_js_payload(reply.body) if isinstance(reply.body, bytes) else None
+    if body is None:
+        logging.getLogger(__name__).warning("non-standard activity.js sanitized fail-closed")
+        body = b'window.RUN_ACTIVITY={"runs":[]};\n'
+    return http_base.Reply(reply.status, body, reply.headers)
+
+
 def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
     return _visible_scope(layout, None)
 
 
 def _visible_scope(
-    layout: Layout, folder: str | None, desk: market.Desk | None = None
+    layout: Layout,
+    folder: str | None,
+    desk: market.Desk | None = None,
+    *,
+    show_costs: bool = False,
 ) -> tuple[bytes, dict[str, Any] | None]:
     admitted = _admitted_scope(layout, folder)
     if admitted is None:
@@ -142,6 +239,8 @@ def _visible_scope(
         record.update(_report_metadata(workspace, record, key))
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
+    if not show_costs:
+        _strip_snapshot_costs(workspace["runs"])
     visible["catalogue"] = _without_workspace(visible["catalogue"])
     visible.update(coverage.credit_bands(desk))
     return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
@@ -469,13 +568,24 @@ def _require_writable(read_only: bool) -> None:
 
 
 def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
-    """One run by its ID, or the runs in progress; a non-Admin's one-run reply has no figure."""
+    """One run by its ID, or the runs in progress; replies strip cost figures and cap reasons."""
     if not run_id:
-        return run_activity.listing(layout)
+        listed = run_activity.listing(layout)
+        if show_costs:
+            return listed
+        if not isinstance(listed.body, dict):
+            logging.getLogger(__name__).warning("non-object activity listing emptied fail-closed")
+            return http_base.Reply(listed.status, {"runs": [], "ended": []}, listed.headers)
+        body = {
+            **listed.body,
+            "runs": _sanitized_rows(listed.body.get("runs", [])),
+            "ended": _sanitized_rows(listed.body.get("ended", [])),
+        }
+        return http_base.Reply(listed.status, body, listed.headers)
     one = run_activity.reply(layout, run_id)
     if show_costs:
         return one
-    return http_base.Reply(one.status, without_costs(one.body), one.headers)
+    return http_base.Reply(one.status, _sanitize_activity_row(one.body) or {}, one.headers)
 
 
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
@@ -487,7 +597,8 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
-    show_costs: bool = True,
+    show_costs: bool = False,
+    snapshot_assets_dir: Path | None = None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -509,25 +620,40 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
-        payload, _ = _visible_scope(layout, folder, market_desk)
+        payload, _ = _visible_scope(layout, folder, market_desk, show_costs=show_costs)
         return http_base.Reply(
             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
         )
     if path.startswith(sources.PREFIX):
         return _source_reply(layout, url)
     return _connected_report_reply(
-        layout, path, url, market_desk=market_desk, signal_root=signal_root
+        layout,
+        url,
+        market_desk=market_desk,
+        signal_root=signal_root,
+        snapshot_assets_dir=snapshot_assets_dir,
     )
+
+
+def _deliverable_reply(
+    match: re.Match[str], layout: Layout, query: str, assets_dir: Path | None
+) -> http_base.Reply:
+    snapshot = _run_publication(layout, match[1])
+    if match.re is deliverables.REVIEW:
+        return deliverables.review_reply(match, layout, REPORT_FOLDER, snapshot)
+    serving = deliverables.Serving(query=query, assets_dir=assets_dir)
+    return deliverables.reply(match, layout, REPORT_FOLDER, snapshot, serving)
 
 
 def _connected_report_reply(
     layout: Layout,
-    path: str,
     url: SplitResult,
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
+    snapshot_assets_dir: Path | None = None,
 ) -> http_base.Reply | None:
+    path = url.path
     if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
         body = coverage.coverage_for_layout(layout, desk=market_desk, signal_root=signal_root)
         return http_base.Reply(200, body, {"Cache-Control": "no-store"})
@@ -535,9 +661,7 @@ def _connected_report_reply(
         snapshot = _run_publication(layout, match[1])
         return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
     if match := deliverables.SNAPSHOT.fullmatch(path) or deliverables.REVIEW.fullmatch(path):
-        snapshot = _run_publication(layout, match[1])
-        serve = deliverables.review_reply if match.re is deliverables.REVIEW else deliverables.reply
-        return serve(match, layout, REPORT_FOLDER, snapshot)
+        return _deliverable_reply(match, layout, url.query, snapshot_assets_dir)
     if match := portfolio.PORTFOLIO.fullmatch(path):
         snapshot = _run_publication(layout, match[1], missing=None)
         basis = portfolio.attested(layout.runs, match[1], snapshot)
@@ -956,6 +1080,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         market_desk=routes.market_desk,
         signal_root=routes.signal.loop.root if routes.signal is not None else None,
         show_costs=may_see_costs(handler.accounts, handler.account),
+        snapshot_assets_dir=routes.dist / "snapshot-assets",
     )
     if reply is not None:
         raise reply
@@ -963,6 +1088,11 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         base, relative, direct = asset
         cache = _static_cache(path, relative, sign_in=handler.accounts is not None)
         raise handler._file(base, relative, direct=direct, cache_control=cache)
+    if path == "/activity.js":
+        file_reply = handler._file(handler._layout.engine, "activity.js", direct=True)
+        if may_see_costs(handler.accounts, handler.account):
+            raise file_reply
+        raise _sanitized_activity_js(file_reply)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
     if _is_browser_address(path, handler.headers.get("Accept", "")):
@@ -1057,7 +1187,7 @@ def _handler(
             _app_get(self, url, routes)
 
         def _publication(self, folder: str | None = None) -> tuple[bytes, dict[str, Any] | None]:
-            return _visible_scope(self._layout, folder)
+            return _visible_scope(self._layout, folder, show_costs=self.may_see_costs())
 
     return Handler
 

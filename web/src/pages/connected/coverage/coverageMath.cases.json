@@ -805,7 +805,7 @@
       "seniority": "1L",
       "tenor": "3 to 5 years",
       "bucket": "B",
-      "expect": "+62bps vs median of 7 (1L · 3–5y · B), computed"
+      "expect": "+62bps vs median of 7 (1L · 3–5y · B)"
     },
     {
       "distance": "-40",
@@ -813,7 +813,7 @@
       "seniority": "1L",
       "tenor": "3 to 5 years",
       "bucket": "B",
-      "expect": "–40bps vs median of 3 (1L · 3–5y · B), computed"
+      "expect": "–40bps vs median of 3 (1L · 3–5y · B)"
     },
     {
       "distance": "0",
@@ -821,7 +821,7 @@
       "seniority": "2L",
       "tenor": "over 5 years",
       "bucket": "BB",
-      "expect": "0bps vs median of 3 (2L · >5y · BB), computed"
+      "expect": "0bps vs median of 3 (2L · >5y · BB)"
     },
     {
       "distance": "24.5",
@@ -829,7 +829,7 @@
       "seniority": "1L",
       "tenor": "under 3 years",
       "bucket": "B",
-      "expect": "+25bps vs median of 4 (1L · <3y · B), computed"
+      "expect": "+25bps vs median of 4 (1L · <3y · B)"
     },
     {
       "distance": "-24.5",
@@ -837,7 +837,7 @@
       "seniority": "1L",
       "tenor": "under 3 years",
       "bucket": "B",
-      "expect": "–25bps vs median of 4 (1L · <3y · B), computed"
+      "expect": "–25bps vs median of 4 (1L · <3y · B)"
     },
     {
       "distance": "62",
@@ -846,7 +846,7 @@
       "seniorityGroup": "1L",
       "tenor": "3 to 5 years",
       "bucket": "B",
-      "expect": "+62bps vs median of 4 (1L · 3–5y · B), computed"
+      "expect": "+62bps vs median of 4 (1L · 3–5y · B)"
     }
   ],
   "trend": [
