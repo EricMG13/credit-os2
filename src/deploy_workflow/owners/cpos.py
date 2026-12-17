@@ -25,7 +25,7 @@ import stat
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
@@ -364,6 +364,7 @@ def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
 # opts into parallel execution. Each module in flight is one provider session, so width equals
 # provider concurrency.
 MODULE_WIDTH: int | None = 1
+HOST_MODULE_WIDTH = 2
 MAX_MODULE_WIDTH = 4
 
 
@@ -381,6 +382,18 @@ class ModuleHalted(RuntimeError):
     """A module in flight that the launch halts at its next call: the launch ended or was
     interrupted, an observer stopped the run, a budget stop or a Signal authority revocation was
     reported. A plain failure of another module halts nobody."""
+
+
+class AnswerPending(Exception):
+    """The host will answer the retained module request after this launch exits."""
+
+
+class ModulesParked(Exception):
+    """The parallel host launch is waiting for these modules' answers, in plan order."""
+
+    def __init__(self, modules: tuple[str, ...]) -> None:
+        super().__init__(", ".join(modules))
+        self.modules = modules
 
 
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:
@@ -1193,7 +1206,9 @@ class _ModuleLoop:
     at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
     upstream chain alone, at every width; a check never waits. CP-8 reads every other module,
     so it still runs last and alone. The failure raised is a revocation, then the module whose
-    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``)."""
+    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``).
+    In a parallel host launch a module waiting for an answer keeps its slot and blocks its own
+    consumers. If there is no failure, the loop reports the waiting modules in plan order."""
 
     request: HandoffPlan
     directory: Path
@@ -1212,6 +1227,8 @@ class _ModuleLoop:
     legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
     prior_workspace: Path | None = None
     signal_root: Path | None = None
+    host_waiting: frozenset[str] = frozenset()
+    host_answered: frozenset[str] = frozenset()
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
@@ -1224,6 +1241,7 @@ class _ModuleLoop:
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+    parked: set[str] = field(default_factory=set)  # written with the board held
     observer_stopped: bool = False  # on_handoff raised: nothing more is announced
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
@@ -1562,6 +1580,8 @@ class _ModuleLoop:
             pool.join()
         if self.failures:
             raise self._cause()
+        if self.parked:
+            raise ModulesParked(tuple(m for m in self.ordered if m in self.parked))
         if self.not_produced is None and set(self.selected) != set(self.ordered):
             raise ValueError("cpos_plan: a module was left with a producer that is not before it")
 
@@ -1580,6 +1600,7 @@ class _ModuleLoop:
                 module_id in self.failures
                 and isinstance(raised, Exception)
                 and not isinstance(raised, ModuleHalted)
+                and not self._answer_pending(raised)
                 and raised is not self.failures[module_id]
             ):
                 if _failure_rank(raised) >= _failure_rank(self.failures[module_id]):
@@ -1618,12 +1639,38 @@ class _ModuleLoop:
         with board:
             self._start(board, pool, width)
 
-    def _has_slot(self, width: int | None) -> bool:
-        """Room for one more module: the unfinished ones stay under the width (None: no limit).
-        Cost does not decide it; each call reserves under the cap on its own."""
-        return (
-            width is None or sum(not future.done() for _, future in self.flights.values()) < width
+    def _rechecks_left(self) -> bool:
+        return any(
+            module not in self.flights
+            and self._transitive_producers(module).isdisjoint(
+                self.parked | (self.host_waiting - self.flights.keys())
+            )
+            for module in self.host_answered
         )
+
+    def _has_slot(self, width: int | None, module_id: str | None = None) -> bool:
+        """Room for one more module with the board held. In host mode a successful check
+        occupies its slot until landing makes its consumers ready. None means no limit.
+        Start rechecks before requests that need answers, except rechecks blocked by a parked
+        producer. Unstarted unanswered requests reserve slots against fresh requests.
+        Each call reserves under the cost cap on its own."""
+        if width is None:
+            return True
+        host = self.request.execution == "host-session"
+        occupied = sum(
+            started in self.parked
+            or not future.done()
+            or (host and started not in self.handoffs and started not in self.failures)
+            for started, (_, future) in self.flights.items()
+        )
+        if occupied >= width:
+            return False
+        if not host or module_id is None or module_id in self.host_answered:
+            return True
+        if self._rechecks_left():
+            return False
+        waiting = self.host_waiting - self.flights.keys()
+        return module_id in waiting or occupied + len(waiting) < width
 
     def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
@@ -1635,7 +1682,9 @@ class _ModuleLoop:
                 return
             if not self.producers[module_id] <= self.handoffs.keys():
                 continue
-            if not self._has_slot(width):
+            if not self._has_slot(width, module_id):
+                if (self.host_waiting or self.host_answered) and self._has_slot(width):
+                    continue  # A later recheck or outstanding request may use this slot.
                 return
             try:
                 task = self._dispatch(
@@ -1653,12 +1702,24 @@ class _ModuleLoop:
             task = replace(task, failed=partial(self._report, board, module_id))
             self.flights[module_id] = task, pool.submit(self._flown, board, task)
 
+    def _answer_pending(self, error: BaseException) -> bool:
+        return self.request.execution == "host-session" and (
+            isinstance(error, AnswerPending)
+            or (isinstance(error, ValueError) and str(error).startswith("cpos_interrupted:"))
+        )
+
     def _flown(self, board: _Board, task: HandoffTask) -> tuple[bytes, str]:
-        """``_work`` on a module's thread; a failure is reported the moment it is raised."""
+        """``_work`` on a module's thread, reporting failures and reserving parked slots."""
         try:
             return self._work(task)
         except Exception as error:
-            self._report(board, task.module_id, error)
+            if self._answer_pending(error):
+                # Hold the slot before the future can finish, even if it finishes after _land.
+                with board:
+                    if task.module_id not in board.failed:
+                        self.parked.add(task.module_id)
+            else:
+                self._report(board, task.module_id, error)
             raise
 
     @staticmethod
@@ -1688,7 +1749,7 @@ class _ModuleLoop:
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
         found = future.exception() if future.done() else None
-        if found is None or isinstance(found, ModuleHalted):
+        if found is None or isinstance(found, ModuleHalted) or self._answer_pending(found):
             return None
         if not isinstance(found, Exception):
             raise found  # an interrupt raised on a module's thread is this launch's interrupt
@@ -1992,6 +2053,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int | None = 1,
+    host_waiting: Iterable[str] = (),
+    host_answered: Iterable[str] = (),
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     signal_root: Path | None = None,
     _locked: bool = False,
@@ -2017,6 +2080,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     does not trigger a new analytical build merely to satisfy a native producer.
     ``width`` is how many modules may be in flight at once (``_ModuleLoop``): one is the
     serial loop, None no limit; more needs an ``execute`` that may be called from several threads.
+    In parallel host mode, ``host_waiting`` and then ``host_answered`` are read under the run
+    lock. Outstanding requests reserve slots against fresh ones, and answered modules that can
+    still be rechecked start before any further requests. Waiting takes precedence when a module
+    appears in both sets.
     """
     _check_width(width)
     workflow_raw = manifest.read_bytes()
@@ -2159,6 +2226,12 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             if pack_path.is_symlink():
                 raise SignalAuthorityRevoked("signal_authority_symlink")
             _put(pack_path, sources[NEWS_PACK_SEALED_NAME])
+        waiting = frozenset(host_waiting) if request.execution == "host-session" else frozenset()
+        answered = (
+            (frozenset(host_answered) & frozenset(ordered)) - waiting
+            if request.execution == "host-session"
+            else frozenset()
+        )
         modules = _ModuleLoop(
             request,
             directory,
@@ -2177,6 +2250,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             legacy_signal_origins=legacy_origins,
             prior_workspace=prior_workspace,
             signal_root=effective_signal_root,
+            host_waiting=waiting,
+            host_answered=answered,
         )
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
