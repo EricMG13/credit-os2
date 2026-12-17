@@ -70,19 +70,21 @@ class Register:
 
 
 _ENTRY_FIELDS = {field.name for field in fields(Entry)}
+type _FileId = tuple[int, int]
 
 
-def _path_kind(path: Path, entry: str) -> int:
+def _path_info(path: Path, entry: str) -> tuple[int, _FileId]:
     try:
         info = path.lstat()
     except (FileNotFoundError, ValueError):
         raise RegisterRefused(entry, "path") from None
+    kind = stat.S_IFMT(info.st_mode)
     if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        return stat.S_IFLNK
-    return stat.S_IFMT(info.st_mode)
+        kind = stat.S_IFLNK
+    return kind, (info.st_dev, info.st_ino)
 
 
-def _file_path(folder: Path, name: str, entry: str) -> Path:
+def _file_path(folder: Path, name: str, entry: str) -> tuple[Path, _FileId]:
     parts = name.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise RegisterRefused(entry, "path")
@@ -93,12 +95,13 @@ def _file_path(folder: Path, name: str, entry: str) -> Path:
         raise RegisterRefused(entry, "path")
     for part in parts[:-1]:
         folder = folder / part
-        if _path_kind(folder, entry) != stat.S_IFDIR:
+        if _path_info(folder, entry)[0] != stat.S_IFDIR:
             raise RegisterRefused(entry, "path")
     path = folder / parts[-1]
-    if _path_kind(path, entry) != stat.S_IFREG:
+    kind, identity = _path_info(path, entry)
+    if kind != stat.S_IFREG:
         raise RegisterRefused(entry, "path")
-    return path
+    return path, identity
 
 
 def _read(path: Path, seen: dict[Path, bytes], entry: str) -> bytes:
@@ -121,9 +124,16 @@ def _parse_entry(value: object) -> Entry:
     return entry
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise RegisterRefused("", "register")
+    return members
+
+
 def _entries(raw: bytes) -> list[Entry]:
     try:
-        value: object = json.loads(raw.decode("utf-8"))
+        value: object = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         raise RegisterRefused("", "register") from None
     if not isinstance(value, dict) or value.keys() != {"entries"}:
@@ -139,10 +149,11 @@ def _check_duplicates(entries: list[Entry]) -> None:
     files: set[str] = set()
     notices = {entry.notice_file for entry in entries}
     for entry in entries:
-        if entry.id in ids or entry.file in files or entry.file in notices:
+        folded = entry.file.casefold()
+        if entry.id in ids or folded in files or entry.file in notices:
             raise RegisterRefused(entry.id, "duplicate")
         ids.add(entry.id)
-        files.add(entry.file)
+        files.add(folded)
 
 
 def _check_approval(entry: Entry, approvals: Mapping[str, tuple[str, str]]) -> None:
@@ -159,22 +170,34 @@ def _check_approval(entry: Entry, approvals: Mapping[str, tuple[str, str]]) -> N
         raise RegisterRefused(entry.id, "provenance")
 
 
-def _load_text(folder: Path, entry: Entry, seen: dict[Path, bytes]) -> Text:
+def _load_text(
+    folder: Path,
+    entry: Entry,
+    seen: dict[Path, bytes],
+    text_ids: set[_FileId],
+    notice_paths: dict[_FileId, Path],
+) -> Text:
     suffixes = (".md", ".txt")
     if not entry.file.endswith(suffixes) or not entry.notice_file.endswith(suffixes):
         raise RegisterRefused(entry.id, "path")
-    path = _file_path(folder, entry.file, entry.id)
-    notice_path = _file_path(folder, entry.notice_file, entry.id)
+    path, text_id = _file_path(folder, entry.file, entry.id)
+    notice_path, notice_id = _file_path(folder, entry.notice_file, entry.id)
+    text_seen = text_id in text_ids or text_id in notice_paths
+    if text_seen or text_id == notice_id or notice_id in text_ids:
+        raise RegisterRefused(entry.id, "duplicate")
+    text_ids.add(text_id)
     raw = _read(path, seen, entry.id)
     if hashlib.sha256(raw).hexdigest() != entry.sha256:
         raise RegisterRefused(entry.id, "hash")
-    notice = _read(notice_path, seen, entry.id)
+    notice = _read(notice_paths.setdefault(notice_id, notice_path), seen, entry.id)
+    seen[notice_path] = notice
     if hashlib.sha256(notice).hexdigest() != entry.notice_sha256:
         raise RegisterRefused(entry.id, "notice_hash")
     try:
         return Text(entry, raw.decode("utf-8"), notice.decode("utf-8"))
     except UnicodeDecodeError:
-        raise RegisterRefused(entry.id, "encoding") from None
+        refusal = RegisterRefused(entry.id, "encoding")
+    raise refusal
 
 
 def _check_inventory(folder: Path, seen: dict[Path, bytes]) -> None:
@@ -183,7 +206,7 @@ def _check_inventory(folder: Path, seen: dict[Path, bytes]) -> None:
     while pending:
         for path in sorted(pending.pop().iterdir()):
             name = path.relative_to(folder).as_posix()
-            kind = _path_kind(path, "")
+            kind, _ = _path_info(path, "")
             if path in directories and kind == stat.S_IFDIR:
                 pending.append(path)
             elif path not in seen or kind != stat.S_IFREG:
@@ -194,17 +217,19 @@ def load(
     folder: Path = FOLDER, *, approvals: Mapping[str, tuple[str, str]] = APPROVALS
 ) -> Register:
     """Read the entire register or refuse it at the first failed check."""
-    if _path_kind(folder, "") != stat.S_IFDIR:
+    if _path_info(folder, "")[0] != stat.S_IFDIR:
         raise RegisterRefused("", "path")
-    manifest = _file_path(folder, REGISTER, "")
+    manifest, _ = _file_path(folder, REGISTER, "")
     seen: dict[Path, bytes] = {}
     entries = _entries(_read(manifest, seen, ""))
     _check_duplicates(entries)
 
     texts = []
+    text_ids: set[_FileId] = set()
+    notice_paths: dict[_FileId, Path] = {}
     for entry in entries:
         _check_approval(entry, approvals)
-        texts.append(_load_text(folder, entry, seen))
+        texts.append(_load_text(folder, entry, seen, text_ids, notice_paths))
     _check_inventory(folder, seen)
     return Register(tuple(texts))
 

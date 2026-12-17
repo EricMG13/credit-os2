@@ -156,6 +156,27 @@ def add_duplicate(files: RegisterFiles, field: str) -> None:
     files.write()
 
 
+def alias_text(files: RegisterFiles, variant: str, field: str) -> None:
+    first, second = files.entries[0], files.add_entry("supplement")
+    original = files.folder / first["file"]
+    alias = files.folder / second[field]
+    alias.unlink()
+    if variant == "case":
+        first["file"] = "a.md"
+        original.rename(files.folder / "a.md")
+        alias = files.folder / "A.md"
+        alias.write_bytes(TEXT)
+    elif variant == "hard-link":
+        alias.hardlink_to(original)
+    else:
+        alias = original
+    second[field] = alias.relative_to(files.folder).as_posix()
+    if field == "notice_file":
+        second["notice_sha256"] = first["sha256"]
+        files.approve(second)
+    files.write()
+
+
 SHIPPED_APPROVALS = RefusalCase(
     "shipped-approvals", "approval", lambda files: None, use_shipped_approvals=True
 )
@@ -206,6 +227,16 @@ UNREGISTERED = (
 DUPLICATES = (
     RefusalCase("duplicate-id", "duplicate", lambda files: add_duplicate(files, "id")),
     RefusalCase("duplicate-file", "duplicate", lambda files: add_duplicate(files, "file")),
+    field_case("text-is-own-notice", "duplicate", "notice_file", "reference.md"),
+    *(
+        RefusalCase(f"{variant}-{field}", "duplicate", partial(alias_text, variant, field))
+        for variant, field in (
+            ("case", "file"),
+            ("hard-link", "file"),
+            ("hard-link", "notice_file"),
+            ("same-path", "notice_file"),
+        )
+    ),
 )
 BLANK_PROVENANCE = tuple(
     field_case(f"{field}-{name}", "provenance", field, value)
@@ -238,11 +269,18 @@ def test_t1_shipped_register_is_empty_and_the_notice_is_empty() -> None:
     assert third_party.notice_text(register) == ""
 
 
-def test_t2_an_approved_entry_loads_and_the_notice_names_it(register_files: RegisterFiles) -> None:
+@pytest.mark.parametrize("shared_notice", (False, True), ids=("separate", "shared"))
+def test_t2_an_approved_entry_loads_and_the_notice_names_it(
+    register_files: RegisterFiles, shared_notice: bool
+) -> None:
     import deploy_workflow.iq.third_party
 
     third_party = deploy_workflow.iq.third_party
-    register_files.add_entry("supplement")
+    second = register_files.add_entry("supplement")
+    if shared_notice:
+        (register_files.folder / second["notice_file"]).unlink()
+        second["notice_file"] = register_files.entries[0]["notice_file"]
+        register_files.write()
     register = third_party.load(register_files.folder, approvals=register_files.approvals)
 
     assert [text.entry.id for text in register.texts] == ["reference", "supplement"]
@@ -401,7 +439,16 @@ def test_no_refusal_carries_the_text(
 
 @pytest.mark.parametrize(
     "variant",
-    ("not-json", "no-entries", "unknown-key", "missing-key", "not-text", "id-with-slash"),
+    (
+        "not-json",
+        "no-entries",
+        "unknown-key",
+        "missing-key",
+        "not-text",
+        "id-with-slash",
+        "repeated-entries",
+        "repeated-entry-key",
+    ),
 )
 def test_a_malformed_register_is_refused(register_files: RegisterFiles, variant: str) -> None:
     import deploy_workflow.iq.third_party
@@ -417,6 +464,8 @@ def test_a_malformed_register_is_refused(register_files: RegisterFiles, variant:
         "missing-key": json.dumps({"entries": [incomplete]}),
         "not-text": json.dumps({"entries": [dict(entry, origin=7)]}),
         "id-with-slash": json.dumps({"entries": [dict(entry, id="with/slash")]}),
+        "repeated-entries": '{"entries":[{}],"entries":[]}',
+        "repeated-entry-key": '{"entries":[{"origin":7,' + json.dumps(entry)[1:] + "]}",
     }[variant]
     register_files.manifest.write_text(payload, encoding="utf-8")
 
@@ -466,6 +515,8 @@ def test_text_that_is_not_utf8_is_refused(
     with pytest.raises(third_party.RegisterRefused) as caught:
         third_party.load(register_files.folder, approvals=register_files.approvals)
     assert caught.value.code == "encoding"
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
 
 
 def test_approved_licences_is_apache_only() -> None:
