@@ -3,10 +3,11 @@
 // CP-8 last, selection `explicit`) compared with an earlier custom run of the same modules. No
 // model ran. Overview, Changes, Modules, Forecast and Evidence render from its handoffs; the lead
 // is the module ruling C16 names.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Block, Section, Snapshot } from "./publishedReport";
+import { proofHandoff } from "./report/leads/proof.fixture";
 
 const text = (line: number, value: string): Block => ({
   type: "text",
@@ -51,7 +52,7 @@ const BOTTOM: Record<string, string> = {
 };
 const sha = (name: string) => Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64);
 
-function snapshot(pathway = "custom") {
+function snapshot(pathway = "custom", validation?: Section[]) {
   const output = (folder: string, module: string, key: string) => ({
     id: `${folder}/${module}`,
     run: key,
@@ -61,7 +62,7 @@ function snapshot(pathway = "custom") {
     href: "",
   });
   const folder = "acme-custom";
-  const modules = [...COMPLETED, "CP-8"];
+  const modules = [...COMPLETED, ...(validation ? ["CP-5"] : []), "CP-8"];
   const run = {
     folder,
     issuer: "Acme",
@@ -108,7 +109,7 @@ function snapshot(pathway = "custom") {
   const handoffs = Object.fromEntries(
     modules.map((m) => [
       sha(`${folder}${m}`),
-      m === "CP-8" ? ledger : handoff(BOTTOM[m] ?? "", `${m} is limited to the supplied sources.`),
+      m === "CP-8" ? ledger : moduleHandoff(m, validation),
     ]),
   );
   const model = {
@@ -159,15 +160,26 @@ function snapshot(pathway = "custom") {
   } as unknown as Snapshot;
 }
 
+function moduleHandoff(module: string, validation?: Section[]) {
+  if (module === "CP-5") return validation;
+  const sections = handoff(BOTTOM[module] ?? "", `${module} is limited to the supplied sources.`);
+  if (module === "CP-4") {
+    sections.push(
+      ...proofHandoff("CP-4").sections.filter(({ heading }) => heading === "Capital structure"),
+    );
+  }
+  return sections;
+}
+
 const SNAPSHOT = "/connected/snapshot?run=acme-custom";
 
-function open(hash: string) {
+function open(hash: string, published = snapshot()) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) =>
       Promise.resolve(
         url === SNAPSHOT
-          ? Response.json(snapshot())
+          ? Response.json(published)
           : Response.json({ error: "not found" }, { status: 404 }),
       ),
     ),
@@ -205,6 +217,46 @@ it("Modules opens a chosen module from its handoff", async () => {
   expect(
     await screen.findByText(BOTTOM["CP-4"] ?? "", undefined, { timeout: 10_000 }),
   ).toBeInTheDocument();
+});
+
+const MAP_HEADING = "Map: support and contradiction";
+const supportMap = proofHandoff("CP-5").sections;
+
+it.each<[string, Section[] | undefined]>([
+  ["no published CP-5", undefined],
+  [
+    "published CP-5 without the support map heading",
+    supportMap.filter(({ heading }) => heading !== MAP_HEADING),
+  ],
+])("Covenant Capacity omits the support map link with %s", async (_name, validation) => {
+  open("#modules/CP-4", snapshot("custom", validation));
+  const structure = within(await screen.findByRole("region", { name: "Structure" }));
+  expect(structure.getByRole("link", { name: /Financial foundation/ })).toHaveAttribute(
+    "href",
+    "#modules/CP-1",
+  );
+  expect(structure.queryByRole("link", { name: MAP_HEADING })).toBeNull();
+});
+
+it("Covenant Capacity opens and focuses the published CP-5 support map", async () => {
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  try {
+    open("#modules/CP-4", snapshot("custom", supportMap));
+    const structure = within(await screen.findByRole("region", { name: "Structure" }));
+    fireEvent.click(structure.getByRole("link", { name: MAP_HEADING }));
+    const map = await screen.findByRole("region", { name: "Support and contradiction map" });
+    expect(within(map).getByText("Synthetic A")).toBeVisible();
+    await waitFor(() => {
+      expect(map).toContainElement(document.activeElement as HTMLElement);
+    });
+  } finally {
+    if (scrollIntoView === undefined) Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    else Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoView);
+  }
 });
 
 it("Forecast is published for a custom run, as in Deep", async () => {

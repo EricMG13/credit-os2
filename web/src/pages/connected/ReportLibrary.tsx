@@ -324,8 +324,9 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       {
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
-      }[hash] ?? (namesRecords(hash) ? "module-records" : undefined);
-    const target = section && document.getElementById(section);
+      }[hash] ?? modulePlace(hash);
+    const landmark = section && document.getElementById(section);
+    const target = landmark && root.current?.contains(landmark) ? landmark : null;
     if (suspendedRef.current && ((section && !target) || back !== undefined)) {
       pendingPlace.current = id;
     }
@@ -1247,18 +1248,30 @@ export function ReportReader({ id, mode }: { id: string; mode: Mode }) {
   return <ReportReaderPage key={attempt} id={id} mode={mode} retry={retry} />;
 }
 
-/** A module address after its code: an output index, then `records` and a table title, each optional. */
+function sectionSlot(rest: string[]) {
+  const [kind, id] = rest;
+  return kind === "section" && rest.length === 2 && id && /^[a-z0-9-]+$/.test(id)
+    ? id
+    : undefined;
+}
+
+/** A module's default section, or its output index, records and table, each optional. */
 function moduleAddress(rest: string[]) {
+  if (sectionSlot(rest)) return { records: false };
   const at = rest.indexOf("records");
   const output = at === 0 ? undefined : rest[0];
   if (at === -1) return { output, records: false };
   return { output, records: true, table: tableTitle(rest[at + 1]) };
 }
 
-/** True when the address is a module's and names its records. */
-function namesRecords(hash: string) {
+/** The mounted landmark named by a module address. */
+function modulePlace(hash: string) {
   const { tab, parts } = reportRoute(hash);
-  return tab === "modules" && moduleAddress(parts.slice(1)).records;
+  if (tab !== "modules") return undefined;
+  const rest = parts.slice(1);
+  const slot = sectionSlot(rest);
+  if (slot) return `module-slot-${slot}`;
+  return moduleAddress(rest).records ? "module-records" : undefined;
 }
 
 /** A table title from the address; an escape that is not UTF-8 names no table. */
