@@ -5,7 +5,7 @@ import io
 import logging
 import sqlite3
 from collections.abc import Iterator, Mapping
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from typing import NoReturn
 
 import pytest
@@ -299,3 +299,31 @@ def test_error_frames_logs_type_and_frames_only() -> None:
     assert "Example" not in record
     assert "chained cause" not in record
     assert "ValueError" not in record
+
+
+def test_error_frames_hides_the_error_when_a_handler_fails() -> None:
+    stream = io.StringIO()
+    stream.close()
+    logger = logging.Logger("iq-test")
+    logger.addHandler(logging.StreamHandler(stream))
+    stderr = io.StringIO()
+    previous_raise_exceptions = logging.raiseExceptions
+    try:
+        logging.raiseExceptions = True
+        with redirect_stderr(stderr):
+            try:
+                raise ValueError("Example P https://user:pw@x.example.test/?q=1") from OSError(
+                    2, "missing", "/Users/example/Example P"
+                )
+            except ValueError as error:
+                safelog.error_frames(logger, "outbound write", error)
+    finally:
+        logging.raiseExceptions = previous_raise_exceptions
+
+    diagnostic = stderr.getvalue()
+    assert "--- Logging error ---" in diagnostic
+    assert "closed file" in diagnostic
+    assert "ValueError" in diagnostic
+    assert "Example P" not in diagnostic
+    assert "x.example.test" not in diagnostic
+    assert "/Users/example" not in diagnostic
