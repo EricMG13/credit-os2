@@ -1641,7 +1641,9 @@ def _timeout_completion_indices(records: list[dict[str, Any]]) -> dict[str, int]
         if not isinstance(attempt, str) or not attempt:
             continue
         previous = first.setdefault(attempt, index)
-        if previous != index and _compaction_usd(records[previous]["data"]) != _compaction_usd(data):
+        if previous != index and _compaction_usd(records[previous]["data"]) != _compaction_usd(
+            data
+        ):
             return None
     return first
 

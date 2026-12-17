@@ -336,7 +336,9 @@ def _audit_open_at_last_stop(events: Sequence[dict[str, Any]]) -> bool:
     return False
 
 
-def _event_fields(directory: Path, modules: set[str]) -> dict[str, list[dict[str, str]] | str | None]:
+def _event_fields(
+    directory: Path, modules: set[str]
+) -> dict[str, list[dict[str, str]] | str | None]:
     try:
         events = [raw for raw in read_events(directory / EVENTS) if isinstance(raw, dict)]
     except FileNotFoundError:

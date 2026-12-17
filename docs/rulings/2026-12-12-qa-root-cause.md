@@ -136,7 +136,7 @@ and answer-key rows AK-42 to AK-45 are not built.
   `AGENTS.md`.
 - D653's flag becomes the default only by a later owner ruling on the re-test result (D669).
 
-## Amendment (2026-12-16 — layer-end hybrid QA)
+## Amendment (2026-12-16 — layer-end handoff quality checks)
 
 When D653's pathway flag enables a new hybrid run, it pins one audit per nonempty
 methodology layer (`CP-5QL1` through `CP-5QL4`). Each audit reads its layer's accepted

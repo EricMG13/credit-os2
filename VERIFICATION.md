@@ -4,7 +4,7 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-17 — CP-5 layer audits and parallel-run safeguards (#942)
+## 2026-12-17 — CP-5 handoff quality checks and parallel-run safeguards (#942)
 
 - [Landing record](https://github.com/EricMG13/credit-os2/pull/942) binds the combined patch, independent reviews, cloud gates and browser artifacts to the tested target and candidate.
 - Frozen probes cover late Signal revocation, ambiguous Copilot timeout accounting, hidden audit attribution and predecessor-staged resume. The browser fidelity scope is synthetic accepted output provenance, explicit checker-stop attribution and the legacy run-level stop in Chrome and Edge.

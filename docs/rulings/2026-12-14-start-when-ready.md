@@ -83,7 +83,7 @@ Under the `D1046` hold (`REM-D4`), the owner ruled to revert the default on `mai
 `MODULE_WIDTH = 1` (one module at a time) until a live paid Copilot trial completes, while preserving
 opt-in `--parallel-modules N` and `CREDIT_OS_PARALLEL_MODULES=N` for concurrent execution.
 
-In a layer-hybrid plan, a layer-end QA becomes ready when its last producer is accepted.
+In a layer-hybrid plan, a layer-end handoff quality check is ready when its last producer is accepted.
 It takes one slot under R1, and downstream analysts start as soon as their own producers
 are accepted. CP-5 waits for all audits and their producers. Retained plans and legacy
 per-module hybrid plans run at width one. For eligible host launches, the host-mode
