@@ -381,7 +381,7 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
-    const shortcut = await screen.findByRole("link", { name: "RV book settings" });
+    const shortcut = await screen.findByRole("link", { name: "Market file settings" });
     expect(shortcut).toHaveClass("min-h-8 text-text-link");
     const pathways = screen.getByRole("region", { name: "Configured pathways" });
     expect(within(pathways).getByRole("columnheader", { name: "Pathway" })).toBeVisible();
@@ -391,6 +391,55 @@ describe("AdminConsole", () => {
     expect(within(pathways).getByText("Full credit assessment")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
+  });
+
+  function serveShortcutProfile(profile_type: "admin" | "reader") {
+    return stubRoutes({
+      "/auth/me": () => Response.json({ account: { id: 7, display_name: "Ada", profile_type } }),
+      "/connected/context": () =>
+        Response.json({
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: { gpt: ["balanced", "thorough"] },
+          submission_caps_usd: { credit_snapshot: "30" },
+          run_access: { can_prepare: true, analyst_name: "Eric G" },
+        }),
+    });
+  }
+
+  it("U11-A04 sends hosted Admins directly to Manage accounts when Signal is available", async () => {
+    serveShortcutProfile("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+    await screen.findByRole("heading", { name: "Admin console" });
+    const link = await screen.findByRole("link", { name: "Manage accounts" });
+    expect(link).toBeVisible();
+    expect(link).toHaveAttribute("href", "/signal#/signal/main/settings/accounts");
+  });
+
+  it.each([true, false])(
+    "U11-A04 offers the Market file settings shortcut with Signal=%s",
+    async (signal) => {
+      serveShortcutProfile("admin");
+      render(<ConnectedApp path="/admin" mode="live" signIn signal={signal} />);
+      await screen.findByRole("heading", { name: "Admin console" });
+      const link = await screen.findByRole("link", { name: "Market file settings" });
+      expect(link).toBeVisible();
+      expect(link).toHaveAttribute("href", "/settings#market-file");
+      if (!signal) {
+        expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
+        expect(document.querySelector('a[href^="/signal"]')).toBeNull();
+      }
+    },
+  );
+
+  it("U11-A04 keeps the Admin tools unavailable to a Reader even when Signal is available", async () => {
+    const fetch = serveShortcutProfile("reader");
+    render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Market file settings" })).toBeNull();
+    expect(fetch.mock.calls.map(([address]) => address)).not.toContain("/connected/context");
   });
 
   it("shows Status unavailable and CleanErrorState when /connected/context cannot be read", async () => {
@@ -417,7 +466,7 @@ describe("AdminConsole", () => {
         }),
     });
     render(<ConnectedApp path="/admin" mode="synthetic" signIn signal={false} />);
-    const models = await screen.findByRole("region", { name: "Configured providers and models" });
+    const models = await screen.findByRole("region", { name: "Configured models" });
     expect(
       await within(models).findByText(
         "Default service model routing is active; no custom model overrides are configured.",
@@ -430,7 +479,11 @@ describe("AdminConsole", () => {
 
   it("renders the account sentence at body size (> 14 px) with secondary-ink class (G-18)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    stubRoutes({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+      "/connected/context": () => new Response("{}", { status: 500 }),
+    });
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
     const line = await screen.findByText(/Use the Account menu to see your profile/);
     expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
