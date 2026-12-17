@@ -14,6 +14,12 @@ from deploy_workflow.accounts.store import utc_text
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
 _SAVEPOINT = "iq_chat_write"
+_ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
+_TRANSITIONS = {
+    "saved": ("sending", "failed", "stopped"),
+    "sending": ("streaming", *_ANSWER_ENDS),
+    "streaming": _ANSWER_ENDS,
+}
 
 
 @dataclass(frozen=True)
@@ -356,3 +362,170 @@ def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:
         (session_id,),
     )
     return tuple(pin for row in rows for pin in _pins(row[0]))
+
+
+def _store_state(
+    db: sqlite3.Connection, current: sqlite3.Row, state: str, cause: str | None, at: str
+) -> Message:
+    if state not in _TRANSITIONS.get(current["state"], ()):
+        raise ValueError("Invalid message state transition.")
+    row = db.execute(
+        "UPDATE messages SET state = ?, cause = ? WHERE id = ? RETURNING *",
+        (state, cause, current["id"]),
+    ).fetchone()
+    message = _message(row)
+    if state in _ANSWER_ENDS:
+        rev = db.execute(
+            "UPDATE sessions SET rev = rev + 1 WHERE id = ? RETURNING rev",
+            (message.session_id,),
+        ).fetchone()[0]
+    else:
+        rev = session(db, message.session_id).rev
+    _state_event(db, message, rev, at)
+    return message
+
+
+def set_state(
+    db: sqlite3.Connection,
+    message_id: int,
+    state: str,
+    *,
+    cause: str | None = None,
+    now: datetime,
+) -> Message:
+    """Move a message to an allowed state and record the corresponding event."""
+    at = utc_text(now)
+    with _savepoint(db):
+        current = db.execute(
+            "SELECT id, state FROM messages WHERE id = ?", (message_id,)
+        ).fetchone()
+        if current is None:
+            raise Missing("The message does not exist.")
+        return _store_state(db, current, state, cause, at)
+
+
+def append_text(db: sqlite3.Connection, message_id: int, text: str, *, now: datetime) -> Event:
+    """Append a delta to an answer and record its first transition to streaming."""
+    at = utc_text(now)
+    size = len(text.encode("utf-8"))
+    with _savepoint(db):
+        current = db.execute(
+            """UPDATE messages SET body = body || ?
+                WHERE id = ? AND state IN ('sending', 'streaming')
+                RETURNING id, session_id, state""",
+            (text, message_id),
+        ).fetchone()
+        if current is None:
+            raise ValueError("The message cannot accept a delta.")
+        if current["state"] == "sending":
+            _store_state(db, current, "streaming", None, at)
+        session_id = current["session_id"]
+        add_context(db, session_id, size)
+        return _append_event(db, session_id, (message_id, "delta", text), at)
+
+
+def acquire_generation(db: sqlite3.Connection, message_id: int) -> int | None:
+    """Open a subscription generation for the running, unstopped saved message."""
+    with _savepoint(db):
+        row = db.execute(
+            """UPDATE sessions SET generation = generation + 1
+                WHERE id = (SELECT session_id FROM messages
+                            WHERE id = ? AND state = 'saved' AND stop_requested = 0)
+                RETURNING generation""",
+            (message_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        generation: int = row[0]
+        db.execute("UPDATE messages SET generation = ? WHERE id = ?", (generation, message_id))
+        return generation
+
+
+def publish_sdk_session(
+    db: sqlite3.Connection, message_id: int, generation: int, sdk_session_id: str
+) -> bool:
+    """Save the SDK session id only while its setup still owns the saved message."""
+    updated = db.execute(
+        """UPDATE sessions SET sdk_session_id = ?
+            WHERE generation = ? AND id = (
+                SELECT session_id FROM messages
+                WHERE id = ? AND generation = ? AND state = 'saved' AND stop_requested = 0
+            )""",
+        (sdk_session_id, generation, message_id, generation),
+    )
+    return updated.rowcount == 1
+
+
+def _record_authorisation(db: sqlite3.Connection, row: sqlite3.Row) -> int:
+    count: int = row["host_requests"]
+    db.execute(
+        "INSERT INTO authorisations (hold_id, n, usage_before) VALUES (?, ?, ?)",
+        (row["hold_id"], count, row["usage_events"]),
+    )
+    return count
+
+
+def begin_send(
+    db: sqlite3.Connection, message_id: int, generation: int, cap: int, *, now: datetime
+) -> bool:
+    """Count the first send only under the current generation and before Stop."""
+    at = utc_text(now)
+    with _savepoint(db):
+        row = db.execute(
+            """UPDATE messages SET state = 'sending', host_requests = 1
+                WHERE id = :id AND state = 'saved' AND stop_requested = 0
+                    AND host_requests < :cap AND generation = :generation
+                    AND :generation = (
+                        SELECT generation FROM sessions WHERE id = messages.session_id
+                    )
+                RETURNING *""",
+            {"id": message_id, "generation": generation, "cap": cap},
+        ).fetchone()
+        if row is None:
+            return False
+        _record_authorisation(db, row)
+        message = _message(row)
+        _state_event(db, message, session(db, message.session_id).rev, at)
+        return True
+
+
+def authorise(db: sqlite3.Connection, message_id: int, cap: int) -> int | None:
+    """Count a further request only while the answer is running, unstopped and below cap."""
+    with _savepoint(db):
+        row = db.execute(
+            """UPDATE messages SET host_requests = host_requests + 1
+                WHERE id = ? AND state IN ('sending', 'streaming')
+                    AND stop_requested = 0 AND host_requests < ?
+                RETURNING hold_id, host_requests, usage_events""",
+            (message_id, cap),
+        ).fetchone()
+        if row is None:
+            return None
+        return _record_authorisation(db, row)
+
+
+def request_stop(db: sqlite3.Connection, session_id: str) -> Message | None:
+    """Record Stop on the running message so the runner can finish it."""
+    row = db.execute(
+        """UPDATE messages SET stop_requested = 1
+            WHERE session_id = ? AND state IN (?, ?, ?) RETURNING *""",
+        (session_id, *RUNNING),
+    ).fetchone()
+    return None if row is None else _message(row)
+
+
+def recover(db: sqlite3.Connection, *, now: datetime) -> Recovered:
+    """End unfinished messages at start-up, retaining their bodies and hold ids."""
+    at = utc_text(now)
+    not_sent: list[Message] = []
+    interrupted: list[Message] = []
+    with _savepoint(db):
+        running = db.execute(
+            "SELECT id, state FROM messages WHERE state IN (?, ?, ?) ORDER BY id", RUNNING
+        ).fetchall()
+        for row in running:
+            if row["state"] == "saved":
+                not_sent.append(_store_state(db, row, "failed", "not sent", at))
+            else:
+                interrupted.append(_store_state(db, row, "interrupted", None, at))
+    return Recovered(tuple(not_sent), tuple(interrupted))
