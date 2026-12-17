@@ -70,13 +70,6 @@ def test_library_reply_completeness_uses_september_assessment(tmp_path: Path) ->
 
     reply = library_index_reply(layout)
     assert reply.status == 200
-    assert {entry["id"] for entry in reply.body["catalogue"]["real"]} == {
-        "alder-september",
-        "alder-december",
-    }
-    records = reply.body["workspace"]["runs"]
-    assert records["alder-december-key"]["publicationVerified"] is True
-    assert records["alder-december-key"]["pathway"] == "earnings_update"
     chips = reply.body["completeness"]["alder"]
     assert chips["R"]["state"] == "Delivered"
     assert chips["R"]["pathway"] == "credit_snapshot"

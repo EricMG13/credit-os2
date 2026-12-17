@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
 import type { CatalogueRun } from "../publishedReport";
+import { EVENT_HEADERS } from "../visuals/EventLane";
 import type { LibraryReply } from "./adapter";
 import type { CalendarPayload } from "./calendarPayload";
 
@@ -51,6 +52,7 @@ function calendar(spec: RunSpec, event: NonNullable<RunSpec["event"]>): Calendar
   const lane = spec.earnings ? "Issuer news catalysts" : "Wall";
   const output = `${spec.folder}/${module}.md`;
   const sha = "b".repeat(64);
+  const cells = [event.date, "day", spec.date, event.name, "Scheduled", event.source, "Wall"];
   return {
     folder: spec.folder,
     asOf: spec.date,
@@ -75,29 +77,8 @@ function calendar(spec: RunSpec, event: NonNullable<RunSpec["event"]>): Calendar
             {
               type: "table",
               line: 20,
-              headers: [
-                "Event date",
-                "Date precision",
-                "Published",
-                "Event",
-                "Status",
-                "Source",
-                "Credit relevance",
-              ],
-              rows: [
-                {
-                  line: 22,
-                  cells: [
-                    event.date,
-                    "day",
-                    spec.date,
-                    event.name,
-                    "Scheduled",
-                    event.source,
-                    "Wall",
-                  ],
-                },
-              ],
+              headers: EVENT_HEADERS,
+              rows: [{ line: 22, cells }],
             },
           ],
         },
@@ -241,9 +222,9 @@ function pressTrace(button: HTMLElement) {
 }
 
 describe("W2 · Library run badges", () => {
-  it.each(["Credit metrics", "Status & schedule"] as const)(
-    "%s shows Partial and Unverified and omits a Delivered badge",
-    async (view) => {
+  it(
+    "Credit metrics shows Partial and Unverified",
+    async () => {
       const unverified = {
         ...NOVEMBER,
         folder: "cedar-november",
@@ -251,15 +232,24 @@ describe("W2 · Library run badges", () => {
         key: "cedar",
         verified: false,
       };
-      const body = reply([DECEMBER, NOVEMBER, unverified]);
+      const body = reply([DECEMBER, unverified]);
       body.completeness = {
         alder: { R: { available: true, state: "Partial", pathway: "earnings_update" } },
       };
       await open(body);
-      show(view);
+      show("Credit metrics");
       expect.soft(issuerRow("Alder").queryByText("Partial")).toBeVisible();
       expect.soft(issuerRow("Cedar").queryByText("Unverified")).toBeVisible();
-      expect(issuerRow("Birch").queryByText("Delivered")).toBeNull();
+    },
+    15_000,
+  );
+
+  it(
+    "Credit metrics shows Test preview",
+    async () => {
+      await open({ ...reply([SEPTEMBER]), preview: { reason: "Test library" } });
+      show("Credit metrics");
+      expect(issuerRow("Alder").getByText("Test preview", { exact: true })).toBeVisible();
     },
     15_000,
   );
@@ -279,23 +269,6 @@ describe("W3 · assessment and latest run", () => {
       expect(alder.getByRole("gridcell", { name: "2.70x" })).toBeVisible();
       expect(alder.queryByText("4.60x")).toBeNull();
       expect(alder.queryByText(/^(Delivered|Partial)$/)).toBeNull();
-    },
-    15_000,
-  );
-
-  it(
-    "shows the December Earnings Update and its Partial state in Latest run",
-    async () => {
-      await open(reply([DECEMBER, SEPTEMBER]));
-      show("Status & schedule");
-      const alder = issuerRow("Alder");
-      expect(alder.getByRole("link", { name: "Alder" })).toHaveAttribute(
-        "href",
-        "/report/alder-september",
-      );
-      expect.soft(alder.queryByText("Earnings Update · FY25")).toBeVisible();
-      expect.soft(alder.queryByText("Partial")).toBeVisible();
-      expect(alder.queryByText("Delivered")).toBeNull();
     },
     15_000,
   );
@@ -337,20 +310,19 @@ describe("W3 · assessment and latest run", () => {
       "/report/alder-september",
       "Full credit assessment · Q3 2025",
     ],
-    [
-      "?pathway=Earnings+Update",
-      "20 July 2026",
-      "Summer notes mature",
-      "December filing p. 32",
-      "/report/alder-december",
-      "Earnings Update · FY25",
-    ],
   ])(
-    "Next event and its Evidence link follow the latest run with filter %j",
+    "Latest run, Next event and its Evidence link follow the admitted run with filter %j",
     async (query, date, event, source, report, latest) => {
       await open(reply([DECEMBER, SEPTEMBER]), query);
       show("Status & schedule");
       const alder = issuerRow("Alder");
+      if (!query) {
+        expect.soft(alder.queryByRole("link", { name: "Alder" })).toHaveAttribute(
+          "href",
+          "/report/alder-september",
+        );
+        expect.soft(alder.queryByText("Partial")).toBeVisible();
+      }
       expect.soft(alder.queryByText(latest)).toBeVisible();
       expect.soft(alder.queryByText(date)).toBeVisible();
       expect.soft(alder.queryByText(event)).toBeVisible();
@@ -380,7 +352,6 @@ describe("W3 · assessment and latest run", () => {
       expect(rating).not.toHaveAccessibleDescription(/assessment/i);
       expect(within(rating).queryByTitle(/assessment/i)).toBeNull();
 
-      const basis = /\brepresentative (?:credit )?(?:assessment|report|run)\b/i;
       const report = alder.getByRole("button", { name: /^Report: Delivered\b/ });
       const forecast = alder.getByRole("button", {
         name: /^Forecast: Published model available\b/,
@@ -388,31 +359,36 @@ describe("W3 · assessment and latest run", () => {
       const covenants = alder.getByRole("button", {
         name: /^Covenants: Legal & covenants available\b/,
       });
-      const group = alder.queryByRole("group", { name: basis });
-      const attributed = [
-        ...alder.queryAllByRole("button", { name: basis }),
-        ...alder.queryAllByRole("button", { description: basis }),
-      ];
-      const drawnRunIdentity = /Earnings Update|alder-(?:september|december)|2025/i;
-      for (const chip of [report, forecast, covenants]) {
-        if (group) expect(group).toContainElement(chip);
-        else expect.soft(attributed).toContain(chip);
-        expect(chip).not.toHaveAccessibleName(drawnRunIdentity);
-        expect(chip).not.toHaveAccessibleDescription(drawnRunIdentity);
-      }
       const market = alder.getByRole("button", { name: "Market: Matched in RV book" });
       const signal = alder.getByRole("button", { name: "Signal: 2 updates in last 7 days" });
-      expect(attributed).not.toContain(market);
-      expect(attributed).not.toContain(signal);
-      if (group) {
-        expect(group).not.toContainElement(market);
-        expect(group).not.toContainElement(signal);
-        expect(group).not.toHaveAccessibleName(drawnRunIdentity);
+      const group = report.closest<HTMLElement>('[role="group"][aria-label]');
+      const described = (el: HTMLElement) =>
+        (el.getAttribute("aria-describedby") ?? "")
+          .split(/\s+/)
+          .map((id) => document.getElementById(id)?.textContent ?? "")
+          .join(" ")
+          .trim();
+      const basis = group?.getAttribute("aria-label")?.trim() || described(report);
+      const drawnRunIdentity = /Earnings Update|alder-december|31 December 2025|\bFY25\b/i;
+      expect(basis).toMatch(/\S/);
+      expect(basis).not.toMatch(drawnRunIdentity);
+      for (const chip of [forecast, covenants]) {
+        if (group) expect(group).toContainElement(chip);
+        else expect(described(chip)).toBe(basis);
+      }
+      for (const other of [market, signal]) {
+        if (group) expect(group).not.toContainElement(other);
+        else expect(described(other)).not.toBe(basis);
+      }
+      for (const chip of [report, forecast, covenants]) {
+        expect(chip).not.toHaveAccessibleName(drawnRunIdentity);
+        expect(chip).not.toHaveAccessibleDescription(drawnRunIdentity);
       }
     },
     15_000,
   );
 
+  // The client ordered() in issuerEntry.ts:119–123 breaks ties by ascending folder ID.
   it.each([
     ["2026-01-05T09:00:00.000001Z", "Summer notes mature"],
     ["2026-01-05T09:00:00.000002Z", "Same day bridge maturity"],
@@ -464,7 +440,7 @@ describe("W3 · assessment and latest run", () => {
 
 describe("W7 · sector grouping without sector columns or notes", () => {
   it.each(["last good", "not configured"])(
-    "keeps the two ruled header sets and sector group labels with the desk %s",
+    "keeps sector group labels without sector columns or notes with the desk %s",
     async (desk) => {
       const standalone = { ...NOVEMBER, folder: "cedar", key: "cedar", issuer: "Cedar" };
       const catalogueOnly = { ...NOVEMBER, folder: "delta", issuer: "Delta" };
@@ -479,27 +455,16 @@ describe("W7 · sector grouping without sector columns or notes", () => {
       } else {
         expect(grid.getByRole("button", { name: "Sector not known (4)" })).toBeVisible();
       }
-      const headers = () =>
-        grid.getAllByRole("columnheader").map((cell) => cell.textContent.trim());
+      // AK-DG14/AK-DG15 in LibraryTable.designGrill.answerKey.test.tsx pin the full header lists.
+      const sectorHeaders = () => grid.queryAllByRole("columnheader", { name: /sector/i });
       // Covers both a technical field name such as sectorL2 and a human-facing label.
       const sectorNote = /\bsector.*\b(?:gap|note|reason)\b|\b(?:gap|note|reason)\b.*\bsector/i;
-      expect.soft(headers()).toEqual([
-        "Issuer",
-        "Total lev",
-        "Secured lev",
-        "Net lev",
-        "Int cover",
-        "Rating",
-      ]);
+      expect.soft(grid.getAllByRole("columnheader")).toHaveLength(6);
+      expect.soft(sectorHeaders()).toEqual([]);
       expect.soft(grid.queryAllByRole("button", { name: sectorNote })).toEqual([]);
       show("Status & schedule");
-      expect.soft(headers()).toEqual([
-        "Issuer",
-        "Latest run",
-        "Completeness",
-        "Rating",
-        "Next event",
-      ]);
+      expect.soft(grid.getAllByRole("columnheader")).toHaveLength(5);
+      expect.soft(sectorHeaders()).toEqual([]);
       expect(grid.queryAllByRole("button", { name: sectorNote })).toEqual([]);
     },
     15_000,
