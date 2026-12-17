@@ -13,9 +13,7 @@ import {
 import { card, heading } from "../layout";
 import { PublishedTable } from "../ReportContent";
 import { publishedHref, readerText, type OutputEntry, type PublishedRun } from "../publishedReport";
-import { useShowCosts } from "../costVisibility";
-import { elapsedFigure, spendFigure, stamp } from "../runFigures";
-import { CapBandKey, CapReading, Meter } from "../runMeter";
+import { elapsedFigure, stamp } from "../runFigures";
 import { useResource } from "../useResource";
 
 const EXECUTION: Record<NonNullable<Run["execution"]>, string> = {
@@ -112,20 +110,8 @@ function ResponseProvenance({ value, pathway }: { value?: Run; pathway?: string 
   );
 }
 
-function RunTotals({
-  value,
-  mode,
-  cap,
-  pending,
-}: {
-  value?: Run;
-  mode: Mode;
-  cap: string | number | null;
-  pending: boolean;
-}) {
+function RunTotals({ value, mode, pending }: { value?: Run; mode: Mode; pending: boolean }) {
   const elapsed = value && elapsedFigure(value);
-  const showCosts = useShowCosts();
-  const spend = showCosts && value ? spendFigure(value) : undefined;
   const runType = value?.execution
     ? EXECUTION[value.execution]
     : pending && mode === "synthetic"
@@ -137,7 +123,6 @@ function RunTotals({
       <RunTypeItem value={runType} missing={missing} />
       <ElapsedItem elapsed={elapsed} missing={missing} />
       <DeliveryItem value={value} missing={missing} />
-      {showCosts && <CapUsageItem spend={spend} missing={missing} cap={cap} />}
     </dl>
   );
 }
@@ -176,48 +161,6 @@ function DeliveryItem({ value, missing }: { value?: Run; missing: string }) {
   );
 }
 
-function CapUsageItem({
-  spend,
-  missing,
-  cap,
-}: {
-  spend: ReturnType<typeof spendFigure> | null | undefined;
-  missing: string;
-  cap: string | number | null;
-}) {
-  return (
-    <div className="grid content-start gap-1">
-      <dt className="text-sm text-text-tertiary">Cap usage</dt>
-      <dd className="font-semibold tabular-nums">{spend?.value ?? missing}</dd>
-      <dd>
-        {spend?.bar ? (
-          <div className="cs-cost-meter">
-            <div className="flex items-center gap-2">
-              <Meter
-                value={spend.bar.value}
-                max={spend.bar.max}
-                name={spend.bar.label}
-                valueText={spend.bar.label}
-                limit
-              />
-              <CapReading value={spend.bar.value} max={spend.bar.max} />
-            </div>
-            <CapBandKey />
-            <span className="text-small font-medium text-text-secondary tabular-nums">
-              {spend.bar.label}
-            </span>
-          </div>
-        ) : (
-          <span className="text-sm text-text-tertiary">
-            {spend?.note ??
-              (cap === null ? "Recorded cap unavailable" : `Recorded cap USD ${String(cap)}`)}
-          </span>
-        )}
-      </dd>
-    </div>
-  );
-}
-
 function ModuleRecord({
   group,
   folder,
@@ -237,8 +180,6 @@ function ModuleRecord({
       : synthetic
         ? "Synthetic adapter responses"
         : "Model calls";
-  // A non-admin's record draws no per-call settled amount (spec 6.4, AK-C16).
-  const showCosts = useShowCosts();
   const statusTitle =
     synthetic === null ? "Recorded status" : synthetic ? "Adapter status" : "HTTP status";
   return (
@@ -267,19 +208,14 @@ function ModuleRecord({
           <h4 className="font-semibold">{callsTitle}</h4>
           <PublishedTable
             evidence
+            region
             heading={`${name}: ${callsTitle}`}
             emptyLabel="Not recorded for this call"
             pathway={pathway}
             table={{
               type: "table",
               line: 0,
-              headers: [
-                "Attempt",
-                "Started (UTC)",
-                statusTitle,
-                "Error class",
-                ...(showCosts ? ["Settled USD"] : []),
-              ],
+              headers: ["Attempt", "Started (UTC)", statusTitle, "Error class"],
               rows: group.calls.map((call, line) => ({
                 line,
                 cells: [
@@ -287,7 +223,6 @@ function ModuleRecord({
                   call.started ?? "",
                   call.http_status?.toString() ?? "",
                   call.error_class ?? "",
-                  ...(showCosts ? [call.settled_usd ?? ""] : []),
                 ],
               })),
             }}
@@ -395,12 +330,7 @@ function RunRecordSummary({
           {run.changes.problem}
         </p>
       )}
-      <RunTotals
-        value={value}
-        mode={mode}
-        cap={run.evidence.record.cap}
-        pending={!value && !error}
-      />
+      <RunTotals value={value} mode={mode} pending={!value && !error} />
       {error && (
         <p role="alert" className="text-sm text-text-secondary">
           {error}

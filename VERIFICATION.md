@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Coverage trend controls at narrow desktop widths
+
+- Scope is Coverage → Charts & compare → Overlaid Trends, with the controls open. The browser proof measures horizontal overflow on the controls card independently of page overflow.
+- Chrome on NVIDIA L4 measured 61 px of controls overflow at 1024 px in Light on #824's merge candidate `a839ca8c2`. [Baseline run](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-vplsd?project=credit-os2-ci-gpu-261216)
+- Chrome and Edge on NVIDIA L4 passed the same measurement on `863fee9e6` at 1024, 1280 and 1440 px in Light, Dim and Dark. The chart, controls toggle, issuer picker, and in-card trace cases in the existing browser proof also passed. [Candidate run and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-6hnvl?project=credit-os2-ci-gpu-261216)
+- **Not verified:** Browser widths below 1024 px and browsers outside the Chrome/Edge CI matrix.
+
 ## 2026-12-16 — Interactive Credit Snapshot ICS-10 follow-up
 
 - **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.
@@ -933,3 +940,11 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Named gap:** no Codex seat (owner routed Claude and Gemini only).
 - **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
 - Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
+
+## 2026-12-16 — IQ spec rev 9 and slice 0 plan rev 9 (#868, merged `204f93736`, head `840546613`, base `11cf5fa61`, D1212)
+- **Scope:** docs only: `docs/superpowers/specs/2026-12-14-iq.md` and `docs/superpowers/plans/2026-12-14-iq-slice-0.md`. No code; nothing built or run.
+- **Reviews:** Astra (`gpt-6.3-astra`, high, standard speed) adversarial review of rev 3, then re-reviews of each revision; the final scoped re-review (AW-1) passed with no High or Medium. Fix round 1 was rev 4; the root-cause round (Codex Sol xhigh plan, after Neon quota failed, D1185) was rev 5. Revs 6-9 applied owner grill answers D1187-D1211, not further fix rounds. Owner-accepted risk AV-1 (D1210) is recorded in spec section 18.
+- **Gates:** `checks.yml` 12 of 12 on `840546613`.
+- task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
+- **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
+- Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.
