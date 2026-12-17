@@ -724,6 +724,16 @@ describe("RecoveryStates", () => {
   });
 });
 
+describe("U12-R01 missing page", () => {
+  it.each([false, true])("states no invented cause for the missing address (readOnly=%s)", (readOnly) => {
+    render(<PageNotFound readOnly={readOnly} />);
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/renamed|mistyped/i);
+    expect(screen.getByRole("link", { name: /Library/ })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("link", { name: /Run activity/ }) === null).toBe(readOnly);
+  });
+});
+
 describe("clean-sheet stylesheets", () => {
   it("defines every --cs-* custom property referenced in clean-sheet*.css", () => {
     const stylesDir = path.resolve(import.meta.dirname, "..", "styles");

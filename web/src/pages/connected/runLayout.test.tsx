@@ -618,6 +618,25 @@ describe("Run activity layout", () => {
   });
 });
 
+describe("U12-R02 read-only run screens", () => {
+  it("U12-R02 gives each read-only run screen its own one-time explanation and one Back to Library", () => {
+    const explanations = new Map<string, string>();
+    for (const path of ["/start", "/runs", "/run/20261117-000000-01"]) {
+      render(<ConnectedApp path={path} mode="synthetic" readOnly />);
+      const main = screen.getByRole("main");
+      expect(within(main).getAllByRole("link", { name: "Back to Library" })).toHaveLength(1);
+      // The disabled action is explained once: "read-only preview" is not said twice.
+      expect(within(main).queryAllByText(/read-only preview/i).length).toBeLessThanOrEqual(1);
+      explanations.set(
+        path,
+        [...main.querySelectorAll("p")].map((paragraph) => paragraph.textContent).join("|"),
+      );
+      cleanup();
+    }
+    expect(new Set(explanations.values()).size).toBe(3);
+  });
+});
+
 describe("Run progress: a live run reads as live, and an ended one says where it ended", () => {
   it("pulses the running badge and states when the service last answered, a cue that needs no motion", async () => {
     serve(run);
