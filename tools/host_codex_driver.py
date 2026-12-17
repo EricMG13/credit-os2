@@ -33,7 +33,10 @@ MAX_CANDIDATES = 1000
 MAX_BLOCKS = 4
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
-REQUEST_CLOSING = "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
+REQUEST_CLOSING = (
+    "Write the answer as UTF-8 Markdown at the Answer path, "
+    "then run the same command."
+)
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
