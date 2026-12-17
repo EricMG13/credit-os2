@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, wait
 from dataclasses import replace
 from datetime import date
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_cpos_signal_authority_runtime import CUTOFF, _V, _Ad, _ok, _rt, _seed, _upd
+from test_cpos_signal_authority_runtime import _V, CUTOFF, _Ad, _ok, _rt, _seed, _upd
 
 from deploy_vii.registry import dependencies
 from deploy_vii.registry import plan as plan_modules
@@ -474,15 +475,33 @@ def test_revocation_detected_after_second_interrupt_purges_unpublished_request(
     assert not list(out.glob("requests/CP-1/*/1.request.json"))
 
 
-def _two_revoker_executor(
-    out: Path, root: Path
-) -> tuple[
-    hm.HandoffExecutor,
-    Path,
-    dict[str, int],
-    dict[str, threading.Event],
-    dict[str, threading.Event],
-]:
+def _revoke_worker(
+    db: Path, source_id: int, release: threading.Event, future: Future[tuple[bytes, str]]
+) -> None:
+    _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", source_id)
+    release.set()
+    assert isinstance(future.exception(timeout=5), hc.SignalAuthorityRevoked)
+
+
+def _assert_two_revocation_cleanups(
+    requests: Path, cp0: dict[str, str], purge_calls: list[Path], revoke_second: Callable[[], None]
+) -> None:
+    assert not list((requests / "CP-1").glob("*/1.request.json"))
+    assert list((requests / "CP-1A").glob("*/1.request.json"))
+    assert _snapshot(requests / "CP-0") == cp0
+    first_purge_count = len(purge_calls)
+    assert first_purge_count
+    revoke_second()
+    assert not list((requests / "CP-1A").glob("*/1.request.json"))
+    assert _snapshot(requests / "CP-0") == cp0
+    assert len(purge_calls) > first_purge_count
+
+
+def test_second_revocation_after_interrupted_join_purges_its_own_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, root = tmp_path / "run", tmp_path / "sig"
+    requests = out / "requests"
     db, ids, store_id = _seed(root)
     items = {
         "CP-1": hc.AdmittedSignalItem(ids["n_ok"], "news", "https://ft.com/rss", False, 1, 1),
@@ -490,6 +509,10 @@ def _two_revoker_executor(
     }
     entered = {module: threading.Event() for module in items}
     release = {module: threading.Event() for module in items}
+    futures: dict[str, Future[tuple[bytes, str]]] = {}
+    cp0: dict[str, str] = {}
+    purge_calls: list[Path] = []
+    first, second = KeyboardInterrupt("first interrupt"), KeyboardInterrupt("second interrupt")
 
     def reply(req: tr.TurnRequest, _index: int, _rid: str) -> adapter.AdapterReply:
         module = json.loads(req.messages[1].text)["module_id"]
@@ -508,20 +531,6 @@ def _two_revoker_executor(
         },
         signal_authority_verifier=cpos.make_signal_authority_verifier(root),
     )
-    return executor, db, ids, entered, release
-
-
-def test_second_revocation_after_interrupted_join_purges_its_own_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out, root = tmp_path / "run", tmp_path / "sig"
-    requests = out / "requests"
-    executor, db, ids, entered, release = _two_revoker_executor(out, root)
-    futures: dict[str, Future[tuple[bytes, str]]] = {}
-    cp0: dict[str, str] = {}
-    purge_calls: list[Path] = []
-    first, second = KeyboardInterrupt("first interrupt"), KeyboardInterrupt("second interrupt")
-
     take_off, purge = cpos._ModuleLoop._take_off, cpos._purge_unpublished_on_revocation
 
     def request_files(module: str) -> list[Path]:
@@ -531,8 +540,8 @@ def test_second_revocation_after_interrupted_join_purges_its_own_request(
         loop: cpos._ModuleLoop, board: cpos._Board, pool: cpos._Threads, width: int
     ) -> None:
         take_off(loop, board, pool, width)
-        if entered.keys() <= loop.flights.keys():
-            for module in entered:
+        if items.keys() <= loop.flights.keys():
+            for module in items:
                 futures[module] = loop.flights[module][1]
                 assert entered[module].wait(5), f"{module} did not reach the provider"
                 assert request_files(module)
@@ -541,9 +550,7 @@ def test_second_revocation_after_interrupted_join_purges_its_own_request(
             raise first
 
     def interrupt_join(_pool: cpos._Threads) -> None:
-        _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
-        release["CP-1"].set()
-        assert isinstance(futures["CP-1"].exception(timeout=5), hc.SignalAuthorityRevoked)
+        _revoke_worker(db, ids["n_ok"], release["CP-1"], futures["CP-1"])
         assert not futures["CP-1A"].done()
         raise second
 
@@ -560,18 +567,12 @@ def test_second_revocation_after_interrupted_join_purges_its_own_request(
         with pytest.raises(KeyboardInterrupt) as raised:
             _run_revocation_case(tmp_path, out, executor)
         assert raised.value is second
-        assert not request_files("CP-1")
-        assert request_files("CP-1A")
-        assert _snapshot(requests / "CP-0") == cp0
-        first_purge_count = len(purge_calls)
-        assert first_purge_count
-
-        _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
-        release["CP-1A"].set()
-        assert isinstance(futures["CP-1A"].exception(timeout=5), hc.SignalAuthorityRevoked)
-        assert not request_files("CP-1A")
-        assert _snapshot(requests / "CP-0") == cp0
-        assert len(purge_calls) > first_purge_count
+        _assert_two_revocation_cleanups(
+            requests,
+            cp0,
+            purge_calls,
+            partial(_revoke_worker, db, ids["v_ok"], release["CP-1A"], futures["CP-1A"]),
+        )
     finally:
         for event in release.values():
             event.set()
