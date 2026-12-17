@@ -964,7 +964,7 @@ it.each([
   const entries = railEntries();
   expect(entries.length).toBeGreaterThan(0);
   for (const entry of entries) {
-    const anchor = LABEL_ANCHOR[(entry.textContent ?? "").trim()];
+    const anchor = LABEL_ANCHOR[entry.textContent.trim()];
     if (anchor) expect(document.getElementById(anchor)).not.toBeNull();
     else expect(document.querySelector('[id^="module-section-"]')).not.toBeNull();
   }
