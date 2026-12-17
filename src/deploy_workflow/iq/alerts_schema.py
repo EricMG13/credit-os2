@@ -18,11 +18,11 @@ TABLES = (
 
 SCHEMA: str = """
 CREATE TABLE monitors (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     owner_id INTEGER NOT NULL,
     sheet_id INTEGER NOT NULL,
     idea_id INTEGER NOT NULL,
-    version_n INTEGER NOT NULL CHECK (version_n >= 1),
+    version_n INTEGER NOT NULL CHECK (typeof(version_n) = 'integer' AND version_n >= 1),
     issuer_key TEXT NOT NULL,
     claim_id TEXT NOT NULL,
     feed_id TEXT NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE monitors (
     threshold TEXT NOT NULL,
     set_at TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('active', 'ended')),
-    rev INTEGER NOT NULL CHECK (rev >= 1),
+    rev INTEGER NOT NULL CHECK (typeof(rev) = 'integer' AND rev >= 1),
     ended_by INTEGER,
     ended_at TEXT,
     CHECK ((state = 'ended') = (ended_by IS NOT NULL)),
@@ -42,8 +42,9 @@ CREATE TABLE monitors (
 );
 
 CREATE TABLE monitor_state (
-    monitor_id INTEGER PRIMARY KEY REFERENCES monitors(id),
-    rev INTEGER NOT NULL CHECK (rev >= 0),
+    monitor_id INTEGER PRIMARY KEY REFERENCES monitors(id)
+        CHECK (typeof(monitor_id) = 'integer' AND monitor_id >= 1),
+    rev INTEGER NOT NULL CHECK (typeof(rev) = 'integer' AND rev >= 0),
     last_attempt_at TEXT,
     last_attempt_failed TEXT,
     last_success_at TEXT,
@@ -60,7 +61,7 @@ CREATE TABLE monitor_state (
 );
 
 CREATE TABLE observations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     monitor_id INTEGER NOT NULL REFERENCES monitors(id),
     as_of TEXT NOT NULL,
     value TEXT NOT NULL,
@@ -68,7 +69,7 @@ CREATE TABLE observations (
 );
 
 CREATE TABLE alerts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     monitor_id INTEGER NOT NULL REFERENCES monitors(id),
     kind TEXT NOT NULL CHECK (
         kind IN ('breach_at_set', 'breach_on_return', 'crossed', 'correction', 'no_data')
@@ -95,13 +96,13 @@ CREATE UNIQUE INDEX alerts_one_no_data_per_gap
 ON alerts (monitor_id, gap_expected_at) WHERE kind = 'no_data';
 
 CREATE TABLE receipts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     alert_id INTEGER NOT NULL REFERENCES alerts(id),
     recipient_id INTEGER NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('owner', 'cover')),
     cover_ref INTEGER REFERENCES covers(id),
     state TEXT NOT NULL CHECK (state IN ('new', 'seen')),
-    rev INTEGER NOT NULL CHECK (rev >= 1),
+    rev INTEGER NOT NULL CHECK (typeof(rev) = 'integer' AND rev >= 1),
     created_at TEXT NOT NULL,
     seen_at TEXT,
     decision TEXT CHECK (decision IN ('no_change', 'revise', 'watch')),
@@ -115,7 +116,7 @@ CREATE TABLE receipts (
 );
 
 CREATE TABLE covers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     owner_id INTEGER NOT NULL,
     cover_id INTEGER NOT NULL,
     topic_ids TEXT NOT NULL,
@@ -126,17 +127,17 @@ CREATE TABLE covers (
     set_at TEXT NOT NULL,
     reason TEXT,
     state TEXT NOT NULL CHECK (state IN ('active', 'ended')),
-    rev INTEGER NOT NULL CHECK (rev >= 1),
+    rev INTEGER NOT NULL CHECK (typeof(rev) = 'integer' AND rev >= 1),
     ended_by INTEGER,
     ended_at TEXT,
-    CHECK (cover_id != owner_id),
+    CHECK (typeof(cover_id) = 'integer' AND cover_id != owner_id),
     CHECK (set_by = owner_id OR reason IS NOT NULL),
     CHECK ((state = 'ended') = (ended_by IS NOT NULL)),
     CHECK ((state = 'ended') = (ended_at IS NOT NULL))
 );
 
 CREATE TABLE cover_access (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (typeof(id) = 'integer' AND id >= 1),
     cover_ref INTEGER NOT NULL REFERENCES covers(id),
     actor_id INTEGER NOT NULL,
     action TEXT NOT NULL CHECK (
