@@ -1,5 +1,7 @@
+import { FORECAST_INPUTS } from "../../publishedReport";
+import { forecastHandoff, forecastInput } from "../ForecastRecord";
 import { drawsNothing } from "./read";
-import type { ModuleSlot, ModuleSlotContent } from "./types";
+import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
 
 const PRESENT_MODEL: ModuleSlotContent = {
   presentation: "tile",
@@ -7,16 +9,47 @@ const PRESENT_MODEL: ModuleSlotContent = {
   content: null,
 };
 
-/**
- * Forecast-free slot presence for CP-2G (`moduleSlotRows` / Evidence › What's missing).
- * In `cp2g.tsx`, `forward-model` always returns a non-null tile whenever `!drawsNothing(entry)`.
- */
+export const FORWARD_SLOT = {
+  id: "forward-model",
+  size: "table",
+  label: "Model",
+  title: "Forward model",
+} as const;
+
+/** Resolve presence against the output that actually owns the forecast or retained preview. */
+export function forwardSlotState({ entry, view, run }: Pick<LeadProps, "entry" | "view" | "run">) {
+  if (drawsNothing(entry)) return null;
+  // Evidence can be rendered with a handoff-only view.
+  const published =
+    view.models?.some((model) => forecastHandoff(model, view.entries, run.folder) === entry) ??
+    false;
+  const replay = view.previewForecast;
+  const hasModel =
+    published || (replay?.handoff === entry && replay.forecastDigest === entry.output.sha256);
+  const input = forecastInput(entry);
+  const inputSections = entry.sections.filter(({ heading }) => heading === FORECAST_INPUTS);
+  // The reason belongs to the run's delivered default, even while another saved version is open.
+  const withheld =
+    !hasModel && run.modules?.["CP-2G"]?.default === entry.output.id
+      ? run.forecastWithheld
+      : undefined;
+  return {
+    workspace: hasModel || input !== null,
+    inputLine: input?.line,
+    withheld,
+    unreadable: !hasModel && !input && inputSections.length !== 0,
+    unreadableLine: inputSections.length === 1 ? inputSections[0]?.line : undefined,
+    unfilled: !hasModel && !input && !withheld && inputSections.length === 0,
+  };
+}
+
+/** Slot accounting without importing the Forecast workspace or its charts. */
 export const FORWARD_SLOTS_FOR_GAPS: readonly ModuleSlot[] = [
   {
-    id: "forward-model",
-    size: "table",
-    label: "Model",
-    title: "Forward model",
-    read: (lead) => (drawsNothing(lead.entry) ? null : PRESENT_MODEL),
+    ...FORWARD_SLOT,
+    read: (lead) => {
+      const state = forwardSlotState(lead);
+      return state && { ...PRESENT_MODEL, unfilled: state.unfilled ? true : undefined };
+    },
   },
 ];

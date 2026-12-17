@@ -339,7 +339,7 @@ it("reads the older months-to-empty register with its own qualifier and trace", 
   expect(runway.queryByText(/calculation L7|T2E\.5/i)).toBeNull();
 });
 
-it("uses typed zero as stated, and a typed gap takes precedence over the old runway", () => {
+function withTypedRunway(value: string) {
   const older = tableSection(
     "T2E.6 Months to empty",
     table(
@@ -354,26 +354,57 @@ it("uses typed zero as stated, and a typed gap takes precedence over the old run
       ],
     ),
   );
-  const coverage = (value: string) =>
-    tableSection(
-      "Coverage data",
-      table(
-        90,
-        ["Field", "Period", "Value", "Unit", "Basis"],
-        [["runway in months", "FY2025", value, "months", "Operating cash only."]],
-      ),
-    );
-  const { rerender } = render(liquidityPage(liquidity(BRIDGE, [older, coverage("0")])));
+  const coverage = tableSection(
+    "Coverage data",
+    table(
+      90,
+      ["Field", "Period", "Value", "Unit", "Basis"],
+      [["runway in months", "FY2025", value, "months", "Operating cash only."]],
+    ),
+  );
+  const made = liquidity(BRIDGE, [older, coverage]);
+  return { ...made, output: { ...made.output, sha256: "d".repeat(64) } };
+}
+
+it("uses typed zero as stated, and a typed gap takes precedence over the old runway", () => {
+  const { rerender } = render(liquidityPage(withTypedRunway("0")));
   let runway = within(regionNamed("Cash runway")); // G-6
   expect(runway.getByText("0 months")).toBeVisible();
   expect(runway.queryByText("23.46 months")).toBeNull();
-  rerender(
-    liquidityPage(liquidity(BRIDGE, [older, coverage("Not supplied: no minimum cash assessment")])),
-  );
+  rerender(liquidityPage(withTypedRunway("Not supplied: no minimum cash assessment")));
   runway = within(regionNamed("Cash runway")); // G-6
   expect(runway.queryByText(/0 months|23.46 months/)).toBeNull();
   fireEvent.click(runway.getByRole("button", { name: /Sources/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent(/no minimum cash assessment/i);
+});
+
+it("U15-10 keeps typed zero and its required gap compact beside the expandable bridge", () => {
+  const { rerender } = render(liquidityPage(withTypedRunway("0")));
+  const zero = within(regionNamed("Cash runway"));
+  const source = `/report/run#evidence/run%2FCP-2D~${"d".repeat(64)}-92`;
+  expect(zero.getByText("0 months")).toBeVisible();
+  expect(zero.getByText("FY25")).toBeVisible();
+  expect(zero.getByText("Operating cash only.")).toBeVisible();
+  expect(zero.getByRole("link", { name: "Source for Cash runway" })).toHaveAttribute(
+    "href",
+    source,
+  );
+  expect(zero.queryByText("23.46 months")).toBeNull();
+  expect.soft(zero.queryByRole("button", { name: "Expand Cash runway" })).toBeNull();
+
+  rerender(liquidityPage(withTypedRunway("Not supplied: no minimum cash assessment")));
+  const gap = within(regionNamed("Cash runway"));
+  expect(gap.getByText("No minimum cash assessment")).toBeVisible();
+  expect(gap.queryByText(/0 months|23\.46 months/u)).toBeNull();
+  expect.soft(gap.queryByRole("button", { name: "Expand Cash runway" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand Liquidity bridge" })).toBeVisible();
+  fireEvent.click(gap.getByRole("button", { name: /Sources/ }));
+  const drawer = within(screen.getByRole("dialog"));
+  expect(drawer.getByText("No minimum cash assessment")).toBeVisible();
+  expect(drawer.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    source,
+  );
 });
 
 it("keeps a financing event whose date could not be placed, with its source", () => {

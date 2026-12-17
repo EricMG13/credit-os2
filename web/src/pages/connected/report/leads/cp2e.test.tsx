@@ -566,7 +566,7 @@ it("holds a floating-rate split whose exact stated gross amount conflicts", () =
   expect(debt.getByRole("cell", { name: "USD 900m" })).toBeVisible();
 });
 
-it("G-14: the unhedged share comes from the table the bar's amounts come from, with no Credit Implication column", () => {
+function floatingRateShare() {
   const made = entry(
     "CP-2E",
     [],
@@ -586,10 +586,35 @@ it("G-14: the unhedged share comes from the table the bar's amounts come from, w
       ),
     ],
   );
-  render(macroPage(made));
+  return { ...made, output: { ...made.output, sha256: "e".repeat(64) } };
+}
+
+it("G-14: the unhedged share comes from the table the bar's amounts come from, with no Credit Implication column", () => {
+  render(macroPage(floatingRateShare()));
   const debt = regionNamed(TITLES[1]);
   expect(debt.textContent).toMatch(/Unhedged\s*\$500m\s*·\s*62\.5%/);
   expect(debt.textContent).not.toMatch(/Hedged\s*\$300m[^A-Za-z]{0,12}37\.5%/);
+});
+
+it("U15-11 names the written unhedged share and labels each visible split once", () => {
+  render(macroPage(floatingRateShare()));
+  const debt = within(regionNamed(TITLES[1]));
+  const figure = debt.getByRole("img");
+  expect(figure).toHaveAccessibleName(/Hedged floating-rate debt USD 300m/u);
+  expect(figure).toHaveAccessibleName(/Unhedged floating-rate debt USD 500m/u);
+  expect(debt.getByText("$300m")).toBeVisible();
+  expect(debt.getByText("$500m · 62.5%")).toBeVisible();
+  expect(regionNamed(TITLES[1])).not.toHaveTextContent("37.5%");
+  expect(debt.getByRole("link", { name: `Source for ${TITLES[1]}` })).toHaveAttribute(
+    "href",
+    `/report/run#evidence/run%2FCP-2E~${"e".repeat(64)}-20`,
+  );
+  expect.soft(figure).toHaveAccessibleName(/62\.50?%/u);
+  expect.soft(debt.getAllByText("Hedged", { exact: true })).toHaveLength(1);
+  expect.soft(debt.getAllByText("Unhedged", { exact: true })).toHaveLength(1);
+
+  fireEvent.click(debt.getByRole("button", { name: "Table" }));
+  expect(debt.getByRole("cell", { name: "USD 800m" })).toBeVisible();
 });
 
 it("keeps a hedge with an unplaced date, together with its trace", () => {

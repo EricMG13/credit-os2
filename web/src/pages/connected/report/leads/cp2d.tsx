@@ -85,7 +85,7 @@ function bridgeSlot(lead: LeadProps): ModuleSlotContent | null {
 
 const slots: readonly ModuleSlot[] = [
   { id: "liquidity-bridge", size: "chart", title: TITLE, label: "Bridge", read: bridgeSlot },
-  { id: "cash-runway", size: "chart", title: RUNWAY, label: "Runway", read: runwaySlot },
+  { id: "cash-runway", size: "list", title: RUNWAY, label: "Runway", read: runwaySlot },
   {
     id: "funding-dates",
     size: "list",
