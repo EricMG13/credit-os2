@@ -91,7 +91,7 @@ const AUDIENCES = copy.strings.slice(
 );
 const LIMITATIONS = [
   "Fill a gap. Missing information is shown as missing, never as zero.",
-  "Spend without a limit. A person approves the limit before a run starts.",
+  "Spend without a limit. A person reviews the assessment scope before submitting.",
   "Decide for you. A recommendation stays proposed until an analyst confirms it.",
 ];
 

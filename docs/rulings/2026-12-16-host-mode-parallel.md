@@ -63,7 +63,9 @@ runs are made at width 1 and at width 2 or more and compared.
 
   The owner's words came after the live Caesars `earnings_update` host runs, as the coordinator
   relayed them: width 1 took about 36 minutes, width 2 about 19 and width 4 about 16, and all
-  three accepted 9 of 9 modules. The runs' record is `VERIFICATION.md`'s, not this file's.
+  three accepted 9 of 9 modules. The timings are recorded in
+  [PR #937](https://github.com/EricMG13/credit-os2/pull/937). The summary in `VERIFICATION.md`
+  lists live execution on the integrated head as not verified.
 
 ## What a host run at width above 1 does not prove
 
