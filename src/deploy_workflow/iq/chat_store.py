@@ -16,15 +16,20 @@ _VERSION_KEY = "chat_schema_version"
 _HASH_KEY = "chat_schema_sha256"
 _NOT_THIS_BUILD = "The IQ store does not have this build's chat schema."
 _CANNOT_OPEN = "The IQ store could not be opened."
+_SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
 
 
-def _schema_name(statement: str) -> str:
-    heading = statement.split("(", 1)[0]
-    return heading.split()[-1]
+def _expected_schema() -> dict[tuple[str, str], tuple[str, str | None]]:
+    # SQLite supplies the stored SQL and the implicit indexes created by constraints.
+    with closing(sqlite3.connect(":memory:")) as db:
+        for statement in DDL:
+            db.execute(statement)
+        return {(kind, name): (table, sql) for kind, name, table, sql in db.execute(_SCHEMA_QUERY)}
 
 
-# The DDL uses unqualified, uppercase CREATE statements as stored in sqlite_master.
-_CHAT_SCHEMA = {_schema_name(statement): statement for statement in DDL}
+_CHAT_SCHEMA = _expected_schema()
+_CHAT_NAMES = {name for _, name in _CHAT_SCHEMA}
+_CHAT_TABLES = {name for kind, name in _CHAT_SCHEMA if kind == "table"}
 
 
 def _installed(db: sqlite3.Connection, path: Path) -> bool:
@@ -39,9 +44,13 @@ def _installed(db: sqlite3.Connection, path: Path) -> bool:
         raise store.StoreRefused("unknown_version", "The IQ chat schema version is unknown.")
 
     found = {
-        name.lower(): sql
-        for name, sql in db.execute("SELECT name, sql FROM sqlite_master")
-        if name.lower() in _CHAT_SCHEMA
+        (kind, name): (table, sql)
+        for kind, name, table, sql in db.execute(_SCHEMA_QUERY)
+        if (
+            kind in ("trigger", "view")
+            or name.lower() in _CHAT_NAMES
+            or table.lower() in _CHAT_TABLES
+        )
     }
     if not keys and not found:
         return False
@@ -58,7 +67,7 @@ class ChatStore:
         # Inspect beside an existing journal without replaying it on a refused open.
         journal = any(Path(f"{self._path}{end}").exists() for end in ("-wal", "-shm", "-journal"))
         try:
-            with self._db(mode="ro" if journal else "rw") as db, db:
+            with self._db(mode="ro" if journal else "rw", preserve_wal=True) as db, db:
                 db.execute("BEGIN")
                 if _installed(db, self._path):
                     return
@@ -71,7 +80,8 @@ class ChatStore:
 
     def _install(self) -> None:
         try:
-            with self.write() as db:
+            with self._db(preserve_wal=True) as db, db:
+                db.execute("BEGIN IMMEDIATE")
                 if _installed(db, self._path):
                     return
                 # The backup reads committed rows while this transaction excludes writers.
@@ -86,7 +96,9 @@ class ChatStore:
             raise accounts.StoreError("The IQ chat schema could not be installed.") from None
 
     @contextmanager
-    def _db(self, mode: Literal["ro", "rw"] = "rw") -> Iterator[sqlite3.Connection]:
+    def _db(
+        self, mode: Literal["ro", "rw"] = "rw", *, preserve_wal: bool = False
+    ) -> Iterator[sqlite3.Connection]:
         try:
             store._check_folder(self._path.parent)
             if self._path.is_symlink():
@@ -100,6 +112,9 @@ class ChatStore:
 
         uri = f"{self._path.as_uri()}?mode={mode}"
         with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+            if preserve_wal:
+                # Closing the last connection can checkpoint committed WAL pages after rollback.
+                db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             yield db
