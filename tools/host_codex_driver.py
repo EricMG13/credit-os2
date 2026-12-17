@@ -12,6 +12,7 @@ import os
 import posixpath
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -25,7 +26,8 @@ from fnmatch import fnmatchcase
 from functools import partial
 from itertools import count
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, current_thread, main_thread
+from types import FrameType
 from typing import Any, BinaryIO, overload
 
 PAGE_BYTES = 8192
@@ -39,6 +41,10 @@ HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1
 REQUEST_CLOSING = (
     "Write the answer as UTF-8 Markdown at the Answer path, "
     "then run the same command."
+)
+ANSWER_PARTIAL = ".{attempt}.answer.partial"
+ANSWER_PARTIAL_PATTERN = re.compile(
+    re.escape(ANSWER_PARTIAL).replace(re.escape("{attempt}"), r"[1-9][0-9]*")
 )
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
@@ -466,6 +472,10 @@ def _requests(lines: list[str], directory: Path) -> list[Request]:
             end = lines.index(REQUEST_CLOSING, start + 1, stop)
         except ValueError:
             raise ValueError(f"missing request closing line for {lines[start]}") from None
+        if stop < len(lines) and any(line.strip() for line in lines[end + 1 : stop]):
+            raise ValueError(
+                f"unexpected launcher output between request blocks after {lines[start]}"
+            )
         requests.append(_request("\n".join(lines[start:end]), directory))
 
     if len({request.module for request in requests}) != len(requests):
@@ -1613,15 +1623,19 @@ def _read_answer(path: Path, correction_bundle: Path | None) -> tuple[bytes, str
     return data, source
 
 
+def _open_answer_directory(folder: Path) -> int:
+    return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+
 def _clear_answer_partials(folder: Path) -> None:
     if folder.resolve() != folder:
         raise ValueError(f"launcher request folder changed: {folder}")
-    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = _open_answer_directory(folder)
     try:
         # A stopped driver may leave its temporary name linked to a previous answer.
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         for name in os.listdir(directory):
-            if re.fullmatch(r"\.[1-9][0-9]*\.answer\.partial", name):
+            if ANSWER_PARTIAL_PATTERN.fullmatch(name):
                 info = os.stat(name, dir_fd=directory, follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode):
                     os.unlink(name, dir_fd=directory)
@@ -1633,9 +1647,9 @@ def _save_answer(path: Path, data: bytes) -> None:
     if path.resolve() != path:
         raise ValueError(f"launcher Answer: path changed during the Codex call: {path}")
     attempt = path.name.removesuffix(".response.md")
-    temporary = path.with_name(f".{attempt}.answer.partial")
+    temporary = path.with_name(ANSWER_PARTIAL.format(attempt=attempt))
     # Protect the fixed temporary name from another driver writing the same request.
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    directory = _open_answer_directory(path.parent)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         temporary.unlink(missing_ok=True)
@@ -1975,7 +1989,7 @@ class Driver:
                 child.kill()
 
     def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
-        # Close the start and answer gates before any further interrupt can break the kill loop.
+        # Also close the gates when cleanup starts from a non-signal exception.
         self._interrupted = True
         try:
             while True:
@@ -2025,6 +2039,7 @@ class Driver:
             if registered:
                 self.answer(request, limit, started, batch=batch)
 
+        completed = False
         try:
             for request in requests[:reserved]:
                 started = Event()
@@ -2035,11 +2050,18 @@ class Driver:
             for started in starts:
                 started.wait()
             _wait_batch(futures)
-        except BaseException:
-            self._stop_batch(futures)
-            raise
+            completed = True
         finally:
-            workers.shutdown(wait=False)
+            try:
+                while not completed:
+                    try:
+                        self._stop_batch(futures)
+                        break
+                    except KeyboardInterrupt:
+                        # The next signal can arrive before _stop_batch reaches its retry loops.
+                        continue
+            finally:
+                workers.shutdown(wait=False)
 
         errors = [future.exception(timeout=0) for future in futures]
         errors.extend(ValueError(f"max calls ({limit}) reached") for _ in requests[reserved:])
@@ -2137,6 +2159,29 @@ def _waiting_modules(lines: Sequence[str]) -> list[str]:
     return modules
 
 
+@contextmanager
+def _driver_signals(driver: Driver) -> Iterator[None]:
+    if current_thread() is not main_thread():
+        yield
+        return
+
+    def interrupt(_signum: int, _frame: FrameType | None) -> None:
+        driver._interrupted = True
+        raise KeyboardInterrupt
+
+    previous_int = signal.getsignal(signal.SIGINT)
+    previous_term = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGINT, interrupt)
+        signal.signal(signal.SIGTERM, interrupt)
+        yield
+    finally:
+        try:
+            signal.signal(signal.SIGTERM, previous_term)
+        finally:
+            signal.signal(signal.SIGINT, previous_int)
+
+
 def _drive(args: argparse.Namespace) -> int:
     command = args.launcher[1:]
     if args.launcher[:1] != ["--"] or not command:
@@ -2156,7 +2201,17 @@ def _drive(args: argparse.Namespace) -> int:
             raise ValueError("--restore-all-registers requires an explicit launcher --out")
         scope = _restore_scope(run_directory)
         command.extend(["--register-scope", str(scope)])
-    limit = args.max_calls
+    try:
+        with _driver_signals(driver):
+            return _launch_batches(driver, command, run_directory, args.max_calls)
+    except KeyboardInterrupt:
+        print("host Codex driver: interrupted", file=sys.stderr)
+        return 130
+
+
+def _launch_batches(
+    driver: Driver, command: list[str], run_directory: Path | None, limit: int | None
+) -> int:
     batch = 0
     while True:
         batch += 1
@@ -2179,12 +2234,7 @@ def _drive(args: argparse.Namespace) -> int:
             tasks = _validate_manifest_tasks(modules, record)
             limit = len(tasks) * 3
         requests = _requests(lines, directory)
-        try:
-            failed = driver.answer_batch(requests, limit, batch)
-        except KeyboardInterrupt:
-            print("host Codex driver: interrupted", file=sys.stderr)
-            return 130
-        if failed:
+        if driver.answer_batch(requests, limit, batch):
             return 2
 
 
