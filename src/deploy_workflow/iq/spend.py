@@ -261,11 +261,18 @@ def _all_requests_priced(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
     return count == turn["host_requests"] and previous < events
 
 
+def _has_recorded_usage(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
+    if turn["usage_events"] > 0:
+        return True
+    row = db.execute("SELECT 1 FROM charges WHERE hold_id = ? LIMIT 1", (turn["id"],)).fetchone()
+    return row is not None
+
+
 def _settle_hold(
     db: sqlite3.Connection, turn: sqlite3.Row, at: str, *, forced: bool
 ) -> sqlite3.Row:
     amount = None
-    if turn["host_requests"] == 0:
+    if turn["host_requests"] == 0 and not _has_recorded_usage(db, turn):
         state = "released"
     elif forced or not _all_requests_priced(db, turn):
         state = "unknown"
@@ -689,10 +696,15 @@ class Spend:
             forced = turn["host_requests"] > 0 and (
                 forced_unknown or state == "interrupted" or bool(turn["forced"])
             )
+            month_before = self.month_total(db, turn["account_id"], turn["month"])
             updated = _settle_hold(db, turn, at, forced=forced)
-            self._check_charge(db, updated, at, (updated["month"], None))
+            # Only a settlement checks the month afresh; unknown usage alone opens no stop.
+            before = None if updated["state"] == "settled" else month_before
+            self._check_charge(db, updated, at, (updated["month"], before))
             return _hold(updated)
 
-    def stop(self, db: sqlite3.Connection, session_id: str, *, now: datetime) -> chat.Message | None:
+    def stop(
+        self, db: sqlite3.Connection, session_id: str, *, now: datetime
+    ) -> chat.Message | None:
         """Request Stop inside the caller's write transaction."""
         return chat.request_stop(db, session_id)
