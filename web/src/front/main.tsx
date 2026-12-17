@@ -47,8 +47,10 @@ function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
   const [animationPaused, setAnimationPaused] = useState(false);
-  const [groundVisible, setGroundVisible] = useState(true);
+  const [groundAtToggle, setGroundAtToggle] = useState(true);
+  const [panelAtToggle, setPanelAtToggle] = useState(true);
   const ground = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
   // A field that comes back starts on the symbol. The wide explainer then sends its current picture.
   if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
@@ -57,20 +59,38 @@ function Page() {
   useEffect(() => {
     if (signedIn && !wide) leave();
   }, [signedIn, wide]);
-  // The form can be taller than the window. Keep the short-window toggle clear until the whole
-  // sign-in area has scrolled out, even when the explainer navigation is already visible.
+  // Move the toggle from the form's left gutter to the clear space beside the banner's arrow
+  // once the form has scrolled above it. The explainer uses the ordinary right gutter.
   useEffect(() => {
-    const element = ground.current;
-    if (!wide || signedIn || !element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry) setGroundVisible(entry.isIntersecting);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+    const hero = ground.current;
+    const formPanel = panel.current;
+    if (!wide || signedIn || !hero || !formPanel || typeof IntersectionObserver === "undefined")
+      return;
+    const bottom = getComputedStyle(hero).getPropertyValue("--motion-toggle-bottom").trim();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const setVisible = entry.target === formPanel ? setPanelAtToggle : setGroundAtToggle;
+          setVisible(entry.isIntersecting);
+        }
+      },
+      { rootMargin: `-${bottom} 0px 0px` },
+    );
+    observer.observe(hero);
+    observer.observe(formPanel);
+    return () => {
+      observer.disconnect();
+    };
   }, [wide, signedIn]);
   return (
     <>
-      <main ref={ground} className="ground" data-visible={groundVisible} inert={signedIn}>
+      <main
+        ref={ground}
+        className="ground"
+        data-ground-at-toggle={groundAtToggle}
+        data-panel-at-toggle={panelAtToggle}
+        inert={signedIn}
+      >
         {wide ? (
           <DotField
             picture={picture}
@@ -81,7 +101,7 @@ function Page() {
         ) : (
           <Mark />
         )}
-        <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
+        <div ref={panel} className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
           <SignInPanel
             onSignedIn={() => {
               setSignedIn(true);

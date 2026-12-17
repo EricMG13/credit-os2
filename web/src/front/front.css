@@ -49,6 +49,9 @@ body {
 }
 
 .ground {
+  --motion-toggle-bottom: 112px;
+  --motion-toggle-height: 36px;
+  --front-gutter: max(40px, calc((100% - 1320px) / 2));
   position: relative;
   min-height: 100vh;
   display: flex;
@@ -83,8 +86,9 @@ body {
   display: none;
   position: fixed;
   z-index: 2;
-  inset: 76px max(40px, calc((100% - 1320px) / 2)) auto auto;
-  min-height: 36px;
+  inset: calc(var(--motion-toggle-bottom) - var(--motion-toggle-height)) var(--front-gutter)
+    auto auto;
+  min-height: var(--motion-toggle-height);
   padding: 0 12px;
   border: 1px solid var(--field-border);
   border-radius: 8px;
@@ -99,10 +103,12 @@ body {
   }
 }
 
-@media (max-height: 840px) {
-  .ground[data-visible="true"] .motion-toggle {
-    inset-inline: max(40px, calc((100% - 1320px) / 2)) auto;
-  }
+.ground[data-ground-at-toggle="true"] .motion-toggle {
+  inset-inline-end: calc(var(--front-gutter) + 40px);
+}
+
+.ground[data-panel-at-toggle="true"] .motion-toggle {
+  inset-inline: var(--front-gutter) auto;
 }
 
 .motion-toggle:hover {

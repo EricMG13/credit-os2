@@ -87,20 +87,23 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();
 });
 
-it.each(["passcode", "invite", "invite code"])("finds current hosted access guidance for %s", (query) => {
-  render(<HelpPage signal readOnly={false} />);
+it.each(["passcode", "invite", "invite code"])(
+  "finds current hosted access guidance for %s",
+  (query) => {
+    render(<HelpPage signal readOnly={false} />);
 
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });
-  const access = within(screen.getByRole("region", { name: "Sign-in & local work-PC mode" }));
-  expect(
-    access.getByText(
-      "Use your work email and personal passcode to sign in. An Admin sends your one-time invite and can reset your access.",
-    ),
-  ).toBeVisible();
-  expect(access.getByText(/automatically using the local profile/)).toBeVisible();
-  expect(access.queryByText(/Microsoft/i)).toBeNull();
-  expect(screen.queryByRole("region", { name: "Read an issuer report" })).toBeNull();
-});
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });
+    const access = within(screen.getByRole("region", { name: "Sign-in & local work-PC mode" }));
+    expect(
+      access.getByText(
+        "Use your work email and personal passcode to sign in. An Admin sends your one-time invite and can reset your access.",
+      ),
+    ).toBeVisible();
+    expect(access.getByText(/automatically using the local profile/)).toBeVisible();
+    expect(access.queryByText(/Microsoft/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Read an issuer report" })).toBeNull();
+  },
+);
 
 it("returns only relevant glossary entries for a particular term", () => {
   render(<HelpPage signal readOnly={false} />);
