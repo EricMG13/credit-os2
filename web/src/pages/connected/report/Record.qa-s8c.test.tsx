@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PublishedRun, Snapshot } from "../publishedReport";
-import { AdminCosts } from "../costVisibility.testWrapper";
 import { ReportEvidence } from "./Evidence";
 import type { ForecastModel } from "./ForecastRecord";
 
@@ -36,7 +35,6 @@ function show(deliveredScope: string | undefined, models: Partial<ForecastModel>
       mode="synthetic"
       models={models.map((model) => ({ ...base, ...model })) as ForecastModel[]}
     />,
-    { wrapper: AdminCosts },
   );
   fireEvent.click(screen.getByRole("button", { name: /^Show the run record/u }));
 }
