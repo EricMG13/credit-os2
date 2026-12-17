@@ -287,7 +287,7 @@ export function ConnectedApp({
       label: "Platform overview",
       href: "/landing",
       group: "Destinations",
-      detail: "Workspace readiness & modules",
+      detail: readOnly ? "Published reports and Coverage" : "Published reports and run counts",
     },
     ...(signedIn
       ? [
@@ -296,7 +296,7 @@ export function ConnectedApp({
             label: "Workspace",
             href: "/workspace",
             group: "Destinations" as const,
-            detail: "Executive desk home",
+            detail: "Desk status and destinations",
           },
         ]
       : []),

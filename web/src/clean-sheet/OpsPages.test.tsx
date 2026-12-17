@@ -407,18 +407,15 @@ describe("NotificationsBell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
-    expect(await within(dialog).findByRole("link", { name: "Northbridge Holdco" })).toHaveAttribute(
-      "href",
-      "/run/run-live-1",
-    );
+    const northbridge = await within(dialog).findByRole("link", { name: "Northbridge Holdco" });
+    expect(northbridge).toHaveAttribute("href", "/run/run-live-1");
     expect(within(dialog).getByRole("link", { name: "Harbour Midco" })).toHaveAttribute(
       "href",
       "/run/run-stop-1",
     );
-    expect(within(dialog).getByRole("link", { name: /Open Signal unread feed/ })).toHaveAttribute(
-      "href",
-      "/signal",
-    );
+    const signal = within(dialog).getByRole("link", { name: "Open Signal" });
+    expect(signal).toHaveAttribute("href", "/signal");
+    expect(northbridge.compareDocumentPosition(signal)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBe(
