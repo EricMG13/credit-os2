@@ -49,6 +49,8 @@ def changes(cited: Sequence[Cited], current: Mapping[int, Current]) -> tuple[Cha
         row = current.get(input_id)
         if row is None:
             raise LookupError("Cited input is missing")
+        if row.id != input_id:
+            raise ValueError("Current input identity does not match")
         if row.label != "public":
             raise ValueError("Current input label is invalid")
 
