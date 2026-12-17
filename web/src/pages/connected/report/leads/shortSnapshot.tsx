@@ -296,13 +296,13 @@ function ScreenTile({
                       </>
                     )}
                     {materiality && evidence && " \u00b7 "}
-                    {evidence}
+                    {evidence}{" "}
                   </p>
                 )}
               </div>
               <p className="text-small text-text-secondary">
                 <span className="text-text-tertiary">Next step</span>{" "}
-                <span className="whitespace-pre-wrap">{next}</span>
+                <span className="whitespace-pre-wrap text-text-secondary">{next}</span>
               </p>
             </li>
           );
