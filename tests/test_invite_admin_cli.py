@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-from account_fixtures import make_account
+from account_fixtures import legacy_account, make_account
 from test_invites import (
     PRINTED,
     TRIGGERS,
@@ -241,11 +241,11 @@ def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_id_and_email(
     db = open_store(tmp_path)
     held, *_ = loaded_reader(db, "Ada.Held@Example.org", "Held Person")
     made = make_account(
-        db, "Entra P", "Entra.P@Example.org", now=now(), tenant_id="t", object_id="o"
+        db, "Erin P", "Erin.P@Example.org", now=now(), tenant_id="t", object_id="o"
     )
     write(db, "UPDATE accounts SET email_key=? WHERE id=?", key_of(made.email), made.id)
-    db.close()  # `made` is an Entra identity as the version 3 upgrade leaves it: with its key
-    for typed, who in (("  ADA.held@example.ORG ", held), ("  entra.p@EXAMPLE.org", made)):
+    db.close()  # `made` is a migrated identity with its email key
+    for typed, who in (("  ADA.held@example.ORG ", held), ("  erin.p@EXAMPLE.org", made)):
         ran = invite_admin(monkeypatch, tmp_path / "store", typed, answer="yes\n")
         assert (ran.code, ran.err) == (0, "") and "ignored" not in ran.out
         assert ran.out.endswith(text_of(who.display_name, who.email, ran.out))
@@ -261,14 +261,14 @@ def test_recovery_finds_the_email_by_the_store_rule_and_keeps_name_id_and_email(
 
 
 def test_an_email_held_only_by_an_account_without_a_key_is_a_new_email(tmp_path, monkeypatch):
-    db = open_store(tmp_path)  # Entra sign-in leaves no email_key: such a person is invited afresh
-    # make_account always sets email_key since #781; register_reader (Entra) leaves it NULL.
-    old = store.register_reader(
+    db = open_store(tmp_path)  # A historical row without an email key is invited afresh
+    # Historical rows can have a null email key.
+    old = legacy_account(
         db,
         tenant_id="t",
         object_id="o",
-        name="Entra P",
-        email="Entra.P@Example.org",
+        name="Erin P",
+        email="Erin.P@Example.org",
         given_name=None,
         family_name=None,
         now=now(),
@@ -279,13 +279,13 @@ def test_an_email_held_only_by_an_account_without_a_key_is_a_new_email(tmp_path,
         attempts.mint_device_in(db, old.id, now=now())
     before, snap = rows_of_account(db, old.id), snapshot_rows(db)
     db.close()
-    ran = invite_admin(monkeypatch, tmp_path / "store", "entra.p@example.org", answer="yes\n")
+    ran = invite_admin(monkeypatch, tmp_path / "store", "erin.p@example.org", answer="yes\n")
     assert ran.code == 2 and ran.err.startswith("error:") and "Traceback" not in ran.err
     assert snapshot_rows(open_store(tmp_path)) == snap
-    ran = invite_admin(monkeypatch, tmp_path / "store", "entra.p@example.org", "New Admin")
+    ran = invite_admin(monkeypatch, tmp_path / "store", "erin.p@example.org", "New Admin")
     assert (ran.code, ran.err) == (0, "") and QUESTION not in ran.out
     db = open_store(tmp_path)
-    new = by_email(db, "entra.p@example.org")
+    new = by_email(db, "erin.p@example.org")
     assert (new.id != old.id, new.profile_type, new.display_name) == (True, "admin", "New Admin")
     assert rows_of_account(db, old.id) == before
     assert sessions.session_account(db, session, now=now()) is not None

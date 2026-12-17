@@ -29,7 +29,7 @@ def test_account_reads_email_key_and_passcode_set_at(tmp_path: Path) -> None:
                 "UPDATE accounts SET passcode_hash=?, passcode_salt=?, passcode_set_at=?",
                 (secrets.token_bytes(64), secrets.token_bytes(16), SET_AT.isoformat()),
             )
-        after = store.account_by_identity(db, "t-1", "o-3")
+        after = store.account_by_id(db, 3)
         assert after is not None
         assert (after.email_key, after.passcode_set_at) == ("cy@example.org", SET_AT)
 

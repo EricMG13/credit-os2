@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_fixtures import legacy_account
 
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.signal.briefings import account_key
@@ -393,25 +394,26 @@ def test_k1_2_the_local_row_never_gets_a_key(tmp_path: Path) -> None:
     assert keys == ["x@example.org", None]
 
 
-def test_k1_7_register_reader_and_local_admin_keep_their_identity(tmp_path: Path) -> None:
+def test_k1_7_legacy_reader_and_local_admin_keep_their_identity(tmp_path: Path) -> None:
     db = store.open_db(tmp_path / "store")
     try:
         one = _reader(db, "t-1", "o-1", "Reader One", "one@example.org")
-        assert one.id == _reader(db, "t-1", "o-1", "Reader One", "one@example.org").id
         assert one.identity_key == json.dumps(["t-1", "o-1"], separators=(",", ":"))
         assert one.email_key is None
         assert one.passcode_set_at is None
-        # Entra-made accounts may share an email; their email_key stays null.
+        # Historical accounts may share an email and have no email key.
         shared = [_reader(db, "t-s", f"o-{n}", f"Shared {n}", "Shared@Example.org") for n in (1, 2)]
         assert shared[0].id != shared[1].id
         assert [a.email_key for a in shared] == [None, None]
         assert (
             db.execute("SELECT email_key FROM accounts WHERE id=?", (one.id,)).fetchone()[0] is None
         )
-        assert store.account_by_identity(db, "t-1", "o-1") == one
-        assert store.account_by_identity(db, "t-1", "o-2") is None
+        assert store.account_by_id(db, one.id) == one
+        assert db.execute(
+            "SELECT id FROM accounts WHERE identity_key=?", ('["t-1","o-2"]',)
+        ).fetchone() is None
         quoted = _reader(db, 'q"t', "b\\o", "Quoted", "q@example.org")
-        assert store.account_by_identity(db, 'q"t', "b\\o") == quoted
+        assert store.account_by_id(db, quoted.id) == quoted
         assert account_key(quoted) == signal_key('q"t', "b\\o")
         local = store.ensure_local_admin(db, "Local Admin", now=NOW)
         assert local.id == store.ensure_local_admin(db, "Local Admin", now=NOW).id
@@ -438,7 +440,7 @@ def test_k1_7_ensure_local_admin_finds_a_migrated_local_row(tmp_path: Path) -> N
 
 
 def _reader(db: sqlite3.Connection, tenant: str, obj: str, name: str, email: str) -> store.Account:
-    return store.register_reader(
+    return legacy_account(
         db, tenant_id=tenant, object_id=obj, name=name, email=email,
         given_name=None, family_name=None, now=NOW,
     )  # fmt: skip

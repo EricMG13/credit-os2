@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deploy_workflow.accounts import analyst_names, cli, store
+from deploy_workflow.accounts import analyst_names, cli, invites, store
 
 V1_MIGRATION_SQL_SHA256 = "835fd5acec94fd37d65f6a2eff509292250c2f4c8ad541281199e16d6d8f79c5"
 V1_SCHEMA_HASH = "e7710db6952b270f1b2cc15206e55624421199ba74326c8b7281a50cd9546e3f"
@@ -152,17 +152,15 @@ def test_old_account_constructor_defaults_override_to_none() -> None:
     assert account.analyst_name_override is None
 
 
-def _account(db: sqlite3.Connection, *, name: str = "Eric MG") -> store.Account:
-    return store.register_reader(
+def _account(db: sqlite3.Connection) -> store.Account:
+    account, _ = invites.create_account(
         db,
-        tenant_id="tenant",
-        object_id="object",
         name="Eric Green",
         email="different@example.org",
-        given_name="Eric",
-        family_name="Green",
+        profile_type="reader",
         now=NOW,
     )
+    return account
 
 
 def test_operator_cli_sets_valid_analyst_name_with_shared_rule(tmp_path: Path, capsys) -> None:

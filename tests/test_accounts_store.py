@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from deploy_workflow.accounts import invites
 from deploy_workflow.accounts import store as store_module
 from deploy_workflow.accounts.store import (
     Account,
@@ -21,12 +22,10 @@ from deploy_workflow.accounts.store import (
     StoreError,
     _inside_local_appdata,
     account_by_id,
-    account_by_identity,
     disable_account,
     enable_account,
     list_accounts,
     open_db,
-    register_reader,
     set_profile_type,
 )
 
@@ -48,18 +47,15 @@ def _count(db: sqlite3.Connection) -> int:
 
 
 def _reg(db: sqlite3.Connection, **over: Any) -> Account:
-    """register_reader with the answer key's first identity; `over` replaces any field."""
+    """Create an invited reader through the account administration path."""
     fields: dict[str, Any] = {
-        "tenant_id": "t-1",
-        "object_id": "o-1",
         "name": "A. Kovac",
         "email": "a.kovac@example.org",
-        "given_name": None,
-        "family_name": None,
         "now": T0,
     }
     fields.update(over)
-    return register_reader(db, **fields)
+    account, _ = invites.create_account(db, profile_type="reader", **fields)
+    return account
 
 
 # ---- store ----
@@ -260,50 +256,34 @@ def db(tmp_path: Path):
 
 
 def test_accounts_flow(db: sqlite3.Connection) -> None:
-    a = _reg(db, given_name="Ana", family_name="Kovac")
-    assert a == Account(
-        id=1,
-        identity_key='["t-1","o-1"]',
-        display_name="A. Kovac",
-        email="a.kovac@example.org",
-        given_name="Ana",
-        family_name="Kovac",
-        profile_type="reader",
-        created_at=T0,
-        disabled=False,
+    a = _reg(db)
+    assert (a.id, a.display_name, a.email, a.given_name, a.family_name) == (
+        1, "A. Kovac", "a.kovac@example.org", "A.", "Kovac"
     )
-    b = _reg(
-        db, object_id="o-2", email="a.kovac2@example.org", given_name="Anton", family_name="Kovac"
-    )
+    assert (a.profile_type, a.created_at, a.disabled) == ("reader", T0, False)
+    b = _reg(db, email="a.kovac2@example.org")
     assert b.display_name == "A. Kovac (a.kovac2)" and b.profile_type == "reader"
-    third = _reg(db, object_id="o-3", email="a.kovac2@example.net")
+    third = _reg(db, email="a.kovac2@example.net")
     assert third.display_name == "A. Kovac (a.kovac2@example.net)"
-    with pytest.raises(Conflict):
-        _reg(db, object_id="o-4", email="a.kovac2@example.net")
+    with pytest.raises(invites.EmailInUse):
+        _reg(db, email="a.kovac2@example.net")
     assert _count(db) == 3
-    again = _reg(
-        db, name="Ana Kovac", email="ana@example.org", given_name="Ana", family_name="Kovac"
-    )
-    assert again.id == 1 and again.display_name == "A. Kovac"
-    assert again.email == "a.kovac@example.org"
-    assert _count(db) == 3
-    c = _reg(db, tenant_id="t-2", name="B. Novak", email="b.novak@example.org")
+    c = _reg(db, name="B. Novak", email="b.novak@example.org")
     assert c.id == 4 and c.display_name == "B. Novak"
-    row = db.execute("SELECT given_name, family_name FROM accounts WHERE id=4").fetchone()
-    assert row[0] is None and row[1] is None
-    assert [x.id for x in list_accounts(db)] == [1, 2, 3, 4]
+    single = _reg(db, name="Novak", email="novak@example.org")
+    assert (single.given_name, single.family_name) == (None, None)
+    assert [x.id for x in list_accounts(db)] == [1, 2, 3, 4, 5]
 
 
 def test_empty_local_part_bracket_holds_the_email(db: sqlite3.Connection) -> None:
     _reg(db)
-    b = _reg(db, object_id="o-2", email="@x.org")
-    assert b.display_name == "A. Kovac (@x.org)"
+    assert store_module._display_name(db, "A. Kovac", "@x.org") == "A. Kovac (@x.org)"
 
 
 def test_unprintable_email_refused(db: sqlite3.Connection) -> None:
-    with pytest.raises(StoreError) as err:
+    with pytest.raises(invites.InvalidEmail) as err:
         _reg(db, email="b\x1b[31m@x.org")
-    assert str(err.value) == "the account's email holds characters that cannot be printed"
+    assert str(err.value) == "the email is not a usable sign-in address"
     assert _count(db) == 0
 
 
@@ -311,7 +291,7 @@ def test_name_cleaning(db: sqlite3.Connection) -> None:
     d = _reg(db, name="  Ana\tKovac\u200b \n", email="ana.k@example.org")
     assert d.display_name == "Ana Kovac"
     with pytest.raises(StoreError):
-        _reg(db, object_id="o-9", name="\u200b \t", email="z@example.org")
+        _reg(db, name="\u200b \t", email="z@example.org")
     assert _count(db) == 1
     assert db.in_transaction is False
     other = open_db(Path(db.execute("PRAGMA database_list").fetchone()[2]).parent)
@@ -327,19 +307,12 @@ def test_validation(db: sqlite3.Connection) -> None:
     with pytest.raises(StoreError, match="timezone-aware"):
         _reg(db, now=datetime(2026, 11, 26, 9, 0))
     with pytest.raises(StoreError):
-        _reg(db, tenant_id="")
-    with pytest.raises(StoreError):
-        _reg(db, object_id="  ")
-    with pytest.raises(StoreError):
         _reg(db, email="")
     assert _count(db) == 0
 
 
 def test_lookups(db: sqlite3.Connection) -> None:
     _reg(db)
-    found = account_by_identity(db, "t-1", "o-1")
-    assert found is not None and found.id == 1
-    assert account_by_identity(db, "t-1", "nope") is None
     assert account_by_id(db, 999) is None
     by_id = account_by_id(db, 1)
     assert by_id is not None and by_id.display_name == "A. Kovac"
@@ -382,7 +355,7 @@ def _race(tmp_path: Path, trial: int, calls: list[dict[str, str]]):
         try:
             conn = open_db(folder)
             barrier.wait(timeout=60)
-            out.append(register_reader(conn, given_name=None, family_name=None, now=T0, **kw))
+            out.append(_reg(conn, **kw))
         except BaseException as exc:  # noqa: BLE001 - collected and asserted empty by the caller
             errors.append(exc)
             barrier.abort()  # release the other waiter now instead of after the timeout
@@ -396,35 +369,17 @@ def _race(tmp_path: Path, trial: int, calls: list[dict[str, str]]):
     for t in threads:
         t.join()
     check = open_db(folder)
-    rows = check.execute("SELECT identity_key, display_name FROM accounts").fetchall()
+    rows = check.execute("SELECT email, display_name FROM accounts").fetchall()
     check.close()
     return out, errors, {(r[0], r[1]) for r in rows}, len(rows)
 
 
-def test_race_one_identity(tmp_path: Path) -> None:
-    kw = {
-        "tenant_id": "t-1",
-        "object_id": "o-1",
-        "name": "A. Kovac",
-        "email": "a.kovac@example.org",
-    }
-    for trial in range(20):
-        out, errors, _, count = _race(tmp_path, trial, [kw, kw])
-        assert errors == []
-        assert len({a.id for a in out}) == 1 and len(out) == 2
-        assert count == 1
-
-
 def test_race_one_name(tmp_path: Path) -> None:
     one = {
-        "tenant_id": "t-1",
-        "object_id": "o-1",
         "name": "A. Kovac",
         "email": "a.kovac@example.org",
     }
     two = {
-        "tenant_id": "t-1",
-        "object_id": "o-2",
         "name": "A. Kovac",
         "email": "a.kovac2@example.org",
     }
@@ -433,8 +388,8 @@ def test_race_one_name(tmp_path: Path) -> None:
         assert errors == []
         assert count == 2
         assert names in (
-            {('["t-1","o-1"]', "A. Kovac"), ('["t-1","o-2"]', "A. Kovac (a.kovac2)")},
-            {('["t-1","o-1"]', "A. Kovac (a.kovac)"), ('["t-1","o-2"]', "A. Kovac")},
+            {("a.kovac@example.org", "A. Kovac"), ("a.kovac2@example.org", "A. Kovac (a.kovac2)")},
+            {("a.kovac@example.org", "A. Kovac (a.kovac)"), ("a.kovac2@example.org", "A. Kovac")},
         )
 
 
@@ -636,7 +591,16 @@ def test_linux_unrelated_attributes_open(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def _name(db: sqlite3.Connection, n: int, name: str, email: str) -> str:
-    return _reg(db, object_id=f"n-{n}", name=name, email=email).display_name
+    # This exercises the name fitter with historical names and repeated emails,
+    # which cannot all be entered through the current invitation form.
+    display = store_module._display_name(db, store_module._clean(name), email)
+    db.execute(
+        "INSERT INTO accounts(identity_key, display_name, email, profile_type, created_at)"
+        " VALUES (?, ?, ?, 'reader', ?)",
+        (f"name-test-{n}", display, email, store_module.utc_text(T0)),
+    )
+    db.commit()
+    return display
 
 
 def test_name_three_candidates(db: sqlite3.Connection) -> None:
@@ -767,13 +731,13 @@ def test_enable_account(db: sqlite3.Connection) -> None:
 def test_name_keeps_zero_width_joiners_only(db: sqlite3.Connection) -> None:
     zwnj, zwj, bidi_override, zwsp = (chr(0x200C), chr(0x200D), chr(0x202E), chr(0x200B))
     persian = "\u0646\u0627\u0645" + zwnj + "\u062e\u0627\u0646\u0648\u0627\u062f\u06af\u06cc"
-    kept = _reg(db, object_id="o-p", email="p@example.org", name=persian)
+    kept = _reg(db, email="p@example.org", name=persian)
     assert kept.display_name == persian
-    joined = _reg(db, object_id="o-j", email="j@example.org", name="A" + zwj + "B")
+    joined = _reg(db, email="j@example.org", name="A" + zwj + "B")
     assert joined.display_name == "A" + zwj + "B"
-    bidi = _reg(db, object_id="o-b", email="b@example.org", name="A" + bidi_override + "B")
+    bidi = _reg(db, email="b@example.org", name="A" + bidi_override + "B")
     assert bidi.display_name == "AB"
-    space = _reg(db, object_id="o-z", email="z@example.org", name="C" + zwsp + "D")
+    space = _reg(db, email="z@example.org", name="C" + zwsp + "D")
     assert space.display_name == "CD"
 
 
@@ -781,22 +745,13 @@ def test_name_keeps_zero_width_joiners_only(db: sqlite3.Connection) -> None:
 
 
 def _register(db: sqlite3.Connection, name: str, email: str = "x@example.org") -> Account:
-    return register_reader(
-        db,
-        tenant_id="t-1",
-        object_id=email,
-        name=name,
-        email=email,
-        given_name=None,
-        family_name=None,
-        now=T0,
-    )
+    return _reg(db, name=name, email=email)
 
 
 @pytest.mark.parametrize("name", ["\u200d", "\u200c\u200d", " \u200d "])
 def test_joiner_only_name_is_refused_and_writes_nothing(tmp_path: Path, name: str) -> None:
     db = open_db(tmp_path / "store")
-    with pytest.raises(StoreError, match="the account has no name"):
+    with pytest.raises(invites.InvalidName, match="a name needs 1 to 60 printable characters"):
         _register(db, name)
     assert db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
 

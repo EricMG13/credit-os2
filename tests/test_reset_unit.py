@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_fixtures import legacy_account
 from test_invites import (
     NOW,
     WEEK,
@@ -195,7 +196,7 @@ def test_an_unauthorised_actor_is_refused_as_such_whatever_else_is_wrong(tmp_pat
     ann = make_active(db, "Ann Example", "ann@example.org")
     gone = make_active(db, "Dee Disabled", "dee@example.org")
     store.disable_account(db, gone.id)
-    old = store.register_reader(
+    old = legacy_account(
         db, tenant_id="t", object_id="o", name="Old One", email="old@example.org",
         given_name=None, family_name=None, now=NOW,
     )  # fmt: skip

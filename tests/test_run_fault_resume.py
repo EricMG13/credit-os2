@@ -20,6 +20,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from account_fixtures import make_account
 from inbox_fixtures import HERE, layout, pump, settings, status
 from test_cpos_launch import ISSUER, context_file, issuer_folder
 
@@ -1331,15 +1332,9 @@ def _mint_account(
     db = store.open_db(accounts_dir)
     try:
         now = datetime.now(UTC)
-        acct = store.register_reader(
-            db,
-            tenant_id="tenant-1",
-            object_id=object_id,
-            name=f"{given_name} {family_name}",
-            email=f"{object_id}@example.com",
-            given_name=given_name,
-            family_name=family_name,
-            now=now,
+        acct = make_account(
+            db, f"{given_name} {family_name}", f"{object_id}@example.com",
+            given_name=given_name, family_name=family_name, now=now,
         )
         if profile_type != "reader":
             store.set_profile_type(db, acct.id, profile_type)

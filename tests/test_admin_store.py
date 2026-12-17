@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_fixtures import legacy_account
 from test_invites import (
     BEN,
     NOW,
@@ -33,11 +34,11 @@ PUBLIC_KEYS = {"id", "display_name", "profile_type", "disabled", "signed_in_at"}
 ADMIN_KEYS = PUBLIC_KEYS | {"email", "state", "invite_expires_at"}
 
 
-def entra(db: sqlite3.Connection, number: int = 1) -> store.Account:
+def legacy_reader(db: sqlite3.Connection, number: int = 1) -> store.Account:
     """An account of today's kind: no sign-in email, no passcode."""
-    return store.register_reader(
-        db, tenant_id="t-1", object_id=f"o-{number}", name=f"Entra {number}",
-        email=f"entra{number}@example.org", given_name=None, family_name=None, now=NOW,
+    return legacy_account(
+        db, tenant_id="t-1", object_id=f"o-{number}", name=f"Reader {number}",
+        email=f"reader{number}@example.org", given_name=None, family_name=None, now=NOW,
     )  # fmt: skip
 
 
@@ -144,7 +145,7 @@ def test_reset_errors_come_in_the_stated_order_and_change_nothing(tmp_path: Path
     db = open_store(tmp_path)
     admin = make_active(db, "Ada Admin", "ada@example.org", "admin")
     local = store.ensure_local_admin(db, "Local Admin", now=NOW)  # an Admin with no sign-in email
-    unusable, disabled_unusable = entra(db, 1), entra(db, 2)
+    unusable, disabled_unusable = legacy_reader(db, 1), legacy_reader(db, 2)
     store.disable_account(db, disabled_unusable.id)
     disabled = make_active(db, "Dee Disabled", "dee@example.org")
     store.disable_account(db, disabled.id)
@@ -249,7 +250,7 @@ def test_the_directory_has_todays_keys_unless_a_time_is_handed_in(tmp_path: Path
     db = open_store(tmp_path)
     ann = make_active(db, "Ann Example", "ann@example.org")
     ben, _ = invite_ben(db)
-    entra(db)
+    legacy_reader(db)
     store.ensure_local_admin(db, "Local Admin", now=NOW)
     plain = store.account_directory(db)
     assert len(plain) == 4 and all(set(row) == PUBLIC_KEYS for row in plain)
@@ -270,7 +271,7 @@ def test_states_and_the_admin_fields_are_computed_against_the_time_handed_in(
     ben, _ = invite_ben(db)
     dee = make_active(db, "Dee Disabled", "dee@example.org")
     store.disable_account(db, dee.id)
-    old = entra(db)
+    old = legacy_reader(db)
     local = store.ensure_local_admin(db, "Local Admin", now=NOW)
     expires = store.utc_text(NOW + WEEK)
 
@@ -311,7 +312,7 @@ def test_the_admin_actions_return_the_admin_fields_only_when_given_a_time(tmp_pa
 
 def test_todays_accounts_keep_signing_in_and_their_directory_answer(tmp_path: Path) -> None:
     db = open_store(tmp_path)
-    old = entra(db)
+    old = legacy_reader(db)
     assert (old.email_key, old.passcode_set_at) == (None, None)
     token = sessions.mint_session(db, old.id, now=NOW)
     assert sessions.session_account(db, token, now=LATER) == old
