@@ -65,16 +65,13 @@ async function open(body: object, expand = true) {
 const runSectorText = () => screen.queryAllByText(/Run sector/);
 
 describe("S5-T5d-e key: run sector for an issuer the RV book does not hold", () => {
-  it("1: configured desk, no RV book row: Run sector drawn once; L1 and L2 read Unclassified", async () => {
+  it("1: configured desk, no RV row: Run sector drawn once; grouped Unclassified", async () => {
     await open(
       reply("configured", { ...UNCLASSIFIED, sectorReason: NO_ROW }, "Industrial Machinery"),
     );
     expect(screen.getAllByText("Run sector: Industrial Machinery")).toHaveLength(1);
     expect(runSectorText()).toHaveLength(1);
-    const row = screen.getByRole("rowheader", { name: /Zephyr Quill Holdings/ }).closest("tr");
-    if (!row) throw new Error("issuer row not drawn");
-    const cells = Array.from(row.querySelectorAll("td")).map((cell) => cell.textContent.trim());
-    expect(cells.filter((text) => text.startsWith("Unclassified"))).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Unclassified (1)" })).toBeVisible();
   });
 
   it("2: last good desk: Run sector still drawn", async () => {

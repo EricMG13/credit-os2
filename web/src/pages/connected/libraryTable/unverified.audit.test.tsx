@@ -2,7 +2,7 @@
  * Audit S1.4 (E-LB-04, D146), answer key SPEC-targets.md `### LB-024`.
  * Expected texts are literals written from the SPEC, not from the code.
  */
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
 
@@ -74,7 +74,8 @@ const chipOf = (row: HTMLElement, word: string) => within(row).getByText(word);
 
 it("E-LB-04: Unverified uses amber partial style and Delivered omits its pill", async () => {
   render(<ReportLibrary />);
-  const box = await screen.findByRole("region", { name: "Library" });
+  fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+  const box = screen.getByRole("region", { name: "Library" });
   const rowOf = (name: string) => within(box).getByText(name).closest("tr") as HTMLElement;
   const partial = chipOf(rowOf("India Part"), "Partial");
   for (const name of ["Foxtrot Unver", "Hotel Scope"]) {
@@ -88,7 +89,8 @@ it("E-LB-04: Unverified uses amber partial style and Delivered omits its pill", 
 
 it("uses the amber run-state tone for Partial and omits Delivered pills", async () => {
   render(<ReportLibrary />);
-  const box = await screen.findByRole("region", { name: "Library" });
+  fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+  const box = screen.getByRole("region", { name: "Library" });
   const alpha = within(box).getByText("Alpha Verified").closest("tr") as HTMLElement;
   expect(within(alpha).queryByText("Delivered")).toBeNull();
   const india = within(box).getByText("India Part").closest("tr") as HTMLElement;
