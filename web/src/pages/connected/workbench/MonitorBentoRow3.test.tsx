@@ -175,7 +175,7 @@ it("gives the heatmap the whole row when the scorecard is suppressed", async () 
   const card = await screen.findByRole("region", { name: "Credit Score × Valuation" });
   expect(card.parentElement).toHaveClass("grid-cols-1");
   expect(screen.queryByRole("region", { name: "Fundamental credit" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Expand Credit Score × Valuation" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Expand Credit Score × Valuation" })).toBeVisible();
 });
 
 it("uses every query page, shows the 17 factors and withholds means below three scores", async () => {
@@ -187,11 +187,15 @@ it("uses every query page, shows the 17 factors and withholds means below three 
     [...sample.slice(0, 2), ...bulk, sample[2]].map((row) => ({ ...row, runSector: "Technology" })),
   );
   const card = await screen.findByRole("region", { name: "Fundamental credit" });
+  expect(within(card).getByText("n = 201")).toBeVisible();
+  expect(within(card).getAllByRole("listitem")).toHaveLength(6);
+  expect(within(card).queryByText(/computed/i)).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: "Expand Fundamental credit" }));
   const factors = within(card).getAllByRole("listitem");
   expect(factors).toHaveLength(17);
-  expect(factors[0]).toHaveTextContent("Scale3.33 computed3 / 201");
-  expect(factors[3]).toHaveTextContent("Technology2.18 computed40 / 201");
-  expect(factors[7]).toHaveTextContent("Liquidity–2 / 201");
+  expect(factors[0]).toHaveTextContent("Scale2–53.333 / 201");
+  expect(factors[3]).toHaveTextContent("Technology2–32.1840 / 201");
+  expect(factors[7]).toHaveTextContent("Liquidity1–5–2 / 201");
   expect(specs[1]).toMatchObject({ snapshotRevision: "rev", page: { offset: 200, limit: 200 } });
 });
 
@@ -206,7 +210,8 @@ it("excludes Unverified and Test preview runs from sector means and denominator"
   const states = ["Delivered", "Delivered", "Unverified", "Test preview"];
   mount(states.map((runState, i) => ({ key: String(i), runState, factors: { Scale: i + 1 } })));
   const card = await screen.findByRole("region", { name: "Fundamental credit" });
-  expect(within(card).getAllByRole("listitem")[0]).toHaveTextContent("Scale–2 / 2");
+  expect(within(card).getByText("n = 2")).toBeVisible();
+  expect(within(card).getAllByRole("listitem")[0]).toHaveTextContent("Scale–");
 });
 
 it("keeps an expanded card open on Escape while a dialog without aria-modal is open", () => {

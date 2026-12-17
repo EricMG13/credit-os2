@@ -16,6 +16,7 @@ import {
   resolveField,
   resolveRvQuote,
   rvFieldKey,
+  rvLegacyMeta,
   setRvQuoteOverride,
   type ResolvedField,
   type RvField,
@@ -71,11 +72,6 @@ const figure = (row: Row, slot: (typeof SLOTS)[number]): string | null => {
   if (slot === "Ratings") return f[slot] ?? f["Rating"] ?? f["Rating bucket"] ?? null;
   return f[slot] ?? null;
 };
-
-const legacyOf = (row: Row, legacyIndex: number | undefined): RvLegacyMeta | null =>
-  legacyIndex === undefined
-    ? null
-    : { name: row.name, figi: row.figures["FIGI"] ?? "", legacyIndex };
 
 function points(
   inputs: Readonly<Record<string, string>>,
@@ -142,14 +138,19 @@ export function RelativeValueSection({
     />
   );
   const line = (row: Row, group: RvGroup, className: string, index = 0, legacyIndex?: number) => {
-    const legacy = legacyOf(row, legacyIndex);
+    const legacy = legacyIndex === undefined ? null : rvLegacyMeta(row, legacyIndex);
     const bid = resolveRvQuote(analyst.inputs, group, index, "bid", row.bid, legacy);
     const ask = resolveRvQuote(analyst.inputs, group, index, "ask", row.ask, legacy);
     const quoteOverridden = bid.overridden || ask.overridden;
     const mid = computeEffectiveMid(bid.effective, ask.effective, row.mid, quoteOverridden);
-    const showComputed =
-      mid.mid !== null &&
-      (mid.computed || (!quoteOverridden && traceById[row.traceId]?.kind === "computed"));
+    const baselineComputed =
+      !quoteOverridden && mid.mid !== null && traceById[row.traceId]?.kind === "computed";
+    const quoteSource =
+      bid.overridden && ask.overridden
+        ? "analyst quotes"
+        : bid.overridden
+          ? "analyst bid and run ask"
+          : "run bid and analyst ask";
     const term = (labelPrefix: string, f: RvField, width: string, baseline: string | null) => (
       <EditableText
         label={`${labelPrefix} ${row.name}`}
@@ -171,15 +172,21 @@ export function RelativeValueSection({
             {term(slot, SLOT_META[slot][0], SLOT_META[slot][1], figure(row, slot))}
           </td>
         ))}
-        <td className="px-2 text-right tabular-nums">
+        <td
+          className={`px-2 text-right tabular-nums ${mid.computed ? "text-pastel-amber-ink" : ""}`}
+        >
           {orDash(mid.mid)}
-          {showComputed && <span className="ml-1 text-xs text-text-secondary">computed</span>}
+          {mid.computed && <span className="ml-1 text-xs">computed from {quoteSource}</span>}
+          {baselineComputed && <span className="ml-1 text-xs text-text-secondary">computed</span>}
         </td>
         <td className="px-2">{quoteBox(row, group, index, "bid", bid, legacy)}</td>
         <td className="px-2">{quoteBox(row, group, index, "ask", ask, legacy)}</td>
         {edit && (
           <td className="pl-2">
-            <TraceButton traceId={row.traceId} label={row.name} />
+            <TraceButton
+              traceId={row.traceId}
+              label={quoteOverridden ? `${row.name} run baseline` : row.name}
+            />
           </td>
         )}
       </tr>
