@@ -58,3 +58,18 @@ describe("IssuersSection's issuer form and the Library link (R17-29, R17-35)", (
     expect(request[0].body).toEqual({ name: "Gamma Corp", aliases: [], cik: null });
   });
 });
+
+describe("U21-12 the issuer row states only the evidence it has", () => {
+  it("U21-12 reads `AI questioned X of Y matches` for the stored counts", () => {
+    const counted = { ...ISSUER, aiMatch: { checked: 5, doubted: 2 } } satisfies SignalSettingsIssuer;
+    render(<IssuersSection issuers={[counted]} filings={null} />);
+    expect(screen.getByText("AI questioned 2 of 5 matches")).toBeVisible();
+    expect(document.body.textContent).not.toContain("doubted by AI");
+  });
+
+  it("U21-12 draws no AI line where no matched story was checked", () => {
+    const none = { ...ISSUER, aiMatch: { checked: 0, doubted: 0 } } satisfies SignalSettingsIssuer;
+    render(<IssuersSection issuers={[none]} filings={null} />);
+    expect(screen.queryByText(/AI questioned/)).toBeNull();
+  });
+});

@@ -61,6 +61,63 @@ it.each([
   expect(active.queryByText("Nothing material")).toBeNull();
 });
 
+async function showRun(status: string, error_code: string | null, result: unknown) {
+  const server = serve(currentWith());
+  server.replies.set(LIST, listed);
+  server.replies.set(DETAIL, () =>
+    Response.json({
+      ...record,
+      runs: [
+        {
+          id: "202",
+          briefing_id: record.id,
+          triggered_by: "Mara L",
+          status,
+          created_at: "2026-12-05T10:01:00Z",
+          finished_at: "2026-12-05T10:03:00Z",
+          error_code,
+          withheld: false,
+          result,
+        },
+      ],
+    }),
+  );
+  showLive("#/signal/main/briefings");
+  await screen.findByRole("heading", { name: record.name });
+  return panel();
+}
+
+it("U21-06 reads a completed run headline, summary, then source lanes, then cited stories", async () => {
+  const active = await showRun("completed", null, {
+    headline: "Refinancing window reopens for single-B issuers",
+    executive_summary: "Spreads tightened across the desk's names.",
+    lanes_status: { archive: "searched", vendor_email: "empty" },
+    citations: [{ id: 1, title: "Harbour Wire story", source: "Harbour Wire" }],
+  });
+  const headline = await active.findByRole("heading", {
+    name: "Refinancing window reopens for single-B issuers",
+  });
+  const summary = active.getByText("Spreads tightened across the desk's names.");
+  const lanes = active.getByLabelText("Briefing lanes");
+  const cited = active.getByRole("heading", { name: "Cited stories" });
+  const follows = (first: Element, second: Element) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(follows(headline, summary)).toBe(true);
+  expect(follows(summary, lanes)).toBe(true);
+  expect(follows(lanes, cited)).toBe(true);
+});
+
+it("U21-06 leads a failed run with a readable next action before its error code", async () => {
+  const active = await showRun("failed_model", "model_timeout", null);
+  const alert = await active.findByRole("alert");
+  const text = alert.textContent ?? "";
+  const action = text.search(/try again|run (?:the briefing |it )?again|retry/iu);
+  const code = text.indexOf("model_timeout");
+  expect(action).toBeGreaterThanOrEqual(0);
+  expect(code).toBeGreaterThan(action);
+  expect(text).not.toMatch(/^Briefing run failed \(/u);
+});
+
 it("clears the selected details when a successful refresh reports an empty list", async () => {
   const server = serve(currentWith());
   server.replies.set(LIST, listed);
