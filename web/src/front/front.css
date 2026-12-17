@@ -99,6 +99,12 @@ body {
   }
 }
 
+@media (max-height: 840px) {
+  .ground[data-visible="true"] .motion-toggle {
+    inset-inline: max(40px, calc((100% - 1320px) / 2)) auto;
+  }
+}
+
 .motion-toggle:hover {
   color: var(--ink);
 }

@@ -1,17 +1,7 @@
 import { at } from "../field/scenes/grid";
 import { STEP_LANES } from "../field/scenes/lanes";
 import { Closing } from "./Closing";
-import {
-  AI_TITLE,
-  AUDIENCE,
-  FLOW_TITLE,
-  HEADLINE,
-  LANES,
-  LEAD,
-  NAV,
-  STAGES,
-  STEPS,
-} from "./copy";
+import { AI_TITLE, AUDIENCE, FLOW_TITLE, HEADLINE, LANES, LEAD, NAV, STAGES, STEPS } from "./copy";
 import { Parts } from "./Parts";
 import { Trace } from "./Trace";
 

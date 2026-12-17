@@ -87,7 +87,7 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();
 });
 
-it.each(["passcode", "invite"])("finds current hosted access guidance for %s", (query) => {
+it.each(["passcode", "invite", "invite code"])("finds current hosted access guidance for %s", (query) => {
   render(<HelpPage signal readOnly={false} />);
 
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });

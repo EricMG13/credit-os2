@@ -1739,9 +1739,9 @@ async function proveNarrow(page, name) {
   for (const label of diagramOnly) {
     check(`illustration label "${label}" is absent`, 0, await visibleText(root, label).count());
   }
-  const linkHeights = await root.locator(".chapter-links a").evaluateAll((links) =>
-    links.map((link) => link.getBoundingClientRect().height),
-  );
+  const linkHeights = await root
+    .locator(".chapter-links a")
+    .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
   check("each chapter link is at least 32 px tall", true, Math.min(...linkHeights) >= 32);
   const layout = await root.evaluate((element) => {
     const sections = [...element.querySelectorAll(":scope > section")];

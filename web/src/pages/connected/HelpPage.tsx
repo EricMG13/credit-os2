@@ -176,7 +176,7 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     {
       id: "help-access",
       title: "Sign-in & local work-PC mode",
-      keywords: `account settings role ${HOSTED_ACCESS} ${LOCAL_ACCESS}`.toLowerCase(),
+      keywords: `account settings role invite code ${HOSTED_ACCESS} ${LOCAL_ACCESS}`.toLowerCase(),
       render: () => (
         <div className="max-w-prose space-y-2 text-body text-text-secondary">
           <p>{HOSTED_ACCESS}</p>
@@ -187,7 +187,8 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     {
       id: "help-glossary",
       title: GLOSSARY_TITLE,
-      keywords: glossary.map((item) => `${item.term} ${item.detail}`)
+      keywords: glossary
+        .map((item) => `${item.term} ${item.detail}`)
         .join(" ")
         .toLowerCase(),
       render: () => (

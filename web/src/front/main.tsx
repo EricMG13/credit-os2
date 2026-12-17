@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
+import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./theme.css";
 import "./front.css";
@@ -47,6 +47,8 @@ function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
   const [animationPaused, setAnimationPaused] = useState(false);
+  const [groundVisible, setGroundVisible] = useState(true);
+  const ground = useRef<HTMLElement>(null);
   const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
   // A field that comes back starts on the symbol. The wide explainer then sends its current picture.
   if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
@@ -55,9 +57,20 @@ function Page() {
   useEffect(() => {
     if (signedIn && !wide) leave();
   }, [signedIn, wide]);
+  // The form can be taller than the window. Keep the short-window toggle clear until the whole
+  // sign-in area has scrolled out, even when the explainer navigation is already visible.
+  useEffect(() => {
+    const element = ground.current;
+    if (!wide || signedIn || !element || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setGroundVisible(entry.isIntersecting);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [wide, signedIn]);
   return (
     <>
-      <main className="ground" inert={signedIn}>
+      <main ref={ground} className="ground" data-visible={groundVisible} inert={signedIn}>
         {wide ? (
           <DotField
             picture={picture}

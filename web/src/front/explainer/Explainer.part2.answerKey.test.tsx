@@ -743,7 +743,10 @@ function expectNarrow(root: HTMLElement) {
       lists.some((item) => item.includes(line)),
       line,
     ).toBe(true);
-  expectTexts(root, ALL_WORDS.filter((word) => !DIAGRAM_ONLY.includes(word)));
+  expectTexts(
+    root,
+    ALL_WORDS.filter((word) => !DIAGRAM_ONLY.includes(word)),
+  );
   expect(
     within(chapterIn(root, "trace")).getByRole("table", { name: "Illustrative figures, $m" }),
   ).toBeVisible();
