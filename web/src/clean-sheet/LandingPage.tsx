@@ -55,8 +55,8 @@ export function LandingPage({ readOnly, signal }: { readOnly: boolean; signal: b
             Governed credit analysis, from primary filings to committee view
           </h1>
           <p className="reading-copy text-body text-text-secondary">
-            Read issuer assessments, compare relative value, and prepare cost-capped runs with
-            evidence tied to the source filings.
+            Read issuer assessments, compare relative value, and prepare governed runs with evidence
+            tied to the source filings.
           </p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button href="/">Open Library</Button>
