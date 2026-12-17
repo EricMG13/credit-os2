@@ -41,7 +41,7 @@ const documentLinkClass = cx(
   styles.common.root,
   styles.colors["link-gray"].root,
   styles.sizes.sm.linkRoot,
-  "min-h-8 max-w-64 text-left text-small font-semibold whitespace-normal wrap-anywhere *:data-text:decoration-current",
+  "min-h-8 text-left text-small font-semibold whitespace-normal wrap-break-word *:data-text:decoration-current",
 );
 
 async function loadEvidence(signal: AbortSignal, query = ""): Promise<EvidenceReply> {
