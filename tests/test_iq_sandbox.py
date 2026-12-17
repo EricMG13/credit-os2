@@ -180,12 +180,89 @@ def test_sandbox_refuses_inputs_that_share_a_name(
         ]
 
 
+def test_sandbox_reads_a_repeated_input_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(gates, "ON", frozenset({"sandbox"}))
+    real_read = drafts.read
+    reads: list[int] = []
+
+    def read(place: drafts.Place, draft_id: int) -> tuple[drafts.Draft, bytes]:
+        reads.append(draft_id)
+        return real_read(place, draft_id)
+
+    monkeypatch.setattr(drafts, "read", read)
+    with iq_db() as db:
+        place = _place(db, tmp_path, 1)
+        source = _input(place, b"one")
+        request = sandbox.request_of({"code": CODE, "inputs": [source.id] * 50})
+        runner = RecordingRunner()
+        contract = sandbox.Contract(sandbox.Limits(1, 64))
+        with pytest.raises(sandbox.SandboxRefused) as caught:
+            sandbox.handle(runner, place, request, contract=contract, now=NOW)
+        assert caught.value.code == "bad_ask"
+        assert runner.calls == []
+        assert reads == [source.id]
+
+
 def _name(node: ast.expr) -> str:
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
         return node.attr
     return ""
+
+
+def _runs_process(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names = {name.name.split(".")[0] for name in node.names}
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.add(node.module.split(".")[0])
+            if names & {"subprocess", "multiprocessing"}:
+                return True
+        elif isinstance(node, ast.Call) and _name(node.func) in {"system", "exec", "eval"}:
+            return True
+    return False
+
+
+def _constructs_sandbox(source: str) -> bool:
+    return (
+        "deploy_workflow.iq.sandbox" in source or "from deploy_workflow.iq import sandbox" in source
+    ) and any(
+        isinstance(node, ast.Call) and _name(node.func) in {"Contract", "Limits"}
+        for node in ast.walk(ast.parse(source))
+    )
+
+
+def test_source_checks_flag_process_use_and_sandbox_construction() -> None:
+    process_sources = (
+        "import os\nos.popen('x')",
+        "import os\nos.posix_spawn('x', [], {})",
+        "import os\nos.execv('x', [])",
+        "import os\ngetattr(os, 'sys' + 'tem')('x')",
+        "__import__('subprocess').run(['x'])",
+        "import importlib\nimportlib.import_module('subprocess').run(['x'])",
+        "import pty\npty.spawn('x')",
+        "import asyncio\nasyncio.create_subprocess_exec('x')",
+        "from asyncio import create_subprocess_shell as launch",
+        "from os import fork as run\nrun()",
+        "import os as system_os\nsystem_os.spawnv(0, 'x', [])",
+        "import multiprocessing as mp",
+        "from importlib import import_module as load\nload('asyncio.subprocess')",
+        "exec('x')",
+        "eval('x')",
+    )
+    contract_sources = (
+        "from deploy_workflow.iq.sandbox import Limits as L\nL(1, 1)",
+        "from deploy_workflow.iq import gates, sandbox\n"
+        "contract = sandbox.Contract(sandbox.Limits(1, 1))",
+        "import deploy_workflow.iq.sandbox as sb\nmake = sb.Contract\nmake(limits)",
+    )
+    assert [source for source in process_sources if not _runs_process(source)] == []
+    assert [source for source in contract_sources if not _constructs_sandbox(source)] == []
+    assert not _runs_process("import os as fs\nfs.link(source, target)")
+    assert not _constructs_sandbox("from other import Limits as L\nL(1, 1)")
 
 
 def test_iq_runs_no_process() -> None:
