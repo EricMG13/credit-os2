@@ -130,6 +130,16 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           )}
         </div>
       </div>
+      {!collapsed && stats && stats.count >= 3 && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong">
+          <span>Net leverage vs cohort median</span>
+          <ul aria-label="Position vs cohort median" className="flex flex-wrap gap-x-3">
+            <li>△ Above</li>
+            <li>○ At</li>
+            <li>▽ Below</li>
+          </ul>
+        </div>
+      )}
       <div
         className="cs-cov-table-wrap"
         {...scrollRegion(true, "Scope summary table")}
@@ -563,7 +573,11 @@ function MonitorBanners({
       {updating && (
         <Alert tone="info" title={viewPending ? "Updating view…" : "Updating issuer filter…"} />
       )}
-      {preview && <Alert tone="info" title="Test preview" />}
+      {preview && (
+        <p role="note" className="text-small text-text-small-strong">
+          Test preview uses retained test data. Run actions are unavailable.
+        </p>
+      )}
       {refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {warnings.map((warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />

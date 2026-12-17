@@ -17,7 +17,7 @@ import type {
   TraceAction,
 } from "./workbenchTypes";
 
-type TabId = "histogram" | "transitions" | "averages" | "index";
+type TabId = "histogram" | "transitions" | "medians" | "index";
 type WinId = "1M" | "3M" | "6M" | "1Y";
 type Tr = NonNullable<NonNullable<QueryPayload["monitor"]>["ratingTransitions"]>;
 const WIN_DAYS: Record<WinId, number> = { "1M": 31, "3M": 92, "6M": 184, "1Y": 366 };
@@ -28,27 +28,31 @@ const MOODYS =
   "AAA AA1 AA2 AA3 A1 A2 A3 BAA1 BAA2 BAA3 BA1 BA2 BA3 B1 B2 B3 CAA1 CAA2 CAA3 CA".split(" ");
 const BUCKETS = "BBB and above,BB,B,CCC and below,NR".split(",");
 const TABS =
-  "histogram:Histogram,transitions:Transitions,averages:Rating Averages,index:Index Statistics"
+  "histogram:Histogram,transitions:Transitions,medians:Rating medians,index:Index Statistics"
     .split(",")
     .map((s) => s.split(":") as [TabId, string]);
-const AVG_HDR = "Bucket,n,Net Lev,Gross Lev,Int Cov,Mid 3Y DM,Mid YTM".split(",");
+const MEDIAN_HEADERS = "Bucket,n,Net Lev,Gross Lev,Int Cov,Mid 3Y DM,Mid YTM".split(",");
 const IDX_HDR = "Index,Ccy,Avg Price,YTM,3Y DM,OAS,Z-Spread,Δ1M".split(",");
 const IDX_COLS = "avgPrice:,ytm:%,dm3y:bps,oas:bps,zSpread:bps,delta1m:pts"
   .split(",")
   .map((s) => s.split(":") as [keyof IndexStatRow, string]);
-const AVG_COLUMNS = [
+const MEDIAN_COLUMNS = [
   ["netLev", "x", "Net leverage"],
   ["grossLev", "x", "Gross leverage"],
   ["interestCover", "x", "Interest coverage"],
   ["dm", "bps", "Mid 3Y DM"],
   ["ytm", "%", "Mid YTM"],
 ] as const satisfies readonly (readonly [keyof RatingBucket["medians"], string, string])[];
-const AVG_S =
+const MEDIAN_FIELDS =
   "net_debt_to_ebitda net_leverage|total_debt_to_ebitda gross_leverage|ebitda_to_cash_interest|dm|ytm".split(
     "|",
   );
 const M = "text-small text-text-small-strong";
-const NO_IDX = ["RV Book not loaded", "No Index Statistics supplied in the loaded RV Book"];
+const NO_IDX = [
+  "Index quotes unavailable without the RV book",
+  "No Index Statistics supplied in the loaded RV Book",
+];
+const INDEX_BASIS = "Index quotes · price and Δ1M in points · YTM in % · spreads in bps";
 const P_GRID = "grid grid-cols-1 gap-x-4 gap-y-1 text-caption tabular-nums min-[420px]:grid-cols-2";
 const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
 
@@ -73,7 +77,7 @@ const trPair = (t: Tr, w?: boolean) =>
   w
     ? `${rl(t.portfolioWeightedPriorLabel, t.portfolioWeightedPriorRank)} → ${rl(t.portfolioWeightedLatestLabel, t.portfolioWeightedLatestRank)}`
     : `${rl(t.priorMedianLabel, t.priorMedianRank)} → ${rl(t.latestMedianLabel, t.latestMedianRank)}`;
-function avgCell(g: readonly QueryRow[], p: string | null, s: string) {
+function medianCell(g: readonly QueryRow[], p: string | null, s: string) {
   const u = s === "dm" ? "bps" : s === "ytm" ? "%" : "x";
   const items = g.flatMap((r) => {
     if (s !== "dm" && s !== "ytm")
@@ -88,6 +92,11 @@ function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
   const vs = pts.flatMap((p) => [p.medianRank, showW ? p.weightedRank : null]).filter(ok);
   const lo = Math.max(1, Math.floor(Math.min(...vs)));
   const hi = Math.min(23, Math.ceil(Math.max(...vs)));
+  const plotTop = 14;
+  const plotHeight = 78;
+  const flat = lo === hi;
+  const midY = plotTop + plotHeight / 2;
+  const rankSpan = Math.max(1, hi - lo);
   const dates = pts.map((point) => Date.parse(point.date));
   const start = dates[0] ?? 0;
   const span = Math.max(1, (dates.at(-1) ?? start) - start);
@@ -97,9 +106,10 @@ function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
         const v = p[k];
         if (!ok(v)) return "";
         const x = (42 + (((dates[i] ?? start) - start) / span) * 276).toFixed(1);
-        const y = (14 + ((v - lo) / Math.max(1, hi - lo)) * 78).toFixed(1);
+        const y = (flat ? midY : plotTop + ((v - lo) / rankSpan) * plotHeight).toFixed(1);
         return `${i && ok(pts[i - 1]?.[k]) ? "L" : "M"}${x},${y}${!ok(pts[i - 1]?.[k]) && !ok(pts[i + 1]?.[k]) ? "h0.5" : ""}`;
       })
+      .filter(Boolean)
       .join(" ");
   const [mD, wD] = [dOf("medianRank"), showW ? dOf("weightedRank") : ""];
   const dt = (i: number) => serviceText(pts.at(i)?.date ?? "");
@@ -109,22 +119,41 @@ function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
     </text>
   );
   return (
-    <svg
-      role="img"
-      aria-label="Composite rating trend"
-      viewBox="0 0 360 112"
-      className="h-28 w-full fill-current"
-      fontSize={12}
-    >
-      <g fill="none" strokeWidth={2}>
-        {mD && <path d={mD} stroke="var(--color-chart-1)" />}
-        {wD && <path d={wD} stroke="var(--color-chart-2)" strokeDasharray="4 3" />}
-      </g>
-      {tx(2, 18, rl(null, lo))}
-      {tx(2, 96, rl(null, hi))}
-      {tx(42, 110, dt(0))}
-      {tx(245, 110, dt(-1))}
-    </svg>
+    <figure className="grid min-w-0 gap-1">
+      <ul
+        aria-label="Rating trend series"
+        className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-text-small-strong"
+      >
+        {mD && (
+          <li className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="w-4 border-t-2 border-chart-1" />
+            Median
+          </li>
+        )}
+        {wD && (
+          <li className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-chart-2" />
+            Portfolio-weighted
+          </li>
+        )}
+      </ul>
+      <svg
+        role="img"
+        aria-label="Composite rating trend"
+        viewBox="0 0 360 112"
+        className="h-28 w-full fill-current"
+        fontSize={12}
+      >
+        <g fill="none" strokeWidth={2}>
+          {mD && <path d={mD} stroke="var(--color-chart-1)" />}
+          {wD && <path d={wD} stroke="var(--color-chart-2)" strokeDasharray="4 3" />}
+        </g>
+        {tx(2, (flat ? midY : plotTop) + 4, rl(null, lo))}
+        {!flat && tx(2, plotTop + plotHeight + 4, rl(null, hi))}
+        {tx(42, 110, dt(0))}
+        {tx(245, 110, dt(-1))}
+      </svg>
+    </figure>
   );
 }
 function hasRatingCardData(
@@ -153,7 +182,7 @@ function bucketMedianRow({ bucket, total, medians }: RatingBucket, onTrace?: Tra
   return [
     bucket,
     String(total),
-    ...AVG_COLUMNS.map(([key, unit, label]) => {
+    ...MEDIAN_COLUMNS.map(([key, unit, label]) => {
       const cell = medians[key];
       return cell.value == null ? (
         "–"
@@ -167,7 +196,7 @@ function bucketMedianRow({ bucket, total, medians }: RatingBucket, onTrace?: Tra
   ] as const;
 }
 
-function buildAverageRows(
+function buildMedianRows(
   ratingBuckets: readonly RatingBucket[] | undefined,
   eligible: readonly QueryRow[],
   periodKey: string | null,
@@ -182,7 +211,7 @@ function buildAverageRows(
               [
                 b,
                 String(g.length),
-                ...AVG_S.map((s) => serviceText(avgCell(g, periodKey, s))),
+                ...MEDIAN_FIELDS.map((s) => serviceText(medianCell(g, periodKey, s))),
               ] as const,
             ]
           : [];
@@ -251,12 +280,12 @@ function HistogramBars({
 }) {
   return buckets.map((l) => {
     const c = counts.get(l) ?? 0;
-    const st = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
+    const width = `${String((c / maxC) * 100)}%`;
     return (
       <div key={l} className="grid grid-cols-[3.25rem_1fr_2rem] items-center gap-2 py-0.5">
         <span className="font-medium text-text-primary">{l}</span>
         <span aria-hidden="true" className="h-2 rounded-full bg-surface-subtle">
-          {c > 0 && <span className="block h-full rounded-full bg-text-link" style={st} />}
+          {c > 0 && <span className="block h-full rounded-full bg-chart-1" style={{ width }} />}
         </span>
         <span className="text-right text-text-small-strong">{c}</span>
       </div>
@@ -451,7 +480,7 @@ export function MonitorRatingTabbedCard(
   if (!hasRatingCardData(eligible, history, idxRows, p.rvLoaded)) return null;
 
   const { counts, maxC } = buildRatingCounts(eligible);
-  const avgRows = buildAverageRows(p.monitor?.ratingBuckets, eligible, p.periodKey, p.onTrace);
+  const medianRows = buildMedianRows(p.monitor?.ratingBuckets, eligible, p.periodKey, p.onTrace);
   const iRows = buildIndexRows(idxRows);
   const { win, tr, available, hasComparison, gap } = deriveTransitionWindow(history, selWin);
   const { wp, pts, hasChart } = deriveTransitionPoints(
@@ -467,10 +496,12 @@ export function MonitorRatingTabbedCard(
   const populatedBuckets = allBuckets.filter((l) => (counts.get(l) ?? 0) > 0);
   const emptyBucketCount = allBuckets.length - populatedBuckets.length;
   const visibleBuckets = showEmptyBuckets ? allBuckets : populatedBuckets;
+  const subtitle =
+    tab === "index" ? (p.rvLoaded ? INDEX_BASIS : undefined) : "Composite scale (1–23)";
   return (
     <WorkbenchBentoCard
       title="Ratings & index"
-      subtitle="Composite scale (1–23) · Dynamic bucket medians"
+      subtitle={subtitle}
       kind="mixed"
       expandRevealsDetail
       activeView={view}
@@ -538,11 +569,11 @@ export function MonitorRatingTabbedCard(
             onTrace={p.onTrace}
           />
         </TabPanel>
-        <TabPanel id="averages" className="grid gap-2">
+        <TabPanel id="medians" className="grid gap-2">
           <p className="text-caption text-text-small-strong">
             n ≥ 3 per metric · Unverified &amp; preview excluded
           </p>
-          <SC.WorkbenchTable label="Dynamic rating averages" headers={AVG_HDR} rows={avgRows} />
+          <SC.WorkbenchTable label="Rating medians" headers={MEDIAN_HEADERS} rows={medianRows} />
         </TabPanel>
         <TabPanel id="index" className="grid gap-2">
           {p.rvLoaded && iRows.length > 0 ? (

@@ -55,7 +55,7 @@ it("offers Expand on paired half-width charts and on detail-revealing cards, and
     expect(region(name)).toHaveClass("col-span-6");
     expect(within(region(name)).getByRole("button", { name: `Expand ${name}` })).toBeVisible();
   }
-  for (const name of ["Rating Averages", "Index Statistics"]) {
+  for (const name of ["Rating medians", "Index Statistics"]) {
     tab(name);
     expect(within(region("Ratings & index")).queryAllByRole("button", expand)).toHaveLength(0);
   }
