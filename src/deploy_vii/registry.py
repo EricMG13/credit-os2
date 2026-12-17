@@ -20,6 +20,7 @@ from pydantic import Field
 from deploy_vii.contracts import Contract, Identifier, Run, Status, Text
 
 EdgeRule = Literal["block", "restricted"]
+HybridMode = Literal["per_module", "layer"]
 
 # CP-5 follows every selected analyst except CP-MODEL, a stop in the owner walk (user ruling B1,
 # D12); challenge, exports and OS do not.
@@ -31,6 +32,18 @@ _NOT_CP8_FAN_IN = frozenset({"CP-8", "CP-MEMO", "CP-MODEL", "CP-OS"})
 # The pathways whose runs plan the CP-5 hybrid (D653): a per-module audit directly after each module
 # CP-5 reads, then the cross-module CP-5. On nowhere; it becomes a default only by an owner ruling.
 CP5_HYBRID_PATHWAYS: frozenset[str] = frozenset()
+CP5_AUDIT_LAYERS: tuple[tuple[str, frozenset[str]], ...] = (
+    (
+        "CP-5QL1",
+        frozenset(
+            {"CP-0", "CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-DR", "CP-NEWS", "CP-L10"}
+        ),
+    ),
+    ("CP-5QL2", frozenset({"CP-2", "CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-2H"})),
+    ("CP-5QL3", frozenset({"CP-3", "CP-3C", "CP-3D"})),
+    ("CP-5QL4", frozenset({"CP-4", "CP-4C"})),
+)
+LAYER_AUDIT_IDS: frozenset[str] = frozenset(task_id for task_id, _ in CP5_AUDIT_LAYERS)
 
 
 class Responsibility(Contract):
@@ -117,8 +130,13 @@ def audit_id(module_id: str) -> str:
 
 
 def is_audit_id(task_id: object) -> bool:
-    """Whether a recorded task id belongs to a CP-5 per-module audit."""
+    """Whether a recorded task id belongs to a CP-5 audit."""
     return isinstance(task_id, str) and task_id.startswith("CP-5Q")
+
+
+def is_layer_audit_id(task_id: object) -> bool:
+    """Whether a recorded task id is one of the canonical layer audits."""
+    return isinstance(task_id, str) and task_id in LAYER_AUDIT_IDS
 
 
 def audited(planned: Sequence[str]) -> tuple[str, ...]:
@@ -128,17 +146,42 @@ def audited(planned: Sequence[str]) -> tuple[str, ...]:
     return tuple(m for m in planned if m not in _NOT_CP5_FAN_IN)
 
 
-def hybrid_order(planned: Sequence[str]) -> tuple[str, ...]:
-    """``planned`` with each audited module directly followed by its audit; CP-5 and the modules
-    after it keep their places, so CP-5 runs after every audit."""
+def layer_audits(planned: Sequence[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The nonempty CP-5 audit layers, with their selected modules in plan order."""
+    checked = audited(planned)
+    mapped = {module for _, members in CP5_AUDIT_LAYERS for module in members}
+    if missing := sorted(set(checked) - mapped):
+        raise ValueError(f"No CP-5 audit layer declared for: {', '.join(missing)}")
+    return tuple(
+        (task_id, selected)
+        for task_id, members in CP5_AUDIT_LAYERS
+        if (selected := tuple(module for module in checked if module in members))
+    )
+
+
+def hybrid_order(planned: Sequence[str], *, mode: HybridMode = "per_module") -> tuple[str, ...]:
+    """Insert each audit after the last module it reads in the analytical plan."""
+    if mode == "layer":
+        positions = {module: index for index, module in enumerate(planned)}
+        layer_ends = {positions[members[-1]]: task_id for task_id, members in layer_audits(planned)}
+        return tuple(
+            task
+            for index, module in enumerate(planned)
+            for task in ((module, layer_ends[index]) if index in layer_ends else (module,))
+        )
     checked = set(audited(planned))
     return tuple(task for m in planned for task in ((m, audit_id(m)) if m in checked else (m,)))
 
 
-def hybrid_dependencies(producers: Mapping[str, set[str]]) -> dict[str, set[str]]:
-    """``producers`` (of the modules) with each audit's only producer its module, and every audit
-    among CP-5's producers."""
-    audits = {audit_id(m): {m} for m in audited(tuple(producers))}
+def hybrid_dependencies(
+    producers: Mapping[str, set[str]], *, mode: HybridMode = "per_module"
+) -> dict[str, set[str]]:
+    """Add audits with their handoff producers and make CP-5 wait for every audit."""
+    planned = tuple(producers)
+    if mode == "layer":
+        audits = {task_id: set(members) for task_id, members in layer_audits(planned)}
+    else:
+        audits = {audit_id(m): {m} for m in audited(planned)}
     return {
         **{m: set(p) | (set(audits) if m == "CP-5" else set()) for m, p in producers.items()},
         **audits,

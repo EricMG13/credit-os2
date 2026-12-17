@@ -1183,6 +1183,16 @@ def test_progress_reads_two_running_modules():
     assert stopped.stop == "provider"
 
 
+@pytest.mark.parametrize("start", ["launch_started", "module_started", "delivery_started"])
+def test_ak9_a_relaunch_clears_the_previous_causal_module(start):
+    stop = {"event": "stopped", "reason": "checker", "module": "CP-1"}
+    assert progress([stop]).stopped_module == "CP-1"
+    relaunched = progress([stop, {"event": start, "module": "CP-1A"}])
+    assert relaunched.stop is None
+    assert relaunched.stopped_module is None
+    assert not relaunched.stopped_module_recorded
+
+
 def test_what_a_killed_launch_left_running_ends_at_the_next_launch_not_at_a_repeated_module():
     """A killed launch writes no `stopped`. The relaunch's `launch_started` ends the two modules
     it left running; the relaunch then starts modules the log already has, CP-1 and CP-1A both
@@ -2490,6 +2500,57 @@ def test_a_halt_reported_while_the_ledger_check_waits_for_its_lock_stops_the_cal
     _released_unsent(executor, tmp_path / "live", "halt")
 
 
+@pytest.mark.parametrize("own_revoked", [False, True])
+def test_peer_halt_during_dispatch_authority_check(tmp_path, monkeypatch, own_revoked):
+    from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+
+    entered, halted = threading.Event(), threading.Event()
+    admitted = AdmittedSignalSet(
+        "store", (AdmittedSignalItem(1, "news", "https://n.test/story", False, 1, 1),)
+    )
+
+    def verify(found):
+        if own_revoked and halted.is_set() and found == admitted:
+            raise cpos.SignalAuthorityRevoked("signal_ai_revoked")
+
+    executor = HandoffExecutor(
+        tmp_path,
+        adapter=_NeverCalled(),
+        check=lambda _task, _raw: (),
+        cap_usd=Decimal(20),
+        events=tmp_path,
+        admitted_signal=admitted,
+        signal_authority_verifier=verify,
+    )
+    board = cpos._Board(("CP-1", "CP-1A"), {})
+    task = _task("CP-1", lambda: board.proceed("CP-1"))
+    original_verify, original_release = executor._verify_signal_authority, Budget.release
+    released = []
+
+    def slow_verify(task, *args):
+        if not args:
+            entered.set()
+            assert halted.wait(WAIT)
+        original_verify(task, *args)
+
+    def release(budget, call_id):
+        released.append(call_id)
+        return original_release(budget, call_id)
+
+    monkeypatch.setattr(executor, "_verify_signal_authority", slow_verify)
+    monkeypatch.setattr(Budget, "release", release)
+    worker, result = _in_thread(lambda: executor(task))
+    assert entered.wait(WAIT)
+    board.report("CP-1A", LedgerStop("peer stopped"))
+    halted.set()
+    worker.join(WAIT)
+    (error,) = result
+    assert type(error) is (cpos.SignalAuthorityRevoked if own_revoked else ModuleHalted)
+    assert _turns(tmp_path).count(("turn_not_sent", "CP-1", 1)) == 1
+    assert len(released) == 1
+    _released_unsent(executor, tmp_path, "halt")
+
+
 class _NotSent:
     """The adapter reports the exchange was never sent (a rate limit before the request left)."""
 
@@ -2880,6 +2941,68 @@ def test_the_launcher_states_the_width_the_run_uses(
     assert "None" not in said
 
 
+def test_deep_layer_audits_share_slots_without_blocking_the_next_layer(tmp_path, monkeypatch):
+    from test_cpos_launch import all_instructions
+    from test_qa_s9_hybrid import LAYER_ANSWER
+
+    from deploy_vii import registry
+
+    pathway = "deep_credit_assessment"
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({pathway}))
+    prepared, _ = all_instructions(tmp_path, pathway)
+    layer1 = {"CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D"}
+    layers = {"CP-5QL1", "CP-5QL2", "CP-5QL3", "CP-5QL4"}
+    assert prepared.plan.cp5_hybrid_mode == "layer"
+    manifest = prepared.manifest.with_name("synthetic.json")
+    manifest.write_text(
+        prepared.plan.model_copy(
+            update={"execution": "synthetic", "provider_cap_usd": Decimal(0)}
+        ).model_dump_json()
+    )
+    overlap, cp2_started = threading.Barrier(2, timeout=WAIT), threading.Event()
+    accepted = []
+
+    def execute(task: HandoffTask) -> bytes:
+        module = task.module_id
+        if module in ("CP-1", "CP-1A"):
+            overlap.wait()
+        if module == "CP-2":
+            cp2_started.set()
+        if module == "CP-5QL1":
+            assert set(task.handoffs) == layer1 <= set(accepted)
+            assert cp2_started.wait(WAIT)
+        if module == "CP-5":
+            assert set(task.handoffs) == (set(prepared.ordered) - {"CP-5", "CP-6"}) | layers
+            assert set(task.handoffs) <= set(accepted)
+        if module in layers:
+            return LAYER_ANSWER
+        return ("\n\n".join(f"## {h}\nObserved." for h in cpos.HEADINGS) + "\n").encode()
+
+    def stop(task: HandoffTask, _: bytes) -> None:
+        accepted.append(task.module_id)
+        if task.module_id == "CP-5":
+            raise RuntimeError("CP-5 accepted")
+
+    out = tmp_path / "run"
+
+    def launch():
+        return run_handoffs(
+            manifest,
+            out,
+            execute=execute,
+            check=lambda *_: (),
+            on_handoff=stop,
+            events=out,
+            width=4,
+        )
+
+    with pytest.raises(RuntimeError, match="CP-5 accepted"):
+        _bounded(launch)
+    assert all(accepted.count(aid) == 1 for aid in layers)
+    assert read_events(out / EVENTS)[0]["modules_at_once"] == 4
+    assert "one module at a time" in cpos_launch.parallel_line(4, False, host=True)
+
+
 def test_the_synthetic_run_is_the_same_tree_one_at_a_time_and_in_parallel(tmp_path, monkeypatch):
     """Scope: the synthetic proof case through the launcher, `HandoffExecutor`, the budget, the
     delivery and the library build, with canned replies (no model, no latency). The earlier a
@@ -2987,6 +3110,41 @@ def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeyp
         )
     )
     assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered
+
+
+def test_ak9_the_live_stop_names_the_earlier_cause_without_a_draft(tmp_path, monkeypatch):
+    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+
+    prepared, run_dir = _prepare_h02(tmp_path), tmp_path / "live-run"
+
+    def complete(self, request, **_identity):
+        context = json.loads(request.messages[1].text)
+        module = context["module_id"]
+        if module == "CP-1A":
+            return Priced.reply("# CP-1A\n\nnot a handoff\n")
+        if module == "CP-1":
+            _until(lambda: _events(run_dir, "draft_rejected"), "CP-1A's draft rejection")
+            return Priced.reply(None)
+        return Priced.reply(canned_handoff(context, case_text, gated=True))
+
+    run = prepared.plan.run
+    case_text = f"{run.issuer_name} as of {run.as_of}."
+    monkeypatch.setattr(CopilotAdapter, "complete", complete)
+    with pytest.raises(RuntimeError, match="cpos_live_not_accepted: CP-1 not accepted"):
+        _bounded(
+            lambda: cpos.run_live_handoffs(
+                prepared.manifest,
+                run_dir,
+                ruling=RULING,
+                check=cpos_launch.checker(prepared.layout),
+                config=CONFIG,
+                module_width=2,
+                environ={},
+            )
+        )
+    assert {item["module"] for item in _events(run_dir, "draft_rejected")} == {"CP-1A"}
+    [stop] = _events(run_dir, "stopped")
+    assert (stop.get("reason"), stop.get("module")) == ("checker", "CP-1")
 
 
 def test_a_whole_event_missing_only_its_newline_is_kept_when_appended_to(tmp_path: Path) -> None:
