@@ -21,6 +21,7 @@ from test_iq_outbound import (
     SEC_JSON,
     SEC_SENTENCE,
     UNKNOWN,
+    _invalid_queries,
     _query,
     _refuses,
 )
@@ -443,6 +444,52 @@ def test_a_notice_writer_that_commits_never_authorises_a_send(db, caplog):
     (record,) = caplog.records
     assert record.levelname == "ERROR" and record.getMessage().startswith("notify: RuntimeError")
     assert "Example P covenant" not in record.getMessage()
+
+
+@pytest.mark.parametrize("end", ["rollback", "commit"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_notice_writer_must_leave_the_authorising_transaction_open(db, db_path, end, restart):
+    def notify(conn, turn, sentence):
+        if restart:
+            conn.execute(end.upper())
+            conn.execute("BEGIN")
+        elif end == "rollback":
+            conn.rollback()
+        else:
+            conn.commit()
+        _notify(conn, turn, sentence)
+
+    query = _query("web_search", SEARCH)
+    policy = iq.Policy(iq.Guard(), notify)
+    _refuses("not_recorded", _authorise, db, query, "w", policy=policy)
+    assert not db.in_transaction
+    with closing(sqlite3.connect(db_path)) as reader:
+        assert reader.execute("SELECT * FROM outbound_notice").fetchall() == []
+        logged = reader.execute("SELECT call_key, outcome FROM outbound_log").fetchall()
+    if end == "rollback":
+        assert logged == []
+        assert _authorise(db, query, "w") == 1
+    else:
+        assert logged == [("w", "allowed")]
+        _refuses("replayed", _authorise, db, query, "w")
+    assert not db.in_transaction
+
+
+@pytest.mark.parametrize("query", list(_invalid_queries()))
+def test_hand_built_query_refusal_is_committed(db, query):
+    with pytest.raises(iq.OutboundRefused) as exc:
+        _authorise(db, query)
+    (row,) = _rows(db)
+    assert row["outcome"] == exc.value.code != "not_recorded"
+    assert not db.in_transaction
+
+
+def test_non_string_query_text_records_a_fixed_notice(db):
+    query = iq.Query("web_search", "web_search", 5, None, None)
+    _refuses("bad_ask", _authorise, db, query)
+    (row,) = _rows(db)
+    assert (row["query"], row["outcome"], row["shown"]) == (UNENCODABLE, "bad_ask", MALFORMED)
+    assert not db.in_transaction
 
 
 def test_no_query_text_in_errors_or_log_records(db, caplog):
