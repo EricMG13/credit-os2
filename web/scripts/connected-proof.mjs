@@ -43,7 +43,12 @@ import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
 import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
 import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
 import { checkDesignGrillS3a2 } from "./design-grill-proof-s3a2.mjs";
-import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
+import {
+  PARALLEL_RUN_ID,
+  removeParallelRun,
+  writeParallelOutcome,
+  writeParallelRun,
+} from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
 import {
@@ -701,10 +706,84 @@ async function checkParallelRun(context, endpoint, workspace, channel) {
     assert.equal(await pipeline.locator("[data-node]").count(), 11);
     assert.equal(await pipeline.locator('li[aria-current="step"]').count(), 4);
     await page.screenshot({ path: path.join(artifacts, `${channel}-run-parallel.png`) });
+    await checkParallelOutcomes(page, endpoint, workspace, channel, pipeline);
   } finally {
     await page.close();
     await removeParallelRun(workspace);
   }
+}
+
+async function checkParallelOutcomes(page, endpoint, workspace, channel, pipeline) {
+  const hashes = await writeParallelOutcome(workspace, "hybrid");
+  const activity = async () => {
+    const response = page.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === `/connected/activity/${PARALLEL_RUN_ID}`,
+    );
+    await page.goto(new URL(`/run/${PARALLEL_RUN_ID}`, endpoint).href);
+    const reply = await response;
+    assert.equal(reply.status(), 200);
+    return reply.json();
+  };
+  const { module_outputs: outputs } = await activity();
+  assert.deepEqual(
+    outputs,
+    ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-5"].map((module) => ({
+      module,
+      assessment: "readable",
+      provenance: "new-response",
+      response_sha256: hashes[module],
+    })),
+  );
+  const row = (name) =>
+    pipeline.locator("[data-node]").filter({ has: page.getByText(name, { exact: true }) });
+  const producers = ["Source readiness", "Financial foundation", "Business & governance"];
+  for (const name of [...producers, "Fundamental credit", "Evidence validation"]) {
+    await row(name).getByText("Delivered", { exact: true }).waitFor({ state: "attached" });
+  }
+  assert.equal(await pipeline.locator("[data-node]").count(), 6);
+  await page.getByText("Assessments: 5 delivered.", { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-hybrid-accepted.png`) });
+  await writeParallelOutcome(workspace, "hybrid", "CP-5QL2");
+  assert.deepEqual((await activity()).module_outputs, [
+    ...outputs.slice(0, -1),
+    { module: "CP-5", assessment: null, provenance: null, response_sha256: null },
+  ]);
+  await page.getByText("No assessment status is recorded for Evidence validation.").waitFor();
+
+  await writeParallelOutcome(workspace, "stopped");
+  const stopped = await activity();
+  assert.equal(stopped.stopped_module, "CP-1");
+  const drafts = stopped.events.filter(({ kind }) => kind === "draft_rejected");
+  const rejectedModules = drafts.map((event) => event.module);
+  assert.deepEqual(rejectedModules, ["CP-1A", "CP-1A"]);
+  const cause = row("Financial foundation");
+  const bystander = row("Business & governance");
+  await cause.getByText("The run stopped here.", { exact: true }).waitFor({ state: "attached" });
+  await bystander.getByText("Interrupted", { exact: true }).waitFor({ state: "attached" });
+  assert.equal(await bystander.getByText(/The run stopped here/u).count(), 0);
+  await cause.and(page.locator(".border-error-mark.bg-error-fill")).waitFor();
+  await bystander.and(page.locator('[data-node="failed"].border-warning-mark')).waitFor();
+  const alert = page.getByRole("alert");
+  await alert.getByText("Where it stopped: Financial foundation. The run stopped here.").waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-causal-stop.png`) });
+  await writeParallelOutcome(workspace, "legacy-cutoff");
+  const legacy = await activity();
+  assert.equal(Object.hasOwn(legacy, "stopped_module"), false);
+  assert.equal(legacy.events.length, 80);
+  const starts = legacy.events.filter(({ kind }) => kind === "module_started");
+  const startedModules = starts.map((event) => event.module);
+  assert.deepEqual(startedModules, ["CP-1A"]);
+  await alert.getByText("Where it stopped: the run record does not say.").waitFor();
+  assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
+
+  await writeParallelOutcome(workspace, "legacy-open-audit");
+  const legacyWithAudit = await activity();
+  assert.ok(legacyWithAudit.modules.some(([code, state]) => code === "CP-2" && state === "stopped"));
+  assert.ok(legacyWithAudit.events.every(({ module }) => module !== "CP-5QL1"));
+  assert.equal(legacyWithAudit.stopped_module, null, "an open audit makes the older stop ambiguous");
+  await alert.getByText("Where it stopped: the run record does not say.").waitFor();
+  await row("Fundamental credit").getByText("Interrupted", { exact: true }).waitFor();
+  assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -2294,6 +2373,8 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "run-confirmation",
       "run-activity",
       "run-parallel",
+      "run-hybrid-accepted",
+      "run-causal-stop",
       "finished-report",
       "calendar",
       "debt-maturities",
@@ -2320,6 +2401,8 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "synthetic confirmation without USD figures and exactly one submission",
       "run activity without spend figures, module count, elapsed time and delivery feed",
       "run with no module limit shows four modules running, two finished, the rest waiting",
+      "AK-8 hybrid responses show five analytical outputs and exact CP-5 response provenance",
+      "AK-9 concurrent checker stop marks CP-1 and leaves CP-1A interrupted",
       "finished publication and retired library pages unavailable",
       "compact library index, repeated issuer searches and report-scoped browser requests",
       "Run loads only connected route bundles without the report reader or offline app",

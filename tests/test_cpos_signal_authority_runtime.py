@@ -360,6 +360,7 @@ def test_revocation_stub_write_error_keeps_revocation_and_call_record(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     calls = 0
+    notified: list[Exception] = []
 
     def verify(_admitted: hc.AdmittedSignalSet) -> None:
         nonlocal calls
@@ -396,14 +397,19 @@ def test_revocation_stub_write_error_keeps_revocation_and_call_record(
     request = tr.TurnRequest((tr.Message("user", "Proceed."),), (), 100, "medium")
     real_put = hm._put
 
+    def report(error: Exception) -> None:
+        notified.append(error)
+        raise OSError("private notification diagnostic")
+
     def fail_response_write(path: Path, content: bytes) -> None:
         if path.name == "0.response.json":
+            assert len(notified) == 1 and isinstance(notified[0], hc.SignalAuthorityRevoked)
             raise OSError("response storage unavailable")
         real_put(path, content)
 
     monkeypatch.setattr(hm, "_put", fail_response_write)
     with pytest.raises(hc.SignalAuthorityRevoked, match="signal_ai_revoked") as raised:
-        ex._turn(_task(), folder, "0" * 64, 0, request)
+        ex._turn(replace(_task(), failed=report), folder, "0" * 64, 0, request)
 
     [record] = [
         json.loads(line) for line in (tmp_path / "live" / "calls.jsonl").read_text().splitlines()
@@ -418,6 +424,9 @@ def test_revocation_stub_write_error_keeps_revocation_and_call_record(
     assert any(
         "revoked response stub was not written: OSError" in note for note in raised.value.__notes__
     )
+    assert notified == [raised.value]
+    assert any("notification" in note and "OSError" in note for note in raised.value.__notes__)
+    assert all("private notification" not in note for note in raised.value.__notes__)
     assert not (folder / "0.response.json").exists()
     assert not (tmp_path / "live" / "raw").exists()
     assert "SECRET_REPLY" not in json.dumps(record) and "RAW_REPLY" not in json.dumps(record)

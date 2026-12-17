@@ -5,16 +5,20 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from typing import TypedDict, Unpack
 
 from deploy_vii import registry
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, Run
+from deploy_vii.registry import HybridMode
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos_custom
-from deploy_workflow.owners.cpos import HandoffPlan
+from deploy_workflow.owners.cpos import HandoffPlan, effective_hybrid_mode
 from deploy_workflow.owners.cpos_launch_host import LIVE_READING
 from deploy_workflow.owners.cpos_launch_prompts import (
     CP5_AUDIT_TEXT,
     CP5_HYBRID_BLOCK,
+    CP5_LAYER_AUDIT_TEXT,
+    CP5_LAYER_HYBRID_BLOCK,
     TRANSPORT_RULES,
 )
 
@@ -27,22 +31,60 @@ def planned(pathway: str, held: HandoffPlan | None, ordered: Sequence[str]) -> b
     return on and bool(registry.audited(ordered))
 
 
+def planned_mode(
+    pathway: str, held: HandoffPlan | None, ordered: Sequence[str]
+) -> HybridMode | None:
+    """Resume the pinned contract or select layer audits for a new hybrid run."""
+    if held is not None:
+        return effective_hybrid_mode(held.cp5_hybrid, held.cp5_hybrid_mode)
+    return "layer" if planned(pathway, None, ordered) else None
+
+
+def audit_targets(
+    ordered: Sequence[str], mode: HybridMode
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The task IDs and exact handoff inputs of the selected contract."""
+    if mode == "layer":
+        return registry.layer_audits(ordered)
+    return tuple((registry.audit_id(m), (m,)) for m in registry.audited(ordered))
+
+
+def high_audits(ordered: Sequence[str], high: Collection[str], mode: HybridMode) -> tuple[str, ...]:
+    """Layer audits share CP-5's high effort or that of any producer."""
+    cp5_high = mode == "layer" and "CP-5" in high
+    targets = audit_targets(ordered, mode)
+    return tuple(aid for aid, members in targets if cp5_high or any(m in high for m in members))
+
+
 def with_audits(
-    run: Run, texts: dict[str, bytes], ordered: Sequence[str], scope_note: str
+    run: Run,
+    texts: dict[str, bytes],
+    ordered: Sequence[str],
+    scope_note: str,
+    *,
+    mode: HybridMode = "layer",
 ) -> dict[str, bytes]:
     """Give each audit CP-5's method and scope note, and add the hybrid block to CP-5."""
     head, mark, method = texts["CP-5"].decode().partition(METHOD_MARK)
     if not mark:
         raise ValueError("cp5_hybrid: CP-5's instructions have no method to audit with")
-    audits = {
-        registry.audit_id(m): (
-            f"# {registry.audit_id(m)}: audit of {m} for {run.issuer_name} ({run.issuer_id}), "
-            f"as of {run.as_of}\n\n{CP5_AUDIT_TEXT}{LIVE_READING}{TRANSPORT_RULES}{scope_note}"
+    audit_text = CP5_LAYER_AUDIT_TEXT if mode == "layer" else CP5_AUDIT_TEXT
+    block = CP5_LAYER_HYBRID_BLOCK if mode == "layer" else CP5_HYBRID_BLOCK
+    audits = {}
+    for aid, members in audit_targets(ordered, mode):
+        target = ", ".join(members)
+        if mode == "layer":
+            target = f"layer {aid.removeprefix('CP-5Q')} ({target})"
+        audits[aid] = (
+            f"# {aid}: audit of {target} for {run.issuer_name} ({run.issuer_id}), "
+            f"as of {run.as_of}\n\n{audit_text}{LIVE_READING}{TRANSPORT_RULES}{scope_note}"
             f"{mark}{method}"
         ).encode()
-        for m in registry.audited(ordered)
-    }
-    return {**texts, "CP-5": f"{head}{CP5_HYBRID_BLOCK}{mark}{method}".encode(), **audits}
+    return {**texts, "CP-5": f"{head}{block}{mark}{method}".encode(), **audits}
+
+
+class _EstimateOptions(TypedDict, total=False):
+    mode: HybridMode
 
 
 def audited_estimate(
@@ -51,8 +93,10 @@ def audited_estimate(
     run: Run,
     sent: tuple[Collection[str], Decimal],
     refuse: Callable[[str], Exception],
+    **options: Unpack[_EstimateOptions],
 ) -> cpos_custom.Estimate | None:
     """Check the cap with one CP-5 estimate per audit and return updated custom pricing."""
+    mode: HybridMode = options.get("mode", "layer")
     high, hold = sent
     base = estimate
     if base is None:
@@ -63,9 +107,10 @@ def audited_estimate(
             base = cpos_custom.estimate(done, compared="CP-8" in ordered, high=high, hold=hold)
         except KeyError as error:
             raise refuse(f"CP-5 hybrid: {error.args[0]} has no cost estimate") from error
-    audits = registry.audited(ordered)
+    audits = audit_targets(ordered, mode)
+    elevated = high_audits(ordered, high, mode)
     rates = MODULE_ESTIMATE_USD["CP-5"]
-    figures = (rates.high if module in high else rates.medium for module in audits)
+    figures = (rates.high if aid in elevated else rates.medium for aid, _ in audits)
     extra = sum((cost.quantize(cpos_custom.CENT, ROUND_HALF_UP) for cost in figures), Decimal(0))
     total = base.total + extra
     cap = Decimal(PATHWAY_CAP_USD[run.pathway])
@@ -79,7 +124,8 @@ def audited_estimate(
         return None
     whole = int((total + base.hold).to_integral_value(ROUND_CEILING))
     cap_whole = min(int(PATHWAY_CAP_USD["custom"]), whole)
-    targets = "the one module" if len(audits) == 1 else f"each of the {len(audits)} modules"
+    kind = "layer" if mode == "layer" else "module"
+    targets = f"the one {kind}" if len(audits) == 1 else f"each of the {len(audits)} {kind}s"
     note = f"Includes an estimated cost for auditing {targets} it reviews."
     rows = tuple(
         replace(row, figure=row.figure + extra, added=" ".join(filter(None, (row.added, note))))

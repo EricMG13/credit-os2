@@ -1,12 +1,12 @@
 """S9c CP-5 hybrid readiness regressions. Offline, using synthetic issuer handoffs."""
 
 import json
-import shutil
 import socket
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import pytest
 from test_cpos_launch import context_file, issuer_folder
@@ -14,16 +14,26 @@ from test_cpos_launch_host import KEYS, host_argv, launch, printed
 from test_cpos_parallel import CONFIG, RULING, workspace
 from test_custom_estimate import BALANCED, MEDIUM
 from test_handoff_loop import Adapter, turn
-from test_qa_s9_hybrid import AUDITED, LIMIT, MARKER, Hybrid, _audit, _row
+from test_qa_s9_hybrid import (
+    AUDITED,
+    LAYER_ANSWER,
+    LIMIT,
+    MARKER,
+    Hybrid,
+    _audit,
+    _row,
+    use_legacy_hybrid,
+)
+from test_run_start_submissions import answers_for, upload_issuer
 
 from deploy_vii import registry
-from deploy_vii.contracts import MODULE_ESTIMATE_USD, Run
+from deploy_vii.contracts import Run
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.handoff import HandoffExecutor, ModuleTools, _module_system
 from deploy_workflow.model.turn import Compaction, ToolCall
-from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_launch
+from deploy_workflow.owners import cpos, cpos_cp5_audit, cpos_cp5_plan, cpos_launch
 from deploy_workflow.owners.cpos import HandoffTask, _checked_task
 from deploy_workflow.owners.cpos_cp5_audit import audit_issues, is_audit, limitations
 from deploy_workflow.owners.cpos_launch_prompts import CP5_AUDIT_TEXT
@@ -142,6 +152,7 @@ def test_cp5_working_notes_are_absent_from_delivery(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("config", [CONFIG, "host"])
 def test_audit_output_rule_precedes_reading_transport_and_method(tmp_path, monkeypatch, config):
+    use_legacy_hybrid(monkeypatch)
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"}))
     context, sources = workspace(tmp_path)
     prepared = cpos_launch.prepare(
@@ -164,6 +175,7 @@ def test_audit_output_rule_precedes_reading_transport_and_method(tmp_path, monke
 
 @pytest.mark.parametrize("config", [CONFIG, "host"])
 def test_audit_quote_rule_is_sent_in_live_and_host_instructions(tmp_path, monkeypatch, config):
+    use_legacy_hybrid(monkeypatch)
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"}))
     context, sources = workspace(tmp_path)
     prepared = cpos_launch.prepare(
@@ -181,12 +193,15 @@ def test_audit_quote_rule_is_sent_in_live_and_host_instructions(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("hybrid", "budget"), [(True, (None, 21)), (False, (None, 12)), (True, (1, 1))]
+    "case",
+    [("layer", None, 15), (None, None, 12), ("per_module", None, 21), ("layer", 1, 1)],
 )
-def test_driver_call_budget_includes_manifest_audits(tmp_path, monkeypatch, capsys, hybrid, budget):
-    explicit, expected = budget
+def test_driver_call_budget_includes_manifest_audits(tmp_path, monkeypatch, capsys, case):
+    mode, explicit, expected = case
+    if mode == "per_module":
+        use_legacy_hybrid(monkeypatch)
     monkeypatch.setattr(
-        registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"} if hybrid else ())
+        registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"} if mode else ())
     )
     argv = host_argv(tmp_path, "--no-library", "--modules", *SELECTION)
     first = launch(argv, capsys)
@@ -221,16 +236,18 @@ def test_driver_call_budget_includes_manifest_audits(tmp_path, monkeypatch, caps
     assert limits == [expected]
 
 
+@pytest.mark.parametrize("after_answer", [False, True])
 @pytest.mark.parametrize(
-    ("instructions", "error"),
+    "failure",
     [
         ([], "launcher manifest has no instructions object"),
         ({}, "launcher manifest instructions differ from the Modules: line"),
     ],
 )
 def test_driver_refuses_invalid_manifest_instructions(
-    tmp_path, monkeypatch, capsys, instructions, error
+    tmp_path, monkeypatch, capsys, failure, after_answer
 ):
+    instructions, error = failure
     argv = host_argv(tmp_path, "--no-library", "--modules", *SELECTION)
     first = launch(argv, capsys)
     assert first.code == 3, first.err
@@ -239,32 +256,40 @@ def test_driver_refuses_invalid_manifest_instructions(
     manifest = run / manifest_name
     record = json.loads(manifest.read_text())
     record.pop("cp5_hybrid", None)
-    record["instructions"] = instructions
-    manifest.write_text(json.dumps(record))
     pins = tmp_path / "pins"
     pins.write_text(str(tmp_path / "context.json") + "\n")
-    launcher_reply = iter([CompletedProcess([], 3, first.out, first.err)])
-    monkeypatch.setattr(driver.subprocess, "run", lambda *args, **kwargs: next(launcher_reply))
+    answers = []
 
-    def unexpected_answer(*args, **kwargs):
-        pytest.fail("The driver tried to answer despite the invalid manifest")
+    def launch_step(*_args, **_kwargs):
+        if not after_answer or answers:
+            record["instructions"] = instructions
+            manifest.write_text(json.dumps(record))
+        return CompletedProcess([], 3, first.out, first.err)
 
-    monkeypatch.setattr(driver.Driver, "answer", unexpected_answer)
+    def answer_once(_self, request, limit):
+        assert after_answer and not answers and limit == 12
+        answers.append(request.module)
+
+    monkeypatch.setattr(driver.subprocess, "run", launch_step)
+    monkeypatch.setattr(driver.Driver, "answer", answer_once)
     driver_argv = [
         "--pinned",
         str(pins),
         "--log-dir",
         str(tmp_path / "logs"),
+        *([] if after_answer else ["--max-calls", "1"]),
         "--",
         "launcher",
         *argv,
     ]
     assert driver.main(driver_argv) == 2
     assert capsys.readouterr().err.strip().endswith(error)
+    assert answers == (["CP-0"] if after_answer else [])
 
 
 @pytest.mark.parametrize("balanced", [False, True])
 def test_resume_advice_uses_hybrid_cost(tmp_path, monkeypatch, balanced):
+    use_legacy_hybrid(monkeypatch)
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"custom"}))
     args = (context_file(tmp_path, "custom"), issuer_folder(tmp_path), tmp_path / "out")
     options = {"config": MEDIUM, "modules": ["CP-6"], "cap": None}
@@ -279,6 +304,7 @@ def test_resume_advice_uses_hybrid_cost(tmp_path, monkeypatch, balanced):
 
 
 def test_resume_advice_skips_an_over_cap_balanced_choice(tmp_path, monkeypatch):
+    use_legacy_hybrid(monkeypatch)
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"custom"}))
     context, sources = context_file(tmp_path, "custom"), issuer_folder(tmp_path)
     modules = ("CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2A", "CP-2D", "CP-2E", "CP-6")
@@ -512,7 +538,10 @@ def test_live_binding_requires_exact_audit_check_for_cp5_hybrid(tmp_path, monkey
             cpos.run_handoffs(manifest, run_dir, execute=executor, check=hybrid.base)
 
 
-def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("module", "expected"), [("CP-1A", "CP-5QL1"), ("CP-5", "CP-5QL1")])
+def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(
+    tmp_path, monkeypatch, capsys, module, expected
+):
     executor = HandoffExecutor(
         tmp_path / "ok",
         adapter=Adapter(),
@@ -564,10 +593,13 @@ def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(tmp_path,
         "CP-1A",
         "CP-5",
         "--high-modules",
-        "CP-1A",
+        module,
+        "--parallel-modules",
+        "4",
     ]
     assert cpos_launch.main(argv) == 0
-    assert seen["effort_by_module"] == {"CP-1A": "high", "CP-5Q1A": "high"}
+    assert seen["effort_by_module"] == {module: "high", expected: "high"}
+    assert "Parallel: up to 4 at once, as asked" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- Fix 2: manifest key check
@@ -579,7 +611,7 @@ def test_validate_efforts_and_launcher_propagate_high_effort_to_audits(tmp_path,
         lambda inst: {},
         lambda inst: {**inst, "CP-99": {"path": "instructions/CP-99.md", "sha256": "0" * 64}},
         lambda inst: {**inst, "CP-5Q99": {"path": "instructions/CP-5Q99.md", "sha256": "0" * 64}},
-        lambda inst: {k: v for k, v in inst.items() if k != "CP-5Q1"},
+        lambda inst: {k: v for k, v in inst.items() if k != "CP-5QL1"},
     ],
 )
 def test_driver_refuses_corrupted_manifest_keys_even_when_cp5_hybrid_is_true(
@@ -615,21 +647,29 @@ def test_driver_refuses_corrupted_manifest_keys_even_when_cp5_hybrid_is_true(
     assert err.endswith("launcher manifest instructions differ from the Modules: line")
 
 
-def test_driver_cp5_fan_in_and_audit_id_match_registry():
-    all_ids = tuple(m.module_id for m in registry.modules())
-    audited_ids = registry.audited(all_ids)
-    assert driver._NOT_CP5_FAN_IN == frozenset(all_ids) - frozenset(audited_ids)
-    tasks = {m: {} for m in all_ids} | {registry.audit_id(m): {} for m in audited_ids}
-    got = driver._validate_manifest_tasks(all_ids, {"cp5_hybrid": True, "instructions": tasks})
-    assert got == tasks
+@pytest.mark.parametrize(
+    ("mode", "audits"),
+    [
+        (None, ("CP-5Q0", "CP-5QL10")),
+        ("per_module", ("CP-5Q0", "CP-5QL10")),
+        ("layer", ("CP-5QL1",)),
+    ],
+)
+def test_driver_validates_mode_and_exact_audit_keys(mode, audits):
+    modules = ("CP-0", "CP-L10", "CP-5")
+    record = {"cp5_hybrid": True, "instructions": dict.fromkeys((*modules, *audits))}
+    if mode is not None:
+        record["cp5_hybrid_mode"] = mode
+    assert driver._validate_manifest_tasks(modules, record) == record["instructions"]
+    record["instructions"].pop(audits[0])
+    with pytest.raises(ValueError, match="instructions differ"):
+        driver._validate_manifest_tasks(modules, record)
 
 
 # ---------------------------------------------------------------- Fix 3: cp5_hybrid staged resume
 
 
-def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining_audits(
-    tmp_path, monkeypatch
-):
+def _stopped_hybrid(tmp_path, monkeypatch, layer):
     monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"custom"}))
     lay = Layout(tmp_path / "ws")
     for folder in (lay.issuers, lay.runs, lay.drops, lay.state, lay.logs, lay.uploads):
@@ -646,6 +686,8 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
             (drop / item.name).write_bytes(item.read_bytes())
 
     modules = ("CP-1A", "CP-5", "CP-6")
+    if not layer:
+        use_legacy_hybrid(monkeypatch)
     prepared = cpos_launch.prepare(
         drop / "context.json",
         drop,
@@ -663,16 +705,16 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
             raise RuntimeError("stopped before CP-6")
 
     def answer_task(task: HandoffTask) -> bytes:
+        if registry.is_layer_audit_id(task.module_id):
+            return LAYER_ANSWER
         if task.module_id.startswith("CP-5Q"):
             return _audit(_row("Minor", f"# CP-{task.module_id[5:]}")).encode()
-        raw = hybrid.answer(task)
-        if task.module_id == "CP-5":
-            return b"".join(
-                line for line in raw.splitlines(keepends=True) if not line.startswith(b"- CP-5Q")
-            )
-        return raw
+        return hybrid.answer(task)
 
     syn_plan = json.loads(prepared.manifest.read_text())
+    if not layer:
+        syn_plan.pop("cp5_hybrid_mode")
+        prepared.manifest.write_text(json.dumps(syn_plan))
     syn_plan["execution"], syn_plan["provider_cap_usd"], syn_plan["max_attempts"] = (
         "synthetic",
         "0",
@@ -715,28 +757,25 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
         signal_authority_required=True,
     )
     runs.save(lay, old_record)
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset())
+    return lay, old_record, prepared
 
-    preview = submissions.resume_preview(lay, old_id)
-    assert preview["accepted_modules"] == [
-        "CP-0",
-        "CP-5Q0",
-        "CP-1",
-        "CP-5Q1",
-        "CP-1A",
-        "CP-5Q1A",
-        "CP-2",
-        "CP-5Q2",
-        "CP-3",
-        "CP-5Q3",
-        "CP-5",
-    ]
-    assert preview["remaining_modules"] == ["CP-6"]
 
-    plan = submissions.inspect_resume(lay, old_id)
+@pytest.mark.parametrize("layer", [False, True])
+def test_staged_resume_uses_approved_audit_contract(tmp_path, monkeypatch, layer):
+    lay, old, prepared = _stopped_hybrid(tmp_path, monkeypatch, layer)
+    plan = submissions.inspect_resume(lay, old.id)
+    accepted = (
+        "CP-0 CP-1 CP-1A CP-5QL1 CP-2 CP-5QL2 CP-3 CP-5QL3 CP-5"
+        if layer
+        else "CP-0 CP-5Q0 CP-1 CP-5Q1 CP-1A CP-5Q1A CP-2 CP-5Q2 CP-3 CP-5Q3 CP-5"
+    ).split()
+    assert [h.module_id for h in plan.accepted] == accepted
+    assert plan.remaining == ("CP-6",)
     new_id = "20261215-000001-02"
     submissions.stage_resume_files(lay, plan, new_id)
     resumed = replace(
-        old_record,
+        old,
         id=new_id,
         folder=new_id,
         status="queued",
@@ -746,31 +785,105 @@ def test_staged_resume_preserves_accepted_audits_and_cp5_and_estimates_remaining
         prior=plan.prior_choice,
         cap=str(plan.cap),
         approved_summary_limits=plan.approved_summary_limits,
-        resumed_from=old_id,
-        retained_modules=tuple(h.module_id for h in plan.accepted),
+        resumed_from=old.id,
+        retained_modules=tuple(accepted),
     )
     runs._check_options(resumed)
     staged = submissions.staged_resume_approval(lay, resumed, lay.drops / new_id)
     assert staged.digest == plan.digest
+    audit = "CP-5QL1" if layer else "CP-5Q1A"
+    (seal,) = (lay.runs / new_id).glob(f"requests/{audit}/*/1.signal_authority.json")
+    original = seal.read_bytes()
+    seal.write_bytes(original + b" ")
+    with pytest.raises(submissions.Refused, match="staged signal authority"):
+        submissions.staged_resume_approval(lay, resumed, lay.drops / new_id)
+    seal.write_bytes(original)
+    out = lay.runs / new_id
+    monkeypatch.setattr(runs.subprocess, "Popen", lambda *a, env, **k: SimpleNamespace(env=env))
+    child = runs.start(lay, resumed, ("fixture",), resume_hybrid=staged.resume_hybrid)
+    variable = cpos_launch.RESUME_HYBRID_VARIABLE
+    monkeypatch.setenv(variable, child.env[variable])
+    new_drop = lay.drops / new_id
+    replay = cpos_launch.prepare(
+        new_drop / "context.json",
+        new_drop,
+        out,
+        config=MEDIUM,
+        cap=plan.cap,
+        prior="none",
+        modules=old.modules,
+        high_modules=tuple(BALANCED),
+        resume_hybrid=cpos_launch._launch_resume_hybrid(out),
+    )
+    assert replay.plan.cp5_hybrid and replay.plan.cp5_hybrid_mode == ("layer" if layer else None)
+    assert replay.plan.instructions == prepared.plan.instructions
 
-    # Removing CP-5 and CP-5Q1A leaves CP-5Q1A in remaining_modules with a numeric estimate.
-    shutil.rmtree(lay.runs / old_id / "requests" / "CP-5")
-    shutil.rmtree(lay.runs / old_id / "requests" / "CP-5Q1A")
-    partial = submissions.resume_preview(lay, old_id)
+
+@pytest.mark.parametrize("layer", [False, True])
+def test_partial_resume_skips_audit_and_its_intact_cp5_consumer(tmp_path, monkeypatch, layer):
+    lay, old, _ = _stopped_hybrid(tmp_path, monkeypatch, layer)
+    before = submissions.resume_preview(lay, old.id)
+    audit = "CP-5QL1" if layer else "CP-5Q1A"
+    (seal,) = (lay.runs / old.id).glob(f"requests/{audit}/*/1.signal_authority.json")
+    seal.write_bytes(seal.read_bytes() + b" ")
+    partial = submissions.resume_preview(lay, old.id)
     assert partial["accepted_modules"] == [
-        "CP-0",
-        "CP-5Q0",
-        "CP-1",
-        "CP-5Q1",
-        "CP-1A",
-        "CP-2",
-        "CP-5Q2",
-        "CP-3",
-        "CP-5Q3",
+        m for m in before["accepted_modules"] if m not in (audit, "CP-5")
     ]
-    assert partial["remaining_modules"] == ["CP-5Q1A", "CP-5", "CP-6"]
-    assert partial["estimated_remaining"] is not None
-    assert Decimal(partial["estimated_remaining"]) > MODULE_ESTIMATE_USD["CP-5"].high
+    assert partial["remaining_modules"] == [audit, "CP-5", "CP-6"]
+    assert partial["estimated_remaining"] == "4.92"
+
+
+def test_fresh_launch_uses_the_pathway_ruling(tmp_path, monkeypatch):
+    def unexpected_read(_directory):
+        pytest.fail("fresh preparation must not read a staged resume pin")
+
+    monkeypatch.setattr(cpos_launch, "read_resume_hybrid", unexpected_read)
+    context, sources = workspace(tmp_path)
+    out = tmp_path / "fresh"
+    prepared = cpos_launch.prepare(context, sources, out, config=MEDIUM, cap="30", prior="none")
+    assert not prepared.plan.cp5_hybrid and prepared.plan.cp5_hybrid_mode is None
+
+
+# The Full key is $12.12 before audits. Deep Balanced adds $1.69 for specialist modules
+# and $0.67 for CP-5 fan-in to the $13.58 Balanced Full key. Earnings Balanced is $6.09
+# before audits. Each initial estimate includes one $7.17 hold.
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("credit_snapshot", False, "CP-5QL1 CP-5QL2 CP-5QL3 CP-5QL4", "28.33", "12.66"),
+        ("deep_credit_assessment", True, "CP-5QL1 CP-5QL2 CP-5QL3 CP-5QL4", "34.31", "15.49"),
+        ("earnings_update", True, "CP-5QL1 CP-5QL2", "18.32", "6.87"),
+    ],
+)
+def test_layer_preset_initial_and_remaining_estimates(tmp_path, monkeypatch, case):
+    pathway, balanced, audits, total, remaining = case
+    context, sources = context_file(tmp_path, pathway), issuer_folder(tmp_path)
+    out = tmp_path / "run"
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({pathway}))
+    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *a, **k: Decimal("7.17"))
+    options = {"config": MEDIUM, "cap": total, "prior": "none"}
+    high = tuple(BALANCED) if balanced else ()
+    below = Decimal(total) - Decimal("0.01")
+    monkeypatch.setattr(cpos_cp5_plan, "PATHWAY_CAP_USD", {pathway: below})
+    with pytest.raises(cpos_launch.LaunchRefused, match=rf"USD {total} in all"):
+        cpos_launch.prepare(context, sources, out, high_modules=high, **options)
+    monkeypatch.setattr(cpos_cp5_plan, "PATHWAY_CAP_USD", {pathway: Decimal(total)})
+    prepared = cpos_launch.prepare(context, sources, out, high_modules=high, **options)
+    record = runs.Record("r1", pathway, "r1", "failed", "t", model="gpt")
+    tasks = (*audits.split(), "CP-5")
+    assert submissions._estimate_remaining(record, prepared, tasks, balanced) == Decimal(remaining)
+
+
+def test_full_balanced_preview_counts_the_same_audit_costs_as_launch(tmp_path, monkeypatch):
+    lay = Layout(tmp_path / "ws")
+    sid, _ = upload_issuer(lay, tmp_path)
+    answers = answers_for(tmp_path, level="advanced", effort="balanced")
+    answers["context"]["run"]["pathway"] = "credit_snapshot"
+    monkeypatch.setattr(registry, "CP5_HYBRID_PATHWAYS", frozenset({"credit_snapshot"}))
+    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *a, **k: Decimal("7.17"))
+    review = submissions.summary(lay, sid, answers)
+    assert "USD 31.95 in all, over the USD 30 cap" in review["error"]
 
 
 # ---------------------------------------------------------------- Fix 4: audit_issues tightening

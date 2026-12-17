@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
@@ -321,19 +322,23 @@ def _milestone(raw: dict[str, Any], modules: set[str]) -> dict[str, str] | None:
     return None
 
 
-def _feed(directory: Path, modules: set[str]) -> list[dict[str, str]] | None:
+def _event_fields(
+    directory: Path, modules: set[str]
+) -> dict[str, list[dict[str, str]] | str | None]:
     try:
-        events = read_events(directory / EVENTS)
+        events = [raw for raw in read_events(directory / EVENTS) if isinstance(raw, dict)]
     except FileNotFoundError:
-        return []
+        return {"events": []}
     except (OSError, ValueError):
-        return None
-    milestones = [
-        item
-        for raw in events
-        if isinstance(raw, dict) and (item := _milestone(raw, modules)) is not None
-    ]
-    return milestones[-_FEED_LIMIT:]
+        return {"events": None}
+    state = progress(events)
+    milestones = [item for raw in events if (item := _milestone(raw, modules)) is not None]
+    fields: dict[str, list[dict[str, str]] | str | None] = {"events": milestones[-_FEED_LIMIT:]}
+    if state.stopped_module_recorded:
+        module = state.stopped_module
+        valid = module in modules and module != "Report" and not is_audit_id(module)
+        fields["stopped_module"] = module if valid else None
+    return fields
 
 
 def _log_ended(directory: Path) -> bool:
@@ -772,25 +777,10 @@ def _expected_module_sources(
     return base
 
 
-def _retained_dependency_map(workflow: dict[str, Any]) -> dict[str, list[str]]:
-    retained = workflow.get("retained_handoffs")
-    if not isinstance(retained, dict):
-        return {}
-    result: dict[str, list[str]] = {}
-    for code, pin in retained.items():
-        if (
-            isinstance(code, str)
-            and isinstance(pin, dict)
-            and isinstance(pin.get("upstream"), dict)
-        ):
-            result[code] = [dep for dep in pin["upstream"] if isinstance(dep, str)]
-    return result
-
-
 _SOURCE_RESOLUTION_OPTIONS = run_metadata._ProvenanceOptions(
     log=_LOG,
     expected_sources=_expected_module_sources,
-    retained_dependencies=_retained_dependency_map,
+    retained_dependencies=run_metadata._retained_dependencies,
     allow_module_retained_sources=True,
 )
 
@@ -874,7 +864,7 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             if record.status == "queued" or (record.status == "running" and _log_ended(directory))
             else "",
             "modules": modules,
-            "events": _feed(directory, {code for code, _ in modules}),
+            **_event_fields(directory, {code for code, _ in modules}),
         },
         {"Cache-Control": "no-store"},
     )
