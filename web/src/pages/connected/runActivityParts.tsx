@@ -36,27 +36,29 @@ export type CompletedReport = {
 export async function readCompletedReports(signal: AbortSignal): Promise<CompletedReport[] | null> {
   try {
     const response = await fetch("/connected/reports", { signal });
-    if (!response.ok) return null;
+    if (!response.ok)
+      throw new Error(`Completed reports returned HTTP ${String(response.status)}.`);
     const payload: unknown = await response.json();
     if (
       typeof payload !== "object" ||
       payload === null ||
       !Array.isArray((payload as { reports?: unknown }).reports)
     ) {
-      return null;
+      throw new Error("The completed reports response has no report list.");
     }
-    return (payload as { reports: unknown[] }).reports
-      .filter(
-        (entry): entry is CompletedReport =>
-          typeof entry === "object" &&
-          entry !== null &&
-          typeof (entry as CompletedReport).id === "string" &&
-          typeof (entry as CompletedReport).issuer === "string" &&
-          typeof (entry as CompletedReport).asOf === "string" &&
-          typeof (entry as CompletedReport).pathway === "string",
-      )
-      .slice()
-      .sort((a, b) => b.id.localeCompare(a.id));
+    const reports = (payload as { reports: unknown[] }).reports;
+    const rows = reports.filter(
+      (entry): entry is CompletedReport =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as CompletedReport).id === "string" &&
+        typeof (entry as CompletedReport).issuer === "string" &&
+        typeof (entry as CompletedReport).asOf === "string" &&
+        typeof (entry as CompletedReport).pathway === "string",
+    );
+    if (rows.length !== reports.length)
+      throw new Error("A completed report entry could not be read.");
+    return rows.sort((a, b) => b.id.localeCompare(a.id));
   } catch (error) {
     if (signal.aborted) return null;
     // Intentional fail-open: log so failures are observable while keeping live runs visible.

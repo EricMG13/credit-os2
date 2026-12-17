@@ -4,7 +4,7 @@ import { ConnectedApp, preloadPage } from "./ConnectedApp";
 import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { moduleName, pathwayModules } from "./api";
 import { BICS_FIXTURE } from "./start/connectedTesting";
-import { chooseControl } from "./start/testControls";
+import { confirmDraftChange, chooseControl } from "./start/testControls";
 import {
   context,
   submissionCaps,
@@ -514,6 +514,7 @@ describe("connected activity and reports", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) => {
+        if (path === "/connected/reports") return Promise.resolve(Response.json({ reports: [] }));
         if (path !== "/connected/activity") throw new Error(`Unexpected request ${path}`);
         return Promise.resolve(Response.json(body, { status }));
       }),
@@ -1342,7 +1343,7 @@ describe("connected run start limits as decisions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     await fillInputs();
     typeName();
     await advanceToPurpose();
@@ -1378,7 +1379,7 @@ describe("connected run start limits as decisions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     fireEvent.change(await screen.findByLabelText("Issuer name"), {
       target: { value: "Northbridge" },
     });
@@ -1404,7 +1405,7 @@ describe("connected run start limits as decisions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe.");
     expect(screen.queryAllByRole("button", { name: /^Go back to/ })).toHaveLength(0);
     openSection(/^Everything Submit sends\b/u);
-    for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
+    for (const name of ["Edit issuer and documents", "Edit purpose", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(
       screen.getByRole("checkbox", { name: /Approve: I have read this summary/ }),
@@ -1430,7 +1431,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await screen.findByRole("button", { name: "Submitting…" });
     openSection(/^Everything Submit sends\b/u);
-    for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
+    for (const name of ["Edit issuer and documents", "Edit purpose", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(
       screen.getByRole("checkbox", { name: /Approve: I have read this summary/ }),
