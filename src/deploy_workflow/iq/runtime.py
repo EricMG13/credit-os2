@@ -35,7 +35,7 @@ RESTRICTIONS: Final[Mapping[str, Any]] = MappingProxyType(
         "enable_host_git_operations": False,
         "enable_config_discovery": False,
         "custom_agents_local_only": True,
-        "excluded_builtin_agents": ["explore", "task", "general-purpose", "rubber-duck"],
+        "excluded_builtin_agents": ("explore", "task", "general-purpose", "rubber-duck"),
     }
 )
 REPORTED_ERRORS: Final[frozenset[str]] = frozenset()
@@ -113,26 +113,64 @@ def check_live(
     return ClientOptions(runtime, token, str(home), runtime_environment(environ))
 
 
+class _SdkLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        exception = record.exc_info[0] if record.exc_info else None
+        message = f"{record.name} {record.levelname}"
+        if exception is not None:
+            message += f" {exception.__name__}"
+        record.msg = message
+        record.args = ()
+        record.exc_info = record.exc_text = record.stack_info = None
+        return True
+
+
+_SDK_LOG_FILTER = _SdkLogFilter()
+_SDK_LOG_LOCK = Lock()
+
+
 def _sdk_bindings() -> tuple[ModuleType, type[Exception], type[Any]]:
     # The same lazy imports serve client construction and the standalone option builder.
     import copilot
     from copilot._jsonrpc import ProcessExitedError
     from copilot.generated.rpc import PermissionDecisionReject
 
+    with _SDK_LOG_LOCK:
+        logger = logging.getLogger("copilot")
+        if _SDK_LOG_FILTER not in logger.filters:
+            # Parent logger filters don't run on propagated records. These are the emitters
+            # declared by SDK 1.0.28, including the logger shared by the module adapter.
+            for suffix in (
+                "_jsonrpc",
+                "client",
+                "ffi",
+                "host",
+                "installation_confirmation",
+                "session",
+            ):
+                logging.getLogger(f"copilot.{suffix}").addFilter(_SDK_LOG_FILTER)
+            logger.addFilter(_SDK_LOG_FILTER)
     return copilot, ProcessExitedError, PermissionDecisionReject
+
+
+class _ClientOptionsDict(dict[str, Any]):
+    def __repr__(self) -> str:
+        return "<IQ SDK client options>"
+
+    __str__ = __repr__
 
 
 def client_options(options: ClientOptions) -> dict[str, Any]:
     sdk, _, _ = _sdk_bindings()
-    return {
-        "connection": sdk.RuntimeConnection.for_stdio(path=options.runtime),
-        "github_token": options.token,
-        "use_logged_in_user": False,
-        "mode": "empty",
-        "base_directory": options.home,
-        "log_level": "none",
-        "env": dict(options.env),
-    }
+    return _ClientOptionsDict(
+        connection=sdk.RuntimeConnection.for_stdio(path=options.runtime),
+        github_token=options.token,
+        use_logged_in_user=False,
+        mode="empty",
+        base_directory=options.home,
+        log_level="none",
+        env=dict(options.env),
+    )
 
 
 def session_options(
@@ -233,8 +271,13 @@ class _SdkIqClient:
         self._close_handlers: list[Callable[[], None]] = []
 
     async def start(self) -> None:
-        with self._transport.classify():
+        try:
             await self._sdk.start()
+        except (RuntimeUnavailable, SeatUnavailable, SessionNotFound):
+            raise
+        except Exception:
+            # The SDK also flattens process loss into RuntimeError with raw stderr in it.
+            raise RuntimeDied("The IQ runtime could not start.") from None
         rpc = self._raw._client
         if rpc is None:
             raise RuntimeDied("The IQ runtime connection closed.")
@@ -246,22 +289,36 @@ class _SdkIqClient:
         transport = _Transport(self._process_exited)
         previous = rpc.on_close
 
+        def is_current() -> bool:
+            current_rpc = self._raw._client
+            return self._transport is transport and (current_rpc is rpc or current_rpc is None)
+
+        def report(handler: Callable[[], None]) -> None:
+            if is_current():
+                handler()
+
         def notify() -> None:
-            if transport.mark_closed():
+            if not transport.mark_closed() or not is_current():
+                return
+            try:
                 for handler in tuple(self._close_handlers):
-                    loop.call_soon_threadsafe(handler)
+                    loop.call_soon_threadsafe(report, handler)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+                log.debug("IQ runtime close notification reached a closed event loop.")
 
         def closed() -> None:
             try:
-                if previous is not None:
+                if previous is not None and is_current():
                     previous()
             finally:
                 notify()
 
         # SDK 1.0.28 has no public close notification (W-2).
-        rpc.on_close = closed
         self._transport = transport
         self._rpc = rpc
+        rpc.on_close = closed
         # The read loop may have failed between the SDK's start returning and our hook.
         if getattr(rpc, "_transport_closed", False):
             notify()
@@ -289,6 +346,7 @@ class _SdkIqClient:
         self._check_session(options)
         if self._raw._client is None:
             await self.start()
+            self._check_session(options)
         transport = self._transport
         with transport.classify():
             raw = cast(IqSession, await self._sdk.create_session(**options))
@@ -296,9 +354,13 @@ class _SdkIqClient:
 
     async def resume_session(self, session_id: str, **options: Any) -> IqSession:
         self._check_session(options)
-        transport = self._transport
+        rpc, transport = self._rpc, self._transport
+        if rpc is None or self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
         with transport.classify():
             metadata = await self._raw.get_session_metadata(session_id)
+        if self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
         if metadata is None:
             raise SessionNotFound("The IQ runtime session was not found.")
         self._check_session(options)
