@@ -1,8 +1,11 @@
+import json
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 
@@ -105,12 +108,23 @@ def test_currency_change_refuses_entire_reading(
 ) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
+    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
     with recorded_rv_history:
         recorded_rv_history.execute(
             "UPDATE rv_history_instruments SET currency = ? WHERE workbook_as_of_date = ?",
-            (currency, "2026-12-14"),
+            (currency, "2026-12-16"),
         )
     assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadFailed(
+        "currency_changed", _NOW
+    )
+
+
+def test_series_without_currency_refuses_usd_points(recorded_rv_history: sqlite3.Connection) -> None:
+    from react_frontend.iq_feeds import rv_history_reading
+
+    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
+    series = replace(_SERIES, currency=None)
+    assert rv_history_reading(recorded_rv_history, series, _NOW) == ReadFailed(
         "currency_changed", _NOW
     )
 
@@ -133,6 +147,7 @@ def test_conflicting_date_keeps_earlier_valid_points(
 def test_key_with_only_conflicting_rows(recorded_rv_history: sqlite3.Connection) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
+    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
     with recorded_rv_history:
         recorded_rv_history.execute(
             "UPDATE rv_history_instruments SET identity_kind = 'conflicting_observations'"
@@ -143,6 +158,7 @@ def test_key_with_only_conflicting_rows(recorded_rv_history: sqlite3.Connection)
 def test_reassigned_key(recorded_rv_history: sqlite3.Connection) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
+    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
     with recorded_rv_history:
         recorded_rv_history.execute(
             """UPDATE rv_history_instruments SET tranche_sig = 'p-reassigned'
@@ -156,6 +172,7 @@ def test_missing_key_and_missing_measure_are_empty_reads(
 ) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
+    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
     missing_key = replace(_SERIES, instrument="bbg:EXAMPLE-Q")
     missing_measure = replace(_SERIES, measure="OAS")
     for series in (missing_key, missing_measure):
@@ -195,19 +212,45 @@ def test_sqlite_error_returns_source_error_and_logs_it(caplog: pytest.LogCapture
     )
 
 
-def test_one_history_query_inside_one_read_transaction(
-    recorded_rv_history: sqlite3.Connection,
+def test_malformed_metrics_propagate_without_error_log(
+    recorded_rv_history: sqlite3.Connection, caplog: pytest.LogCaptureFixture
 ) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
-    statements: list[str] = []
-    recorded_rv_history.set_trace_callback(statements.append)
-    assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
-    begin, select, end = (statement.strip().upper() for statement in statements)
-    assert begin == "BEGIN"
+    with recorded_rv_history:
+        recorded_rv_history.execute(
+            "UPDATE rv_history_instruments SET metrics_json = ? WHERE workbook_as_of_date = ?",
+            ("{bad", "2026-12-16"),
+        )
+    with caplog.at_level(logging.ERROR), pytest.raises(json.JSONDecodeError):
+        rv_history_reading(recorded_rv_history, _SERIES, _NOW)
+    assert not recorded_rv_history.in_transaction
+    assert all(record.levelno < logging.ERROR for record in caplog.records)
+
+
+def test_one_history_query_inside_one_read_transaction(
+    recorded_rv_history: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_feeds
+
+    read_series = Mock(wraps=iq_feeds.instrument_series)
+    monkeypatch.setattr(iq_feeds, "instrument_series", read_series)
+    selects: list[tuple[str, bool]] = []
+
+    def trace(statement: str) -> None:
+        sql = statement.strip().upper()
+        if sql.startswith("SELECT"):
+            selects.append((sql, recorded_rv_history.in_transaction))
+
+    recorded_rv_history.set_trace_callback(trace)
+    assert iq_feeds.rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(
+        _three_points(), _NOW
+    )
+    read_series.assert_called_once()
+    [(select, in_transaction)] = selects
+    assert in_transaction
     assert "FROM RV_HISTORY_INSTRUMENTS" in select
     assert "JOIN RV_SNAPSHOTS" in select
-    assert end in {"COMMIT", "ROLLBACK"}
     assert not recorded_rv_history.in_transaction
 
 
