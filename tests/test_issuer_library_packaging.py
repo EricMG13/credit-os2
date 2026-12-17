@@ -213,6 +213,25 @@ def test_the_package_ships_the_signal_code_and_no_signal_page(
     assert not (target / "engine/credit_os/web").exists()
 
 
+def test_the_package_ships_the_iq_third_party_register(
+    tmp_path: Path, offline: list[str]
+) -> None:
+    import deploy_workflow.iq.third_party
+
+    third_party = deploy_workflow.iq.third_party
+    shipped = (third_party.FOLDER / third_party.REGISTER).read_bytes()
+    relative = Path("src/deploy_workflow/iq/third_party/register.json")
+    source = runtime.ROOT / relative
+    source.parent.mkdir(parents=True)
+    source.write_bytes(shipped)
+
+    target = tmp_path / "bundle"
+    target.mkdir()
+    runtime.bundle(target, None)
+
+    assert (target / "engine" / relative).read_bytes() == shipped
+
+
 def test_the_package_purges_its_retired_files(tmp_path: Path, offline: list[str]) -> None:
     target = tmp_path / "windows-amd64"
     engine = target / "engine"
