@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Credit Snapshot instrument names in Edit
+
+- On `main` at `492361f4e`, Edge left a wrapped instrument name in a one-line box at 1024 px. The candidate uses content sizing for the compact fields and retains measured sizing where the style does not apply. [Baseline diagnostics](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-xnrgw?project=586536784663)
+- On application tree `7d1783f64bcdbc7d63aff8730c7f271ac196e14a`, the quality gate, lint, formatting, build and 94 focused tests passed. Chrome and Edge each passed 189 unchanged standalone assertions against synthetic and retained 2024-09-30 TransDigm data at 1024, 1280 and 1440 px. Review of the 1024 px captures confirmed the long edited name, focus and reset control stayed visible and the surrounding values aligned with their columns. [Cloud proof and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-j99q7?project=586536784663)
+- **Not verified:** The full weekly suite and browsers outside Chrome and Edge.
+
 ## 2026-12-17 — Avoid repeat Overview tile rendering
 
 - **Scope.** The prior verified app tree is `424f5b55f6` on Git base `a2f974b923`. Overview keeps its tile rendering stable when the entrance flag or sidebar changes. Before the change, repeated tile and trace-preview work accounted for a median 143 ms in source-mapped pre-LCP profiles. The real Chromium probe counted three calls to each of CallRow and DatesRow before and one after. Overview itself still rendered three times.
