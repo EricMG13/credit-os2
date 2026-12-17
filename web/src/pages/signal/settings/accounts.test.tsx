@@ -11,7 +11,16 @@ function account(
   disabled = false,
   signed_in_at: string | null = null,
 ) {
-  return { id, display_name, profile_type, disabled, signed_in_at };
+  return {
+    id,
+    display_name,
+    profile_type,
+    disabled,
+    signed_in_at,
+    email: `account${String(id)}@example.org`,
+    state: disabled ? "disabled" : "active",
+    invite_expires_at: null,
+  };
 }
 
 function api(accounts: ReturnType<typeof account>[], self: number) {
@@ -39,6 +48,7 @@ function api(accounts: ReturnType<typeof account>[], self: number) {
       if (found === undefined)
         return Promise.resolve(Response.json({ error: "missing" }, { status: 404 }));
       found.disabled = disable[2] === "disable";
+      found.state = found.disabled ? "disabled" : "active";
       return Promise.resolve(Response.json({ account: found }));
     }
     throw new Error(`Unexpected account request ${path}`);
@@ -167,7 +177,7 @@ describe("Accounts settings", () => {
     ).toBeInTheDocument();
     expect(calls).toContainEqual({ path: "/auth/accounts/2/enable", method: "POST", body: null });
     expect(
-      within(await screen.findByRole("row", { name: /Casey Analyst/ })).getByText("Enabled"),
+      within(await screen.findByRole("row", { name: /Casey Analyst/ })).getByText("Active"),
     ).toBeInTheDocument();
   });
 
@@ -223,7 +233,9 @@ describe("Accounts settings", () => {
     const row = await screen.findByRole("row", { name: /Only Admin/ });
     fireEvent.click(within(row).getByRole("button", { name: /Profile: Only Admin/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Analyst" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Keep at least one enabled Admin.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Keep at least one Admin who can sign in.",
+    );
     expect(within(row).getByText("admin")).toBeInTheDocument();
     expect(accounts[0]?.profile_type).toBe("admin");
   });

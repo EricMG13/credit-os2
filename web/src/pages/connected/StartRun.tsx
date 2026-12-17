@@ -280,14 +280,12 @@ export function StartRun({
   from,
   initialIssuer,
   signIn = false,
-  profileRevision = 0,
 }: {
   mode: Mode;
   navigate: (path: string) => void;
   from?: string;
   initialIssuer?: string;
   signIn?: boolean;
-  profileRevision?: number;
 }) {
   useEffect(() => {
     document.title = "Start a run — Credit OS";
@@ -295,38 +293,24 @@ export function StartRun({
   const load = useCallback(
     async (signal: AbortSignal) => {
       const runOptions = await getContext(signal, signIn);
-      if (signal.aborted) return { ...runOptions, profileRevision };
-      if (signIn && runOptions.runAccess?.can_prepare === false)
-        return { ...runOptions, profileRevision };
-      if (!from) return { ...runOptions, profileRevision };
+      if (signal.aborted || !from || (signIn && runOptions.runAccess?.can_prepare === false))
+        return runOptions;
       try {
         const prior = await getPriorInputs(from);
-        return { ...runOptions, initial: { run: from, prior }, profileRevision };
+        return { ...runOptions, initial: { run: from, prior } };
       } catch (failure) {
         // The service refuses an ID it holds no run for with 404; the page says what that means here.
         const unknown = failure instanceof RequestError && failure.status === 404;
         return {
           ...runOptions,
           warning: unknown ? FROM_REFUSAL : errorText(failure),
-          profileRevision,
         };
       }
     },
-    [from, profileRevision, signIn],
+    [from, signIn],
   );
-  const { value, error, unreachable, retry } = useResource(load, {
-    keepPreviousValue: signIn,
-  });
-  const current = value?.profileRevision === profileRevision ? value : undefined;
-  const writerOptions =
-    current && (!signIn || current.runAccess?.can_prepare === true)
-      ? current
-      : signIn && value?.runAccess?.can_prepare === true
-        ? value
-        : undefined;
-  const accessRefreshing =
-    writerOptions !== undefined && writerOptions.profileRevision !== profileRevision;
-  const runAccess = current?.runAccess;
+  const { value, error, unreachable, retry } = useResource(load);
+  const runAccess = value?.runAccess;
 
   return (
     <div className="cs-ops-page">
@@ -338,45 +322,15 @@ export function StartRun({
           badges={mode === "synthetic" ? <Badge color="brand">No-cost test</Badge> : undefined}
         />
       </div>
-      {writerOptions ? (
-        <>
-          <div hidden={accessRefreshing}>
-            <IntakeForm
-              mode={mode}
-              navigate={navigate}
-              initialIssuer={initialIssuer}
-              signIn={signIn}
-              runAccess={writerOptions.runAccess}
-              {...writerOptions}
-            />
-          </div>
-          {accessRefreshing && error ? (
-            <div className="mt-2">
-              <Alert
-                tone="error"
-                title={
-                  unreachable
-                    ? "The service cannot be reached"
-                    : "Run access could not be refreshed"
-                }
-                action={
-                  <Button size="sm" color="secondary" onPress={retry}>
-                    Try again
-                  </Button>
-                }
-              >
-                {unreachable
-                  ? "Check that the Credit OS service is running, then try again."
-                  : "Try again before preparing or submitting this run."}
-              </Alert>
-            </div>
-          ) : accessRefreshing ? (
-            <p role="status" className="mt-2 text-small text-text-secondary">
-              Refreshing run access…
-            </p>
-          ) : null}
-        </>
-      ) : current && signIn && runAccess?.can_prepare === false ? (
+      {value && (!signIn || runAccess?.can_prepare === true) ? (
+        <IntakeForm
+          mode={mode}
+          navigate={navigate}
+          initialIssuer={initialIssuer}
+          signIn={signIn}
+          {...value}
+        />
+      ) : signIn && runAccess?.can_prepare === false ? (
         <div className="cs-ops-card max-w-3xl">
           <p className="text-body text-[var(--cs-ink-secondary)]">
             You can read issuer reports and view run setup. Preparing and submitting a run requires

@@ -1,5 +1,7 @@
 # Plan: sign-in and accounts, slices 1 to 6
 
+Superseded in part by `docs/superpowers/specs/2026-12-14-front-page-and-passcodes.md`: Entra sign-in, registration on first sign-in, the Analyst and Admin passcodes and the 12-hour session are replaced. The account store's folder rules, the deny-by-default gate, the session cookie and Signal on the account stand.
+
 Spec: `docs/superpowers/specs/2026-11-26-sign-in-and-accounts.md`. Network listening and HTTPS (the spec's last
 slice) and the landing page are not in this plan. The plan was critiqued by `mx-advisor` on
 2026-11-26; the coordinator's rulings on its findings are folded in below.
