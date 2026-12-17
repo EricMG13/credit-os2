@@ -21,6 +21,10 @@ def engine(runtime: weblookup.Runtime, today: date) -> Engine:
     client = websearch.WebSearchClient(runtime, today, follow_redirects=False)
 
     def search(query: str, count: int) -> websearch.SearchOutcome | weblookup.Refused:
+        try:
+            query.encode("utf-8")
+        except UnicodeEncodeError:
+            return weblookup.Refused("search query must be valid UTF-8")
         return client.search(query, count=count)
 
     return search
@@ -49,6 +53,7 @@ def handle(
     if query.text is None:
         raise outbound.OutboundRefused("bad_ask")
 
+    code: Literal["engine_refused", "engine_failed"] = "engine_refused"
     try:
         outcome = search.engine(query.text, SEARCH_COUNT)
         if isinstance(outcome, websearch.SearchOutcome):
@@ -58,5 +63,5 @@ def handle(
     except Exception as error:
         # An engine or framing failure can contain the query or request URL.
         safelog.error_frames(_LOG, "web search", error)
-        raise SearchRefused("engine_failed") from None
-    raise SearchRefused("engine_refused") from None
+        code = "engine_failed"
+    raise SearchRefused(code) from None
