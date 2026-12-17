@@ -502,6 +502,11 @@ def _is_results(row: Filing) -> bool:
     return row.form == "8-K" and RESULTS_ITEM in row.items
 
 
+def is_results_filing(row: Filing) -> bool:
+    """Whether the row is an earnings release or a periodic results report."""
+    return _is_results(row) or row.form in ANNUAL or row.form in QUARTERLY
+
+
 def _may_hold_agreements(row: Filing) -> bool:
     base = row.form.removesuffix("/A")
     if base in ANNUAL or base in QUARTERLY:
@@ -520,6 +525,13 @@ def _within_rows(rows: list[Filing], chosen: set[str]) -> list[Filing]:
 def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
     doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
     return doc, [row for row in _all_filings(doc) if row.form in LISTED]
+
+
+def results_filings(desk: Desk, cik: object) -> tuple[Filing, ...]:
+    """A registrant's listed results filings, newest first."""
+    ten = _ten(cik if isinstance(cik, str) else "")
+    _, rows = _listing(desk, ten)
+    return tuple(row for row in rows if is_results_filing(row))
 
 
 def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
