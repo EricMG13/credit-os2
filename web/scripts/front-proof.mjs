@@ -1829,6 +1829,18 @@ async function proveWidths(browser, base) {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
     record(name, "explainer: no sideways scroll", false, sideways, "");
+    if (width === 320) {
+      await page.setViewportSize({ width, height: 256 });
+      await formButton(page, copy.signIn.switch).press("Enter");
+      const email = labelled(page, copy.invite.fields[0]);
+      record(
+        "320x256",
+        "invite: Work email receives focus and scrolls fully into view",
+        ["front-email", true],
+        [await activeId(page), await inWindow(email)],
+        "",
+      );
+    }
     record(name, "explainer width: policy and script errors in the console", [], problems, "");
     await context.close();
   }

@@ -123,5 +123,33 @@ it("describes the Library pills and how the market file is configured", () => {
   expect(legend).toHaveTextContent(/withheld/i);
   expect(legend).toHaveTextContent(/unavailable/i);
   expect(legend).toHaveTextContent(/7 days/);
-  expect(glossary.getByText(/workbook whose file path you set in Settings/)).toBeVisible();
+  expect(
+    glossary.getByText(/An Admin sets its file path in Settings under Market file/),
+  ).toBeVisible();
+});
+
+it("U10 review names the Market file role and subject of saved Watchlists accurately", () => {
+  render(<HelpPage signal readOnly />);
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  const workbook = glossary.getByText("RV book").nextElementSibling;
+  expect.soft(workbook).toHaveTextContent(/\b(?:an Admin|Admins)\b/i);
+  expect.soft(workbook).toHaveTextContent(/Settings.*Market file/i);
+  const watchlist = glossary.getByText("Watchlist").nextElementSibling;
+  expect.soft(watchlist).toHaveTextContent(/\bissuers?\b/i);
+  expect.soft(watchlist).toHaveTextContent(/\binstruments?\b/i);
+  expect.soft(watchlist).toHaveTextContent(/Coverage/i);
+  expect.soft(watchlist).toHaveTextContent(/Signal/i);
+});
+
+it("U10 review matches individual glossary entries for partial title queries", () => {
+  render(<HelpPage signal readOnly={false} />);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "loss" } });
+  expect(screen.queryByText("RV book")).toBeNull();
+  expect(screen.queryByText("Watchlist")).toBeNull();
+
+  fireEvent.change(search, { target: { value: "glossary" } });
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  expect(glossary.getByText("RV book")).toBeVisible();
+  expect(glossary.getByText("Watchlist")).toBeVisible();
 });

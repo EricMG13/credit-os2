@@ -24,7 +24,7 @@ const GLOSSARY = [
   {
     term: "RV book",
     detail:
-      "Desk relative-value workbook whose file path you set in Settings under Market file. It matches peer spreads, ratings, and liquidity across issuers.",
+      "Desk relative-value workbook. An Admin sets its file path in Settings under Market file. It matches peer spreads, ratings, and liquidity across issuers.",
   },
   {
     term: "Clearance",
@@ -34,7 +34,7 @@ const GLOSSARY = [
   {
     term: "Watchlist",
     detail:
-      "A saved group of issuers for monitoring in Coverage. A committee stance can also place an issuer on watch for closer credit review.",
+      "A saved group of issuers or instruments used to filter Coverage and the Library and focus updates in Signal. A committee stance can also place an issuer on watch for closer credit review.",
   },
   {
     term: "Pathways",
@@ -63,7 +63,7 @@ type HelpSection = {
 export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: boolean }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const glossary = GLOSSARY_TITLE.toLowerCase().includes(needle)
+  const glossary = !needle || needle === GLOSSARY_TITLE.toLowerCase()
     ? GLOSSARY
     : GLOSSARY.filter(({ term, detail }) => `${term} ${detail}`.toLowerCase().includes(needle));
 
@@ -187,10 +187,7 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     {
       id: "help-glossary",
       title: GLOSSARY_TITLE,
-      keywords: glossary
-        .map((item) => `${item.term} ${item.detail}`)
-        .join(" ")
-        .toLowerCase(),
+      keywords: "",
       render: () => (
         <dl className="max-w-prose space-y-3">
           {glossary.map((item) => (
@@ -204,12 +201,11 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     },
   ];
 
-  const visible = needle
-    ? sections.filter(
-        (section) =>
-          section.title.toLowerCase().includes(needle) || section.keywords.includes(needle),
-      )
-    : sections;
+  const visible = sections.filter(({ id, title, keywords }) =>
+    id === "help-glossary"
+      ? glossary.length > 0
+      : title.toLowerCase().includes(needle) || keywords.includes(needle),
+  );
 
   return (
     <>

@@ -110,7 +110,10 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     });
     // Start the newly opened form at its heading, even if the old form scrolled.
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "auto" });
-    document.getElementById("front-email")?.focus({ preventScroll: true });
+    const email = document.getElementById("front-email");
+    if (!email) return;
+    const { top, bottom } = email.getBoundingClientRect();
+    email.focus({ preventScroll: top >= 0 && bottom <= window.innerHeight });
   };
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
