@@ -104,7 +104,10 @@ const runLabel = (pathway: string, date: string) =>
 function modelCallLabel({ attempt, started, time }: ModelCallStart) {
   const attemptLabel = attempt === null ? "" : ` · attempt ${String(attempt)}`;
   // Keep the written fractional seconds when converting the clock and date to UTC.
-  const second = new Date(time).toISOString().replace(/\.\d{3}Z$/u, "").replace("T", " ");
+  const second = new Date(time)
+    .toISOString()
+    .replace(/\.\d{3}Z$/u, "")
+    .replace("T", " ");
   const fraction = /\.\d+/u.exec(started)?.[0] ?? "";
   return `First model call${attemptLabel} · ${second}${fraction} UTC`;
 }
