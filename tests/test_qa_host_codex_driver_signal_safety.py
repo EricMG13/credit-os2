@@ -4,7 +4,7 @@ import inspect
 import signal
 import sys
 from concurrent.futures import Future
-from threading import Condition, Event, current_thread, main_thread
+from threading import Condition, Event, get_ident
 
 import pytest
 from test_qa_host_codex_driver import case as driver_case
@@ -151,9 +151,8 @@ def test_signal_during_handler_restore_still_restores_both(tmp_path, monkeypatch
 
     monkeypatch.setattr(signal, "signal", interrupt_term_restore)
     try:
-        with pytest.raises(KeyboardInterrupt):
-            with driver._driver_signals(state):
-                pass
+        with pytest.raises(KeyboardInterrupt), driver._driver_signals(state):
+            pass
         assert fired == [signal.SIGTERM]
         assert signal.getsignal(signal.SIGINT) == previous_int
         assert signal.getsignal(signal.SIGTERM) == previous_term
@@ -175,17 +174,14 @@ def test_signal_during_condition_entry_defers_until_lock_is_released(
     previous_term = signal.getsignal(signal.SIGTERM)
     install_handler = signal.signal
     target = Event.wait.__code__ if waiting_for_start else Future.done.__code__
+    driver_thread_id = get_ident()
     conditions = []
     handler_returned = []
     cleanup_gates = []
     leaked = []
 
     def interrupt_after_acquire(condition):
-        if (
-            conditions
-            or current_thread() is not main_thread()
-            or sys._getframe(1).f_code is not target
-        ):
+        if conditions or get_ident() != driver_thread_id or sys._getframe(1).f_code is not target:
             return enter_condition(condition)
         if waiting_for_start and sys._getframe(2).f_code is not driver.Driver.answer_batch.__code__:
             return enter_condition(condition)  # Skip Thread.start's internal Event.wait.

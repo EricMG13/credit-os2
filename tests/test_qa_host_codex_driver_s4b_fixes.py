@@ -188,7 +188,9 @@ def test_interrupt_cannot_signal_pid_between_reap_and_returncode(pending, monkey
 
     class Child(popen):
         def __init__(self, argv, **kwargs):
-            super().__init__([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"], **kwargs)
+            super().__init__(
+                [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"], **kwargs
+            )
 
         def _handle_exitstatus(self, status):
             # Both communicate and poll reach this after waitpid, before setting returncode.

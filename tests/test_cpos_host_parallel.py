@@ -477,8 +477,12 @@ def test_i1_an_unanswered_non_host_request_at_width_two_is_still_a_failure(
         raise RuntimeError(f"synthetic call interrupted before retaining {task.module_id}")
 
     _answer(run.requests()["CP-0", 1])
-    with pytest.raises(RuntimeError, match=r"^synthetic call interrupted before retaining CP-1$"):
+    with pytest.raises(RuntimeError) as failure:
         run.launch(execute=interrupt_siblings)
+    assert failure.value.args == ("synthetic call interrupted before retaining CP-1",)
+    assert failure.value.__notes__ == [
+        "CP-1A also stopped: synthetic call interrupted before retaining CP-1A"
+    ]
     siblings = run.requests()
     assert siblings.keys() == {("CP-0", 1), ("CP-1", 1), ("CP-1A", 1)}
     _answer(siblings["CP-1A", 1])

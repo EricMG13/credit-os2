@@ -41,8 +41,7 @@ WAIT_POLL_SECONDS = 0.05
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
 REQUEST_CLOSING = (
-    "Write the answer as UTF-8 Markdown at the Answer path, "
-    "then run the same command."
+    "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
 )
 ANSWER_PARTIAL = ".{attempt}.answer.partial"
 ANSWER_PARTIAL_PATTERN = re.compile(
