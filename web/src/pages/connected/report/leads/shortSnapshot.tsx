@@ -111,7 +111,7 @@ function keyFiguresSlot(props: LeadProps): ModuleSlotContent | null {
         span={12}
         label="Key figures"
         title="Key figures"
-        className="cs-mod-card"
+        className="cs-mod-card col-span-12"
         table={{
           head: ["Measure", "Period", "Value", "Earlier period", "Earlier value", "Change"],
           endHeading: "Sources",
@@ -245,16 +245,24 @@ function ScreenTile({
   props: LeadProps;
   screen: Extract<Screen, { state: "ready" }>;
 }) {
+  const href = leadHref(props);
   return (
     <CardFigureTile
       props={props}
       span={12}
       label={screen.title}
-      kicker="Topic by topic"
+      kicker=""
       title={screen.title}
       line={screen.line}
       source={`the ${screen.title.toLowerCase()}`}
-      table={{ caption: screen.title, headers: screen.headers, rows: screen.rows }}
+      table={{
+        caption: screen.title,
+        headers: screen.headers,
+        rows: screen.rows,
+        rowSources: screen.rows.map(([topic = ""], at) => (
+          <Trace key={topic} href={href(screen.lines[at])} name={topic} />
+        )),
+      }}
     >
       <ul className="flex flex-col divide-y divide-border-hairline">
         {screen.rows.map((cells, at) => {
@@ -264,27 +272,37 @@ function ScreenTile({
               key={`${topic}-${String(screen.lines[at])}`}
               className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0"
             >
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <p className="text-small font-medium text-text-primary">{topic}</p>
-                <p className="text-caption text-text-secondary">
-                  <span
-                    className={cx(
-                      "font-medium",
-                      Object.hasOwn(MATERIALITY_TEXT, materiality.trim().toLowerCase())
-                        ? MATERIALITY_TEXT[materiality.trim().toLowerCase()]
-                        : undefined,
-                    )}
-                  >
-                    {materiality}
-                  </span>
-                  {" \u00b7 "}
-                  {evidence}
-                </p>
+              <div className="flex min-w-0 items-start justify-between gap-3">
+                <p className="min-w-0 text-small text-text-primary">{finding}</p>
+                <Trace href={href(screen.lines[at])} name={topic} />
               </div>
-              <p className="text-small text-text-secondary">{finding}</p>
-              <p className="text-caption">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <p className="text-caption text-text-tertiary">{topic}</p>
+                {(materiality || evidence) && (
+                  <p className="text-caption text-text-secondary">
+                    {materiality && (
+                      <>
+                        <span className="text-text-tertiary">Materiality</span>{" "}
+                        <span
+                          className={cx(
+                            "font-medium",
+                            Object.hasOwn(MATERIALITY_TEXT, materiality.trim().toLowerCase())
+                              ? MATERIALITY_TEXT[materiality.trim().toLowerCase()]
+                              : undefined,
+                          )}
+                        >
+                          {materiality}
+                        </span>
+                      </>
+                    )}
+                    {materiality && evidence && " \u00b7 "}
+                    {evidence}
+                  </p>
+                )}
+              </div>
+              <p className="text-small text-text-secondary">
                 <span className="text-text-tertiary">Next step</span>{" "}
-                <span className="text-text-secondary">{next}</span>
+                <span className="whitespace-pre-wrap">{next}</span>
               </p>
             </li>
           );
@@ -322,7 +340,7 @@ CreditScreeningLead.draws = [];
 const SLOTS: readonly ModuleSlot[] = [
   {
     id: "key-figures",
-    size: "metric",
+    size: "table",
     title: "Key figures",
     label: "Key figures",
     read: keyFiguresSlot,
