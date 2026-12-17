@@ -295,12 +295,26 @@ async function armFeed(page, target) {
         try {
           const frames = [];
           let beforeCommit = performance.now();
+          let runningBeforeCommit = 0;
+          const describeAnimations = () =>
+            document.getAnimations().map((a) => ({
+              id: a.id,
+              name: a.animationName ?? a.constructor.name,
+              target: a.effect?.target?.className?.toString().slice(0, 80),
+              playState: a.playState,
+              startTime: a.startTime,
+            }));
           for (let i = 0; i < 120 && frames.length < 30; i += 1) {
             const time = await new Promise(requestAnimationFrame);
             const incoming = enterLayer();
             const story = incoming?.querySelector("article");
             if (!story) {
-              if (!frames.length) beforeCommit = performance.now();
+              if (!frames.length) {
+                beforeCommit = performance.now();
+                runningBeforeCommit = document
+                  .getAnimations()
+                  .filter(({ playState }) => playState === "running").length;
+              }
               continue;
             }
             const outgoing = grid.querySelector(`${layers} > ${leaving}`);
@@ -318,6 +332,8 @@ async function armFeed(page, target) {
               count: grid.querySelectorAll(`${layers} > ${leaving}`).length,
               skeletonMounted: skeleton.isConnected,
               now: performance.now(),
+              runningBeforeCommit,
+              animations: frames.length < 6 ? describeAnimations() : undefined,
               fades: window.__s16aFade.read({ incoming, outgoing }, window.__s16aFade.createdAt),
               ...place(rect),
             });
@@ -371,6 +387,10 @@ export function checkFadeTiming(frames, layers, beforeCommit = frames[0].time - 
   }) => ({ layer, createdAt, start, duration, delay, endDelay, iterations, playbackRate });
   frames = frames.map((frame) => ({ ...frame, fades: frame.fades.map(whole) }));
   const first = frames[0];
+  console.log("S16A-DIAG runningBeforeCommit", first.runningBeforeCommit);
+  frames.slice(0, 6).forEach(({ time, animations }, index) => {
+    console.log("S16A-DIAG frame", index, time, JSON.stringify(animations));
+  });
   const completeAt = frames.findIndex(
     ({ incoming, outgoing }) => incoming === 1 && outgoing === null,
   );

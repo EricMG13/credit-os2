@@ -359,6 +359,28 @@ async function measure(page, { stage, expected, target = null, value = null }) {
               related.some((element) => element?.contains(node)) ||
               Boolean(node?.closest?.('[aria-label="Key"]')),
             detached: !node?.isConnected || !currentRect.width || !currentRect.height,
+            diag: node
+              ? {
+                  nodeName: node.nodeName,
+                  id: node.id ?? null,
+                  className: String(node.className?.baseVal ?? node.className ?? ""),
+                  data: Object.fromEntries(
+                    [...(node.attributes ?? [])]
+                      .filter(({ name }) => name.startsWith("data-"))
+                      .map(({ name, value }) => [name, value]),
+                  ),
+                  outerHTML: (node.outerHTML ?? "").slice(0, 300),
+                  parents: (() => {
+                    const chain = [];
+                    for (let up = node.parentElement; up && chain.length < 6; up = up.parentElement)
+                      chain.push(`${up.nodeName}.${String(up.className?.baseVal ?? up.className ?? "")}`);
+                    return chain;
+                  })(),
+                  dx: currentRect.x - previousRect.x,
+                  dy: currentRect.y - previousRect.y,
+                  stage,
+                }
+              : null,
           })),
         }));
         return {
@@ -438,6 +460,11 @@ function checkReveal({ before, frames, initial, markTail, layoutShifts, liveReta
   assert.ok(liveRetained, "the live wrapper remains mounted after Show");
   assert.equal(settled.cards[corvane].hairline, before.cards[corvane].hairline);
   assert.ok(settled.cards[corvane].hairline > 0, "adjacent cards retain their hairline");
+  for (const source of layoutShifts.flatMap(({ sources }) =>
+    sources.filter(({ related, detached, dx }) => !detached && (!related || dx !== 0)),
+  )) {
+    console.log("S16B-DIAG", JSON.stringify(source.diag));
+  }
   assert.deepEqual(
     layoutShifts.flatMap(({ sources }) =>
       sources.filter(({ related, detached, dx }) => !detached && (!related || dx !== 0)),
