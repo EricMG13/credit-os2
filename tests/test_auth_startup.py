@@ -129,7 +129,7 @@ def test_configured_cli_refuses_before_preflight_scheduler_store_or_network(
     _no_scheduler(monkeypatch)
 
     def no_preflight() -> dict[str, frozenset[str]]:
-        raise AssertionError("preflight ran before configured Entra refusal")
+        raise AssertionError("preflight ran before obsolete setting refusal")
 
     monkeypatch.setattr(cli, "_seat_models", no_preflight)
     attempts: list[str] = []
@@ -239,8 +239,6 @@ def test_account_store_from_environment_enables_sign_in(
                 "A. Kovac",
                 "a.kovac@example.org",
                 now=datetime.now(UTC),
-                tenant_id=TENANT,
-                object_id="00000000-0000-4000-8000-000000000102",
                 given_name="A.",
                 family_name="Kovac",
             )
@@ -297,7 +295,7 @@ def test_account_store_keeps_existing_account_path_refusals(
 
 
 @pytest.mark.parametrize("mode", ["preview", "synthetic"])
-def test_non_live_modes_ignore_configured_entra_and_remain_account_free(
+def test_non_live_modes_ignore_old_settings_and_remain_account_free(
     mode: str, root: Path, web: Path, tmp_path: Path
 ) -> None:
     store_dir = tmp_path / "must-not-exist"
