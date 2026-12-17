@@ -4,9 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Credit Snapshot instrument names in Edit
+
+- On `main` at `492361f4e`, Edge left a wrapped instrument name in a one-line box at 1024 px. The candidate uses content sizing for the compact fields and retains measured sizing where the style does not apply. [Baseline diagnostics](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-xnrgw?project=586536784663)
+- On application tree `7d1783f64bcdbc7d63aff8730c7f271ac196e14a`, the quality gate, lint, formatting, build and 94 focused tests passed. Chrome and Edge each passed 189 unchanged standalone assertions against synthetic and retained 2024-09-30 TransDigm data at 1024, 1280 and 1440 px. Review of the 1024 px captures confirmed the long edited name, focus and reset control stayed visible and the surrounding values aligned with their columns. [Cloud proof and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-j99q7?project=586536784663)
+- **Not verified:** The full weekly suite and browsers outside Chrome and Edge.
+
 ## 2026-12-17 — IQ Slice 3 topic keys and cited input changes (#933)
 
-- **Scope.** Combined #876 and #877 on base `492361f4ef22cb511473d95e4ad29576ca330248`. The four implementation and test files in `af07661a55b4f691a50bb4970950fa4a46283a34` match the respective reviewed source heads byte for byte. There is no web route or browser consumer.
+- **Scope.** Combined #876 and #877 on landing base `1e18233c1d9e15cb5420dac116fddcd21f17a6e7`. The independent review used prior base `492361f4ef22cb511473d95e4ad29576ca330248`; the intervening Snapshot fix is outside the IQ paths. The four implementation and test files in `af07661a55b4f691a50bb4970950fa4a46283a34` match the respective reviewed source heads byte for byte. There is no web route or browser consumer.
 - **Combined review.** The native mx-architect reviewer using GPT-6.2 Astra passed the combined candidate against [Slice 3 Key A and decisions](docs/rulings/2026-12-17-iq-slice-3.md). The review checked first-seen issuer order, explicit public labels, the disabled market flag and refusal of invalid current citation rows.
 - **Source ledger.** Task 3-2 used mx-feature, Codex GPT-6.2 Sol high, ultrafast, with two fix rounds. Task 3-4 used the same route with zero fix rounds. First-pass gate results were ungraded for both.
 - **Not verified:** Key B retained-data acceptance and downstream authorization are outside these tasks. The [PR checklist](https://github.com/EricMG13/credit-os2/pull/933) records the targeted execution and gates on the landing candidate.
