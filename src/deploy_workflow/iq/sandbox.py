@@ -140,8 +140,10 @@ def handle(
     if not callable(getattr(runner, "run", None)):
         raise SandboxRefused("bad_ask")
 
-    resolved = [drafts.read(place, draft_id) for draft_id in request.inputs]
-    if len({draft.name for draft, _ in resolved}) != len(resolved):
+    input_ids = dict.fromkeys(request.inputs)
+    resolved = [drafts.read(place, draft_id) for draft_id in input_ids]
+    # The original count detects both repeated IDs and distinct IDs with the same name.
+    if len({draft.name for draft, _ in resolved}) != len(request.inputs):
         raise SandboxRefused("bad_ask")
 
     label = _session_label(place)

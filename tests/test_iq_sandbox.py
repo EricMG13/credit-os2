@@ -4,6 +4,7 @@ import ast
 import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -213,25 +214,107 @@ def _name(node: ast.expr) -> str:
     return ""
 
 
+def _import_names(node: ast.AST, package: str) -> list[tuple[str, str]]:
+    if isinstance(node, ast.Import):
+        imports = []
+        for item in node.names:
+            if item.asname:
+                imports.append((item.asname, item.name))
+            else:
+                root = item.name.partition(".")[0]
+                imports.append((root, root))
+        return imports
+    if isinstance(node, ast.ImportFrom):
+        module = node.module or ""
+        if node.level:
+            if node.level > len(package.split(".")) or not package:
+                return []
+            module = resolve_name("." * node.level + module, package)
+        return [(item.asname or item.name, f"{module}.{item.name}") for item in node.names]
+    return []
+
+
+def _qualified(node: ast.expr, aliases: dict[str, str]) -> str:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        owner = _qualified(node.value, aliases)
+        if owner:
+            return f"{owner}.{node.attr}"
+    return ""
+
+
+def _aliases(nodes: list[ast.AST], package: str) -> dict[str, str]:
+    aliases = {alias: name for node in nodes for alias, name in _import_names(node, package)}
+    assignments = (node for node in nodes if isinstance(node, ast.Assign | ast.AnnAssign))
+    for node in sorted(assignments, key=lambda node: node.lineno):
+        if node.value is None:
+            continue
+        name = _qualified(node.value, aliases)
+        for target in node.targets if isinstance(node, ast.Assign) else (node.target,):
+            if isinstance(target, ast.Name) and name:
+                aliases[target.id] = name
+    return aliases
+
+
+def _process_import(name: str) -> bool:
+    return (
+        name.partition(".")[0] in {"subprocess", "multiprocessing", "pty"}
+        or name == "asyncio.subprocess"
+        or name.startswith(("asyncio.subprocess.", "asyncio.create_subprocess_"))
+    )
+
+
+def _os_process(name: str) -> bool:
+    return name in {"os.system", "os.popen", "os.fork"} or name.startswith(
+        ("os.spawn", "os.exec", "os.posix_spawn")
+    )
+
+
+def _process_call(call: ast.Call, aliases: dict[str, str]) -> bool:
+    name = _qualified(call.func, aliases)
+    forbidden = {"system", "exec", "eval"}
+    if _name(call.func) in forbidden or name.removeprefix("builtins.") in forbidden:
+        return True
+    if _os_process(name) or _process_import(name):
+        return True
+    if name in {"__import__", "builtins.__import__", "importlib.import_module"}:
+        module = call.args[0] if call.args else next(
+            (keyword.value for keyword in call.keywords if keyword.arg == "name"), None
+        )
+        return (
+            isinstance(module, ast.Constant)
+            and isinstance(module.value, str)
+            and _process_import(module.value)
+        )
+    if name in {"getattr", "builtins.getattr"} and len(call.args) >= 2:
+        owner, attr = call.args[:2]
+        if _qualified(owner, aliases) == "os":
+            return not isinstance(attr, ast.Constant) or _os_process(f"os.{attr.value}")
+    return False
+
+
 def _runs_process(source: str) -> bool:
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            names = {name.name.split(".")[0] for name in node.names}
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names.add(node.module.split(".")[0])
-            if names & {"subprocess", "multiprocessing"}:
-                return True
-        elif isinstance(node, ast.Call) and _name(node.func) in {"system", "exec", "eval"}:
+    nodes = list(ast.walk(ast.parse(source)))
+    aliases = _aliases(nodes, "")
+    for node in nodes:
+        if isinstance(node, ast.Import) and any(_process_import(item.name) for item in node.names):
+            return True
+        if any(_process_import(name) for _, name in _import_names(node, "")):
+            return True
+        if isinstance(node, ast.Call) and _process_call(node, aliases):
             return True
     return False
 
 
-def _constructs_sandbox(source: str) -> bool:
-    return (
-        "deploy_workflow.iq.sandbox" in source or "from deploy_workflow.iq import sandbox" in source
-    ) and any(
-        isinstance(node, ast.Call) and _name(node.func) in {"Contract", "Limits"}
-        for node in ast.walk(ast.parse(source))
+def _constructs_sandbox(source: str, package: str = "", *, local: bool = False) -> bool:
+    nodes = list(ast.walk(ast.parse(source)))
+    aliases = _aliases(nodes, package)
+    names = {"deploy_workflow.iq.sandbox.Contract", "deploy_workflow.iq.sandbox.Limits"}
+    if local:
+        names.update(("Contract", "Limits"))
+    return any(
+        isinstance(node, ast.Call) and _qualified(node.func, aliases) in names for node in nodes
     )
 
 
@@ -268,17 +351,11 @@ def test_source_checks_flag_process_use_and_sandbox_construction() -> None:
 def test_iq_runs_no_process() -> None:
     for module in MODULES:
         path = IQ / f"{module}.py"
-        nodes = ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        source = path.read_text(encoding="utf-8")
+        assert not _runs_process(source), path
+        nodes = ast.walk(ast.parse(source))
         for node in nodes:
-            if isinstance(node, ast.Import | ast.ImportFrom):
-                names = {name.name.split(".")[0] for name in node.names}
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    names.add(node.module.split(".")[0])
-                assert not names & {"subprocess", "multiprocessing"}, path
-            elif isinstance(node, ast.Call):
-                forbidden = {"system", "exec", "eval", "Contract", "Limits"}
-                assert _name(node.func) not in forbidden, path
-            elif isinstance(node, ast.ClassDef):
+            if isinstance(node, ast.ClassDef):
                 assert "Runner" not in {_name(base) for base in node.bases}, path
                 if module != "sandbox" or node.name != "Runner":
                     methods = {
@@ -288,8 +365,11 @@ def test_iq_runs_no_process() -> None:
                     }
                     assert "run" not in methods, path
 
-    for path in IQ.parents[1].rglob("*.py"):
+    src = IQ.parents[1]
+    for path in src.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        package = ".".join(path.parent.relative_to(src).parts)
+        assert not _constructs_sandbox(source, package, local=path == IQ / "sandbox.py"), path
         if path.parent != IQ:
-            source = path.read_text(encoding="utf-8")
             assert "deploy_workflow.iq.sandbox" not in source, path
             assert "from deploy_workflow.iq import sandbox" not in source, path
