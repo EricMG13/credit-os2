@@ -42,17 +42,12 @@ function MarketFileShortcut() {
   );
 }
 
-/**
- * The Account-menu line. Where the service runs locally (the account read says `local`) there is
- * no passcode and no sign-in, so it names who sets the profile; until that read says so, and when
- * it fails, the Entra sentence stands.
- */
 function AccountSentence({ signIn }: { signIn: boolean }) {
   return signIn ? <SignedInSentence /> : <Sentence text={OFF_SENTENCE} />;
 }
 
 const OFF_SENTENCE =
-  "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
+  "Sign-in is off in this local session. Accounts and invites are managed when sign-in is on.";
 
 function Sentence({ text }: { text: string }) {
   return <p className="text-body text-[var(--cs-ink-secondary)]">{text}</p>;
@@ -65,7 +60,7 @@ function SignedInSentence() {
       text={
         value?.local === true
           ? "This device's profile is set by whoever starts the service."
-          : "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
+          : "Use the Account menu to see your profile or sign out. Admins invite people and reset passcodes in Settings, under Accounts."
       }
     />
   );
@@ -162,8 +157,8 @@ export function AdminConsole({
 
       {readOnly && (
         <InlineLimitation tone="warning" label="Read-only preview">
-          This preview serves static reports without a writable run-start engine. Run submission and
-          profile elevation are disabled.
+          This preview serves static reports without a writable run-start engine. Run submission is
+          disabled.
         </InlineLimitation>
       )}
 
@@ -281,9 +276,7 @@ export function AdminConsole({
           </section>
 
           <section aria-label="Account and governance access" className="cs-ops-card-soft">
-            <h2 className="mb-2 text-h4 font-semibold text-text-primary">
-              Account &amp; passcode elevation
-            </h2>
+            <h2 className="mb-2 text-h4 font-semibold text-text-primary">Accounts and sign-in</h2>
             <AccountSentence signIn={signIn} />
           </section>
 

@@ -50,20 +50,20 @@ describe("a 401 with sign-in on", () => {
     expect(await screen.findByRole("heading", ENDED)).toBeVisible();
     expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
       "href",
-      "/auth/start",
+      "/sign-in",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
 
-  it.each(PAGES)("%s in local work-PC mode offers Reload, no link to /auth/start", async (path) => {
+  it.each(PAGES)("%s in local work-PC mode offers Reload, no link to /sign-in", async (path) => {
     serve({ local: true });
     render(<ConnectedApp path={path} mode="live" signIn />);
     expect(await screen.findByRole("heading", ENDED)).toBeVisible();
     expect(await screen.findByRole("button", { name: "Reload" })).toBeVisible();
     expect(screen.getByText(/signs in automatically/)).toBeVisible();
     expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
-    expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
+    expect(document.querySelector('a[href="/sign-in"]')).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
 });

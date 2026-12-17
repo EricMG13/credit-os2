@@ -13,7 +13,6 @@ import pytest
 from account_fixtures import PASSCODE
 from harness import Harness, live_harness
 
-from deploy_workflow.accounts import store as account_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.signal import service as signal_service
@@ -76,7 +75,7 @@ def test_it_is_the_live_application_on_loopback_over_temporary_folders(web: Path
 
 
 def on_localhost(app: Harness) -> dict[str, str]:
-    """The sign-in page's own host: the identity routes keep their cookies on ``localhost``."""
+    """The sign-in page's own host: the sign-in routes keep their cookies on ``localhost``."""
     return {"Host": f"localhost:{app.port}"}
 
 

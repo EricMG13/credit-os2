@@ -5,8 +5,9 @@ The path set is read from the sources (every string literal that starts with ``/
 table), so a route added later is covered without editing this file. Each request is one real HTTP
 connection to the application's own localhost server, sent one after another (never more than 1,000
 in a test function, no pool). Spies wrap the generated handler's route methods and Signal's
-``divert`` and call the originals; without a session none may fire, except for an explicitly open method and path. With a valid session the same rows reach their routes. Expected statuses are written by hand,
-never computed with ``_app_page``. No network beyond the test's own localhost server.
+``divert`` and call the originals. A route needs a session unless its method and path are open.
+With a valid session the same rows reach their routes. Expected statuses are written by hand.
+No network beyond the test's own localhost server.
 """
 
 import ast
@@ -603,8 +604,8 @@ def _assert_open_row(path: str, method: str, status: int, calls: list[str]) -> b
     expected = OPEN_STATUSES.get(pair)
     if expected is None:
         return False
-    query = urllib.parse.urlsplit(path).query
-    if query and (method == "POST" or pair[1] in {"/sign-in", "/auth/me"}):
+    target = urllib.parse.urlsplit(path)
+    if (target.query or target.fragment) and (method == "POST" or pair[1] in {"/sign-in", "/auth/me"}):
         expected = 400
     assert status == expected, (method, path, status)
     entry = "_get" if method == "GET" else "_post"
