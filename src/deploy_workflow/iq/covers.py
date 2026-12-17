@@ -55,11 +55,19 @@ class CoverRefused(ValueError):
         super().__init__(code)
 
 
+def _account_id(value: object, field: str) -> int:
+    number = values.revision(value, field)
+    if not 0 < number <= 2**63 - 1:
+        raise values.InvalidValue(field)
+    return number
+
+
 def valid_person(person: object) -> Person:
     """Return the person, or refuse it as an unknown account."""
     if not isinstance(person, Person):
         raise values.InvalidValue("people")
-    if values.revision(person.id, "people") < 1 or person.profile_type not in _PROFILES:
+    _account_id(person.id, "people")
+    if person.profile_type not in _PROFILES:
         raise values.InvalidValue("people")
     if not isinstance(person.disabled, bool):
         raise values.InvalidValue("people")
@@ -69,8 +77,8 @@ def valid_person(person: object) -> Person:
 def valid_request(new: NewCover) -> tuple[datetime, datetime]:
     if not isinstance(new, NewCover):
         raise values.InvalidValue("cover")
-    values.revision(new.owner_id, "owner_id")
-    values.revision(new.cover_id, "cover_id")
+    _account_id(new.owner_id, "owner_id")
+    _account_id(new.cover_id, "cover_id")
     if not isinstance(new.topic_ids, tuple):
         raise values.InvalidValue("topic_ids")
     for topic in new.topic_ids:
@@ -105,10 +113,7 @@ def _refuse_topics(
         raise CoverRefused("not_issuer_topic")
     if any(topic not in owner_topics for topic in new.topic_ids):
         raise CoverRefused("not_own_topic")
-    keys = frozenset(issuer_topics[topic] for topic in new.topic_ids)
-    if any(not isinstance(key, str) or not key for key in keys):
-        raise values.InvalidValue("issuer_topics")
-    return keys
+    return frozenset(issuer_topics[topic] for topic in new.topic_ids)
 
 
 def _refuse_window(
@@ -147,6 +152,8 @@ def check_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
         raise values.InvalidValue("people")
     if not isinstance(owner_topics, frozenset) or not isinstance(issuer_topics, Mapping):
         raise values.InvalidValue("topics")
+    if any(not isinstance(key, str) or not key for key in issuer_topics.values()):
+        raise values.InvalidValue("issuer_topics")
     _refuse_people(new, actor, owner, cover)
     keys = _refuse_topics(new, issuer_topics, owner_topics)
     _refuse_window(new, actor, starts, ends, now)

@@ -138,11 +138,11 @@ def _receipts_for_named_cover(db: sqlite3.Connection, cover: Cover, now: datetim
     """
     candidates = [row["id"] for row in _rows(db, query, (cover.owner_id, cover.cover_id))]
     created_at = utc_text(now)
-    rows = [
-        (alert_id, cover.cover_id, cover.id, created_at)
-        for alert_id in candidates
-        if any(ref == cover.id for ref, _ in authorising_covers(db, alert_id, now))
-    ]
+    rows = []
+    for alert_id in candidates:
+        refs = [ref for ref, who in authorising_covers(db, alert_id, now) if who == cover.cover_id]
+        if cover.id in refs:
+            rows.append((alert_id, cover.cover_id, min(refs), created_at))
     db.executemany(
         """
         INSERT INTO receipts (alert_id, recipient_id, role, cover_ref, state, rev, created_at)
@@ -171,9 +171,11 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
     actor, owner, cover = (people.get(ident) for ident in (actor_id, new.owner_id, new.cover_id))
     if actor is None or owner is None or cover is None:
         raise values.InvalidValue("people")
+    if valid_person(actor).id != actor_id:
+        raise values.InvalidValue("people")
     keys = check_cover(
         new,
-        actor=valid_person(actor),
+        actor=actor,
         owner=valid_person(owner),
         cover=valid_person(cover),
         issuer_topics=issuer_topics,
