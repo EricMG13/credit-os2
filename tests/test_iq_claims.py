@@ -685,7 +685,6 @@ def test_binding_digest_refuses_a_bad_signer_id():
             binding_digest(**(public_binding | {"signer_id": signer}))
 
 
-# Fix round 1
 def test_content_digest_refuses_equal_claims_with_different_serializations():
     claim = Accepted("a1", "Sponsor support is firm", 1)
     sheet = Sheet(None, ("Outlook",), (claim,), "")
