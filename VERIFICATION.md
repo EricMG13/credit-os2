@@ -21,6 +21,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - The owner approved landing W3 through #793 under a 2,900-line cap and updating the AI chapter to say “Approve the run summary.” The Start Run ruling supplies the pathway, modules and Submit wording.
 - Combined review passed on application tree `8d6e5475a96584c68c15a57e5cf81999a3649b8b` against base `d6066574`. The [landing checklist](https://github.com/EricMG13/credit-os2/pull/793) records the branded browser captures, timing comparison and affected gates.
 - **Not verified:** The weekly full repository suite and browser configurations outside the scoped proof.
+- W4 adds Tracing a figure, The parts, What you get, and narrow text. The [W4 landing record](https://github.com/EricMG13/credit-os2/pull/944) records Chrome and Edge browser coverage, the NVIDIA L4 comparison with main, and the scoped rendering review.
 
 ## 2026-12-17 — Parallel host driver (#937)
 
