@@ -369,5 +369,3 @@ def test_transport_exceptions_become_runtime_died(
             await client.resume_session("s1", **_options(resume=True))
 
     asyncio.run(probe())
-
-
