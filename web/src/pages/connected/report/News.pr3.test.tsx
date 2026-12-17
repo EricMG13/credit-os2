@@ -361,3 +361,15 @@ describe("U17-05 News page", () => {
     expect(within(container).getByRole("link", { name: "Open Evidence" })).toBeVisible();
   });
 });
+
+it("U17-05 keeps an authored qualification that follows 'Not supplied: no dated'", () => {
+  const reason = "the approved pack was withheld under the vendor licence";
+  const md = readFileSync(OMITTED_PROOF, "utf8").replace(
+    /\| Not supplied: no dated events (?=\|)/gu,
+    `| Not supplied: no dated events; ${reason} `,
+  );
+  const { container } = renderNews(
+    buildNewsFixture({ newsPack: null, sectionsOverride: sectionsOf(md) }),
+  );
+  expect(within(container).getAllByText(new RegExp(reason, "u")).length).toBeGreaterThanOrEqual(1);
+});

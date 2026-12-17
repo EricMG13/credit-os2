@@ -26,7 +26,7 @@ import {
 import { PublishedSource } from "./PublishedTrace";
 import { Bento, Figure, GapNote, Tile } from "./overview/Tile";
 
-const NO_DATED_PLACEHOLDER = /^Not supplied: no dated/iu;
+const NO_DATED_PLACEHOLDER = /^Not supplied: no dated (?:events|catalysts)\.?$/iu;
 
 function NewsTrace({
   run,

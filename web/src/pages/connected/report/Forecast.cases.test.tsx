@@ -399,3 +399,11 @@ it("U17-07 keeps the case choice and offers no choose-a-case prompt once a case 
     }),
   ).toHaveLength(1);
 });
+
+it("PROBE U17-07 states the All view's one-case scope once, under any wording", () => {
+  render(<Forecast view={u1707View()} run={run} />);
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", { name: "All" }),
+  );
+  expect(screen.queryAllByText(/choose a case|one case at a time/i)).toHaveLength(1);
+});

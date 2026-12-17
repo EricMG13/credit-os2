@@ -9,6 +9,8 @@ export interface Stat {
   valueClassName?: string;
   /** Why the value is absent; shown in place of it. */
   gap?: string;
+  /** A sentence the module wrote in place of a figure: drawn verbatim as body text, not as a gap. */
+  prose?: string;
   /** The prior value with its period, as written: "3.75x in FY2023". */
   prior?: string;
   /** The change as written or as an exact difference of the two figures: "-0.95x". */
@@ -45,7 +47,9 @@ export function StatsStrip({ label, stats }: { label: string; stats: readonly St
             {stat.trace}
           </dt>
           <dd className="flex min-w-0 flex-col gap-1">
-            {stat.value === null ? (
+            {stat.value === null && stat.prose !== undefined ? (
+              <span className="text-small wrap-anywhere text-text-primary">{stat.prose}</span>
+            ) : stat.value === null ? (
               <span className="text-small text-gap-text">{stat.gap ?? "Not supplied"}</span>
             ) : (
               <span

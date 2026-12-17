@@ -504,7 +504,7 @@ function fundingStat(view: ReportView, folder: string): Stat {
       /^(?:[-–—]|n\/?\.?[am]\.?|not\s+(?:stated|reported|supplied|available|calculated|calculable|applicable)(?::.*)?)?$/iu.test(
         figure.text.trim(),
       ));
-  // A sentence the module wrote in the value cell is read as written, in small type under the
+  // A sentence the module wrote in the value cell is read as written, in body type under the
   // label, never set as the figure itself.
   const written =
     figure.value === null &&
@@ -527,7 +527,7 @@ function fundingStat(view: ReportView, folder: string): Stat {
     label,
     // A figure as written, plain or not; only a row that states none is the gap state.
     value: shown,
-    gap: figure.text,
+    ...(written ? { prose: figure.text } : { gap: figure.text }),
     trace: (
       <PublishedSource
         href={evidencePath(folder, gap.entry, gap.line)}

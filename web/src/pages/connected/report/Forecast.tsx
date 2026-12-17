@@ -417,11 +417,11 @@ function CaseTile({
     <Tile label={title} title={title} span={span}>
       {missing ? (
         <MissingValue subject={title} reason="not in this run" evidenceHref={evidenceHref} />
-      ) : (
+      ) : prompt ? (
         <p className="max-w-prose text-small text-text-small-strong">
-          {prompt ? "Choose a case to see these figures." : "Shown for one case at a time."}
+          Choose a case to see these figures.
         </p>
-      )}
+      ) : null}
     </Tile>
   );
 }
