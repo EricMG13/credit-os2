@@ -119,7 +119,9 @@ def test_currency_change_refuses_entire_reading(
     )
 
 
-def test_series_without_currency_refuses_usd_points(recorded_rv_history: sqlite3.Connection) -> None:
+def test_series_without_currency_refuses_usd_points(
+    recorded_rv_history: sqlite3.Connection,
+) -> None:
     from react_frontend.iq_feeds import rv_history_reading
 
     assert rv_history_reading(recorded_rv_history, _SERIES, _NOW) == ReadOk(_three_points(), _NOW)
