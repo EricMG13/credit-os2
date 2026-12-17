@@ -436,3 +436,16 @@ it("U16-02 gives missing years one shared No row stated explanation and keeps ea
   expect(figure).toHaveAccessibleName(/FY2026: debt maturing 500, committed resources 300/);
   expect(figure).toHaveAccessibleName(/FY2029: debt maturing 1,250/);
 });
+
+// Review probe for U16-02: a repeated interior year is read from its rows, not as unstated.
+it("U16-02 does not read a repeated year as no row stated", () => {
+  const md = MARKDOWN.replace(
+    "| FY2027 | 1,250 |",
+    "| FY2027 | 100 | 50 | US$m | Synthetic. |\n| FY2027 | 200 | 60 | US$m | Synthetic. |\n| FY2028 | 1,250 |",
+  );
+  render(refinancingPage(made(md)));
+  const tile = screen.getByRole("region", { name: "Refinancing need" });
+  const name = within(tile).getByRole("img").getAttribute("aria-label") ?? "";
+  expect(name.match(/FY2027: debt maturing/g) ?? []).toHaveLength(2);
+  expect(name).not.toMatch(/FY2027: no row stated/i);
+});

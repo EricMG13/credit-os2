@@ -333,8 +333,13 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
   // Years on the axis read in order, a year with no row as "no row stated"; other rows follow.
   const readings = slots.length
     ? [
-        ...slots.map(({ row, label }) =>
-          row ? statement(row.period, row.cells) : `${label}: no row stated.`,
+        // A year whose rows were all set aside as repeated is spoken for by those rows below.
+        ...slots.flatMap(({ row, label, year }) =>
+          row
+            ? [statement(row.period, row.cells)]
+            : unplaced.some((other) => other.year === year)
+              ? []
+              : [`${label}: no row stated.`],
         ),
         ...unplaced.map((row) => statement(row.period, row.cells)),
       ]
