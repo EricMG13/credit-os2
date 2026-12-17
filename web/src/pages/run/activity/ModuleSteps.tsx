@@ -4,6 +4,7 @@ import { StatusBadge } from "@/components/status/StatusBadge";
 import { cx } from "@/utils/cx";
 import { textLinkClass } from "../TextLink";
 import type { ModuleStep, ModuleWord } from "../slice-activity";
+import { withoutRunPricing } from "../slice";
 import "./activity.css";
 
 type Row = {
@@ -104,7 +105,8 @@ export function ModuleSteps({ steps, live }: { steps: ModuleStep[]; live: boolea
     <ol aria-label="Modules in this run">
       {rows.map((step, i) => {
         const last = i === rows.length - 1;
-        const { name, detail, group } = step;
+        const { name, group } = step;
+        const detail = withoutRunPricing(step.detail ?? "");
         const waiting = live && step.state === "Queued";
         return (
           <li
@@ -150,7 +152,7 @@ export function ModuleSteps({ steps, live }: { steps: ModuleStep[]; live: boolea
                     }}
                   />
                 )}
-                {detail === null ? null : (
+                {detail === "" ? null : (
                   <span className="text-sm text-pretty text-text-tertiary">{detail}</span>
                 )}
                 {waiting ? (

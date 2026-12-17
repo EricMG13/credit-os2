@@ -114,7 +114,6 @@ describe("an account that may not see costs", { timeout: 30000 }, () => {
 
 function viewOf(over: Partial<IntakeView>) {
   return {
-    caps: {},
     modules: [],
     run: { pathway: "custom", run_type: "research", case_kind: "public" },
     synthetic: false,
@@ -134,7 +133,6 @@ describe("the pathway cards", () => {
     render(
       <PurposeFields
         view={viewOf({
-          showCosts: false,
           profiles: { lite_credit_assessment: { typical_minutes: null, depth: 2 } },
         })}
       />,
@@ -147,7 +145,7 @@ describe("the pathway cards", () => {
   });
 
   it("the Custom card reads 'Time varies' with no cap and no depth bar", () => {
-    render(<PurposeFields view={viewOf({ showCosts: false, profiles: PROFILES })} />);
+    render(<PurposeFields view={viewOf({ profiles: PROFILES })} />);
     const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
     expect(custom).toHaveTextContent("Time varies");
     expect(custom).not.toHaveTextContent("~");
@@ -155,16 +153,5 @@ describe("the pathway cards", () => {
       within(custom as HTMLElement).queryByRole("img", { name: /^Depth \d of 5$/ }),
     ).toBeNull();
     expect(document.body).not.toHaveTextContent(NO_FIGURE);
-  });
-
-  it("cards omit USD figures even when caps are passed without showCosts: false", () => {
-    render(
-      <PurposeFields
-        view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
-      />,
-    );
-    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
-    expect(lite).not.toHaveTextContent(NO_FIGURE);
-    expect(lite).toHaveTextContent("~25 min");
   });
 });
