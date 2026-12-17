@@ -325,6 +325,58 @@ it("setScene switches what the point pass reads across every W4 scene", () => {
   }
 });
 
+it("keeps at most ten full WebGL figures live when an active morph is interrupted", () => {
+  const { drawing, log, state } = recordedDrawing();
+  const fullSize = POINTS * 4 * Float32Array.BYTES_PER_ELEMENT;
+  try {
+    for (const scene of [...W3_SCENES, ...W4_SCENES]) {
+      drawing.setScene(scene, 0, true);
+      drawing.draw(FRAME);
+    }
+    drawing.setScene("pages");
+    drawing.draw({ ...FRAME, seconds: 2 });
+    drawing.draw({ ...FRAME, seconds: 2.3 });
+    const [from, , to] = dotReads(log);
+
+    // Coverage was already drawn, but holds neither endpoint of the active end → pages morph.
+    drawing.setScene("coverage");
+    drawing.draw({ ...FRAME, seconds: 2.3 });
+    const [caught, , target] = dotReads(log);
+
+    // Replay allocations, including numeric sizes. Sub-uploads replace bytes without growing
+    // the buffer. Deletion releases storage, and the scalar hash does not count as a figure.
+    const bound = new Map<unknown, unknown>();
+    const bytes = new Map<unknown, number>();
+    let peak = 0;
+    for (const [name, [first, second]] of log) {
+      if (name === "bindBuffer") bound.set(first, second);
+      if (name === "deleteBuffer") bytes.delete(first);
+      if (name !== "bufferData") continue;
+      const buffer = bound.get(first);
+      if (buffer === undefined || buffer === null) continue;
+      const size = second instanceof Uint8Array ? second.byteLength : Number(second);
+      bytes.set(buffer, size);
+      peak = Math.max(peak, [...bytes.values()].filter((size) => size === fullSize).length);
+    }
+    expect(peak).toBeGreaterThan(0);
+    expect(peak).toBeLessThanOrEqual(10);
+
+    if (!from || !to || !caught || !target) throw new Error("Expected the two morphs' point data");
+    expect(caught).toHaveLength(POINTS * 4);
+    expect(caught.every(Number.isFinite)).toBe(true);
+    // The next morph should begin from the moving picture, without snapping to either endpoint.
+    const inMotion = caught.filter(
+      (value, index) => index % 4 < 2 && value !== from[index] && value !== to[index],
+    );
+    expect(inMotion.length).toBeGreaterThan(POINTS / 2);
+    expectMockFigure(target, "coverage", WIDTH, HEIGHT);
+    expect(wellFormed()).toEqual([0, 0, 0]);
+  } finally {
+    drawing.dispose();
+  }
+  expect(state.of("buffer").filter((buffer) => !state.deleted.has(buffer))).toEqual([]);
+});
+
 it("Runs fixes the WebGL light head at 0.6 in instant mode and advances it in moving mode", () => {
   for (const instant of [true, false]) {
     const { drawing, state } = recordedDrawing();
