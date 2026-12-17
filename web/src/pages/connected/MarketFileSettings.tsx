@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { flushSync } from "react-dom";
-import { Modal, ModalOverlay } from "@/components/application/modals/modal";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { SelectMenu } from "@/components/base/select/select-menu";
@@ -102,6 +110,8 @@ const FIELD =
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
 const CARD = "rounded-ds-md border border-border-subtle p-4";
 const HEADING = "text-small font-semibold text-text-primary";
+const SWITCH = "flex min-h-10 items-center gap-2 text-small font-medium text-text-primary";
+const ALIAS_COLUMNS = "grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem]";
 const SUMMARY = "min-h-8 py-1.5 text-text-primary";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
 
@@ -243,10 +253,30 @@ function Feedback({ message, error }: { message: string; error: string }) {
   );
 }
 
-function MarketReadStatus({ status }: { status: Status }) {
+type AdminAction = ReturnType<typeof useAdminAction>;
+
+function MarketReadStatus({
+  status,
+  refresh,
+  busy,
+  showRefreshFeedback,
+  onRefresh,
+}: {
+  status: Status;
+  refresh: AdminAction;
+  busy: boolean;
+  showRefreshFeedback: boolean;
+  onRefresh: () => void;
+}) {
   return (
-    <div className="grid min-w-0 gap-3">
-      <dl className="grid grid-cols-2 gap-3 border-t border-border-hairline pt-3 text-small">
+    <div className={`grid min-w-0 gap-3 ${CARD}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className={HEADING}>Read status</h3>
+        <Button type="button" size="sm" color="secondary" isDisabled={busy} onPress={onRefresh}>
+          {refresh.pending ? "Refreshing…" : "Refresh status"}
+        </Button>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 text-small">
         <div>
           <dt className="text-text-small-strong">Last successful read (UTC)</dt>
           <dd className="font-medium text-text-primary">
@@ -262,6 +292,7 @@ function MarketReadStatus({ status }: { status: Status }) {
       {status.last_error && (
         <p className="text-small text-error-text">Last read failed. {status.last_error}</p>
       )}
+      {showRefreshFeedback && <Feedback message={refresh.message} error={refresh.error} />}
       {status.history.length > 0 && (
         <Expanding className={CARD} triggerClassName={SUMMARY} summary="Read history">
           <ul className="mt-2 grid divide-y divide-border-hairline">
@@ -392,28 +423,21 @@ function MappingTable({
       key: "l2",
       header: "L2 group",
       cell: (row) => (
-        <div className="flex items-center gap-2">
-          <SelectMenu
-            label={`${row.tab} L2`}
-            labelHidden
-            options={
-              row.l1
-                ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
-                : // SelectMenu draws nothing without options, so the disabled control keeps one.
-                  [{ value: "", label: "Choose an L1 sector first" }]
-            }
-            disabled={!row.l1}
-            value={row.l2 || null}
-            onChange={(value) => {
-              change(row.tab, { l2: value });
-            }}
-          />
-          {!row.l1 && (
-            // The kit select has no placeholder prop and shows "Select" when disabled and empty.
-            // PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner.
-            <span className="text-small text-text-small-strong">Choose an L1 sector first</span>
-          )}
-        </div>
+        <SelectMenu
+          label={`${row.tab} L2`}
+          labelHidden
+          options={
+            row.l1
+              ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
+              : // SelectMenu draws nothing without options, so the disabled control keeps one.
+                [{ value: "", label: "Choose an L1 sector first" }]
+          }
+          disabled={!row.l1}
+          value={row.l2 || null}
+          onChange={(value) => {
+            change(row.tab, { l2: value });
+          }}
+        />
       ),
     },
   ];
@@ -429,6 +453,9 @@ function MappingTable({
   return (
     <div className="grid gap-2">
       <h3 className={HEADING}>Tab sector mapping</h3>
+      {mapping.some((row) => !row.l1) && (
+        <p className="text-small text-text-small-strong">Choose an L1 sector first</p>
+      )}
       <DataTable
         label="Tab sector mapping"
         columns={columns}
@@ -497,12 +524,17 @@ function AliasEditor({
     <div className="grid gap-2">
       <h3 className={HEADING}>Name aliases</h3>
       {aliases.length > 0 && (
-        <ul className="grid gap-2">
-          {aliases.map((row, index) => (
-            <li key={index} className="flex flex-wrap items-end gap-3">
-              {/* Visible labels; the inputs keep their indexed accessible names. */}
-              <label className={`${LABEL} flex-1`}>
-                Issuer name
+        <>
+          <div
+            aria-hidden="true"
+            className={`${ALIAS_COLUMNS} text-small font-medium text-text-primary`}
+          >
+            <span>Issuer name</span>
+            <span>Borrower name in the RV book</span>
+          </div>
+          <ul className="grid gap-2">
+            {aliases.map((row, index) => (
+              <li key={index} className={`${ALIAS_COLUMNS} items-end`}>
                 <input
                   className={FIELD}
                   aria-label={`Issuer name, alias ${String(index + 1)}`}
@@ -514,9 +546,6 @@ function AliasEditor({
                     change(index, { name: event.currentTarget.value });
                   }}
                 />
-              </label>
-              <label className={`${LABEL} flex-1`}>
-                Borrower name in the RV book
                 <input
                   className={FIELD}
                   aria-label={`Borrower name in the RV book, alias ${String(index + 1)}`}
@@ -528,21 +557,22 @@ function AliasEditor({
                     change(index, { borrower_name: event.currentTarget.value });
                   }}
                 />
-              </label>
-              <Button
-                type="button"
-                size="sm"
-                color="secondary"
-                aria-label={`Remove alias ${String(index + 1)}`}
-                onPress={() => {
-                  setAliases(aliases.filter((_, at) => at !== index));
-                }}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
+                <Button
+                  type="button"
+                  size="sm"
+                  color="secondary"
+                  aria-label={`Remove alias ${String(index + 1)}`}
+                  className="justify-self-start"
+                  onPress={() => {
+                    setAliases(aliases.filter((_, at) => at !== index));
+                  }}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <Button
@@ -703,11 +733,17 @@ function OpenFigiSection({
   sync,
   pollError,
   stopped,
+  checkRefresh,
+  refreshBusy,
+  onRefresh,
 }: {
   status: Status;
   sync: Sync;
   pollError: string;
   stopped: boolean;
+  checkRefresh?: AdminAction;
+  refreshBusy: boolean;
+  onRefresh: () => void;
 }) {
   const { pending, message, error, run } = useAdminAction(sync);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -729,7 +765,7 @@ function OpenFigiSection({
     <div className="grid gap-2">
       <h3 className={HEADING}>OpenFIGI check</h3>
       <div className="flex flex-wrap items-center gap-4">
-        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+        <label className={SWITCH}>
           <input
             type="checkbox"
             checked={check.enabled}
@@ -759,13 +795,29 @@ function OpenFigiSection({
         {check.state === "running" && (
           <span className="text-small text-text-small-strong">Check running…</span>
         )}
-        <Feedback message={message} error={error || pollError} />
+        <Feedback
+          message={message || checkRefresh?.message || ""}
+          error={error || checkRefresh?.error || pollError}
+        />
       </div>
+      <p className="text-small text-text-small-strong">
+        Changes to the OpenFIGI setting take effect immediately.
+      </p>
       {stopped && (
-        <p role="status" className="text-small text-warning-text">
-          {/* PROPOSED copy: not yet ruled by the owner. */}
-          This page has stopped re-reading the check. Use Refresh status to read it again.
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-small text-warning-text">
+            This page has stopped re-reading the check.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            color="secondary"
+            isDisabled={refreshBusy}
+            onPress={onRefresh}
+          >
+            {checkRefresh?.pending ? "Refreshing…" : "Refresh OpenFIGI status"}
+          </Button>
+        </div>
       )}
       <p className="text-small text-text-small-strong">
         Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
@@ -811,6 +863,13 @@ function OpenFigiSection({
 
 function Bindings({ status, sync }: { status: Status; sync: Sync }) {
   const { pending, message, error, run } = useAdminAction(sync);
+  const [confirm, setConfirm] = useState<Binding | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, [confirm]);
+  const titleId = useId();
+  const detailId = useId();
   // The last binding may just have gone: the reply to it is shown outside the empty section.
   if (status.bindings.length === 0)
     return message || error ? <Feedback message={message} error={error} /> : null;
@@ -835,14 +894,7 @@ function Bindings({ status, sync }: { status: Status; sync: Sync }) {
           aria-label={`Clear binding for ${row.name}`}
           isDisabled={pending !== null}
           onPress={() => {
-            // PROPOSED copy: not yet ruled by the owner.
-            const ask = `Clear the binding for ${row.name}? Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.`;
-            if (!window.confirm(ask)) return;
-            void run(
-              "clear",
-              postJson({ action: "clear_binding", issuer: row.issuer }),
-              "Binding cleared.",
-            );
+            setConfirm(row);
           }}
         >
           Clear binding
@@ -861,6 +913,56 @@ function Bindings({ status, sync }: { status: Status; sync: Sync }) {
         rowHeight={32}
       />
       <Feedback message={message} error={error} />
+      {confirm && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setConfirm(null);
+          }}
+        >
+          <Modal className="max-w-md">
+            <Dialog
+              aria-labelledby={titleId}
+              aria-describedby={detailId}
+              className="grid gap-4 p-5"
+            >
+              <h4 id={titleId} className="font-display text-h4 text-text-primary">
+                Clear the binding for {confirm.name}?
+              </h4>
+              <p id={detailId} className="text-small text-text-primary">
+                Its stored FIGIs are forgotten; the issuer is matched again by name the next time
+                this page loads.
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  ref={cancel}
+                  size="sm"
+                  color="secondary"
+                  onPress={() => {
+                    setConfirm(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  color="primary-destructive"
+                  onPress={() => {
+                    setConfirm(null);
+                    void run(
+                      "clear",
+                      postJson({ action: "clear_binding", issuer: confirm.issuer }),
+                      "Binding cleared.",
+                    );
+                  }}
+                >
+                  Confirm clear binding
+                </Button>
+              </div>
+            </Dialog>
+          </Modal>
+        </ModalOverlay>
+      )}
     </div>
   );
 }
@@ -902,9 +1004,17 @@ function usePollWhileRunning({ status, sync, polled, setPolled, setPollError }: 
   }, [running, polled, sync, setPolled, setPollError]);
 }
 
-function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
-  const [draft, setDraft] = useState(status.options);
-  const { pending, message, error, run } = useAdminAction(sync);
+function SettingsForm({
+  options,
+  save,
+  busy,
+}: {
+  options: Options;
+  save: AdminAction;
+  busy: boolean;
+}) {
+  const [draft, setDraft] = useState(options);
+  const { pending, message, error, run } = save;
   return (
     <form
       onSubmit={(event) => {
@@ -913,6 +1023,12 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
       }}
       className="grid gap-4"
     >
+      <div className="grid gap-1">
+        <h3 className={HEADING}>Scheduled reads</h3>
+        <p className="text-small text-text-small-strong">
+          Save settings to apply changes to the file, schedule and temperature bands.
+        </p>
+      </div>
       <label className={LABEL}>
         Market file path
         <input
@@ -947,7 +1063,7 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
             }}
           />
         </label>
-        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+        <label className={SWITCH}>
           <input
             type="checkbox"
             checked={draft.enabled}
@@ -968,19 +1084,8 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
         }}
       />
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="sm" isDisabled={pending !== null}>
+        <Button type="submit" size="sm" isDisabled={busy}>
           {pending === "save" ? "Saving…" : "Save settings"}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          color="secondary"
-          isDisabled={pending !== null}
-          onPress={() => {
-            void run("refresh", undefined, "Market file status refreshed.");
-          }}
-        >
-          {pending === "refresh" ? "Refreshing…" : "Refresh status"}
         </Button>
         <Feedback message={message} error={error} />
       </div>
@@ -995,8 +1100,6 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
   useEffect(() => cancel.current?.focus(), [confirm]);
   const { retain, snapshot_count: count, earliest_date, latest_date } = status.rv_history ?? {};
   const dates = [...new Set([earliest_date, latest_date].filter(Boolean))].join(" to ");
-  const policy = { action: "retain_history", enabled: !retain };
-  const toggle = () => void run(policy.action, postJson(policy), "RV history policy saved.");
   const purge = () => {
     setConfirm(false);
     void run("purge_history", postJson({ action: "purge_history" }), "RV history purged.");
@@ -1013,9 +1116,22 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           : "No stored RV history yet"}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" color="secondary" isDisabled={!!pending} onPress={toggle}>
-          Retain RV history: {retain ? "On" : "Off"}
-        </Button>
+        <label className={SWITCH}>
+          <input
+            type="checkbox"
+            checked={retain === true}
+            disabled={pending !== null}
+            className="size-4 accent-action"
+            onChange={(event) => {
+              void run(
+                "retain_history",
+                postJson({ action: "retain_history", enabled: event.currentTarget.checked }),
+                "RV history policy saved.",
+              );
+            }}
+          />
+          Retain RV history
+        </label>
         <Button
           color="link-destructive"
           className="min-h-8"
@@ -1025,6 +1141,9 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           Purge stored RV history
         </Button>
       </div>
+      <p className="text-small text-text-small-strong">
+        Changes to retention take effect immediately.
+      </p>
       <ModalOverlay isOpen={confirm} onOpenChange={setConfirm}>
         <Modal className="max-w-md">
           <div {...alert} aria-describedby="rv-purge-description" className="grid gap-4 p-5">
@@ -1065,6 +1184,7 @@ function MarketForm({ initial }: { initial: Status }) {
   const [aliases, setAliases] = useState(initial.aliases);
   const [polled, setPolled] = useState(0);
   const [pollError, setPollError] = useState("");
+  const [refreshFromCheck, setRefreshFromCheck] = useState(false);
   const seeded = useRef({ mapping: mappingRows(initial), aliases: initial.aliases });
   // `held` counts pending actions; a re-read whose ticket is at or below `fence` started before the
   // last applied action finished, so its reply may predate the action's write. A refused action
@@ -1113,18 +1233,43 @@ function MarketForm({ initial }: { initial: Status }) {
     }),
     [],
   );
+  const save = useAdminAction(sync);
+  const refresh = useAdminAction(sync);
+  const settingsBusy = save.pending !== null || refresh.pending !== null;
+  const refreshStatus = (fromCheck: boolean) => {
+    setRefreshFromCheck(fromCheck);
+    void refresh.run("refresh", undefined, "Market file status refreshed.");
+  };
   usePollWhileRunning({ status, sync, polled, setPolled, setPollError });
   const stopped = status.openfigi.state === "running" && polled >= POLL_LIMIT;
   return (
     <>
-      <SettingsForm status={status} sync={sync} />
-      <MarketReadStatus status={status} />
+      <MarketReadStatus
+        status={status}
+        refresh={refresh}
+        busy={settingsBusy}
+        showRefreshFeedback={!refreshFromCheck}
+        onRefresh={() => {
+          refreshStatus(false);
+        }}
+      />
+      <SettingsForm options={status.options} save={save} busy={settingsBusy} />
       <RvHistorySection status={status} sync={sync} />
       <Tabs status={status} />
       <MappingTable status={status} mapping={mapping} setMapping={setMapping} sync={sync} />
       <AliasEditor status={status} aliases={aliases} setAliases={setAliases} sync={sync} />
       <Matching status={status} />
-      <OpenFigiSection status={status} sync={sync} pollError={pollError} stopped={stopped} />
+      <OpenFigiSection
+        status={status}
+        sync={sync}
+        pollError={pollError}
+        stopped={stopped}
+        checkRefresh={refreshFromCheck ? refresh : undefined}
+        refreshBusy={settingsBusy}
+        onRefresh={() => {
+          refreshStatus(true);
+        }}
+      />
       <Bindings status={status} sync={sync} />
     </>
   );
