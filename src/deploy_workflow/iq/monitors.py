@@ -63,6 +63,8 @@ class MonitorState:
                 values.plain_date(value, field)
         if self.last_value is not None:
             values.decimal_text(self.last_value, "last_value")
+        if self.last_condition is not None and type(self.last_condition) is not bool:
+            raise values.InvalidValue("last_condition")
 
 
 @dataclass(frozen=True)
@@ -111,14 +113,14 @@ def initial_state(monitor: Monitor, feed: Feed) -> MonitorState:
 def _history(
     state: MonitorState,
     known: Mapping[date, str],
-    reading: ReadOk,
+    points: tuple[Observation, ...],
     series: SeriesId,
     condition: Callable[[str], bool],
 ) -> tuple[MonitorState, list[_Event], tuple[Observation, ...]]:
     events: list[_Event] = []
     recorded: list[Observation] = []
     previous_date = None
-    for point in reading.observations:
+    for point in points:
         current = values.plain_date(point.as_of, "as_of")
         values.decimal_text(point.value, "value")
         if point.series != series or (previous_date is not None and current <= previous_date):
@@ -192,18 +194,31 @@ def _render(
     freshness = freshness_view(feed.kind, due, gap, failure is not None, now)
     data_date = state.last_data_date
     stale = feed.stale.is_stale(FeedView(freshness, due, gap, last_check, failure, data_date, now))
-    snapshot = (data_date, state.last_value, last_check, failure)
     alerts = []
     for event in events:
         point = event.observation
-        observed = (point.as_of, point.value) if point is not None else (None, None)
-        last_data = snapshot if event.gap is not None else (None, None, None, None)
-        details = (event.previous_value, event.breached, event.gap)
-        alerts.append(NewAlert(event.kind, *observed, *details, *last_data, freshness, stale, now))
+        is_gap = event.gap is not None
+        alerts.append(
+            NewAlert(
+                kind=event.kind,
+                observation_as_of=point.as_of if point is not None else None,
+                value=point.value if point is not None else None,
+                previous_value=event.previous_value,
+                breached=event.breached,
+                gap_expected_at=event.gap,
+                last_data_date=data_date if is_gap else None,
+                last_value=state.last_value if is_gap else None,
+                last_success_at=last_check if is_gap else None,
+                read_failure=failure if is_gap else None,
+                freshness=freshness,
+                stale=stale,
+                raised_at=now,
+            )
+        )
     return tuple(alerts)
 
 
-def evaluate(
+def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     monitor: Monitor,
     state: MonitorState,
     known: Mapping[date, str],
@@ -214,10 +229,15 @@ def evaluate(
     live: frozenset[str] = LIVE_FEEDS,
 ) -> Evaluation:
     """Apply EV0–EV5, then render every alert with the final feed status."""
+    for day, value in known.items():
+        values.plain_date(day, "known")
+        values.decimal_text(value, "known")
     if monitor.state != "active" or monitor.op not in ("above", "below"):
         raise values.InvalidValue("monitor")
     if monitor.series.feed_id != feed.id or feed.id not in live:
         raise values.InvalidValue("feed")
+    if feed.kind == "dated" and state.next_data_from is None and state.next_expected_at is None:
+        raise values.InvalidValue("state")
     threshold = values.as_decimal(values.decimal_text(monitor.threshold, "threshold"))
     set_at = values.aware_utc(monitor.set_at, "set_at")
     values.revision(monitor.rev)
@@ -235,8 +255,8 @@ def evaluate(
     if isinstance(reading, ReadOk):
         state = replace(state, last_attempt_at=at, last_attempt_failed=None, last_success_at=at)
         latest = state.last_data_date
-        state, events, recorded = _history(state, known, reading, monitor.series, condition)
-        points = reading.observations
+        points = tuple(reading.observations)
+        state, events, recorded = _history(state, known, points, monitor.series, condition)
         new = tuple(point for point in points if latest is None or point.as_of > latest)
         if new:
             state, missed, value_alerts = _advance(set_at, state, new, feed, condition)
