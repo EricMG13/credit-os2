@@ -32,6 +32,7 @@ import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
 import { checkDesignGrillS3a1a } from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
+import { checkDesignGrillS3a2 } from "./design-grill-proof-s3a2.mjs";
 import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
@@ -3334,6 +3335,9 @@ for (const [channel, brand, envName] of browserCases) {
   });
   test(`${brand} DG S3a-1b Run progress and Record no-prices proof`, { timeout: 300000 }, () =>
     checkMotionWithFinishedRun(channel, envName, "dg-s3a1b", checkDesignGrillS3a1b),
+  );
+  test(`${brand} DG S3a-2 Purpose cards and ops no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a2", checkDesignGrillS3a2),
   );
 }
 
