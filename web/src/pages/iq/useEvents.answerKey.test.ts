@@ -101,15 +101,16 @@ it("keeps the highest drawn sequence after a stale transcript for the same sessi
 it("reports a drawing exception without retrying or moving past the undrawn event", async () => {
   vi.useFakeTimers();
   const fetchMock = fetcher().mockResolvedValueOnce(batch([delta(2)], 2));
-  const report = vi.fn();
-  vi.stubGlobal("reportError", report);
+  const onError = vi.fn<(failure: Failure) => void>();
   const onEvent = vi.fn(() => {
     throw new Error("draw failed");
   });
-  renderHook(() => useEvents("s1", 1, { onEvent }));
+  renderHook(() => useEvents("s1", 1, { onEvent, onError }));
   await vi.advanceTimersByTimeAsync(8000);
   expect(onEvent).toHaveBeenCalledExactlyOnceWith(delta(2));
-  expect(report).toHaveBeenCalledExactlyOnceWith(new Error("Could not process IQ events."));
+  expect(onError.mock.calls.map(([failure]) => ({ ...failure }))).toStrictEqual([
+    { status: 0, error: "event_failed", message: "Could not process IQ events." },
+  ]);
   expect(fetchMock.mock.calls).toHaveLength(1);
   for (const [url] of fetchMock.mock.calls) expect(url).toContain("after=1&wait=25");
 });
