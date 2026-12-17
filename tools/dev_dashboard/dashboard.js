@@ -29,7 +29,7 @@ const refreshStatus = document.querySelector("#refresh-status");
 const runState = document.querySelector("#run-state");
 const progressLink = document.querySelector("#progress-link");
 let refreshing = false;
-let lastGood = "";
+let lastGood = refreshStatus?.dataset.loaded ?? "";
 
 async function refreshProgress() {
   if (document.hidden || refreshing || progress.contains(document.activeElement)) return;

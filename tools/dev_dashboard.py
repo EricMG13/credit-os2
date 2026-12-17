@@ -285,9 +285,11 @@ def progress_panel(path: str, report: dict[str, Any], activity: dict[str, Any]) 
         totals[label] += 1
     counts = "".join(f"<div><dt>{key}</dt><dd>{value}</dd></div>" for key, value in totals.items())
     source = address(path, run=report["run"])
+    loaded = datetime.now(UTC).strftime("%H:%M")
     return f"""<section class="workers" aria-labelledby="progress-title">
 <div class="progress-title">
-<h2 id="progress-title">Run progress</h2><span id="refresh-status">Updates every 10 seconds</span>
+<h2 id="progress-title">Run progress</h2>
+<span id="refresh-status" data-loaded="{loaded}">Updates every 10 seconds</span>
 </div>
 <div id="run-progress" data-refresh="{source}">
 {launch_notice(unresolved_launch(activity, report["revision"]))}
@@ -304,6 +306,7 @@ def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str,
     selected = next((item for item in report["decisions"] if item["id"] == chosen), None)
     spend = report["project_spend"]
     loaded = stamp(int(datetime.now(UTC).timestamp()))
+    note = f"Loaded {loaded}. Progress updates do not refresh this list; use Refresh."
     return f"""<dl class="run-meta">
 <div><dt>Status</dt><dd id="run-state">
 {escape(report["state"]).title()} · Revision {report["revision"]}</dd></div>
@@ -313,7 +316,8 @@ def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str,
 </dl>
 <div class="dashboard">
 <section><h2>Decision queue</h2>
-<p class="queue-note">Loaded {loaded}. Progress updates do not refresh this list; use Refresh.</p>{decision_queue(path, report, chosen)}</section>
+<p class="queue-note">{note}</p>
+{decision_queue(path, report, chosen)}</section>
 {decision_details(path, report["run"], selected)}
 </div>
 {progress_panel(path, report, activity)}"""
