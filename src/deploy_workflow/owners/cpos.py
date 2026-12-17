@@ -39,7 +39,7 @@ from uuid import uuid4
 
 from pydantic import Field, TypeAdapter, model_validator
 
-from deploy_vii.contracts import Contract, Hash, Run, View
+from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
 from deploy_vii.registry import (
     audit_id,
     audited,
@@ -308,9 +308,11 @@ class HandoffPlan(Contract):
     @model_validator(mode="after")
     def execution_budget(self) -> "HandoffPlan":
         if self.execution == "live-provider":
+            _require_pathway_cap(self.run.pathway, self.provider_cap_usd)
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:
                 raise ValueError(
-                    "Live mode needs a positive cap and one outer attempt; repairs occur inside the loop"
+                    "Live mode needs a positive cap and one outer attempt; "
+                    "repairs occur inside the loop"
                 )
         elif self.provider_cap_usd != 0:
             raise ValueError("Non-live modes require a zero provider cap")
@@ -331,13 +333,21 @@ class ComparisonPlan(Contract):
     @model_validator(mode="after")
     def execution_budget(self) -> "ComparisonPlan":
         if self.execution == "live-provider":
+            _require_pathway_cap(self.run.pathway, self.provider_cap_usd)
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:
                 raise ValueError(
-                    "Live mode needs a positive cap and one outer attempt; repairs occur inside the loop"
+                    "Live mode needs a positive cap and one outer attempt; "
+                    "repairs occur inside the loop"
                 )
         elif self.provider_cap_usd != 0:
             raise ValueError("Non-live modes require a zero provider cap")
         return self
+
+
+def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
+    ceiling = PATHWAY_CAP_USD[pathway]
+    if cap > ceiling:
+        raise ValueError(f"cpos_provider_cap: {pathway} has a ceiling of USD {ceiling}")
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
@@ -2470,6 +2480,8 @@ def _live_binding(
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
 
+    if request.execution == "live-provider":
+        _require_pathway_cap(request.run.pathway, request.provider_cap_usd)
     live = isinstance(execute, HandoffExecutor) and isinstance(
         execute.adapter, LiveAdapter | CopilotAdapter
     )
@@ -2933,6 +2945,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     request = HandoffPlan.model_validate_json(manifest.read_bytes())
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
+    _require_pathway_cap(request.run.pathway, request.provider_cap_usd)
     # A live executor writes state during construction, before run_handoffs takes over.
     _retained_origins(manifest.parent, request, directory)
     environment = dict(os.environ if environ is None else environ)
