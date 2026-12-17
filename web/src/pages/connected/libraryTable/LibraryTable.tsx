@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactElement,
 } from "react";
 import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
@@ -296,15 +297,36 @@ const STAGE_LEGEND = [
 
 function StageBadgeLegend() {
   const legendId = useId();
+  // One tab stop for the five triggers (roving): the grid stays within a few Tab presses of the view control.
+  const [stop, setStop] = useState(0);
+  const step = (event: KeyboardEvent<HTMLElement>) => {
+    const move =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -1
+          : 0;
+    const edge = event.key === "Home" ? 0 : event.key === "End" ? STAGE_LEGEND.length - 1 : null;
+    if (move === 0 && edge === null) return;
+    event.preventDefault();
+    const next = edge ?? Math.min(STAGE_LEGEND.length - 1, Math.max(0, stop + move));
+    setStop(next);
+    event.currentTarget.querySelectorAll<HTMLElement>("button")[next]?.focus();
+  };
   return (
     <div
       role="group"
       aria-label="Stage badge legend"
+      onKeyDown={step}
       className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
-      {STAGE_LEGEND.map(([letter, meaning, detail]) => (
+      {STAGE_LEGEND.map(([letter, meaning, detail], index) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
+            excludeFromTabOrder={index !== stop}
+            onFocus={() => {
+              setStop(index);
+            }}
             aria-describedby={`${legendId}-${letter}`}
             className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-small-strong outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
