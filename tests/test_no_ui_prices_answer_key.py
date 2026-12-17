@@ -453,7 +453,7 @@ def test_summary_hides_a_launcher_reservation_that_exceeds_the_limit(app, monkey
     server, accounts = app
     _role(accounts, "admin")
     sid = _draft(server)
-    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *_a, **_kw: Decimal("31"))
+    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *_a, **_kw: Decimal(31))
     assert _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for()) == (
         200,
         {"error": _LIMIT_ERR},

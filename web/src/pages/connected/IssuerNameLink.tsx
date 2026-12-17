@@ -20,12 +20,18 @@ export function IssuerNameLink({
 }) {
   const usable = folder && folder !== "." && folder !== "..";
   if (!usable) {
+    const status = "No report yet";
     return (
-      <span data-no-report className="inline-flex items-baseline gap-x-1.5 xl:gap-x-2">
+      <span
+        data-no-report
+        role="group"
+        aria-label={`${name} ${status}`}
+        className="inline-flex items-baseline gap-x-1.5 xl:gap-x-2"
+      >
         <span data-text title={name} className="max-w-[14rem] truncate">
           {children ?? name}
         </span>
-        <span className="text-text-tertiary">No report yet</span>
+        <span className="text-text-tertiary">{status}</span>
       </span>
     );
   }

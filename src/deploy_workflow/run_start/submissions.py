@@ -26,7 +26,7 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
+from typing import Any, BinaryIO, Literal, NotRequired, Self, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import (
@@ -184,7 +184,7 @@ class PreparationError(str):
 
     cost_check: str | None
 
-    def __new__(cls, message: str, *, cost_check: str | None = None) -> PreparationError:
+    def __new__(cls, message: str, *, cost_check: str | None = None) -> Self:
         error = super().__new__(cls, message)
         error.cost_check = cost_check
         return error

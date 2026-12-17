@@ -222,56 +222,44 @@ function pressTrace(button: HTMLElement) {
 }
 
 describe("W2 · Library run badges", () => {
-  it(
-    "Credit metrics shows Partial and Unverified",
-    async () => {
-      const unverified = {
-        ...NOVEMBER,
-        folder: "cedar-november",
-        issuer: "Cedar",
-        key: "cedar",
-        verified: false,
-      };
-      const body = reply([DECEMBER, unverified]);
-      body.completeness = {
-        alder: { R: { available: true, state: "Partial", pathway: "earnings_update" } },
-      };
-      await open(body);
-      show("Credit metrics");
-      expect.soft(issuerRow("Alder").queryByText("Partial")).toBeVisible();
-      expect.soft(issuerRow("Cedar").queryByText("Unverified")).toBeVisible();
-    },
-    15_000,
-  );
+  it("Credit metrics shows Partial and Unverified", async () => {
+    const unverified = {
+      ...NOVEMBER,
+      folder: "cedar-november",
+      issuer: "Cedar",
+      key: "cedar",
+      verified: false,
+    };
+    const body = reply([DECEMBER, unverified]);
+    body.completeness = {
+      alder: { R: { available: true, state: "Partial", pathway: "earnings_update" } },
+    };
+    await open(body);
+    show("Credit metrics");
+    expect.soft(issuerRow("Alder").queryByText("Partial")).toBeVisible();
+    expect.soft(issuerRow("Cedar").queryByText("Unverified")).toBeVisible();
+  }, 15_000);
 
-  it(
-    "Credit metrics shows Test preview",
-    async () => {
-      await open({ ...reply([SEPTEMBER]), preview: { reason: "Test library" } });
-      show("Credit metrics");
-      expect(issuerRow("Alder").getByText("Test preview", { exact: true })).toBeVisible();
-    },
-    15_000,
-  );
+  it("Credit metrics shows Test preview", async () => {
+    await open({ ...reply([SEPTEMBER]), preview: { reason: "Test library" } });
+    show("Credit metrics");
+    expect(issuerRow("Alder").getByText("Test preview", { exact: true })).toBeVisible();
+  }, 15_000);
 });
 
 describe("W3 · assessment and latest run", () => {
-  it(
-    "keeps the September Full assessment's metric and issuer link by default",
-    async () => {
-      await open(reply([DECEMBER, SEPTEMBER]));
-      show("Credit metrics");
-      const alder = issuerRow("Alder");
-      expect(alder.getByRole("link", { name: "Alder" })).toHaveAttribute(
-        "href",
-        "/report/alder-september",
-      );
-      expect(alder.getByRole("gridcell", { name: "2.70x" })).toBeVisible();
-      expect(alder.queryByText("4.60x")).toBeNull();
-      expect(alder.queryByText(/^(Delivered|Partial)$/)).toBeNull();
-    },
-    15_000,
-  );
+  it("keeps the September Full assessment's metric and issuer link by default", async () => {
+    await open(reply([DECEMBER, SEPTEMBER]));
+    show("Credit metrics");
+    const alder = issuerRow("Alder");
+    expect(alder.getByRole("link", { name: "Alder" })).toHaveAttribute(
+      "href",
+      "/report/alder-september",
+    );
+    expect(alder.getByRole("gridcell", { name: "2.70x" })).toBeVisible();
+    expect(alder.queryByText("4.60x")).toBeNull();
+    expect(alder.queryByText(/^(Delivered|Partial)$/)).toBeNull();
+  }, 15_000);
 
   it(
     "sorts Latest run on the December date even though the assessment is from September",
@@ -419,23 +407,19 @@ describe("W3 · assessment and latest run", () => {
     15_000,
   );
 
-  it(
-    "shows no report and an unknown calendar when there is no admitted run",
-    async () => {
-      const body = reply([DECEMBER]);
-      body.workspace.runs = {};
-      body.completeness = {};
-      await open(body, "?pathway=Earnings+Update");
-      show("Status & schedule");
-      const alder = issuerRow("Alder");
-      expect(alder.getByText("No report yet")).toBeVisible();
-      expect(alder.getByText("No report published")).toBeVisible();
-      expect(alder.getByRole("button", { name: "Alder next event: not known" })).toBeVisible();
-      expect(alder.queryByRole("button", { name: /Show source for the next event/ })).toBeNull();
-      expect(alder.queryByRole("link", { name: "Alder" })).toBeNull();
-    },
-    15_000,
-  );
+  it("shows no report and an unknown calendar when there is no admitted run", async () => {
+    const body = reply([DECEMBER]);
+    body.workspace.runs = {};
+    body.completeness = {};
+    await open(body, "?pathway=Earnings+Update");
+    show("Status & schedule");
+    const alder = issuerRow("Alder");
+    expect(alder.getByText("No report yet")).toBeVisible();
+    expect(alder.getByText("No report published")).toBeVisible();
+    expect(alder.getByRole("button", { name: "Alder next event: not known" })).toBeVisible();
+    expect(alder.queryByRole("button", { name: /Show source for the next event/ })).toBeNull();
+    expect(alder.queryByRole("link", { name: "Alder" })).toBeNull();
+  }, 15_000);
 });
 
 describe("W7 · sector grouping without sector columns or notes", () => {

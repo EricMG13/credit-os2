@@ -18,10 +18,10 @@ from deploy_workflow.model import adapter, handoff
 from deploy_workflow.owners import cpos, cpos_launch
 from tools import ocr_benchmark
 
-APPROVED_CAP = Decimal("8")
+APPROVED_CAP = Decimal(8)
 CONFIG = "copilot-sol-medium"
 MODULES = ("CP-1",)
-CAP_REFUSAL = re.compile(r"(?<![a-z])(?:cap|budget|approv\w*|authority)(?![a-z])", re.I)
+CAP_REFUSAL = re.compile(r"(?<![a-z])(?:cap|budget|approv\w*|authority)(?![a-z])", re.IGNORECASE)
 
 
 class ProviderBoundaryReached(Exception):

@@ -161,7 +161,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             {render.expand(display)}
             {badge ? (
               <span className="inline-flex flex-col items-start leading-4 [&>a]:min-h-4 [&>a]:min-w-6 [&>a]:justify-start">
-                {badge}
+                {badge}{" "}
                 {name}
               </span>
             ) : (

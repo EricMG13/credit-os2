@@ -3,9 +3,7 @@
 import re
 from pathlib import Path
 
-HOST_RULING = (
-    Path(__file__).resolve().parents[1] / "docs/rulings/2026-12-16-host-mode-parallel.md"
-)
+HOST_RULING = Path(__file__).resolve().parents[1] / "docs/rulings/2026-12-16-host-mode-parallel.md"
 TIMING_RECORD = "https://github.com/EricMG13/credit-os2/pull/937"
 
 
@@ -27,6 +25,8 @@ def test_host_ruling_keeps_the_integrated_head_caveat() -> None:
     sentences = re.split(r"[.!?]\s+", ruling)
     assert any(
         "live execution on the integrated head" in sentence
-        and re.search(r"\b(?:not verified|unverified|not (?:been )?confirmed)\b", sentence, re.I)
+        and re.search(
+            r"\b(?:not verified|unverified|not (?:been )?confirmed)\b", sentence, re.IGNORECASE
+        )
         for sentence in sentences
     )

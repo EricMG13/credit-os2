@@ -19,7 +19,7 @@ it.each([false, true])(
   (narrow) => {
     render(<Explainer narrow={narrow} onSignIn={() => undefined} onPicture={() => undefined} />);
 
-    const runs = screen.getByRole(narrow ? "heading" : "button", { name: "Runs", exact: true });
+    const runs = screen.getByRole(narrow ? "heading" : "button", { name: "Runs" });
     const sentence = runs.closest("li")?.querySelector("p")?.textContent ?? "";
     expect(sentence).toMatch(/\b(?:review|see|check|confirm|read|preview|look over)\b/i);
     expect(sentence).toMatch(
