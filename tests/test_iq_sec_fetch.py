@@ -9,7 +9,7 @@ import sqlite3
 import stat
 from contextlib import closing
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,7 @@ from public_filings_fixtures import CONTACT, Pace, Reply, Sec, ok, set_contact
 
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import outbound, sec_fetch
+from deploy_workflow.public_origin import Origin
 from deploy_workflow.run_start import public_sources, submissions
 from deploy_workflow.signal import fetch
 
@@ -173,7 +174,7 @@ def test_1b_2_the_fetch_is_not_a_model_tool():
     folders = (root / "src/deploy_workflow/iq", root / "react_frontend")
     for folder in folders:
         for path in sorted(folder.rglob("*.py")):
-            if path.name != "sec_fetch.py":
+            if path != root / "src/deploy_workflow/iq/sec_fetch.py":
                 source = path.read_text(encoding="utf-8")
                 assert "sec_fetch.handle" not in source, path
                 assert "import sec_fetch" not in source, path
@@ -269,6 +270,93 @@ def test_the_file_is_stored_once_with_its_origin(case):
     assert path.read_bytes() == b"<p>Existing bytes from a different file.</p>"
     assert [tuple(row) for row in case.into.db.execute(sql)] == [(1, raw)]
     assert not case.into.db.in_transaction
+
+
+def test_equal_bytes_from_another_filing_cannot_reuse_the_origin(case):
+    first = Origin(**ORIGIN)
+    second = replace(
+        first,
+        accession="0000000042-26-000002",
+        url="https://www.sec.gov/Archives/edgar/data/42/000000004226000002/example-10k.htm",
+    )
+    sec_fetch._store(case.into, first, BODY)
+    sql = "SELECT * FROM sec_files"
+    before = case.into.db.execute(sql).fetchall()
+
+    with pytest.raises(sec_fetch.NameTaken, match="^name_taken$"):
+        sec_fetch._store(case.into, second, BODY)
+
+    assert len(before) == 1
+    assert case.into.db.execute(sql).fetchall() == before
+    assert (case.into.folder / NAME).read_bytes() == BODY
+
+
+@pytest.mark.parametrize("now", [datetime(2026, 3, 2, 12), date(2026, 3, 2)])
+def test_invalid_host_clock_is_refused_before_authorisation(case, now):
+    with pytest.raises(sec_fetch.SecRefused, match="^sec_refused$"):
+        case.call(now=now)
+
+    assert case.into.db.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
+    assert case.sec.requests == []
+
+
+def test_connector_refusal_discards_the_original_exception(case):
+    def fail_connect(target):
+        raise OSError("https://data.sec.gov/submissions/CIK0000000042.json")
+
+    case.desk.wiring = replace(case.desk.wiring, connect=fail_connect)
+    with pytest.raises(sec_fetch.SecRefused, match="^sec_refused$") as refused:
+        case.call()
+
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_matching_file_with_group_or_other_access_is_refused(case):
+    path = case.into.folder / NAME
+    path.parent.mkdir(parents=True)
+    path.write_bytes(BODY)
+    path.chmod(0o644)
+
+    with pytest.raises(sec_fetch.NameTaken, match="^name_taken$"):
+        sec_fetch._store(case.into, Origin(**ORIGIN), BODY)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+    assert path.read_bytes() == BODY
+    assert case.into.db.execute("SELECT count(*) FROM sec_files").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_failed_commit_removes_only_the_file_created_by_this_call(case, preexisting):
+    path = case.into.folder / NAME
+    published_at_commit = []
+
+    def deny_commit(action, arg1, arg2, schema, source):
+        if action == sqlite3.SQLITE_TRANSACTION and arg1 == "COMMIT":
+            published_at_commit.append(path.read_bytes() if path.is_file() else None)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    if preexisting:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(BODY)
+        path.chmod(0o600)
+    db = case.into.db
+    db.set_authorizer(deny_commit)
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            sec_fetch._store(case.into, Origin(**ORIGIN), BODY)
+    finally:
+        db.set_authorizer(None)
+
+    assert published_at_commit == [BODY]
+    assert db.execute("SELECT count(*) FROM sec_files").fetchone()[0] == 0
+    assert not db.in_transaction
+    if preexisting:
+        assert path.read_bytes() == BODY
+    else:
+        assert not path.exists()
 
 
 def test_storage_failure_leaves_no_partial_document_or_open_transaction(case, monkeypatch):
