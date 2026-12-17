@@ -1,6 +1,6 @@
 // The moving dot field behind the sign-in form: one WebGL2 canvas drawing the company symbol, and a flat
 // canvas of its own that shows the still picture where WebGL2, motion or the shaders are not available.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { createDrawing, type Drawing } from "./drawing";
 import { canvasRatio, viewportSize } from "./ratio";
 import { DEFAULT_PICTURE, type Picture } from "./scenes";
@@ -13,6 +13,8 @@ interface Props {
   onSwept: () => void;
   /** The figure to show, and the step of its chapter: the symbol until the explainer asks for another. */
   picture?: Picture;
+  /** The visitor paused the animated background. */
+  paused?: boolean;
 }
 
 // With no pointer the dots and the symbol are not pulled anywhere.
@@ -36,8 +38,22 @@ const HERO_SPAN = 0.3;
 const heroAt = (scrolled: number, height: number) =>
   Math.min(Math.max(1 - (scrolled - height * HERO_FROM) / (height * HERO_SPAN), 0), 1);
 
-function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept: () => void) {
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+const prefersReducedMotion = () => window.matchMedia(REDUCED_MOTION).matches;
+const watchReducedMotion = (notify: () => void) => {
+  const query = window.matchMedia(REDUCED_MOTION);
+  query.addEventListener("change", notify);
+  return () => {
+    query.removeEventListener("change", notify);
+  };
+};
+
+function startField(
+  moving: HTMLCanvasElement,
+  flat: HTMLCanvasElement,
+  onSwept: () => void,
+  still: boolean,
+) {
   const context = moving.getContext("webgl2", {
     alpha: true,
     antialias: false,
@@ -103,7 +119,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     moving.height = Math.floor(size.height * size.ratio);
     drawing = createDrawing(context, size.width, size.height);
     // A new drawing starts on the symbol: put it on the figure the page is at.
-    drawing?.setScene(picture.scene, picture.step, true, !reduced);
+    drawing?.setScene(picture.scene, picture.step, true, !still);
     return drawing !== null;
   };
   const current = () => drawing;
@@ -117,7 +133,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     frame = 0;
   };
   const schedule = () => {
-    if (!frame && drawing && !reduced && !document.hidden) frame = requestAnimationFrame(tick);
+    if (!frame && drawing && !still && !document.hidden) frame = requestAnimationFrame(tick);
   };
   // Any 90 frames in a row: the last 90 gaps. Time with no frames (hidden, lost, still) is not a gap.
   const watchSpeed = (now: number) => {
@@ -160,7 +176,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     else schedule();
   };
   const begin = () => {
-    if (reduced) paintOnce();
+    if (still) paintOnce();
     else schedule();
   };
 
@@ -189,7 +205,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
       schedule();
     }
   });
-  if (!reduced)
+  if (!still)
     on(window, "pointermove", (event) => {
       const { clientX, clientY } = event as PointerEvent;
       if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
@@ -201,7 +217,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     if (next === hero) return;
     hero = next;
     // A still picture is drawn when something changes: the fade is one of them.
-    if (reduced && drawing) paintOnce();
+    if (still && drawing) paintOnce();
   });
   on(moving, "webglcontextlost", (event) => {
     event.preventDefault();
@@ -222,14 +238,14 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
       picture = next;
       if (!flat.hidden) drawStill(flat, size.width, size.height, size.ratio, picture);
       else if (drawing) {
-        drawing.setScene(picture.scene, picture.step, reduced);
-        if (reduced) paintOnce();
+        drawing.setScene(picture.scene, picture.step, still);
+        if (still) paintOnce();
       }
     },
     // The page signed a person in: run the sweep, or leave at once where there is nothing to sweep.
     sweep() {
       sweeping = true;
-      if (!drawing || reduced || document.hidden) finish();
+      if (!drawing || still || document.hidden) finish();
       else {
         sweepFrom = performance.now();
         backstop = setTimeout(finish, SWEEP_MS + BACKSTOP_MS);
@@ -244,7 +260,9 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
   };
 }
 
-export function DotField({ sweeping, onSwept, picture = DEFAULT_PICTURE }: Props) {
+export function DotField({ sweeping, onSwept, picture = DEFAULT_PICTURE, paused = false }: Props) {
+  const reduced = useSyncExternalStore(watchReducedMotion, prefersReducedMotion);
+  const still = reduced || paused;
   const moving = useRef<HTMLCanvasElement>(null);
   const flat = useRef<HTMLCanvasElement>(null);
   const heard = useRef(onSwept);
@@ -254,21 +272,27 @@ export function DotField({ sweeping, onSwept, picture = DEFAULT_PICTURE }: Props
   });
   useEffect(() => {
     if (!moving.current || !flat.current) return undefined;
-    const started = startField(moving.current, flat.current, () => {
-      heard.current();
-    });
+    const started = startField(
+      moving.current,
+      flat.current,
+      () => {
+        heard.current();
+      },
+      still,
+    );
     field.current = started;
     return () => {
       field.current = null;
       started.stop();
     };
-  }, []);
-  useEffect(() => {
-    if (sweeping) field.current?.sweep();
-  }, [sweeping]);
+  }, [still]);
+  // A replacement field starts on the symbol. Restore the current chapter before any sweep.
   useEffect(() => {
     field.current?.show(picture);
-  }, [picture]);
+  }, [picture, still]);
+  useEffect(() => {
+    if (sweeping) field.current?.sweep();
+  }, [sweeping, still]);
   const className = sweeping ? "dotfield sweeping" : "dotfield";
   return (
     <>

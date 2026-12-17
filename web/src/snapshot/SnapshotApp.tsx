@@ -417,6 +417,7 @@ export function SnapshotApp({
       renderSourcesTab?.({ highlightTraceId, onTrace }) ?? (
         <SourcesTab
           sources={payload.sources}
+          bridgeGapReason={payload.ebitdaBridge.gapReason}
           d666={payload.recommendations.d666Review}
           asOf={payload.meta.asOf}
           runKind={payload.meta.runKind}

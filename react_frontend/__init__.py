@@ -20,6 +20,7 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.live.schema import too_deep
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -107,7 +108,6 @@ def _report_page(path: str) -> bool:
 
 _RUN_ACTIVITY_JS = "window.RUN_ACTIVITY="
 _ACTIVITY_SUFFIXES = frozenset({";window.onRunActivity&&window.onRunActivity();", ";", ""})
-_ACTIVITY_MAX_DEPTH = 64  # real activity payloads nest under 10 levels
 _SAFE_ACTIVITY_REASONS = frozenset({run_activity._CAPPED, *run_activity._STOPS.values()})
 
 
@@ -164,26 +164,13 @@ def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
         evidence["record"] = visible
 
 
-def _json_too_deep(value: object, limit: int) -> bool:
-    stack: list[tuple[object, int]] = [(value, 1)]
-    while stack:
-        item, depth = stack.pop()
-        if depth > limit:
-            return True
-        if isinstance(item, dict):
-            stack.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
-            stack.extend((child, depth + 1) for child in item)
-    return False
-
-
 def _strip_activity_js_payload(raw: bytes) -> bytes | None:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
         logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
         return None
-    if not text.startswith(_RUN_ACTIVITY_JS):
+    if not text.startswith(_RUN_ACTIVITY_JS) or too_deep(text):
         return None
     try:
         payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
@@ -194,9 +181,6 @@ def _strip_activity_js_payload(raw: bytes) -> bytes | None:
         return None
     suffix = text[end:]
     if not isinstance(payload, dict) or suffix.rstrip() not in _ACTIVITY_SUFFIXES:
-        return None
-    if _json_too_deep(payload, _ACTIVITY_MAX_DEPTH):
-        logging.getLogger(__name__).warning("activity.js nesting too deep; sanitized fail-closed")
         return None
     clean = without_costs(payload)
     if isinstance(payload.get("held"), str):
