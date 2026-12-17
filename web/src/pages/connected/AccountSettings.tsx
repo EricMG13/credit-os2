@@ -86,9 +86,9 @@ function Administration({ local }: { local: boolean }) {
         </li>
         <li className="pb-2 last:pb-0">
           <TextLink href="/signal#/signal/main/settings/ai" className={link}>
-            View AI spend
+            View AI settings
           </TextLink>
-          <p className={copy}>View Signal’s spending against its monthly AI cap.</p>
+          <p className={copy}>Review Signal’s AI status and feature switches.</p>
         </li>
       </ul>
     </nav>
@@ -129,8 +129,8 @@ function SignedInSettings({ signal }: { signal: boolean }) {
             </>
           ) : (
             <p className={copy}>
-              Your profile permits you to prepare issuer runs. Where paid runs are enabled, review
-              the summary and per-run spending cap before you submit.
+              Your profile permits you to prepare issuer runs. Where live runs are enabled, review
+              the summary before you submit.
             </p>
           )}
         </section>
