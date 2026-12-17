@@ -275,8 +275,9 @@ function record(viewport, state, expected, observed, capture, { judged = true } 
     );
 }
 
-const checks = (name, shot = "", prefix = "") => (state, expected, observed) =>
-  record(name, prefix + state, expected, observed, shot);
+function checks(name, shot = "", prefix = "") {
+  return (state, expected, observed) => record(name, prefix + state, expected, observed, shot);
+}
 
 export function summarizeRecords(entries) {
   const judged = entries.filter((one) => one.judged !== false);
@@ -1198,16 +1199,16 @@ async function proveFrames(browser, base, requireL4) {
       "",
     );
   }
-  for (const [place, key, fraction] of [
+  for (const [place, id, fraction] of [
     ["sign-in", ""],
-    ["introduction", "intro"],
-    ["information flow", "flow"],
-    ["AI", "ai"],
-    ["tracing a figure", "trace", 0.35],
-    ...explainer.parts.map(([part], i) => [part, "parts", (i + 0.6) / 4]),
-    ["what you get", "gain", 0],
+    ["introduction", "explainer-intro"],
+    ["information flow", "explainer-flow"],
+    ["AI", "explainer-ai"],
+    ["tracing a figure", "explainer-trace", 0.35],
+    ...explainer.parts.map(([part], i) => [part, "explainer-parts", (i + 0.6) / 4]),
+    ["what you get", "explainer-gain", 0],
   ]) {
-    await page.evaluate(placeIn, { id: key ? `explainer-${key}` : "", fraction });
+    await page.evaluate(placeIn, { id, fraction });
     await page.waitForTimeout(1500);
     const { start, end, gaps } = await page.evaluate(
       () =>
@@ -1332,11 +1333,10 @@ async function stepCounts(section, name) {
 async function proveNewStepText(section, key, index, mode, check) {
   if (key === "trace") {
     const table = traceTable(section);
-    const rows = await table
-      .getByRole("row")
-      .evaluateAll((items) =>
-        items.map((row) => [...row.cells].map((cell) => cell.textContent.trim())),
-      );
+    const tableRows = table.getByRole("row");
+    const rows = await tableRows.evaluateAll((items) =>
+      items.map((row) => [...row.cells].map((cell) => cell.textContent.trim())),
+    );
     check("Trace example, exact rows and caption", explainer.table, rows);
     // The table is the readable ratio when the still canvas cannot form the numeral.
     const landmarks = [
@@ -1348,7 +1348,8 @@ async function proveNewStepText(section, key, index, mode, check) {
   } else {
     const labels = [explainer.parts[index][1], ...LABELS_BY_PART[index]];
     const seen = await Promise.all(labels.map((words) => inWindow(visibleText(section, words))));
-    check("active description and labels fit", [], labels.filter((_, i) => !seen[i]));
+    const missing = labels.filter((_, i) => !seen[i]);
+    check("active description and labels fit", [], missing);
   }
   if (mode === "reduced") {
     const playing = await section.evaluate(
@@ -1576,7 +1577,8 @@ async function proveChapterNavigation(page, name) {
   await header.waitFor();
   const nav = chapterNav(page);
   const labels = await nav.getByRole("button").allTextContents();
-  check("chapter buttons in order", explainer.nav.map(([, label]) => label), labels);
+  const expected = explainer.nav.map(([, label]) => label);
+  check("chapter buttons in order", expected, labels);
   const tabTo = async (control, label) => {
     await page.keyboard.press("Tab");
     const focused = await control.evaluate((element) => element === document.activeElement);
@@ -1651,7 +1653,8 @@ async function proveKeyboard(browser, base, viewport) {
   }
   const marked = wanted.filter((one) => reached.has(one));
   check("explainer: Tab and Enter reach and mark every step", wanted, marked);
-  check("explainer: focus outline per step", wanted, wanted.filter((one) => outlined.has(one)));
+  const withOutline = wanted.filter((one) => outlined.has(one));
+  check("explainer: focus outline per step", wanted, withOutline);
   await proveChapterNavigation(page, name);
   const scrolls = await page.evaluate(() => window.proofScrolls);
   const expectedScrolls = Array.from({ length: wanted.length + 9 }, () => "auto");
@@ -1760,7 +1763,7 @@ async function proveWidths(browser, base) {
       await proveNarrow(page, name);
     } else {
       await ready(page);
-      await buttonNamed(chapter(page, "flow"), CHAPTERS[0][1][0]).click();
+      await page.getByRole("button", { name: CHAPTERS[0][1][0], exact: true }).click();
       const fit = await page.evaluate(() => {
         const extent = (element) => {
           const range = document.createRange();
