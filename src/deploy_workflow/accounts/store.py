@@ -182,8 +182,14 @@ CREATE TABLE sign_in_attempts(
 );
 """
 
+_MIGRATION_4 = """
+UPDATE sessions SET expires_at = created_at;
+DROP TABLE passcodes;
+DROP TABLE registration_attempts;
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
-MIGRATIONS = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3]
+MIGRATIONS = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3, _MIGRATION_4]
 
 
 @dataclass(frozen=True)
@@ -715,27 +721,34 @@ def enable_account_as_admin(
 
 def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:
     actor = db.execute(
-        "SELECT profile_type, disabled FROM accounts WHERE id=?", (actor_id,)
+        "SELECT profile_type, disabled, identity_key, passcode_set_at FROM accounts WHERE id=?",
+        (actor_id,),
     ).fetchone()
     if actor is None or bool(actor["disabled"]):
         raise ActorDisabled("the acting account is not enabled")
     if actor["profile_type"] != "admin":
         raise NotAdmin("the acting account is not an Admin")
+    if actor["passcode_set_at"] is None and actor["identity_key"] != LOCAL_IDENTITY_KEY:
+        raise NotAdmin("the acting Admin has no passcode")
 
 
 def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_admin: bool) -> None:
     target = db.execute(
-        "SELECT profile_type, disabled FROM accounts WHERE id=?", (account_id,)
+        "SELECT profile_type, disabled, passcode_set_at FROM accounts WHERE id=?", (account_id,)
     ).fetchone()
     if target is None:
         raise Missing(f"no account {account_id}")
-    loses_enabled_admin = (
-        removes_admin and target["profile_type"] == "admin" and not bool(target["disabled"])
+    loses_sign_in_admin = (
+        removes_admin
+        and target["profile_type"] == "admin"
+        and not bool(target["disabled"])
+        and target["passcode_set_at"] is not None
     )
-    if not loses_enabled_admin:
+    if not loses_sign_in_admin:
         return
     enabled_admins = db.execute(
-        "SELECT COUNT(*) FROM accounts WHERE profile_type='admin' AND disabled=0"
+        "SELECT COUNT(*) FROM accounts"
+        " WHERE profile_type='admin' AND disabled=0 AND passcode_set_at IS NOT NULL"
     ).fetchone()[0]
     if enabled_admins == 1:
         raise LastAdmin("keep at least one enabled Admin")
@@ -819,13 +832,22 @@ def set_analyst_name_override(db: sqlite3.Connection, account_id: int, analyst_n
 
 
 def set_analyst_name_override_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int, analyst_name: str
-) -> None:
-    """Set an override after checking the actor's enabled Admin role under the write lock."""
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    analyst_name: str,
+    *,
+    states_at: datetime | None = None,
+) -> dict[str, object] | None:
+    """Set an override as an Admin, returning the Admin summary when given a time."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         value = _validate_analyst_name(analyst_name)
         _set_analyst_name_locked(db, account_id, value)
+        if states_at is None:
+            return None
+        return account_summary(db, account_id, states_at=states_at)
 
 
 def validate_local_name(display_name: str) -> str:

@@ -2,8 +2,8 @@
 request passes (target, ``Host``, ``Sec-Fetch-Site``, ``Origin``) and before ``Transfer-Encoding``
 and the route.
 
-Only ``GET`` of a path in ``OPEN_GETS`` passes without a session; the match is exact on method and
-path. Nothing here logs, prints or replies with a cookie, a token or a hash.
+The interactive router supplies the exact method and path pairs available without a session.
+Nothing here logs or prints a cookie, token or hash.
 """
 
 from __future__ import annotations
@@ -27,8 +27,6 @@ __all__ = [
     "COOKIE",
     "HOST_COOKIE",
     "LIBRARY_PATHS",
-    "OPEN_GETS",
-    "OPEN_PAIRS",
     "SESSION_POSTS",
     "SIGN_IN_ASSETS",
     "check",
@@ -42,22 +40,9 @@ __all__ = [
 
 COOKIE = "credit_os_session"
 HOST_COOKIE = "__Host-credit_os_session"
-# Slice 3 names the sign-in page's files here, and /auth/start and /auth/callback.
+# The front page uses these shared brand assets.
 SIGN_IN_ASSETS: frozenset[str] = frozenset(
     {"/symbol.svg", "/fonts/Geist-Regular.woff2", "/fonts/Geist-SemiBold.woff2"}
-)
-OPEN_GETS = frozenset({"/sign-in", "/auth/me"})
-OPEN_PAIRS = frozenset({("GET", path) for path in OPEN_GETS})
-# The configured route layer uses this exact set. Keep ``OPEN_GETS`` as the parallel
-# gate-only topology used by the slice 2 structural controls.
-CONFIGURED_OPEN_PAIRS = OPEN_PAIRS | frozenset(
-    {("GET", path) for path in SIGN_IN_ASSETS}
-    | {
-        ("GET", "/auth/start"),
-        ("GET", "/auth/callback"),
-        ("POST", "/auth/passcode"),
-        ("POST", "/auth/sign-out"),
-    }
 )
 LIBRARY_PATHS = frozenset({"/library", "/library/", "/library/index.html", "/library.html"})
 
@@ -188,27 +173,18 @@ def check(
     folder: Path,
     is_page: Callable[[str], bool],
     *,
-    configured: bool = False,
-    is_open: Callable[[str, str], bool] | None = None,
+    is_open: Callable[[str, str], bool],
 ) -> store.Account | None:
     """Let the request through (returning its account, or None where none is needed) or raise the
-    reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else. ``is_open``, where
-    given, is the one list of method and path pairs that need no session (the front page's)."""
+    reply that refuses it: 303 to ``/sign-in`` for a page, 401 for anything else."""
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
     account = session_account(handler.headers.get_all("Cookie") or [], folder, name=cookie_name)
     if account is not None:
         return account
-    open_pairs = CONFIGURED_OPEN_PAIRS if configured else OPEN_PAIRS
-    if is_open is None:
-        opened = (handler.command, path) in open_pairs
-    else:
-        opened = is_open(handler.command, path)
-    if opened:
+    if is_open(handler.command, path):
         return None
-    policy = {} if is_open is None else {"Referrer-Policy": "no-referrer"}  # the switch's refusals
+    policy = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
-        raise http_base.Reply(
-            303, b"", {"Location": "/sign-in", "Cache-Control": "no-store", **policy}
-        )
+        raise http_base.Reply(303, b"", {"Location": "/sign-in", **policy})
     raise http_base.Reply(401, {"error": "sign in first"}, policy)

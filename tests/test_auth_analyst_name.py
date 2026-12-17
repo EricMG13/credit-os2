@@ -13,30 +13,20 @@ from uuid import uuid4
 
 import pytest
 from account_fixtures import make_account
-from auth_provider import TENANT_ID
-from test_auth_routes import (
-    ADMIN_PASSCODE,
-    ANALYST_PASSCODE,
-    Browser,
-    _assert_no_auth_material,
-    _begin_flow,
-    _callback_request,
-    _session_token,
-)
+from test_auth_admin_accounts import Browser, app as app
+from test_auth_admin_accounts import assert_no_auth_material, sign_in
 
 from deploy_workflow.accounts import sessions, store
 from react_frontend import make_server
 from react_frontend.auth_gate import COOKIE
 from react_frontend.auth_routes import AuthRoutes
 
-pytest_plugins = ("test_auth_routes",)
 NOW = datetime.now(UTC)
 
 
 @pytest.fixture
 def signed_app(app):
-    browser, provider, accounts_dir, _, _, attempts = app
-    return browser, provider, accounts_dir, attempts
+    return app[:2]
 
 
 def create_account(
@@ -55,8 +45,6 @@ def create_account(
             f"{uuid4().hex}@example.org",
             profile_type,
             now=datetime.now(UTC),
-            tenant_id=TENANT_ID,
-            object_id=str(uuid4()),
             given_name=given_name,
             family_name=family_name,
         )
@@ -70,20 +58,10 @@ def create_account(
 def test_real_loopback_admin_override_and_credential_log_proof(
     signed_app, caplog: pytest.LogCaptureFixture
 ) -> None:
-    browser, provider, accounts_dir, attempts = signed_app
+    browser, accounts_dir = signed_app
     caplog.set_level(logging.DEBUG)
-    flow_cookie, callback, _ = _begin_flow(browser, provider)
-    status, _, headers = _callback_request(browser, flow_cookie, callback)
-    assert status == 303
-    session = _session_token(headers)
-    status, _, promo_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=f"{COOKIE}={session}",
-        body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
-    )
-    assert status == 200
-    rotated = _session_token(promo_headers)
+    actor, session = create_account(accounts_dir, "Naming Admin", "admin")
+    rotated = sign_in(browser, actor.email, f"{COOKIE}={session}")
     assert rotated != session
     assert json.loads(browser.request("GET", "/auth/me", cookie=f"{COOKIE}={session}")[1]) == {
         "account": None
@@ -132,18 +110,15 @@ def test_real_loopback_admin_override_and_credential_log_proof(
         "profile_type",
         "disabled",
         "signed_in_at",
+        "email",
+        "state",
+        "invite_expires_at",
     }
-    assert attempts == []
-    _assert_no_auth_material(
-        caplog,
-        provider,
-        accounts_dir,
-        (ADMIN_PASSCODE, ANALYST_PASSCODE, session, rotated),
-    )
+    assert_no_auth_material(caplog, accounts_dir, session, rotated)
 
 
 def test_name_override_refusals_leave_store_unchanged(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     admin, admin_token = create_account(accounts_dir, "Trusted Admin", "admin")
     _, reader_token = create_account(accounts_dir, "Read Only", "reader")
     _, analyst_token = create_account(accounts_dir, "Analyst Actor", "analyst")
@@ -225,7 +200,7 @@ def test_name_override_refusals_leave_store_unchanged(signed_app) -> None:
 def test_mutation_rechecks_admin_after_gate_before_write(
     signed_app, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     admin, token = create_account(accounts_dir, "Demoted Actor", "admin")
     target, _ = create_account(
         accounts_dir,
@@ -286,7 +261,7 @@ def test_name_override_route_is_absent_when_sign_in_is_off(tmp_path: Path) -> No
             thread.start()
             browser = Browser(server.server_address[1])
             try:
-                assert server.auth_config is None
+                assert server.accounts is None
                 assert (
                     browser.request(
                         "POST", "/auth/accounts/1/analyst-name", body=b'{"analyst_name":"Eric MG"}'

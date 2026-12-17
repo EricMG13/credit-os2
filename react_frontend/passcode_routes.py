@@ -1,5 +1,4 @@
-"""The front page, its files, sign-in, invite, sign-out and the Admin account routes, served
-behind a switch only tests can reach (``make_server(..., passcode_routes=True)``).
+"""The front page, its files, interactive sign-in, invites and the account directory.
 
 The page and the list of its files are read once, at the start. A served file comes from that list,
 never from a path built out of the request. Sign-in and invite follow the spec's three steps (count,
@@ -11,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 import stat
 import urllib.parse
 from dataclasses import dataclass, field
@@ -20,13 +20,12 @@ from pathlib import Path
 from deploy_workflow import http_base
 from deploy_workflow.accounts import attempts, credentials, invites, sessions, store
 
-from . import auth_gate, auth_routes
+from . import auth_gate
 
 __all__ = [
     "MOST_ASSETS",
     "OPEN_POSTS",
     "PasscodeRoutes",
-    "check_switch",
     "device_cookie_name",
     "front_assets",
     "read_front_page",
@@ -88,16 +87,52 @@ def front_assets(dist: Path) -> dict[str, Path]:
     return found
 
 
-def check_switch(local_user: str | None, provider_factory: object | None) -> None:
-    """The front page replaces Entra sign-in and is an interactive mode: it cannot be combined with
-    a local user or an Entra provider."""
-    if local_user is not None or provider_factory is not None:
-        raise ValueError("the front page cannot be combined with local-user mode or Entra sign-in")
-
-
 def read_front_page(dist: Path) -> bytes | None:
     """The bytes of ``dist/front.html``, or None where there is none."""
     return http_base.read_regular(dist / "front.html", log)
+
+
+def _cookie(*, name: str, value: str, path: str, max_age: int, secure: bool) -> str:
+    attributes = [
+        f"{name}={value}",
+        f"Path={path}",
+        f"Max-Age={max_age}",
+        "HttpOnly",
+        "SameSite=Lax",
+    ]
+    if secure:
+        attributes.append("Secure")
+    return "; ".join(attributes)
+
+
+def _is_secure(handler: http_base.Handler) -> bool:
+    return (
+        isinstance(handler.connection, ssl.SSLSocket)
+        or getattr(handler.server, "origin_scheme", "http") == "https"
+    )
+
+
+def _account_payload(account: store.Account) -> dict[str, object]:
+    return {
+        "id": account.id,
+        "display_name": account.display_name,
+        "profile_type": account.profile_type,
+    }
+
+
+def _canonical_localhost(handler: http_base.Handler) -> http_base.Reply | None:
+    """Move loopback-IP navigation onto the cookie's canonical localhost host."""
+    port = getattr(handler.server, "advertised_port", None)
+    hosts = handler.headers.get_all("Host") or []
+    if (
+        getattr(handler.server, "origin_scheme", "http") == "http"
+        and len(hosts) == 1
+        and port is not None
+        and auth_gate.loopback_ip_host(hosts[0], port)
+    ):
+        location = f"http://localhost:{port}/sign-in"
+        return http_base.Reply(302, b"", {"Location": location, **_security_headers()})
+    return None
 
 
 def with_renewal(
@@ -114,12 +149,12 @@ def with_renewal(
         or not auth_gate.still_live(folder, token)
     ):
         return reply
-    renewed = auth_routes._cookie(
+    renewed = _cookie(
         name=name,
         value=token,
         path="/",
         max_age=int(sessions.SESSION_LENGTH.total_seconds()),
-        secure=auth_routes._is_secure(handler),
+        secure=_is_secure(handler),
     )
     headers = {k: v for k, v in reply.headers.items() if k.lower() != "cache-control"}
     headers["Cache-Control"] = "no-store"
@@ -128,7 +163,7 @@ def with_renewal(
 
 def _refused(status: int, text: str) -> http_base.Reply:
     """A refusal that, like every reply of these routes, says ``Referrer-Policy: no-referrer``."""
-    return http_base.Reply(status, {"error": text}, {"Referrer-Policy": "no-referrer"})
+    return _say(status, {"error": text})
 
 
 def _security_headers() -> dict[str, str]:
@@ -176,9 +211,9 @@ def _fields(
 
 def _signed_in(handler: http_base.Handler, signed: credentials.SignedIn) -> http_base.Reply:
     """200 with the session cookie and, for a browser new to the account, the device cookie."""
-    secure = auth_routes._is_secure(handler)
+    secure = _is_secure(handler)
     cookies = [
-        auth_routes._cookie(
+        _cookie(
             name=auth_gate.session_cookie_name(handler),
             value=signed.session,
             path="/",
@@ -188,7 +223,7 @@ def _signed_in(handler: http_base.Handler, signed: credentials.SignedIn) -> http
     ]
     if signed.device is not None:
         cookies.append(
-            auth_routes._cookie(
+            _cookie(
                 name=device_cookie_name(handler),
                 value=signed.device,
                 path="/",
@@ -196,7 +231,7 @@ def _signed_in(handler: http_base.Handler, signed: credentials.SignedIn) -> http
                 secure=secure,
             )
         )
-    shown = auth_routes._account_payload(signed.account)
+    shown = _account_payload(signed.account)
     return _say(200, {"account": shown}, tuple(cookies))
 
 
@@ -337,7 +372,7 @@ class PasscodeRoutes:
     ) -> http_base.Reply:
         if url.query or url.fragment:
             return _refused(400, "a query is not accepted here")
-        if (redirect := auth_routes._canonical_localhost(handler, url)) is not None:
+        if (redirect := _canonical_localhost(handler)) is not None:
             return redirect
         if account is not None:
             return http_base.Reply(303, b"", {"Location": "/workspace", **_security_headers()})
@@ -379,8 +414,8 @@ class PasscodeRoutes:
                 sessions.end_session(db, token)
             finally:
                 db.close()
-        cleared = auth_routes._cookie(
-            name=name, value="", path="/", max_age=0, secure=auth_routes._is_secure(handler)
+        cleared = _cookie(
+            name=name, value="", path="/", max_age=0, secure=_is_secure(handler)
         )
         return http_base.Reply(204, b"", _security_headers(), cookies=(cleared,))
 
@@ -490,10 +525,10 @@ class PasscodeRoutes:
         self, url: urllib.parse.SplitResult, account: store.Account | None
     ) -> http_base.Reply:
         """Every reader gets the four plain fields; only an Admin also gets email and state."""
+        if url.query or url.fragment:
+            return _refused(400, "invalid accounts request")
         if account is None or account.disabled:
             return _refused(401, "sign in first")
-        if url.query or url.fragment:
-            return _refused(400, "invalid account request")
         db = store.open_db(self.accounts, create=False)
         try:
             db.execute("BEGIN")

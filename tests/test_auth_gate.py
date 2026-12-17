@@ -141,7 +141,7 @@ def test_no_session_refuses_data_and_redirects_pages(on: Server) -> None:
         )
     status, body, _ = send(on, "/auth/me")
     assert (status, json.loads(body)) == (200, {"account": None})
-    assert send(on, "/sign-in")[0] == 404
+    assert send(on, "/sign-in")[0] == 302
     assert send(on, "/connected/reports", "POST")[0] == 401
     assert send(on, "/connected/reports/x", "DELETE")[0] == 401
     assert send(on, "/auth/me", "POST")[0] == 401
@@ -219,7 +219,7 @@ def _assert_signed_out(server: Server, cookies: list[str]) -> None:
 
 def test_expired_session_is_no_session(root: Path, web: Path, accounts_dir: Path) -> None:
     with serving(root, web, sign_in=True, accounts_dir=accounts_dir) as server:
-        old = datetime.now(UTC) - timedelta(hours=12, seconds=1)
+        old = datetime.now(UTC) - timedelta(days=30, seconds=1)
         _assert_signed_out(server, cookie(mint(accounts_dir, now=old)))
 
 
@@ -291,9 +291,9 @@ def test_sign_in_off_changes_nothing(root: Path, web: Path) -> None:
         assert send(server, "/connected/reports")[0] == 200
 
 
-def test_sign_in_off_ignores_the_folder(root: Path, web: Path, tmp_path: Path) -> None:
+def test_sign_in_in_preview_ignores_the_folder(root: Path, web: Path, tmp_path: Path) -> None:
     folder = tmp_path / "never-made"
-    with serving(root, web, sign_in=False, accounts_dir=folder) as server:
+    with serving(root, web, read_only=True, accounts_dir=folder) as server:
         assert send(server, "/auth/me")[0] == 404
     assert not folder.exists()
 
@@ -366,13 +366,16 @@ def test_serve_passes_the_switch_through(
         yield
 
     monkeypatch.setattr(react_frontend, "make_server", fake)
+    (web / "front.html").write_text("<html></html>", encoding="utf-8")
+    (web / "front-assets").mkdir()
+    (web / "front-assets" / "entry.js").write_bytes(b"")
     with pytest.raises(ValueError, match=re.escape("stop here")):
         react_frontend.serve(root, web=web, sign_in=True, accounts_dir=accounts_dir)
     assert seen["sign_in"] is True
     assert seen["accounts_dir"] == accounts_dir
 
 
-def test_serve_sign_in_without_entra_raises_before_serving(
+def test_serve_without_front_page_raises_before_serving(
     root: Path,
     web: Path,
     accounts_dir: Path,
@@ -383,20 +386,20 @@ def test_serve_sign_in_without_entra_raises_before_serving(
     from deploy_workflow.signal.service import Loop
 
     def fail_loop(_scheduler: object) -> None:
-        raise AssertionError("serve loop should not start when Entra is unconfigured")
+        raise AssertionError("serve loop should not start when the front page is missing")
 
     def fail_signal_recover(_self: object) -> None:
-        raise AssertionError("SignalHost.recover should not run when Entra is unconfigured")
+        raise AssertionError("SignalHost.recover should not run when the front page is missing")
 
     def fail_signal_run_once(_self: object, _now: object) -> None:
-        raise AssertionError("Loop.run_once should not run when Entra is unconfigured")
+        raise AssertionError("Loop.run_once should not run when the front page is missing")
 
     monkeypatch.setattr(service, "_loop", fail_loop)
     monkeypatch.setattr(react_frontend.signal_host.SignalHost, "recover", fail_signal_recover)
     monkeypatch.setattr(Loop, "run_once", fail_signal_run_once)
     with pytest.raises(
         ValueError,
-        match=re.escape("sign-in requires configured Entra IDs and HTTPS origin"),
+        match=re.escape("the front page is not built: run npm --prefix web run build"),
     ):
         react_frontend.serve(root, web=web, environ={}, sign_in=True, accounts_dir=accounts_dir)
     captured = capsys.readouterr()

@@ -5,8 +5,7 @@ The path set is read from the sources (every string literal that starts with ``/
 table), so a route added later is covered without editing this file. Each request is one real HTTP
 connection to the application's own localhost server, sent one after another (never more than 1,000
 in a test function, no pool). Spies wrap the generated handler's route methods and Signal's
-``divert`` and call the originals; without a session none may fire, except for ``GET`` of an open
-path. With a valid session the same rows reach their routes. Expected statuses are written by hand,
+``divert`` and call the originals; without a session none may fire, except for an explicitly open method and path. With a valid session the same rows reach their routes. Expected statuses are written by hand,
 never computed with ``_app_page``. No network beyond the test's own localhost server.
 """
 
@@ -18,7 +17,6 @@ import pkgutil
 import random
 import re
 import shutil
-import socket
 import threading
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -31,18 +29,11 @@ from typing import Any, NamedTuple
 
 import pytest
 from account_fixtures import make_account
-from auth_provider import (
-    CLIENT_ID,
-    TENANT_ID,
-    LoopbackHttpClient,
-    LoopbackIdentityProvider,
-)
 from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import strategies as st
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
-from deploy_workflow.accounts.entra import EntraProvider, public_client
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
 from react_frontend import Server, make_server, signal_host
@@ -59,29 +50,15 @@ DO_METHODS = {
     "do_OPTIONS",
 }
 OTHER_METHODS = ("PUT", "PATCH", "HEAD", "OPTIONS")
-OPEN_GETS = {"/sign-in", "/auth/me"}  # the answer key: slice 3 adds assets here, on purpose
-CONFIGURED_OPEN_ANSWER = frozenset(
-    {
-        ("GET", "/sign-in"),
-        ("GET", "/auth/me"),
-        ("GET", "/auth/start"),
-        ("GET", "/auth/callback"),
-        ("GET", "/symbol.svg"),
-        ("GET", "/fonts/Geist-Regular.woff2"),
-        ("GET", "/fonts/Geist-SemiBold.woff2"),
-        ("POST", "/auth/passcode"),
-        ("POST", "/auth/sign-out"),
-    }
-)
-CONFIGURED_DIRECT_STATUSES = {
+OPEN_STATUSES = {
     ("GET", "/sign-in"): 200,
     ("GET", "/auth/me"): 200,
-    ("GET", "/auth/start"): 302,
-    ("GET", "/auth/callback"): 400,
     ("GET", "/symbol.svg"): 200,
     ("GET", "/fonts/Geist-Regular.woff2"): 200,
     ("GET", "/fonts/Geist-SemiBold.woff2"): 200,
-    ("POST", "/auth/passcode"): 401,
+    ("GET", "/front-assets/entry.js"): 200,
+    ("POST", "/auth/sign-in"): 400,
+    ("POST", "/auth/invite"): 400,
     ("POST", "/auth/sign-out"): 204,
 }
 CAP = 1000
@@ -113,7 +90,6 @@ SIGNAL_PAGES = ("/signal", "/signal/")
 DATA_401 = (
     "/connected/reports",
     "/data.js",
-    "/symbol.svg",
     "/api/runs/R1",
     "/signal/api/me",
     "/signal/api/status",
@@ -226,7 +202,7 @@ def _drawn(pattern: re.Pattern[str]) -> set[str]:
 def _generated() -> set[str]:
     rng = random.Random(SEED)
     bases = [
-        *OPEN_GETS,
+        *(path for _, path in OPEN_STATUSES),
         *PAGES_303,
         *DATA_401,
         *SIGNAL_PAGES,
@@ -270,7 +246,7 @@ def build_paths() -> list[str]:
     for pattern in _patterns():
         paths |= _drawn(pattern)
     paths |= _generated() | set(FIXED_ODD)
-    paths |= OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
+    paths |= {path for _, path in OPEN_STATUSES} | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
     paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
@@ -285,8 +261,6 @@ COVERAGE_PREFIX = "/connected/coverage/"
 COVERAGE_METHODS = {"meta": "GET"} | dict.fromkeys(("query", "series", "compare", "export"), "POST")
 ALL_PATHS = build_paths()
 SHARDS = _shards(ALL_PATHS)
-CONFIGURED_PATHS = sorted(set(ALL_PATHS) | {path for _, path in CONFIGURED_OPEN_ANSWER})
-CONFIGURED_SHARDS = _shards(CONFIGURED_PATHS)
 
 
 # -- servers -----------------------------------------------------------------------------------
@@ -302,6 +276,12 @@ def web(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (folder / "assets" / "app.js").write_text("void 0", encoding="utf-8")
+    (folder / "front.html").write_text("<html>Sign in</html>", encoding="utf-8")
+    (folder / "front-assets").mkdir()
+    (folder / "front-assets" / "entry.js").write_text("void 0", encoding="utf-8")
+    public = REPO / "web" / "public"
+    shutil.copyfile(public / "symbol.svg", folder / "symbol.svg")
+    shutil.copytree(public / "fonts", folder / "fonts")
     return folder
 
 
@@ -528,16 +508,16 @@ def _exercise(
     token: str | None,
     spies: Spies,
     paths: list[str],
-    *,
-    hosted: bool,
 ) -> tuple[Client, list[tuple[str, str, int, list[str], dict[str, str], bytes]]]:
-    client = Client(server, token)
+    client = Client(server, token, host_name="localhost")
     rows = []
-    for path in paths:
-        for method in METHODS:
-            spies.calls.clear()
-            status, body, headers = client.send(path, method)
-            rows.append((path, method, status, list(spies.calls), headers, body))
+    pairs = [(path, method) for path in paths for method in METHODS]
+    # A successful sign-out would invalidate the fixture session for subsequent rows.
+    pairs.sort(key=lambda pair: pair == ("/auth/sign-out", "POST"))
+    for path, method in pairs:
+        spies.calls.clear()
+        status, body, headers = client.send(path, method)
+        rows.append((path, method, status, list(spies.calls), headers, body))
     return client, rows
 
 
@@ -564,82 +544,6 @@ def application(
     with serving(where.root, where.web, sign_in=True, accounts_dir=where.accounts) as server:
         assert (server.signal is not None) is hosted
         yield server
-
-
-@contextmanager
-def configured_application(
-    where: Places, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[
-    tuple[Server, LoopbackIdentityProvider, LoopbackHttpClient, list[str], list[tuple[str, str]]]
-]:
-    """Configured live routes with real MSAL and only the strict loopback provider transport."""
-    public = REPO / "web" / "public"
-    shutil.copyfile(public / "sign-in.html", where.web / "sign-in.html")
-    shutil.copyfile(public / "symbol.svg", where.web / "symbol.svg")
-    (where.web / "fonts").mkdir()
-    for name in ("Geist-Regular.woff2", "Geist-SemiBold.woff2"):
-        shutil.copyfile(public / "fonts" / name, where.web / "fonts" / name)
-
-    attempts: list[str] = []
-    original_getaddrinfo = socket.getaddrinfo
-    original_connect = socket.socket.connect
-    permitted = {"127.0.0.1", "::1", "localhost"}
-
-    def guarded_getaddrinfo(host: str | None, *args: Any, **kwargs: Any) -> Any:
-        if host not in permitted:
-            attempts.append(f"DNS {host!r}")
-            raise AssertionError(attempts[-1])
-        return original_getaddrinfo(host, *args, **kwargs)
-
-    def guarded_connect(connection: socket.socket, address: Any, *args: Any, **kwargs: Any) -> Any:
-        if isinstance(address, tuple) and address and address[0] not in permitted:
-            attempts.append(f"connect {address[0]!r}")
-            raise AssertionError(attempts[-1])
-        return original_connect(connection, address, *args, **kwargs)
-
-    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
-    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
-
-    with LoopbackIdentityProvider(
-        signature_modes=["valid"],
-        redirect_uri_path="/auth/callback",
-        expected_scopes=("offline_access", "openid", "profile"),
-        expected_state=None,
-    ) as provider:
-        transport = LoopbackHttpClient(provider.base_url)
-        factory_calls: list[tuple[str, str]] = []
-
-        def provider_factory(client_id: str, authority: str) -> EntraProvider:
-            factory_calls.append((client_id, authority))
-            test_authority = f"{provider.authority_url}/{TENANT_ID}"
-            application = public_client(
-                client_id,
-                test_authority,
-                instance_discovery=False,
-                http_client=transport,
-            )
-            return EntraProvider(application, f"{test_authority}/v2.0")
-
-        try:
-            with make_server(
-                where.root,
-                web=where.web,
-                environ={
-                    "CREDIT_OS_ENTRA_TENANT": TENANT_ID,
-                    "CREDIT_OS_ENTRA_CLIENT": CLIENT_ID,
-                },
-                accounts_dir=where.accounts,
-                provider_factory=provider_factory,
-            ) as server:
-                thread = threading.Thread(target=server.serve_forever)
-                thread.start()
-                try:
-                    yield server, provider, transport, attempts, factory_calls
-                finally:
-                    server.shutdown()
-                    thread.join()
-        finally:
-            transport.close()
 
 
 def test_the_set_of_do_methods_is_the_one_the_key_names(
@@ -674,16 +578,14 @@ def test_no_route_runs_without_a_session(
     with application(places, hosted=hosted, monkeypatch=monkeypatch) as server:
         spies = Spies()
         spies.install(server, monkeypatch)
-        client, rows = _exercise(server, None, spies, paths, hosted=hosted)
+        client, rows = _exercise(server, None, spies, paths)
     assert FLOOR < client.sent <= CAP
     assert client.sent == len(paths) * len(METHODS)
     for path, method, status, calls, headers, _body in rows:
         row = f"{method} {path} -> {status}"
-        assert status not in (400, 403), f"never reached the gate: {row}"
-        if method == "GET" and _own_path(path) in OPEN_GETS:
-            assert calls[:1] == ["_get"], row
-            assert status == (200 if _own_path(path) == "/auth/me" else 404), row
+        if _assert_open_row(path, method, status, calls):
             continue
+        assert status not in (400, 403), f"never reached the gate: {row}"
         assert calls == [], f"a route ran without a session: {row} {calls}"
         assert status in {401, 303, 501}, row
         if status == 303:
@@ -696,187 +598,18 @@ def test_no_route_runs_without_a_session(
     assert len(named) > 0
 
 
-def _configured_status(method: str, path: str) -> int:
+def _assert_open_row(path: str, method: str, status: int, calls: list[str]) -> bool:
     pair = (method, _own_path(path))
-    status = CONFIGURED_DIRECT_STATUSES[pair]
-    query = urllib.parse.urlsplit(path).query
-    if query and pair in {
-        ("GET", "/sign-in"),
-        ("GET", "/auth/start"),
-        ("POST", "/auth/sign-out"),
-    }:
-        return 400
-    return status
-
-
-def _configured_open_calls(pair: tuple[str, str]) -> list[str]:
-    if pair == ("POST", "/auth/passcode"):
-        return []
-    if pair[0] == "POST":
-        return ["_post"]
-    if pair in {
-        ("GET", "/auth/me"),
-        ("GET", "/symbol.svg"),
-        ("GET", "/fonts/Geist-Regular.woff2"),
-        ("GET", "/fonts/Geist-SemiBold.woff2"),
-    }:
-        return ["_get", "divert"]
-    return ["_get"]
-
-
-def _assert_configured_open_row(
-    path: str,
-    method: str,
-    status: int,
-    calls: list[str],
-    headers: dict[str, str],
-) -> bool:
-    pair = (method, _own_path(path))
-    if pair not in CONFIGURED_OPEN_ANSWER:
+    expected = OPEN_STATUSES.get(pair)
+    if expected is None:
         return False
-    row = f"{method} {path} -> {status}"
-    assert calls == _configured_open_calls(pair), (row, calls)
-    expected_status = (
-        CONFIGURED_DIRECT_STATUSES[pair] if path == pair[1] else _configured_status(method, path)
-    )
-    assert status == expected_status, row
-    if pair == ("GET", "/auth/start"):
-        location = headers.get("Location", "")
-        assert location.startswith("https://127.0.0.1:"), (
-            "MSAL start did not redirect to its authority"
-        )
+    query = urllib.parse.urlsplit(path).query
+    if query and (method == "POST" or pair[1] in {"/sign-in", "/auth/me"}):
+        expected = 400
+    assert status == expected, (method, path, status)
+    entry = "_get" if method == "GET" else "_post"
+    assert calls[:1] == [entry], (method, path, calls)
     return True
-
-
-def _assert_configured_closed_row(
-    path: str,
-    method: str,
-    status: int,
-    calls: list[str],
-    headers: dict[str, str],
-) -> None:
-    row = f"{method} {path} -> {status}"
-    assert calls == [], f"a configured route ran for a closed pair: {row} {calls}"
-    assert status not in (400, 403), f"request did not reach the auth gate: {row}"
-    assert status in {401, 303, 501}, row
-    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
-        assert status == 401, row
-    if status == 303:
-        assert method == "GET" and headers["Location"] == "/sign-in", row
-
-
-def _configured_session_pairs(paths: list[str]) -> list[tuple[str, str]]:
-    sign_out = [
-        (path, "POST")
-        for path in paths
-        if _own_path(path) == "/auth/sign-out" and not urllib.parse.urlsplit(path).query
-    ]
-    ordinary = [
-        (path, method)
-        for path in paths
-        for method in METHODS
-        if (method != "POST" or _own_path(path) != "/auth/sign-out")
-        or urllib.parse.urlsplit(path).query
-    ]
-    return ordinary + sign_out
-
-
-def _assert_configured_session_row(
-    row_values: tuple[str, str, int, list[str], dict[str, str], bytes],
-) -> None:
-    path, method, status, calls, headers, body = row_values
-    row = f"{method} {path} -> {status} {calls}"
-    assert not (status == 303 and headers.get("Location") == "/sign-in"), row
-    assert not (status == 401 and body == GATE_BODY), row
-    if _coverage_own_answer(path):
-        _assert_coverage_reader(path, method, status, calls, headers)
-    elif method == "GET":
-        assert calls[:1] == ["_get"], row
-    elif method == "POST":
-        assert calls[:1] == ["_post"], row
-    elif method == "DELETE":
-        assert calls[:1] == ["_delete"], row
-    elif _under_signal_api(path):
-        assert calls == ["divert"], row
-    else:
-        assert (calls, status) == _closed_row(path, method), row
-
-
-@pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
-def test_configured_routes_stay_closed_outside_the_literal_pairs(
-    places: Places, monkeypatch: pytest.MonkeyPatch, index: int
-) -> None:
-    paths = CONFIGURED_SHARDS[index]
-    assert FLOOR < len(paths) * len(METHODS) <= CAP
-    with configured_application(places, monkeypatch) as (
-        server,
-        provider,
-        transport,
-        network_attempts,
-        factory_calls,
-    ):
-        spies = Spies()
-        spies.install(server, monkeypatch)
-        client = Client(server, None, host_name="localhost")
-        rows = []
-        for path in paths:
-            for method in METHODS:
-                spies.calls.clear()
-                status, body, headers = client.send(path, method)
-                rows.append((path, method, status, list(spies.calls), headers, body))
-
-    assert FLOOR < client.sent <= CAP
-    assert client.sent == len(paths) * len(METHODS)
-    for path, method, status, calls, headers, body in rows:
-        is_open = _assert_configured_open_row(path, method, status, calls, headers)
-        if not is_open:
-            _assert_configured_closed_row(path, method, status, calls, headers)
-
-    if "/auth/start" in paths:
-        assert factory_calls == [(CLIENT_ID, f"https://login.microsoftonline.com/{TENANT_ID}")]
-    assert len(transport.mapped_requests) == len(factory_calls)
-    assert all(url.startswith(provider.authority_url) for url in transport.mapped_requests)
-    assert all(
-        url.endswith(f"/{TENANT_ID}/v2.0/.well-known/openid-configuration")
-        for url in transport.mapped_requests
-    )
-    assert {event[0] for event in provider.network_events} <= {"discovery"}
-    assert all(event[1] == "127.0.0.1" for event in provider.network_events)
-    assert network_attempts == []
-
-
-@pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
-def test_configured_routes_reach_their_handlers_with_a_session(
-    places: Places, monkeypatch: pytest.MonkeyPatch, index: int
-) -> None:
-    paths = CONFIGURED_SHARDS[index]
-    pairs = _configured_session_pairs(paths)
-    assert FLOOR < len(pairs) <= CAP
-    with configured_application(places, monkeypatch) as (
-        server,
-        provider,
-        transport,
-        network_attempts,
-        factory_calls,
-    ):
-        token = _mint(places.accounts)
-        spies = Spies()
-        spies.install(server, monkeypatch)
-        client = Client(server, token, host_name="localhost")
-        rows = []
-        for path, method in pairs:
-            spies.calls.clear()
-            status, body, headers = client.send(path, method)
-            rows.append((path, method, status, list(spies.calls), headers, body))
-
-    assert FLOOR < client.sent <= CAP
-    assert client.sent == len(paths) * len(METHODS)
-    for path, method, status, calls, headers, body in rows:
-        _assert_configured_session_row((path, method, status, calls, headers, body))
-    assert len(transport.mapped_requests) == len(factory_calls)
-    assert all(url.startswith(provider.authority_url) for url in transport.mapped_requests)
-    assert all(event[1] == "127.0.0.1" for event in provider.network_events)
-    assert network_attempts == []
 
 
 @pytest.mark.parametrize("hosted", [True, False], ids=["signal", "no-signal"])
@@ -889,7 +622,7 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         token = _mint(places.accounts)
         spies = Spies()
         spies.install(server, monkeypatch)
-        client, rows = _exercise(server, token, spies, paths, hosted=hosted)
+        client, rows = _exercise(server, token, spies, paths)
     assert FLOOR < client.sent <= CAP
     assert client.sent == len(paths) * len(METHODS)
     fired = 0
@@ -951,4 +684,4 @@ def test_every_response_without_a_session_for_a_named_get_is_json_or_a_redirect(
         assert body == GATE_BODY  # the exact bytes the with-session rows are checked against
         status, body, _ = client.send("/auth/me", "GET")
         assert (status, json.loads(body)) == (200, {"account": None})
-        assert client.send("/sign-in", "GET")[0] == 404
+        assert client.send("/sign-in", "GET")[0] == 302

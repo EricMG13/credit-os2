@@ -7,26 +7,16 @@ import logging
 import shutil
 import sqlite3
 import tempfile
+from collections.abc import Iterator
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.client import HTTPConnection
+from http.cookies import SimpleCookie
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
-from account_fixtures import make_account
-from auth_provider import TENANT_ID
-from test_auth_routes import (
-    ADMIN_PASSCODE,
-    ANALYST_PASSCODE,
-    Browser,
-    _assert_no_auth_material,
-    _begin_flow,
-    _callback_request,
-    _session_token,
-)
-
+from account_fixtures import PASSCODE, make_account
 from deploy_workflow.accounts import sessions, store
 from react_frontend import make_server
 from react_frontend.auth_gate import COOKIE
@@ -34,13 +24,88 @@ from react_frontend.auth_routes import AuthRoutes
 
 FIRST = datetime(2026, 11, 26, 9, tzinfo=UTC)
 SECOND = datetime(2026, 11, 26, 10, tzinfo=UTC)
-pytest_plugins = ("test_auth_routes",)
+
+
+class Browser:
+    """One HTTP connection per call; keep Host and Origin explicit as a browser would."""
+
+    def __init__(self, port: int) -> None:
+        self.port = port
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        host: str = "localhost",
+        cookie: str | None = None,
+        body: bytes = b"",
+    ) -> tuple[int, bytes, dict[str, str]]:
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": f"{host}:{self.port}"}
+        if method != "GET":
+            headers["Origin"] = f"http://{host}:{self.port}"
+            headers["Content-Length"] = str(len(body))
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            response_headers = dict(response.getheaders())
+            for value in response.headers.get_all("Set-Cookie", []):
+                if value.startswith(f"{COOKIE}="):
+                    response_headers["Set-Cookie"] = value
+            return response.status, response.read(), response_headers
+        finally:
+            connection.close()
+
+
+def sign_in(browser: Browser, email: str, old_cookie: str | None = None) -> str:
+    status, _, headers = browser.request(
+        "POST",
+        "/auth/sign-in",
+        body=json.dumps({"email": email, "passcode": PASSCODE}).encode(),
+        cookie=old_cookie,
+    )
+    assert status == 200
+    return SimpleCookie(headers["Set-Cookie"])[COOKIE].value
+
+
+def assert_no_auth_material(
+    caplog: pytest.LogCaptureFixture, accounts_dir: Path, *secrets: str
+) -> None:
+    material = (PASSCODE, *secrets)
+    assert '"POST /auth/sign-in"' in caplog.text
+    assert all(secret not in caplog.text for secret in material)
+    for path in accounts_dir.glob("accounts.db*"):
+        data = path.read_bytes()
+        assert all(secret.encode() not in data for secret in material)
+
+
+@pytest.fixture
+def app(tmp_path: Path) -> Iterator[tuple[Browser, Path, Path]]:
+    with tempfile.TemporaryDirectory(prefix="s3root-", dir="/tmp") as directory:
+        root = Path(directory)
+        accounts = tmp_path / "accounts"
+        web = tmp_path / "web"
+        web.mkdir()
+        (web / "index.html").write_text(
+            "<html><head><meta content=\"connect-src 'none'\"></head></html>",
+            encoding="utf-8",
+        )
+        with make_server(root, web=web, accounts_dir=accounts, environ={}) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                yield Browser(server.server_address[1]), accounts, root
+            finally:
+                server.shutdown()
+                worker.join()
 
 
 @pytest.fixture
 def signed_app(app):
-    browser, provider, accounts_dir, _, _, attempts = app
-    return browser, provider, accounts_dir, attempts
+    return app[:2]
 
 
 def create_account(
@@ -60,8 +125,6 @@ def create_account(
             f"{name.lower().replace(' ', '.')}@example.org",
             profile_type,
             now=created,
-            tenant_id=TENANT_ID,
-            object_id=str(uuid4()),
         )
         assert account is not None
         token = sessions.mint_session(db, account.id, now=created) if mint else ""
@@ -71,7 +134,7 @@ def create_account(
 
 
 def test_accounts_directory_safe_projection_and_read_only_latest_sign_in(signed_app) -> None:
-    browser, _, accounts_dir, attempts = signed_app
+    browser, accounts_dir = signed_app
     first, first_token = create_account(accounts_dir, "Test Admin", "admin")
     second, second_token = create_account(accounts_dir, "Test Analyst", "analyst")
     target, target_token = create_account(accounts_dir, "Test Reader", "reader")
@@ -103,7 +166,7 @@ def test_accounts_directory_safe_projection_and_read_only_latest_sign_in(signed_
     finally:
         db.close()
 
-    status, body, _ = browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={first_token}")
+    status, body, _ = browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={second_token}")
     assert status == 200
     value = json.loads(body)
     assert set(value) == {"accounts"}
@@ -149,7 +212,16 @@ def test_accounts_directory_safe_projection_and_read_only_latest_sign_in(signed_
     status_again, body_again, _ = browser.request(
         "GET", "/auth/accounts", cookie=f"{COOKIE}={first_token}"
     )
-    assert (status_again, body_again) == (200, body)
+    assert status_again == 200
+    assert json.loads(body_again)["accounts"] == [
+        {
+            **row,
+            "email": account.email,
+            "state": "active",
+            "invite_expires_at": None,
+        }
+        for row, account in zip(value["accounts"], (first, second, target, no_session), strict=True)
+    ]
     db = store.open_db(accounts_dir)
     try:
         after = db.execute(
@@ -160,12 +232,11 @@ def test_accounts_directory_safe_projection_and_read_only_latest_sign_in(signed_
         assert db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] == 4
     finally:
         db.close()
-    assert attempts == []
     assert second_token != newer
 
 
 def test_admin_disable_updates_safe_summary_and_blocks_old_session(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, admin_token = create_account(accounts_dir, "Disabling Admin", "admin")
     target, target_token = create_account(accounts_dir, "Disabled Reader", "reader")
     status, body, _ = browser.request(
@@ -189,14 +260,12 @@ def test_admin_disable_updates_safe_summary_and_blocks_old_session(signed_app) -
 
 
 def test_enable_requires_fresh_sign_in_and_preserves_analyst_profile(signed_app) -> None:
-    browser, provider, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Directory Admin", "admin")
     admin_cookie = f"{COOKIE}={token}"
-    flow, callback, _ = _begin_flow(browser, provider)
-    status, _, headers = _callback_request(browser, flow, callback)
-    assert status == 303
-    old_cookie = f"{COOKIE}={_session_token(headers)}"
-    target = json.loads(browser.request("GET", "/auth/me", cookie=old_cookie)[1])["account"]["id"]
+    account, _ = create_account(accounts_dir, "Returning", "reader", mint=False)
+    old_cookie = f"{COOKIE}={sign_in(browser, account.email)}"
+    target = account.id
     path = f"/auth/accounts/{target}"
     assert (
         browser.request(
@@ -211,11 +280,8 @@ def test_enable_requires_fresh_sign_in_and_preserves_analyst_profile(signed_app)
     assert json.loads(data)["account"]["disabled"] is False
     assert browser.request("GET", "/auth/accounts", cookie=old_cookie)[0] == 401
 
-    provider.declare_signature("valid")
-    flow, callback, _ = _begin_flow(browser, provider)
-    status, _, headers = _callback_request(browser, flow, callback)
-    assert status == 303
-    fresh_cookie = f"{COOKIE}={_session_token(headers)}"
+    fresh_cookie = f"{COOKIE}={sign_in(browser, account.email)}"
+    assert fresh_cookie != old_cookie
     assert browser.request("POST", f"{path}/enable", cookie=admin_cookie, body=b"")[0] == 200
     status, data, _ = browser.request("GET", "/auth/me", cookie=fresh_cookie)
     assert status == 200
@@ -236,7 +302,7 @@ def test_enable_requires_fresh_sign_in_and_preserves_analyst_profile(signed_app)
 
 
 def test_mutation_missing_target_and_out_of_range_id_do_not_echo_input(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Missing Target Admin", "admin")
     missing = 999_999_999_999_999_999
     status, body, _ = browser.request(
@@ -258,7 +324,7 @@ def test_mutation_missing_target_and_out_of_range_id_do_not_echo_input(signed_ap
 
 
 def test_account_mutations_are_exact_post_routes(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Exact Route Admin", "admin")
     target, _ = create_account(accounts_dir, "Exact Route Target", "reader")
     requests = (
@@ -279,7 +345,7 @@ def test_account_mutations_are_exact_post_routes(signed_app) -> None:
 
 @pytest.mark.parametrize("body", [b"{", b'{"profile_type":"not-a-profile"}'])
 def test_admin_invalid_profile_mutation_is_400_and_unchanged(signed_app, body: bytes) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Invalid Profile Admin", "admin")
     target, _ = create_account(accounts_dir, "Invalid Profile Target", "reader")
     status, response, _ = browser.request(
@@ -300,7 +366,7 @@ def test_admin_invalid_profile_mutation_is_400_and_unchanged(signed_app, body: b
 def test_summary_read_failure_after_update_returns_500_and_rolls_back(
     signed_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Trigger Admin", "admin")
     target, _ = create_account(accounts_dir, "Trigger Target", "reader")
 
@@ -341,7 +407,7 @@ def test_account_routes_are_absent_when_sign_in_is_off(tmp_path: Path) -> None:
             thread.start()
             browser = Browser(server.server_address[1])
             try:
-                assert server.auth_config is None
+                assert server.accounts is None
                 assert browser.request("GET", "/auth/accounts")[0] == 404
                 assert browser.request("POST", "/auth/accounts/1/disable", body=b"")[0] == 404
             finally:
@@ -354,21 +420,10 @@ def test_account_routes_are_absent_when_sign_in_is_off(tmp_path: Path) -> None:
 def test_real_sign_in_admin_mutations_and_log_secrecy(
     signed_app, caplog: pytest.LogCaptureFixture
 ) -> None:
-    browser, provider, accounts_dir, attempts = signed_app
+    browser, accounts_dir = signed_app
     caplog.set_level(logging.DEBUG)
-    cookie, callback, _ = _begin_flow(browser, provider)
-    status, _, headers = _callback_request(browser, cookie, callback)
-    assert status == 303
-    session = _session_token(headers)
-    status, body, promo_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=f"{COOKIE}={session}",
-        body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
-    )
-    assert status == 200
-    assert json.loads(body)["account"]["profile_type"] == "admin"
-    rotated = _session_token(promo_headers)
+    actor, session = create_account(accounts_dir, "Signing Admin", "admin")
+    rotated = sign_in(browser, actor.email, f"{COOKIE}={session}")
     assert rotated != session
     assert browser.request("GET", "/auth/accounts", cookie=f"{COOKIE}={session}")[0] == 401
     target, _ = create_account(accounts_dir, "Mutation Target", "reader", mint=False)
@@ -389,6 +444,9 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
             "profile_type": "analyst",
             "disabled": False,
             "signed_in_at": None,
+            "email": target.email,
+            "state": "active",
+            "invite_expires_at": None,
         }
     }
     status, body, _ = browser.request(
@@ -399,19 +457,13 @@ def test_real_sign_in_admin_mutations_and_log_secrecy(
     )
     assert status == 409
     assert json.loads(body) == {"error": "keep at least one enabled Admin"}
-    assert attempts == []
-    _assert_no_auth_material(
-        caplog,
-        provider,
-        accounts_dir,
-        (ADMIN_PASSCODE, ANALYST_PASSCODE, session, rotated),
-    )
+    assert_no_auth_material(caplog, accounts_dir, session, rotated)
 
 
 @pytest.mark.parametrize("role", ["reader", "analyst"])
 @pytest.mark.parametrize("action", ["disable", "enable", "profile-type"])
 def test_non_admin_cannot_mutate_accounts(signed_app, role: str, action: str) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, f"Test {role.title()}", role)
     target, _ = create_account(accounts_dir, "Target Account", "reader")
     payload = b"" if action != "profile-type" else b'{"profile_type":"analyst"}'
@@ -433,7 +485,7 @@ def test_non_admin_cannot_mutate_accounts(signed_app, role: str, action: str) ->
 
 @pytest.mark.parametrize("role", ["reader", "analyst"])
 def test_non_admin_refusal_precedes_malformed_mutation_body(signed_app, role: str) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, f"Malformed {role.title()}", role)
     target, _ = create_account(accounts_dir, "Malformed Target", "reader")
     status, body, _ = browser.request(
@@ -446,7 +498,7 @@ def test_non_admin_refusal_precedes_malformed_mutation_body(signed_app, role: st
 
 
 def test_disable_rejects_duplicate_content_length(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     _, token = create_account(accounts_dir, "Framing Admin", "admin")
     target, _ = create_account(accounts_dir, "Framing Target", "reader")
     connection = HTTPConnection("127.0.0.1", browser.port, timeout=10)
@@ -483,7 +535,7 @@ def test_disable_rejects_duplicate_content_length(signed_app) -> None:
     ],
 )
 def test_sole_admin_cannot_disable_or_demote_self(signed_app, action: str, payload: bytes) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     admin, token = create_account(accounts_dir, "Only Admin", "admin")
     status, body, _ = browser.request(
         "POST",
@@ -508,7 +560,7 @@ def test_sole_admin_cannot_disable_or_demote_self(signed_app, action: str, paylo
 def test_self_mutation_allowed_when_another_enabled_admin_remains(
     signed_app, action: str, payload: bytes
 ) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     admin, token = create_account(accounts_dir, "Self Mutating Admin", "admin")
     other, _ = create_account(accounts_dir, "Remaining Admin", "admin")
     status, body, _ = browser.request(
@@ -533,7 +585,7 @@ def test_self_mutation_allowed_when_another_enabled_admin_remains(
 
 
 def test_previously_disabled_admin_does_not_satisfy_last_admin_guard(signed_app) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     remaining, token = create_account(accounts_dir, "Guarded Admin", "admin")
     disabled_admin, _ = create_account(accounts_dir, "Disabled Admin", "admin")
     db = store.open_db(accounts_dir)
@@ -560,7 +612,7 @@ def test_cross_admin_mutation_race_rechecks_actor_under_write_lock(
     action: str,
     expected_refusal: tuple[int, str],
 ) -> None:
-    browser, _, accounts_dir, _ = signed_app
+    browser, accounts_dir = signed_app
     first, first_token = create_account(accounts_dir, "First Admin", "admin")
     second, second_token = create_account(accounts_dir, "Second Admin", "admin")
     router = AuthRoutes

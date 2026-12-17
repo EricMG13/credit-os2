@@ -255,6 +255,13 @@ def assert_v3_shape(db: sqlite3.Connection) -> None:
         assert expected in message, label
 
 
+@pytest.fixture
+def v3_migrations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate migration 3 so its session and legacy-table preservation can be checked."""
+    monkeypatch.setattr(store, "MIGRATIONS", store.MIGRATIONS[:3])
+
+
+@pytest.mark.usefixtures("v3_migrations")
 def test_k1_1_migration_keeps_rows_keys_and_sessions(tmp_path: Path) -> None:
     pairs = {
         2: ("t-1", "o-1"),
@@ -315,6 +322,7 @@ def test_k1_1_migration_keeps_rows_keys_and_sessions(tmp_path: Path) -> None:
         again.close()
 
 
+@pytest.mark.usefixtures("v3_migrations")
 def test_k1_1_a_fresh_store_has_the_same_shape(tmp_path: Path) -> None:
     db = store.open_db(tmp_path / "fresh")
     try:

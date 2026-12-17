@@ -28,7 +28,7 @@ CLEARED = "credit_os_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
 def live(web: Path, accounts: Path) -> Iterator[Server]:
     with (
         TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
-        g.serving(Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s,
+        g.serving(Path(root), web, sign_in=True, accounts_dir=accounts) as s,
     ):
         yield s
 
@@ -89,12 +89,6 @@ def test_sign_out_ends_the_session_and_an_asset_comes_from_the_list(tmp_path: Pa
         status, body, headers = client.send("/auth/sign-out", "POST")
         assert (status, body, headers["Set-Cookie"]) == (204, b"", CLEARED)
         assert client.send("/connected/reports", "GET")[0] == 401  # the session is over
-
-
-def test_the_switch_refuses_a_local_user_or_an_entra_provider() -> None:
-    for local_user, factory in (("x", None), (None, object()), ("x", object())):
-        with pytest.raises(ValueError, match="cannot be combined with local-user mode or Entra"):
-            passcode_routes.check_switch(local_user, factory)
 
 
 def test_the_page_and_the_assets_answer_only_for_their_own_paths(tmp_path: Path) -> None:
