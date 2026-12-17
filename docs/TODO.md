@@ -14,7 +14,7 @@ or needs owner decision.
 | Ref | Item | Checklist | Result on the work PC |
 |---|---|---|---|
 | 7 | Office address, trusted certificate, and sign-in with an invited account from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
-| F (passcodes) | Repeat the front-page proof and five-second frame samples in Chromium and Edge on the physical Windows work PC. Retain the browser versions, viewport, and median and 95th-percentile frame times for each scene. | [Rollout plan §7](superpowers/plans/2026-12-14-front-page-and-passcodes.md#7-browser-proof) | |
+| F (passcodes) | Repeat the front-page proof and five-second frame samples in Chromium and Edge on the physical Windows work PC. Verify the pause with a real background tab. Retain the browser versions, viewport, and median and 95th-percentile frame times for each scene. | [Rollout plan §7](superpowers/plans/2026-12-14-front-page-and-passcodes.md#7-browser-proof) | |
 | 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
 | 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
 | 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
