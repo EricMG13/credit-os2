@@ -18,7 +18,11 @@ const statusLabel = {
   needs_invite: "Needs a new invite",
   disabled: "Disabled",
 };
-type AdminDetails = { email: string; state: keyof typeof statusLabel; expires: string | null };
+type AdminDetails = {
+  email: string;
+  state: keyof typeof statusLabel;
+  expiry: { source: string; label: string } | null;
+};
 type Invite = { name: string; code: string; expires: string };
 type Account = {
   id: number;
@@ -127,13 +131,14 @@ function readDetails(value: Record<string, unknown>): AdminDetails | null {
     (state !== "active" && state !== "invited" && state !== "needs_invite" && state !== "disabled")
   )
     throw new UnreadableAccounts();
-  if (
-    state === "invited"
-      ? typeof expires !== "string" || formatAccountTime(expires) === null
-      : expires !== null
-  )
-    throw new UnreadableAccounts();
-  return { email, state, expires: typeof expires === "string" ? expires : null };
+  if (state !== "invited") {
+    if (expires !== null) throw new UnreadableAccounts();
+    return { email, state, expiry: null };
+  }
+  if (typeof expires !== "string") throw new UnreadableAccounts();
+  const label = formatAccountTime(expires);
+  if (label === null) throw new UnreadableAccounts();
+  return { email, state, expiry: { source: expires, label } };
 }
 
 function LastSignIn({ at }: { at: string | null }) {
@@ -181,14 +186,24 @@ function AccountActions({
         className="min-w-40 rounded-ds-md border border-border-subtle bg-surface-card p-1 shadow-md"
       >
         <Menu aria-label={label} className="text-text-primary outline-hidden">
-          <MenuItem className={actionItem} onAction={() => onEditName(trigger.current)}>
+          <MenuItem
+            className={actionItem}
+            onAction={() => {
+              onEditName(trigger.current);
+            }}
+          >
             Set analyst name
           </MenuItem>
           <MenuItem className={actionItem} onAction={onAccessChange}>
             {account.disabled ? "Re-enable" : "Disable"}
           </MenuItem>
           {onReset && (
-            <MenuItem className={actionItem} onAction={() => onReset(trigger.current)}>
+            <MenuItem
+              className={actionItem}
+              onAction={() => {
+                onReset(trigger.current);
+              }}
+            >
               Reset passcode
             </MenuItem>
           )}
@@ -233,8 +248,8 @@ function InviteCode({
             {invite.code}
           </p>
           <p className="text-small text-text-secondary">
-            Valid until {formatAccountTime(invite.expires)}. It works once and cannot be shown
-            again. Pass it to {invite.name} yourself: Credit OS sends no email.
+            Valid until {invite.expires}. It works once and cannot be shown again. Pass it to{" "}
+            {invite.name} yourself: Credit OS sends no email.
           </p>
           {copied !== null && (
             <p role="status" className="text-small">
@@ -431,18 +446,19 @@ export function AccountsSection({
       if (!isRecord(reply) || !isRecord(reply.invite)) throw new UnreadableAccounts();
       const account = readAccount(reply.account);
       const { code, expires_at: expires } = reply.invite;
+      const expiry = account.details?.expiry;
       if (
         (target !== undefined && account.id !== target) ||
         account.details?.state !== "invited" ||
-        typeof expires !== "string" ||
-        account.details.expires !== expires ||
+        !expiry ||
+        expiry.source !== expires ||
         typeof code !== "string" ||
         code.length === 0
       )
         throw new UnreadableAccounts();
       setInviting(false);
       setResetting(null);
-      setIssued({ name: account.display_name, code, expires });
+      setIssued({ name: account.display_name, code, expires: expiry.label });
       setRefreshKey((key) => key + 1);
       return null;
     } catch (error) {
@@ -660,17 +676,25 @@ export function AccountsSection({
                 id="account"
                 isRowHeader
                 label="Account"
-                className={admin ? "w-[18%]" : undefined}
+                className={admin ? "w-[17%]" : undefined}
               />
-              <Table.Head id="profile" label="Profile" className={admin ? "w-29" : undefined} />
+              <Table.Head
+                id="profile"
+                label="Profile"
+                className={admin ? "w-[20%]" : undefined}
+              />
               {admin ? <Table.Head id="email" label="Email" className="w-[21%]" /> : null}
               <Table.Head
                 id="status"
                 label={admin ? "Status" : "Access"}
-                className={admin ? "w-[14%]" : undefined}
+                className={admin ? "w-[12%]" : undefined}
               />
-              <Table.Head id="signed-in" label="Last recorded sign-in" />
-              {admin ? <Table.Head id="actions" label="Actions" className="w-13" /> : null}
+              <Table.Head
+                id="signed-in"
+                label="Last recorded sign-in"
+                className={admin ? "w-[22%]" : undefined}
+              />
+              {admin ? <Table.Head id="actions" label="Actions" className="w-[8%]" /> : null}
             </Table.Header>
             <Table.Body items={currentDirectory.accounts} dependencies={[admin, busy]}>
               {(account) => (
@@ -681,7 +705,9 @@ export function AccountsSection({
                         {account.display_name}
                       </span>
                       {account.id === currentDirectory.self ? (
-                        <span className="text-caption whitespace-nowrap text-text-tertiary">You</span>
+                        <span className="text-caption whitespace-nowrap text-text-tertiary">
+                          You
+                        </span>
                       ) : null}
                     </span>
                   </Table.Cell>
@@ -724,9 +750,9 @@ export function AccountsSection({
                         }
                         className="max-w-full rounded-ds-sm wrap-anywhere whitespace-normal"
                       >
-                        {account.details.expires === null
+                        {account.details.expiry === null
                           ? statusLabel[account.details.state]
-                          : `Invited · until ${formatAccountTime(account.details.expires)}`}
+                          : `Invited · until ${account.details.expiry.label}`}
                       </Badge>
                     ) : account.disabled ? (
                       "Disabled"

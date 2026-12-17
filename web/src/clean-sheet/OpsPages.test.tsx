@@ -395,8 +395,7 @@ describe("AdminConsole", () => {
 
   function serveShortcutProfile(profile_type: "admin" | "reader") {
     return stubRoutes({
-      "/auth/me": () =>
-        Response.json({ account: { id: 7, display_name: "Ada", profile_type } }),
+      "/auth/me": () => Response.json({ account: { id: 7, display_name: "Ada", profile_type } }),
       "/connected/context": () =>
         Response.json({
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
@@ -411,8 +410,8 @@ describe("AdminConsole", () => {
   it("U11-A04 sends hosted Admins directly to Manage accounts when Signal is available", async () => {
     serveShortcutProfile("admin");
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
-    await screen.findByRole("heading", { name: "Admin console", exact: true });
-    const link = await screen.findByRole("link", { name: "Manage accounts", exact: true });
+    await screen.findByRole("heading", { name: "Admin console" });
+    const link = await screen.findByRole("link", { name: "Manage accounts" });
     expect(link).toBeVisible();
     expect(link).toHaveAttribute("href", "/signal#/signal/main/settings/accounts");
   });
@@ -422,12 +421,12 @@ describe("AdminConsole", () => {
     async (signal) => {
       serveShortcutProfile("admin");
       render(<ConnectedApp path="/admin" mode="live" signIn signal={signal} />);
-      await screen.findByRole("heading", { name: "Admin console", exact: true });
-      const link = await screen.findByRole("link", { name: "Market file settings", exact: true });
+      await screen.findByRole("heading", { name: "Admin console" });
+      const link = await screen.findByRole("link", { name: "Market file settings" });
       expect(link).toBeVisible();
       expect(link).toHaveAttribute("href", "/settings#market-file");
       if (!signal) {
-        expect(screen.queryByRole("link", { name: "Manage accounts", exact: true })).toBeNull();
+        expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
         expect(document.querySelector('a[href^="/signal"]')).toBeNull();
       }
     },
@@ -436,10 +435,10 @@ describe("AdminConsole", () => {
   it("U11-A04 keeps the Admin tools unavailable to a Reader even when Signal is available", async () => {
     const fetch = serveShortcutProfile("reader");
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
-    expect(await screen.findByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Admin console", exact: true })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Manage accounts", exact: true })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Market file settings", exact: true })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Market file settings" })).toBeNull();
     expect(fetch.mock.calls.map(([address]) => address)).not.toContain("/connected/context");
   });
 

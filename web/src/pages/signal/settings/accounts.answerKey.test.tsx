@@ -107,8 +107,12 @@ it("KW5.1/KW5.4: shows status and email, with no Reset on the Admin's own row", 
   const self = scopeTo(screen.getByRole("row", { name: /Ada Example/ }));
   const selfMenu = await openRowActions(self, ada.display_name);
   expect(selfMenu.queryByRole("menuitem", { name: "Reset passcode" })).toBeNull();
-  fireEvent.keyDown(selfMenu.getByRole("menuitem", { name: "Set analyst name" }), { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  fireEvent.keyDown(selfMenu.getByRole("menuitem", { name: "Set analyst name" }), {
+    key: "Escape",
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
   const otherMenu = await openRowActions(scopeTo(await benRow()), ben.display_name);
   expect(otherMenu.getByRole("menuitem", { name: "Reset passcode" })).toBeVisible();
 });
@@ -156,8 +160,7 @@ it.each(["admin", "reader"] as const)(
     const calls = key.stubFetch((call) => {
       if (call.method === "GET" && call.path === "/auth/me")
         return key.reply(200, { account: { id: ada.id, profile_type: profileType } });
-      if (call.method === "GET" && call.path === invitePath)
-        return key.reply(200, { accounts });
+      if (call.method === "GET" && call.path === invitePath) return key.reply(200, { accounts });
       throw new Error("Unexpected account request");
     });
     render(<AccountsSection profileType={profileType} />);
@@ -206,7 +209,9 @@ it("U11-A02 shows the full invite expiry in the one-time dialog and the invited 
   const expiry = row.getByText(exactExpiryUTC);
   expect(expiry).toBeVisible();
   expect(expiry).toHaveTextContent(/Invited/u);
-  await waitFor(() => expect(screen.queryByText(code, { exact: true })).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByText(code, { exact: true })).toBeNull();
+  });
   expect(key.posts(calls)).toHaveLength(1);
 });
 
@@ -231,7 +236,9 @@ it("A4 and KW5.2: creates an invite and clears its code on Done", async () => {
   expect(key.posts(calls).map(({ path, body }) => [path, body])).toEqual([
     [invitePath, { name: ben.display_name, email: invited.email, profile_type: "analyst" }],
   ]);
-  expect(scopeTo(await benRow()).getByText("Invited · until 21 Dec 2026, 12:00:00 UTC")).toBeVisible();
+  expect(
+    scopeTo(await benRow()).getByText("Invited · until 21 Dec 2026, 12:00:00 UTC"),
+  ).toBeVisible();
   expect(document.body.innerHTML.includes(code)).toBe(false);
 });
 

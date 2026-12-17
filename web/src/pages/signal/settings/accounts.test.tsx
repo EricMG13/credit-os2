@@ -93,10 +93,7 @@ describe("Accounts settings", () => {
     render(<AccountsSection profileType="reader" />);
 
     expect(await screen.findByText("Alex Reader")).toBeInTheDocument();
-    expect(screen.getByText("26 Nov 2026, 10:00:00 UTC")).toHaveAttribute(
-      "datetime",
-      signedInAt,
-    );
+    expect(screen.getByText("26 Nov 2026, 10:00:00 UTC")).toHaveAttribute("datetime", signedInAt);
     const malformed = within(screen.getByRole("row", { name: /Unreadable Sign-in/ }));
     expect(malformed.getByText("Sign-in time unavailable")).toBeVisible();
     expect(malformed.queryByText("No recorded sign-in")).toBeNull();
@@ -245,7 +242,9 @@ describe("Accounts settings", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Keep at least one Admin who can sign in.",
     );
-    expect(within(row).getByRole("button", { name: /Profile: Only Admin/ })).toHaveTextContent("Admin");
+    expect(within(row).getByRole("button", { name: /Profile: Only Admin/ })).toHaveTextContent(
+      "Admin",
+    );
     expect(accounts[0]?.profile_type).toBe("admin");
   });
 
