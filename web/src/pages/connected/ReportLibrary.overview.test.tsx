@@ -1,9 +1,24 @@
 // S1 redesign: the report header (breadcrumb, name, sector, fact chips, section control), the
 // Overview assembled from its tile rows in the mockup's order, and History reached from the header.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Block, Section, Snapshot } from "./publishedReport";
+import type * as CallRowModule from "./report/overview/CallRow";
+
+const callRenders = vi.hoisted(() => vi.fn());
+vi.mock("./report/overview/CallRow", async (load) => {
+  const original = await load<typeof CallRowModule>();
+  const RealCallRow = original.CallRow;
+  return {
+    ...original,
+    CallRow(props: ComponentProps<typeof RealCallRow>) {
+      callRenders();
+      return <RealCallRow {...props} />;
+    },
+  };
+});
 
 const text = (line: number, value: string): Block => ({
   type: "text",
@@ -106,24 +121,35 @@ function snapshot({ preview = false }: { preview?: boolean } = {}) {
   } as unknown as Snapshot;
 }
 
-function open(hash: string, snap = snapshot(), mode: "synthetic" | "live" = "synthetic") {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) =>
-      Promise.resolve(
-        url === "/connected/snapshot?run=acme"
-          ? Response.json(snap)
-          : Response.json({ error: "not found" }, { status: 404 }),
-      ),
-    ),
-  );
+const REVIEW_URL = "/connected/deliverables/acme/recommendation-review.json";
+
+function open(
+  hash: string,
+  snap = snapshot(),
+  mode: "synthetic" | "live" = "synthetic",
+  review?: Promise<Response>,
+) {
+  const fetch = vi.fn((url: string) => {
+    if (review && url === REVIEW_URL) return review;
+    if (review && url === "/connected/coverage/query") {
+      return Promise.resolve(Response.json({ data: { signalState: "empty" } }));
+    }
+    return Promise.resolve(
+      url === "/connected/snapshot?run=acme"
+        ? Response.json(snap)
+        : Response.json({ error: "not found" }, { status: 404 }),
+    );
+  });
+  vi.stubGlobal("fetch", fetch);
   window.history.replaceState(null, "", `/report/acme${hash}`);
   render(<ReportReader id="acme" mode={mode} />);
+  return fetch;
 }
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  callRenders.mockClear();
   window.history.replaceState(null, "", "/");
 });
 
@@ -155,6 +181,46 @@ it("assembles the Overview from its tile rows in the mockup's order, under one h
   expect(names).toEqual(ORDER);
   // The page's own h2 only: every tile head, the pipeline's included, is an h3 under it.
   expect(within(page).getAllByRole("heading", { level: 2 })).toHaveLength(1);
+});
+
+it("renders the Overview call once when recording the completed entrance", async () => {
+  await act(() => {
+    open("#overview", snapshot({ preview: true }));
+    return Promise.resolve();
+  });
+  expect(await screen.findByRole("region", { name: "The call" })).toHaveTextContent(LEAD);
+  expect(callRenders).toHaveBeenCalledTimes(1);
+});
+
+it("updates the recommendation review without rerendering the Overview call", async () => {
+  let send!: (response: Response) => void;
+  const review = new Promise<Response>((resolve) => {
+    send = resolve;
+  });
+  const fetch = open("#overview", { ...snapshot(), reportFolder: "acme" }, "synthetic", review);
+  expect(await screen.findByRole("region", { name: "The call" })).toHaveTextContent(LEAD);
+  const signal = await screen.findByRole("region", { name: "Scoped Signal" });
+  expect(signal).toHaveTextContent("No Signal stories in scope");
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(REVIEW_URL);
+  expect(callRenders.mock.calls.length).toBeGreaterThan(0);
+  callRenders.mockClear();
+
+  send(
+    Response.json({
+      label: "proposed · to review",
+      contradictions: [
+        {
+          factor: "Liquidity",
+          level: 2,
+          figures: ["Liquidity scored 2 of 5", "11 months to empty"],
+        },
+      ],
+    }),
+  );
+  const rail = screen.getByRole("navigation", { name: "Resources & downloads" });
+  expect(await within(rail).findByText("proposed · to review")).toBeVisible();
+  expect(within(rail).getByText("11 months to empty")).toBeVisible();
+  expect(callRenders).not.toHaveBeenCalled();
 });
 
 it("draws none of the interim Overview's blocks", async () => {

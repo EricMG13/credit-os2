@@ -1405,8 +1405,8 @@ def test_the_offline_cap_check_holds_the_research_modules_search_fee_when_it_wil
             **extra,
         ).hold
 
-    plain = hold("50", "a")
-    assert hold("50", "b", web_search=True) - plain == Decimal("0.16")
+    plain = hold("20", "a")
+    assert hold("20", "b", web_search=True) - plain == Decimal("0.16")
     between = str(plain + Decimal("0.05"))  # fits one call without search, not with it
     hold(between, "c")
     with pytest.raises(LaunchRefused, match="--cap"):
@@ -2390,7 +2390,7 @@ def good_task(tmp_path: Path, module: str = "CP-2", pathway: str | None = None):
         issuer_folder(tmp_path),
         tmp_path / "out",
         config="sol-medium",
-        cap="15",
+        cap="10" if pathway == "credit_screening" else "15",
     )
     upstream = {"CP-1": UPSTREAM}
     task = HandoffTask(
@@ -2833,8 +2833,9 @@ def test_capital_structure_goes_to_cp3_only_when_cp4_stops_at_its_source_gate(
     tmp_path, pathway, legal, owner
 ):
     context = with_legal(context_file(tmp_path, pathway), legal)
+    cap = "30" if pathway == "credit_snapshot" else "40"
     prepared = prepare(
-        context, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap="40"
+        context, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap=cap
     )
     routes = prepared.plan.layout.routes
     assert [r.module_id for r in routes if r.block_id == "capital-structure"] == [owner]
@@ -4218,7 +4219,7 @@ def all_instructions(tmp_path, pathway="distressed_restructuring", modules=None,
         issuer_folder(tmp_path),
         tmp_path / "out",
         config="copilot-sol-medium" if custom else "sol-medium",
-        cap=None if custom else "15",
+        cap=None if custom else LAUNCH_CAP.get(pathway, "15"),
         modules=modules,
     )
     return prepared, {
@@ -8005,6 +8006,68 @@ def test_run_live_handoffs_hands_the_effort_map_to_the_executor(tmp_path, monkey
             effort_by_module={"CP-4": "high"},
         )
     assert seen["effort_by_module"] == {"CP-4": "high"}
+
+
+@pytest.mark.parametrize(
+    ("pathway", "cap", "ceiling"),
+    [
+        ("lite_credit_assessment", "25", 20),
+        ("custom", "51", 50),
+        ("lite_credit_assessment", "15", None),
+        ("credit_snapshot", "25", None),
+        ("custom", None, None),
+    ],
+)
+def test_live_execution_enforces_the_pathway_ceiling(tmp_path, monkeypatch, pathway, cap, ceiling):
+    from deploy_workflow.owners import cpos
+
+    custom = pathway == "custom"
+    prepared = prepare(
+        context_file(tmp_path, pathway),
+        issuer_folder(tmp_path),
+        tmp_path / "prepared",
+        config="copilot-sol-medium",
+        cap=None if custom else "15",
+        modules=("CP-1",) if custom else None,
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    if cap is not None:
+        plan["provider_cap_usd"] = cap
+    prepared.manifest.write_text(json.dumps(plan))
+
+    def adapter(*args, **kwargs):
+        raise LookupError("adapter reached")
+
+    monkeypatch.setattr(cpos, "live_adapter_for", adapter)
+    expected = pytest.raises(LookupError, match="adapter reached")
+    if ceiling is not None:
+        expected = pytest.raises(ValueError, match=rf"{pathway}.*{ceiling}")
+    with expected:
+        cpos.run_live_handoffs(
+            prepared.manifest, prepared.directory, ruling=RULING, check=checker(prepared.layout)
+        )
+
+
+def test_credit_screening_resume_reads_the_legacy_ceiling_without_authorizing_it(tmp_path):
+    from deploy_workflow.owners import cpos
+    from deploy_workflow.run_start import submissions
+
+    prepared = prepare(
+        context_file(tmp_path, "credit_screening"),
+        issuer_folder(tmp_path),
+        tmp_path / "retained",
+        config="copilot-sol-medium",
+        cap="10",
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    plan["provider_cap_usd"] = "20"
+    raw = json.dumps(plan)
+    prepared.manifest.write_text(raw)
+
+    old_plan = submissions._read_old_plan(prepared.manifest.parent)
+    assert old_plan.provider_cap_usd == Decimal(20)
+    with pytest.raises(ValueError, match=r"credit_screening.*10"):
+        cpos.HandoffPlan.model_validate_json(raw)
 
 
 def test_run_live_handoffs_refuses_unverifiable_signal_archive_but_keeps_legacy_reader(

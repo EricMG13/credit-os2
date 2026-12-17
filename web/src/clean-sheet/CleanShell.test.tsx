@@ -264,6 +264,29 @@ describe("CleanShell", () => {
     }
   });
 
+  it("cycles Tab between search and Close while results remain clickable", () => {
+    const onSelect = vi.fn();
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} onSelect={onSelect} />);
+    const input = screen.getByRole("combobox");
+    const close = screen.getByRole("button", { name: "Close command palette" });
+    const options = screen.getAllByRole("option");
+    expect(input).toHaveFocus();
+    expect(fireEvent.keyDown(input, { key: "Tab", ctrlKey: true })).toBe(true);
+    expect(input).toHaveFocus();
+    for (const shiftKey of [false, true]) {
+      fireEvent.keyDown(input, { key: "Tab", shiftKey });
+      expect.soft(close).toHaveFocus();
+      fireEvent.keyDown(close, { key: "Tab", shiftKey });
+      expect.soft(input).toHaveFocus();
+    }
+    for (const option of options) expect.soft(option.tabIndex).toBe(-1);
+    const library = screen.getByRole("option", { name: /Library/ });
+    expect.soft(fireEvent.mouseDown(library, { ctrlKey: true })).toBe(false);
+    expect(input).toHaveFocus();
+    fireEvent.click(library);
+    expect(onSelect).toHaveBeenCalledWith(PALETTE_ITEMS[0]);
+  });
+
   it("fades the list's bottom edge so a clipped row does not end mid-text (T0.5 L4)", () => {
     render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
     expect(screen.getByRole("listbox", { name: "Destinations" }).className).toContain("mask-image");

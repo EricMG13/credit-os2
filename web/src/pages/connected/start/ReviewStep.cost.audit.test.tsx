@@ -33,7 +33,7 @@ const summary = {
   model: "gpt",
   effort: "balanced",
 } as Summary;
-const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNames: {} };
+const review: Review = { id: "sub-1", answers, summary, attachmentNames: {} };
 
 function show(over: { modelVerified?: boolean; approved?: boolean }) {
   const { modelVerified = true, approved = true } = over;
