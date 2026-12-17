@@ -138,3 +138,16 @@ def test_r8_ineligible_citations_do_not_change_result_synthetic_regression(
     result = changes(cited, current)
     assert result == (Change(22, "replaced", 1, 2), Change(21, "withdrawn", 1, 2))
     assert all(type(item) is Change for item in result)
+
+
+def test_adv_mis_keyed_row_raises_synthetic_regression():
+    """adversary Low-1, synthetic regression"""
+    with pytest.raises(ValueError):
+        changes([Cited(21, "published", "public", 1)], {21: Row(22, "withdrawn", 2)})
+
+
+@pytest.mark.parametrize("state", ["replaced", "withdrawn"])
+def test_r8b_lower_rev_with_changed_state_raises_synthetic_regression(state: str):
+    """synthetic regression"""
+    with pytest.raises(ValueError):
+        changes([Cited(28, "published", "public", 2)], {28: Row(28, state, 1)})
