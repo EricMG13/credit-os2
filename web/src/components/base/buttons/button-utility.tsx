@@ -32,7 +32,9 @@ export const ButtonUtility = ({
       isDisabled={isDisabled}
       type={props.type ?? "button"}
       className={cx(
-        "group relative inline-flex h-max cursor-pointer items-center justify-center rounded-md p-2 outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+        "group relative inline-flex h-max cursor-pointer items-center justify-center rounded-md p-2 outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2",
+        "disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:text-text-disabled disabled:hover:bg-surface-subtle disabled:hover:text-text-disabled",
+        "disabled:before:absolute disabled:before:inset-0 disabled:before:rounded-md disabled:before:border disabled:before:border-border-subtle disabled:before:pointer-events-none",
         tertiary,
 
         // Icon styles

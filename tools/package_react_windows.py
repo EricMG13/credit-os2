@@ -126,7 +126,13 @@ def build_web(source: Path) -> None:
     dist = source / "web/dist"
     if dist.is_symlink():
         raise ValueError("unsupported build entry: web/dist")
-    for required in ("index.html", "connected.html", "data.js"):
+    for required in (
+        "index.html",
+        "connected.html",
+        "data.js",
+        "snapshot-assets/snapshot.js",
+        "snapshot-assets/snapshot.css",
+    ):
         if not (dist / required).is_file():
             raise ValueError(f"the build did not create web/dist/{required}")
     if (dist / "data.js").read_bytes() != (source / "web/public/data.js").read_bytes():

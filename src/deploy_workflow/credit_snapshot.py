@@ -1,6 +1,6 @@
-"""The Credit Snapshot workbook's reading side: a verified finished run, every block the workbook
-shows, and where each cell came from. Imports no spreadsheet library; the writer is
-`credit_snapshot_workbook`.
+"""The Credit Snapshot's reading side: a verified finished run, every block the report
+shows, and where each cell came from. Imports no spreadsheet library; the report is built by
+`credit_snapshot_payload` and `credit_snapshot_html`.
 
 `load_run` takes a run folder through `library_index` (the completion record, the verified
 delivery, hash-checked reads) and returns a `SnapshotRun`: the issuer, date, pathway and run id
@@ -85,7 +85,7 @@ from deploy_workflow.owners.cpos_periods import (
     period_tables,
 )
 from deploy_workflow.prose_checks import without_lead_lines
-from deploy_workflow.recommendation_review import review_handoffs
+from deploy_workflow.recommendation_review import Review, review_handoffs
 
 _LOG = logging.getLogger(__name__)
 
@@ -622,6 +622,7 @@ class Snapshot:
     handoff_names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     proposal_label: str = "proposed"
     proposal_note: str = ""
+    review: Review | None = None  # the D666 comparison itself, for the typed report
 
     def cells(self) -> Sequence[SnapshotCell]:
         return tuple(cell for block in self.blocks for cell in block.cells)
@@ -2831,6 +2832,7 @@ def gather(run: SnapshotRun) -> Snapshot:
         },
         proposal_label=review.label,
         proposal_note=review.note,
+        review=review,
     )
 
 

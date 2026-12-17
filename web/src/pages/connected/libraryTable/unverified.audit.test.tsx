@@ -72,7 +72,7 @@ afterEach(() => {
 
 const chipOf = (row: HTMLElement, word: string) => within(row).getByText(word);
 
-it("E-LB-04: an unverified run reads Unverified in the amber partial style, never Delivered", async () => {
+it("E-LB-04: Unverified uses amber partial style and Delivered omits its pill", async () => {
   render(<ReportLibrary />);
   const box = await screen.findByRole("region", { name: "Library" });
   const rowOf = (name: string) => within(box).getByText(name).closest("tr") as HTMLElement;
@@ -83,12 +83,14 @@ it("E-LB-04: an unverified run reads Unverified in the amber partial style, neve
     const chip = chipOf(row, "Unverified");
     expect(chip.className).toBe(partial.className);
   }
-  expect(chipOf(rowOf("Alpha Verified"), "Delivered")).toBeInTheDocument();
+  expect(within(rowOf("Alpha Verified")).queryByText("Delivered")).toBeNull();
 });
 
-it("uses the blue run-state tone in the Report column for delivered assessments", async () => {
+it("uses the amber run-state tone for Partial and omits Delivered pills", async () => {
   render(<ReportLibrary />);
   const box = await screen.findByRole("region", { name: "Library" });
-  const row = within(box).getByText("Alpha Verified").closest("tr") as HTMLElement;
-  expect(chipOf(row, "Delivered").closest("[data-role]")).toHaveAttribute("data-role", "blue");
+  const alpha = within(box).getByText("Alpha Verified").closest("tr") as HTMLElement;
+  expect(within(alpha).queryByText("Delivered")).toBeNull();
+  const india = within(box).getByText("India Part").closest("tr") as HTMLElement;
+  expect(chipOf(india, "Partial").closest("[data-role]")).toHaveAttribute("data-role", "amber");
 });

@@ -17,9 +17,9 @@ class _Account:
 @pytest.mark.parametrize(
     ("accounts", "account", "expected"),
     [
-        (None, None, True),  # sign-in off: no roles, figures as today (S-C1)
+        (None, None, False),  # sign-in off: never show cost figures in the UI (AK-DG9)
         (Path("a"), None, False),  # an account that cannot be resolved is a non-admin (C8)
-        (Path("a"), _Account("admin"), True),
+        (Path("a"), _Account("admin"), False),
         (Path("a"), _Account("analyst"), False),
         (Path("a"), _Account("reader"), False),
         (Path("a"), _Account("admin", disabled=True), False),

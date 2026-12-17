@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -18,7 +18,6 @@ import credit_snapshot_case as cs
 import pytest
 from account_fixtures import account as account_value
 from library_fixtures import make_run, method
-from openpyxl import load_workbook
 
 from deploy_workflow import http_base, update_library
 from deploy_workflow.credit_os import library_store
@@ -277,12 +276,23 @@ def published(tmp_path: Path) -> Publication:
     pub = Publication(layout, snapshot, raw, artifact)
     pub.library.mkdir()
     (pub.library / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};")
+    assets = tmp_path / "snapshot-assets"
+    assets.mkdir()
+    (assets / "snapshot.js").write_text("void 0;\n", encoding="utf-8")
+    (assets / "snapshot.css").write_text("body{}\n", encoding="utf-8")
     return pub
 
 
 def _get(layout: Layout, path: str) -> tuple[int, Any, dict[str, str]]:
+    assets = layout.root / "snapshot-assets"
     try:
-        reply = _connected_reply(layout, urlsplit(path), {}, {})
+        reply = _connected_reply(
+            layout,
+            urlsplit(path),
+            {},
+            {},
+            snapshot_assets_dir=assets if assets.is_dir() else None,
+        )
     except http_base.Reply as refusal:
         reply = refusal
     assert reply is not None
@@ -300,7 +310,7 @@ def _paths(pub: Publication, folder: str) -> list[str]:
         pub.source_path(folder),
         f"/connected/artifacts/{folder}",
         f"/connected/artifacts/{folder}/{DIGEST}/calculation.json",
-        f"/connected/deliverables/{folder}/credit-snapshot.xlsx",
+        f"/connected/deliverables/{folder}/credit-snapshot.html",
         f"/connected/portfolio/{folder}",
         f"/connected/report/{folder}",
     ]
@@ -308,6 +318,19 @@ def _paths(pub: Publication, folder: str) -> list[str]:
 
 def _forbid_legacy(*args: object, **kwargs: object) -> None:
     raise AssertionError("SQLite route opened the legacy data.js publication")
+
+
+def _assert_snapshot_html(body: bytes, issuer: str) -> None:
+    assert body.startswith(b"<!doctype html>")
+    match = re.search(
+        rb'<script id="credit-snapshot-data" type="application/json">(.*?)</script>',
+        body,
+        re.DOTALL,
+    )
+    assert match is not None
+    snapshot_payload = json.loads(match.group(1))
+    assert snapshot_payload["schema"] == "credit-snapshot-html/1"
+    assert snapshot_payload["meta"]["issuer"] == issuer
 
 
 def test_routes_match_legacy_with_bounded_payload_reads(
@@ -326,7 +349,7 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     assert [model["id"] for model in workspace["models"]] == ["current", "prior", "source"]
     assert legacy[1][1] == published.source
     assert legacy[3][1] == published.artifact
-    assert load_workbook(io.BytesIO(legacy[4][1])).sheetnames == list(cs.SHEETS)
+    _assert_snapshot_html(legacy[4][1], NAME)
     assert legacy[-2][1] == {"basis": None}
     assert set(legacy_unscoped[1]["workspace"]["inputs"]) == {
         f"{run['folder']}/context"
@@ -490,7 +513,7 @@ def test_present_invalid_db_never_falls_back_to_legacy(
         ("/connected/sources/invalid", 404, "source unavailable"),
         (f"/connected/sources/%2e%2e/{DIGEST}/filing.txt", 404, "source unavailable"),
         ("/connected/artifacts/absent", 404, "unknown report"),
-        ("/connected/deliverables/%2e%2e/credit-snapshot.xlsx", 404, "unknown report"),
+        ("/connected/deliverables/%2e%2e/credit-snapshot.html", 404, "unknown report"),
         ("/connected/report/absent", 404, "unknown report"),
     ],
 )

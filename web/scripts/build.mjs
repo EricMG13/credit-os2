@@ -11,6 +11,7 @@ for (const args of [
   ["build", ...output, ...(outDir ? ["--emptyOutDir"] : [])],
   ["build", "--config", "vite.connected.config.ts", ...output],
   ["build", "--config", "vite.front.config.ts", ...output],
+  ["build", "--config", "vite.snapshot.config.ts", ...output],
 ]) {
   const result = spawnSync(process.execPath, [vite, ...args], { stdio: "inherit" });
   if (result.error) throw result.error;

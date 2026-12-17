@@ -113,7 +113,8 @@ it("takes the preloaded metadata, highlights the linked issuer and draws reader-
   const { container } = render(<Coverage />);
   await closeLinkedInspector();
   const row = await screen.findByRole("row", issuerRow);
-  expect(within(row).getByText("3.25x · computed")).toBeVisible();
+  expect(within(row).getByText("3.25x")).toBeVisible();
+  expect(within(row).queryByText(/computed/i)).toBeNull();
   expect(row).toHaveAttribute("aria-current", "true");
   expect(screen.getByText("1 issuer in scope")).toBeVisible();
   expect(screen.getByText(/2 unverified.*1 missing/)).toBeVisible();
@@ -262,7 +263,8 @@ it.runIf(Boolean(capturedMonitor))(
     });
     render(<Coverage />);
     const scorecard = await screen.findByRole("region", { name: "Fundamental credit" });
-    expect(scorecard).toHaveTextContent(/2\.33\s*computed/);
+    expect(scorecard).toHaveTextContent(/2\.33/);
+    expect(scorecard).not.toHaveTextContent(/computed/i);
     fireEvent.click(within(scorecard).getByRole("button", { name: "Trace for Telecoms Scale" }));
     const drawer = within(await screen.findByRole("dialog", { name: "Trace" }));
     expect(await drawer.findByText("Exact fraction 7 / 3")).toBeVisible();
@@ -276,7 +278,8 @@ it.runIf(Boolean(capturedMonitor))(
     }
     fireEvent.click(drawer.getByRole("button", { name: "Close" }));
     const sector = screen.getByRole("region", { name: "Sector fundamentals" });
-    expect(sector).toHaveTextContent(/5\.00x\s*computed/);
+    expect(sector).toHaveTextContent(/5\.00x/);
+    expect(sector).not.toHaveTextContent(/computed/i);
     fireEvent.click(
       within(sector).getByRole("button", { name: /Trace for Telecoms Median Net Leverage/ }),
     );

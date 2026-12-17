@@ -495,7 +495,7 @@ describe("Settings, Issuers", () => {
       "Issuers",
       "Digests",
       "Notifications",
-      "AI and cost",
+      "AI",
     ]);
     expect(page().getByRole("tab", { name: "Issuers" })).toHaveAttribute("aria-selected", "true");
     expect(page().getByRole("heading", { level: 2, name: "Issuers" })).toBeInTheDocument();

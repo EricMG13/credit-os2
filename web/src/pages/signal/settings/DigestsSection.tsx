@@ -186,7 +186,7 @@ function FormActions({
         </Button>
       </div>
       <p id={RUN_ID} className="text-small text-text-tertiary">
-        Running a digest calls a paid model. It stays off until the owner sets a cap.
+        Running a digest calls a paid model. It stays off until enabled by the owner.
       </p>
       <p id={SAVE_ID} className="-mt-3 text-small text-text-tertiary">
         Sample data: digests cannot be saved here.
