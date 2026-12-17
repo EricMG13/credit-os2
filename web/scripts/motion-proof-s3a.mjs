@@ -571,7 +571,7 @@ async function checkCalendarRegister(panel, capture) {
     "Synthetic maturity",
   ]);
   const row = table.getByRole("row").filter({
-    has: table.getByRole("rowheader", { name: "Synthetic note", exact: true }),
+    has: panel.page().getByRole("rowheader", { name: "Synthetic note", exact: true }),
   });
   assert.equal(await row.getByRole("cell", { name: /31 Mar 2025 day/u }).count(), 1);
   assert.equal(await row.getByRole("button", { name: "Show sources for Synthetic note" }).count(), 1);
