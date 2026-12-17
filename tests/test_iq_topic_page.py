@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from typing import cast
 
 import pytest
 from hypothesis import given, settings
@@ -99,6 +100,16 @@ def test_t3_01_others_calls_folded_synthetic_regression() -> None:
     """T3-1 synthetic regression for the count-only projection."""
     assert _page() == Page("sector", (), 3, PUBLIC_TIMELINE)
     assert fold_calls(ROWS, viewer_id=E, own_view_written=False) == Folded((), 3, ())
+
+
+@pytest.mark.parametrize("written", ("false", "0", 1, [0]))
+def test_adv_fold_needs_true_synthetic_regression(written: object) -> None:
+    """adversary Low-1, synthetic regression"""
+    flag = cast(bool, written)
+    assert build("sector", ROWS, viewer_id=E, own_view_written=flag) == Page(
+        "sector", (), 3, PUBLIC_TIMELINE
+    )
+    assert fold_calls(ROWS, viewer_id=E, own_view_written=flag) == Folded((), 3, ())
 
 
 def test_t3_02_notes_and_research_never_folded_synthetic_regression() -> None:
@@ -205,10 +216,9 @@ def test_t3_10_withdrawn_call_synthetic_regression() -> None:
     withdrawn = Entry(
         9, "recommendation", B, _at("11:00"), None, Withdrawal(B, "2026-10-02T10:00:00+00:00", None)
     )
-    assert _page(rows, viewer=A, written=True) == Page(
-        "sector", expected_calls, 0, (*PUBLIC_TIMELINE, withdrawn)
-    )
-    assert not hasattr(withdrawn, "grade")
+    page = _page(rows, viewer=A, written=True)
+    assert page == Page("sector", expected_calls, 0, (*PUBLIC_TIMELINE, withdrawn))
+    assert not hasattr(page.timeline[-1], "grade")
     assert _page(rows) == Page("sector", (), 2, PUBLIC_TIMELINE)
 
 
@@ -279,6 +289,7 @@ def test_t3_14_reviewed_row_is_an_integrity_fault_synthetic_regression(
     row = _Row(17, "reviewed", author, _at("15:00"), "reviewed text", label=label)
     with pytest.raises(ValueError, match=r"\b17\b") as error:
         _page((*ROWS, row), viewer=A)
+    assert str(error.value) == "17"
     assert row.text not in str(error.value)
 
 
