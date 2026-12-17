@@ -1,4 +1,6 @@
 import ast
+import decimal
+import threading
 from dataclasses import fields, replace
 from decimal import Decimal, localcontext
 from itertools import permutations
@@ -288,9 +290,37 @@ def test_operation_with_no_output_rule():
     _claim(replace(P1, operation="no_rule"), "unresolved", "no_output_rule", others=(C1,))
 
 
+def test_unknown_output_rule_code_raises():
+    operation = Operation(lambda values: values[0], lambda operands: "bogus")
+    policy = replace(TEST_POLICY, operations={"bad": operation})
+    sheet = _sheet(C1, replace(P1, operation="bad"))
+    with pytest.raises(ValueError, match="^Unknown output rule failure code$"):
+        evaluate(sheet, policy, SIGNER, Resolver())
+
+
 def test_computation_failures():
     for operation, reason in (("zero", "division_by_zero"), ("too_fine", "not_computable")):
         _claim(replace(P1, operation=operation), "unresolved", reason, others=(C1,))
+
+
+def test_default_context_traps_change_no_status():
+    sheet = _sheet(C1, replace(P1, operation="too_fine"))
+    reasons = []
+
+    def evaluate_in_thread():
+        reasons.append(evaluate(sheet, TEST_POLICY, SIGNER, Resolver())[-1].reason)
+
+    traps = decimal.DefaultContext.traps
+    previous = traps[decimal.InvalidOperation]
+    try:
+        traps[decimal.InvalidOperation] = False
+        thread = threading.Thread(target=evaluate_in_thread)
+        thread.start()
+        thread.join()
+    finally:
+        traps[decimal.InvalidOperation] = previous
+
+    assert reasons == ["not_computable"]
 
 
 def test_result_must_read_as_a_number():
@@ -634,6 +664,18 @@ def test_binding_digest_refuses_a_label_and_audience_that_disagree():
 def test_binding_digest_refuses_bare_text_destinations():
     with pytest.raises(ValueError):
         binding_digest(**(BINDING | {"destinations": "signed-sheets"}))
+
+
+@pytest.mark.parametrize("audience", (b"\x09\x0c", bytearray(b"\x09")))
+def test_binding_digest_refuses_a_bytes_audience(audience):
+    with pytest.raises(ValueError):
+        binding_digest(**(BINDING | {"audience": audience}))
+
+
+@pytest.mark.parametrize("content", (None, 7, "", ["x"]))
+def test_binding_digest_refuses_content_that_is_not_text(content):
+    with pytest.raises(ValueError):
+        binding_digest(**(BINDING | {"content": content}))
 
 
 def test_binding_digest_refuses_a_bad_signer_id():
