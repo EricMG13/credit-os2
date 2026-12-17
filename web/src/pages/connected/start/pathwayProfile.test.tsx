@@ -102,7 +102,6 @@ describe("the pathway cards of the launcher", { timeout: 30000 }, () => {
 
 function viewOf(over: Partial<IntakeView>) {
   return {
-    caps: {},
     modules: [],
     run: { pathway: "custom", run_type: "research", case_kind: "public" },
     synthetic: false,
@@ -145,17 +144,6 @@ describe("the pathway cards", () => {
     expect(
       custom.querySelector("[data-part=depth], [data-part=cap-track], [data-part=cap-fill]"),
     ).toBeNull();
-  });
-
-  it("cards omit USD figures even when caps are populated, while keeping typical time", () => {
-    render(
-      <PurposeFields
-        view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
-      />,
-    );
-    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
-    expect(lite).not.toHaveTextContent(/USD|Cap/i);
-    expect(lite).toHaveTextContent("~25 min");
   });
 });
 
