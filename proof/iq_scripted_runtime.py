@@ -1,0 +1,366 @@
+"""Play deterministic SDK events for tests and browser proofs."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from inspect import isawaitable
+from threading import Lock
+from types import SimpleNamespace
+from typing import Any, Literal, NamedTuple
+from uuid import uuid4
+
+from copilot.generated.session_events import SessionEvent
+
+from deploy_workflow.iq.runtime import ClientFactory, ClientRequest, RuntimeDied
+
+TIMESTAMP = datetime(2026, 12, 17, 10, tzinfo=UTC)
+
+
+class Delta(NamedTuple):
+    text: str
+    message_id: str = "m1"
+
+
+class TurnStart(NamedTuple):
+    turn_id: str
+    agent_id: str | None = None
+    interaction: str | None = None
+
+
+class Call(NamedTuple):
+    call_id: str
+    name: str
+    arguments: dict[str, Any]
+    turn: str | None = None
+    announced: bool = True
+
+
+class Announce(NamedTuple):
+    call_id: str
+    name: str
+    turn: str | None = None
+
+
+class Calls(NamedTuple):
+    calls: tuple[Call, ...]
+
+
+class Charge(NamedTuple):
+    request_id: str | None
+    nano_aiu: int | float | None
+    finish: str = "stop"
+    status: str = "complete"
+
+
+class AgentEvent(NamedTuple):
+    type: str
+    agent_id: str
+
+
+class Barrier(NamedTuple):
+    name: str
+
+
+class Idle: ...
+
+
+class Exit: ...
+
+
+class Dies: ...
+
+
+class Fail(NamedTuple):
+    error_type: str
+    message: str = "scripted"
+
+
+type ToolStep = Call | Announce | Calls
+type Step = Delta | TurnStart | ToolStep | Charge | AgentEvent | Barrier | Idle | Fail | Exit | Dies
+
+
+@dataclass
+class Script:
+    steps: list[Step]
+    ack: Literal["before_return", "after_return", "never"] = "before_return"
+    force_stop_hangs: bool = False
+    on_resume: list[Step] = field(default_factory=list)
+
+
+DEFAULT_CATALOGUE: list[dict[str, Any]] = [
+    {
+        "id": model,
+        "name": name,
+        "capabilities": {
+            "supports": {"vision": False, "reasoningEffort": True},
+            "limits": {"max_prompt_tokens": 1_050_000},
+        },
+        "policy": {"state": "enabled", "terms": ""},
+        "supportedReasoningEfforts": efforts,
+        "defaultReasoningEffort": efforts[0],
+    }
+    for model, name, efforts in (
+        ("gpt-6-luna", "GPT-6 Luna", ["xhigh"]),
+        ("gpt-6.1-sol", "GPT-6.1 Sol", ["medium", "high"]),
+        ("claude-opus-5.5", "Claude Opus 5.5", ["medium", "high"]),
+    )
+]
+
+
+class ScriptedSession:
+    def __init__(self, client: ScriptedClient, session_id: str, options: dict[str, Any]) -> None:
+        self.session_id, self.options = session_id, options
+        self.resumed = False
+        self.requests = self.aborted = self._sends = 0
+        self.sent: list[str] = []
+        self.answered: dict[str, str] = {}
+        self.hook_outputs: list[Any] = []
+        self._client = client
+        self._handlers: list[Callable[[Any], None]] = []
+        self._playbacks: set[asyncio.Task[None]] = set()
+        self._script: Script | None = None
+        if (handler := options.get("on_event")) is not None:
+            self.on(handler)
+
+    def on(self, handler: Callable[[Any], None], /) -> Callable[[], None]:
+        self._handlers.append(handler)
+        return lambda: self._handlers.remove(handler)
+
+    def _emit(self, kind: str, /, *, agent: str | None = None, **data: Any) -> None:
+        wire = dict(id=str(uuid4()), timestamp=TIMESTAMP.isoformat(), parentId=None)
+        event = SessionEvent.from_dict(dict(wire, type=kind, agentId=agent, data=data))
+        for handler in tuple(self._handlers):
+            handler(event)
+
+    def _start(self, steps: list[Step]) -> asyncio.Task[None]:
+        task = asyncio.create_task(self._play(steps, self._sends))
+        self._playbacks.add(task)
+        task.add_done_callback(self._playbacks.discard)
+        return task
+
+    async def send(self, text: str, /) -> str:
+        if self._client._closed:
+            raise RuntimeDied("The scripted runtime connection closed.")
+        script = self._script = self._client._scripts(text)
+        self._sends += 1
+        self.sent.append(text)
+        self.requests += 1
+        message_id = f"u{self._sends}"
+        interaction = f"i{self._sends}"
+        self._emit("user.message", content=text, messageId=message_id, interactionId=interaction)
+        playback = self._start(script.steps)
+        if any(isinstance(step, Dies) for step in script.steps):
+            try:
+                await playback
+            except RuntimeDied:
+                asyncio.get_running_loop().call_soon(self._client._close)
+                raise
+        return message_id
+
+    def _cancel(self) -> None:
+        for task in self._playbacks:
+            if task is not asyncio.current_task():
+                task.cancel()
+
+    async def disconnect(self) -> None:
+        self._cancel()
+        self._handlers.clear()
+
+    async def abort(self) -> None:
+        self.aborted += 1
+        self._cancel()
+        ack = self._script.ack if self._script else "before_return"
+        if ack == "before_return":
+            self._ack()
+        elif ack == "after_return":
+            asyncio.get_running_loop().call_soon(self._ack)
+
+    def _ack(self) -> None:
+        if not self._client._closed:
+            self._emit("abort", reason="user_initiated")
+            self._emit("session.idle")
+
+    async def _call(self, step: ToolStep, turn: str | None) -> None:
+        if isinstance(step, Calls):
+            await asyncio.gather(*(self._call(call, turn) for call in step.calls))
+            return
+        args = {"arguments": step.arguments} if isinstance(step, Call) else {}
+        turn = step.turn if step.turn is not None else turn
+        details = dict(toolCallId=step.call_id, toolName=step.name)
+        if isinstance(step, Announce) or step.announced:
+            self._emit("tool.execution_start", turnId=turn, **details, **args)
+        if isinstance(step, Announce):
+            return
+        aborts = self.aborted
+        hook = self.options.get("hooks", {}).get("on_pre_tool_use")
+        if hook is not None:
+            data = {
+                "sessionId": self.session_id,
+                "timestamp": TIMESTAMP,
+                "workingDirectory": "/scripted",
+                "toolName": step.name,
+                "toolArgs": step.arguments,
+            }
+            result = hook(data, {"session_id": self.session_id})
+            self.hook_outputs.append(await result if isawaitable(result) else result)
+        request_id = f"q-{step.call_id}"
+        external = dict(requestId=request_id, sessionId=self.session_id, **details, **args)
+        self._emit("external_tool.requested", **external)
+        tools = {tool.name: tool for tool in self.options.get("tools", ())}
+        invocation = SimpleNamespace(
+            session_id=self.session_id,
+            tool_call_id=step.call_id,
+            tool_name=step.name,
+            arguments=step.arguments,
+            available_tools=None,
+            agent_id=None,
+            request_id=request_id,
+        )
+        reply = await tools[step.name].handler(invocation)
+        if self.aborted == aborts and not self._client._closed:
+            self.answered[step.call_id] = reply
+            self.requests += 1
+
+    def _charge(self, charge: Charge) -> None:
+        model = self.options.get("model") or "gpt-6-luna"
+        data: dict[str, Any] = {"model": model, "aiCreditsStatus": charge.status}
+        if charge.request_id is not None:
+            data["apiCallId"] = charge.request_id
+        if charge.nano_aiu is not None:
+            data["copilotUsage"] = {"totalNanoAiu": charge.nano_aiu}
+        self._emit("assistant.usage", finishReason=charge.finish, **data)
+
+    async def _play(self, steps: list[Step], send_number: int) -> None:
+        aborts = self.aborted
+        turn: str | None = None
+        for step in steps:
+            if self.aborted != aborts or self._client._closed:
+                return
+            match step:
+                case Delta(text, message):
+                    self._emit("assistant.message_delta", deltaContent=text, messageId=message)
+                case TurnStart(turn, agent, interaction):
+                    identity = f"i{send_number}" if interaction is None else interaction
+                    data = dict(turnId=turn, interactionId=identity)
+                    self._emit("assistant.turn_start", agent=agent, **data)
+                case Call() | Announce() | Calls():
+                    await self._call(step, turn)
+                case Charge():
+                    self._charge(step)
+                case AgentEvent(kind, agent):
+                    data = dict(agentDescription="scripted", agentDisplayName="Explore")
+                    self._emit(kind, agent=agent, agentName="explore", toolCallId="c9", **data)
+                case Barrier(name):
+                    await self._client._wait(name)
+                case Idle():
+                    self._emit("session.idle")
+                case Fail(error_type, message):
+                    self._emit("session.error", errorType=error_type, message=message)
+                case Exit():
+                    self._client._close()
+                case Dies():
+                    raise RuntimeDied("The scripted runtime connection closed.")
+
+
+class ScriptedClient:
+    def __init__(
+        self,
+        scripts: Callable[[str], Script],
+        catalogue: list[dict[str, Any]],
+        create_barrier: dict[str, str],
+    ) -> None:
+        self.started = self.stopped = self.force_stopped = self.created = self.resumed = 0
+        self.sessions: list[ScriptedSession] = []
+        self._scripts, self._catalogue = scripts, catalogue
+        self._create_barrier = create_barrier
+        self._barriers: dict[str, Future[None]] = {}
+        self._lock = Lock()
+        self._closed = False
+        self._on_close: list[Callable[[], None]] = []
+
+    async def start(self) -> None:
+        self.started += 1
+
+    async def list_models(self) -> list[dict[str, Any]]:
+        return self._catalogue
+
+    async def create_session(self, **options: Any) -> ScriptedSession:
+        self.created += 1
+        return await self._open(f"s{self.created}", options)
+
+    async def resume_session(self, session_id: str, **options: Any) -> ScriptedSession:
+        self.resumed += 1
+        previous = next((s for s in reversed(self.sessions) if s.session_id == session_id), None)
+        session = await self._open(session_id, options)
+        session.resumed = True
+        # Empty text selects replay steps when the fixture starts with a retained session id.
+        script = previous._script if previous and previous._script else self._scripts("")
+        session._script = script
+        if previous is not None:
+            session._sends = previous._sends
+        if script.on_resume:
+            session._start(script.on_resume)
+            await asyncio.sleep(0)
+        return session
+
+    async def _open(self, session_id: str, options: dict[str, Any]) -> ScriptedSession:
+        if (barrier := self._create_barrier.pop(session_id, None)) is not None:
+            await self._wait(barrier)
+        if self._closed:
+            raise RuntimeDied("The scripted runtime connection closed.")
+        session = ScriptedSession(self, session_id, options)
+        self.sessions.append(session)
+        return session
+
+    async def _wait(self, name: str) -> None:
+        with self._lock:
+            barrier = self._barriers.setdefault(name, Future())
+        await asyncio.shield(asyncio.wrap_future(barrier))
+
+    def release(self, name: str) -> None:
+        with self._lock:
+            barrier = self._barriers.setdefault(name, Future())
+            if not barrier.done():
+                barrier.set_result(None)
+
+    def on_close(self, handler: Callable[[], None]) -> None:
+        self._on_close.append(handler)
+
+    def _close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for session in self.sessions:
+            session._cancel()
+        with self._lock:
+            for barrier in self._barriers.values():
+                if not barrier.done():
+                    barrier.set_result(None)
+        for handler in tuple(self._on_close):
+            handler()
+
+    async def stop(self) -> None:
+        self.stopped += 1
+        self._close()
+
+    async def force_stop(self) -> None:
+        self.force_stopped += 1
+        if any(s._script and s._script.force_stop_hangs for s in self.sessions):
+            await asyncio.Future()
+        self._close()
+
+
+def factory(
+    scripts: Callable[[str], Script],
+    *,
+    catalogue: list[dict[str, Any]] = DEFAULT_CATALOGUE,
+    create_barrier: dict[str, str] | None = None,
+) -> ClientFactory:
+    def make(_request: ClientRequest) -> ScriptedClient:
+        return ScriptedClient(scripts, catalogue, dict(create_barrier or {}))
+
+    return make
