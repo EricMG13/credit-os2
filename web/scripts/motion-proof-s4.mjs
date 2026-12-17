@@ -9,6 +9,7 @@ const envelopeMs = ENVELOPE.duration * 1000;
 const fixturePath = "/__s4-expanding-fixture";
 const question = "What would defer the first refinancing payment?";
 const answer = "The reserve release would defer the payment.";
+const uncertainty = "Lender consent to the reserve release remains outstanding.";
 const ledgerText =
   "Cash reserves support the refinancing plan. " +
   "The next cash flow test will determine how much remains available for repayment. ".repeat(8) +
@@ -16,7 +17,14 @@ const ledgerText =
 const axisTarget = "October refinancing";
 
 const scenes = [
-  { site: "research", label: question, text: answer },
+  {
+    site: "research",
+    region: "Research questions and answers",
+    label: question,
+    lead: answer,
+    text: uncertainty,
+    detail: /^Uncertainty Lender consent to the reserve release remains outstanding\.$/u,
+  },
   { site: "committee", label: "Show 1 more point", text: "Point 9" },
   { site: "committee-text", label: "Show more", text: ledgerText, nested: true },
   {
@@ -51,10 +59,14 @@ function fixtureSource() {
     "const entry = (module, ...sections) => ({ output: { module, id: 's4/' + module, href: module + '.md', label: module }, selected: true, sections: [section('Findings', [], 2), ...sections] });",
     "const view = (handoff) => ({ entries: [handoff], lead: handoff, models: [], modules: [{ id: handoff.output.module, name: handoff.output.label, state: 'Delivered', outputs: [handoff] }] });",
     "const modulePage = (handoff) => <Modules module={handoff.output.module} snapshot={snapshot} run={run} view={view(handoff)} />;",
-    "const research = entry('CP-DR', section('Executive answer', [table(10, ['Question', 'Answer'], [[" +
+    "const research = entry('CP-DR',",
+    "  section('TDR.1 — Locked questions', [table(10, ['question_id', 'text'], [['RQ-reserve', " +
       JSON.stringify(question) +
-      ", " +
+      "]])]),",
+    "  section('TDR.3 — Answers', [table(14, ['question_id', 'answer_state', 'answer', 'uncertainty'], [['RQ-reserve', 'partly', " +
       JSON.stringify(answer) +
+      ", " +
+      JSON.stringify(uncertainty) +
       "]])]));",
     "const points = Array.from({ length: 9 }, (_, i) => ['r' + (i + 1), 'Point ' + (i + 1), 'Counter case', i === 8 ? " +
       JSON.stringify(ledgerText) +
@@ -317,7 +329,7 @@ async function rest(page) {
   );
 }
 
-async function checkPrint(page, control, text, open, fullHeight, artifact) {
+async function checkPrint(page, control, content, open, fullHeight, artifact) {
   const { trigger, panel, id } = control;
   await trigger.scrollIntoViewIfNeeded();
   const started = await trigger.evaluate((button) => {
@@ -345,7 +357,7 @@ async function checkPrint(page, control, text, open, fullHeight, artifact) {
       started,
     );
     assert.ok(print.elapsed <= envelopeMs, "Print media must be active during the transition");
-    assert.equal(await panel.getByText(text, { exact: true }).first().isVisible(), open);
+    assert.equal(await content.first().isVisible(), open);
     if (open) {
       assert.ok(print.height > 0);
       assert.ok(print.unclipped, "Print must show the full unmasked panel");
@@ -472,7 +484,16 @@ async function checkScene(
   const outer = scene.nested && (await disclosure(page, scope, "Show 1 more point"));
   const target = await disclosure(page, outer ? outer.panel : scope, scene.label, Boolean(outer));
   await state(target, false);
-  assert.equal(await target.panel.getByText(scene.text, { exact: true }).count(), 1);
+  const content = scene.detail
+    ? target.panel.locator("p").filter({ hasText: scene.detail })
+    : target.panel.getByText(scene.text, { exact: true });
+  assert.equal(await content.count(), 1);
+  if (scene.lead) {
+    const lead = scope.getByText(scene.lead, { exact: true });
+    await lead.waitFor({ state: "visible" });
+    assert.equal(await lead.count(), 1);
+    assert.equal(await target.panel.getByText(scene.lead, { exact: true }).count(), 0);
+  }
   const firstPaintFrames = reduced ? await checkFirstPaint(page) : undefined;
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   if (outer) await checkToggle(outer, true, reduced);
@@ -506,7 +527,7 @@ async function checkScene(
         );
       print = [];
       for (const open of [true, false]) {
-        print.push(await checkPrint(page, target, scene.text, open, opening.height, capture(open)));
+        print.push(await checkPrint(page, target, content, open, opening.height, capture(open)));
         await rest(page);
       }
     }
