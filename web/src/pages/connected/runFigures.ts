@@ -1,60 +1,6 @@
 import type { ActivityLine, ModuleStep, ModuleWord, RunFigure } from "../run/slice-activity";
 import { moduleName, serviceText, type ConnectedRun as Run, type RunEvent } from "./api";
 
-function amount(text: string | null | undefined): { value: number; text: string } | undefined {
-  if (!text || !/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(text)) return;
-  const value = Number(text);
-  if (Number.isFinite(value)) return { value, text };
-}
-
-/** Round the service's decimal text half up; binary floats are used only for bar geometry. */
-function usd({ text }: { text: string }) {
-  const [mantissa = "", exponent = "0"] = text.toLowerCase().split("e");
-  const [whole = "", fraction = ""] = mantissa.split(".");
-  const digits = whole + fraction;
-  if (BigInt(digits) === 0n) return "USD 0.00";
-  const shift = Number(exponent) - fraction.length + 2;
-  let cents: bigint;
-  if (shift >= 0) cents = BigInt(digits) * 10n ** BigInt(shift);
-  else if (-shift > digits.length) cents = 0n;
-  else {
-    const divisor = 10n ** BigInt(-shift);
-    cents = (BigInt(digits) + divisor / 2n) / divisor;
-  }
-  return `USD ${String(cents / 100n)}.${String(cents % 100n).padStart(2, "0")}`;
-}
-
-export function spendFigure(run: Run): RunFigure {
-  const spent = amount(run.spent);
-  if (spent === undefined)
-    return {
-      value: null,
-      bar: null,
-      note: "Cap usage is unavailable; the budget journal could not be read",
-    };
-  const settled = amount(run.settled_spent);
-  const held = amount(run.held);
-  const breakdown =
-    settled !== undefined && held !== undefined
-      ? `; ${usd(settled)} settled, ${usd(held)} reserved or unknown`
-      : "";
-  const cap = amount(run.cap);
-  if (!cap?.value)
-    return {
-      value: usd(spent),
-      bar: null,
-      note: `${cap?.value === 0 ? "Configured cap is USD 0.00" : "Cap is unavailable"}${breakdown}`,
-    };
-  return {
-    value: usd(spent),
-    bar: {
-      value: Math.min(spent.value, cap.value),
-      max: cap.value,
-      label: `${usd(spent)} of ${usd(cap)} cap usage${breakdown}`,
-    },
-  };
-}
-
 export function finishedFigure(run: Pick<Run, "modules">): RunFigure {
   const modules = run.modules.filter(([code]) => code !== "Report");
   const max = modules.length;
