@@ -517,7 +517,7 @@ def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
     spaced = _UNICODE_SPACE_RE.sub(" ", raw_text)
-    cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", spaced)))
+    cleaned = _URL_RE.sub("", _BOIL_RE.sub("", _ZW_RE.sub("", spaced)))
     for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
         if in_footer:
             continue
@@ -648,7 +648,8 @@ def sanitize_eml_bytes(
         forward_screen = "\n".join(x for x in (raw_subj, plain_t, html_forward_t) if x)
         _check_inline_fwd(sender, raw_subj, forward_screen)
     body = _choose_body(plain_t, html_t)
-    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
+    visible_text = _ZW_RE.sub("", f"{plain_t}\n{html_t}")
+    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(visible_text)]
     cands = links + text_urls
     urls = tuple(dict.fromkeys(u for u in map(unwrap_and_validate_portal_url, cands) if u))
     date_utc = ""
