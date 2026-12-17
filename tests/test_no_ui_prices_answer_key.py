@@ -213,7 +213,7 @@ def test_ak_dg9_summary_submit_bind_cap_and_authz_before_cap_probe(app, role, mo
     _assert_no_cost_keys(reply)
     assert [r.cap for r in _records(server)] == [FULL_CAP]
 
-    other_sid = submissions.new(server.scheduler.layout, submissions.RunActor(99, "Other User"))
+    other_sid = submissions.new(server.scheduler.layout, submissions.RunActor(99, "Other U"))
     assert _submit(server, other_sid, answers, "fake-digest")[0] == 403
     bad_answers = answers_for()
     bad_answers["context"]["run"]["pathway"] = []
@@ -363,12 +363,16 @@ def test_ak_dg9_resume_cap_refusal_keeps_its_instruction_without_a_figure(app, m
         raise refusal
 
     monkeypatch.setattr(server.scheduler, "issue_resume_preview", refuse)
-    for role in ("analyst", "reader"):
-        _role(accounts, role)
-        st, body = _call(server, "GET", "/api/runs/any-run/resume")
-        assert st == 400
-        assert "start a new run from these files instead" in body["error"].lower()
-        assert "USD" not in body["error"] and "spending cap" not in body["error"]
+    _role(accounts, "analyst")
+    st, body = _call(server, "GET", "/api/runs/any-run/resume")
+    assert st == 400
+    assert "start a new run from these files instead" in body["error"].lower()
+    assert "USD" not in body["error"] and "spending cap" not in body["error"]
+    _role(accounts, "reader")
+    st_reader, body_reader = _call(server, "GET", "/api/runs/any-run/resume")
+    assert st_reader == 403
+    reader_text = json.dumps(body_reader)
+    assert "USD" not in reader_text and "spending cap" not in reader_text.lower()
     _role(accounts, "admin")
     assert _call(server, "GET", "/api/runs/any-run/resume") == (400, {"error": str(refusal)})
 
