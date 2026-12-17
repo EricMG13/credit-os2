@@ -1,14 +1,17 @@
 """Authorise IQ outbound calls and commit their notices before dispatch."""
 
 import json
+import logging
 import math
 import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Literal, TypeGuard
 
 from deploy_workflow.intel.leak_guard import check_outbound_text
+from deploy_workflow.iq import safelog
 
 Label = Literal["public", "private"]
 TOOLS = ("web_search", "mcp", "sec_fetch")
@@ -26,6 +29,7 @@ _ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 _DOCUMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
 _SEC_FIELDS = {"cik", "accession", "document"}
 _CONVERSION_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
+_LOG = logging.getLogger(__name__)
 _MALFORMED = "A tool call was refused: its arguments were not in the expected form."
 
 
@@ -206,6 +210,14 @@ def shown(query: Query) -> str:
             return _MALFORMED
 
 
+def _query_text(query: Query) -> str:
+    text = query.text
+    ask = query.sec
+    if text is None and _valid_ask(ask):
+        text = _json(asdict(ask))
+    return text if _text(text) else UNENCODABLE
+
+
 def _check_sec(query: Query) -> None:
     if query.text is not None:
         if len(query.text) > MAX_MCP_CHARS:
@@ -272,5 +284,84 @@ def check(label: Label, query: Query, guard: Guard) -> None:
         _check_mcp_strings(text, guard)
 
 
+def _outcome(db: sqlite3.Connection, label: Label, query: Query, guard: Guard) -> str:
+    try:
+        check(label, query, guard)
+    except OutboundRefused as error:
+        return error.code
+    if query.tool == "mcp":
+        lookup = "SELECT state FROM mcp_servers WHERE id = ?"
+        server = db.execute(lookup, (query.server_id,)).fetchone()
+        if server is None or server[0] != "approved":
+            return "bad_ask"
+    return "allowed"
+
+
 def _bounded(value: str, limit: int) -> str:
     return oversized(len(value)) if len(value) > limit else value
+
+
+def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -> None:
+    try:
+        notify(db, turn, sentence)
+        if not db.in_transaction:
+            raise RuntimeError("notice writer ended its transaction")
+    except BaseException as error:
+        # Callback errors can include the sentence. Log only the type and frames.
+        safelog.error_frames(_LOG, "notify", error)
+    else:
+        return
+    raise OutboundRefused("not_recorded")
+
+
+def authorise(
+    db: sqlite3.Connection, turn: Turn, query: Query, *, now: datetime, policy: Policy
+) -> int:
+    if db.in_transaction:
+        raise ValueError("authorise requires its own transaction")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        replay = "SELECT outcome FROM outbound_log WHERE call_key = ?"
+        prior = db.execute(replay, (turn.call_key,)).fetchone()
+        if prior is not None:
+            raise OutboundRefused("replayed" if prior[0] == "allowed" else prior[0])
+        row = db.execute("SELECT label FROM sessions WHERE id = ?", (turn.session_id,)).fetchone()
+        if row is None:
+            _LOG.warning("no_session %s", turn.session_id)
+            raise OutboundRefused("no_session")
+        label: Label = "public" if row[0] == "public" else "private"
+        outcome = _outcome(db, label, query, policy.guard)
+        sentence = shown(query)
+        at = now.isoformat()
+        tool = query.tool if query.tool in TOOLS else "unknown"
+        name = _bounded(query.name, MAX_NAME_CHARS) if _text(query.name) else UNENCODABLE
+        server = query.server_id if _integer(query.server_id) else None
+        text = _bounded(_query_text(query), MAX_MCP_CHARS)
+        identity = (turn.session_id, turn.message_id, turn.call_key, tool, name, server, label)
+        row_id = db.execute(
+            "INSERT INTO outbound_log (session_id, message_id, call_key, tool, tool_name, "
+            "server_id, label, query, outcome, notice_kind, shown, at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*identity, text, outcome, notice_kind(query), sentence, at),
+        ).lastrowid
+        if row_id is None:
+            raise sqlite3.IntegrityError("outbound log id missing")
+        if policy.notify is None:
+            db.execute(
+                "INSERT INTO outbound_notice (outbound_log_id, session_id, sentence, at) "
+                "VALUES (?, ?, ?, ?)",
+                (row_id, turn.session_id, sentence, at),
+            )
+        else:
+            _notify(policy.notify, db, turn, sentence)
+        db.execute("COMMIT")
+    except sqlite3.Error as error:
+        safelog.error_frames(_LOG, "authorise", error)
+    else:
+        if outcome != "allowed":
+            raise OutboundRefused(outcome)
+        return row_id
+    finally:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+    raise OutboundRefused("not_recorded")
