@@ -47,10 +47,12 @@ async function savedRunLibrary(folder) {
   purpose.purposes.find(({ id }) => id === "full-review").description =
     `${SAVED_PURPOSE_SCOPE} The fullest library, and the most spend.`;
   const confirm = drafts.find(({ id }) => id === "confirm");
-  confirm.groups.find(({ name }) => name === "Run").rows.push({
-    label: "Spending cap",
-    value: "USD 25.00",
-  });
+  confirm.groups
+    .find(({ name }) => name === "Run")
+    .rows.push({
+      label: "Spending cap",
+      value: "USD 25.00",
+    });
   drafts.find(({ id }) => id === "started").text =
     "13 modules will read 4 documents for a full credit review of TransDigm Group. Spending stops at USD 25.00.";
   await writeFile(path.join(fixtures, "run.json"), JSON.stringify(run));
