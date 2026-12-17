@@ -224,6 +224,87 @@ def test_authorise_is_conditional(store):
         assert db.total_changes == changes
 
 
+def test_state_setter_cannot_enter_sending_after_stop(store):
+    with store.write() as db:
+        session_id, message_id, hold_id = _turn(db)
+        assert chat.acquire_generation(db, message_id) == 1
+    with store.write() as db:
+        chat.request_stop(db, session_id)
+    with store.write() as db:
+        before = _events(db, session_id)
+        changes = db.total_changes
+        with pytest.raises(ValueError):
+            chat.set_state(db, message_id, "sending", now=NOW)
+        assert db.total_changes == changes
+        message = chat.transcript(db, session_id)[-1]
+        assert (message.state, message.host_requests) == ("saved", 0)
+        assert _authorisations(db, hold_id) == []
+        assert _events(db, session_id) == before
+
+
+@pytest.mark.parametrize("with_generation", [False, True])
+def test_the_first_authorisation_needs_begin_send(store, with_generation):
+    with store.write() as db:
+        session_id, message_id, hold_id = _turn(db)
+        if with_generation:
+            assert chat.acquire_generation(db, message_id) == 1
+        chat.set_state(db, message_id, "sending", now=NOW)
+        changes = db.total_changes
+        assert chat.authorise(db, message_id, 8) is None
+        assert db.total_changes == changes
+        assert chat.transcript(db, session_id)[-1].host_requests == 0
+        assert _authorisations(db, hold_id) == []
+
+
+def test_authorise_rejects_a_stale_generation(store):
+    with store.write() as db:
+        session_id, message_id, hold_id = _started(db)
+        db.execute("UPDATE sessions SET generation = 2 WHERE id = ?", (session_id,))
+        changes = db.total_changes
+        assert chat.authorise(db, message_id, 8) is None
+        assert db.total_changes == changes
+        assert _authorisations(db, hold_id) == [(1, 0)]
+
+
+def test_authorise_counts_while_streaming(store):
+    with store.write() as db:
+        _, message_id, hold_id = _started(db)
+        chat.append_text(db, message_id, "Part", now=NOW)
+        assert chat.authorise(db, message_id, 8) == 2
+        assert _authorisations(db, hold_id) == [(1, 0), (2, 0)]
+
+
+def test_a_delta_on_a_message_that_is_not_answering_writes_nothing(store):
+    with store.write() as db:
+        session_id, message_id, _ = _turn(db)
+        changes = db.total_changes
+        with pytest.raises(ValueError):
+            chat.append_text(db, message_id, "early", now=NOW)
+        assert db.total_changes == changes
+        assert chat.acquire_generation(db, message_id) == 1
+        assert chat.begin_send(db, message_id, 1, 8, now=NOW) is True
+        chat.set_state(db, message_id, "complete", now=NOW)
+        changes = db.total_changes
+        with pytest.raises(ValueError):
+            chat.append_text(db, message_id, "late", now=NOW)
+        assert db.total_changes == changes
+        assert chat.transcript(db, session_id)[-1].body == ""
+
+
+@pytest.mark.parametrize("published_id", [None, "s1"])
+def test_publish_after_the_first_send_changes_nothing(store, published_id):
+    with store.write() as db:
+        session_id, message_id, _ = _turn(db)
+        assert chat.acquire_generation(db, message_id) == 1
+        if published_id is not None:
+            assert chat.publish_sdk_session(db, message_id, 1, "s1") is True
+        assert chat.begin_send(db, message_id, 1, 8, now=NOW) is True
+        changes = db.total_changes
+        assert chat.publish_sdk_session(db, message_id, 1, "late") is False
+        assert db.total_changes == changes
+        assert chat.session(db, session_id).sdk_session_id == published_id
+
+
 def test_authorise_after_a_stop_request_changes_no_row(store):
     with store.write() as db:
         session_id, message_id, hold_id = _started(db)
@@ -252,6 +333,7 @@ def test_stop_and_authorise_from_two_threads(store):
         with store.write() as db:
             return chat.authorise(db, message_id, 8)
 
+    order_counts = {(1, None): 0, (2, 2): 0}
     with ThreadPoolExecutor(max_workers=2) as pool:
         for _ in range(100):
             with store.write() as db:
@@ -260,7 +342,8 @@ def test_stop_and_authorise_from_two_threads(store):
             stop_result = pool.submit(stop, session_id, ready)
             release_result = pool.submit(release, message_id, ready)
             outcome = (stop_result.result(timeout=WAIT), release_result.result(timeout=WAIT))
-            assert outcome in {(1, None), (2, 2)}
+            assert outcome in order_counts, order_counts
+            order_counts[outcome] += 1
             # The Stop transaction saw exactly the authorisations that committed before it.
             with store.read() as db:
                 message = chat.transcript(db, session_id)[-1]
