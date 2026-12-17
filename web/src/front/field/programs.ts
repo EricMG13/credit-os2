@@ -6,20 +6,33 @@ export const DOT_VERTEX = `#version 300 es
 precision highp float;
 layout(location=0) in vec4 a;
 layout(location=1) in float r;
-uniform vec2 R; uniform vec2 P; uniform float t, c, dpr;
+layout(location=2) in vec4 b;
+uniform vec2 R; uniform vec2 P; uniform float t, c, dpr, m; uniform vec4 A, B;
 out float L;
 out float W;
-const float WAVES = 1.2, SPEED = .14, CREST = .7;
+// A dot's light under a figure's settings k = (head, waves, speed, crest): beyond the head it is dim, and a
+// wave of extra light runs along the phase. A phase below zero stands still.
+vec2 light(vec4 p, vec4 k){
+  if (p.w < 0.) return vec2(p.z*(.86 + .14*sin(t*.9 + r*40.)), 0.);
+  float lit = mix(.2, 1., 1. - smoothstep(k.x, k.x + .02, p.w));
+  float away = (fract(p.w*k.y - t*k.z) - .5)*7.;
+  float crest = exp(-(away*away))*k.w*step(p.w, k.x + .02);
+  return vec2(p.z*lit*(1. + crest*.5), crest);
+}
 void main(){
-  float away = (fract(a.w*WAVES - t*SPEED) - .5)*7.;
-  float crest = a.w < 0. ? 0. : exp(-(away*away))*CREST;
-  L = a.w < 0. ? a.z*(.86 + .14*sin(t*.9 + r*40.)) : a.z*(1. + crest*.5);
-  W = crest;
-  vec2 d = a.xy - P;
+  // Each dot leaves for its place in the next figure a little after its neighbours, by its own hash r.
+  float e = clamp(m*1.6 - .6*r, 0., 1.);
+  e = e*e*(3. - 2.*e);
+  vec2 p = mix(a.xy, b.xy, e);
+  p += sin(e*3.14159)*vec2(sin(a.y*.011 + r*5. + t*.4), cos(a.x*.009 + r*4. - t*.3))*c*13.*(.35 + r);
+  vec2 q = mix(light(a, A), light(b, B), e);
+  L = q.x;
+  W = q.y;
+  vec2 d = p - P;
   L *= 1. + exp(-dot(d, d)/(c*c*240.))*.55;
   // A dot with no light is sent out of the clip volume; a point size of 0 is undefined.
   if (L < .004) { gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; return; }
-  gl_Position = vec4(a.x/R.x*2. - 1., 1. - a.y/R.y*2., 0., 1.);
+  gl_Position = vec4(p.x/R.x*2. - 1., 1. - p.y/R.y*2., 0., 1.);
   gl_PointSize = c*sqrt(clamp(L, 0., 1.25))*1.06*dpr;
 }`;
 
@@ -49,7 +62,7 @@ export const SYMBOL_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp int;
 uniform vec2 u_resolution; uniform vec2 u_mouse; uniform vec3 u_box;
-uniform float u_settle, u_t, u_sweep;
+uniform float u_settle, u_t, u_sweep, u_hero;
 out vec4 o;
 uint mix32(uint x){ x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 float h(ivec2 cell){ uvec2 u = uvec2(cell + 1073741824); return float(mix32((u.x*73856093u) ^ (u.y*19349663u)) >> 8)/16777216.; }
@@ -89,5 +102,5 @@ void main(){
   float b = 1. - smoothstep(rad - .07, rad + .07, dd); float idle = 1. - smoothstep(.05, .12, dd);
   col = mix(bg, vec3(.45,.68,1.), max(b*step(.02, lum), idle*.16));
   col = mix(col, vec3(.961,.969,.984), smoothstep(.72, 1., u_sweep));
-  col += (h(ivec2(fc)) - .5)*.012; o = vec4(col, 1.);
+  col += (h(ivec2(fc)) - .5)*.012; o = vec4(col, 1.)*u_hero;
 }`;
