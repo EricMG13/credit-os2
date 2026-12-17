@@ -578,7 +578,9 @@ async function checkCalendarRegister(panel, capture) {
     await row.getByRole("button", { name: "Show sources for Synthetic note" }).count(),
     1,
   );
-  const expected = ["Scheduled — matures", "Wall"];
+  // The register draws the written relevance "Wall" as "Maturity wall" (Calendar.tsx eventDisplay,
+  // b4cef728e, kept by Calendar.auditFollowups.test.tsx), so the cell reads the reader's wording.
+  const expected = ["Scheduled — matures", "Maturity wall"];
   const fields = await row.getByRole("cell").evaluateAll(
     (cells, expected) =>
       cells.flatMap((cell) => {
