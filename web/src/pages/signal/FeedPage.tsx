@@ -153,17 +153,16 @@ function FeedHeader({
 function matchesOfflineFilters(
   entry: FeedEntry,
   windowFilter: SignalWindow | null,
-  marketFilter: SignalMarketName | null,
+  market: { tag: string; phrase: RegExp } | null,
 ): boolean {
-  if (windowFilter === null && marketFilter === null) return true;
+  if (windowFilter === null && market === null) return true;
   if (entry.kind === "digest") return false;
   const { story } = entry;
-  if (marketFilter !== null) {
-    const target = marketFilter.toLowerCase();
+  if (market !== null) {
     const hit =
-      story.tags.some((tag) => tag.toLowerCase() === target) ||
-      story.headline.toLowerCase().includes(target) ||
-      (story.summary ?? "").toLowerCase().includes(target);
+      story.tags.some((tag) => tag.toLowerCase() === market.tag) ||
+      market.phrase.test(story.headline) ||
+      market.phrase.test(story.summary ?? "");
     if (!hit) return false;
   }
   if (windowFilter === "1W" && story.time !== null) {
@@ -191,8 +190,13 @@ function visible(
   { kind, needle: query, windowFilter, marketFilter, issuerId }: FeedFilters,
 ): FeedEntry[] {
   const needle = query.toLowerCase();
+  // The market choices are fixed labels. Match a whole phrase so CLOs does not match “close”.
+  const market =
+    marketFilter === null
+      ? null
+      : { tag: marketFilter.toLowerCase(), phrase: new RegExp(`\\b${marketFilter}\\b`, "iu") };
   return entries.filter((entry) => {
-    if (!matchesOfflineFilters(entry, windowFilter, marketFilter)) return false;
+    if (!matchesOfflineFilters(entry, windowFilter, market)) return false;
     if (entry.kind === "digest") return kind === "all" && needle === "" && issuerId === null;
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;

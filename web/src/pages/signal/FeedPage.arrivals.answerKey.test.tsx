@@ -161,7 +161,7 @@ it.each([false, true])(
     showLive(latestRoute);
     await screen.findByRole("heading", { name: corvane, level: 2 });
     if (filtered) {
-      press("1Y");
+      chooseFeedOption("Time window", "1Y");
       await screen.findByText("1 matching");
     }
     expect(marked(expectList([corvane]))).toEqual([]);
@@ -206,7 +206,7 @@ it("appends each filtered page in response order with no marks and preserves the
   server.replies.set(request(next), () => filteredPage([oldest], 3));
   showLive(latestRoute);
   await screen.findByRole("heading", { name: corvane, level: 2 });
-  press("1Y");
+  chooseFeedOption("Time window", "1Y");
   const button = await screen.findByRole("button", { name: "Load more" });
   activate(button);
   await screen.findByRole("heading", { name: older.title, level: 2 });
