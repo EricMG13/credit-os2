@@ -127,9 +127,7 @@ it("U21 Briefings associates the selected saved definition with its Run action",
   const server = serve(currentWith());
   server.replies.set(LIST, () => Response.json({ briefings: [record, focused] }));
   server.replies.set(DETAIL, details);
-  server.replies.set("GET /signal/api/briefings/22", () =>
-    Response.json({ ...focused, runs: [] }),
-  );
+  server.replies.set("GET /signal/api/briefings/22", () => Response.json({ ...focused, runs: [] }));
   const runRequest = "POST /signal/api/briefings/22/run";
   server.replies.set(runRequest, () =>
     Response.json({
@@ -145,7 +143,10 @@ it("U21 Briefings associates the selected saved definition with its Run action",
     }),
   );
   showLive("#/signal/main/briefings");
-  await within(await screen.findByRole("region", { name: "Briefing run details" })).findByRole("heading", { name: /^Desk Market Brief$/u });
+  await within(await screen.findByRole("region", { name: "Briefing run details" })).findByRole(
+    "heading",
+    { name: /^Desk Market Brief$/u },
+  );
   const choice = saved().getByRole("button", { name: /^Refinancing Research/u });
   expect(within(choice).getByText("Refinancing Research", { exact: true })).toBeVisible();
   fireEvent.click(choice);
@@ -165,9 +166,11 @@ it("U21 Briefings associates the selected saved definition with its Run action",
   expect(result).toHaveTextContent(/Focused Research\b.*\bDesk all/u);
   expect.soft(active.queryByText(/How has refinancing changed\?/u)).toBeVisible();
   expect.soft(active.queryByText(/\bLeveraged Loans\b/u)).toBeVisible();
-  expect.soft(result).toHaveTextContent(
-    /(?:2026-11-01|1 Nov(?:ember)? 2026|Nov(?:ember)? 1,? 2026).*?(?:2026-11-30|30 Nov(?:ember)? 2026|Nov(?:ember)? 30,? 2026)|1\s*[–-]\s*30 Nov(?:ember)? 2026|Nov(?:ember)? 1\s*[–-]\s*30,? 2026/u,
-  );
+  expect
+    .soft(result)
+    .toHaveTextContent(
+      /(?:2026-11-01|1 Nov(?:ember)? 2026|Nov(?:ember)? 1,? 2026).*?(?:2026-11-30|30 Nov(?:ember)? 2026|Nov(?:ember)? 30,? 2026)|1\s*[–-]\s*30 Nov(?:ember)? 2026|Nov(?:ember)? 1\s*[–-]\s*30,? 2026/u,
+    );
   const searchLabel = active.queryByText(/^Public (?:web )?(?:search|sources)$/iu);
   expect.soft(searchLabel).toBeVisible();
   expect.soft(searchLabel?.nextElementSibling).toHaveTextContent(/^(?:on|included|enabled|yes)$/iu);

@@ -41,11 +41,7 @@ export function scopeLabel(kind: BriefingScopeKind): string {
   return SCOPE_OPTIONS.find((opt) => opt.value === kind)?.label ?? kind;
 }
 
-export function BriefingComposer({
-  onCreated,
-}: {
-  onCreated: (created: BriefingRecord) => void;
-}) {
+export function BriefingComposer({ onCreated }: { onCreated: (created: BriefingRecord) => void }) {
   const briefingErrorText = useBriefingErrorText();
   const webCheckId = useId();
   const fromDateId = useId();
