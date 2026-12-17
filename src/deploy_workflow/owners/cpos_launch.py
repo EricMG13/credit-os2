@@ -4031,8 +4031,8 @@ def _parser() -> argparse.ArgumentParser:
         "--parallel-modules",
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
-        help="at most N independent modules in flight at once (waiting requests count in host "
-        f"mode). Defaults to {MODULE_WIDTH}, or {HOST_MODULE_WIDTH} in host mode. "
+        help=f"default {MODULE_WIDTH} (one at a time), or {HOST_MODULE_WIDTH} in host mode. "
+        "At most N independent modules in flight at once (waiting requests count in host mode). "
         f"{PARALLEL_VARIABLE} overrides the default when no flag is given. "
         "Widths above one have yet to be tested against a live provider",
     )
