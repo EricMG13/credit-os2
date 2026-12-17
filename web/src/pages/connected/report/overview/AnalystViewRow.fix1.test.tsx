@@ -1,0 +1,66 @@
+// Task 6 fix round 1 (F2): a refused write shows the generic request-failure sentence, never
+// the service's raw error code.
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { InputsReply } from "../../iq/api";
+import { AnalystViewRow } from "./AnalystViewRow";
+
+vi.mock("../../iq/api", async (original) => ({
+  ...(await original<typeof import("../../iq/api")>()),
+  useIqInputs: () => true,
+}));
+
+const empty: InputsReply = {
+  run: { folder: "P2", asOf: "2025-09-30", latest: true },
+  canWrite: true,
+  canNote: true,
+  notes: [],
+  withdrawn: [],
+  reviewed: [],
+};
+const generic = "The request failed. Try again.";
+
+function serve(code: string) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/auth/me") {
+        const account = { id: 1, display_name: "Z", profile_type: "analyst" };
+        return Promise.resolve(Response.json({ account }));
+      }
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(empty));
+      return Promise.resolve(Response.json({ error: code }, { status: 403 }));
+    }),
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a refused write", () => {
+  it("shows the generic sentence for Reviewed, not the code", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serve("forbidden");
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewed" }));
+    expect(await screen.findByText(generic)).toBeVisible();
+    expect(screen.queryByText(/forbidden/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the typed note and shows the generic sentence, not the code", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serve("invalid_note");
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Spoke to management" } });
+    fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(generic)).toBeVisible();
+    expect(screen.queryByText(/invalid_note/)).not.toBeInTheDocument();
+    expect(dialog.getByLabelText("Note")).toHaveValue("Spoke to management");
+  });
+});
