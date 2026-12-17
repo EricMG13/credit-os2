@@ -33,7 +33,7 @@ const GLOSSARY = [
   {
     term: "Pathways",
     detail:
-      "Pre-configured analytical scopes (Lite, Full, Deep, or Purpose pathways such as Earnings Update or Relative Value) with distinct module lists and spending caps.",
+      "Pre-configured analytical scopes (Lite, Full, Deep, or Purpose pathways such as Earnings Update or Relative Value) with distinct module lists.",
   },
   {
     term: "Not assessable",
@@ -86,8 +86,7 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     {
       id: "help-run",
       title: "Prepare an issuer run",
-      keywords:
-        "start run submit pathway spending cap review run activity resume stopped files preview",
+      keywords: "start run submit pathway review run activity resume stopped files preview",
       render: () => (
         <div className="grid gap-3">
           {readOnly && (
@@ -107,12 +106,12 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
               , name the issuer and add its source documents.
             </li>
             <li>
-              Choose the purpose and pathway, add context, then select Review run. Check the
-              summary, spending cap and any limits that need a decision.
+              Choose the purpose and pathway, add context, then select Review run. Check the summary
+              and any limits that need a decision.
             </li>
             <li>
-              Approve the summary, select Submit and confirm. A live run can spend up to the
-              reviewed cap. A no-cost test makes no paid provider calls.
+              Approve the summary, select Submit and confirm. A live run calls the configured model
+              provider. A no-cost test makes no paid provider calls.
             </li>
             <li>
               {readOnly ? (
