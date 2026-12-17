@@ -102,6 +102,7 @@ it("defaults to Issuers with R/F/C/M/S chips, issues 368/428/outage, empty-reaso
   expect(tab("Evidence Hub")).not.toHaveAttribute("aria-controls");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(container.textContent).not.toMatch(/\bCP-[0-9A-Z]+\b|Ridge_10Q\.pdf|WhDeck\.pptx/);
+  fireEvent.click(btn("Status & schedule"));
   tone(ridge, "Report: Delivered (Full credit assessment)", "green");
   tone(ridge, "Forecast: Published model available", "green");
   tone(ridge, "Signal unavailable", "unavailable");
