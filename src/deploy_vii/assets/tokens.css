@@ -24,8 +24,8 @@
   --rb-font-text: 'Red Hat Text', system-ui, sans-serif;
   --rb-font-mono: 'Red Hat Mono', ui-monospace, monospace;
   --rb-fs-page: 20px; --rb-fs-call: 16px; --rb-fs-issuer: 15px;
-  --rb-fs-body: 13.5px; --rb-fs-table: 12px; --rb-fs-label: 11px;
-  --rb-fs-micro: 10.5px; --rb-lh-body: 1.5; --rb-lh-table: 1.45;
+  --rb-fs-body: 13.5px; --rb-fs-table: 12px; --rb-fs-label: 12px;
+  --rb-fs-micro: 12px; --rb-lh-body: 1.5; --rb-lh-table: 1.45;
   /* space */
   --rb-s-1: 4px; --rb-s-2: 6px; --rb-s-3: 8px; --rb-s-4: 10px;
   --rb-s-5: 12px; --rb-s-6: 18px; --rb-s-7: 24px;
