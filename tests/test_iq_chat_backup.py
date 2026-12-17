@@ -1,7 +1,10 @@
 """Acceptance examples for the verified copy before the IQ chat migration."""
 
+import errno
+import logging
 import os
 import sqlite3
+import stat
 from contextlib import closing
 from datetime import UTC, datetime
 from stat import S_IMODE
@@ -202,3 +205,128 @@ def test_copy_runs_while_another_connection_holds_the_write_lock(live, mode):
 
         assert installer.in_transaction
         assert _digests(backup) == _digests(live)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Simulates the Windows FlushFileBuffers rule")
+def test_the_copy_never_fsyncs_a_read_only_handle(live, monkeypatch):
+    import fcntl
+
+    real_fsync = os.fsync
+
+    def windows_fsync(fd):
+        mode = os.fstat(fd).st_mode
+        if stat.S_ISREG(mode) and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY:
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", windows_fsync)
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        backup = verified_copy(live)
+        assert verified_copy(live) == backup
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sync")
+def test_verified_copy_syncs_on_windows(live):
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        backup = verified_copy(live)
+        assert _read(backup, "SELECT text FROM inputs") == [("Spoke to management",)]
+
+
+def test_a_wal_header_backup_is_refused_without_new_files(live):
+    backup = verified_copy(live)
+    _write(backup, "PRAGMA journal_mode = WAL")
+    assert not backup.with_name(backup.name + "-wal").exists()
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        before = set(live.parent.iterdir())
+        with pytest.raises(CopyFailed):
+            verified_copy(live)
+        assert set(live.parent.iterdir()) == before
+
+
+def test_refusing_a_wal_mode_backup_adds_no_file(live):
+    backup = live.with_name(BACKUP)
+    backup.write_bytes(live.read_bytes())
+    backup.chmod(0o600)
+    assert backup.read_bytes()[18:20] == b"\x02\x02"
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        before = set(live.parent.iterdir())
+        _assert_refused_and_unchanged(live, backup)
+        assert set(live.parent.iterdir()) == before
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_a_backup_sidecar_prevents_linking(live, monkeypatch, suffix):
+    sidecar = live.with_name(BACKUP + suffix)
+    sidecar.write_bytes(b"Existing sidecar")
+    linked = []
+    real_link = os.link
+
+    def link(source, destination):
+        linked.append(destination)
+        real_link(source, destination)
+
+    monkeypatch.setattr(os, "link", link)
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        before = set(live.parent.iterdir())
+        with pytest.raises(CopyFailed):
+            verified_copy(live)
+        assert not linked
+        assert set(live.parent.iterdir()) == before
+        assert sidecar.read_bytes() == b"Existing sidecar"
+
+
+def test_a_copy_failure_is_logged_without_the_path(live, monkeypatch, caplog):
+    def fail(*_args):
+        raise OSError(errno.ENOSPC, "No space left on device", str(live))
+
+    monkeypatch.setattr(os, "link", fail)
+    with caplog.at_level(logging.DEBUG), pytest.raises(CopyFailed) as failure:
+        verified_copy(live)
+
+    assert any("OSError" in r.getMessage() or "ENOSPC" in r.getMessage() for r in caplog.records)
+    assert all(
+        str(live) not in r.getMessage() and live.name not in r.getMessage() for r in caplog.records
+    )
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert str(errno.ENOSPC) in record.getMessage()
+    assert "No space left on device" not in record.getMessage()
+    assert record.exc_info is None
+    assert failure.value.__suppress_context__
+
+
+def test_transient_unlink_failure_leaves_no_stage(live, monkeypatch):
+    real_unlink = type(live).unlink
+    failed = False
+
+    def unlink(path, *args, **kwargs):
+        nonlocal failed
+        if path.name.startswith(f".{BACKUP}-") and not failed:
+            failed = True
+            raise PermissionError("temporary sharing violation")
+        return real_unlink(path, *args, **kwargs)
+
+    with closing(sqlite3.connect(live)) as installer, installer:
+        installer.execute("BEGIN IMMEDIATE")
+        before = set(live.parent.iterdir())
+        monkeypatch.setattr(type(live), "unlink", unlink)
+        with pytest.raises(CopyFailed):
+            verified_copy(live)
+        assert failed
+        assert set(live.parent.iterdir()) == before
+
+
+def test_copy_includes_rows_still_in_the_wal(live):
+    with closing(sqlite3.connect(live)) as installer:
+        installer.execute("UPDATE inputs SET text = 'Only in the WAL' WHERE id = 1")
+        installer.commit()
+        assert live.with_name(live.name + "-wal").stat().st_size > 0
+        installer.execute("BEGIN IMMEDIATE")
+        backup = verified_copy(live)
+        assert _read(backup, "SELECT id, text FROM inputs") == [(1, "Only in the WAL")]
+        installer.rollback()
