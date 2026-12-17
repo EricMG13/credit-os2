@@ -900,6 +900,15 @@ def _run_git(
     )
 
 
+BASE_REFS = ("origin/main", "origin/iq/all")
+
+
+def _ref_sha(root: Path, ref: str) -> str | None:
+    """Lower-case SHA a ref resolves to, or None when it does not resolve."""
+    result = _run_git(root, "rev-parse", "--verify", "--quiet", ref, check=False)
+    return result.stdout.strip().lower() if result.returncode == 0 else None
+
+
 def validate_worktree(cwd: Path, approved_base: str, *, coordinator_only: bool = False) -> Path:
     if re.fullmatch(r"[a-fA-F0-9]{40,64}", approved_base) is None:
         raise ValueError("approved base must be a full Git object ID")
@@ -941,11 +950,10 @@ def validate_worktree(cwd: Path, approved_base: str, *, coordinator_only: bool =
     ).resolve()
     if common_dir != coordinator_common:
         raise ValueError("worker worktree does not share the coordinator's Credit OS2 repository")
-    current_base = subprocess.check_output(
-        ["git", "-C", str(root), "rev-parse", "--verify", "origin/main"], text=True
-    ).strip()
-    if current_base.lower() != approved_base.lower():
-        raise ValueError("origin/main moved after the approved base was recorded")
+    if approved_base.lower() not in {_ref_sha(root, ref) for ref in BASE_REFS}:
+        raise ValueError(
+            "origin/main moved after the approved base was recorded, and it is not origin/iq/all"
+        )
     worktrees = subprocess.check_output(
         ["git", "-C", str(root), "worktree", "list", "--porcelain"], text=True
     )
