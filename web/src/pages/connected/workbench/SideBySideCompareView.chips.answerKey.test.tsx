@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function compare() {
+function compare(onEntityTrace?: (id: string) => void) {
   const requests: CompareRequest[] = [];
   const columns: ComparePayload["columns"] = [
     { ...rows[0], isBenchmark: true, deltaVsBenchmark: {} },
@@ -31,7 +31,11 @@ function compare() {
         schemaVersion: 2,
         snapshotRevision: revision,
         warnings: [],
-        data: { columns: columns.filter(({ key }) => request.ids.includes(key)) },
+        data: {
+          columns: columns.filter(({ key }) => request.ids.includes(key)).map((column) =>
+            onEntityTrace ? { ...column, traceId: `own-entity-${column.key}` } : column,
+          ),
+        },
       }),
     );
   });
@@ -46,9 +50,9 @@ function compare() {
       reloadRevision={() => {
         throw new Error("The pinned snapshot must not be reloaded");
       }}
-      onTrace={() => {
+      onTrace={onEntityTrace ?? (() => {
         throw new Error("An entity chip must not open the trace drawer");
-      }}
+      })}
       periodKey={null}
       revisionPending={false}
     />,
@@ -100,4 +104,21 @@ it("keeps the exact Delta Trace operands behind a closed disclosure button", asy
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   expect(cell.getByText("2 − 1 = 1", { exact: true })).toBeVisible();
+});
+
+it("U14-C03 exposes one labelled trace per entity and retains the field delta proof", async () => {
+  const touched = vi.fn();
+  compare(touched);
+  const table = within(await screen.findByRole("table", { name: "Side-by-side comparison" }));
+  expect(table.queryAllByRole("button", { name: /^Trace$/u })).toHaveLength(0);
+  for (const [name, key] of [["Alpha Telecom", "alpha"], ["Beta Telecom", "beta"], ["Gamma Telecom", "gamma"]]) {
+    const trace = table.getByRole("button", { name: new RegExp(`(?:Trace|sources).*${name}|${name}.*(?:Trace|sources)`, "i") });
+    fireEvent.click(trace);
+    expect(touched).toHaveBeenLastCalledWith(`own-entity-${key}`);
+  }
+  expect(touched.mock.calls).toEqual([["own-entity-alpha"], ["own-entity-beta"], ["own-entity-gamma"]]);
+  const row = within(table.getByRole("row", { name: /^Credit score/u }));
+  const beta = within(row.getByRole("cell", { name: /^2.*Δ vs Benchmark/u }));
+  fireEvent.click(beta.getByRole("button", { name: /^Delta Trace$/u }));
+  expect(beta.getByText("2 − 1 = 1", { exact: true })).toBeVisible();
 });

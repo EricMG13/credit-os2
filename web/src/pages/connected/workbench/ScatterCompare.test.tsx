@@ -130,13 +130,14 @@ const loans = [
   tranche(2, { "Loan Name": "SYN2 TL B 1L USD", "Loan Type": "B1" }),
   tranche(3, { "Loan Name": null, "Loan Type": "B" }),
 ];
-const renderCompare = () => {
+const renderCompare = (onTrace = vi.fn(), traceId?: string) => {
   const compared = loans.slice(0, 2).map((t, i) => ({
     ...t,
     isBenchmark: false,
     deltaVsBenchmark: {},
     rv: { ...t.rv, ...desk },
     creditScore: i,
+    traceId,
   }));
   const envelope = {
     data: { columns: compared },
@@ -152,7 +153,7 @@ const renderCompare = () => {
       {...view}
       context={{ scope: { kind: "all" }, recommendationReference: { kind: "none" } }}
       selectedKeys={new Set(loans.map((t) => t.key))}
-      onTrace={vi.fn()}
+      onTrace={onTrace}
       revisionPending={false}
     />,
   );
@@ -173,4 +174,18 @@ it("AK-C1: the compare view draws Loan name and none of the desk columns", async
   expect(screen.getByRole("rowheader", { name: "Loan name" })).toBeVisible();
   expect(screen.queryAllByRole("rowheader", { name: /^Desk / })).toEqual([]);
   expect(screen.queryByText(/RICH|Sector\+Rtg/)).toBeNull();
+});
+
+it("uses one header Trace when two named tranches carry the same issuer evidence", async () => {
+  const onTrace = vi.fn();
+  renderCompare(onTrace, "issuer-syn1");
+  const table = within(await screen.findByRole("table", { name: "Side-by-side comparison" }));
+  const trace = table.getByRole("button", { name: /^Trace for/u });
+  expect(trace).toHaveAccessibleName(
+    "Trace for Syn 1 · SYN1 TL B 1L USD · 2031-11-15 · Tranche 1, " +
+      "Syn 1 · SYN2 TL B 1L USD · 2031-11-15 · Tranche 2",
+  );
+  expect(trace.closest("th")).toHaveAttribute("scope", "col");
+  fireEvent.click(trace);
+  expect(onTrace).toHaveBeenCalledExactlyOnceWith("issuer-syn1");
 });

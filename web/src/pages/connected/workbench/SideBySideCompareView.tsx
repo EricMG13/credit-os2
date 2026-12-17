@@ -8,6 +8,7 @@ import {
 } from "react";
 import { RemovableChips } from "@/components/kit/Chip";
 import { Expanding } from "@/components/kit/Expanding";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -119,10 +120,8 @@ export function SideBySideCompareView(props: Props) {
       const shown = grid.screenerCell(row, field, effectiveRatioPeriod(row, field.id, pk));
       const currency = mode === "instruments" && field.id === "currency";
       const text = currency ? serviceText(String(grid.instrumentCurrency(row) ?? "–")) : shown.text;
-      const trace =
-        row.traceId && pillButton("Trace", { onClick: onTrace.bind(null, row.traceId) });
       const delta = deltaCell(row, benchmark, field, pk);
-      return h("td", { key: row.key }, text, " ", delta, trace);
+      return h("td", { key: row.key }, text, " ", delta);
     });
     return h("tr", { key: field.id }, h("th", { scope: "row" }, field.label), cells);
   };
@@ -135,12 +134,34 @@ export function SideBySideCompareView(props: Props) {
     const fields = expanded ? columns.filter((f) => theme(f.group) === name) : [];
     return h("tbody", { key: name }, head, fields.map(fieldRow));
   });
-  const headers = result.map(({ key, isBenchmark }) => {
+  const headers = result.map(({ key, isBenchmark, traceId }, index) => {
     const name = label(key);
     const onClick = pin.bind(null, isBenchmark ? null : key);
     const attrs = { "aria-label": `Benchmark ${name}`, "aria-pressed": isBenchmark, onClick };
     const action = pillButton(isBenchmark ? "Benchmark" : "Pin benchmark", attrs);
-    return h("th", { key, scope: "col" }, name, " ", action);
+    // Tranches can share the same underlying issuer Trace. Name all columns it serves.
+    const trace =
+      traceId &&
+      result.findIndex((row) => row.traceId === traceId) === index && (
+        <TraceButton
+          label={`Trace for ${result
+            .filter((row) => row.traceId === traceId)
+            .map((row) => label(row.key))
+            .join(", ")}`}
+          open={() => {
+            onTrace(traceId);
+          }}
+        />
+      );
+    return (
+      <th key={key} scope="col">
+        <div className="flex items-center gap-1.5">
+          <span>{name}</span>
+          {action}
+          {trace}
+        </div>
+      </th>
+    );
   });
   const chips = ids.map((key) => ({
     key,
