@@ -19,7 +19,9 @@ export function useRecommendationReview(folder: string, available: boolean) {
       if (!available) return;
       const url = `/connected/deliverables/${encodeURIComponent(folder)}/recommendation-review.json`;
       const response = await fetch(url, { cache: "no-store", signal });
-      if (!response.ok) throw new Error(`Recommendation review read failed (${response.status})`);
+      if (!response.ok) {
+        throw new Error(`Recommendation review read failed (${String(response.status)})`);
+      }
       const review = (await response.json()) as Review | null;
       if (!review || !Array.isArray(review.contradictions)) {
         throw new Error("Invalid recommendation review");

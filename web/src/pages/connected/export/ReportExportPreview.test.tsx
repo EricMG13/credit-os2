@@ -540,7 +540,9 @@ async function snapshotTileWithReview(reply: () => Response) {
   });
   const tile = entry.closest("li");
   if (!tile) throw new Error("Credit Snapshot is missing its deliverable tile");
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith(reviewPath, expect.anything()));
+  await waitFor(() => {
+    expect(fetch).toHaveBeenCalledWith(reviewPath, expect.anything());
+  });
   expect(entry).toHaveAttribute("href", `/connected/deliverables/${folder}/credit-snapshot.html`);
   return within(tile);
 }
