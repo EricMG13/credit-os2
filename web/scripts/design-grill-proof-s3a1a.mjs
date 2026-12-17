@@ -107,7 +107,9 @@ export async function checkDesignGrillCustomPicker({ context, endpoint, artifact
       );
       assert.equal(await fitsViewport(page), true);
       assert.equal(
-        await page.getByRole("region", { name: "Estimated from earlier runs", exact: true }).count(),
+        await page
+          .getByRole("region", { name: "Estimated from earlier runs", exact: true })
+          .count(),
         0,
       );
       assert.doesNotMatch(
