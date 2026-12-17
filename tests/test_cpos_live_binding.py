@@ -16,6 +16,7 @@ from test_cpos_parallel import Case
 from deploy_workflow.model.adapter import LiveAdapter
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.handoff import HandoffExecutor
+from deploy_workflow.owners import cpos
 from deploy_workflow.owners.cpos import run_comparison, run_handoffs
 
 MODE = "cpos_execution_mode: live mode requires the bounded live executor"
@@ -121,3 +122,24 @@ def test_a_correctly_bound_live_executor_passes_the_binding_checks(case, tmp_pat
         run(manifest, directory, execute=execute, check=case.check)
     assert text in str(refused.value)
     assert not any(m in str(refused.value) for m in (MODE, BINDING, ROUTE))
+
+
+@pytest.mark.parametrize(
+    ("entry", "model"), [("handoffs", cpos.HandoffPlan), ("comparison", cpos.ComparisonPlan)]
+)
+def test_live_plan_enforces_the_lite_ceiling(case, tmp_path, entry, model):
+    plan = json.loads(_manifest(case, entry, "live-provider").read_text())
+    plan["run"]["pathway"] = "lite_credit_assessment"
+    with pytest.raises(ValueError, match=r"lite_credit_assessment.*20"):
+        model.model_validate_json(json.dumps(plan))
+    plan["provider_cap_usd"] = "15"
+    allowed = model.model_validate_json(json.dumps(plan))
+    assert allowed.provider_cap_usd == Decimal(15)
+
+    # A preconstructed plan and equal executor cap must still hit the pathway ceiling.
+    over_cap = allowed.model_copy(update={"provider_cap_usd": Decimal(25)})
+    execute = HandoffExecutor(
+        tmp_path / "live", adapter=_FakeCopilot(), cap_usd=Decimal(25), check=case.check
+    )
+    with pytest.raises(ValueError, match=r"lite_credit_assessment.*20"):
+        cpos._live_binding(over_cap, execute, tmp_path, case.check)
