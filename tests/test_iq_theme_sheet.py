@@ -428,3 +428,14 @@ def test_r3_unknown_evidence_period_kind_synthetic_regression():
     c11 = evidence("c11", Q_LEVERAGE, kind="YTD")
     sheet = build([C1], REFERENCE, [P, Q], [C01, c11], ["id:p"])
     assert sheet.unranked == (Unranked(Q, (Reason(0, "period_kind_differs"),)),)
+
+
+def test_cr_direction_and_year_are_integrity_faults_synthetic_regression():
+    """code-review nits, synthetic regression"""
+    criterion = Criterion("net leverage", "x", "LTM", "lower")
+    with pytest.raises(ValueError, match="^invalid criterion direction$"):
+        build([criterion], REFERENCE, [P, P], [C01], ["id:p"])
+    with pytest.raises(ValueError, match="^invalid quarter$"):
+        Quarter("2026", 3)
+    with pytest.raises(ValueError, match="^invalid quarter$"):
+        Quarter(True, 3)
