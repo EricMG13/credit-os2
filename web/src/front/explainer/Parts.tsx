@@ -19,22 +19,18 @@ function partLabels(layout?: Dims) {
   const stage = layout && stageGeo(layout);
   const changeLabel = (index: number) => CHANGE_LABELS[index < 2 ? 0 : 1];
   const rowY = (index: number) =>
-    stage &&
-    layout &&
-    stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
+    stage && stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
   return [
     <>
       <span style={stage && { left: stage.x + 14, top: stage.y - 4 }}>{SPREAD}</span>
-      <span style={stage && { right: layout?.margin, top: stage.y + stage.h + 12 }}>
-        {LEVERAGE}
-      </span>
+      <span style={stage && { right: layout.margin, top: stage.y + stage.h + 12 }}>{LEVERAGE}</span>
     </>,
     ISSUERS.map((issuer, index) => (
       <div key={issuer}>
         <span style={stage && { left: stage.x, top: rowY(index) }}>{issuer}</span>{" "}
         <span
           className={index < 2 ? "changed" : undefined}
-          style={stage && { right: layout?.margin, top: rowY(index) }}
+          style={stage && { right: layout.margin, top: rowY(index) }}
         >
           {changeLabel(index)}
         </span>
@@ -43,12 +39,11 @@ function partLabels(layout?: Dims) {
     <>
       {SIGNAL_NAMES.map((name, index) => {
         const [x, y] = at(SIGNAL_SOURCES, index);
-        const style: CSSProperties | undefined = stage &&
-          layout && {
-            [index < 3 ? "left" : "right"]:
-              index < 3 ? stage.x + x * stage.w + 22 : layout.width - stage.x - x * stage.w + 22,
-            top: stage.y + y * stage.h + at([-34, -34, 14, -34, -42, 14], index),
-          };
+        const style: CSSProperties | undefined = stage && {
+          [index < 3 ? "left" : "right"]:
+            index < 3 ? stage.x + x * stage.w + 22 : layout.width - stage.x - x * stage.w + 22,
+          top: stage.y + y * stage.h + at([-34, -34, 14, -34, -42, 14], index),
+        };
         return (
           <span key={name} style={style}>
             {name}
