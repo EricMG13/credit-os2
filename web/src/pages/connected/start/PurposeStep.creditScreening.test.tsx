@@ -5,7 +5,7 @@ import type { IntakeView } from "./intake";
 
 afterEach(cleanup);
 
-it("offers the credit screening card with its question, a USD 10 cap and no module code", () => {
+it("offers credit screening with its question, duration, modules and no cap or code", () => {
   const view = {
     caps: { credit_screening: "10" },
     run: { pathway: "credit_screening", run_type: "research", case_kind: "public" },
@@ -26,7 +26,10 @@ it("offers the credit screening card with its question, a USD 10 cap and no modu
   expect(card).toHaveTextContent(
     "Which financial, credit, liquidity, market and legal points matter most, and where is a full assessment needed?",
   );
-  expect(within(card).getByText("Cap USD 10.00")).toBeInTheDocument();
+  const duration = within(card).getByText("Not yet timed");
+  expect(duration).toHaveClass("text-text-small-strong", "tabular-nums");
+  expect(duration.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   expect(within(card).getByText("5 base modules")).toBeInTheDocument();
-  expect(card.textContent).not.toMatch(/CP-/);
+  expect(card.textContent).not.toMatch(/CP-|USD|Cap/i);
+  expect(card.querySelector("[data-part=cap-track], [data-part=depth]")).toBeNull();
 });
