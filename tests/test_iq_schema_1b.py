@@ -209,6 +209,30 @@ def test_sec_files_origin_is_json_and_unique_by_name(db: sqlite3.Connection) -> 
     assert [tuple(row) for row in rows] == [(1, 10), (2, 11)]
 
 
+@pytest.mark.parametrize(
+    "origin",
+    ['{"name":"one.htm","name":"two.htm"}', '{"name":"a.htm"}\x00junk'],
+    ids=["duplicate-name", "nul-tail"],
+)
+def test_sec_files_rejects_ambiguous_origin(db: sqlite3.Connection, origin: str) -> None:
+    first = _ROWS["sec_files"]
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert(db, "sec_files", {**first, "origin": origin})
+    _insert(db, "sec_files", {**first, "origin": '{"name":"a.htm"}'})
+    assert db.execute("SELECT origin FROM sec_files").fetchone()[0] == '{"name":"a.htm"}'
+
+
+@pytest.mark.parametrize("audited", [False, True], ids=["no-audit", "complete-audit"])
+def test_mcp_server_cannot_be_inserted_removed(db: sqlite3.Connection, audited: bool) -> None:
+    first = _ROWS["mcp_servers"]
+    removed = {**first, "state": "removed"}
+    if audited:
+        removed.update(removed_by=3, removed_at=_NOW, removed_reason="Example reason")
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert(db, "mcp_servers", removed)
+    assert db.execute("SELECT * FROM mcp_servers").fetchone() is None
+
+
 def test_mcp_server_allows_only_an_audited_removal(db: sqlite3.Connection) -> None:
     first = _ROWS["mcp_servers"]
     with pytest.raises(sqlite3.IntegrityError):
@@ -222,6 +246,7 @@ def test_mcp_server_allows_only_an_audited_removal(db: sqlite3.Connection) -> No
         f"{removal}, approved_at = '2026-12-17T09:01:00+00:00'",
         f"state = 'removed', rev = 0, {audit}",
         "state = 'removed', rev = 2",
+        "state = 'removed', rev = 2, removed_by = 3, removed_at = :now",
     ):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(f"UPDATE mcp_servers SET {assignment} WHERE id = 1", {"now": _NOW})

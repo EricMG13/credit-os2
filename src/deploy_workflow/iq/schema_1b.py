@@ -190,7 +190,7 @@ CREATE TABLE sec_files (
     id INTEGER PRIMARY KEY NOT NULL,
     session_id INTEGER NOT NULL,
     origin TEXT NOT NULL CHECK (
-        CASE WHEN typeof(origin) = 'text' AND json_valid(origin)
+        CASE WHEN typeof(origin) = 'text' AND instr(origin, char(0)) = 0 AND json_valid(origin)
             THEN json_type(origin, '$.name') IS 'text'
             ELSE 0
         END
@@ -199,15 +199,18 @@ CREATE TABLE sec_files (
 """,
         """
 CREATE TRIGGER sec_files_no_replacement BEFORE INSERT ON sec_files
-WHEN EXISTS (
-    SELECT 1 FROM sec_files
-    WHERE id = NEW.id OR (
-        session_id = NEW.session_id AND json_extract(origin, '$.name') =
-            CASE WHEN json_valid(NEW.origin) THEN json_extract(NEW.origin, '$.name') END
-    )
-)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'duplicate origin name') WHERE (
+        SELECT count(*) FROM json_each(CASE WHEN json_valid(NEW.origin) THEN NEW.origin END)
+        WHERE key = 'name'
+    ) > 1;
+    SELECT RAISE(ABORT, 'row already exists') WHERE EXISTS (
+        SELECT 1 FROM sec_files
+        WHERE id = NEW.id OR (
+            session_id = NEW.session_id AND json_extract(origin, '$.name') =
+                CASE WHEN json_valid(NEW.origin) THEN json_extract(NEW.origin, '$.name') END
+        )
+    );
 END;
 """,
         indexes=(
@@ -232,16 +235,19 @@ CREATE TABLE mcp_servers (
     removed_at TEXT,
     removed_reason TEXT,
     CHECK (
-        state <> 'approved'
-        OR (removed_by IS NULL AND removed_at IS NULL AND removed_reason IS NULL)
+        (state = 'approved' AND removed_by IS NULL AND removed_at IS NULL
+            AND removed_reason IS NULL)
+        OR (state = 'removed' AND removed_by IS NOT NULL AND removed_at IS NOT NULL
+            AND removed_reason IS NOT NULL)
     )
 );
 """,
         """
 CREATE TRIGGER mcp_servers_no_replacement BEFORE INSERT ON mcp_servers
-WHEN EXISTS (SELECT 1 FROM mcp_servers WHERE id = NEW.id OR name = NEW.name)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'new server must be approved') WHERE NEW.state <> 'approved';
+    SELECT RAISE(ABORT, 'row already exists')
+    WHERE EXISTS (SELECT 1 FROM mcp_servers WHERE id = NEW.id OR name = NEW.name);
 END;
 """,
         # An UPDATE OR REPLACE must not be able to evict another server either.
