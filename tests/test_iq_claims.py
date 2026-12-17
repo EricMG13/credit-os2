@@ -348,7 +348,6 @@ def test_content_digest_refuses_a_foreign_inventory():
             content_digest(sheet, inventory)
 
 
-# Fix round 1
 def test_content_digest_refuses_equal_claims_with_different_serializations():
     claim = Accepted("a1", "Sponsor support is firm", 1)
     sheet = Sheet(None, ("Outlook",), (claim,), "")
