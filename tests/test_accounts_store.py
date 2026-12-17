@@ -80,12 +80,10 @@ def test_tables_and_meta(tmp_path: Path) -> None:
         "devices",
         "invites",
         "meta",
-        "passcodes",
-        "registration_attempts",
         "sessions",
         "sign_in_attempts",
     ]
-    assert _meta(db, "schema_version") == "3"
+    assert _meta(db, "schema_version") == "4"
     h = _meta(db, "schema_hash")
     assert len(h) == 64 and h == h.lower() and all(c in "0123456789abcdef" for c in h)
     db.close()
@@ -94,14 +92,12 @@ def test_tables_and_meta(tmp_path: Path) -> None:
 def test_reopen(tmp_path: Path) -> None:
     open_db(tmp_path).close()
     db = open_db(tmp_path)
-    assert _meta(db, "schema_version") == "3"
+    assert _meta(db, "schema_version") == "4"
     assert _tables(db) == [
         "accounts",
         "devices",
         "invites",
         "meta",
-        "passcodes",
-        "registration_attempts",
         "sessions",
         "sign_in_attempts",
     ]
@@ -110,13 +106,13 @@ def test_reopen(tmp_path: Path) -> None:
 
 def test_later_version_refused(tmp_path: Path) -> None:
     db = open_db(tmp_path)
-    db.execute("UPDATE meta SET value='4' WHERE key='schema_version'")
+    db.execute("UPDATE meta SET value='5' WHERE key='schema_version'")
     db.commit()
     db.close()
     with pytest.raises(StoreError) as err:
         open_db(tmp_path)
     assert "accounts.db" in str(err.value)
-    assert "later than this build's 3" in str(err.value)
+    assert "later than this build's 4" in str(err.value)
 
 
 def test_other_build_refused(tmp_path: Path) -> None:
@@ -138,8 +134,6 @@ def test_raw_constraints(tmp_path: Path) -> None:
     )
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(ins, ("k", "n", "owner"))
-    with pytest.raises(sqlite3.IntegrityError):
-        db.execute("INSERT INTO passcodes VALUES ('reader', x'00', x'00', 'x')")
     db.execute(ins, ("k", "n", "reader"))
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(ins, ("k", "n2", "reader"))
@@ -252,7 +246,7 @@ def test_concurrent_first_open(tmp_path: Path) -> None:
         for t in threads:
             t.join()
         assert errors == []
-        assert results == ["3"] * 4
+        assert results == ["4"] * 4
 
 
 # ---- accounts ----

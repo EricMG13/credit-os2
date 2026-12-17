@@ -74,9 +74,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
         },
         503,
       );
-      const { container } = render(
-        <AccountSettings signIn readOnly={false} signal profileRevision={0} />,
-      );
+      const { container } = render(<AccountSettings signIn readOnly={false} signal />);
       expect(await screen.findByText(/review the summary before you submit/i)).toBeVisible();
       if (profile === "admin") {
         expect(screen.getByRole("link", { name: "View AI settings" })).toBeVisible();

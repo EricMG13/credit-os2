@@ -103,7 +103,7 @@ function startField(moving: HTMLCanvasElement, flat: HTMLCanvasElement, onSwept:
     moving.height = Math.floor(size.height * size.ratio);
     drawing = createDrawing(context, size.width, size.height);
     // A new drawing starts on the symbol: put it on the figure the page is at.
-    drawing?.setScene(picture.scene, picture.step, true);
+    drawing?.setScene(picture.scene, picture.step, true, !reduced);
     return drawing !== null;
   };
   const current = () => drawing;

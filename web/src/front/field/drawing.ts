@@ -18,9 +18,9 @@ export interface Drawing {
   draw(frame: Frame): void;
   /**
    * Show another figure, lit as at `step` of its chapter. The dots move to it over MORPH_SECONDS, or at once
-   * when `instant`. The same figure at another step only changes the light, which follows over time.
+   * when `instant`. A drawing rebuilt for moving frames can place the figure instantly and keep its fill moving.
    */
-  setScene(scene: SceneName, step?: number, instant?: boolean): void;
+  setScene(scene: SceneName, step?: number, instant?: boolean, moving?: boolean): void;
   dispose(): void;
 }
 
@@ -29,6 +29,10 @@ const CURRENT_START = 4; // the currents are already mid-flow at the first frame
 const MORPH_SECONDS = 1.1;
 // How quickly the lit part of a figure follows a step, per second.
 const LIGHT_RATE = 4;
+const RUNS_FILL_RATE = 0.13;
+const RUNS_CYCLE = 1.25; // Hold once filled before starting the next cycle.
+// Reserve the tenth figure-sized buffer for the dots caught during an interrupted morph.
+const FIGURE_CACHE_LIMIT = 9;
 const unit = (value: number) => Math.min(Math.max(value, 0), 1);
 // A dot that stands still (a phase below zero) shines at about this share of its light, the shimmer's mean.
 const STILL_LIGHT = 0.86;
@@ -38,10 +42,12 @@ const smooth = (from: number, to: number, value: number) => {
   return k * k * (3 - 2 * k);
 };
 /** A dot's light under a figure's settings, as the dot program works it out without the running wave. */
-const shown = (strength: number, phase: number, [head]: Light) =>
-  phase < 0
-    ? strength * STILL_LIGHT
-    : strength * (0.2 + 0.8 * (1 - smooth(head, head + 0.02, phase)));
+const shown = (strength: number, phase: number, [head, , , crest]: Light) => {
+  if (phase < 0) return strength * STILL_LIGHT;
+  const filled =
+    crest === 0 ? Number(phase <= Math.fround(head)) : 1 - smooth(head, head + 0.02, phase);
+  return strength * (0.2 + 0.8 * filled);
+};
 
 interface Morph {
   /** The dots where the morph set off, and where they are going. */
@@ -136,6 +142,10 @@ export function createDrawing(
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   };
+  const overwrite = (buffer: WebGLBuffer, data: Float32Array) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  };
   const aim = (buffer: WebGLBuffer, place: number, size: number) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(place);
@@ -159,6 +169,7 @@ export function createDrawing(
   // follows the step.
   let to: SceneName = "symbol";
   let toBuffer = first;
+  let fromBuffer = first;
   // The dots of the figure the morph set off from and of the one it goes to (the same until a morph), and
   // the buffer that holds the dots caught part way through one, made when first needed.
   let toData = shownDots("symbol", width, height);
@@ -170,15 +181,27 @@ export function createDrawing(
   let lightFrom: Light = calm;
   let lightTo: Light = calm;
   let head = calm[0];
+  let runsMoving = false;
   let lastSeconds = 0;
   const lightNow = (): Light => [head, lightTo[1], lightTo[2], lightTo[3]];
-  // The buffer of a figure, made on first use; null where the context cannot make one.
+  // The buffer of a figure, made on first use or recycled from an inactive scene when the cache is full.
   const figure = (scene: SceneName) => {
     const known = figures.get(scene);
     if (known) return known;
+    const data = shownDots(scene, width, height);
+    if (figures.size === FIGURE_CACHE_LIMIT) {
+      for (const [previous, buffer] of figures) {
+        if (buffer === fromBuffer || buffer === toBuffer) continue;
+        overwrite(buffer, data);
+        figures.delete(previous);
+        figures.set(scene, buffer);
+        return buffer;
+      }
+      throw new Error("The figure cache has no inactive buffer");
+    }
     const made = gl.createBuffer() as WebGLBuffer | null;
     if (made) {
-      upload(made, shownDots(scene, width, height));
+      upload(made, data);
       figures.set(scene, made);
     }
     return made;
@@ -189,6 +212,7 @@ export function createDrawing(
   const origin = (instant: boolean, buffer: WebGLBuffer, data: Float32Array) => {
     if (instant) return { buffer, data };
     if (progress < 1) {
+      const hadParked = parked !== null;
       parked ??= gl.createBuffer() as WebGLBuffer | null;
       if (parked) {
         const here = caught({
@@ -200,7 +224,8 @@ export function createDrawing(
           height,
           lights: [lightFrom, lightNow()],
         });
-        upload(parked, here);
+        if (hadParked) overwrite(parked, here);
+        else upload(parked, here);
         return { buffer: parked, data: here };
       }
     }
@@ -232,7 +257,8 @@ export function createDrawing(
         progress = unit((seconds - startedAt) / MORPH_SECONDS);
       }
       const dt = Math.min(Math.max(seconds - lastSeconds, 0), 0.1);
-      head += (lightTo[0] - head) * (1 - Math.exp(-dt * LIGHT_RATE));
+      if (runsMoving) head = (seconds * RUNS_FILL_RATE) % RUNS_CYCLE;
+      else head += (lightTo[0] - head) * (1 - Math.exp(-dt * LIGHT_RATE));
       lastSeconds = seconds;
 
       gl.useProgram(dots);
@@ -260,7 +286,7 @@ export function createDrawing(
       gl.uniform1f(onSymbol("u_sweep"), sweep);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
-    setScene(scene, step = 0, instant = false) {
+    setScene(scene, step = 0, instant = false, moving = !instant) {
       const buffer = figure(scene);
       if (!buffer) return;
       const next = sceneLight({ scene, step });
@@ -273,6 +299,7 @@ export function createDrawing(
         aim(buffer, 2, 4);
         gl.bindVertexArray(null);
         fromData = start.data;
+        fromBuffer = start.buffer;
         toData = data;
         to = scene;
         toBuffer = buffer;
@@ -281,6 +308,7 @@ export function createDrawing(
         head = next[0];
       }
       lightTo = next;
+      runsMoving = scene === "runs" && moving;
       if (instant) head = next[0];
     },
     dispose() {

@@ -10,16 +10,17 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+import test_auth_admin_accounts
 import test_auth_gate
+from test_auth_admin_accounts import Browser
 from test_auth_gate import INSIDE, _refused, cookie, mint, send
-from test_auth_routes import _begin_flow, _callback_request
 
 import react_frontend
 from deploy_workflow.accounts import store
 from deploy_workflow.run_start import service
 from react_frontend import Server, auth_gate
 
-pytest_plugins = ("test_auth_routes",)
+app = test_auth_admin_accounts.app
 
 # The gate module's fixtures, bound to this module only: registering it as a plugin would let its
 # ``root`` replace ``inbox_fixtures.root`` for every later test in a whole-suite run.
@@ -61,13 +62,16 @@ def test_a_request_with_no_cookie_and_the_store_gone_gets_the_usual_answer(
     assert not (accounts_dir / "accounts.db").exists()
 
 
-def test_the_callback_with_the_store_gone_is_a_500_and_makes_no_store(
-    app: tuple[Any, ...],
+def test_sign_in_with_the_store_gone_is_a_500_and_makes_no_store(
+    app: tuple[Browser, Path, Path],
 ) -> None:
-    browser, provider, accounts_dir, _, _, _ = app
-    flow, callback, _ = _begin_flow(browser, provider)
+    browser, accounts_dir, _ = app
     _delete_store(accounts_dir)
-    status, _, _ = _callback_request(browser, flow, callback)
+    status, _, _ = browser.request(
+        "POST",
+        "/auth/sign-in",
+        body=b'{"email":"reader@example.org","passcode":"example-passcode"}',
+    )
     assert status == 500
     assert not (accounts_dir / "accounts.db").exists()
 
@@ -85,7 +89,7 @@ def test_every_request_opener_passes_create_false(
 
     monkeypatch.setattr("react_frontend.auth_gate.store.open_db", recording)
     assert send(on, "/auth/me", cookies=cookie(token))[0] == 200
-    assert seen == [{"create": False}]
+    assert seen == [{"create": False}, {"create": False}]
 
 
 # S2-7: a quoted or escaped cookie is no session ------------------------------------------------
@@ -227,10 +231,13 @@ def test_each_pair_of_failing_start_up_checks_reports_the_first(
     if not kwargs["root_missing"]:
         root.mkdir()
     folder = root / "store" if kwargs["accounts_dir"] == "under" else kwargs["accounts_dir"]
-    with pytest.raises(error) as caught:
-        react_frontend._accounts_folder(
-            root, sign_in=True, accounts_dir=folder, preview=kwargs["preview"]
-        )
+    with (
+        pytest.raises(error) as caught,
+        react_frontend.make_server(
+            root, sign_in=True, accounts_dir=folder, read_only=kwargs["preview"], environ={}
+        ),
+    ):
+        pytest.fail("the incompatible start succeeded")
     assert str(caught.value) == text
 
 

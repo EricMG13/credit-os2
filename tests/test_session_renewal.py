@@ -1,6 +1,6 @@
 """The renewed session cookie on the running service (K3a.4), over HTTP and over HTTPS.
 
-The application's own server runs behind the test-only switch with a session whose times the test
+The application's own server runs with a session whose times the test
 sets back. Expected values are written here; ``SESSION_LENGTH`` is read, never restated. No
 network beyond the test's own localhost server.
 """
@@ -38,7 +38,7 @@ OWN_LENGTH = int(sessions.SESSION_LENGTH.total_seconds())
 
 @contextmanager
 def running(
-    accounts_dir: Path, tmp_path: Path, environ: dict[str, str], *, switch: bool = True
+    accounts_dir: Path, tmp_path: Path, environ: dict[str, str], *, local_user: str | None = None
 ) -> Iterator[Server]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
@@ -53,9 +53,8 @@ def running(
             Path(root),
             web=web,
             environ=environ,
-            sign_in=True,
             accounts_dir=accounts_dir,
-            **({"passcode_routes": True} if switch else {}),  # the keyword exists only once built
+            local_user=local_user,
         ) as server,
     ):
         thread = threading.Thread(target=server.serve_forever)
@@ -341,8 +340,8 @@ def test_a_failed_refresh_still_answers_and_logs_one_warning_without_the_token(
     assert hashlib.sha256(token.encode()).hexdigest() not in text
 
 
-def test_with_the_switch_off_nothing_is_renewed(accounts_dir: Path, tmp_path: Path) -> None:
-    with running(accounts_dir, tmp_path, {}, switch=False) as server:
+def test_local_user_mode_does_not_renew_sessions(accounts_dir: Path, tmp_path: Path) -> None:
+    with running(accounts_dir, tmp_path, {}, local_user="Local Admin") as server:
         token = stale(accounts_dir)
         before = row_of(accounts_dir, token)
         status, headers, _ = ask(server, token)
@@ -351,11 +350,11 @@ def test_with_the_switch_off_nothing_is_renewed(accounts_dir: Path, tmp_path: Pa
         assert row_of(accounts_dir, token) == before
 
 
-def test_with_the_switch_off_an_https_origin_without_entra_stops_the_start(
-    accounts_dir: Path, tmp_path: Path
-) -> None:
+def test_local_user_mode_refuses_the_https_origin(accounts_dir: Path, tmp_path: Path) -> None:
     with (
         pytest.raises(ValueError),
-        running(accounts_dir, tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": ORIGIN}, switch=False),
+        running(
+            accounts_dir, tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": ORIGIN}, local_user="Local Admin"
+        ),
     ):
         pytest.fail("the server started")

@@ -3,48 +3,25 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime
 from http.client import HTTPConnection
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from auth_provider import LoopbackIdentityProvider
-from test_auth_routes import (
-    ADMIN_PASSCODE,
-    ANALYST_PASSCODE,
-    Browser,
-    _assert_no_auth_material,
-    _flow_key,
-    _session_token,
-)
+import test_auth_admin_accounts
+from account_fixtures import get_or_make_account, make_account
+from test_auth_admin_accounts import Browser, assert_no_auth_material, sign_in
 from test_run_start_service import answers_for
 
 from deploy_workflow.accounts import store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
-
-pytest_plugins = ("test_auth_routes",)
 from react_frontend.auth_gate import COOKIE
 
-_APP_ROOTS: list[Path] = []
-
-
-@pytest.fixture(autouse=True)
-def _capture_app_root(monkeypatch):
-    import tempfile
-
-    original = tempfile.mkdtemp
-    _APP_ROOTS.clear()
-
-    def record_root(*args, **kwargs):
-        result = original(*args, **kwargs)
-        if kwargs.get("prefix") == "s3root-":
-            _APP_ROOTS.append(Path(result))
-        return result
-
-    monkeypatch.setattr(tempfile, "mkdtemp", record_root)
+app = test_auth_admin_accounts.app
 
 
 @pytest.fixture(autouse=True)
@@ -75,43 +52,40 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[int, int, int, bytes | None]]:
 
 def _reader_session(
     browser: Browser,
-    provider: LoopbackIdentityProvider,
     accounts_dir: Path,
     *,
     name_parts: tuple[str, str] | None = None,
 ) -> str:
-    status, _, headers = browser.request("GET", "/auth/start")
-    assert status == 302
-    auth_uri = urlsplit(headers["Location"])
-    flow = _flow_key(headers)
-    state = parse_qs(auth_uri.query, strict_parsing=True)["state"][0]
-    provider.expect_flow(
-        state=state,
-        redirect_uri=f"http://localhost:{browser.port}/auth/callback",
-        include_session_state=True,
-        name_parts=name_parts if name_parts is not None else (None, None),
+    given, family = name_parts if name_parts is not None else (None, None)
+    with closing(store.open_db(accounts_dir)) as db:
+        reader = make_account(
+            db,
+            " ".join(name_parts) if name_parts else "Unnamed",
+            "reader@example.org",
+            now=datetime.now(UTC),
+            given_name=given,
+            family_name=family,
+        )
+    assert reader.id == 1 and reader.profile_type == "reader"
+    return sign_in(browser, reader.email)
+
+
+def _promote(browser: Browser, accounts_dir: Path, cookie: str, role: str) -> str:
+    with closing(store.open_db(accounts_dir)) as db:
+        admin = get_or_make_account(
+            db, "Support Admin", "admin@example.org", "admin", now=datetime.now(UTC)
+        )
+    admin_token = sign_in(browser, admin.email)
+    status, body, _ = browser.request(
+        "POST",
+        "/auth/accounts/1/profile-type",
+        cookie=f"{COOKIE}={admin_token}",
+        body=json.dumps({"profile_type": role}).encode(),
     )
-    connection = HTTPConnection("127.0.0.1", auth_uri.port, timeout=10)
-    try:
-        connection.request("GET", f"{auth_uri.path}?{auth_uri.query}")
-        response = connection.getresponse()
-        assert response.status == 302
-        callback = urlsplit(response.getheader("Location"))
-    finally:
-        connection.close()
-    status, _, headers = browser.request(
-        "GET",
-        f"{callback.path}?{callback.query}",
-        cookie=f"credit_os_signin_flow={flow}",
-    )
-    assert status == 303
-    token = _session_token(headers)
-    db = store.open_db(accounts_dir)
-    try:
-        account = store.account_by_id(db, 1)
-        assert account is not None and account.profile_type == "reader"
-    finally:
-        db.close()
+    assert status == 200 and json.loads(body)["account"]["profile_type"] == role
+    token = sign_in(browser, "reader@example.org", cookie)
+    assert f"{COOKIE}={token}" != cookie
+    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
     return token
 
 
@@ -140,19 +114,11 @@ def _signed_json_request(
         connection.close()
 
 
-def _authorized_submission(browser: Browser, accounts_dir: Path, cookie: str) -> tuple[str, str]:
-    promoted, body, promo_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=cookie,
-        body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
-    )
-    assert promoted == 200 and json.loads(body)["account"]["profile_type"] == "analyst"
-    rotated_token = _session_token(promo_headers)
-    rotated_cookie = f"{COOKIE}={rotated_token}"
-    assert rotated_cookie != cookie
-    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
-    cookie = rotated_cookie
+def _authorized_submission(
+    browser: Browser, accounts_dir: Path, root: Path, cookie: str
+) -> tuple[str, str]:
+    rotated_token = _promote(browser, accounts_dir, cookie, "analyst")
+    cookie = f"{COOKIE}={rotated_token}"
     status, body, _ = browser.request("GET", "/connected/context", cookie=cookie)
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": True, "analyst_name": "Eric G"}
@@ -182,7 +148,7 @@ def _authorized_submission(browser: Browser, accounts_dir: Path, cookie: str) ->
         {"answers": answers_for(submitted_by="Forged X"), "digest": summary["digest"]},
     )
     assert status == 200 and submitted["status"] == "queued"
-    records = runs.load_all(Layout(_APP_ROOTS[-1]))
+    records = runs.load_all(Layout(root))
     assert len(records) == 1
     assert records[0].account_id == 1 and records[0].submitted_by == "Eric G"
     return sid, rotated_token
@@ -214,16 +180,16 @@ def _reader_denials(browser: Browser, cookie: str, sid: str) -> None:
 def test_reader_can_open_start_context_but_all_exact_preparation_pairs_are_denied(
     app, caplog
 ) -> None:
-    browser, provider, accounts_dir, _, _, _ = app
+    browser, accounts_dir, root = app
     caplog.set_level("DEBUG")
-    token = _reader_session(browser, provider, accounts_dir, name_parts=("Eric", "Green"))
+    token = _reader_session(browser, accounts_dir, name_parts=("Eric", "Green"))
     cookie = f"{COOKIE}={token}"
     assert browser.request("GET", "/start", cookie=cookie)[0] == 200
     status, body, _ = browser.request("GET", "/connected/context", cookie=cookie)
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": False, "analyst_name": None}
 
-    _, rotated_token = _authorized_submission(browser, accounts_dir, cookie)
+    _, rotated_token = _authorized_submission(browser, accounts_dir, root, cookie)
     cookie = f"{COOKIE}={rotated_token}"
     status, body, _ = browser.request("POST", "/api/submissions", cookie=cookie)
     assert status == 200
@@ -251,33 +217,21 @@ def test_reader_can_open_start_context_but_all_exact_preparation_pairs_are_denie
     assert status == 200
     assert json.loads(body)["run_access"] == {"can_prepare": False, "analyst_name": None}
 
-    root = _APP_ROOTS[-1]
     before = _tree_snapshot(root)
     _reader_denials(browser, cookie, sid)
     assert _tree_snapshot(root) == before
     assert (root / "_engine" / "uploads" / sid / "issued").is_file()
     assert browser.request("GET", f"/api/submissions/{sid}/reading/", cookie=cookie)[0] == 404
     assert browser.request("GET", "/api/reference-portfolios", cookie=cookie)[0] == 200
-    _assert_no_auth_material(
-        caplog, provider, accounts_dir, (token, rotated_token, ANALYST_PASSCODE)
-    )
+    assert_no_auth_material(caplog, accounts_dir, token, rotated_token)
 
 
 def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
-    browser, provider, accounts_dir, _, _, _ = app
+    browser, accounts_dir, root = app
     caplog.set_level("DEBUG")
-    token = _reader_session(browser, provider, accounts_dir)
+    token = _reader_session(browser, accounts_dir)
     cookie = f"{COOKIE}={token}"
-    status, body, promo_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=cookie,
-        body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
-    )
-    assert status == 200 and json.loads(body)["account"]["profile_type"] == "analyst"
-    analyst_token = _session_token(promo_headers)
-    assert analyst_token != token
-    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    analyst_token = _promote(browser, accounts_dir, cookie, "analyst")
     cookie = f"{COOKIE}={analyst_token}"
     status, body, _ = browser.request("GET", "/connected/context", cookie=cookie)
     assert status == 200
@@ -307,16 +261,7 @@ def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
     )
     assert status == 400 and result == {"error": "an Admin must set your analyst name"}
 
-    status, body, admin_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=cookie,
-        body=json.dumps({"passcode": ADMIN_PASSCODE}).encode(),
-    )
-    assert status == 200 and json.loads(body)["account"]["profile_type"] == "admin"
-    admin_token = _session_token(admin_headers)
-    assert admin_token != analyst_token
-    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    admin_token = _promote(browser, accounts_dir, cookie, "admin")
     cookie = f"{COOKIE}={admin_token}"
     status, body, _ = browser.request(
         "POST",
@@ -340,30 +285,16 @@ def test_underivable_analyst_name_requires_admin_override(app, caplog) -> None:
         {"answers": answers, "digest": summary["digest"]},
     )
     assert status == 200 and submitted["status"] == "queued"
-    record = runs.load_all(Layout(_APP_ROOTS[-1]))[0]
+    record = runs.load_all(Layout(root))[0]
     assert record.account_id == 1 and record.submitted_by == "Eric MG"
-    _assert_no_auth_material(
-        caplog,
-        provider,
-        accounts_dir,
-        (token, analyst_token, admin_token, ANALYST_PASSCODE, ADMIN_PASSCODE),
-    )
+    assert_no_auth_material(caplog, accounts_dir, token, analyst_token, admin_token)
 
 
 def test_signed_submit_with_no_summary_is_a_400_that_moves_nothing(app) -> None:
-    browser, provider, accounts_dir, _, _, _ = app
-    token = _reader_session(browser, provider, accounts_dir, name_parts=("Eric", "Green"))
+    browser, accounts_dir, root = app
+    token = _reader_session(browser, accounts_dir, name_parts=("Eric", "Green"))
     cookie = f"{COOKIE}={token}"
-    status, body, promo_headers = browser.request(
-        "POST",
-        "/auth/passcode",
-        cookie=cookie,
-        body=json.dumps({"passcode": ANALYST_PASSCODE}).encode(),
-    )
-    assert status == 200
-    rotated = _session_token(promo_headers)
-    assert rotated != token
-    assert json.loads(browser.request("GET", "/auth/me", cookie=cookie)[1]) == {"account": None}
+    rotated = _promote(browser, accounts_dir, cookie, "analyst")
     cookie = f"{COOKIE}={rotated}"
     status, body, _ = browser.request("POST", "/api/submissions", cookie=cookie)
     sid = json.loads(body)["id"]
@@ -371,7 +302,6 @@ def test_signed_submit_with_no_summary_is_a_400_that_moves_nothing(app) -> None:
         "POST", f"/api/submissions/{sid}/files?name=source.txt", cookie=cookie, body=b"Revenue."
     )
     assert status == 200
-    root = _APP_ROOTS[-1]
     before = _tree_snapshot(root)
 
     status, refused = _signed_json_request(
@@ -394,9 +324,8 @@ def test_a_refused_reader_post_that_declares_a_body_closes_the_connection(app) -
     reply, so a 403 sent before any declared body is read leaves nothing to desynchronise."""
     import socket
 
-    browser, provider, accounts_dir, _, _, _ = app
-    token = _reader_session(browser, provider, accounts_dir)
-    root = _APP_ROOTS[-1]
+    browser, accounts_dir, root = app
+    token = _reader_session(browser, accounts_dir)
     before = _tree_snapshot(root)
     request = (
         "POST /api/submissions HTTP/1.1\r\n"

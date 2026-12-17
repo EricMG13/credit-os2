@@ -14,7 +14,9 @@ out float W;
 // wave of extra light runs along the phase. A phase below zero stands still.
 vec2 light(vec4 p, vec4 k){
   if (p.w < 0.) return vec2(p.z*(.86 + .14*sin(t*.9 + r*40.)), 0.);
-  float lit = mix(.2, 1., 1. - smoothstep(k.x, k.x + .02, p.w));
+  // The Runs fill has a sharp boundary and no traveling crest.
+  float filled = k.w == 0. ? step(p.w, k.x) : 1. - smoothstep(k.x, k.x + .02, p.w);
+  float lit = mix(.2, 1., filled);
   float away = (fract(p.w*k.y - t*k.z) - .5)*7.;
   float crest = exp(-(away*away))*k.w*step(p.w, k.x + .02);
   return vec2(p.z*lit*(1. + crest*.5), crest);
