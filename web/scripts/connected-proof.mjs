@@ -2416,7 +2416,16 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     path: path.join(artifacts, `${channel}-evidence.png`),
     fullPage: true,
   });
+  const beforeCoverage = publicationRequests.length;
   const coverage = await checkCoveragePage(page, service.endpoint, channel);
+  const initialReads = publicationRequests
+    .slice(beforeCoverage)
+    .filter((url) => url === "/connected/coverage/meta" || url === "/connected/coverage/query");
+  assert.deepEqual(
+    initialReads,
+    ["/connected/coverage/meta", "/connected/coverage/query"],
+    "The cold Coverage route reads metadata once and sends one initial query",
+  );
   const coverageMotion = await checkMotionProof(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(
@@ -2426,7 +2435,7 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   );
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
-    coverage,
+    coverage: { ...coverage, initial_reads: initialReads },
     motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
 }
@@ -2461,8 +2470,13 @@ async function checkCoveragePage(page, endpoint, channel) {
   const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
   assert.equal(metaResult.status(), 200, "Coverage metadata responds successfully");
   assert.equal(queryResult.status(), 200, "Coverage query responds successfully");
-  const { data: meta } = await metaResult.json();
+  const { data: meta, snapshotRevision } = await metaResult.json();
   const { data } = await queryResult.json();
+  assert.equal(
+    queryResult.request().postDataJSON().snapshotRevision,
+    snapshotRevision,
+    "The initial query uses the revision returned by Coverage metadata",
+  );
   const manifestResponse = await page.request.get(
     new URL("/connected-assets/source-provenance.json", endpoint).href,
   );

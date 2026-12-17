@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { splitClaim } from "./narrativeModel";
 import { ShapedNarrative } from "./ShapedNarrative";
 
@@ -236,6 +236,27 @@ describe("ShapedNarrative", () => {
       else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
       if (origScroll) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScroll);
       else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    }
+  });
+
+  it("renders an already-clamped short body without changing classes while measuring", () => {
+    const add = vi.spyOn(DOMTokenList.prototype, "add");
+    try {
+      const { container } = render(
+        <ShapedNarrative
+          lead="Short finding"
+          body="Liquidity covered the next maturity."
+          evidenceHref="#evidence/short-body"
+        />,
+      );
+      expect(container.querySelector("p.cs-narrative-body")).toHaveClass(
+        "line-clamp-3",
+        "print:line-clamp-none",
+      );
+      expect(add).not.toHaveBeenCalledWith("line-clamp-3");
+      expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    } finally {
+      add.mockRestore();
     }
   });
 
