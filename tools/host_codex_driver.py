@@ -36,7 +36,10 @@ MAX_CANDIDATES = 1000
 MAX_BLOCKS = 4
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
-REQUEST_CLOSING = "Write the answer as UTF-8 Markdown at the Answer path, then run the same command."
+REQUEST_CLOSING = (
+    "Write the answer as UTF-8 Markdown at the Answer path, "
+    "then run the same command."
+)
 NAMED_FILE = re.compile(r"(.+?) sha256 ([0-9a-f]{64}) at (.+)")
 HANDOFF_PATH = re.compile(
     rf"requests/({MODULE.pattern})/[0-9a-f]{{64}}/([1-9][0-9]*)\.response\.md"
@@ -2125,6 +2128,15 @@ def _validate_manifest_tasks(
     return tasks
 
 
+def _waiting_modules(lines: Sequence[str]) -> list[str]:
+    modules = _one(lines, "Modules:").split(", ")
+    if "CP-8" in modules:
+        raise ValueError(CP8_REFUSAL)
+    if not all(MODULE.fullmatch(module) for module in modules):
+        raise ValueError("invalid launcher Modules: line")
+    return modules
+
+
 def _drive(args: argparse.Namespace) -> int:
     command = args.launcher[1:]
     if args.launcher[:1] != ["--"] or not command:
@@ -2157,11 +2169,7 @@ def _drive(args: argparse.Namespace) -> int:
         driver.log_launch(batch, launch.returncode, lines, run_directory=run_directory)
         if terminal:
             return launch.returncode
-        modules = _one(lines, "Modules:").split(", ")
-        if "CP-8" in modules:
-            raise ValueError(CP8_REFUSAL)
-        if not all(MODULE.fullmatch(module) for module in modules):
-            raise ValueError("invalid launcher Modules: line")
+        modules = _waiting_modules(lines)
         manifest = _absolute(_one(lines, "Manifest:"))
         directory = manifest.parent.resolve()
         if run_directory is not None and directory != run_directory:

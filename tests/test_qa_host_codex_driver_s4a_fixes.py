@@ -8,9 +8,8 @@ import time
 
 import pytest
 from test_qa_host_codex_driver import case as driver_case
-from test_qa_host_codex_driver_blocks import CLOSING
+from test_qa_host_codex_driver_blocks import CLOSING, readiness, request_block, waiting_step
 from test_qa_host_codex_driver_blocks import launcher as driver_launcher
-from test_qa_host_codex_driver_blocks import readiness, request_block, waiting_step
 
 from tools import host_codex_driver as driver
 
