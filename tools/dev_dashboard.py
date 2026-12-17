@@ -74,9 +74,8 @@ def run_selector(path: str, runs: list[sqlite3.Row], selected: str, blocked: boo
     )
     progress = "Run progress · launch rejected" if blocked else "Run progress"
     known = any(row["id"] == selected for row in runs)
-    refresh = (
-        f'<a class="button subtle" href="{address(path, run=selected)}">Refresh</a>' if known else ""
-    )
+    link = address(path, run=selected)
+    refresh = f'<a class="button subtle" href="{link}">Refresh</a>' if known else ""
     return f"""<form method="get" action="{path}" class="selector">
 <label for="run">Run</label>
 <select name="run" id="run">{options}</select>
@@ -87,7 +86,7 @@ def run_selector(path: str, runs: list[sqlite3.Row], selected: str, blocked: boo
 
 
 def summary_text(payload: dict[str, Any]) -> str:
-    """The recorded summary, choice or action; a note without one says so instead of showing JSON."""
+    """The recorded summary, choice or action, or a plain line instead of raw JSON."""
     if payload.get("summary") or payload.get("choice") or payload.get("action"):
         return decision_summary(payload)
     return "No summary recorded"
@@ -304,6 +303,7 @@ def progress_panel(path: str, report: dict[str, Any], activity: dict[str, Any]) 
 def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str, Any]) -> str:
     selected = next((item for item in report["decisions"] if item["id"] == chosen), None)
     spend = report["project_spend"]
+    loaded = stamp(int(datetime.now(UTC).timestamp()))
     return f"""<dl class="run-meta">
 <div><dt>Status</dt><dd id="run-state">
 {escape(report["state"]).title()} · Revision {report["revision"]}</dd></div>
@@ -313,7 +313,7 @@ def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str,
 </dl>
 <div class="dashboard">
 <section><h2>Decision queue</h2>
-<p class="queue-note">Loaded {stamp(int(datetime.now(UTC).timestamp()))}. This list is not refreshed by the progress updates; use Refresh.</p>{decision_queue(path, report, chosen)}</section>
+<p class="queue-note">Loaded {loaded}. Progress updates do not refresh this list; use Refresh.</p>{decision_queue(path, report, chosen)}</section>
 {decision_details(path, report["run"], selected)}
 </div>
 {progress_panel(path, report, activity)}"""
