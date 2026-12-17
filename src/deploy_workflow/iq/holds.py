@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import decimal
 from collections.abc import Callable
 from decimal import Decimal
 
@@ -19,6 +20,19 @@ MODELS = (
     "copilot-opus-medium",
     "copilot-opus-high",
 )
+_EXACT_CONTEXT = decimal.Context(
+    prec=decimal.MAX_PREC,
+    Emin=decimal.MIN_EMIN,
+    Emax=decimal.MAX_EMAX,
+    clamp=0,
+    traps=[
+        decimal.InvalidOperation,
+        decimal.DivisionByZero,
+        decimal.Overflow,
+        decimal.Inexact,
+        decimal.Rounded,
+    ],
+)
 
 
 class ModelUnavailable(ValueError):
@@ -34,9 +48,10 @@ def worst_case_call(config: str) -> Decimal:
     """Return the unrounded whole-context and output hold for one request."""
     _require_model(config)
     input_rate, output_rate = pricing.reservation_rates(config)
-    input_cost = (input_rate * CONTEXT_HELD).scaleb(-6)
-    output_cost = (output_rate * OUTPUT_HELD).scaleb(-6)
-    return input_cost + output_cost
+    with decimal.localcontext(_EXACT_CONTEXT):
+        input_cost = (input_rate * CONTEXT_HELD).scaleb(-6)
+        output_cost = (output_rate * OUTPUT_HELD).scaleb(-6)
+        return input_cost + output_cost
 
 
 def hold(
@@ -59,7 +74,8 @@ def hold(
         raise TypeError("call price must be a Decimal")
     if not price.is_finite() or price <= 0:
         raise ValueError("call price must be finite and positive")
-    return cap * allowance * price
+    with decimal.localcontext(_EXACT_CONTEXT):
+        return cap * allowance * price
 
 
 def ceiling(seat_prompt_tokens: int | None) -> int:
@@ -68,8 +84,8 @@ def ceiling(seat_prompt_tokens: int | None) -> int:
         return CONTEXT_HELD
     if isinstance(seat_prompt_tokens, bool) or not isinstance(seat_prompt_tokens, int):
         raise TypeError("seat prompt limit must be an integer")
-    if seat_prompt_tokens < 1:
-        raise ValueError("seat prompt limit must be positive")
+    if seat_prompt_tokens < 0:
+        raise ValueError("seat prompt limit must be non-negative")
     return min(CONTEXT_HELD, seat_prompt_tokens)
 
 
@@ -78,6 +94,6 @@ def fits(config: str, context_bytes: int, ceiling_tokens: int = CONTEXT_HELD) ->
     _require_model(config)
     if isinstance(ceiling_tokens, bool) or not isinstance(ceiling_tokens, int):
         raise TypeError("context ceiling must be an integer")
-    if ceiling_tokens < 1:
-        raise ValueError("context ceiling must be positive")
+    if ceiling_tokens < 0:
+        raise ValueError("context ceiling must be non-negative")
     return pricing.handoff_input_bound(config, context_bytes) <= ceiling_tokens
