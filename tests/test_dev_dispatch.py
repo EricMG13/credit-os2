@@ -354,7 +354,20 @@ def test_writer_rejects_origin_main_moving_after_approval(
             return current_sha
         return ""
 
+    def run_git(
+        _cwd: Path, *args: str, check: bool, timeout: int | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        shas = {
+            "refs/remotes/origin/main^{commit}": current_sha,
+            "refs/remotes/origin/iq/all^{commit}": "2123456789abcdef0123456789abcdef01234567",
+        }
+        sha = shas.get(args[-1])
+        return subprocess.CompletedProcess(
+            list(args), 0 if sha else 1, f"{sha}\n" if sha else "", ""
+        )
+
     monkeypatch.setattr(dev_dispatch.subprocess, "check_output", output)
+    monkeypatch.setattr(dev_dispatch, "_run_git", run_git)
     with pytest.raises(ValueError, match="origin/main moved"):
         dev_dispatch.validate_worktree(root, base_sha)
 
@@ -362,14 +375,16 @@ def test_writer_rejects_origin_main_moving_after_approval(
 _MAIN_SHA = "1123456789abcdef0123456789abcdef01234567"
 _IQ_ALL_SHA = "2123456789abcdef0123456789abcdef01234567"
 _OTHER_SHA = "3123456789abcdef0123456789abcdef01234567"
+_MAIN_REF = "refs/remotes/origin/main^{commit}"
+_IQ_ALL_REF = "refs/remotes/origin/iq/all^{commit}"
+_REFS = {_MAIN_REF: _MAIN_SHA, _IQ_ALL_REF: _IQ_ALL_SHA}
+_REFS_NO_IQ = {_MAIN_REF: _MAIN_SHA, _IQ_ALL_REF: None}
 
 
 def _patch_base_refs(
     monkeypatch: pytest.MonkeyPatch, root: Path, refs: dict[str, str | None]
 ) -> None:
     """Patch git so each ref resolves to its SHA, or fails (None); root is the primary worktree."""
-    import subprocess
-
     from tools import dev_dispatch
 
     def output(command: list[str], **_kwargs: object) -> str:
@@ -389,10 +404,14 @@ def _patch_base_refs(
         ref = args[-1]
         sha = refs.get(ref)
         if args[0] == "rev-parse" and ref in refs:
-            return subprocess.CompletedProcess(
+            result = subprocess.CompletedProcess(
                 list(args), 0 if sha else 1, f"{sha}\n" if sha else "", ""
             )
-        return subprocess.CompletedProcess(list(args), 1, "", "")
+        else:
+            result = subprocess.CompletedProcess(list(args), 1, "", "")
+        if check and result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, list(args), "", "")
+        return result
 
     monkeypatch.setattr(dev_dispatch.subprocess, "check_output", output)
     monkeypatch.setattr(dev_dispatch, "_run_git", run_git)
@@ -404,7 +423,7 @@ def test_base_equal_to_origin_iq_all_passes_the_base_check(
     from tools import dev_dispatch
 
     root = tmp_path.resolve()
-    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": _IQ_ALL_SHA})
+    _patch_base_refs(monkeypatch, root, _REFS)
     with pytest.raises(ValueError, match="writers must run in a separate Credit OS2 worktree"):
         dev_dispatch.validate_worktree(root, _IQ_ALL_SHA)
 
@@ -415,7 +434,7 @@ def test_base_equal_to_neither_ref_is_rejected(
     from tools import dev_dispatch
 
     root = tmp_path.resolve()
-    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": _IQ_ALL_SHA})
+    _patch_base_refs(monkeypatch, root, _REFS)
     with pytest.raises(ValueError, match="origin/main moved"):
         dev_dispatch.validate_worktree(root, _OTHER_SHA)
 
@@ -426,7 +445,20 @@ def test_unresolvable_iq_all_with_unmatched_base_raises_value_error(
     from tools import dev_dispatch
 
     root = tmp_path.resolve()
-    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": None})
+    _patch_base_refs(monkeypatch, root, _REFS_NO_IQ)
+    with pytest.raises(ValueError, match="origin/main moved"):
+        dev_dispatch.validate_worktree(root, _OTHER_SHA)
+
+
+def test_shadowed_short_name_does_not_stand_in_for_the_remote_tracking_ref(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A branch, tag or file named origin/iq/all must not satisfy the base check."""
+    from tools import dev_dispatch
+
+    root = tmp_path.resolve()
+    refs = {**_REFS, "origin/iq/all": _OTHER_SHA}
+    _patch_base_refs(monkeypatch, root, refs)
     with pytest.raises(ValueError, match="origin/main moved"):
         dev_dispatch.validate_worktree(root, _OTHER_SHA)
 
@@ -437,7 +469,7 @@ def test_base_equal_to_origin_main_passes_when_iq_all_does_not_resolve(
     from tools import dev_dispatch
 
     root = tmp_path.resolve()
-    _patch_base_refs(monkeypatch, root, {"origin/main": _MAIN_SHA, "origin/iq/all": None})
+    _patch_base_refs(monkeypatch, root, _REFS_NO_IQ)
     with pytest.raises(ValueError, match="writers must run in a separate Credit OS2 worktree"):
         dev_dispatch.validate_worktree(root, _MAIN_SHA)
 
