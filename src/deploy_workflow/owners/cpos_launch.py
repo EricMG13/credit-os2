@@ -176,6 +176,7 @@ from deploy_workflow.owners import (
     pins,
 )
 from deploy_workflow.owners.cpos import (
+    HOST_MODULE_WIDTH,
     MAX_MODULE_WIDTH,
     MODULE_WIDTH,
     TEST_DISTRESS_GRANT,
@@ -4031,8 +4032,9 @@ def _parser() -> argparse.ArgumentParser:
         type=int,
         choices=range(1, MAX_MODULE_WIDTH + 1),
         help="at most N independent modules in flight at once (waiting requests count in host "
-        f"mode); default {MODULE_WIDTH} (one at a time), overridden by {PARALLEL_VARIABLE} "
-        "when no flag is given; widths above one have yet to be tested against a live provider",
+        f"mode). Defaults to {MODULE_WIDTH}, or {HOST_MODULE_WIDTH} in host mode. "
+        f"{PARALLEL_VARIABLE} overrides the default when no flag is given. "
+        "Widths above one have yet to be tested against a live provider",
     )
     parser.add_argument(
         "--no-library",
@@ -4043,14 +4045,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 # The launching environment's setting for --parallel-modules, so the run start service, which
-# passes no such flag, can opt into parallel modules without a code change. Unset, a run defaults
-# to MODULE_WIDTH (one module at a time).
+# passes no such flag, can opt into parallel modules without a code change.
 PARALLEL_VARIABLE = "CREDIT_OS_PARALLEL_MODULES"
 
 
-def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
-    """How many modules the run keeps in flight: the flag, else the environment's setting, else
-    default (``MODULE_WIDTH``). A setting outside 1 to the maximum is refused, never rounded."""
+def module_width(
+    asked: int | None, environ: Mapping[str, str], *, default: int | None = MODULE_WIDTH
+) -> int | None:
+    """Use the flag, then the environment, then the caller's default to set the width.
+
+    Explicit settings outside 1 to the maximum are refused.
+    """
     if asked is not None:
         if (
             isinstance(asked, bool)
@@ -4063,7 +4068,7 @@ def module_width(asked: int | None, environ: Mapping[str, str]) -> int | None:
             )
         return asked
     if PARALLEL_VARIABLE not in environ:
-        return MODULE_WIDTH
+        return default
     raw = environ[PARALLEL_VARIABLE]
     text = raw.strip()
     if (
@@ -4210,7 +4215,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
         if not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
         _refuse_host_options(args)
-        width = module_width(args.parallel_modules, os.environ)
+        width = module_width(args.parallel_modules, os.environ, default=HOST_MODULE_WIDTH)
         if width is None:
             raise LaunchRefused("host mode needs a bounded module width")
         context = load_context(Path(args.context).expanduser().read_bytes())

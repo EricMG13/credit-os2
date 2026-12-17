@@ -116,8 +116,9 @@ class Case:
 
 @pytest.fixture
 def case(tmp_path, monkeypatch):
-    for key in (*KEYS, *PROVIDER_KEYS, "CREDIT_OS_PARALLEL_MODULES", "DEPLOY_WORKFLOW_PID_FILE"):
+    for key in (*KEYS, *PROVIDER_KEYS, "DEPLOY_WORKFLOW_PID_FILE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
 
     def reject_network(*args, **kwargs):
         raise RuntimeError("network disabled by the offline driver answer key")

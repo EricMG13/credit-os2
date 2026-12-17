@@ -56,9 +56,10 @@ LIVE_TEXT = (
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """No provider key, no network, no inherited width or pid file."""
-    for key in (*KEYS, "CREDIT_OS_PARALLEL_MODULES", "DEPLOY_WORKFLOW_PID_FILE"):
+    """Disable provider access and default the existing host answer key to serial width."""
+    for key in (*KEYS, "DEPLOY_WORKFLOW_PID_FILE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     for name in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, name, reject_network)
     monkeypatch.setattr(socket, "getaddrinfo", reject_network)
@@ -888,7 +889,9 @@ def test_s3_invalid_width_is_refused_before_writing(tmp_path, capsys, monkeypatc
 
 
 def test_s3_unbounded_default_width_is_refused_before_writing(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("CREDIT_OS_PARALLEL_MODULES")
     monkeypatch.setattr(cpos_launch, "MODULE_WIDTH", None)
+    monkeypatch.setattr(cpos_launch, "HOST_MODULE_WIDTH", None)
     argv = host_argv(tmp_path, "--modules", "layer1-cp2")
 
     step = launch(argv, capsys)
@@ -949,7 +952,7 @@ def test_s3_serial_relaunch_refuses_two_waiting_requests(tmp_path, capsys, monke
     (first,) = waiting_blocks(launch(argv, capsys), out, ("CP-0",))
     first.answer.write_text(canned(first), encoding="utf-8")
     waiting_blocks(launch(argv, capsys), out, ("CP-1", "CP-1A"))
-    monkeypatch.delenv("CREDIT_OS_PARALLEL_MODULES")
+    monkeypatch.setenv("CREDIT_OS_PARALLEL_MODULES", "1")
     before = snapshot(out)
     step = launch(argv, capsys)
     assert step.code == 1, step.err

@@ -347,6 +347,7 @@ class ComparisonPlan(Contract):
 # opts into parallel execution. Each module in flight is one provider session, so width equals
 # provider concurrency.
 MODULE_WIDTH: int | None = 1
+HOST_MODULE_WIDTH = 2
 MAX_MODULE_WIDTH = 4
 
 
