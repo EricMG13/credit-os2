@@ -86,22 +86,18 @@ function stub(body: unknown) {
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body)));
 }
 
-function runPage(show: boolean) {
-  return render(
-    <CostVisibility.Provider value={show}>
-      <RunProgress id={RUN_ID} mode="live" />
-    </CostVisibility.Provider>,
-  );
+function runPage() {
+  return render(<RunProgress id={RUN_ID} mode="live" />);
 }
 
-it("a non-admin's run page draws no spend block even when the reply still carries the figures", async () => {
+it("run page draws no spend block even when the reply still carries the figures", async () => {
   stub(spendRun);
-  const { container } = runPage(false);
+  const { container } = runPage();
   await screen.findByText("Module pipeline");
   for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
-it("a non-admin's run page draws none when the figures are absent, and no note about them", async () => {
+it("run page draws none when the figures are absent, and no note about them", async () => {
   stub(
     Object.fromEntries(
       Object.entries(spendRun).filter(
@@ -109,22 +105,16 @@ it("a non-admin's run page draws none when the figures are absent, and no note a
       ),
     ),
   );
-  const { container } = runPage(false);
+  const { container } = runPage();
   await screen.findByText("Module pipeline");
   for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
-it("an Admin's run page draws the spend block as on main, and the note when spent is null", async () => {
-  stub(spendRun);
-  const first = runPage(true);
-  expect(await screen.findByText("Spend against the cap")).toBeVisible();
-  expect(first.container.textContent).toContain("8.38");
-  cleanup();
+it("run page draws no spend block or note when spent is null", async () => {
   stub({ ...spendRun, spent: null });
-  runPage(true);
-  expect(
-    await screen.findByText("Cap usage is unavailable; the budget journal could not be read"),
-  ).toBeVisible();
+  const { container } = runPage();
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
 });
 
 it("a non-admin's report record has no Cap usage item; an Admin's keeps it", async () => {
@@ -146,7 +136,7 @@ it("a non-admin's report record has no Cap usage item; an Admin's keeps it", asy
   expect(await screen.findByText("Cap usage")).toBeVisible();
 });
 
-it("a non-admin's resume sheet draws no cap or hold and posts without X-Shown-Cap", async () => {
+it("resume sheet draws no cap or hold and posts without X-Shown-Cap", async () => {
   let postHeaders: Headers | undefined;
   const preview = {
     run_id: RUN_ID,
@@ -161,6 +151,10 @@ it("a non-admin's resume sheet draws no cap or hold and posts without X-Shown-Ca
     accepted_modules: ["CP-0"],
     remaining_modules: ["CP-1"],
     ordered_modules: ["CP-0", "CP-1"],
+    cap: "20",
+    hold: "2.5",
+    estimated_remaining: "6.25",
+    previous_spent: "6.4",
     estimate_note: "",
     prior: null,
     prior_choice: "auto",
@@ -191,15 +185,11 @@ it("a non-admin's resume sheet draws no cap or hold and posts without X-Shown-Ca
     );
   });
   const onNavigate = vi.fn();
-  render(
-    <CostVisibility.Provider value={false}>
-      <RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />
-    </CostVisibility.Provider>,
-  );
+  render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />);
   fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
   const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
   await within(dialog).findByRole("checkbox");
-  for (const text of ["Fresh spending cap", "Single-call hold", "Estimated remaining"])
+  for (const text of ["Fresh spending cap", "Single-call hold", "Estimated remaining", "USD"])
     expect(dialog.textContent).not.toContain(text);
   fireEvent.click(within(dialog).getByRole("checkbox"));
   fireEvent.click(within(dialog).getByRole("button", { name: "Approve and resume run" }));
@@ -254,7 +244,7 @@ it("a non-admin's report record draws no per-call settled USD column; an Admin's
   expect(shown.container.textContent).toContain("7.31");
 });
 
-async function resumeDialog(show: boolean) {
+async function resumeDialog() {
   const preview = {
     run_id: RUN_ID,
     issuer_id: "northbridge",
@@ -268,6 +258,10 @@ async function resumeDialog(show: boolean) {
     accepted_modules: ["CP-0"],
     remaining_modules: ["CP-1"],
     ordered_modules: ["CP-0", "CP-1"],
+    cap: "20",
+    hold: "2.5",
+    estimated_remaining: "6.25",
+    previous_spent: "6.4",
     estimate_note: "",
     prior: null,
     prior_choice: "auto",
@@ -291,24 +285,17 @@ async function resumeDialog(show: boolean) {
       }),
     );
   });
-  render(
-    <CostVisibility.Provider value={show}>
-      <RunProgress id={RUN_ID} mode="live" />
-    </CostVisibility.Provider>,
-  );
+  render(<RunProgress id={RUN_ID} mode="live" />);
   fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
   const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
   await within(dialog).findByRole("checkbox");
   return dialog;
 }
 
-it("the resume sheet's skipped-modules title states USD 0.00 for an Admin only", async () => {
-  const hidden = await resumeDialog(false);
-  expect(hidden.textContent).toContain("Skipped (already accepted)");
-  expect(hidden.textContent).not.toContain("USD");
-  cleanup();
-  const shown = await resumeDialog(true);
-  expect(shown.textContent).toContain("Skipped (already accepted, USD 0.00)");
+it("the resume sheet's skipped-modules title omits USD 0.00", async () => {
+  const dialog = await resumeDialog();
+  expect(dialog.textContent).toContain("Skipped (already accepted)");
+  expect(dialog.textContent).not.toContain("USD");
 });
 
 it("a page rendered without a provider fails closed", async () => {
