@@ -41,7 +41,7 @@ own: its rows close at gates 1, 2, 4 and 5 as marked.
 
 | # | Outcome to prove | Default method | Who | Gate | Evidence |
 |---|---|---|---|---|---|
-| P15 | Colleagues reach the app only through IT's HTTPS address | IT terminates TLS at an IT-provided test address (pilot root, before gate 4) and forwards to the loopback service; `CREDIT_OS_HTTPS_ORIGIN` set by name; a direct network connection to the service port is refused | IT, assistant | 2 | |
+| P15 | Colleagues reach the app only through IT's HTTPS address | IT terminates TLS at an IT-provided test address (pilot root, before gate 4) and forwards to the loopback service without caching application replies; `CREDIT_OS_HTTPS_ORIGIN` set by name; a direct network connection to the service port is refused | IT, assistant | 2 | |
 | P16 | Invite and passcode sign-in works from a colleague's PC | `CREDIT_OS_ACCOUNTS_DIR` set by name; the owner runs `accounts invite-admin` on the host, sets a passcode in the browser, invites a colleague; the colleague redeems the code via the test address, which shows a trusted certificate | Person, on a colleague's PC | 2 | |
 | P17 | Roles are enforced by the server | Reader reads and cannot submit; Analyst prepares and reviews a summary; Admin sees account and Signal controls; invites and resets by an Admin only ([ruling](../../rulings/2026-12-14-front-page-and-invite-passcodes.md)) | Person | | |
 | P18 | A signed-out, expired or disabled session gets nothing | After sign-out, a report, a source download and a protected write are each refused | Automated browser, then person | | |
