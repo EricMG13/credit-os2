@@ -85,7 +85,7 @@ Rules:
 6. One module at a time. `CREDIT_OS_PARALLEL_MODULES` is not read. Amended 2026-12-16 (D1173,
    `docs/rulings/2026-12-16-host-mode-parallel.md`), from the merge SHA of the host launcher
    change recorded there: one module at a time by default (2 at once by default from the merge
-   of that ruling's P6, owner, 2026-12-17), and up to `MAX_MODULE_WIDTH` with
+   of that ruling's P6, D1313, owner, 2026-12-17), and up to `MAX_MODULE_WIDTH` with
    `--parallel-modules N` or `CREDIT_OS_PARALLEL_MODULES`; `--parallel-modules` leaves rule 4's
    refused options.
 7. The manifest records `execution: "host-session"`, `max_attempts: 3`, `provider_cap_usd: 0`.
