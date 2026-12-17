@@ -344,3 +344,54 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
     expect((summaries[0]?.context.assumptions as Record<string, unknown>).cp4c).toBeNull();
   });
 });
+
+it("U20-02 gives one missing-document instruction and preserves the ready transition", async () => {
+  stubService({ "/api/submissions/d1/files": () => ({ name: "a.txt" }) });
+  render(<StartRun mode="synthetic" navigate={vi.fn()} />);
+
+  const inspect = await screen.findByRole("button", { name: "Inspect documents" });
+  const advance = screen.getByRole("button", { name: "Continue to purpose" });
+  expect(
+    screen.getByRole("button", { name: /Choose files|Click to upload|Add files/u }),
+  ).toBeEnabled();
+  expect(inspect).toBeDisabled();
+  expect(advance).toBeDisabled();
+  expect(inspect).toHaveAccessibleDescription(/documents?|files?/iu);
+  expect(advance).toHaveAccessibleDescription(/documents?|files?/iu);
+  expect(
+    screen.getAllByText(/\b(?:no documents yet|(?:add|choose|upload) at least one(?: issuer)? (?:document|file))\b/iu),
+  ).toHaveLength(1);
+
+  await fillDocuments(new File(["filing"], "a.txt", { type: "text/plain" }), "2025-03-31");
+  expect(inspect).toBeEnabled();
+  expect(advance).toBeEnabled();
+  expect(screen.getByText("a.txt", { exact: true })).toBeVisible();
+  expect(
+    screen.getByText(/Continue[^.!?]*(?:reads?|inspects?)[^.!?]*(?:documents?|files?)/iu),
+  ).toBeVisible();
+  await toPurpose();
+});
+
+it("U20-03 makes Advanced available before the pathway cards and reveals eligible Custom", async () => {
+  stubService({ "/api/submissions/d1/files": () => ({ name: "a.txt" }) });
+  render(<StartRun mode="synthetic" navigate={vi.fn()} />);
+  await fillDocuments(new File(["filing"], "a.txt", { type: "text/plain" }), "2025-03-31");
+  await toPurpose();
+
+  const levels = within(screen.getByRole("group", { name: "Run form level" }));
+  const advanced = levels.getByRole("button", { name: "Advanced" });
+  const cards = screen.getByRole("radiogroup", { name: "Pathway" });
+  const lite = within(cards).getByRole("radio", { name: "Lite credit assessment" });
+  const marketView = screen.getByRole("group", { name: "Market view" });
+  expect(within(cards).queryByRole("radio", { name: "Custom selection" })).toBeNull();
+  expect(advanced).toBeEnabled();
+  expect(advanced.compareDocumentPosition(lite) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    advanced.compareDocumentPosition(marketView) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent.click(advanced);
+  expect(advanced).toHaveAttribute("aria-pressed", "true");
+  expect(within(cards).getByRole("radio", { name: "Custom selection" })).toBeVisible();
+  expect(within(cards).getByRole("radio", { name: "Credit screening" })).toBeVisible();
+});

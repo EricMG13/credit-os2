@@ -257,6 +257,8 @@ function submitBlocker(undecided: number, approved: boolean) {
   return approved ? "" : "Approve the summary before submitting.";
 }
 
+const PAID_RUN_LIMIT = "If the run reaches its limit, the service stops it.";
+
 /**
  * The sentence beside Submit: while Submit is disabled it never promises a confirmation, and for
  * an unverified model and effort it says that is why (E-ST-05).
@@ -274,7 +276,10 @@ function SubmissionCost({
   if (synthetic)
     return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
   return modelVerified ? (
-    <>{opens}Once confirmed, this run starts and stops at its run limit.</>
+    <>
+      {opens}
+      {PAID_RUN_LIMIT}
+    </>
   ) : (
     <>Submit is unavailable: this model and effort are not verified for this service.</>
   );
@@ -299,7 +304,7 @@ function confirmationFor(synthetic: boolean, submitUncertain: boolean) {
     };
   return {
     title: "Start a paid run?",
-    text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
+    text: `${PAID_RUN_LIMIT} Once it starts, what it has spent cannot be taken back.`,
     action: "Start run",
   };
 }
