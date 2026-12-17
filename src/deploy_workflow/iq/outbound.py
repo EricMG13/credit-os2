@@ -88,6 +88,7 @@ class Call:
 class _DecisionContext:
     now: datetime
     policy: Policy
+    malformed_inbound: bool = False
 
 
 class OutboundRefused(Exception):
@@ -360,10 +361,13 @@ def _authorise(
             _LOG.warning("no_session %s", turn.session_id)
             raise OutboundRefused("no_session")
         label: Label = "public" if row[0] == "public" else "private"
-        outcome = _outcome(db, label, query, policy.guard)
-        if outcome == "allowed" and not write_on_allow:
-            return None
-        sentence = shown(query)
+        if context.malformed_inbound:
+            outcome, kind, sentence = "bad_ask", "malformed", _MALFORMED
+        else:
+            outcome = _outcome(db, label, query, policy.guard)
+            if outcome == "allowed" and not write_on_allow:
+                return None
+            kind, sentence = notice_kind(query), shown(query)
         at = context.now.isoformat()
         tool = query.tool if query.tool in TOOLS else "unknown"
         name = _bounded(query.name, MAX_NAME_CHARS) if _text(query.name) else UNENCODABLE
@@ -374,7 +378,7 @@ def _authorise(
             "INSERT INTO outbound_log (session_id, message_id, call_key, tool, tool_name, "
             "server_id, label, query, outcome, notice_kind, shown, at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (*identity, text, outcome, notice_kind(query), sentence, at),
+            (*identity, text, outcome, kind, sentence, at),
         ).lastrowid
         if row_id is None:
             raise sqlite3.IntegrityError("outbound log id missing")
@@ -404,21 +408,29 @@ def hook_decision(
 ) -> Literal["allow", "deny"]:
     """Fail closed even on unexpected errors, which the SDK would treat as no answer."""
     try:
-        if type(call.registered) is not frozenset:
-            return "deny"
         name = call.tool_name
-        if not _text(name) or name not in call.registered:
-            query = unknown_query(name, call.arguments)
+        arguments = call.arguments
+        registered = call.registered
+        malformed_inbound = False
+        if type(registered) is not frozenset or not _text(name) or name not in registered:
+            query = unknown_query(name, arguments)
         else:
-            query = query_of(name, call.arguments)
+            query = query_of(name, arguments)
         if query is None:
-            if type(call.arguments) is dict and json_value(call.arguments):
+            if type(arguments) is dict and json_value(arguments):
                 return "allow"
-            return "deny"
-        _authorise(db, turn, query, _DecisionContext(now, policy), write_on_allow=False)
+            query = unknown_query(name, arguments)
+            malformed_inbound = True
+        context = _DecisionContext(now, policy, malformed_inbound=malformed_inbound)
+        _authorise(db, turn, query, context, write_on_allow=False)
     except OutboundRefused:
         return "deny"
     except BaseException as error:
-        safelog.error_frames(_LOG, "hook_decision", error)
+        try:
+            safelog.error_frames(_LOG, "hook_decision", error)
+        except BaseException:
+            # PD-8 fails closed: the SDK treats a raising hook as no answer,
+            # and a failure to log cannot itself be logged.
+            pass
         return "deny"
     return "allow"
