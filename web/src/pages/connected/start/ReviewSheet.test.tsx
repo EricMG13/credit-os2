@@ -97,7 +97,7 @@ describe("ReviewSheet", () => {
     renderSheet();
     const decision = screen.getByRole("region", { name: "Review and start" });
     const limits = within(decision).getByRole("region", { name: "Limits to decide" });
-    expect(within(decision).getByRole("region", { name: "What it will cost" })).toBeInTheDocument();
+    expect(within(decision).queryByRole("region", { name: "What it will cost" })).toBeNull();
     expect(
       within(decision).getByRole("region", { name: "What leaves the building" }),
     ).toBeInTheDocument();
