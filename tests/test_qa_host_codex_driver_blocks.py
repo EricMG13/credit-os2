@@ -9,9 +9,8 @@ from pathlib import Path
 
 import pytest
 from test_cpos_launch_host import canned, launch, printed, waiting_blocks
-from test_qa_host_codex_driver import FIXTURES
+from test_qa_host_codex_driver import FIXTURES, jsonl
 from test_qa_host_codex_driver import case as driver_case
-from test_qa_host_codex_driver import jsonl
 
 from deploy_workflow.owners import cpos
 from tools import host_codex_driver as driver
@@ -88,8 +87,10 @@ def request_block(run, module, fingerprint="a" * 64, *, attempt=1):
     request.write_text(json.dumps({"module_id": module, "attempt": attempt}), encoding="utf-8")
     answer = folder / f"{attempt}.response.md"
     return (
-        f"Answer needed: {module}, attempt {attempt}/3\n"
-        f"Method: {method}\nRequest: {request}\nAnswer: {answer}\n{CLOSING}",
+        (
+            f"Answer needed: {module}, attempt {attempt}/3\n"
+            f"Method: {method}\nRequest: {request}\nAnswer: {answer}\n{CLOSING}"
+        ),
         answer,
     )
 
@@ -302,7 +303,7 @@ def test_answer_placement_links_complete_bytes_exclusively(tmp_path, monkeypatch
     assert answer.read_bytes() == reply
     answer.unlink()
 
-    with pytest.raises(Exception):
+    with pytest.raises(FileExistsError):
         driver._save_answer(answer, reply)
 
     first, second = sources
@@ -343,9 +344,9 @@ def test_leftover_temporary_answer_is_ignored_on_relaunch(case, capsys, monkeypa
     waiting_blocks(after, case.run, ("CP-1", "CP-1A"))
     assert after.code == before.code == 3
     assert set(printed(after.out, "Accepted:")) == set(printed(before.out, "Accepted:")) == {"CP-0"}
-    assert after.out[after.out.index("Answer needed:") :] == before.out[
-        before.out.index("Answer needed:") :
-    ]
+    after_blocks = after.out[after.out.index("Answer needed:") :]
+    before_blocks = before.out[before.out.index("Answer needed:") :]
+    assert after_blocks == before_blocks
     assert temporary.read_bytes() == content
     replacement = b"# Replacement answer\n"
     driver._save_answer(cp1.answer, replacement)
