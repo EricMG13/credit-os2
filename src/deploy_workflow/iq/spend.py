@@ -258,7 +258,8 @@ def _all_requests_priced(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
         if number != count or before <= previous:
             return False
         previous = before
-    return count == turn["host_requests"] and previous < events
+    # PD-1a-40: a settlement is only "after a send", so at least one request must be sent.
+    return count > 0 and count == turn["host_requests"] and previous < events
 
 
 def _has_recorded_usage(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
