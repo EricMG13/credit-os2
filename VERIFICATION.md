@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Unslop Signal Briefings
+
+- Application `032bb2634877b7d924c5bec5dc3c4f681192cbba` against `93a2a8c3a293ff3bea2cac57cbb61554d12afd52` passed 22 focused tests and the actual SignalLive Chromium proof at 1024 and 1440 px. The proof verifies the one composer switch, saved scope, question, dates, market and public-source setting, then intercepts exactly one bodyless request to the selected definition and shows Queued. No provider was reachable. The branch then integrated `f42bc9a8` and the cloud formatter.
+- Not verified: Branded browser checks, final independent reviews and other Signal/dashboard work.
+
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
 - Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
@@ -984,13 +989,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
 - Not verified: runs with several deliveries or several request folders per module (none retained).
 
-## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
-- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
-- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
-- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
-- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
-- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+[Archived verification entry](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L987)
 
 [Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
