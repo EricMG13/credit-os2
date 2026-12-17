@@ -115,7 +115,7 @@ export function ComparisonPortfolio({
           Choose portfolio files
         </Button>
         <Button
-          color="secondary"
+          color="primary"
           className={TARGET}
           isDisabled={view.files.length === 0 || busy}
           onPress={view.read}

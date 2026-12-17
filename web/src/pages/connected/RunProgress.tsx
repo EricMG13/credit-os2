@@ -31,6 +31,7 @@ import {
   type ResumeAccepted,
   type RunWithResume,
 } from "./runProgressParts";
+import { nowRunning } from "./runActivityParts";
 import { Meter } from "./runMeter";
 import { shortAsOfDate, elapsedFigure, feedLines, finishedFigure, moduleSteps } from "./runFigures";
 import { asSentence, isUnreachable } from "./useResource";
@@ -595,6 +596,7 @@ function RunStatusNotices({
   onOpenResume: () => void;
   onCheckReport: () => void;
 }) {
+  const now = run.status === "running" ? nowRunning(run) : null;
   return (
     <>
       {stopped ? (
@@ -611,6 +613,9 @@ function RunStatusNotices({
             <span className="wrap-anywhere">{serviceText(run.reason, run.pathway)}</span>
           </Alert>
         )
+      )}
+      {now && (
+        <p className="reading-copy text-body text-text-secondary">{`Now running: ${now}`}</p>
       )}
       {live && run.held_reason && (
         <Alert tone="warning" title="Held by the service">
