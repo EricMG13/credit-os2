@@ -113,7 +113,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     expect(landing.container).not.toHaveTextContent(FORBIDDEN_COPY);
     cleanup();
     const workspace = render(<Workspace signal admin />);
-    expect(await screen.findByText(/^Updated /)).toBeVisible();
+    expect(await screen.findByText(/^Activity updated /u)).toBeVisible();
     expect(
       within(workspace.container).getByText(
         "Review configured pathways, models, and governance posture.",
