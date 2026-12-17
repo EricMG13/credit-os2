@@ -138,6 +138,14 @@ it("sends the named run when withdrawing a private mark", async () => {
   checkPost(fetch, "/connected/iq/inputs/r1/withdraw", body);
 });
 
+it("rejects a private mark withdrawal without a run before fetching", async () => {
+  const fetch = serve({});
+  // @ts-expect-error A private mark requires a run. Exercise untyped callers too.
+  const result = withdrawInput("r1", { rev: 1 });
+  await expect(result).rejects.toThrow("A run is required to withdraw a private Reviewed mark.");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("assigns the topic with the exact target key and returns the target revision", async () => {
   const reply = { target: 2, rev: 1 };
   const fetch = serve(reply);
