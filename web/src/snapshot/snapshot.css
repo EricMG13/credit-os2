@@ -57,9 +57,11 @@
     padding: 0;
   }
 
-  section,
-  tr {
+  section {
     overflow: visible;
+  }
+
+  tr {
     break-inside: avoid;
   }
 }

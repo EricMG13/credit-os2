@@ -13,9 +13,8 @@ import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
 import { TextLink, textLinkClass } from "@/pages/run/TextLink";
 import { asOfDate } from "../runFigures";
-import { evidenceHref, evidenceToken, reportPath } from "../publishedReport";
+import { reportPath } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
-import type { DirectSource } from "../libraryRows/figureTrace";
 import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
@@ -71,9 +70,11 @@ const GAP_FIELDS: Readonly<Record<string, string>> = {
 };
 
 const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
-  Delivered: "blue",
   Partial: "amber",
   Unverified: "amber",
+  Failed: "red",
+  Blocked: "red",
+  Running: "blue",
   "Test preview": "blue",
   "No report published": "grey",
 };
@@ -102,13 +103,14 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
   if (change === undefined || prior === undefined) return null;
   const sign = changeSign(change);
   if (sign === null) return null;
-  // The reader's YoY notation (§1.9.2); a change it cannot word keeps the exact written value.
-  const text =
+  // The reader's YoY notation (§1.9.2); header states YoY once, keeping full text in aria-label.
+  const fullText =
     changeText(change, figure.unit, {
       priorPeriod: prior.period,
       currentPeriod: figure.period,
       priorValue: prior.value,
     }) ?? changeText(change, figure.unit);
+  const text = fullText.endsWith(" YoY") ? fullText.slice(0, -4) : fullText;
   const moved = tone(figure.key, change, figure.value, prior.value);
   const name = FIGURE_NAMES[figure.key] ?? figure.key;
   const verdict = moved === "better" || moved === "worse" ? `, ${moved}` : "";
@@ -117,7 +119,7 @@ function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
       text={text}
       sign={sign}
       tone={moved}
-      label={`${name} change, ${prior.period} to ${figure.period}: ${text}${verdict}`}
+      label={`${name} change, ${prior.period} to ${figure.period}: ${fullText}${verdict}`}
     />
   );
 }
@@ -160,25 +162,16 @@ function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup })
   );
 }
 
-/** The evidence address of a row the reply names: the same address `evidencePath` writes. */
-const directSource = (
-  folder: string,
-  source: { output: string; sha256: string },
-  line: number,
-): DirectSource => ({
-  href: evidenceHref(
-    folder,
-    evidenceToken({ output: { id: source.output, sha256: source.sha256 } }, line),
-  ),
-});
-
 function cellRender(
   context: RenderContext,
   load: ReturnType<typeof useScopedSnapshots>,
 ): LibraryCellRender {
   return {
     delta: (figure) => <Delta figure={figure} />,
-    state: (row) => <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>,
+    state: (row) =>
+      row.state === "Delivered" ? null : (
+        <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>
+      ),
     ...(context.completeness
       ? {
           completeness: (row) => {
@@ -205,26 +198,6 @@ function cellRender(
     reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
     pin: context.pin,
     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
-    trace: (figure, row) =>
-      figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
-        // The reply names no source line for this Secured lev (O-19, proposed words).
-        <NoteMark
-          state="note"
-          label={`Show sources for Secured lev, ${row.issuer}`}
-          text="Source line not carried yet"
-        />
-      ) : (
-        <FigureTrace
-          catalogue={groupFor(context, row).newest}
-          load={load}
-          metricKey={figure.key}
-          name={FIGURE_NAMES[figure.key] ?? figure.key}
-          issuer={row.issuer}
-          {...(figure.source && figure.line !== undefined
-            ? { direct: directSource(groupFor(context, row).newest.id, figure.source, figure.line) }
-            : {})}
-        />
-      ),
     gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
@@ -285,7 +258,7 @@ function fullRowOf(
 ) {
   if (display.kind === "group") {
     return (
-      <div data-full-row="group">
+      <div data-full-row="group" className="bg-surface-subtle">
         <GroupHeader
           l1={display.l1}
           count={display.count}
@@ -571,7 +544,6 @@ export function LibraryTable({
   });
 
   const hasOverflow = scrollEdges.left || scrollEdges.right;
-  const showToolbar = Boolean(completeness) || hasOverflow;
 
   return (
     <>
@@ -581,41 +553,42 @@ export function LibraryTable({
           see the rest.
         </p>
       ) : null}
-      {showToolbar ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {completeness ? <StageBadgeLegend /> : <span />}
-          {hasOverflow ? (
-            <div
-              className="flex items-center gap-1.5"
-              role="group"
-              aria-label="Horizontal columns scroll"
-            >
-              <button
-                type="button"
-                aria-label="Scroll columns left"
-                disabled={!scrollEdges.left}
-                onClick={() => {
-                  scrollColumns(-320);
-                }}
-                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                ← Left
-              </button>
-              <button
-                type="button"
-                aria-label="Scroll columns right"
-                disabled={!scrollEdges.right}
-                onClick={() => {
-                  scrollColumns(320);
-                }}
-                className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                More columns →
-              </button>
-            </div>
-          ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          {completeness ? <StageBadgeLegend /> : null}
+          <p className="m-0 text-caption text-text-small-strong">Metric changes are YoY</p>
         </div>
-      ) : null}
+        {hasOverflow ? (
+          <div
+            className="flex items-center gap-1.5"
+            role="group"
+            aria-label="Horizontal columns scroll"
+          >
+            <button
+              type="button"
+              aria-label="Scroll columns left"
+              disabled={!scrollEdges.left}
+              onClick={() => {
+                scrollColumns(-320);
+              }}
+              className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              ← Left
+            </button>
+            <button
+              type="button"
+              aria-label="Scroll columns right"
+              disabled={!scrollEdges.right}
+              onClick={() => {
+                scrollColumns(320);
+              }}
+              className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              More columns →
+            </button>
+          </div>
+        ) : null}
+      </div>
       <div
         data-scroll-left={String(scrollEdges.left)}
         data-scroll-right={String(scrollEdges.right)}

@@ -429,10 +429,10 @@ def test_everything_the_service_does_not_have_is_delivered_empty(sample):
         "notice": {
             "title": "AI is off",
             "text": "The AI pass is not set up on this Signal service. Stories arrive with no AI "
-            "line and no signal strength, and digests are paused. Nothing more is spent while it "
-            "is off.",
+            "line and no signal strength, and digests are paused.",
         },
         "spend": None,
+        "statusNote": None,
         "parts": [],
     }
     for story in snap["feed"]["stories"]:

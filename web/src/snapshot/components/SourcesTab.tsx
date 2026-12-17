@@ -1,6 +1,6 @@
 // Tab 4: the only place file names, digests, the run code and the provenance register are drawn.
 import { useState } from "react";
-import type { SnapshotPayload } from "../types";
+import type { SnapshotPayload, ViewMode } from "../types";
 import { BUTTON, FIELD, orDash, Panel, SELECTED, Table } from "./Panel";
 
 const KINDS = [
@@ -46,6 +46,7 @@ export function SourcesTab({
   d666,
   asOf,
   runKind,
+  mode = "edit",
   highlightTraceId,
   onClearHighlight,
 }: {
@@ -53,23 +54,29 @@ export function SourcesTab({
   d666: SnapshotPayload["recommendations"]["d666Review"];
   asOf: string;
   runKind: string;
+  mode?: ViewMode;
   highlightTraceId: string | null;
   onClearHighlight: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<(typeof KINDS)[number]>("All");
   const [all, setAll] = useState(false);
+  const edit = mode === "edit";
+  const allRows = registerRows(sources);
   const needle = query.trim().toLowerCase();
-  const matches = registerRows(sources)
-    .filter(
-      (row) =>
-        (kind === "All" || row.kind === kind) &&
-        row.search.join(" ").toLowerCase().includes(needle),
-    )
-    // The jumped-to trace is pinned first so page 1 always shows it.
-    .sort((a, b) => Number(b.id === highlightTraceId) - Number(a.id === highlightTraceId));
-  const shown = all ? matches : matches.slice(0, PAGE);
-  const picked = highlightTraceId === null ? undefined : sources.traceById[highlightTraceId];
+  const matches = edit
+    ? allRows
+        .filter(
+          (row) =>
+            (kind === "All" || row.kind === kind) &&
+            row.search.join(" ").toLowerCase().includes(needle),
+        )
+        // The jumped-to trace is pinned first so page 1 always shows it.
+        .sort((a, b) => Number(b.id === highlightTraceId) - Number(a.id === highlightTraceId))
+    : allRows;
+  const shown = edit && all ? matches : matches.slice(0, PAGE);
+  const picked =
+    edit && highlightTraceId !== null ? sources.traceById[highlightTraceId] : undefined;
   return (
     <>
       <Panel title="Run and limitations">
@@ -141,30 +148,35 @@ export function SourcesTab({
         </Panel>
       )}
       <Panel title="Provenance register">
-        <div className="flex flex-wrap items-center gap-2 pb-2 snap-no-print">
-          <input
-            type="search"
-            aria-label="Search the register"
-            className={`${FIELD} max-w-72`}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-            }}
-          />
-          {KINDS.map((item) => (
-            <button
-              key={item}
-              type="button"
-              aria-pressed={kind === item}
-              className={`${BUTTON} border border-border-container aria-pressed:bg-action aria-pressed:text-text-on-action`}
-              onClick={() => {
-                setKind(item);
+        {edit && (
+          <div className="flex flex-wrap items-center gap-2 pb-2 snap-no-print">
+            <input
+              type="search"
+              aria-label="Search the register"
+              className={`${FIELD} max-w-72`}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
               }}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
+            />
+            {KINDS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={kind === item}
+                className={
+                  `${BUTTON} border border-border-container aria-pressed:bg-action ` +
+                  "aria-pressed:text-text-on-action"
+                }
+                onClick={() => {
+                  setKind(item);
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        )}
         <Table
           heads={["Location / Basis", "Module", "Section", "Line", "Written"]}
           rows={shown.map((row) =>
@@ -176,9 +188,11 @@ export function SourcesTab({
               ),
             ),
           )}
-          marked={(index) => highlightTraceId !== null && shown[index]?.id === highlightTraceId}
+          marked={(index) =>
+            edit && highlightTraceId !== null && shown[index]?.id === highlightTraceId
+          }
         />
-        {!all && matches.length > PAGE && (
+        {edit && !all && matches.length > PAGE && (
           <button
             type="button"
             className={`${BUTTON} snap-no-print mt-2 text-action hover:bg-action-subtle`}
@@ -188,6 +202,12 @@ export function SourcesTab({
           >
             Show all {matches.length} rows
           </button>
+        )}
+        {!edit && allRows.length > PAGE && (
+          <p className="mt-2 text-xs text-text-secondary">
+            {`Showing first ${String(PAGE)} of ${String(allRows.length)} provenance rows. ` +
+              "Switch to Edit mode to search or view all rows."}
+          </p>
         )}
       </Panel>
     </>

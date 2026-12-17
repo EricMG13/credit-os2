@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-16 — Interactive Credit Snapshot ICS-10 follow-up
+
+- **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.
+- **Fidelity checks.** Test-only commits `550f04941`, `9834006ff` and `ce4fdc555` on base `c44b7dcbb` pin the expected results. They check retained TransDigm and synthetic Northbridge instrument names at 1024, 1280 and 1440 px before and after a name edit, single-line names after a multiline paste, Mid provenance with one or two analyst quotes, the analyst Mid label in Reader, emulated print and reopened HTML, and a saved legacy blank with and without a populated baseline.
+- Not verified: the [pre-fix cloud run](https://github.com/EricMG13/credit-os2/actions/runs/49793500803), candidate CI, and candidate rendered critique are pending. The approved Codespace returned HTTP 402. The TransDigm fixture uses offline FY2024 evidence.
+
 ## 2026-12-16 — Interactive HTML Credit Snapshot + Credit-OS Model Controls (`interactive_credit_snapshot_html`, candidate `b85f64b63`, base `origin/main` `a2bcef1fe`, rulings `ICS-1`..`ICS-9`)
 
 - **Scope:** Replaced generated `.xlsx` Credit Snapshot (`credit_snapshot_workbook.py` & `credit_snapshot_formulas.py` retired; `WORKBOOK_WRITERS_ALLOWED = frozenset()`) with a standalone interactive HTML Credit Snapshot (`/connected/deliverables/<folder>/credit-snapshot.html`, inline default, `?download=1` attachment, offline `file://` **Save HTML** round-trip), Hybrid v4 Unslopped + Impeccable visual design with Symbol B, and Credit-OS Model Controls (`ICS-9`: multi-column `All | Y1..Yn` horizontal-drag scrubber matrix with per-year pinning/clear and collapsible groups, toggleable `Cases` panel with illustrative `Best` upside disclosure / `Base` / `Worst` / 1-way Tornado + deterministic direction-neutral read on `Min cash` and negative multiples / 5 temporary stress presets with `Apply to Base`, 100-step atomic Undo/Redo + max-10 named checkpoints saved via `Save HTML`, RFC-4180 `.csv` export with formula-injection neutralization and UTF-8 BOM, two-step armed resets, and `ICS-D1` explicit `maturityWallMixed` / per-bucket `currency` root fix). Reconciled `origin/main` (`a2bcef1fe`) cleanly at `8425a8b4e` with zero conflicts.
@@ -911,3 +917,27 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
 - task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
 - Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
+
+## 2026-12-16 — Interactive Credit Snapshot ICS-10 / F-1 stack (#810, #812, #817, #823, #826, #832, #835; on #809)
+- **Scope:** `ICS-10` ruling and taste rules (F1-S0); Reader and print parity with an Edit-only trace layer, managed text-edit keys, schema guard (F1-S1); editable Tab 1 cards, Capital structure and Relative value with exact `Mid` (F1-S2a/b); Tabs 2-4 Reader purity, rubric Basis edit, print pagination (F1-S3); retained-data pytest and the `proof:snapshot` browser proof in `checks.yml` (F1-S4); review defects and rendered-pixel polish (F1-S5). Heads: #810 `73db5dede`, #812 `36155e8e1`, #817 `a657305fc`, #823 `710fd5bf4`, #826 `2f2524733`, #832 `7330a5c53`, #835 `91916fd2e`; each PR's base is the PR before it, #810 on #809 (`911d046b1`).
+- **Real-data scope:** `tests/test_credit_snapshot_retained_tdg.py` and the retained page in `proof:snapshot` assemble retained FY2024 TransDigm handoffs (`CP-0`, `CP-1`, `CP-2`, `CP-2G`) offline. This is outdated evidence, not a live run, provider cost USD 0. The synthetic Northbridge case is separate and labelled synthetic.
+- **Gates:** `checks.yml` 12 of 12 on #809, #810, #812, #817, #823 (Edge motion flake rerun), #826 and #832, including Chrome and Edge `proof:snapshot` on #832; cloud `fast-tests.yml` 11 of 11 on #809 and on the #832 tip. #835 gates pending at the time of writing.
+- **Reviews:** per-slice Gemini `mx-precise` plus Claude Opus task reviews, one fix round each (F1-S1 two); `/security-review` on the `checks.yml` and proof-script change: pass. Cumulative confidence review and sweep discovery (Gemini `mx-autonomous`): four confirmed defects, repaired in F1-S5. F1-S5 was written by Claude after the Gemini writer quota failed six times, then reviewed by Claude (1 Medium Prettier, fixed). Whole-branch review by Gemini `mx-architect`: pending at the time of writing.
+- task=f1-s0 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s1 agent=mx-feature route=gemini/pro fix-rounds=2 gates-first-pass=n
+- task=f1-s2a agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s2b agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s3 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=n
+- task=f1-s4 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
+- task=f1-s5 agent=claude-cli-writer route=claude/opus-5-5/high fix-rounds=1 gates-first-pass=n/a
+- **Named gap:** no Codex seat (owner routed Claude and Gemini only).
+- **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
+- Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
+
+## 2026-12-16 — IQ spec rev 9 and slice 0 plan rev 9 (#868, merged `204f93736`, head `840546613`, base `11cf5fa61`, D1212)
+- **Scope:** docs only: `docs/superpowers/specs/2026-12-14-iq.md` and `docs/superpowers/plans/2026-12-14-iq-slice-0.md`. No code; nothing built or run.
+- **Reviews:** Astra (`gpt-6.3-astra`, high, standard speed) adversarial review of rev 3, then re-reviews of each revision; the final scoped re-review (AW-1) passed with no High or Medium. Fix round 1 was rev 4; the root-cause round (Codex Sol xhigh plan, after Neon quota failed, D1185) was rev 5. Revs 6-9 applied owner grill answers D1187-D1211, not further fix rounds. Owner-accepted risk AV-1 (D1210) is recorded in spec section 18.
+- **Gates:** `checks.yml` 12 of 12 on `840546613`.
+- task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
+- **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
+- Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.

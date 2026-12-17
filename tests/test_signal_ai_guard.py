@@ -362,8 +362,8 @@ def test_at_its_cap_run_once_now_is_answered_with_the_cap_and_changes_nothing(tm
         status, _, body = live.call("POST", f"/api/digests/{ident}/run", cookie=cookie, body={})
         assert status == 409
         assert body["error"] == (
-            f"AI has reached its cap for {this}, so no issue is written until 1 {following}."
-            " Only the owner can raise the cap."
+            f"AI has reached its monthly limit for {this}, so no issue is written until"
+            f" 1 {following}. Only the owner can adjust the limit."
         )
         missing, _, _ = live.call("POST", "/api/digests/999/run", cookie=cookie, body={})
         assert missing == 404

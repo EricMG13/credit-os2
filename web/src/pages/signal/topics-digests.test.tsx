@@ -133,7 +133,7 @@ describe("Digests (frame 5)", () => {
     expect(run).toBeDisabled();
     expect(save).toBeDisabled();
     expect(document.getElementById(run.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-      "Running a digest calls a paid model. It stays off until the owner sets a cap.",
+      "Running a digest calls a paid model. It stays off until enabled by the owner.",
     );
     expect(document.getElementById(save.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
       "Sample data: digests cannot be saved here.",

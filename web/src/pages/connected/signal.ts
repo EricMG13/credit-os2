@@ -82,6 +82,7 @@ function endpointSign(value: string | number | null | undefined) {
 /** The keys `movedColour` judges: the approved table's measures that a mark is drawn for. */
 const MOVED_KEYS = new Set([
   "leverage",
+  "secured_leverage",
   "net_leverage",
   "coverage",
   "interestCover",
@@ -131,7 +132,7 @@ export function tone(
   const row = ruleOfKey(key);
   if (!row) return "none";
   // Without endpoints the two-argument form reads the fixed direction table alone.
-  // Display callers pass the pair; the three multiples need both at or above zero.
+  // Display callers pass the pair; the four multiples need both at or above zero.
   const alone = current === undefined && prior === undefined;
   return judge(
     row,
