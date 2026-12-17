@@ -14,7 +14,6 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
-import { CostRolePending, CostVisibility } from "./costVisibility";
 import { useGlobalPaletteItems } from "./paletteBridge";
 import {
   AccountSettings,
@@ -179,20 +178,8 @@ function CurrentPage({
       />
     );
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
-  if (route.kind === "run")
-    return (
-      <CostVisibility.Provider value={false}>
-        <CostRolePending.Provider value={false}>
-          <RunProgress key={route.id} id={route.id} mode={mode} />
-        </CostRolePending.Provider>
-      </CostVisibility.Provider>
-    );
-  if (route.kind === "report")
-    return (
-      <CostVisibility.Provider value={false}>
-        <ReportReader key={route.id} id={route.id} mode={mode} />
-      </CostVisibility.Provider>
-    );
+  if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
+  if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
   return <PageNotFound readOnly={readOnly} />;
 }

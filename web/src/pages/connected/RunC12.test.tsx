@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { RunActivity } from "./RunActivity";
 import { readCompletedReports } from "./runActivityParts";
-import { CostVisibility } from "./costVisibility";
 import { RunProgress } from "./RunProgress";
 
 afterEach(() => {
@@ -343,11 +342,7 @@ describe("C-12 RunProgress real module statuses, node differentiation & flat car
       }),
     );
 
-    render(
-      <CostVisibility.Provider value={true}>
-        <RunProgress id="20261208-001144-01" mode="live" />
-      </CostVisibility.Provider>,
-    );
+    render(<RunProgress id="20261208-001144-01" mode="live" />);
 
     const pipeline = await screen.findByRole("list", { name: "Modules in this run" });
     const cp0 = within(pipeline).getByText("Source readiness").closest("li") as HTMLElement;
@@ -381,8 +376,7 @@ describe("C-12 RunProgress real module statuses, node differentiation & flat car
 
     // Inner Well containers inside the bordered Pipeline Tile must not add nested card borders.
     const tile = screen.getByRole("region", { name: "Pipeline" });
-    const spendSection = within(tile).getByRole("region", { name: "Spend" });
-    expect(spendSection.firstElementChild?.className).not.toMatch(/\bborder\b/);
+    expect(within(tile).queryByRole("region", { name: "Spend" })).toBeNull();
     expect(pipeline.closest("div")?.className).not.toMatch(/\bborder-border-hairline\b/);
   });
 });
