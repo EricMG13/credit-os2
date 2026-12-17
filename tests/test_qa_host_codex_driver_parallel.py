@@ -4,8 +4,6 @@ import json
 import os
 import re
 import subprocess
-import sys
-import threading
 import time
 import tomllib
 from pathlib import Path
@@ -42,7 +40,7 @@ def batch(case, launcher, monkeypatch):
     prefix = readiness(case.run, (FIRST, SECOND))
     pending = waiting_step(prefix, first_block, second_block)
 
-    def drive(*, overlap=None, empty=(), limit=None, truncated=False, deliver=False):
+    def drive(*, overlap=None, empty=(), limit=None, truncated=False, on_relaunch=None):
         replies = {
             FIRST: {"answer": "# First answer\n"},
             SECOND: {"answer": "# Second answer\n"},
@@ -60,10 +58,23 @@ def batch(case, launcher, monkeypatch):
             path.write_text(json.dumps(options), encoding="utf-8")
             if limit is not None:
                 argv = ["--max-calls", str(limit), *argv]
+            if on_relaunch is not None:
+                run = subprocess.run
+                launched = False
+
+                def observe_launch(command, **kwargs):
+                    nonlocal launched
+                    if command[0] == "test-host-launcher":
+                        if launched:
+                            on_relaunch()
+                        launched = True
+                    return run(command, **kwargs)
+
+                patch.setattr(subprocess, "run", observe_launch)
             return main(argv)
 
         steps = [pending]
-        if deliver:
+        if on_relaunch is not None:
             steps.append((0, prefix + f"Accepted: {FIRST}\nAccepted: {SECOND}\n"))
         with monkeypatch.context() as patch:
             patch.setattr(driver, "main", configure)
@@ -81,6 +92,48 @@ def call_bundle(call):
     return Path(argv[argv.index("-C") + 1])
 
 
+@pytest.fixture
+def codex_children(monkeypatch):
+    children = {}
+    popen = subprocess.Popen
+
+    class ObservedProcess(popen):
+        def __init__(self, argv, *args, **kwargs):
+            assert Path(argv[0]).name == "codex"
+            bundle = Path(argv[argv.index("-C") + 1])
+            header = (bundle / "REQUEST.md").read_text(encoding="utf-8").splitlines()[0]
+            module = header.removeprefix("Answer needed: ").split(",", 1)[0]
+            super().__init__(argv, *args, **kwargs)
+            children[module] = self
+
+    monkeypatch.setattr(subprocess, "Popen", ObservedProcess)
+    try:
+        yield children
+    finally:
+        for child in tuple(children.values()):
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+def wait_until(predicate, failure):
+    deadline = time.monotonic() + 5
+    for _ in range(250):
+        if predicate():
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.02, remaining))
+    pytest.fail(failure)
+
+
+def both_started(case, children):
+    return children.keys() == OVERLAP.keys() and all(
+        (case.folder / f"{module}.started").is_file() for module in children
+    )
+
+
 def assert_no_relaunch(case):
     (row,) = launches(case)
     assert (row["batch"], row["exit"], row["blocks"]) == (1, 3, [FIRST, SECOND])
@@ -92,11 +145,35 @@ def assert_module_error(stderr, module, reason):
     assert re.search(reason, error, re.IGNORECASE)
 
 
-def test_two_codex_processes_overlap_and_keep_their_events(case, batch, capsys):
+def test_two_codex_processes_overlap_and_keep_their_events(
+    case, batch, capsys, codex_children, monkeypatch
+):
     drive, first, second = batch
+    relaunches = []
+    wait_batch = driver._wait_batch
 
-    assert drive(overlap=OVERLAP, deliver=True) == 0, capsys.readouterr()
+    def release_sibling_then_wait(*args, **kwargs):
+        wait_until(
+            lambda: both_started(case, codex_children) and codex_children[FIRST].poll() == 0,
+            "first Codex child did not finish while its sibling was held",
+        )
+        assert codex_children[SECOND].poll() is None
+        assert not second.exists()
+        (case.folder / "release.started").touch()
+        return wait_batch(*args, **kwargs)
 
+    def observe_relaunch():
+        assert {module: child.poll() for module, child in codex_children.items()} == {
+            FIRST: 0,
+            SECOND: 0,
+        }
+        relaunches.append((first.read_bytes(), second.read_bytes()))
+
+    monkeypatch.setattr(driver, "_wait_batch", release_sibling_then_wait)
+    code = drive(overlap={FIRST: SECOND, SECOND: "release"}, on_relaunch=observe_relaunch)
+
+    assert code == 0, capsys.readouterr()
+    assert relaunches == [(b"# First answer\n", b"# Second answer\n")]
     assert first.read_bytes() == b"# First answer\n"
     assert second.read_bytes() == b"# Second answer\n"
     assert all((case.folder / f"{module}.started").is_file() for module in OVERLAP)
@@ -174,7 +251,7 @@ def test_home_like_log_dir_is_denied_in_argv_with_bundle_override(case, monkeypa
     monkeypatch.setenv("TMPDIR", str(temp))
     case.argv[case.argv.index("layer1-cp2")] = "CP-1"
 
-    result = case.drive("--max-calls", "1", "--log-dir", str(log_alias))
+    result = case.drive("--max-calls", "1", "--log-dir", str(log_alias), "--call-timeout", "10")
 
     assert result.returncode == 2, output(result)
     (answer,) = case.answers
@@ -192,25 +269,24 @@ def test_home_like_log_dir_is_denied_in_argv_with_bundle_override(case, monkeypa
     assert re.search(CAP_REFUSAL, result.stderr, re.IGNORECASE)
 
 
-def test_interrupt_stops_only_started_children_and_never_relaunches(case, batch, monkeypatch):
+@pytest.mark.parametrize("placed_sibling", [False, True], ids=["both-running", "one-answer-placed"])
+def test_interrupt_stops_only_started_children_and_never_relaunches(
+    case, batch, monkeypatch, codex_children, placed_sibling
+):
+    """Raise once at the driver's _wait_batch seam after both fake children start."""
     drive, first, second = batch
     _, placed = request_block(case.run, "CP-2")
     placed.write_bytes(b"# Already placed\n")
-    children = {}
     stopped = set()
     interrupted = False
-    popen = subprocess.Popen
     kill = os.kill
-    wait = threading.Condition.wait
-
-    class ObservedProcess(popen):
-        def __init__(self, argv, *args, **kwargs):
-            assert Path(argv[0]).name == "codex"
-            super().__init__(argv, *args, **kwargs)
-            children[self.pid] = self
+    wait_batch = driver._wait_batch
+    unfinished = {SECOND} if placed_sibling else {FIRST, SECOND}
 
     def stop_child(pid, sig):
-        assert pid in children, f"driver tried to signal unrelated pid {pid}"
+        assert pid in {child.pid for child in codex_children.values()}, (
+            f"driver tried to signal unrelated pid {pid}"
+        )
         if sig:
             stopped.add(pid)
         kill(pid, sig)
@@ -218,61 +294,51 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(case, batch,
     def reject_group_signal(*args, **kwargs):
         pytest.fail("driver tried to signal a process group")
 
-    def interrupt_batch_wait(condition, timeout=None):
+    def interrupt_batch_wait(*args, **kwargs):
         nonlocal interrupted
-        if threading.current_thread() is threading.main_thread() and not interrupted:
-            caller = sys._getframe(1)
-            if caller.f_globals.get("__name__") == "threading" and caller.f_code.co_name == "wait":
-                caller = caller.f_back
-            # Future.result waits directly. wait/as_completed wait through a threading.Event.
-            module_name = caller.f_globals.get("__name__") if caller is not None else None
-            if module_name == "concurrent.futures._base":
-                deadline = time.monotonic() + 5
-                for _ in range(250):
-                    if all((case.folder / f"{module}.started").is_file() for module in OVERLAP):
-                        assert len(children) == 2
-                        assert all(child.poll() is None for child in children.values())
-                        interrupted = True
-                        raise KeyboardInterrupt
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    # Let the worker acquire the future's condition and start the child.
-                    wait(condition, min(0.02, remaining))
-                pytest.fail("driver entered the batch wait without starting both Codex children")
-        return wait(condition, timeout)
+        if interrupted:
+            return wait_batch(*args, **kwargs)
+        wait_until(
+            lambda: both_started(case, codex_children) and (not placed_sibling or first.is_file()),
+            "Codex children did not start and reach the expected answer state before interrupt",
+        )
+        assert all(codex_children[module].poll() is None for module in unfinished)
+        interrupted = True
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(subprocess, "Popen", ObservedProcess)
     monkeypatch.setattr(os, "kill", stop_child)
     monkeypatch.setattr(os, "killpg", reject_group_signal)
-    monkeypatch.setattr(threading.Condition, "wait", interrupt_batch_wait)
+    monkeypatch.setattr(driver, "_wait_batch", interrupt_batch_wait)
+    first_peer = SECOND if placed_sibling else "unreleased"
     try:
-        try:
-            code = drive(overlap={FIRST: "unreleased", SECOND: "unreleased"})
-        except KeyboardInterrupt:
-            code = 130  # An uncaught KeyboardInterrupt also exits the CLI nonzero.
-        assert interrupted and isinstance(code, int) and code != 0
-        assert stopped == children.keys()
-        assert all(child.returncode is not None for child in children.values())
-        assert case.answers == [placed]
-        assert placed.read_bytes() == b"# Already placed\n"
-        for answer in (first, second):
-            assert set(answer.parent.iterdir()) == {answer.with_name("1.request.json")}
-        assert len(case.calls) == 2
-        for call in case.calls:
-            argv = call["argv"]
-            assert not Path(argv[argv.index("-o") + 1]).exists()
-            assert not call_bundle(call).exists()
-        records = case.records
-        assert len(records) == 2
-        assert {row["module"] for row in records} == {FIRST, SECOND}
-        assert all("interrupt" in row.get("error", "").lower() for row in records)
-        assert_no_relaunch(case)
-    finally:
-        for child in children.values():
-            if child.poll() is None:
-                child.kill()
-                child.wait(timeout=5)
+        code = drive(overlap={FIRST: first_peer, SECOND: "unreleased"})
+    except KeyboardInterrupt:
+        code = 130  # An uncaught KeyboardInterrupt also exits the CLI nonzero.
+
+    assert interrupted and isinstance(code, int) and code != 0
+    assert stopped == {codex_children[module].pid for module in unfinished}
+    assert all(child.returncode is not None for child in codex_children.values())
+    expected = {placed}
+    if placed_sibling:
+        expected.add(first)
+        assert first.read_bytes() == b"# First answer\n"
+    assert set(case.answers) == expected
+    assert placed.read_bytes() == b"# Already placed\n"
+    for answer in (first, second):
+        expected_files = {answer.with_name("1.request.json")}
+        if answer in expected:
+            expected_files.add(answer)
+        assert set(answer.parent.iterdir()) == expected_files
+    assert len(case.calls) == 2
+    for call in case.calls:
+        argv = call["argv"]
+        assert not Path(argv[argv.index("-o") + 1]).exists()
+        assert not call_bundle(call).exists()
+    records = case.records
+    assert len(records) == 2
+    assert {row["module"] for row in records} == {FIRST, SECOND}
+    assert all(row.get("error") for row in records if row["module"] in unfinished)
+    assert_no_relaunch(case)
 
 
 @pytest.mark.parametrize("width, batches", [(1, SERIAL_BATCHES), (2, PARALLEL_BATCHES)])
@@ -281,6 +347,16 @@ def test_real_host_launcher_delivers_layer1_cp2(case, width, batches):
     # both have unanswered requests on disk while the fake produces their replies.
     codex = case.folder / "bin" / "codex"
     script = codex.read_text(encoding="utf-8")
+    if width == 2:
+        # Each fake must start before its sibling can reply, even on a busy runner.
+        peers = {}
+        for waiting in batches:
+            if len(waiting) == 2:
+                left, right = waiting
+                peers.update({left: right, right: left})
+        overlap_setting = 'overlap_with = options.get("overlap_with", {})'
+        assert script.count(overlap_setting) == 1
+        script = script.replace(overlap_setting, f"overlap_with = {peers!r}")
     lookup = 'for request in run.glob("requests/*/*/*.request.json"):'
     assert script.count(lookup) == 1
     codex.write_text(
@@ -294,7 +370,7 @@ def test_real_host_launcher_delivers_layer1_cp2(case, width, batches):
     )
     case.argv.extend(["--parallel-modules", str(width)])
 
-    result = case.drive("--call-timeout", "20")
+    result = case.drive("--call-timeout", "10")
 
     assert result.returncode == 0, output(result)
     rows = launches(case)
@@ -306,11 +382,18 @@ def test_real_host_launcher_delivers_layer1_cp2(case, width, batches):
         assert set(row["accepted"]) == accepted
         accepted.update(waiting)
     assert len(case.calls) == len(case.answers) == 7
-    assert {(row["module"], row["attempt"], row["batch"]) for row in case.records} == {
+    records = case.records
+    assert {(row["module"], row["attempt"], row["batch"]) for row in records} == {
         (module, 1, batch_number)
         for batch_number, modules in enumerate(batches, 1)
         for module in modules
     }
+    for batch_number, waiting in enumerate(batches, 1):
+        if len(waiting) == 2:
+            siblings = [row for row in records if row["batch"] == batch_number]
+            assert max(row["started_at_seconds"] for row in siblings) < min(
+                row["ended_at_seconds"] for row in siblings
+            )
     (completion,) = case.run.glob("completed-*.json")
     assert json.loads(completion.read_text(encoding="utf-8"))["execution"] == "host-session"
     (delivery,) = case.run.glob("delivery-*.json")
