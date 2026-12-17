@@ -17,7 +17,7 @@ const TONES: Record<Tone, string> = {
   unavailable: "bg-surface-subtle text-text-disabled",
 };
 const CHIP =
-  "inline-flex min-h-8 min-w-8 cursor-default items-center justify-center rounded-ds-xs border border-border-hairline px-1.5 text-caption font-semibold outline-focus focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2";
+  "relative inline-flex min-h-8 min-w-8 cursor-default items-center justify-center rounded-ds-xs border border-border-hairline px-1.5 text-caption font-semibold outline-focus focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2";
 const m = (tone: Tone, state: string, label: string) => ({ tone, state, label });
 const yn = (ok: boolean | undefined, y: string, n: string) =>
   m(ok ? "green" : "unavailable", ok ? "available" : "absent", ok ? y : n);
@@ -74,7 +74,7 @@ export function CompletenessChips({
   signalState?: Sig;
 }): ReactElement {
   return (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span className="inline-flex items-center whitespace-nowrap xl:gap-1">
       {KEYS.map((k) => {
         const d = DESC[k](record[k], signalState);
         return (
