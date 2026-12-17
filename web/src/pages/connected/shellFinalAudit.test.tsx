@@ -178,7 +178,7 @@ describe("Run activity batch findings", () => {
 });
 
 describe("Run progress batch findings", () => {
-  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
+  it("J2-009 says Use this run's inputs opens a new draft", async () => {
     reply(run);
     render(<RunProgress id={run.id} mode="synthetic" />);
     expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
@@ -186,7 +186,7 @@ describe("Run progress batch findings", () => {
       "/start?from=north-run",
     );
     expect(
-      screen.getByText("Review the inputs in a new draft. The new run has its own spending cap."),
+      screen.getByText("Review the inputs in a new draft before starting a fresh run."),
     ).toBeVisible();
   });
 
