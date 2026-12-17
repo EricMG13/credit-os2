@@ -35,8 +35,8 @@ const summary = {
 } as Summary;
 const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNames: {} };
 
-function show(over: { modelVerified?: boolean; capText?: string | null; approved?: boolean }) {
-  const { modelVerified = true, capText = "USD 30.00", approved = true } = over;
+function show(over: { modelVerified?: boolean; approved?: boolean }) {
+  const { modelVerified = true, approved = true } = over;
   render(
     <ReviewConfirmation
       modelVerified={modelVerified}
@@ -47,8 +47,6 @@ function show(over: { modelVerified?: boolean; capText?: string | null; approved
       checksComplete
       error=""
       submitUncertain={false}
-      capText={capText}
-      capAvailable={capText !== null}
       synthetic={false}
       ready="ready"
       onAccept={vi.fn()}
@@ -59,7 +57,7 @@ function show(over: { modelVerified?: boolean; capText?: string | null; approved
     />,
   );
   return {
-    submit: screen.getByRole("button", { name: /^Submit,/ }),
+    submit: screen.getByRole("button", { name: "Submit run" }),
     cost: document.getElementById("run-submit-cost")?.textContent ?? "",
   };
 }
@@ -80,25 +78,12 @@ describe("E-ST-05 cost line", () => {
     expect(cost).not.toContain("Submit opens a confirmation");
   });
 
-  it("keeps the existing sentences when Submit is enabled", () => {
+  it("keeps the confirmation sentence without USD figures when Submit is enabled", () => {
     const { submit, cost } = show({});
     expect(submit).toBeEnabled();
-    expect(cost).toContain("Submit opens a confirmation. Once confirmed, this run can spend up to");
-  });
-
-  it("keeps the cap-unavailable sentence", () => {
-    const { cost } = show({ capText: null });
     expect(cost).toContain(
-      "The spending cap is unavailable. Reopen the form to load it before submitting.",
+      "Submit opens a confirmation. Once confirmed, this run starts and stops at its run limit.",
     );
-  });
-
-  it("gives both reasons when the cap is unavailable and the pair is unverified", () => {
-    const { cost } = show({ capText: null, modelVerified: false });
-    const cap = "The spending cap is unavailable. Reopen the form to load it before submitting.";
-    const pair = "Submit is unavailable: this model and effort are not verified for this service.";
-    expect(cost).toContain(cap);
-    expect(cost).toContain(pair);
-    expect(cost.indexOf(cap)).toBeLessThan(cost.indexOf(pair));
+    expect(cost).not.toMatch(/USD/);
   });
 });
