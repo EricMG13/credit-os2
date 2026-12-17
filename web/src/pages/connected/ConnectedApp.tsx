@@ -319,7 +319,10 @@ export function ConnectedApp({
       account={signedIn ? <AccountControl key={accountRestores} /> : undefined}
       // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
       action={
-        route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
+        route.kind === "start" ||
+        route.kind === "workspace" ||
+        (signedIn && sessionEnded) ||
+        !canStartRun(readOnly, preview)
           ? undefined
           : START_ACTION
       }
