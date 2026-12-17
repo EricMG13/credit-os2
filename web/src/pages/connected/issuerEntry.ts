@@ -124,10 +124,9 @@ function ordered(entries: IssuerRun[]) {
   });
 }
 
-/** A verified report takes precedence; retained unverified reports remain visible with their state. */
+/** Selects the newest admitted report under the existing report ordering. */
 export function latestIssuerReport(entries: IssuerRun[]) {
-  const verified = entries.filter(({ run }) => run?.publicationVerified === true);
-  return ordered(verified.length ? verified : entries.filter(({ run }) => run))[0];
+  return ordered(entries.filter(({ run }) => run))[0];
 }
 
 function standardView(run?: LibraryRun) {
