@@ -267,7 +267,7 @@ describe("PeerBenchmarkLead", () => {
     const zero = chart.getByRole("img", { name: /^FFO \/ debt, zero issuer:.*issuer 0%/u });
     const dot = zero.querySelector("[data-issuer]");
     const origin = [...range.querySelectorAll("[data-axis] text")].find(({ textContent }) =>
-      /^0%$/u.test(textContent ?? ""),
+      /^0%$/u.test(textContent),
     );
     expect(dot).toHaveAttribute("data-issuer", "0");
     expect(origin).toBeDefined();

@@ -14,7 +14,6 @@ const digestId = "week-13-nov-card";
 const digestTitle = "Leveraged credit: the week to 13 November";
 
 const heading = (name: string) => screen.getByRole("heading", { name, level: 2 });
-const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 function activate(button: HTMLElement) {
   act(() => {
     button.focus();

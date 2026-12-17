@@ -83,7 +83,7 @@ it("draws the signed reference delta once at whole-bp precision and traces the w
   const table = comparisons();
   const column = within(table)
     .getAllByRole("columnheader")
-    .findIndex((heading) => heading.textContent?.startsWith("Δ vs reference"));
+    .findIndex((heading) => heading.textContent.startsWith("Δ vs reference"));
   for (const { rowName, rounded, arrow, written, quoteSource } of [
     {
       rowName: /Peer loan/,
@@ -114,7 +114,7 @@ it("draws the signed reference delta once at whole-bp precision and traces the w
     expect(badge).toBeVisible();
     expect(badge).toHaveAccessibleName(/\d+\s*(?:bps|basis points)/);
     expect(badge).toHaveClass("bg-pastel-grey-fill");
-    expect(delta.textContent?.trim()).toBe(rounded);
+    expect(delta.textContent.trim()).toBe(rounded);
     expect(badge.querySelector("[data-arrow]")?.getAttribute("data-arrow") ?? null).toBe(arrow);
     expect(delta.querySelector("[data-comparison-delta] i")).toBeNull();
 

@@ -146,7 +146,7 @@ it("keeps coincident yields legible and retains each tranche's exact source row"
   const tile = within(regionNamed("Yield against maturity"));
   const figure = tile.getByRole("img");
   const labelled = [...figure.querySelectorAll<HTMLElement>("[data-point]")].filter((point) =>
-    point.textContent?.trim(),
+    point.textContent.trim(),
   );
   const coordinates = labelled.map(({ style }) => `${style.left},${style.bottom}`);
   expect(new Set(coordinates).size).toBe(coordinates.length);

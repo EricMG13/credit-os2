@@ -48,7 +48,9 @@ const headlines = () =>
     .map((a) => within(a).getByRole("heading", { level: 2 }).textContent);
 const noArticles = () => expect(screen.queryByRole("article")).not.toBeInTheDocument();
 const kindChoice = () => screen.getByRole("combobox", { name: "Kind of story" });
-const chooseKind = (name: string) => chooseFeedOption("Kind of story", name);
+const chooseKind = (name: string) => {
+  chooseFeedOption("Kind of story", name);
+};
 const search = () => screen.getByRole("textbox", { name: "Search stories" });
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
 

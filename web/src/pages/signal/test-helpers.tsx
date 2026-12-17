@@ -67,8 +67,8 @@ export const page = () => within(document.getElementById("signal-content") as HT
 
 /** Chooses a native feed filter by the label displayed in its option list. */
 export function chooseFeedOption(label: string, name: string) {
-  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: label, exact: true });
-  const option = within(select).getByRole<HTMLOptionElement>("option", { name, exact: true });
+  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: label });
+  const option = within(select).getByRole<HTMLOptionElement>("option", { name });
   fireEvent.change(select, { target: { value: option.value } });
 }
 
