@@ -154,7 +154,7 @@ it("sorts from the labelled buttons and resets the scroll window on sort, pack a
   expect(header("Issuer")).toHaveAttribute("aria-sort", "ascending");
   expect(within(table()).getAllByRole("checkbox")[1]).toHaveAccessibleName("Select Issuer 001");
   scroll(2300);
-  choose("Full Financials");
+  fireEvent.click(screen.getByRole("tab", { name: "Full Financials" }));
   expect(frame().scrollTop).toBe(0);
   scroll(2300);
   choose("Instruments");
@@ -192,8 +192,8 @@ it("keeps per-row selection, select-all and the sticky selection actions", () =>
 
 it("preserves all five column packs and lets the chooser add and remove a column", () => {
   draw({ columns: null });
-  const packs = within(screen.getByRole("group", { name: "Column packs" }));
-  expect(packs.getAllByRole("button")).toHaveLength(5);
+  const packs = within(screen.getByRole("tablist", { name: "Column packs" }));
+  expect(packs.getAllByRole("tab")).toHaveLength(5);
   for (const [name, count, representative] of [
     ["Credit Overview", 10, "Sector"],
     ["Full Financials", 12, "Gross leverage"],
@@ -201,14 +201,14 @@ it("preserves all five column packs and lets the chooser add and remove a column
     ["Credit Scorecard", 23, "Valuation score"],
     ["Risk, Covenants & Posture", 9, "Clearance"],
   ] as const) {
-    const button = packs.getByRole("button", { name });
-    fireEvent.click(button);
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    const tab = packs.getByRole("tab", { name });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute("aria-selected", "true");
     expect(header(representative)).toBeInTheDocument();
     expect(within(table()).getAllByRole("columnheader")).toHaveLength(count);
     expect.soft(table()).toHaveAttribute("aria-colcount", String(count));
   }
-  fireEvent.click(screen.getByText("Columns (8)"));
+  fireEvent.click(screen.getByRole("button", { name: "Columns 8" }));
   const currency = screen.getByRole("checkbox", { name: "Currency" });
   expect(currency).not.toBeChecked();
   fireEvent.click(currency);

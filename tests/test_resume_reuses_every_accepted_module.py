@@ -57,8 +57,8 @@ def _stopped(
     fail_delay: int = 0,
     **opts: Any,
 ) -> tuple[Scheduler, Record, Path]:
-    # One module at a time unless asked: with no limit CP-1A is often accepted beside a failed CP-1.
-    width: int | None = opts.pop("width", 1)  # None: unset, the default of no limit
+    # One module at a time unless asked: width > 1 often accepts CP-1A beside a failed CP-1.
+    width: int | None = opts.pop("width", 1)  # None: unset, the default of 1
     if width is None:
         monkeypatch.delenv("CREDIT_OS_PARALLEL_MODULES", raising=False)
     else:
@@ -350,14 +350,14 @@ def test_a_stop_made_with_modules_in_flight_is_resumed_twice_and_finishes(
     assert len(final_calls) == len(set(final_calls))
 
 
-def test_at_the_default_no_limit_resume_reuses_what_the_reads_and_the_disk_allow(
+def test_opt_in_parallel_resume_reuses_what_the_reads_and_the_disk_allow(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The variable is unset, so the first run has no limit and the resumed run has none either.
+    # Opting into width=4 lets independent modules run alongside CP-1B before it fails.
     scheduler, old, calls_log = _stopped(
-        root, tmp_path, monkeypatch, "CP-1B", fail_delay=3, width=None
+        root, tmp_path, monkeypatch, "CP-1B", fail_delay=3, width=4
     )
-    assert "CREDIT_OS_PARALLEL_MODULES" not in os.environ
+    assert os.environ.get("CREDIT_OS_PARALLEL_MODULES") == "4"
     on_disk = _accepted_on_disk(root, old.id)
     # Worked out here from LITE_READS and the disk: accepted, and everything it reads reused.
     reused: set[str] = set()
@@ -373,14 +373,14 @@ def test_at_the_default_no_limit_resume_reuses_what_the_reads_and_the_disk_allow
     assert set(preview["accepted_modules"]) == reused
     assert preview["accepted_modules"] == [m for m in ORDERED if m in reused]
     assert preview["remaining_modules"] == rest
-    # The stopped run really started with no limit: its launch recorded every module at once.
+    # The stopped run started with the opt-in width 4.
     widths = [
         event["modules_at_once"]
         for log in sorted((root / "_engine/runs" / old.id).rglob("events.jsonl"))
         for event in read_events(log)
         if event["event"] == "launch_started"
     ]
-    assert widths == [len(ORDERED)]
+    assert widths == [4]
 
     calls_log.unlink()
     monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps({"calls_log": str(calls_log)}))

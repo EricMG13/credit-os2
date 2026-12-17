@@ -1,5 +1,5 @@
-// F5 (C-b1b round 1): ConnectedApp feeds the role to the run page: only an Admin (or sign-in off)
-// is shown a run's cap and spend (spec 6.3, C1, C8).
+// AK-DG9: ConnectedApp never shows a run's cap or spend for any role (Admin, Analyst, Reader,
+// or sign-in off).
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
@@ -48,8 +48,8 @@ function serve(me: "analyst" | "admin" | "reader" | "pending" | "fail") {
   });
 }
 
-it.each(["analyst", "reader", "pending", "fail"] as const)(
-  "signed in as %s: no spend block",
+it.each(["analyst", "admin", "reader", "pending", "fail"] as const)(
+  "signed in as %s: no spend block (AK-DG9)",
   async (me) => {
     serve(me);
     const { container } = render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" signIn />);
@@ -60,14 +60,11 @@ it.each(["analyst", "reader", "pending", "fail"] as const)(
   },
 );
 
-it("signed in as admin: spend block", async () => {
+it("sign-in off: no spend block (AK-DG9)", async () => {
   serve("admin");
-  render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" signIn />);
-  expect(await screen.findByText("Spend against the cap")).toBeVisible();
-});
-
-it("sign-in off: spend block (S-C1)", async () => {
-  serve("analyst");
-  render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" />);
-  expect(await screen.findByText("Spend against the cap")).toBeVisible();
+  const { container } = render(<ConnectedApp path={`/run/${RUN.id}`} mode="live" />);
+  await screen.findByText("Module pipeline");
+  await new Promise((r) => setTimeout(r, 50));
+  for (const text of ["Spend against the cap", "8.38", "7.31", "1.07", "Cap usage"])
+    expect(container.textContent).not.toContain(text);
 });

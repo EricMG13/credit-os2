@@ -66,12 +66,13 @@ uv run python -m deploy_workflow.owners.cpos_launch --context ... --sources ... 
   --config copilot-luna-xhigh --cap 25 --out runs/example
 ```
 
-By default CP-OS starts a module as soon as every module it reads from is
-accepted, with no limit; plan order decides among modules that are ready
-(`docs/rulings/2026-12-14-start-when-ready.md`). `--parallel-modules N`, or
+By default CP-OS runs `1` module at a time under the `D1046` hold until a live
+paid Copilot trial runs (`docs/rulings/2026-12-14-start-when-ready.md`,
+2026-12-15 amendment). `--parallel-modules N`, or
 `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment (the run start
-service passes no flag), asks for fewer, `N` from 1 to 4. `--parallel-modules 1`
-or `CREDIT_OS_PARALLEL_MODULES=1` is the rollback: one module at a time.
+service passes no flag), opts into concurrent execution (`N` from 1 to 4):
+when opted in (`N > 1`), CP-OS starts a module as soon as every module it
+reads from is accepted, with plan order deciding among ready modules.
 
 A module is accepted when its own checks pass, not in plan order. Its check reads
 its upstream chain only, so unrelated modules may state the same limitation. The

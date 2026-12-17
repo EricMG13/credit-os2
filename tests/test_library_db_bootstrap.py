@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -54,6 +55,10 @@ def workspace(tmp_path: Path) -> Iterator[tuple[Layout, Path]]:
         "</head><body></body></html>",
         encoding="utf-8",
     )
+    assets = web / "snapshot-assets"
+    assets.mkdir()
+    (assets / "snapshot.js").write_text("void 0;\n", encoding="utf-8")
+    (assets / "snapshot.css").write_text("body{}\n", encoding="utf-8")
     with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root:
         yield Layout(Path(root).resolve()), web
 
@@ -174,10 +179,19 @@ def test_live_bootstraps_once_and_dispatches_from_sqlite(
         assert client.raw("GET", source)[:2] == (200, SOURCE_PAGES)
         assert get(client, f"/connected/artifacts/{FOLDER}") == {"files": []}
         assert get(client, f"/connected/portfolio/{FOLDER}") == {"basis": None}
-        status, workbook, _ = client.raw(
-            "GET", f"/connected/deliverables/{FOLDER}/credit-snapshot.xlsx"
+        status, html_body, _ = client.raw(
+            "GET", f"/connected/deliverables/{FOLDER}/credit-snapshot.html"
         )
-        assert status == 200 and workbook.startswith(b"PK\x03\x04")
+        assert status == 200 and html_body.startswith(b"<!doctype html>")
+        match = re.search(
+            rb'<script id="credit-snapshot-data" type="application/json">(.*?)</script>',
+            html_body,
+            re.DOTALL,
+        )
+        assert match is not None
+        snapshot_payload = json.loads(match.group(1))
+        assert snapshot_payload["schema"] == "credit-snapshot-html/1"
+        assert snapshot_payload["meta"]["issuer"] == ISSUER
         review_status, review_body, review_headers = client.send(
             "GET", f"/connected/deliverables/{FOLDER}/recommendation-review.json"
         )

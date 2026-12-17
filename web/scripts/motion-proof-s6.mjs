@@ -438,7 +438,7 @@ async function chooser(page, nav, reduced) {
   const screener = button(nav, "Screener");
   if ((await screener.getAttribute("aria-current")) !== "page") await screener.click();
   const host = page.locator(".cs-cov-chooser");
-  const trigger = host.getByRole("button", { name: /^Columns \(\d+\)$/u });
+  const trigger = host.getByRole("button", { name: /^Columns \d+$/u });
   const id = await trigger.getAttribute("aria-controls");
   assert.ok(id, "Columns controls an inline panel");
   const selector = `[id="${id}"]`;

@@ -196,7 +196,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD
+from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.http_base import Body, Reply, refuse
@@ -264,6 +264,18 @@ _DOWNLOADS = "/library/downloads/"
 _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Start is local only."
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
 CAP_CHANGED = submissions.CAP_CHANGED
+_LIMIT_ERROR = "This run's limit configuration changed and needs review."
+# Text that did not come from a typed ``submissions.CostRefused`` (launcher refusals, stored stop
+# reasons) is classed by the shape of a cost figure only: a money amount ("USD 25", "USD 1,250.50")
+# that is not a unit-suffixed name such as "USD 500m Notes.pdf", the launcher's "--cap" flag leading
+# a message, or a bare "cap 20.00". A phrase such as "cap of" or "spending cap" proves nothing.
+_COST_REFUSAL_PATTERN = r"(?:\bUSD\s+\d[\d,]*(?:\.\d+)?(?!\w|\.\d)|^--cap\b|\bcap\s+\d)"
+_COST_REFUSAL = re.compile(_COST_REFUSAL_PATTERN, re.IGNORECASE)
+
+
+def visible_cost_error(message: str) -> str:
+    """Return a figure-free refusal when ``message`` exposes a cost or cap refusal."""
+    return _LIMIT_ERROR if _COST_REFUSAL.search(message) else message
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -424,11 +436,17 @@ class Handler(http_base.Handler):
             pathway = answers["context"]["run"]["pathway"]
         except (KeyError, TypeError):
             return
-        if sid is None or pathway == submissions.CUSTOM or pathway in DEACTIVATED_PATHWAYS:
+        if (
+            sid is None
+            or not isinstance(pathway, str)
+            or pathway == submissions.CUSTOM
+            or pathway in DEACTIVATED_PATHWAYS
+        ):
             return
         if self._service.scheduler.record_of_submission(sid) is not None:
             return  # already taken: a repeat Submit returns that run (the folder is released)
-        ruled = PATHWAY_CAP_USD.get(pathway)
+        self._authorize_draft(sid)
+        ruled = PATHWAY_CAP_USD.get(cast(PathwayId, pathway))
         approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
         if ruled is not None and approval.digest and approval.cap != str(ruled):
             raise refuse(400, CAP_CHANGED)
@@ -497,7 +515,8 @@ class Handler(http_base.Handler):
         if action == "summary":
             answers = self._json_body()
             self._require_shown_cap(answers)
-            raise Reply(200, self._guarded(lambda: self._summary(sid, answers)))
+            summary = self._guarded(lambda: self._summary(sid, answers), hide_cost_error=True)
+            raise Reply(200, summary)
         if action == "submit":
             body = self._json_body()
             self._require_shown_cap(body.get("answers") if isinstance(body, dict) else None, sid)
@@ -625,7 +644,16 @@ class Handler(http_base.Handler):
                 ),
             )
 
-    def _guarded(self, action: Any) -> Any:
+    def _visible_refusal(self, refusal: submissions.Refused) -> str:
+        """A refusal's text for this account: a typed cost refusal shows its figure-free text."""
+        if isinstance(refusal, submissions.CostRefused) and not self.may_see_costs():
+            return refusal.public or _LIMIT_ERROR
+        return self._visible_error(str(refusal))
+
+    def _visible_error(self, message: str) -> str:
+        return message if self.may_see_costs() else visible_cost_error(message)
+
+    def _guarded(self, action: Any, *, hide_cost_error: bool = False) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
         standing portfolio), a standing portfolio that is busy a 409."""
         try:
@@ -640,7 +668,8 @@ class Handler(http_base.Handler):
                 _UNKNOWN_RUN,
                 standing_portfolios.UNKNOWN,
             )
-            raise refuse(404 if missing else 400, str(refusal)) from None
+            message = self._visible_refusal(refusal) if hide_cost_error else str(refusal)
+            raise refuse(404 if missing else 400, message) from None
 
     def _upload(self, sid: str, name: str) -> None:
         length = self.content_length()
@@ -682,6 +711,8 @@ class Handler(http_base.Handler):
     def _summary(self, sid: str, answers: Any) -> dict[str, Any]:
         actor = self.run_actor()
         result = self._service.scheduler.issue_summary(sid, answers, actor)
+        if isinstance(result.get("error"), str) and result["error"]:
+            result["error"] = self._visible_error(result["error"])
         if result.get("digest"):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
@@ -755,7 +786,7 @@ class Handler(http_base.Handler):
                     "review the summary again"
                 ) from None
 
-        record = self._guarded(submit)
+        record = self._guarded(submit, hide_cost_error=True)
         raise Reply(200, {"run": record.id, "status": record.status})
 
     def _require_resume_shown_cap(
@@ -788,12 +819,19 @@ class Handler(http_base.Handler):
         preview = cast(
             dict[str, Any],
             self._guarded(
-                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor())
+                lambda: self._service.scheduler.issue_resume_preview(run_id, self.run_actor()),
+                hide_cost_error=True,
             ),
         )
         if isinstance(preview.get("reason"), str):
-            preview["reason"] = served_reason(self._layout, preview["reason"])
-        return preview if self.may_see_costs() else without_costs(preview)
+            preview["reason"] = self._visible_error(served_reason(self._layout, preview["reason"]))
+        if self.may_see_costs():
+            return preview
+        stripped = without_costs(preview)
+        note = stripped.get("estimate_note")
+        if isinstance(note, str) and note and not note.startswith("Delivery only:"):
+            stripped["estimate_note"] = ""
+        return stripped
 
     def _resume(self, run_id: str, body: Any) -> None:
         if not isinstance(body, dict) or body.get("approved") is not True:
@@ -811,7 +849,8 @@ class Handler(http_base.Handler):
                 digest,
                 actor=actor,
                 submitted_by=submitted_by,
-            )
+            ),
+            hide_cost_error=True,
         )
         answer = {
             "run": record.id,
@@ -839,7 +878,7 @@ class Handler(http_base.Handler):
         )
         answer = {key: shown[key] for key in _RUN_FIELDS if key in shown}
         if isinstance(answer.get("reason"), str):  # the stored text keeps the server's paths
-            answer["reason"] = served_reason(self._layout, answer["reason"])
+            answer["reason"] = self._visible_error(served_reason(self._layout, answer["reason"]))
         if record.status == "finished":
             answer["library_report"] = self._library_report(record.id)
         return answer if self.may_see_costs() else without_costs(answer)

@@ -15,11 +15,11 @@
   }
 
   .cs-cov-chooser button {
-    @apply min-h-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-3 py-1.5 font-medium;
+    @apply inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 py-1 font-medium whitespace-nowrap text-text-primary hover:bg-surface-subtle;
   }
 
   .cs-cov-chooser ul {
-    @apply mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-control bg-surface-card p-2 shadow-2;
+    @apply mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-hairline bg-surface-raised p-2 shadow-2;
   }
 
   .cs-cov-chooser li label {

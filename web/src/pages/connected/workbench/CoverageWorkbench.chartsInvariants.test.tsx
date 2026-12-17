@@ -64,7 +64,7 @@ it("offers Expand only on paired half-width charts and hides it on the Rating ta
   fireEvent.click(await screen.findByRole("option", { name: "Standing · CLO" }));
   const lone = await screen.findByRole("region", { name: "Fundamental credit" });
   expect(lone.parentElement).toHaveClass("grid-cols-1");
-  expect(within(lone).queryAllByRole("button", expand)).toHaveLength(0);
+  expect(within(lone).getByRole("button", { name: "Expand Fundamental credit" })).toBeVisible();
 
   click("Screener");
   expect(await screen.findByRole("table", { name: "Screener table" })).toBeVisible();

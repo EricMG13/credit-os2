@@ -18,6 +18,7 @@ from typing import Literal, cast, get_args
 from pydantic import TypeAdapter
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.registry import audit_id, audited
 from deploy_workflow import platform_io
 from deploy_workflow.handoff_contract import LEGACY_RESUME_ORIGINS_VARIABLE, LegacySignalOrigin
 from deploy_workflow.inbox.layout import Layout
@@ -377,6 +378,9 @@ def known_module(name: object, pathway: str = "") -> bool:
     )
 
 
+_AUDIT_IDS = frozenset(audit_id(m) for m in audited(tuple(METHODS)))
+
+
 def _check_resume_options(record: Record) -> None:
     """Validate resume provenance and retained module names on a record."""
     if not isinstance(record.resumed_from, str) or (
@@ -396,7 +400,7 @@ def _check_resume_options(record: Record) -> None:
         )
     seen: set[str] = set()
     for name in record.retained_modules:
-        if not isinstance(name, str) or name not in METHODS:
+        if not isinstance(name, str) or (name not in METHODS and name not in _AUDIT_IDS):
             raise ValueError(f"run {record.id}: {name!r} is not a retained module")
         if name in seen:
             raise ValueError(f"run {record.id}: duplicate retained module {name!r}")

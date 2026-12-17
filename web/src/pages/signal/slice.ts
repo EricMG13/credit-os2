@@ -357,14 +357,15 @@ export type SignalSettingsIssuer = {
 /** An AI part's switch (as delivered: it is not changed here) with its label and optional hint. */
 export type SignalAiPart = { id: string; label: string; hint: string | null; on: boolean };
 /**
- * AI and cost. The notice (an alert) is present exactly when AI is off or at its cap. The spend
- * line is the delivered title, label ("USD 6.40 of USD 15.00") and optional note; `position` (0 to
- * 1) places the bar only. No spend reading is null.
+ * AI settings. The notice (an alert) is present exactly when AI is off or at its limit.
+ * `statusNote` carries optional non-monetary operational diagnostics (daily digest limit or
+ * failed output checks).
  */
 export type SignalAi = {
   state: "on" | "off" | "capped";
   notice: { title: string; text: string } | null;
-  spend: { title: string; label: string; note: string | null; position: number } | null;
+  spend?: { title: string; label: string; note: string | null; position: number } | null;
+  statusNote?: string | null;
   parts: SignalAiPart[];
 };
 type SignalSettings = {
@@ -1286,10 +1287,12 @@ const digestForm: Reader<SignalDigestForm> = (v, path) => {
   }
   return got;
 };
+const spendShape = shape({ title: str, label: str, note: strOrNull, position: unit });
 const aiBase = shape<SignalAi>({
   state: oneOf(["on", "off", "capped"], "on, off or capped"),
   notice: orNull(shape({ title: str, text: str })),
-  spend: orNull(shape({ title: str, label: str, note: strOrNull, position: unit })),
+  spend: optional(orNull(spendShape), null),
+  statusNote: optional(strOrNull, null),
   parts: list(shape<SignalAiPart>({ id: str, label: str, hint: strOrNull, on: bool })),
 });
 const settings = shape<SignalSettings>({

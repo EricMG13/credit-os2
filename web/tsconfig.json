@@ -22,6 +22,7 @@
     "vite.config.ts",
     "vite.connected.config.ts",
     "vite.front.config.ts",
+    "vite.snapshot.config.ts",
     "vitest.config.ts"
   ]
 }

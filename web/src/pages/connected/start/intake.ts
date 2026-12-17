@@ -79,13 +79,9 @@ const PLACES: readonly Place[] = [...FORM_STEP_KEYS, "review"];
 export const STEP_GUIDANCE: Record<FormStep, string> = {
   documents:
     "Add annual and interim reports, the credit agreement and any other material the analysis should read.",
-  purpose:
-    "The purpose determines which modules run and sets the maximum spend (USD cap) for the entire run.",
+  purpose: "The purpose determines which modules run.",
   context: "Optional. You can continue if the documents provide all the context.",
 };
-
-/** The purpose guidance for an account that may not see costs: no spend or cap is named. */
-export const PURPOSE_GUIDANCE_NO_COSTS = "The purpose determines which modules run.";
 
 export const EARNINGS_CONTEXT_GUIDANCE =
   "Current period and Prior period are required for Earnings Update. Everything else here is optional: you can continue if the documents provide all the context.";
@@ -131,58 +127,6 @@ export type Reviewed = {
   items: ReadinessItem[];
   accepted: Set<string>;
 };
-
-export function capForPathway(caps: Record<string, string>, pathway: string) {
-  const cap = caps[pathway];
-  if (!cap) throw new Error("The cap for this pathway is unavailable. Reload the form.");
-  return cap;
-}
-
-/**
- * The summary's cap must be the one shown. A custom run's cap is the launcher's own, computed for
- * the chosen modules, so it is never the table's: it must be a whole number of USD within the
- * table's ceiling (`shownCap`) and equal to the cap of the estimate the summary carries.
- */
-export function requireSummaryCap(summary: Summary, shownCap: string, custom = false) {
-  if (custom) {
-    const issued = Number(summary.cap);
-    if (
-      !/^[1-9]\d{0,5}$/.test(summary.cap ?? "") ||
-      issued > Number(shownCap) ||
-      summary.estimate?.cap !== summary.cap
-    )
-      throw new Error(
-        "The summary's cap is not one this page can show. Review the run again before submitting.",
-      );
-    return;
-  }
-  if (summary.cap !== shownCap)
-    throw new Error("The pathway cap changed while preparing this summary. Review the run again.");
-}
-
-/** The cap a review is submitted with: a preset's table cap, a custom run's issued cap. */
-export const reviewedCap = (summary: Summary, shownCap: string, custom: boolean) =>
-  custom ? (summary.cap ?? "") : shownCap;
-
-/**
- * Whether the reviewed cap still stands for the pathway now chosen: a preset's is the table's
- * figure; a custom run's is the one its summary issued, which the table's ceiling bounds.
- */
-export function reviewCapStands(
-  review: Pick<Review, "answers" | "cap" | "summary">,
-  caps: Record<string, string>,
-  pathway: string,
-) {
-  if (review.answers.context.run.pathway !== pathway || review.summary.cap !== review.cap)
-    return false;
-  if (pathway !== CUSTOM) return review.cap === caps[pathway];
-  try {
-    requireSummaryCap(review.summary, caps[pathway] ?? "0", true);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** The page's own estimate of a custom run from the chosen modules; null without the table's cap. */
 export function pageEstimate(

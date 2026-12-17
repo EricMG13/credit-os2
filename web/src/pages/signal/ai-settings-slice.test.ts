@@ -1,4 +1,4 @@
-// The reader's rules for Topics, the digest form and AI and cost. Expected paths and reasons are
+// The reader's rules for Topics, the digest form and AI settings. Expected paths and reasons are
 // written out; each case changes the fixture's main scene (AI off) or ai-on in one place.
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { readSlice } from "./slice";
@@ -11,7 +11,7 @@ const P = ["snapshot", "settings"];
 const M = "scenes[0].snapshot.settings";
 const O = "scenes[2].snapshot.settings";
 
-describe("Topics, the digest form and AI and cost in the slice", () => {
+describe("Topics, the digest form and AI settings in the slice", () => {
   it("reads as the fixture holds them: four topics, one with no keywords; AI off in main, on in ai-on", () => {
     const result = readSlice(fixture.slice);
     if (result.kind !== "ok") throw new Error("the fixture reads");
@@ -143,6 +143,13 @@ describe("Topics, the digest form and AI and cost in the slice", () => {
       `${M}.ai.spend.label: expected a string`,
     ],
     [
+      "a statusNote that is a number",
+      MAIN,
+      [...P, "ai", "statusNote"],
+      42,
+      `${M}.ai.statusNote: expected a string or null`,
+    ],
+    [
       "a repeated part id",
       MAIN,
       [...P, "ai", "parts", 1, "id"],
@@ -194,6 +201,24 @@ describe("Topics, the digest form and AI and cost in the slice", () => {
         "scenes[2].snapshot.channels.digests[0].paused: expected true, as settings.ai.state off says",
       ),
     );
+  });
+
+  it("accepts statusNote as a string, null, or omitted", () => {
+    const withText = readSlice(change(AI_ON, [...P, "ai", "statusNote"], "2 failed."));
+    expect(withText.kind).toBe("ok");
+    if (withText.kind === "ok") {
+      expect(withText.data.scenes[AI_ON]?.snapshot.settings.ai.statusNote).toBe("2 failed.");
+    }
+    const withNull = readSlice(change(AI_ON, [...P, "ai", "statusNote"], null));
+    expect(withNull.kind).toBe("ok");
+    if (withNull.kind === "ok") {
+      expect(withNull.data.scenes[AI_ON]?.snapshot.settings.ai.statusNote).toBeNull();
+    }
+    const omitted = readSlice(change(AI_ON, [...P, "ai", "statusNote"], undefined));
+    expect(omitted.kind).toBe("ok");
+    if (omitted.kind === "ok") {
+      expect(omitted.data.scenes[AI_ON]?.snapshot.settings.ai.statusNote).toBeNull();
+    }
   });
 
   it("refuses AI off while a story carries a signal strength and no AI line", () => {

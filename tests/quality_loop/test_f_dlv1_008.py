@@ -4,18 +4,17 @@ must not be shown as the issuer's weight without saying a position has no weight
 Inputs: a synthetic CLO pack in the producer's three CSV files
 (tools/synthetic_reference_portfolios.py; its Elm row writes a blank share), read by the reader an
 admin upload goes through. Two loans of the issuer, weights 2.0 and blank, and one other name with
-98.0, so the stated weights are read as percentages. The workbook is read back as a reader opens it.
+98.0, so the stated weights are read as percentages. The payload is read as the HTML report
+draws it.
 """
 
-import io
 import re
 
 import credit_snapshot_case as cs
-from openpyxl import load_workbook
 from test_credit_snapshot import context, full, run_of
 
 from deploy_workflow import credit_snapshot as snap
-from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import credit_snapshot_payload as payload_mod
 from deploy_workflow import reference_portfolios as rp
 from tools import synthetic_reference_portfolios as synth
 
@@ -37,29 +36,14 @@ def _portfolio(second_share: str) -> rp.Portfolio:
 
 
 def _matrix(portfolio: rp.Portfolio) -> tuple[object, list[str]]:
-    """The CLO portfolio's `Weight (%)` cell of the written Matrix sheet, and all its text."""
+    """The CLO portfolio's drawn weight in the payload, and all the text drawn for it."""
     run = run_of(full(), context=context(), references=[(rp.CLO, portfolio)])
-    book = load_workbook(io.BytesIO(writer.workbook_bytes(snap.gather(run))))
-    header = [c.value for c in book["Sources"][1]]
-    rows = (
-        dict(zip(header, (c.value for c in row), strict=True))
-        for row in book["Sources"].iter_rows(min_row=2)
-    )
-    (at,) = [
-        r["Cell"]
-        for r in rows
-        if (r["Sheet"], r["Block"], r["Row"], r["Column"])
-        == ("Matrix", "Issuer weight", rp.CLO.name, "Weight (%)")
-    ]
-    sheet = book["Matrix"]
+    payload = payload_mod.build_payload(snap.gather(run))
+    (mine,) = [p for p in payload["recommendations"]["portfolios"] if p["name"] == rp.CLO.name]
     text = [
-        str(part)
-        for row in sheet.iter_rows()
-        for cell in row
-        for part in (cell.value, cell.comment and cell.comment.text)
-        if isinstance(part, str)
+        part for key in ("weightNote", "message") for part in (mine[key],) if isinstance(part, str)
     ]
-    return sheet[at].value, text
+    return mine["weight"], text
 
 
 def test_partial_issuer_weight_is_qualified() -> None:

@@ -34,7 +34,7 @@ function spreadText(value: string | number | null | undefined, ruled: boolean) {
 const WRAP = "wrap-anywhere whitespace-normal";
 
 function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
-  const out: [QueryRow, number, number, boolean, string[]][] = [];
+  const out: [QueryRow, number, number, string[]][] = [];
   for (const row of rows.filter(isEligibleRun)) {
     const [r, sd] = [row.rv, row.storedDeltas];
     if (mode === "changes") {
@@ -44,7 +44,7 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
       const gap = sd?.details?.dmSinceAsOf?.gapReason ?? sd?.gapReason;
       const v = m !== null ? spreadText(d, Boolean(sd?.details)) : gap ? serviceText(gap) : "–";
       const c2 = ao ? `${v} (${serviceText(ao)})` : v;
-      out.push([row, s ? 1 : 0, m ?? -1, m !== null, [serviceText(s || "–"), c2]]);
+      out.push([row, s ? 1 : 0, m ?? -1, [serviceText(s || "–"), c2]]);
     } else {
       const show =
         mode === "price" ? [r?.["Δ1W"], r?.["Δ1M"], r?.["ΔYTD"]] : [sd?.dm1W, sd?.dm1M, sd?.oas1M];
@@ -64,7 +64,7 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
           : gaps.includes("Quote date after cutoff")
             ? -1
             : -2;
-        out.push([row, 0, rank, mode === "spread" && hasMove, cols]);
+        out.push([row, 0, rank, cols]);
       }
     }
   }
@@ -96,7 +96,7 @@ export function MonitorMoversCard(p: {
       : mode === "spread" && !(p.history?.historyRetained && (p.history.snapshotCount ?? 0) >= 2)
         ? historyAvailability(p.history)
         : emptyDef;
-  const trs = list.map(([r, , , , cs]) => (
+  const trs = list.map(([r, , , cs]) => (
     <tr key={r.key}>
       <th scope="row" className={WRAP}>
         <IssuerNameLink name={serviceText(r.name || "–")} folder={r.runFolder} />
@@ -141,11 +141,6 @@ export function MonitorMoversCard(p: {
     >
       <div className="grid gap-3">
         <Chips label="Mover mode" items={MODES} v={mode} set={setMode} />
-        {list.some((i) => i[3]) && (
-          <Badge size="sm" className="w-fit">
-            computed from stored RV history
-          </Badge>
-        )}
         {list.length > 0 ? (
           <WorkbenchTable label={label} headers={hdr.split(",")}>
             {trs}
