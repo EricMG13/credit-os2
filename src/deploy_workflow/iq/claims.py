@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 
 Status = Literal["sourced", "recomputed", "accepted", "unresolved"]
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
-_NUMBER = re.compile(r"-?\d{1,15}(\.\d{1,12})?")
+_NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,12})?")
 _OUTPUT_RULE_FAILURES = frozenset(
     (
         "operand_count",
@@ -299,7 +299,7 @@ def _recompute(
             if operand is None:
                 return "not_numeric"
             checked.append(operand)
-        reason = _output_failure(claim, output_rule(checked))
+        reason = _output_failure(claim, output_rule(tuple(checked)))
         if reason is not None:
             return reason
         return _comparison_failure(compute, [item.value for item in checked], claim.result, context)
@@ -480,6 +480,8 @@ def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
     if not isinstance(kind, str) or not kind:
         raise ValueError("Sheet kind must be non-empty text")
     readers = _binding_audience(label, audience)
+    if isinstance(destinations, str):
+        raise ValueError("Destinations cannot be a single string")
     names = tuple(destinations)
     if any(not isinstance(name, str) for name in names):
         raise ValueError("Destinations must be text")
