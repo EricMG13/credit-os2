@@ -130,7 +130,7 @@ function viewOf(over: Partial<IntakeView>) {
 }
 
 describe("the pathway cards", () => {
-  it("AK-C18: below five finished runs a card shows no time, only its module count", () => {
+  it("AK-C18: below five finished runs a card shows Not yet timed and its module count", () => {
     render(
       <PurposeFields
         view={viewOf({
@@ -141,29 +141,30 @@ describe("the pathway cards", () => {
     );
     const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
     expect(lite).toHaveTextContent(/\d+ base modules/);
+    expect(lite).toHaveTextContent("Not yet timed");
     expect(lite).not.toHaveTextContent("~");
     expect(lite).not.toHaveTextContent(NO_FIGURE);
   });
 
-  it("the Custom card reads 'time varies' and no time, with a depth bar, and shows no cap", () => {
+  it("the Custom card reads 'Time varies' with no cap and no depth bar", () => {
     render(<PurposeFields view={viewOf({ showCosts: false, profiles: PROFILES })} />);
     const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
-    expect(custom).toHaveTextContent("time varies");
+    expect(custom).toHaveTextContent("Time varies");
     expect(custom).not.toHaveTextContent("~");
     expect(
-      within(custom as HTMLElement).getByRole("img", { name: /^Depth \d of 5$/ }),
-    ).toBeVisible();
+      within(custom as HTMLElement).queryByRole("img", { name: /^Depth \d of 5$/ }),
+    ).toBeNull();
     expect(document.body).not.toHaveTextContent(NO_FIGURE);
   });
 
-  it("an Admin's cards carry the USD figure as well as the time and depth", () => {
+  it("cards omit USD figures even when caps are passed without showCosts: false", () => {
     render(
       <PurposeFields
         view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
       />,
     );
     const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
-    expect(lite).toHaveTextContent("USD 20.00");
+    expect(lite).not.toHaveTextContent(NO_FIGURE);
     expect(lite).toHaveTextContent("~25 min");
   });
 });
