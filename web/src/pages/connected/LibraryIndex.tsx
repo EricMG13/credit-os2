@@ -182,7 +182,7 @@ function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
     filters.pathway ? `pathway ${filters.pathway}` : "",
     filters.rating ? `rating ${filters.rating}` : "",
     filters.period ? `period ${filters.period}` : "",
-    filters.analystView ? `analyst view ${filters.analystView}` : "",
+    ANALYST_CHOICES.find((choice) => choice.value === filters.analystView)?.label ?? "",
     ...labels,
   ].filter(Boolean);
   return parts.length
