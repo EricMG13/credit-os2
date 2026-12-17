@@ -10,6 +10,10 @@ for (const button of document.querySelectorAll("button[data-prompt]")) {
   });
 }
 
+reply?.addEventListener("input", () => {
+  statusText.textContent = "";
+});
+
 document.querySelector("#copy")?.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(reply.value);
@@ -25,13 +29,14 @@ const refreshStatus = document.querySelector("#refresh-status");
 const runState = document.querySelector("#run-state");
 const progressLink = document.querySelector("#progress-link");
 let refreshing = false;
+let lastGood = "";
 
 async function refreshProgress() {
   if (document.hidden || refreshing || progress.contains(document.activeElement)) return;
   refreshing = true;
   try {
     const response = await fetch(progress.dataset.refresh, { cache: "no-store" });
-    if (!response.ok) throw Error("Progress unavailable");
+    if (!response.ok) throw Error(`Progress unavailable (${response.status})`);
     const updated = new DOMParser().parseFromString(await response.text(), "text/html");
     const next = updated.querySelector("#run-progress");
     const nextState = updated.querySelector("#run-state");
@@ -44,9 +49,12 @@ async function refreshProgress() {
     if (progressLink.textContent !== nextLink.textContent) {
       progressLink.textContent = nextLink.textContent;
     }
+    lastGood = new Date().toISOString().slice(11, 16);
     refreshStatus.textContent = "Updates every 10 seconds";
-  } catch {
-    refreshStatus.textContent = "Waiting for a progress update";
+  } catch (failure) {
+    const reason = failure instanceof Error ? failure.message : "Progress unavailable";
+    const since = lastGood ? `Last updated ${lastGood} UTC` : "No update received yet";
+    refreshStatus.textContent = `${reason}. ${since}. Waiting for a progress update`;
   } finally {
     refreshing = false;
   }
