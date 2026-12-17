@@ -900,12 +900,14 @@ def _run_git(
     )
 
 
-BASE_REFS = ("origin/main", "origin/iq/all")
+BASE_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/iq/all")
 
 
 def _ref_sha(root: Path, ref: str) -> str | None:
     """Lower-case SHA a ref resolves to, or None when it does not resolve."""
-    result = _run_git(root, "rev-parse", "--verify", "--quiet", ref, check=False)
+    result = _run_git(
+        root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}", check=False
+    )
     return result.stdout.strip().lower() if result.returncode == 0 else None
 
 
