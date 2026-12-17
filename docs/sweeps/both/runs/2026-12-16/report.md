@@ -7,13 +7,15 @@
 
 ## Headline Results
 
-| Target | Metric | Before (Baseline) | After (`a8da3ed30`) | Improvement | Guard / Verification |
+| Target | Metric | Before (Baseline) | After (`a8da3ed30` unless noted) | Improvement | Guard / Verification |
 | :--- | :--- | ---: | ---: | ---: | :--- |
-| `REF-001` | Python `jscpd` clones (`run_activity` / `run_metadata`) | `10` clones (`84` lines) | `3` clones (`25` lines) | **`-70%`** (`0` pair clones) | `tests/test_react_run_activity.py` |
+| `REF-001` | Python `jscpd` clones | `10` clones (`84` lines) | `3` clones (`25` lines) at `00233487d` | **`-70%`** (the `run_activity` / `run_metadata` pair had `0` clones at `a8da3ed30`) | `tests/test_react_run_activity.py` |
 | `REF-002` | Web `jscpd` duplication (`<= 3.00%` CI limit) | `2.96%` (`1,057` clones) | `2.93%` (`1,046` clones) | **`-11` pairs (`-106` lines)** | `npm --prefix web run duplication` + `174` Vitest files |
 | `PERF-001` | `get_snapshot_single_run` (150 runs, `K=5`) | `26.760 ms` (IQR `0.516`) | **`13.961 ms`** (IQR `0.899`) | **`-47.8%`** (SIG, `deepcopy 31,160 -> 0`) | `tests/test_react_sources.py` |
 | `PERF-002` | `get_library` warm / cold (150 runs, `K=5`) | `47.099` / `363.557 ms` | **`33.133`** / **`313.637 ms`** | **`-29.7%`** / **`-13.7%`** (`SQL 168 -> 20`) | `tests/test_library_db_routes.py` (CAS/rollback/UTF-8) |
-| `PERF-004` | `get_activity_warm` (150 runs, `K=5`) | `8.382 ms` (`150` opens) | **`2.674 ms`** (`0` opens) | **`-68.1%`** (`-100%` opens) | `tests/test_react_run_activity.py` (fd/TOCTOU/ABA/Win) |
+| `PERF-004` | `get_activity_warm` (150 runs, `K=5`) | `8.382 ms` (`150` opens) | **`2.674 ms`** (`0` opens) at `c2c9c48a4` | **`-68.1%`** (`-100%` opens) | `tests/test_react_run_activity.py` (fd/TOCTOU/ABA/Win) |
+
+The final `a8da3ed30` profile recorded `2.516 ms` and `0` state opens for `get_activity_warm`.
 
 ## Recommended PR Split (`<= 800` Changed Lines per PR per `OD-6` / `D-SW-3`)
 Each slice folds its corresponding Stage C hardening delta cleanly under `<= 800` lines with zero open-PR overlap:
