@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -36,6 +36,7 @@ VISIBLE_BYTES = 4096
 MIN_COVER = 32
 MAX_CANDIDATES = 1000
 MAX_BLOCKS = 4
+WAIT_POLL_SECONDS = 0.05
 MODULE = re.compile(r"CP-[A-Z0-9]+")
 HEADER = re.compile(rf"Answer needed: ({MODULE.pattern}), attempt ([1-9]\d*)/([1-9]\d*)")
 REQUEST_CLOSING = (
@@ -2058,7 +2059,8 @@ class Driver:
                         self._stop_batch(futures)
                         break
                     except KeyboardInterrupt:
-                        # The next signal can arrive before _stop_batch reaches its retry loops.
+                        # A signal that lands at _stop_batch entry, before it closes the gate,
+                        # is retried here.
                         continue
             finally:
                 workers.shutdown(wait=False)
@@ -2077,7 +2079,10 @@ def _call_error(error: BaseException) -> str:
 
 
 def _wait_batch(futures: Sequence[Future[None]]) -> None:
-    wait(futures)
+    # Poll futures one at a time rather than concurrent.futures.wait, whose loop takes each
+    # future's lock in turn: an interrupt inside it leaves one held and its worker blocked (C8).
+    while not all(future.done() for future in futures):
+        time.sleep(WAIT_POLL_SECONDS)
 
 
 def _launcher_options(command: list[str]) -> argparse.Namespace:
@@ -2165,9 +2170,18 @@ def _driver_signals(driver: Driver) -> Iterator[None]:
         yield
         return
 
+    received = False
+    restoring = False
+
     def interrupt(_signum: int, _frame: FrameType | None) -> None:
-        driver._interrupted = True
-        raise KeyboardInterrupt
+        nonlocal received
+        # One statement reads and closes the gate (C8); nothing before it can be interrupted.
+        cleanup_started, driver._interrupted = driver._interrupted, True
+        received = True
+        # Raise only for the first signal and only before cleanup or restore has begun. A later
+        # signal is recorded, so no raise can land inside cleanup, a library lock or the restore.
+        if not (cleanup_started or restoring):
+            raise KeyboardInterrupt
 
     previous_int = signal.getsignal(signal.SIGINT)
     previous_term = signal.getsignal(signal.SIGTERM)
@@ -2176,10 +2190,13 @@ def _driver_signals(driver: Driver) -> Iterator[None]:
         signal.signal(signal.SIGTERM, interrupt)
         yield
     finally:
+        restoring = True
         try:
             signal.signal(signal.SIGTERM, previous_term)
         finally:
             signal.signal(signal.SIGINT, previous_int)
+        if received:
+            raise KeyboardInterrupt  # A recorded signal ends the drive as an interrupt (exit 130).
 
 
 def _drive(args: argparse.Namespace) -> int:
