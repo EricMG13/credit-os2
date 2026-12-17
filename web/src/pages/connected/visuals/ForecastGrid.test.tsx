@@ -210,3 +210,18 @@ it("adds breathing padding on gap-hatch badges and explicit horizontal scroll cl
   expect(region.className).toContain("overflow-auto");
   expect(region.className).toContain("overflow-x-auto");
 });
+
+it("renders Δ column header without visible computed label when analysis is enabled", () => {
+  const change = { display: "+$2m", basis: "FY27E - FY26E", sign: "positive" as const };
+  render(
+    <ForecastGrid
+      name="Forecast grid"
+      analysis
+      columns={years("Forecast · Base case", ["FY2026E", "FY2027E"])}
+      rows={[figures("Revenue", { change })]}
+    />,
+  );
+  const table = within(screen.getByRole("table", { name: "Forecast grid" }));
+  expect(table.getByRole("columnheader", { name: "Δ" })).toBeVisible();
+  expect(table.queryByText("computed")).toBeNull();
+});

@@ -107,6 +107,7 @@ describe("final audit: connected intake", () => {
           "discards your browser draft",
         );
       await purpose();
+      expect(screen.getByText("The purpose decides which modules run.")).toBeVisible();
       if (advanced) chooseControl("Run form level", "advanced");
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -114,7 +115,7 @@ describe("final audit: connected intake", () => {
       const body = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"))?.[1]?.body;
       if (typeof body !== "string") throw new Error("Missing reviewed answers");
       expect(JSON.parse(body)).toMatchObject({ effort });
-      const submit = screen.getByRole("button", { name: /Submit, spend/ });
+      const submit = screen.getByRole("button", { name: "Submit run" });
       expect(submit).toBeDisabled();
       expect(approve).toBeEnabled();
       fireEvent.click(approve);
@@ -507,19 +508,19 @@ describe("final audit: connected intake", () => {
     expect(posted.context).not.toHaveProperty("copilot_models");
   });
 
-  it("J1-018 shows each service-provided pathway cap on its card", async () => {
+  it("J1-018 omits service pathway caps from the cards", async () => {
     setup();
     await filledDocuments();
     await purpose();
-    for (const [title, cap] of [
-      ["Lite credit assessment", "20.00"],
-      ["Full credit assessment", "30.00"],
-      ["Deep credit assessment", "50.00"],
-    ] as const) {
+    for (const title of [
+      "Lite credit assessment",
+      "Full credit assessment",
+      "Deep credit assessment",
+    ]) {
       const choice = screen.getByRole("radio", { name: title });
       expect(
         choice.closest("[data-rac]")?.textContent ?? choice.parentElement?.textContent,
-      ).toContain(`Cap USD ${cap}`);
+      ).not.toMatch(/Cap USD|Spending cap/i);
     }
   });
 
@@ -530,13 +531,16 @@ describe("final audit: connected intake", () => {
     expect(
       screen.getByRole("radio", { name: "Lite credit assessment" }).closest("[data-rac]"),
     ).toHaveTextContent("Explore only · Review available");
-    expect(
-      screen.getByRole("radio", { name: "Full credit assessment" }).closest("[data-rac]"),
-    ).toHaveTextContent("Full walkthrough · USD 0.00");
+    const full = screen
+      .getByRole("radio", { name: "Full credit assessment" })
+      .closest("[data-rac]");
+    expect(full).toHaveTextContent("Full walkthrough");
+    expect(full).not.toHaveTextContent(/USD/);
+    expect(full).toHaveTextContent("Not yet timed");
     expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     expect(
       screen.getByRole("radio", { name: "Full credit assessment" }),
-    ).toHaveAccessibleDescription(/Full walkthrough · USD 0.00/);
+    ).toHaveAccessibleDescription(/Full walkthrough/);
     const limits = screen.getByText(/^A no-cost test can complete/);
     expect(limits).toBeVisible();
     expect(limits).toHaveTextContent("a first Full credit assessment with northbridge-filing.txt");

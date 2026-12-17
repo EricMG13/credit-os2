@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
-import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Expanding } from "@/components/kit/Expanding";
 import { serviceText } from "../api";
@@ -64,7 +63,7 @@ function rankOf(r: QueryRow): number | null {
   return i >= 0 ? i + 1 : ((m) => (m >= 0 ? m + 1 : null))(MOODYS.indexOf(c));
 }
 const bucketOf = (r: QueryRow) =>
-  r.ratingBucket?.trim() ||
+  BUCKETS.find((bucket) => bucket === r.ratingBucket?.trim()) ??
   BUCKETS[((rk) => (rk === null ? 4 : rk <= 10 ? 0 : rk <= 13 ? 1 : rk <= 16 ? 2 : 3))(rankOf(r))];
 const rl = (l?: string | null, r?: number | null) =>
   serviceText(
@@ -289,7 +288,7 @@ function TransitionComparisonSummary({
       <p className={M}>{`Median composite rating: ${trPair(tr)}`}</p>
       {wp && wp !== "– → –" && (
         <p className={M}>
-          {`Portfolio-weighted rating: ${wp} (computed)`}
+          {`Portfolio-weighted rating: ${wp}`}
           {tr.portfolioWeightedPriorTraceId && (
             <MonitorTrace
               id={tr.portfolioWeightedPriorTraceId}
@@ -353,6 +352,21 @@ function TransitionDatedTraces({
   );
 }
 
+const G_SPLIT = "grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]";
+
+function BucketBreakdown({ rows }: { rows: readonly QueryRow[] }) {
+  const rowsOut = BUCKETS.flatMap((b) => {
+    const ms = rows.filter((r) => bucketOf(r) === b);
+    const names = ms.map((r) => serviceText(r.name?.trim() || "–")).join(", ");
+    return ms.length ? [[b, String(ms.length), names]] : [];
+  });
+  if (!rowsOut.length) return null;
+  const hdrs = ["Bucket", "n", "Issuers"];
+  return (
+    <SC.WorkbenchTable label="Rating bucket breakdown" headers={hdrs} rows={rowsOut} wrapText />
+  );
+}
+
 function TransitionsPanel({
   history,
   win,
@@ -364,6 +378,7 @@ function TransitionsPanel({
   wp,
   pts,
   hasChart,
+  expanded,
   portfolioActive,
   onTrace,
 }: {
@@ -377,15 +392,23 @@ function TransitionsPanel({
   wp: string;
   pts: NonNullable<Tr["trendPoints"]>;
   hasChart: boolean;
+  expanded: boolean;
   portfolioActive?: boolean;
   onTrace?: TraceAction;
 }) {
+  const hdrs = ["Date", "Median", ...(portfolioActive ? ["Weighted", "Rated"] : [])];
+  const ptRows = pts.map((pt) => [
+    serviceText(pt.date),
+    rl(null, pt.medianRank),
+    ...(portfolioActive
+      ? [rl(null, pt.weightedRank), `${String(pt.weightedCount ?? 0)} / ${String(pt.total ?? 0)}`]
+      : []),
+  ]);
   return (
     <>
       {(available || hasComparison) && (
         <div className="flex flex-wrap items-center gap-2">
           <SC.Chips label="Rating trend window" items={WIN_C} v={win} set={setSelWin} />
-          {(hasComparison || hasChart) && <Badge size="sm">computed from stored RV history</Badge>}
         </div>
       )}
       {hasComparison && tr && (
@@ -393,7 +416,14 @@ function TransitionsPanel({
       )}
       {(!hasComparison || tr?.gapReason) && <p className={M}>{serviceText(gap)}</p>}
       {portfolioActive && history?.partialWeight && <p className={M}>Partial portfolio weights</p>}
-      {hasChart && trendSvg(pts, Boolean(portfolioActive))}
+      {hasChart && expanded ? (
+        <div className={G_SPLIT}>
+          {trendSvg(pts, Boolean(portfolioActive))}
+          <SC.WorkbenchTable label="Rating transition points" headers={hdrs} rows={ptRows} />
+        </div>
+      ) : (
+        hasChart && trendSvg(pts, Boolean(portfolioActive))
+      )}
       {hasChart && pts.some((pt) => pt.traceId || pt.weightedTraceId) && (
         <TransitionDatedTraces pts={pts} portfolioActive={portfolioActive} onTrace={onTrace} />
       )}
@@ -442,6 +472,7 @@ export function MonitorRatingTabbedCard(
       title="Ratings & index"
       subtitle="Composite scale (1–23) · Dynamic bucket medians"
       kind="mixed"
+      expandRevealsDetail
       activeView={view}
       expanded={p.expanded}
       onToggleExpand={p.onToggleExpand}
@@ -460,7 +491,7 @@ export function MonitorRatingTabbedCard(
             </Tab>
           ))}
         </TabList>
-        <TabPanel id="histogram" className="grid gap-2">
+        <TabPanel id="histogram" className={p.expanded ? G_SPLIT : "grid gap-2"}>
           {visibleBuckets.length > 0 ? (
             <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
               <HistogramBars buckets={visibleBuckets} counts={counts} maxC={maxC} />
@@ -468,8 +499,9 @@ export function MonitorRatingTabbedCard(
           ) : (
             <p className={M}>No rated issuers in scope.</p>
           )}
+          {p.expanded && <BucketBreakdown rows={eligible} />}
           {emptyBucketCount > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-caption text-text-small-strong">
                 {showEmptyBuckets
                   ? `Showing all ${String(allBuckets.length)} rating buckets`
@@ -501,15 +533,15 @@ export function MonitorRatingTabbedCard(
             wp={wp}
             pts={pts}
             hasChart={hasChart}
+            expanded={p.expanded}
             portfolioActive={p.portfolioActive}
             onTrace={p.onTrace}
           />
         </TabPanel>
         <TabPanel id="averages" className="grid gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-caption text-text-small-strong">
-            <Badge size="sm">computed</Badge>
-            <span>n ≥ 3 per metric · Unverified &amp; preview excluded</span>
-          </div>
+          <p className="text-caption text-text-small-strong">
+            n ≥ 3 per metric · Unverified &amp; preview excluded
+          </p>
           <SC.WorkbenchTable label="Dynamic rating averages" headers={AVG_HDR} rows={avgRows} />
         </TabPanel>
         <TabPanel id="index" className="grid gap-2">
