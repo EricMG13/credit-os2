@@ -2494,12 +2494,26 @@ async function checkStartRunRepairs(page, endpoint, run, channel) {
     name: "Remove northbridge-filing.txt",
     exact: true,
   });
-  await carriedFile.click();
-  await carriedFile.waitFor({ state: "hidden" });
   const differentIssuer = page.getByRole("button", {
     name: "This is a different issuer",
     exact: true,
   });
+  await carriedFile.waitFor();
+  const editedIssuer = `${issuerBeforeReset} plc`;
+  await issuerName.fill(editedIssuer);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.equal(await issuerName.inputValue(), editedIssuer);
+  assert.equal(await carriedFile.count(), 1);
+  await shot("issuer-name-reset-cancelled");
+
+  await page.reload();
+  await carriedFile.click();
+  await carriedFile.waitFor({ state: "hidden" });
   await answerDraftConfirmation(
     page,
     differentIssuer,

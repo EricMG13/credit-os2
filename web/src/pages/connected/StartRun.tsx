@@ -1547,6 +1547,7 @@ function IntakeForm({
     if (activeRef.current || publicFilings.working) return;
     const discardsWork =
       hasRunEdits ||
+      issuerFieldsEdited(identity, customSlug, copy?.prior, template.identity) ||
       filesRef.current.length > 0 ||
       comparison.files.length > 0 ||
       Boolean(
