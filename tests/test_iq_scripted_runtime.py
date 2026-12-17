@@ -235,6 +235,21 @@ async def test_a_dying_send_raises_before_the_close_handler() -> None:
 
 
 @_run
+async def test_a_foreign_cancel_of_a_pending_tool_does_not_close_the_client() -> None:
+    entered = asyncio.Event()
+    async def hold(_i: Any) -> str:
+        entered.set(); await asyncio.Future(); return "reply"
+    client = _client(scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+    close = Mock(); client.on_close(close)
+    session = await client.create_session(tools=[_tool(hold)])
+    await session.send("Question")
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    (task,) = session._playbacks
+    task.cancel(); await asyncio.gather(task, return_exceptions=True); await asyncio.sleep(0)
+    close.assert_not_called()
+
+
+@_run
 async def test_scripted_requests_are_counted() -> None:
     blocked = asyncio.Event()
     cancelled = asyncio.Event()
