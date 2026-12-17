@@ -5,8 +5,6 @@ import {
   outputEntries,
   reportPath,
   runLabels,
-  runPathway,
-  type CatalogueRun,
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
@@ -15,7 +13,7 @@ import { scopeLabel } from "../issuerEntry";
 import { decisionActions, type Action } from "./frontPage";
 import { asOfDate } from "../runFigures";
 import { Bento, Tile } from "./overview/Tile";
-import { issuerRuns, type ModelCallStart } from "./RunSwitcher";
+import { issuerRuns } from "./RunSwitcher";
 
 function runDetails(snapshot: Snapshot, key: string, run: PublishedRun) {
   if (run.history)
@@ -65,17 +63,6 @@ const QUIET = `${chip} border-border-container font-normal text-text-secondary`;
 /** A statement of what the row does not show: words, not a chip, so it does not read as a fact. */
 const NOT_SHOWN = "text-caption text-gap-text";
 
-function modelCallLabel(start: ModelCallStart) {
-  const attempt = start.attempt === null ? "" : ` · attempt ${String(start.attempt)}`;
-  const utc = new Date(start.time).toISOString();
-  const fraction = /\.(\d+)/u.exec(start.started)?.[1];
-  const exact = fraction
-    ? utc.replace(/\.\d{3}Z$/u, `.${fraction}Z`)
-    : utc.replace(/\.\d{3}Z$/u, "Z");
-  const time = exact.replace("T", " ").replace(/Z$/u, " UTC");
-  return `First model call${attempt} · ${time}`;
-}
-
 /**
  * The page holds a run's handoffs only for the opened run and its compared earlier run; every
  * other run arrives as a summary with no modules, whose stance the page cannot know.
@@ -116,25 +103,23 @@ function Node({ current }: { current: boolean }) {
 }
 
 function RunRow({
-  record,
+  row,
   decisions,
   current,
   tie,
-  callStart,
-  catalogue,
   details,
 }: {
-  record: PublishedRun;
+  row: ReturnType<typeof issuerRuns>[number];
   decisions: Action[] | null;
   current: boolean;
   /** Another run has the same as-of date. */
   tie: boolean;
-  callStart: ModelCallStart | null;
-  catalogue: CatalogueRun | undefined;
   details: Details;
 }) {
+  const { record, pathway, date, callStart, call, entry, identity } = row;
   const href = reportPath(record.folder);
   const scope = scopeLabel(record);
+  const linkContext = identity ? `${pathway}, ${date}, ${identity}` : "";
   return (
     <li className="cs-history-row relative flex min-w-0 flex-col gap-2 pb-6 pl-6 last:pb-0">
       <Node current={current} />
@@ -154,19 +139,22 @@ function RunRow({
         <span
           className={`${chip} border-border-hairline bg-surface-card font-normal text-text-secondary wrap-anywhere`}
         >
-          {runPathway(record, catalogue) || "Credit report"}
+          {pathway}
         </span>
         {scope !== STANDARD_SCOPE && <span className={QUIET}>{scope}</span>}
         {tie && <span className={QUIET}>Same as-of date</span>}
-        <span className={`cs-num ${callStart ? QUIET : NOT_SHOWN}`}>
-          {callStart ? modelCallLabel(callStart) : "First model-call time unavailable"}
-        </span>
         {details?.labels.map((label) => (
           <span key={label} className={QUIET}>
             {label}
           </span>
         ))}
       </div>
+      <p
+        className={`cs-num wrap-anywhere ${callStart ? "text-caption text-text-secondary" : NOT_SHOWN}`}
+      >
+        {entry && <span>{entry} · </span>}
+        <span>{call}</span>
+      </p>
       {decisions?.length !== 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Decisions decisions={decisions} />
@@ -177,12 +165,14 @@ function RunRow({
         <TextLink
           className="inline-flex min-h-8 items-center text-small max-[480px]:min-h-11"
           href={`${href}#overview`}
+          ariaLabel={linkContext ? `Open overview, ${linkContext}` : undefined}
         >
           Open overview
         </TextLink>
         <TextLink
           className="inline-flex min-h-8 items-center text-small max-[480px]:min-h-11"
           href={`${href}#changes`}
+          ariaLabel={linkContext ? `What changed, ${linkContext}` : undefined}
         >
           What changed
         </TextLink>
@@ -209,9 +199,9 @@ export function RunHistory({
     <Bento>
       <Tile span={12} as="h2" label={`Runs of ${issuer}`} title={`Runs of ${issuer}`}>
         <p className="text-caption text-text-tertiary">
-          Finished runs, newest first. As-of dates descend. Runs with the same as-of date use the
-          first model-call start when recorded; rows without one follow deterministically. A run’s
-          scope is the standard pathway scope unless its row says otherwise.
+          Finished runs, newest as-of date first. For runs with the same as-of date, those with a
+          recorded first model-call time come first. A run’s scope is the standard pathway scope
+          unless its row says otherwise.
         </p>
         <p className="text-caption text-gap-text">
           Who started each run is not published with the report.
@@ -220,16 +210,14 @@ export function RunHistory({
           aria-label="Runs, newest first"
           className="cs-history-list ml-1.5 flex min-w-0 flex-col border-l border-connector"
         >
-          {records.map(({ key, record, callStart, catalogue }) => (
+          {records.map((row) => (
             <RunRow
-              key={key}
-              record={record}
-              decisions={runDecisions(snapshot, key, record)}
-              current={record === run}
-              tie={Boolean(record.asOf) && (dates.get(record.asOf ?? "") ?? 0) > 1}
-              callStart={callStart}
-              catalogue={catalogue}
-              details={runDetails(snapshot, key, record)}
+              key={row.key}
+              row={row}
+              decisions={runDecisions(snapshot, row.key, row.record)}
+              current={row.record === run}
+              tie={Boolean(row.record.asOf) && (dates.get(row.record.asOf ?? "") ?? 0) > 1}
+              details={runDetails(snapshot, row.key, row.record)}
             />
           ))}
         </ol>

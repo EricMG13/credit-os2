@@ -184,7 +184,7 @@ describe("connected library and report design", () => {
     window.history.replaceState(null, "", "/report/northbridge-2026#history");
     render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
     const runs = await screen.findByRole("region", { name: "Runs of Northbridge" });
-    expect(within(runs).getAllByText(/As-of dates descend\./)).toHaveLength(1);
+    expect(within(runs).getAllByText(/Finished runs, newest as-of date first\./u)).toHaveLength(1);
   }, 15_000); // The whole reader renders: 3-4 s alone, over the 5 s default under load.
 
   it("draws a leverage figure in the row's Total lev cell in reader notation", async () => {
