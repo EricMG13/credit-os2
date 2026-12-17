@@ -153,6 +153,17 @@ async def test_a_send_returns_its_id_and_announces_its_interaction() -> None:
 
 
 @_run
+async def test_unsubscribe_is_idempotent_even_after_disconnect() -> None:
+    session = await _client().create_session()
+    unsubscribe = session.on(_Events())
+    unsubscribe()
+    unsubscribe()
+    unsubscribe_after_disconnect = session.on(_Events())
+    await session.disconnect()
+    unsubscribe_after_disconnect()
+
+
+@_run
 async def test_a_call_is_announced_with_its_turn() -> None:
     args = {"query": "P2"}
     client = _client(
@@ -335,25 +346,134 @@ async def test_force_stop_can_hang() -> None:
 
 
 @_run
+async def test_force_stop_can_hang_while_first_creation_is_blocked() -> None:
+    client = _client(
+        create_barrier={"s1": "open"},
+        script_options={"force_stop_hangs": True},
+    )
+    creating = asyncio.create_task(client.create_session())
+    await asyncio.sleep(0)
+    assert not creating.done()
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(client.force_stop(), timeout=0.2)
+    finally:
+        creating.cancel()
+        await asyncio.gather(creating, return_exceptions=True)
+
+
+@_run
+async def test_force_stop_hangs_during_a_stalled_creation() -> None:
+    client = _client(create_barrier={"s1": "a"}, script_options={"force_stop_hangs": True})
+    creating = asyncio.create_task(client.create_session())
+    await asyncio.sleep(0)
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(client.force_stop(), timeout=0.2)
+        assert not creating.done()
+    finally:
+        creating.cancel()
+        await asyncio.gather(creating, return_exceptions=True)
+
+
+@_run
+async def test_in_flight_usage_arrives_before_abort_acknowledgement() -> None:
+    events = _Events()
+    client = _client(
+        scripted.Delta("Answer"),
+        scripted.Barrier("in-flight"),
+        scripted.Charge("r17", 100_000_000_000),
+        script_options={"ack": "after_return"},
+    )
+    session = await client.create_session(on_event=events)
+    await session.send("Question")
+    await asyncio.wait_for(events.delta.wait(), timeout=2)
+
+    await session.abort()
+    client.release("in-flight")
+    await events.wait()
+
+    assert [event.type.value for event in events.events][-3:] == [
+        "assistant.usage", "abort", "session.idle"
+    ]
+
+
+@_run
+async def test_abort_cancels_a_handler_and_skips_non_charge_steps() -> None:
+    called = asyncio.Event()
+
+    async def hold(_invocation: Any) -> str:
+        called.set()
+        await asyncio.Future()
+        return "reply"
+
+    events = _Events()
+    client = _client(
+        scripted.Call("c1", "find_issuer", {}),
+        scripted.Delta("Skipped"),
+        scripted.Barrier("charge"),
+        scripted.Charge("r17", 100_000_000_000),
+        scripted.Idle(),
+        scripted.Barrier("after-last-charge"),
+        script_options={"ack": "after_return"},
+    )
+    session = await client.create_session(on_event=events, tools=[_tool(hold)])
+    await session.send("Question")
+    await asyncio.wait_for(called.wait(), timeout=2)
+    await session.abort()
+    assert not events.idle.is_set()
+    client.release("charge")
+    await events.wait()
+    assert session.answered == {}
+    assert events.of("assistant.message_delta") == []
+    assert [event.type.value for event in events.events] == [
+        "user.message",
+        "tool.execution_start",
+        "external_tool.requested",
+        "assistant.usage",
+        "abort",
+        "session.idle",
+    ]
+    await client.stop()
+
+
+@_run
 async def test_the_pre_tool_hook_is_called_and_recorded_and_the_pre_mcp_hook_is_not_called():
     events = _Events()
-    client = _client(scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+    calls = [scripted.Call(call_id, "find_issuer", {}) for call_id in ("c1", "c2")]
+    client = _client(*calls, scripted.Idle())
     pre_tool = AsyncMock(return_value={"permissionDecision": "deny"})
     pre_mcp = Mock()
     hooks = {"on_pre_tool_use": pre_tool, "on_pre_mcp_tool_call": pre_mcp}
     tools = [_tool(AsyncMock(return_value="reply"))]
     session = await events.answer(client, tools=tools, hooks=hooks)
-    pre_tool.assert_awaited_once()
-    hook_input, context = pre_tool.await_args.args
+    assert pre_tool.await_count == 2
     expected_keys = {"sessionId", "timestamp", "workingDirectory", "toolName", "toolArgs"}
-    assert set(hook_input) == expected_keys
-    assert isinstance(hook_input["timestamp"], datetime)
-    assert hook_input["timestamp"].utcoffset() is not None
-    assert hook_input["sessionId"] == "s1"
-    assert (hook_input["toolName"], hook_input["toolArgs"]) == ("find_issuer", {})
-    assert context == {"session_id": "s1"}
-    assert session.hook_outputs == [{"permissionDecision": "deny"}]
+    for call in pre_tool.await_args_list:
+        hook_input, context = call.args
+        assert set(hook_input) == expected_keys
+        assert isinstance(hook_input["timestamp"], datetime)
+        assert hook_input["timestamp"].utcoffset() is not None
+        assert hook_input["sessionId"] == "s1"
+        assert (hook_input["toolName"], hook_input["toolArgs"]) == ("find_issuer", {})
+        assert context == {"session_id": "s1"}
+    assert session.hook_outputs == [{"permissionDecision": "deny"}, {"permissionDecision": "deny"}]
     pre_mcp.assert_not_called()
+
+
+@_run
+async def test_a_raising_pre_tool_hook_yields_no_decision(caplog: pytest.LogCaptureFixture) -> None:
+    hook = AsyncMock(side_effect=ValueError("scripted hook failure"))
+    handler = AsyncMock(return_value="reply")
+    client = _client(scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+
+    session = await _Events().answer(
+        client, tools=[_tool(handler)], hooks={"on_pre_tool_use": hook}
+    )
+
+    assert session.hook_outputs == [None]
+    handler.assert_awaited_once()
+    assert "ValueError" in caplog.text and "scripted hook failure" not in caplog.text
 
 
 @_run
@@ -378,6 +498,130 @@ async def test_create_and_resume_are_separate() -> None:
     assert await resumed.send("Follow up") == "u2"
     await replay.wait()
     assert len(replay.of("assistant.message_delta")) == 1
+
+
+@_run
+async def test_fresh_client_replays_the_script_selected_by_the_original_send() -> None:
+    scripts = {
+        "Question": scripted.Script(
+            [scripted.Idle()], on_resume=[scripted.Delta("Retained replay")]
+        )
+    }
+    make = scripted.factory(scripts.__getitem__)
+    request = ClientRequest(7, LUNA, Path("/scripted"), {})
+    client = make(request)
+    assert isinstance(client, scripted.ScriptedClient)
+    original = await _Events().answer(client)
+    replay = _Events()
+
+    await make(request).resume_session(original.session_id, on_event=replay)
+
+    assert replay.of("assistant.message_delta") == [
+        {"deltaContent": "Retained replay", "messageId": "m1"}
+    ]
+
+
+@_run
+async def test_a_fresh_client_resume_replays() -> None:
+    calls: list[str] = []
+
+    def pick(text: str) -> scripted.Script:
+        calls.append(text)
+        return scripted.Script([], on_resume=[scripted.Delta("R")])
+
+    client = scripted.factory(pick)(ClientRequest(7, LUNA, Path("/scripted"), {}))
+    ev = _Events()
+    await client.resume_session("s1", on_event=ev)
+    await asyncio.sleep(0)
+    assert calls == [""]
+    assert ev.of("assistant.message_delta")
+
+
+@_run
+async def test_resume_keeps_the_first_script_after_a_second_send() -> None:
+    scripts = {
+        "First": scripted.Script([scripted.Idle()], on_resume=[scripted.Delta("First replay")]),
+        "Second": scripted.Script([scripted.Idle()], on_resume=[scripted.Delta("Second replay")]),
+    }
+    make = scripted.factory(scripts.__getitem__)
+    request = ClientRequest(7, LUNA, Path("/scripted"), {})
+    events = _Events()
+    session = await make(request).create_session(on_event=events)
+    await session.send("First")
+    await events.wait()
+    events.idle.clear()
+    await session.send("Second")
+    await events.wait()
+
+    replacement = make(request)
+    assert (await replacement.create_session()).session_id != session.session_id
+    replay = _Events()
+    await replacement.resume_session(session.session_id, on_event=replay)
+    assert replay.of("assistant.message_delta") == [
+        {"deltaContent": "First replay", "messageId": "m1"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "assistant.message_delta",
+        "subagent.started",
+        "assistant.turn_start",
+        "assistant.usage",
+        "tool.execution_start",
+    ],
+)
+@_run
+async def test_an_agent_event_of_any_type_reaches_the_handler(kind: str) -> None:
+    client = _client(scripted.AgentEvent(kind, "a1"), scripted.Idle())
+    events = _Events()
+    await events.answer(client)
+    (event,) = [e for e in events.events if e.type.value == kind]
+    assert event.agent_id == "a1"
+
+
+def test_an_unsupported_agent_event_is_refused_when_building_a_script() -> None:
+    invalid = scripted.AgentEvent("session.idle", "a1")
+    with pytest.raises(ValueError):
+        scripted.Script([invalid])
+    with pytest.raises(ValueError):
+        scripted.Script([], on_resume=[invalid])
+
+
+@_run
+async def test_emitted_wire_names_an_agent_only_for_sub_agent_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parse = SessionEvent.from_dict
+    envelopes: list[dict[str, Any]] = []
+
+    def record(wire: dict[str, Any]) -> SessionEvent:
+        envelopes.append(wire)
+        return parse(wire)
+
+    monkeypatch.setattr(SessionEvent, "from_dict", staticmethod(record))
+    await _Events().answer(_client(scripted.TurnStart("t9", agent_id="a1"), scripted.Idle()))
+
+    assert ["agentId" in wire for wire in envelopes] == [False, True, False]
+
+
+@_run
+async def test_playback_failure_logs_only_its_type_and_closes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    events, closed = _Events(), asyncio.Event()
+    client = _client(scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+    close = Mock(side_effect=closed.set)
+    client.on_close(close)
+    handler = AsyncMock(side_effect=ValueError("scripted tool failure"))
+    session = await client.create_session(on_event=events, tools=[_tool(handler)])
+    await session.send("Question")
+    await asyncio.wait_for(closed.wait(), timeout=2)
+
+    assert not events.idle.is_set()
+    close.assert_called_once_with()
+    assert "ValueError" in caplog.text and "scripted tool failure" not in caplog.text
 
 
 @_run
@@ -411,8 +655,9 @@ def test_the_scripted_client_supplies_a_catalogue() -> None:
 
 def test_the_scripted_runtime_is_not_imported_by_the_app() -> None:
     for directory in ("src", "react_frontend"):
-        for path in (ROOT / directory).rglob("*.py"):
-            assert "iq_scripted_runtime" not in path.read_text(encoding="utf-8"), path
+        for path in (ROOT / directory).rglob("*"):
+            if path.is_file():
+                assert b"iq_scripted_runtime" not in path.read_bytes(), path
 
 
 def test_the_scripted_factory_cannot_build_a_provider_client() -> None:
