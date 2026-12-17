@@ -40,7 +40,12 @@ const isWide = () => window.matchMedia(WIDE).matches;
 // The explainer's "Sign in" goes back to the form, where the first field takes the focus.
 const toSignIn = () => {
   window.scrollTo({ top: 0, behavior: scrollBehavior() });
-  document.getElementById("front-email")?.focus({ preventScroll: true });
+  const email = document.getElementById("front-email");
+  if (!email) return;
+  // The scroll above may still be moving, so measure where the field sits at the top of the page.
+  const { top, bottom } = email.getBoundingClientRect();
+  const fits = top + window.scrollY >= 0 && bottom + window.scrollY <= window.innerHeight;
+  email.focus({ preventScroll: fits });
 };
 
 function Page() {
