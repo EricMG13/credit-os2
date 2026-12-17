@@ -162,6 +162,17 @@ async function assertReaderMainPurity(page, acceptance, label, check) {
   check(leaks.badLine.length === 0, `${label}: leaked control ${leaks.badLine.join(", ")}`);
 }
 
+async function checkReaderBridgeGap(page, spec, check, view) {
+  const gap = spec.ebitdaBridgeGap;
+  if (!gap) return;
+  const bridge = region(page, /^EBITDA bridge/);
+  check(await bridge.getByText(gap.reader, { exact: true }).isVisible(), `${view}: bridge wording`);
+  check(
+    !(await bridge.innerText()).includes(gap.reason),
+    `${view}: internal bridge reason visible`,
+  );
+}
+
 async function checkAllTabsReaderPurity(page, ctx) {
   const { acceptance, spec, isSynth, snap, check } = ctx;
   await setMode(page, "Reader", check);
@@ -171,6 +182,7 @@ async function checkAllTabsReaderPurity(page, ctx) {
     await assertReaderMainPurity(page, acceptance, `${spec.slug} Reader ${tab}`, check);
     const text = await page.locator("main").innerText();
     if (i === 0) {
+      await checkReaderBridgeGap(page, spec, check, "Reader");
       check((await region(page, spec.a1.blankThesisHeading).count()) === 0, "Blank thesis shown");
       check(text.includes(spec.meta.liquidityDisplay), `${spec.slug}: missing liquidity`);
       await assertPositiveChartSvgs(page, `${spec.slug} Reader Tab 1`, check);
@@ -179,6 +191,12 @@ async function checkAllTabsReaderPurity(page, ctx) {
       check((await page.locator(sel).count()) === 0, `${spec.slug}: Model sticky/max-h leaked`);
       check(text.includes(spec.a1.modelRevenueDisplay), `${spec.slug}: missing Model revenue`);
     } else if (i === 3) {
+      if (spec.ebitdaBridgeGap) {
+        const reason = region(page, "Run and limitations").getByText(spec.ebitdaBridgeGap.reason, {
+          exact: true,
+        });
+        check(await reason.isVisible(), "Sources lost the exact EBITDA bridge gap reason");
+      }
       for (const f of spec.sources.digestFiles) check(text.includes(f), `Missing digest ${f}`);
       if (spec.sources.limitation) check(text.includes(spec.sources.limitation), "Missing gap");
       const rows = await region(page, "Provenance register").locator("tbody tr").count();
@@ -299,6 +317,7 @@ async function verifyPrintParity(page, ctx) {
   const { snap, prefix, spec, isSynth, check } = ctx;
   const checkOff = async (tag) => {
     await waitNoControls(page);
+    await checkReaderBridgeGap(page, spec, check, tag);
     await assertPositiveChartSvgs(page, `${spec.slug} ${tag}`, check);
   };
   await page.emulateMedia({ media: "print" });
