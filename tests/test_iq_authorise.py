@@ -21,6 +21,7 @@ from test_iq_outbound import (
     SEC_JSON,
     SEC_SENTENCE,
     UNKNOWN,
+    _invalid_mcp_server_queries,
     _invalid_queries,
     _query,
     _refuses,
@@ -480,12 +481,39 @@ def test_notice_writer_must_leave_the_authorising_transaction_open(db, db_path, 
     assert not db.in_transaction
 
 
+def test_notice_writer_cannot_recreate_the_authorising_savepoint(db, db_path):
+    db.execute("CREATE TABLE notify_events (sentence TEXT NOT NULL)")
+
+    def notify(conn, turn, sentence):
+        conn.execute("ROLLBACK")
+        conn.execute("SAVEPOINT iq_notify")
+        conn.execute("INSERT INTO notify_events VALUES (?)", (sentence,))
+
+    policy = iq.Policy(iq.Guard(), notify)
+    _refuses("not_recorded", _authorise, db, _query("web_search", SEARCH), policy=policy)
+    assert not db.in_transaction
+    with closing(sqlite3.connect(db_path)) as reader:
+        assert reader.execute("SELECT * FROM notify_events").fetchall() == []
+        assert reader.execute("SELECT * FROM outbound_log").fetchall() == []
+
+
 @pytest.mark.parametrize("query", list(_invalid_queries()))
 def test_hand_built_query_refusal_is_committed(db, query):
     with pytest.raises(iq.OutboundRefused) as exc:
         _authorise(db, query)
     (row,) = _rows(db)
     assert row["outcome"] == exc.value.code != "not_recorded"
+    assert not db.in_transaction
+
+
+@pytest.mark.parametrize("query", list(_invalid_mcp_server_queries()))
+def test_invalid_mcp_server_id_records_a_fixed_notice(db, query):
+    _refuses("bad_ask", _authorise, db, query)
+    (row,) = _rows(db)
+    assert (row["server_id"], row["outcome"], row["notice_kind"], row["shown"]) == (
+        None, "bad_ask", "malformed", MALFORMED
+    )
+    assert _notices(db)[0][1] == MALFORMED
     assert not db.in_transaction
 
 
