@@ -31,6 +31,7 @@ import {
   type ResumeAccepted,
   type RunWithResume,
 } from "./runProgressParts";
+import { nowRunning } from "./runActivityParts";
 import { Meter } from "./runMeter";
 import { shortAsOfDate, elapsedFigure, feedLines, finishedFigure, moduleSteps } from "./runFigures";
 import { asSentence, isUnreachable } from "./useResource";
@@ -574,13 +575,6 @@ function StoppedRunAlert({
   );
 }
 
-/** The modules a run is in now, named as its record states them; Report is its delivery. */
-function currentStages(run: RunWithResume) {
-  return run.modules
-    .filter(([, state]) => state === "running")
-    .map(([code]) => (code === "Report" ? "Report delivery" : moduleName(code, run.pathway)));
-}
-
 function RunStatusNotices({
   id,
   run,
@@ -602,6 +596,7 @@ function RunStatusNotices({
   onOpenResume: () => void;
   onCheckReport: () => void;
 }) {
+  const now = run.status === "running" ? nowRunning(run) : null;
   return (
     <>
       {stopped ? (
@@ -619,10 +614,8 @@ function RunStatusNotices({
           </Alert>
         )
       )}
-      {run.status === "running" && currentStages(run).length > 0 && (
-        <p className="reading-copy text-body text-text-secondary">
-          {`Now running: ${currentStages(run).join(", ")}`}
-        </p>
+      {now && (
+        <p className="reading-copy text-body text-text-secondary">{`Now running: ${now}`}</p>
       )}
       {live && run.held_reason && (
         <Alert tone="warning" title="Held by the service">
