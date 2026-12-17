@@ -181,3 +181,73 @@ def test_only_the_public_label_allows_outbound_text(label):
 def test_shown_uses_the_oversized_marker(query, sentence):
     assert iq.shown(query) == sentence
     assert len(sentence) < 100
+
+
+def _invalid_queries():
+    bases = (
+        _query("web_search", SEARCH),
+        _query("mcp_tools", {"server_id": 7}),
+        _query("mcp_call", MCP),
+        iq.sec_query(SEC),
+        iq.unknown_query("other", {}),
+    )
+    for query in bases:
+        for field in ("tool", "name", "text", "sec", "server_id"):
+            for value in (5, b"x", ["x"], object()):
+                yield replace(query, **{field: value})
+
+
+@pytest.mark.parametrize("query", list(_invalid_queries()))
+def test_hand_built_query_check_and_notice_are_total(query):
+    assert isinstance(iq.shown(query), str)
+    with pytest.raises(iq.OutboundRefused):
+        iq.check("public", query, iq.Guard())
+
+
+@pytest.mark.parametrize(
+    ("query", "sentence"),
+    [
+        (iq.Query("web_search", "web_search", 5, None, None), MALFORMED),
+        (iq.Query("sec_fetch", "sec_fetch", 5, None, None), MALFORMED),
+        (iq.Query("sec_fetch", "sec_fetch", None, 5, None), MALFORMED),
+        (iq.Query("unknown", 5, None, None, None), UNKNOWN),
+    ],
+)
+def test_invalid_query_fields_have_fixed_refusals_and_notices(query, sentence):
+    _refuses("bad_ask", iq.check, "public", query, iq.Guard())
+    assert iq.shown(query) == sentence
+
+
+@pytest.mark.parametrize("name", ["mcp_tools", "other"])
+def test_mcp_call_checks_its_decoded_text_regardless_of_name(name):
+    text = r'{"arguments":{"q":"Example\nQ"},"tool":"find"}'
+    query = iq.Query("mcp", name, text, None, 7)
+    guard = iq.Guard(private_names=("Example Q",))
+    _refuses("leak:blocked_private_name", iq.check, "public", query, guard)
+
+
+def test_mcp_call_rejects_extra_top_level_fields():
+    text = '{"arguments":{},"note":"Example P","tool":"find"}'
+    query = iq.Query("mcp", "mcp_call", text, None, 7)
+    _refuses("bad_ask", iq.check, "public", query, iq.Guard())
+
+
+@pytest.mark.parametrize(
+    ("server_id", "text"),
+    [
+        (True, '{"server_id":true}'),
+        (2**63, '{"server_id":9223372036854775808}'),
+        (-(2**63) - 1, '{"server_id":-9223372036854775809}'),
+    ],
+)
+def test_mcp_server_id_outside_integer_domain_is_malformed(server_id, text):
+    query = _query("mcp_tools", {"server_id": server_id})
+    assert query.malformed and query.text == text
+    _refuses("bad_ask", iq.check, "public", query, iq.Guard())
+
+
+@pytest.mark.parametrize("server_id", [-(2**63 - 1), 2**63 - 1])
+def test_mcp_server_id_within_integer_domain_is_accepted(server_id):
+    query = _query("mcp_tools", {"server_id": server_id})
+    assert not query.malformed and query.server_id == server_id
+    iq.check("public", query, iq.Guard())
