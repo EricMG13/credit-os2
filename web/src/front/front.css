@@ -122,6 +122,16 @@ body {
   margin-inline-start: var(--front-gutter);
 }
 
+/* In the explainer on a short window the Signal figure's "News" label sits at the top right, under the toggle.
+   That label spans 0.0318 * width + 0.94 * margin + 22px to +57px from the right edge (92-127px at 1024x500)
+   and sits about 0.262 * height - 34px from the top, which meets the toggle (76-112px) from 343 to 557px of
+   height. Move the toggle 120px further in, past the label with at least 20px to spare at any width. */
+@media (min-width: 1024px) and (max-height: 560px) {
+  .ground:not([data-ground-at-toggle="true"], [data-panel-at-toggle="true"]) .motion-toggle {
+    inset-inline-end: calc(var(--front-gutter) + 120px);
+  }
+}
+
 .motion-toggle:hover {
   color: var(--ink);
 }
