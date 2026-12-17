@@ -91,10 +91,14 @@ EXTRA_FINDINGS = {
         "### Watch items\n\nCheck guidance when the next report supplies it.\n",
     ),
     "CP-1D": (
-        "### EBITDA adjustments\n\n| Adjustment | Evidence |\n| --- | --- |\n"
-        "| None supplied | The fixture has no adjustment schedule |\n",
-        "### Cash conversion and restated leverage\n\n| Measure | Evidence |\n| --- | --- |\n"
-        "| Cash conversion | The fixture has no cash conversion schedule |\n",
+        (
+            "### EBITDA adjustments\n\n| Adjustment | Evidence |\n| --- | --- |\n"
+            "| None supplied | The fixture has no adjustment schedule |\n"
+        ),
+        (
+            "### Cash conversion and restated leverage\n\n| Measure | Evidence |\n| --- | --- |\n"
+            "| Cash conversion | The fixture has no cash conversion schedule |\n"
+        ),
         "### Historical performance\n\nThe fixture does not supply a historical bridge.\n",
     ),
 }
@@ -231,9 +235,9 @@ def _assert_parked(
     assert parked.isdisjoint(accepted)
     assert all(set(reads[m]) <= accepted for m in parked)
     if len(parked) < width:
-        assert all(
-            not set(reads[m]) <= accepted for m in reads.keys() - accepted - parked
-        ), "a ready module was left unstarted with a free slot"
+        waiting = reads.keys() - accepted - parked
+        message = "a ready module was left unstarted with a free slot"
+        assert all(not set(reads[m]) <= accepted for m in waiting), message
 
 
 def _complete(run: HostRun) -> dict[str, tuple[str, str]]:
@@ -255,10 +259,7 @@ def _complete(run: HostRun) -> dict[str, tuple[str, str]]:
         previous_batch = set(batch)
     requests = run.requests()
     assert requests.keys() == {(module, 1) for module in ORDER}
-    return {
-        module: (requests[module, 1].parent.name, run.accepted[module])
-        for module in ORDER
-    }
+    return {module: (requests[module, 1].parent.name, run.accepted[module]) for module in ORDER}
 
 
 @pytest.mark.parametrize("width", (1, 2, 3, 4))
@@ -515,6 +516,14 @@ def graph_base(tmp_path_factory: pytest.TempPathFactory) -> cpos.HandoffPlan:
         return _prepare(tmp_path_factory.mktemp("host-graph-base")).plan
 
 
+@dataclass(frozen=True)
+class _GraphCase:
+    ordered: tuple[str, ...]
+    reads: dict[str, tuple[str, ...]]
+    asked: set[str]
+    park_after_landing: str | None = None
+
+
 def _failure_loop(
     base: cpos.HandoffPlan,
     directory: Path,
@@ -594,8 +603,8 @@ def test_i2_worker_that_parks_between_landing_and_dispatch_keeps_its_slot(
     ordered = ("TEST-0", "TEST-1", "TEST-2", "TEST-3")
     first, parked, next_ready, other_ready = ordered
     reads = {first: (), parked: (), next_ready: (first,), other_ready: (first,)}
-    graph = (ordered, reads, {parked, next_ready, other_ready})
-    assert _run_graph(graph_base, 2, graph, tmp_path, monkeypatch, park_after_landing=parked) == (
+    graph = _GraphCase(ordered, reads, {parked, next_ready, other_ready}, park_after_landing=parked)
+    assert _run_graph(graph_base, 2, graph, tmp_path, monkeypatch) == (
         parked,
         next_ready,
     )
@@ -610,7 +619,7 @@ def _acyclic_graph(draw):
         incoming = draw(st.sets(st.sampled_from(ordered[:i])))
         reads[module] = tuple(parent for parent in ordered[:i] if parent in incoming)
     asked = draw(st.sets(st.sampled_from(ordered)))
-    return ordered, reads, asked
+    return _GraphCase(ordered, reads, asked)
 
 
 @pytest.mark.parametrize("width", (1, 2, 3, 4))
@@ -624,7 +633,7 @@ def test_i2_i3_generated_acyclic_graphs(graph_base: cpos.HandoffPlan, width: int
 def test_waiting_requests_leave_room_for_a_later_recheck(graph_base, tmp_path, monkeypatch):
     ordered = ("A", "G", "B", "D", "E", "C")
     reads = {"A": (), "G": ("A",), "B": ("A",), "D": ("B",), "E": ("B",), "C": ("G",)}
-    graph = (ordered, reads, {"D", "E"})
+    graph = _GraphCase(ordered, reads, {"D", "E"})
     b_dispatch_done = Event()
     announced = set()
     take_off = cpos._ModuleLoop._take_off
@@ -673,8 +682,15 @@ def test_waiting_producer_starts_before_its_consumer_can_recheck(
     assert not loop.selected
 
 
-def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str | None = None):
-    ordered, reads, asked = graph
+def _run_graph(
+    base: cpos.HandoffPlan,
+    width: int,
+    graph: _GraphCase,
+    directory: Path,
+    patch: pytest.MonkeyPatch,
+) -> tuple[str, ...]:
+    ordered, reads, asked = graph.ordered, graph.reads, graph.asked
+    park_after_landing = graph.park_after_landing
     request = base.model_copy(
         update={
             "run": base.run.model_copy(update={"requested_modules": ordered}),
@@ -734,7 +750,6 @@ def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str 
         events=None,
     )
     dispatch = loop._dispatch
-    wait = cpos.wait
 
     def observe_start(module, upstream, proceed):
         assert module not in started
@@ -743,6 +758,30 @@ def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str 
         # Only the scheduler releases checks, so every unaccepted start still occupies a slot.
         assert len(started - accepted) <= width
         return dispatch(module, upstream, proceed)
+
+    patch.setattr(loop, "_dispatch", observe_start)
+    patch.setattr(cpos, "wait", _release_graph_checks(loop, ordered, gates, released))
+    parked = _run_until_parked(loop, width, ordered, accepted)
+
+    assert not loop.failures
+    assert parked == tuple(module for module in ordered if module in started - accepted)
+    assert set(parked) == started & asked
+    if parked:
+        _assert_parked(width, reads, accepted, set(parked))
+    if width > 1:
+        assert landed == released
+    assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.request.json")} == started
+    assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.review.json")} == accepted
+    return parked
+
+
+def _release_graph_checks(
+    loop: cpos._ModuleLoop,
+    ordered: tuple[str, ...],
+    gates: dict[str, Event],
+    released: list[str],
+):
+    wait = cpos.wait
 
     def release_one(futures, *, return_when):
         # Release the latest ready checker first. Wait for its future before releasing another
@@ -763,30 +802,22 @@ def _run_graph(base, width, graph, directory, patch, *, park_after_landing: str 
         assert done, "the scheduler made no progress with only pending requests in flight"
         return done, pending
 
-    patch.setattr(loop, "_dispatch", observe_start)
-    patch.setattr(cpos, "wait", release_one)
+    return release_one
+
+
+def _run_until_parked(
+    loop: cpos._ModuleLoop, width: int, ordered: tuple[str, ...], accepted: set[str]
+) -> tuple[str, ...]:
     try:
         loop.run(width)
     except AnswerPending as error:
         assert width == 1
-        parked = (str(error),)
+        return (str(error),)
     except ModulesParked as error:
         assert width > 1
-        parked = error.modules
-    else:
-        parked = ()
-        assert accepted == set(ordered)
-
-    assert not loop.failures
-    assert parked == tuple(module for module in ordered if module in started - accepted)
-    assert set(parked) == started & asked
-    if parked:
-        _assert_parked(width, reads, accepted, set(parked))
-    if width > 1:
-        assert landed == released
-    assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.request.json")} == started
-    assert {p.parent.parent.name for p in directory.glob("requests/*/*/*.review.json")} == accepted
-    return parked
+        return error.modules
+    assert accepted == set(ordered)
+    return ()
 
 
 def _gate_future(
@@ -840,10 +871,8 @@ def test_i1_non_host_reuses_just_finished_slots_before_acceptance(
     late, trigger, occupying, reuses_slot = ("TEST-0", "TEST-1", "TEST-2", "TEST-3")
     ordered = (late, trigger, occupying, reuses_slot)
     late_accepted = Event()
-    answer = (
-        b"## Request\n\n## Sources\n\n## Findings\n\n"
-        b"## Calculations\n\n## Gaps\n\n## Next module\n"
-    )
+    headings = b"## Request\n\n## Sources\n\n## Findings\n\n"
+    answer = headings + b"## Calculations\n\n## Gaps\n\n## Next module\n"
     check, finish = _gate_future(monkeypatch, late)
 
     def execute(task: HandoffTask) -> bytes:

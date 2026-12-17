@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 import tomllib
@@ -269,6 +270,14 @@ def test_home_like_log_dir_is_denied_in_argv_with_bundle_override(case, monkeypa
     assert re.search(CAP_REFUSAL, result.stderr, re.IGNORECASE)
 
 
+def assert_interrupt_call_files_removed(case):
+    assert len(case.calls) == 2
+    for call in case.calls:
+        argv = call["argv"]
+        assert not Path(argv[argv.index("-o") + 1]).exists()
+        assert not call_bundle(call).exists()
+
+
 @pytest.mark.parametrize("placed_sibling", [False, True], ids=["both-running", "one-answer-placed"])
 def test_interrupt_stops_only_started_children_and_never_relaunches(
     case, batch, monkeypatch, codex_children, placed_sibling
@@ -329,15 +338,45 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
         if answer in expected:
             expected_files.add(answer)
         assert set(answer.parent.iterdir()) == expected_files
-    assert len(case.calls) == 2
-    for call in case.calls:
-        argv = call["argv"]
-        assert not Path(argv[argv.index("-o") + 1]).exists()
-        assert not call_bundle(call).exists()
+    assert_interrupt_call_files_removed(case)
     records = case.records
     assert len(records) == 2
     assert {row["module"] for row in records} == {FIRST, SECOND}
     assert all(row.get("error") for row in records if row["module"] in unfinished)
+    assert_no_relaunch(case)
+
+
+def test_sigterm_uses_the_interrupt_cleanup_path(case, batch, monkeypatch, codex_children):
+    drive, first, second = batch
+    previous_term = signal.getsignal(signal.SIGTERM)
+    previous_int = signal.getsignal(signal.SIGINT)
+    wait_batch = driver._wait_batch
+    interrupted = False
+
+    def interrupt_with_sigterm(*args, **kwargs):
+        nonlocal interrupted
+        if interrupted:
+            return wait_batch(*args, **kwargs)
+        interrupted = True
+        wait_until(
+            lambda: both_started(case, codex_children),
+            "both offline Codex children did not reach their pending calls",
+        )
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler) and handler is not previous_term
+        assert handler == signal.getsignal(signal.SIGINT)
+        handler(signal.SIGTERM, None)
+        pytest.fail("the SIGTERM handler returned without interrupting the driver")
+
+    monkeypatch.setattr(driver, "_wait_batch", interrupt_with_sigterm)
+    assert drive(overlap={FIRST: "unreleased", SECOND: "unreleased"}) == 130
+    assert interrupted
+    assert signal.getsignal(signal.SIGTERM) == previous_term
+    assert signal.getsignal(signal.SIGINT) == previous_int
+    assert all(child.returncode is not None for child in codex_children.values())
+    assert not first.exists() and not second.exists()
+    assert len(case.calls) == 2
+    assert all(not call_bundle(call).exists() for call in case.calls)
     assert_no_relaunch(case)
 
 
