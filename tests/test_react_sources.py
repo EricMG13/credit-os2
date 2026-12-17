@@ -24,7 +24,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model import handoff
 from deploy_workflow.model.handoff import _pages
-from react_frontend import _strip_snapshot_costs, _visible_publication, make_server, sources
+from react_frontend import _visible_publication, admission, make_server, sources
 from tests.test_pdf_form_text import make as form_pdf
 
 NAME = "Issuer report.txt"
@@ -618,24 +618,24 @@ def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_clean
     assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem
 
 
-def test_redacting_enriched_snapshot_preserves_retained_costs(
+def test_visible_publication_redacts_costs_without_mutating_cached_evidence(
     published: tuple[Layout, dict[str, Any]],
 ) -> None:
     layout, snapshot = published
-    evidence = snapshot["workspace"]["runs"]["run-key"]["evidence"]
-    evidence["record"] = {"cap": "16.00", "calls": [{"settled_usd": "2.25"}]}
+    original = {"cap": "16.00", "calls": [{"module": "CP-1", "settled_usd": "2.25"}]}
+    snapshot["workspace"]["runs"]["run-key"]["evidence"]["record"] = original
+    _write_publication(layout, snapshot)
+    cached = admission.published(layout)
+    assert cached is not None
+    cached_record = cached["workspace"]["runs"]["run-key"]["evidence"]["record"]
+    assert cached_record == original
 
-    redacted = sources.enrich(snapshot, layout.runs)
-    redacted_runs = redacted["workspace"]["runs"]
-    _strip_snapshot_costs(redacted_runs)
-    redacted_record = redacted_runs["run-key"]["evidence"]["record"]
-    assert "cap" not in redacted_record
-    assert "settled_usd" not in redacted_record["calls"][0]
+    payload, _ = _visible_publication(layout)
+    visible_record = json.loads(payload)["workspace"]["runs"]["run-key"]["evidence"]["record"]
 
-    assert evidence["record"] == {"cap": "16.00", "calls": [{"settled_usd": "2.25"}]}
-    authorized = sources.enrich(snapshot, layout.runs)
-    authorized_record = authorized["workspace"]["runs"]["run-key"]["evidence"]["record"]
-    assert authorized_record == evidence["record"]
+    assert visible_record == {"calls": [{"module": "CP-1"}]}
+    assert admission.published(layout) is cached
+    assert cached_record == original
 
 
 def test_enrich_uses_zero_deepcopy_and_preserves_input_immutability(
