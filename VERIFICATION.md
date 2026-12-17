@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Integrated Unslop repairs (#967)
+
+[Draft PR and landing checklist](https://github.com/EricMG13/credit-os2/pull/967). Audit baseline `3d4c38848166984b2a626ff20174f6fa535aec19`. Current target `f42bc9a8cc6306d6349a8eff665cd7c392c37a51`. The prior scoped drafts carry their review evidence. The combined draft is still in verification.
+
+- On `26521d180`, 292 focused front tests passed. The exact Chrome and Edge banner observer cleared the previous overlap at 1440×900, 1024×500 and 1440×841. [Chrome](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-jbbhb?project=586536784663) · [Edge](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-fx95s?project=586536784663). The same revision passed code, imports, dependency security and both secret scans. [CI](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-zl5cs?project=586536784663)
+- On `8fcf56d0`, the five purpose routes produced 10 A4 PDFs across 1024 and 1440 px using the tracked synthetic cases. Each page preserved the expected figures or text, and the computed hierarchy matched all ten approved checks. [Purpose print](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-rz9kc?project=586536784663)
+- On `d3e8d7ed`, 254 focused Library tests passed, and the Chrome Evidence name and existing-destination link proof passed. Issuer-name keyboard proof was updated to exercise native grid navigation; the combined replay remains pending.
+- On `2e8ebaa0`, 58 Snapshot valuation tests passed, including exact issuer and peer values, reported zero versus no price and mixed-currency maturity buckets. Rendered valuation and print shape comparison remain pending.
+- On `e3cd9e05`, actual Chrome passed the Start Run repair walkthrough and Coverage browser CSV comparison. Untouched target `f42bc9a8` also passed the same Chrome CSV comparison. [Start Run](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-flqnm?project=586536784663) · [Coverage](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-m4zds?project=586536784663)
+- CP-3/3D’s independent test set confirmed the missing signed badge and coincident graphic labels. The source patch passed 120 tests on pinned `f890b832` with exact source rows before incorporation into the combined draft at `96d56f2b`. [Source patch checks](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-m4cgs?project=586536784663)
+
+**Not verified:** Remaining finding dispositions, full combined cloud and browser checks, the qualified historical HTML Model, physical printer output, and final Sol and Opus reviews on the same landing revision.
+
 ## 2026-12-17 — Credit Snapshot EBITDA bridge wording
 
 - Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
@@ -976,21 +989,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
 - Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
 
-## 2026-12-13 — QA root-cause S1c: signature scan (#638, merged `10f26b657`, head `0c0176a6e`, D793)
-- **Scope:** `tools/qa_signature_scan.py`, an offline scan of retained runs for the six fault signatures used by the baselines and pass rule D-C3.
-- **Reviews:** task review (two gaps parked, D702); pre-merge Neon 1 High + Mediums, Astra 3 Medium, Fable 1 Medium, fixed and re-reviewed clean; owner's extra (third) round D771 for three `/code-review` scan-logic findings, slots A and B pass. Parked: S4 compaction count (answer-key change), base-scenario rows (D776). Size accepted (D771).
-- **Gates:** 58 tests passed; quality gate and `--checks security` 0 findings; 70-run corpus parity with the base except the intended S2 change; CI 20 of 20.
-- task=S1c agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
-- task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
-- Not verified: runs with several deliveries or several request folders per module (none retained).
-
-## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
-- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
-- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
-- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
-- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
-- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+[Archived earlier verification entries](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L979).
 
 [Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
