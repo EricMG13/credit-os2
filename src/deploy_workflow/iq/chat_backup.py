@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sqlite3
 import stat
@@ -16,6 +17,7 @@ from deploy_workflow.accounts.store import StoreError
 
 BACKUP = "iq.db.before-chat-1"
 _SIDECARS = ("-journal", "-wal", "-shm")
+_LOG = logging.getLogger(__name__)
 
 
 class CopyFailed(StoreError):
@@ -76,6 +78,11 @@ def _sidecars(path: Path) -> Iterable[Path]:
     return (path.with_name(path.name + suffix) for suffix in _SIDECARS)
 
 
+def _require_no_sidecars(path: Path) -> None:
+    if any(sidecar.exists(follow_symlinks=False) for sidecar in _sidecars(path)):
+        raise CopyFailed("The IQ backup must be a standalone database.")
+
+
 def _require_delete(db: sqlite3.Connection, pragma: str) -> None:
     if db.execute(pragma).fetchone()[0] != "delete":
         raise CopyFailed("The IQ backup must use the DELETE journal mode.")
@@ -87,8 +94,12 @@ def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
         raise CopyFailed("The IQ backup must be a separate regular file.")
     if os.name != "nt" and stat.S_IMODE(mode) & 0o077:
         raise CopyFailed("The IQ backup must be private.")
-    if any(sidecar.exists(follow_symlinks=False) for sidecar in _sidecars(path)):
-        raise CopyFailed("The IQ backup must be a standalone database.")
+    _require_no_sidecars(path)
+    # SQLite can create WAL sidecars even when the database is opened read-only.
+    with path.open("rb") as handle:
+        header = handle.read(100)
+    if not header.startswith(b"SQLite format 3\x00") or header[18:20] != b"\x01\x01":
+        raise CopyFailed("The IQ backup must be a standalone SQLite file.")
     with closing(_readonly(path)) as db:
         db.execute("BEGIN")
         _require_delete(db, "PRAGMA journal_mode")
@@ -99,8 +110,29 @@ def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
 
 
 def _sync_file(path: Path) -> None:
-    with path.open("rb") as handle:
-        os.fsync(handle.fileno())
+    fd = os.open(path, os.O_RDWR | platform_io.flags("O_BINARY"))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _remove_stage(staged: Path) -> None:
+    first_error: OSError | None = None
+    retry_staged = False
+    for path in (staged, *_sidecars(staged)):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            if first_error is None:
+                first_error = error
+            if path == staged:
+                retry_staged = True
+    if retry_staged:
+        staged.unlink(missing_ok=True)
+    if first_error is not None:
+        # Even after a successful retry, the caller must roll back the new link.
+        raise first_error
 
 
 def _stage_copy(
@@ -119,6 +151,7 @@ def _stage_copy(
                 _require_delete(destination, "PRAGMA journal_mode = DELETE")
             _verify(staged, live, expected)
             _sync_file(staged)
+            _require_no_sidecars(backup)
             try:
                 os.link(staged, backup)
                 linked = True
@@ -126,8 +159,7 @@ def _stage_copy(
                 _verify(backup, live, expected)
                 _sync_file(backup)
         finally:
-            for path in (staged, *_sidecars(staged)):
-                path.unlink(missing_ok=True)
+            _remove_stage(staged)
         platform_io.fsync_directory(backup.parent)
         ready = True
     finally:
@@ -148,6 +180,11 @@ def verified_copy(live: Path) -> Path:
                 platform_io.fsync_directory(backup.parent)
             else:
                 _stage_copy(source, live, backup, expected)
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as error:
+        # Filesystem and SQLite errors can contain paths. Record only diagnostic codes.
+        code = (
+            error.errno if isinstance(error, OSError) else getattr(error, "sqlite_errorname", None)
+        )
+        _LOG.warning("IQ backup failed (%s, %s)", type(error).__name__, code)
         raise CopyFailed("The IQ backup could not be made or verified.") from None
     return backup
