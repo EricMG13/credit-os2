@@ -116,7 +116,7 @@ function wordsFor(context: EmptyContext): Words {
   if (context.view === "for-you" && context.noneFollowed && context.topics.length === 0)
     return {
       title: "No stories yet",
-      hint: "No topic is listed to follow. New stories appear here as sources are checked.",
+      hint: "No topic is listed. Open an issuer below and follow it to fill this view.",
     };
   if (context.view === "for-you" && context.noneFollowed)
     return {
