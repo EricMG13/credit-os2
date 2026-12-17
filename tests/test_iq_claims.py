@@ -300,15 +300,16 @@ def test_result_must_read_as_a_number():
         _claim(replace(P1, result=result), "unresolved", "not_numeric", others=(C1,))
 
 
-def test_result_with_non_ascii_digits_is_not_numeric():
-    for value, result in (("6.2", "٦.٢"), ("6.2", "６.２"), ("4", "৪")):
-        _claim(
-            replace(P1, result=result),
-            "unresolved",
-            "not_numeric",
-            others=(replace(C1, value=value),),
-            resolver=_wrong_row(value=value),
-        )
+def test_result_with_non_ascii_digits_reads_as_its_ascii_form():
+    for ascii_result, non_ascii_result in (("6.2", "٦.٢"), ("6.2", "６.２"), ("4", "৪")):
+        operand = replace(C1, value=ascii_result)
+        resolver = _wrong_row(value=ascii_result)
+        ascii_sheet = _sheet(operand, replace(P1, result=ascii_result))
+        non_ascii_sheet = _sheet(operand, replace(P1, result=non_ascii_result))
+        expected = evaluate(ascii_sheet, TEST_POLICY, SIGNER, resolver)[-1]
+        actual = evaluate(non_ascii_sheet, TEST_POLICY, SIGNER, resolver)[-1]
+        assert (actual.status, actual.reason) == (expected.status, expected.reason)
+        assert (actual.status, actual.reason) != ("unresolved", "not_numeric")
 
 
 def _q(operands, periods, result):
@@ -626,6 +627,13 @@ def test_binding_digest_refuses_a_label_and_audience_that_disagree():
 def test_binding_digest_refuses_bare_text_destinations():
     with pytest.raises(ValueError):
         binding_digest(**(BINDING | {"destinations": "signed-sheets"}))
+
+
+def test_binding_digest_refuses_a_bad_signer_id():
+    public_binding = BINDING | PUBLIC | {"destinations": ("signed-sheets",)}
+    for signer in (0, -1, True, 7.0):
+        with pytest.raises(ValueError):
+            binding_digest(**(public_binding | {"signer_id": signer}))
 
 
 # Fix round 1
