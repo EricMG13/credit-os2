@@ -228,6 +228,7 @@ def test_same_origin_service_and_submit_gate(hosted: _Server) -> None:
     assert json.loads(request(hosted, "/connected/context")[1]) == {
         **_form_template(),
         "copilot_models": {},
+        "iq_inputs": False,
         "pathway_profiles": NO_RUN_PROFILES,
         "bics": BICS_SERVED,
     }
@@ -729,6 +730,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
             }
             expected["pathway_profiles"] = NO_RUN_PROFILES
             expected["bics"] = BICS_SERVED
+            expected["iq_inputs"] = False
             assert json.loads(request(server, "/connected/context")[1]) == expected
         finally:
             server.shutdown()
