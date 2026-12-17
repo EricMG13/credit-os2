@@ -52,8 +52,13 @@ def db(db_path):
                 "INSERT INTO mcp_servers "
                 "(id, name, url, host, label, state, rev, approved_by, approved_at) "
                 "VALUES (?, ?, 'https://mcp.example.test', "
-                "'mcp.example.test', 'public', ?, 1, 1, ?)",
-                [(7, "Example P", "approved", AT), (8, "Example Q", "removed", AT)],
+                "'mcp.example.test', 'public', 'approved', 1, 1, ?)",
+                [(7, "Example P", AT), (8, "Example Q", AT)],
+            )
+            conn.execute(
+                "UPDATE mcp_servers SET state = 'removed', rev = 2, removed_by = 1, "
+                "removed_at = ?, removed_reason = 'Example reason' WHERE id = 8",
+                (AT,),
             )
         yield conn
 
