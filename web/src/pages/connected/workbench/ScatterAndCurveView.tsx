@@ -185,8 +185,7 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
     <Expanding
       summary={
         <>
-          <span className="cs-cov-computed">computed</span>
-          {` ${fitCaption(fit)} · `}
+          {`${fitCaption(fit)} · `}
           <span>OLS fit Trace</span>
         </>
       }
@@ -243,7 +242,7 @@ function Scatter({ rows, periodKey, onIssuer, marketOnly = 0 }: Props) {
   };
   const input = <input type="checkbox" checked={showFit} onChange={onChange} />;
   const attrs = { className: "flex min-h-8 items-center gap-2" };
-  const toggle = h("label", attrs, input, "Show OLS fit (computed)");
+  const toggle = h("label", attrs, input, "Show OLS fit");
   const gap = excluded > 0 && <p>Excluded {excluded} market-only peers</p>;
   const plot = <Plot {...{ points, fitState, onIssuer, labels }} />;
   const chart = mixed ? <p>Mixed units for this axis selection.</p> : plot;
