@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable, Protocol
+from typing import Protocol
 
-from deploy_workflow.iq.direction import Direction, GRADE_DIRECTIONS
+from deploy_workflow.iq.direction import GRADE_DIRECTIONS, Direction
 
 
 class RecommendationRow(Protocol):

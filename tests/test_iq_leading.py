@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import get_protocol_members
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from deploy_workflow.iq.leading import RecommendationRow, leading
 
