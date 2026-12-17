@@ -456,7 +456,7 @@ export function OverlaidTrendsView(p: Props) {
     for (const key of eligible) {
       if ((periodKind && !key.startsWith(periodKind + ":")) || forecastPoint(key)) continue;
       const band = trendCohort(rows, metric, key, anchorPeriod, percent);
-      const compatible = indexed || !raw.size || raw.has(band?.unit ?? null);
+      const compatible = table || indexed || !raw.size || raw.has(band?.unit ?? null);
       if (band?.count && compatible) cohorts.set(key, band);
     }
     return { metric, cohorts };
@@ -495,7 +495,7 @@ export function OverlaidTrendsView(p: Props) {
       return [labels[key], unit].filter(Boolean).join(" · ");
     };
     const caption = keys.map(title).join(" | ");
-    const mixed = keys.some((key) => units(key).size > 1);
+    const mixedSeries = keys.some((key) => units(key).size > 1);
     const included = (line: (typeof series)[number]) =>
       keys.includes(line.metric) && !line.excludedFromTransform;
     const includedLines = series.filter(included);
@@ -513,7 +513,13 @@ export function OverlaidTrendsView(p: Props) {
     }));
     const buckets = [...cohorts].flatMap(([p, c]) => (c.bucket ? [[p, c.bucket] as const] : []));
     const bands = new Map(buckets);
-    const bandUnit = [...cohorts.values()].find((c) => c.unit)?.unit ?? null;
+    const leftUnits = new Set(buckets.map(([p]) => cohorts.get(p)?.unit));
+    const [bandUnit] = leftUnits;
+    // Without revenue bars, TrendPlot puts the margin line and bands on the left axis.
+    if (combo && !lines.some((line) => line.bars)) {
+      for (const unit of units("ebitda_margin")) leftUnits.add(unit ?? undefined);
+    }
+    const mixed = !indexed && (mixedSeries || leftUnits.size > 1);
     const noteItems = domain.map((p) => renderCohort(p, cohorts.get(p))).filter(Boolean);
     const notes =
       noteItems.length > 0
@@ -528,7 +534,6 @@ export function OverlaidTrendsView(p: Props) {
         : null;
     const lineIndices = offsets.filter((_, i) => lines.some((l) => l.exactValues[i] != null));
     const hasPoints = lineIndices.length > 0 || bands.size > 0;
-    const singlePoint = lineIndices.length === 1;
     const pt = (label: string, val: string | null | undefined, unit?: string | null) => {
       const date = h("span", { className: CAPTION_CLASS }, label);
       const value = val == null ? "–" : formatTrendValue(val, unit, transform, "inline");
@@ -537,7 +542,8 @@ export function OverlaidTrendsView(p: Props) {
     };
     const summaryRow = (line: (typeof series)[number], i: number) => {
       const observed = lineIndices.filter((j) => line.transformedValues[j] != null);
-      const ends = observed.length >= 2 ? observed : lineIndices;
+      const ends = observed.length ? observed : lineIndices;
+      const singlePoint = ends.length === 1;
       const [o0, o1] = [ends[0] ?? -1, ends.at(-1) ?? -1];
       const [v0, v1] = [o0, o1].map((j) => line.transformedValues[j]);
       const [u0, u1] = [o0, o1].map((j) => line.units[j]);
@@ -590,11 +596,11 @@ export function OverlaidTrendsView(p: Props) {
       "aria-label": summary.length > 1 ? `${caption} series summary` : "Series summary",
       className: "divide-y divide-border-hairline border-t border-border-hairline",
     };
-    const showSummary = lineIndices.length > 0 && (!mixed || indexed);
+    const showSummary = lineIndices.length > 0 && !mixed;
     const summaryList = showSummary && h("ul", strip, includedLines.map(summaryRow));
     const [leftUnit, rightUnit] = indexed ? [] : keys.map((key) => [...units(key)][0] ?? undefined);
     const chart =
-      mixed && !indexed
+      mixed
         ? h("p", null, caption + " · Mixed units. See Data Table.")
         : !hasPoints
           ? h(
@@ -615,7 +621,7 @@ export function OverlaidTrendsView(p: Props) {
               bandUnit,
             });
     const mixedNote =
-      indexed && mixed && !includedLines.some((line) => line.note)
+      indexed && mixedSeries && !includedLines.some((line) => line.note)
         ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
         : null;
     const props = { key: metric, className: "grid min-w-0 gap-3" };
