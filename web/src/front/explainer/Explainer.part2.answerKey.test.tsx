@@ -21,7 +21,7 @@
 //   Both sets mark only the activated button aria-current="step" immediately and scroll.
 //   #explainer-gain has both headings, the audience dl, the limitations ul and the
 //   "Sign in to Credit OS" button calling onSignIn. No live regions in the explainer.
-// - Narrow mode uses headings and lists in normal flow, preserves the full frozen copy
+// - Narrow mode uses headings and lists in normal flow, preserves the approved reading copy
 //   and calls onSignIn from the same closing button. It has no bar, pinned layout or
 //   canvas. The real front entry below 1024px mounts this explainer for signed-out
 //   readers without mounting DotField, and keeps the real sign-in form usable at 320px.
@@ -91,7 +91,7 @@ const AUDIENCES = copy.strings.slice(
 );
 const LIMITATIONS = [
   "Fill a gap. Missing information is shown as missing, never as zero.",
-  "Spend without a limit. A person approves the limit before a run starts.",
+  "Start a run without approval. A person approves the run summary before it starts.",
   "Decide for you. A recommendation stays proposed until an analyst confirms it.",
 ];
 
@@ -690,6 +690,29 @@ describe("KW3.4: reduced motion on the real entry", () => {
   });
 });
 
+// U-01 fixes these source positions independently of the JSON used by the renderer.
+it("uses the exact approved copy at all seven U-01 positions", () => {
+  expect([
+    copy.stages[1]?.[2],
+    copy.steps[1]?.[1],
+    copy.steps[5]?.[1],
+    copy.parts[1]?.[1],
+    copy.parts[3]?.[1],
+    copy.strings[27],
+    copy.strings[28],
+  ]).toEqual([
+    "Before you submit, you see which parts of the analysis your files can support and what is missing.",
+    "Code checks the files first so you can see gaps before approving the run summary.",
+    "An AI model weighs the case for and against, and says what would change the view.",
+    "Browse published issuer reports by sector, with the latest run and its changes.",
+    "Review what an assessment will do before you submit, then watch each module finish.",
+    "Start a run without approval.",
+    "A person approves the run summary before it starts.",
+  ]);
+});
+
+const DIAGRAM_ONLY = [...PART_LABELS, "Repair"];
+
 function expectNarrow(root: HTMLElement) {
   expect(root.querySelector("header nav, nav[aria-label='What is Credit OS'], .pin")).toBeNull();
   expect(document.querySelectorAll("canvas")).toHaveLength(0);
@@ -720,7 +743,12 @@ function expectNarrow(root: HTMLElement) {
       lists.some((item) => item.includes(line)),
       line,
     ).toBe(true);
-  expectTexts(root, ALL_WORDS);
+  expectTexts(root, ALL_WORDS.filter((word) => !DIAGRAM_ONLY.includes(word)));
+  expect(
+    within(chapterIn(root, "trace")).getByRole("table", { name: "Illustrative figures, $m" }),
+  ).toBeVisible();
+  for (const label of DIAGRAM_ONLY)
+    expect(within(root).queryByText(label, { exact: true })).toBeNull();
   expectNoForbiddenTerms(root);
   noLiveRegions(root);
 }
@@ -735,6 +763,16 @@ describe("KW3.5: the narrow text form", () => {
     expectNarrow(root);
     fireEvent.click(button(root, SIGN_IN));
     expect(onSignIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("pairs each AI step with its responsible actor in reading order", () => {
+    const { container } = render(<Explainer narrow onSignIn={vi.fn()} onPicture={vi.fn()} />);
+    const ai = within(chapterIn(explainerIn(container), "ai"));
+    const steps = ai.getAllByRole("listitem");
+    const actors = ["People", "Code", "People", "AI models", "Code", "AI models", "Code", "People"];
+    expect(
+      steps.map((step) => within(step).getByText(/^(People|AI models|Code)$/).textContent),
+    ).toEqual(actors);
   });
 
   it.each([1000, 320])("mounts all chapters and the real sign-in form at %ipx", async (width) => {

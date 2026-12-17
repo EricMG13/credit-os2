@@ -620,7 +620,17 @@ async function proveInvite(page, name) {
   const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
   await formButton(page, copy.signIn.switch).click();
-  await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
+  const inviteShot = `${name}-invite.png`;
+  await page.screenshot({ path: path.join(out, inviteShot) });
+  if (name === "1440x900" || name === "1024x500") {
+    const heading = await page.getByRole("heading", { name: "Set up your account" }).boundingBox();
+    const check = checks(name, inviteShot, "invite: ");
+    check("heading has at least 16 px clear above it", true, heading !== null && heading.y >= 16);
+    for (const control of [email, code, passcode, button]) {
+      await control.scrollIntoViewIfNeeded();
+      check(`${await control.getAttribute("id")} fully reachable`, true, await inWindow(control));
+    }
+  }
   await email.fill("");
   await button.click();
   await expectAlert(page, name, "invite: email empty", copy.messages.emailEmpty);
@@ -649,8 +659,18 @@ async function proveInvite(page, name) {
     words.switch,
   ]);
   const show = formButton(page, words.showPasscode);
+  const underline = () =>
+    show.evaluate((control) => getComputedStyle(control).textDecorationThickness);
+  const beforeUnderline = await underline();
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
+  record(
+    name,
+    "invite: Show passcode has a distinct non-colour pressed cue",
+    [true, "true"],
+    [(await underline()) !== beforeUnderline, await show.getAttribute("aria-pressed")],
+    "",
+  );
   const clear = await page.evaluate(() => {
     const input = document.getElementById("front-passcode").getBoundingClientRect();
     const control = document.querySelector("button.show").getBoundingClientRect();
@@ -770,11 +790,12 @@ async function proveAnswers(browser, base) {
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
-    `${state}: passcode hidden and empty`,
-    ["password", ""],
+    `${state}: passcode hidden and empty, invite code focused`,
+    ["password", "", "front-code"],
     [
       await labelled(page, copy.invite.fields[2]).getAttribute("type"),
       await labelled(page, copy.invite.fields[2]).inputValue(),
+      await activeId(page),
     ],
     "",
   );
@@ -1709,11 +1730,19 @@ async function proveNarrow(page, name) {
   check("no canvas or bar", 0, await page.locator("canvas, #explainer header").count());
   const headings = await root.getByRole("heading", { level: 2 }).allTextContents();
   check("chapter headings in order", CHAPTER_HEADINGS, headings);
+  const diagramOnly = [...LABELS_BY_PART.flat(), "Repair"];
   const missing = await missingText(root, [
-    ...EXPLAINER_TEXT,
+    ...EXPLAINER_TEXT.filter((word) => !diagramOnly.includes(word)),
     ...explainer.nav.map(([, label]) => label),
   ]);
-  check("accessibility tree holds all frozen chapter text", [], missing);
+  check("accessibility tree holds the approved reading copy", [], missing);
+  for (const label of diagramOnly) {
+    check(`illustration label "${label}" is absent`, 0, await visibleText(root, label).count());
+  }
+  const linkHeights = await root.locator(".chapter-links a").evaluateAll((links) =>
+    links.map((link) => link.getBoundingClientRect().height),
+  );
+  check("each chapter link is at least 32 px tall", true, Math.min(...linkHeights) >= 32);
   const layout = await root.evaluate((element) => {
     const sections = [...element.querySelectorAll(":scope > section")];
     const boxes = sections.map((section) => section.getBoundingClientRect());
@@ -1753,16 +1782,16 @@ async function proveNarrow(page, name) {
 
 // At 1024 wide the diagrams fit. Below that the complete explainer is laid out as normal text.
 async function proveWidths(browser, base) {
-  for (const width of [1024, 1000, 320]) {
+  for (const width of [1280, 1024, 1000, 390, 320]) {
     const context = await browser.newContext({
-      viewport: { width, height: 768 },
+      viewport: { width, height: width === 390 ? 844 : 768 },
       reducedMotion: "reduce",
     });
     const problems = trackProblems(context);
     const page = await context.newPage();
     await page.goto(`${base}/front.html`);
     await page.waitForSelector("form");
-    const name = `${String(width)}x768`;
+    const name = `${width}x${page.viewportSize().height}`;
     if (width < WIDE) {
       await proveNarrow(page, name);
     } else {
@@ -1782,8 +1811,12 @@ async function proveWidths(browser, base) {
         return {
           outside: right.some((edge) => edge > innerWidth),
           crossing: right.some((edge, i) => i + 1 < left.length && edge > left[i + 1]),
+          labelsReadable: [...document.querySelectorAll(".stages li li")].every(
+            (label) => Number.parseFloat(getComputedStyle(label).fontSize) >= 12,
+          ),
         };
       });
+      record(name, "explainer: flow labels are at least 12 px", true, fit.labelsReadable, "");
       record(
         name,
         "explainer: no stage leaves the window or crosses the next",

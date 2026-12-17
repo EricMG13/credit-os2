@@ -15,6 +15,7 @@ const STEP_AT: readonly (readonly [number, number])[] = [
   [0.95, 0],
 ];
 export const STEP_COUNT = STEP_AT.length;
+export const STEP_LANES = STEP_AT.map(([, lane]) => lane);
 // The room kept clear round a step's label, and round a lane's name.
 const LABEL = [124, 46] as const;
 const NAME = [98, 34] as const;

@@ -104,8 +104,13 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
 
   const switchMode = () => {
     if (inFlight.current) return;
-    openForm(!invite);
-    setMessage(null);
+    flushSync(() => {
+      openForm(!invite);
+      setMessage(null);
+    });
+    // Start the newly opened form at its heading, even if the old form scrolled.
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "auto" });
+    document.getElementById("front-email")?.focus({ preventScroll: true });
   };
 
   const submit = async (event: SyntheticEvent<HTMLFormElement>) => {
@@ -127,7 +132,8 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
       settle(WORDS.unreachable, "submit");
     } else if (reply.kind === "refused") {
       // Past this point the passcode has done its job, whatever comes next.
-      settle(refusalWords(invite, reply), "passcode", emptyPasscode);
+      const focus = invite && reply.status === 401 ? "code" : "passcode";
+      settle(refusalWords(invite, reply), focus, emptyPasscode);
     } else {
       emptyPasscode();
       const confirmed = await confirmAccount();

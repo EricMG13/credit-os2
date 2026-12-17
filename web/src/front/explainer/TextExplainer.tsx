@@ -1,3 +1,5 @@
+import { at } from "../field/scenes/grid";
+import { STEP_LANES } from "../field/scenes/lanes";
 import { Closing } from "./Closing";
 import {
   AI_TITLE,
@@ -7,7 +9,6 @@ import {
   LANES,
   LEAD,
   NAV,
-  REPAIR,
   STAGES,
   STEPS,
 } from "./copy";
@@ -47,17 +48,12 @@ export function TextExplainer({ label, onSignIn }: { label: string; onSignIn: ()
       </section>
       <section id="explainer-ai">
         <h2>{AI_TITLE}</h2>
-        <p className="lane-labels">
-          {LANES.map((name) => (
-            <span key={name}>{name}</span>
-          ))}
-        </p>
         <ol>
           {STEPS.map(([name, sentence], index) => (
             <li key={name}>
               <h3>{name}</h3>
+              <p className="step-actor">{at(LANES, at(STEP_LANES, index))}</p>
               <p>{sentence}</p>
-              {index === 4 && <p>{REPAIR}</p>}
             </li>
           ))}
         </ol>
