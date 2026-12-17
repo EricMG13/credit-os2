@@ -26,10 +26,19 @@ What is sent to Microsoft: the issuer's name, the pathway, the analyst's name, t
 figures that sentence holds. No document or source reference is sent. A synthetic service (`react_frontend` with a test launcher)
 never posts.
 
-Each run's last posted card is recorded in `<root>/_engine/teams.json`. The first poll after
-switching on records the runs already there and posts none of them. A failed post is retried
-each minute: a run's card for two hours, the summary until half past its hour; then it is dropped
-with a line in the service log. A run started by the service does not inherit the webhook.
+The sender records each run's last handled stage in `<root>/_engine/teams.json`. On the first
+poll without a usable ledger, it records existing stages and any current summary slot without
+sending cards. After that, the sender records stages after a successful webhook post or when
+it drops a card because it expired or could not be built. Check the Teams channel to confirm
+receipt. A slow webhook reply can trigger a retry even if Teams accepted the first post.
+[Teams ruling](../../rulings/2026-11-16-teams-run-cards.md)
+
+The sender logs a failed webhook attempt and makes it eligible for retry one minute after
+that poll's timestamp. If a poll finds a pending run card with a readable event time more
+than two hours old, it drops the card and logs a warning. Summary retries stop at half past
+the hour, with no separate log for a missed window. A run started by the service does not
+inherit the webhook.
+[Sender implementation](../../../src/deploy_workflow/inbox/teams.py)
 
 ## How the design is carried
 

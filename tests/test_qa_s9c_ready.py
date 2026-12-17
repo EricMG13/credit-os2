@@ -210,7 +210,8 @@ def test_driver_call_budget_includes_manifest_audits(tmp_path, monkeypatch, caps
     pins.write_text(str(tmp_path / "context.json") + "\n")
     limits = []
 
-    def record_answer(self, request, limit):
+    def record_answer(self, request, limit, started, *, batch):
+        started.set()
         assert request.module == "CP-0"
         limits.append(limit)
 
@@ -266,7 +267,8 @@ def test_driver_refuses_invalid_manifest_instructions(
             manifest.write_text(json.dumps(record))
         return CompletedProcess([], 3, first.out, first.err)
 
-    def answer_once(_self, request, limit):
+    def answer_once(_self, request, limit, started, *, batch):
+        started.set()
         assert after_answer and not answers and limit == 12
         answers.append(request.module)
 
