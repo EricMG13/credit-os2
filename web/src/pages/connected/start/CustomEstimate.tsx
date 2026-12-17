@@ -3,14 +3,8 @@ import { Figure, Well } from "../report/overview/Tile";
 import { serviceText, type CustomEstimate } from "../api";
 import { shownCapText } from "./intake";
 import { CapBandKey, CapReading, Meter } from "../runMeter";
-import { ESTIMATE_LABEL } from "./customSelection";
 
-/** "A, B and C": module names run together as a sentence. */
-export function nameSentence(names: readonly string[]) {
-  const last = names.at(-1) ?? "";
-  return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
-}
-
+const ESTIMATE_LABEL = "Estimated from earlier runs";
 const money = (amount: number) => shownCapText(amount) ?? "Unavailable";
 
 /**
@@ -18,7 +12,7 @@ const money = (amount: number) => shownCapText(amount) ?? "Unavailable";
  * they are: an estimate from earlier runs, never a quote. The page's own figures before a summary,
  * the service's after it.
  */
-export function EstimateFigures({
+function EstimateFigures({
   sum,
   hold,
   cap,

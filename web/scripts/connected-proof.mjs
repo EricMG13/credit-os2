@@ -35,7 +35,10 @@ import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkDesignGrillS2 } from "./design-grill-proof-s2.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
-import { checkDesignGrillS3a1a } from "./design-grill-proof-s3a1a.mjs";
+import {
+  checkDesignGrillCustomPicker,
+  checkDesignGrillS3a1a,
+} from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
 import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
 import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
@@ -3331,11 +3334,17 @@ for (const [channel, brand, envName] of browserCases) {
         artifacts,
         channel,
       });
+      const customPicker = await checkDesignGrillCustomPicker({
+        context,
+        endpoint: service.endpoint,
+        artifacts,
+        channel,
+      });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-dg-s3a1a.json`),
         JSON.stringify(
-          { ...provenance, browser: brand, version: browser.version(), dgS3a1a },
+          { ...provenance, browser: brand, version: browser.version(), dgS3a1a, customPicker },
           null,
           2,
         ) + "\n",
