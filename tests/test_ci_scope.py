@@ -111,22 +111,39 @@ def test_a_rename_inside_iq_runs_everything():
     assert ci_scope.scope([("R100", "src/deploy_workflow/iq/new.py")]) == BOTH
 
 
-def test_no_application_module_imports_iq():
-    """D1332 skips the web suite for IQ-only changes, which holds only while nothing outside
-    src/deploy_workflow/iq/ imports IQ. When this fails, remove IQ from WEB_UNREAD_* in
-    tools/ci_scope.py in the same change."""
-    pattern = re.compile(
-        r"deploy_workflow\.iq\b|deploy_workflow import iq\b|from \.+iq\b|from \.+ import iq\b"
-    )
-    importers = sorted(
-        path.relative_to(ROOT).as_posix()
-        for top in ("src", "apps", "react_frontend")
-        if (ROOT / top).is_dir()
-        for path in (ROOT / top).rglob("*.py")
-        if not path.relative_to(ROOT).as_posix().startswith("src/deploy_workflow/iq/")
-        and pattern.search(path.read_text(encoding="utf-8", errors="replace"))
-    )
-    assert importers == []
+def test_iq_changes_run_everything_once_iq_is_imported():
+    paths = ("src/deploy_workflow/iq/store.py", "tests/test_iq_store.py")
+    assert ci_scope.scope(modified(*paths), exempt_iq=False) == BOTH
+    assert ci_scope.scope(modified(".importlinter"), exempt_iq=False) == IQ_ONLY
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "imports"),
+    [
+        ("src/deploy_workflow/server.py", "from deploy_workflow import accounts, iq\n", True),
+        ("src/deploy_workflow/a.py", "from deploy_workflow import (\n    iq,\n)\n", True),
+        ("src/deploy_workflow/b.py", "from . import changes, iq\n", True),
+        ("src/deploy_workflow/c.py", "from .iq.store import open_store\n", True),
+        ("src/deploy_workflow/sub/d.py", "from ..iq import store\n", True),
+        ("react_frontend/e.py", "import deploy_workflow.iq.store\n", True),
+        ("apps/f.py", 'import importlib\nimportlib.import_module("deploy_workflow.iq")\n', True),
+        ("proof/serve.py", "from deploy_workflow.iq.runtime import Runtime\n", True),
+        ("src/deploy_workflow/g.py", "iq = (\n", True),
+        (
+            "src/deploy_workflow/h.py",
+            "from deploy_workflow import iq_other\nimport deploy_workflow.iqx\n",
+            False,
+        ),
+        ("src/deploy_workflow/iq/store.py", "from deploy_workflow.iq import schema\n", False),
+        ("proof/iq_scripted_runtime.py", "import deploy_workflow.iq.runtime\n", False),
+        ("tests/test_x.py", "import deploy_workflow.iq\n", False),
+        ("src/deploy_workflow/k.py", "import deploy_workflow.changes\n", False),
+    ],
+)
+def test_iq_importers(tmp_path, path, text, imports):
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_text(text)
+    assert ci_scope.iq_importers(tmp_path) == ([path] if imports else [])
 
 
 @pytest.mark.parametrize(
@@ -295,6 +312,33 @@ def test_an_empty_diff_runs_everything(tmp_path):
     _git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
     _pull_request(repo)
     assert _step(repo, base).stdout == EVERYTHING
+
+
+def _iq_pull_request(tmp_path: Path, *base_files: tuple[str, str]) -> tuple[Path, str]:
+    """A pull request changing only an IQ module, on a base that also holds `base_files`."""
+    repo, _ = _repo(tmp_path)
+    for path, text in (("src/deploy_workflow/iq/store.py", "X = 1\n"), *base_files):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    base = _commit(repo, "base with IQ")
+    (repo / "src/deploy_workflow/iq/store.py").write_text("X = 2\n")
+    _commit(repo, "IQ change")
+    _pull_request(repo)
+    return repo, base
+
+
+def test_an_iq_only_pull_request_skips_the_web_suite(tmp_path):
+    repo, base = _iq_pull_request(tmp_path)
+    assert _step(repo, base).stdout == "python=true\nweb=false\n"
+
+
+def test_an_iq_only_pull_request_runs_everything_once_iq_is_imported(tmp_path):
+    importer = ("src/deploy_workflow/app.py", "from deploy_workflow import accounts, iq\n")
+    repo, base = _iq_pull_request(tmp_path, importer)
+    done = _step(repo, base)
+    assert "ci_scope: 'src/deploy_workflow/app.py' imports IQ" in done.stderr
+    assert done.stdout == EVERYTHING
+
 
 
 def _docs_commit(repo: Path) -> None:
