@@ -128,7 +128,7 @@ async function expectCohortsKeepTheirOwnUnitAndPeriod() {
   const cohortCell = (header: string) => {
     const found = rows
       .map((row) => cellUnder(table, row, header))
-      .find((c) => /Median/.test(c.textContent ?? ""));
+      .find((c) => /Median/.test(c.textContent));
     expect(found).toBeDefined();
     return found as HTMLElement;
   };

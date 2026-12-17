@@ -513,13 +513,11 @@ export function OverlaidTrendsView(p: Props) {
     }));
     const buckets = [...cohorts].flatMap(([p, c]) => (c.bucket ? [[p, c.bucket] as const] : []));
     const bands = new Map(buckets);
-    const leftUnits = new Set(buckets.map(([p]) => cohorts.get(p)?.unit));
-    const [bandUnit] = leftUnits;
+    const bandUnits = [...cohorts.values()].flatMap((c) => (c.bucket ? [c.unit] : []));
+    const [bandUnit] = bandUnits;
     // Without revenue bars, TrendPlot puts the margin line and bands on the left axis.
-    if (combo && !lines.some((line) => line.bars)) {
-      for (const unit of units("ebitda_margin")) leftUnits.add(unit ?? undefined);
-    }
-    const mixed = !indexed && (mixedSeries || leftUnits.size > 1);
+    const marginUnits = combo && !lines.some((line) => line.bars) ? [...units("ebitda_margin")] : [];
+    const mixed = !indexed && (mixedSeries || new Set([...bandUnits, ...marginUnits]).size > 1);
     const noteItems = domain.map((p) => renderCohort(p, cohorts.get(p))).filter(Boolean);
     const notes =
       noteItems.length > 0
@@ -599,27 +597,26 @@ export function OverlaidTrendsView(p: Props) {
     const showSummary = lineIndices.length > 0 && !mixed;
     const summaryList = showSummary && h("ul", strip, includedLines.map(summaryRow));
     const [leftUnit, rightUnit] = indexed ? [] : keys.map((key) => [...units(key)][0] ?? undefined);
-    const chart =
-      mixed
-        ? h("p", null, caption + " · Mixed units. See Data Table.")
-        : !hasPoints
-          ? h(
-              "p",
-              { className: "text-small text-text-small-strong" },
-              caption + " · No observations for this selection.",
-            )
-          : h(TrendPlot, {
-              caption,
-              periods: domain,
-              lines,
-              bands,
-              showForecast,
-              transform,
-              precision: indexed && !percent ? 1 : undefined,
-              leftUnit,
-              rightUnit,
-              bandUnit,
-            });
+    const chart = mixed
+      ? h("p", null, caption + " · Mixed units. See Data Table.")
+      : !hasPoints
+        ? h(
+            "p",
+            { className: "text-small text-text-small-strong" },
+            caption + " · No observations for this selection.",
+          )
+        : h(TrendPlot, {
+            caption,
+            periods: domain,
+            lines,
+            bands,
+            showForecast,
+            transform,
+            precision: indexed && !percent ? 1 : undefined,
+            leftUnit,
+            rightUnit,
+            bandUnit,
+          });
     const mixedNote =
       indexed && mixedSeries && !includedLines.some((line) => line.note)
         ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
