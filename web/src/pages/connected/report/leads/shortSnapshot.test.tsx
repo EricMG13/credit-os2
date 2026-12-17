@@ -686,3 +686,35 @@ describe("spec 1.2 non-money changes", () => {
     expect(margin?.change?.growth?.inline).toBe("+22bps YoY");
   });
 });
+
+describe("U16-15 legacy Short credit snapshot key figures", () => {
+  it.each(["custom", "short_snapshot"])(
+    "U16-15 gives the key-figure strip a full-width card, not a narrow metric cell (%s)",
+    (pathway) => {
+      renderSnapshotPage(snapshot(), pathway);
+      const strip = within(regionNamed("Key figures")).getByRole("list", { name: "Key figures" });
+      const spans: string[] = [];
+      for (let node: Element | null = strip; node; node = node.parentElement) {
+        const own = node.className;
+        if (typeof own === "string" && /col-span-/u.test(own)) spans.push(own);
+      }
+      expect(spans.length).toBeGreaterThan(0);
+      for (const own of spans) expect(own).toMatch(/(^|\s)col-span-12(\s|$)/u);
+    },
+  );
+
+  it("U16-15 keeps the YoY reference, periods, amounts and sources of each figure", () => {
+    renderSnapshotPage(snapshot());
+    const leverage = cell("Total leverage, FY24");
+    expect(leverage).toHaveTextContent("6.10x");
+    expect(leverage?.querySelector('[data-part="change"]')).toHaveTextContent(/^\+0\.50x YoY$/);
+    expect(leverage).toHaveTextContent("from 5.60x in FY23");
+    expect(cell("Liquidity, FY24")).toHaveTextContent("$1,200m");
+    expect(cell("Liquidity, FY24")).toHaveTextContent("from $1,050m in FY23");
+    fireEvent.click(screen.getByRole("button", { name: "Show sources for Total leverage, FY24" }));
+    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      expect.stringContaining(SNAPSHOT_SHA),
+    );
+  });
+});

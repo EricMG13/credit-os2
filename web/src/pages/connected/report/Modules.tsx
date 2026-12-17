@@ -433,7 +433,7 @@ function ModulePage({
               />
             )}
             <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-              <div className="min-w-0 empty:hidden lg:col-span-12">
+              <div className="col-span-12 min-w-0 empty:hidden lg:col-span-12">
                 <BentoGrid density="module">
                   {fixed.map(({ slot, filled }) => (
                     <FixedSlot key={slot.id} slot={slot} filled={filled} />
