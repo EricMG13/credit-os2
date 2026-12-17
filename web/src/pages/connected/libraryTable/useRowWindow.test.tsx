@@ -102,6 +102,24 @@ describe("useRowWindow extras", () => {
     expect(hook.result.current.after).toBe(95 * 72);
   });
 
+  it("keeps the full height including the header as the drawn window changes", () => {
+    const hook = renderHook(() =>
+      useRowWindow({ count: 10, heightOf: () => 36, offset: 30, buffer: 0 }),
+    );
+    const div = makeBox(72);
+    act(() => {
+      hook.result.current.scrollRef(div);
+    });
+    expect(hook.result.current.start).toBe(0);
+    expect(hook.result.current.contentHeight).toBe(390);
+    act(() => {
+      div.scrollTop = 318;
+      div.dispatchEvent(new Event("scroll"));
+    });
+    expect(hook.result.current.start).toBe(8);
+    expect(hook.result.current.contentHeight).toBe(390);
+  });
+
   it("an inline merged callback ref does not loop and draws the right window", () => {
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
     Object.defineProperty(HTMLElement.prototype, "clientHeight", {
