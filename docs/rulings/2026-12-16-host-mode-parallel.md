@@ -8,9 +8,10 @@ This is a decision record. It lifts no pause: the paid-run pause stands, it carr
 `configs:` line, and it does not satisfy the D1046 hold, which needs a paid Copilot trial. The
 engine calls no provider in any part of this work, and `MODULE_WIDTH` stays 1.
 
-**Takes effect at:** the merge SHA of the host launcher change (plan slice S3). S3 is not merged
-yet; the coordinator records the SHA on this line when it merges, and this record is not merged
-before then. Until that SHA host mode on `main` is one module at a time.
+**Takes effect at:** the merge SHA of the single combined PR (its number is filled in at merge),
+which lands S2, S3, S4a, S4b, the width-2 default and this record together from branch
+`claude/parallel-host-width2`. The coordinator records the SHA on this line when it merges. Until
+that SHA host mode on `main` is one module at a time.
 
 Spec: [`docs/superpowers/specs/2026-12-16-parallel-host-driver.md`](../superpowers/specs/2026-12-16-parallel-host-driver.md).
 Plan: [`docs/superpowers/plans/2026-12-16-parallel-host-driver.md`](../superpowers/plans/2026-12-16-parallel-host-driver.md).
@@ -57,8 +58,8 @@ runs are made at width 1 and at width 2 or more and compared.
   runs is unchanged. P4 and P4a hold as written for the width a launch actually uses, so a host
   launch with no flag and no variable now behaves as width 2 (several request blocks, the
   `Parallel:` line), where before P6 it behaved as width 1. P6 takes effect at the merge SHA of
-  its own change, a small PR stacked on S4b (branch `claude/parallel-host-width2`), not before;
-  the coordinator records that SHA here when it merges.
+  the single combined PR (its number is filled in at merge), not before; the coordinator records
+  that SHA here when it merges.
 
   The owner's words came after the live Caesars `earnings_update` host runs, as the coordinator
   relayed them: width 1 took about 36 minutes, width 2 about 19 and width 4 about 16, and all
