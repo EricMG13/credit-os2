@@ -99,6 +99,14 @@ section holds.
   to raise `KeyboardInterrupt` once. Reason: D-4b does not fix how the driver waits, so a test
   that hooks library internals could fail on a correct driver. Ruled by the coordinator during
   S4b-T0.
+  Extended (same ruling, D-3 and D-4): `_wait_batch` only waits and places no answer. Each call's
+  own worker places that block's answer (D-3) as soon as its call succeeds, so a sibling's answer
+  can be in place while other calls of the batch still run. D-4's "waits for every call of the
+  launch to end. Successful answers are written" is read as: the driver does not relaunch, or
+  report the batch, until every call has ended. Reason: the S4b interrupt case with an
+  already-placed sibling answer, raised by the slot A re-review, needs placement outside the wait
+  seam. D-4b's "writes no answer from a call that had not finished" and "Answers already placed
+  stay" are unchanged.
 
 ## Decisions
 
