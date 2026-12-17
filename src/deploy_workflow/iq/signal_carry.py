@@ -27,6 +27,11 @@ _STORE_ID = re.compile(r"[0-9a-f]{16}")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
+def _require_store_id(value: object) -> None:
+    if type(value) is not str or _STORE_ID.fullmatch(value) is None:
+        raise ValueError("invalid Signal store identity")
+
+
 def _sqlite_int(value: object) -> bool:
     return type(value) is int and -(2**63) <= value < 2**63
 
@@ -56,8 +61,7 @@ class Carried:
     store_id: str
 
     def __post_init__(self) -> None:
-        if type(self.store_id) is not str or _STORE_ID.fullmatch(self.store_id) is None:
-            raise ValueError("invalid Signal store identity")
+        _require_store_id(self.store_id)
         if not (
             _sqlite_int(self.source_id)
             and _sqlite_text(self.source_kind)
@@ -187,6 +191,9 @@ def open_signal_ro(root: Path) -> sqlite3.Connection:
         path.stat()
     except FileNotFoundError:
         raise NoLongerPermitted(confirmed=False) from None
+    except OSError as error:
+        error_frames(_LOGGER, "Signal store stat", error)
+        raise NoLongerPermitted(confirmed=False) from None
     db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     return db
@@ -198,7 +205,11 @@ def check(signal_db: sqlite3.Connection, sources: Sequence[Carried]) -> None:
         return
     by_store: dict[str, list[ai_ledger.AdmittedSource]] = {}
     for source in sources:
-        by_store.setdefault(source.store_id, []).append(source.admitted())
+        if not isinstance(source, Carried):
+            raise ValueError("invalid Signal source record")
+        store_id = source.store_id
+        _require_store_id(store_id)
+        by_store.setdefault(store_id, []).append(source.admitted())
     signal_db.execute("BEGIN")
     try:
         for expected, records in by_store.items():
