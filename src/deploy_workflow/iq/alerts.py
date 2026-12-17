@@ -316,7 +316,7 @@ def _cover_terms(row: sqlite3.Row) -> tuple[datetime, datetime, list[str]]:
     except (ValueError, TypeError):
         raise values.InvalidValue("covers") from None
     if not isinstance(issuer_keys, list) or any(not isinstance(key, str) for key in issuer_keys):
-        raise values.InvalidValue("covers")
+        raise values.InvalidValue("covers") from None
     return starts, ends, issuer_keys
 
 
