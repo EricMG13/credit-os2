@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import sqlite3
 import stat
@@ -184,6 +185,92 @@ def test_a_failed_write_leaves_no_row(
         assert str(folder) not in caplog.text
 
 
+def test_failed_fdopen_closes_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    descriptors: list[int] = []
+
+    def fail_open(fd: int, _mode: str) -> None:
+        descriptors.append(fd)
+        raise OSError("stream setup failed")
+
+    with iq_db() as db:
+        _add_sessions(db)
+        monkeypatch.setattr(os, "fdopen", fail_open)
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            _write(_place(db, tmp_path))
+        [descriptor] = descriptors
+        try:
+            os.fstat(descriptor)
+        except OSError as error:
+            assert error.errno == errno.EBADF
+        else:
+            os.close(descriptor)
+            pytest.fail("staging descriptor was left open")
+        assert _rows(db) == []
+        assert list((tmp_path / "1" / "drafts").iterdir()) == []
+
+
+def test_missing_folder_is_damaged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with iq_db() as db:
+        _add_sessions(db)
+        folders: dict[int, Path] = {}
+        place = drafts.Place(db, folders.__getitem__, Turn(1, None, "draft-call"))
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            _write(place)
+        assert not _rows(db) and not list(tmp_path.iterdir()) and not db.in_transaction
+        existing = _write(_place(db, tmp_path))
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            drafts.read(place, existing.id)
+        assert _rows(db) == [(existing.id, None)] and not db.in_transaction
+        assert len(caplog.records) == 2
+        for record in caplog.records:
+            assert "KeyError" in record.message and not record.exc_info
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX filesystem entries")
+@pytest.mark.parametrize("entry", ["directory symlink", "file symlink", "fifo"])
+def test_drafts_refuse_symlinks_and_special_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    folder, outside = tmp_path / "1" / "drafts", tmp_path / "outside"
+    outside.mkdir()
+    final = folder / ONE_SHA
+    with iq_db() as db:
+        _add_sessions(db)
+        place = _place(db, tmp_path)
+        draft = _write(place)
+        if entry == "directory symlink":
+            final.rename(outside / ONE_SHA)
+            folder.rmdir()
+            folder.symlink_to(outside, target_is_directory=True)
+        elif entry == "file symlink":
+            final.rename(outside / ONE_SHA)
+            final.symlink_to(outside / ONE_SHA)
+        else:
+            final.unlink()
+            os.mkfifo(final)
+            open_fd, open_path = os.open, Path.open
+
+            def guarded_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+                if path == final:
+                    assert flags & os.O_NONBLOCK
+                return open_fd(path, flags, *args, **kwargs)
+
+            def no_blocking_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+                assert path != final
+                return open_path(path, *args, **kwargs)
+
+            monkeypatch.setattr(os, "open", guarded_open)
+            monkeypatch.setattr(Path, "open", no_blocking_open)
+
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            _write(place, b"two" if entry == "directory symlink" else b"one")
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            drafts.read(place, draft.id)
+        assert not (outside / TWO_SHA).exists()
+        assert _rows(db) == [(draft.id, None)]
+        assert not list(folder.glob("*.part"))
+
+
 def test_drafts_survive_a_restart(tmp_path: Path) -> None:
     db_path = tmp_path / "iq.db"
     with iq_db(db_path) as db:
@@ -211,7 +298,9 @@ def test_an_interrupted_write_does_not_block_the_next(tmp_path: Path) -> None:
     with iq_db() as db:
         _add_sessions(db)
         place = _place(db, tmp_path)
-        draft = _write(place)
+        new = drafts.NewDraft("Example P.md", b"one", "model")
+        draft = drafts.write(place, new, now=NOW)
+        assert draft.name == "Example P.md"
         assert drafts.read(place, draft.id) == (draft, b"one")
         assert (folder / ONE_SHA).read_bytes() == b"one"
         assert all(part.read_bytes() == b"incomplete" for part in partials)
@@ -289,6 +378,18 @@ def test_a_failed_copy_leaves_no_row(tmp_path: Path) -> None:
         assert _copy(db, 1, 2) == 2
 
 
+def test_copy_to_missing_session_adds_no_rows(tmp_path: Path) -> None:
+    with iq_db() as db:
+        _add_sessions(db)
+        draft = _write(_place(db, tmp_path))
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+                drafts.copy_rows(db, 1, 99, now=NOW)
+            assert db.in_transaction
+        assert _rows(db, 99) == [] and _rows(db) == [(draft.id, None)]
+
+
 def test_a_draft_carries_its_sessions_records(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as signal_db, iq_db() as db:
         _add_sessions(db)
@@ -322,6 +423,13 @@ def test_a_draft_carries_its_sessions_records(tmp_path: Path) -> None:
         ("a/b.md", b"one", "model", "bad_name"),
         ("a\\b.md", b"one", "model", "bad_name"),
         ("..", b"one", "model", "bad_name"),
+        ("CON.md", b"one", "model", "bad_name"),
+        ("nul.txt", b"one", "model", "bad_name"),
+        ("Lpt3.csv", b"one", "model", "bad_name"),
+        ("a .md", b"one", "model", "bad_name"),
+        ("...md", b"one", "model", "bad_name"),
+        ("a.md.", b"one", "model", "bad_name"),
+        ("a.md ", b"one", "model", "bad_name"),
         ("\ud800.md", b"one", "model", "bad_name"),
         ("book.xlsx", b"one", "model", "bad_name"),
         ("book.xlsm", b"one", "model", "bad_name"),
