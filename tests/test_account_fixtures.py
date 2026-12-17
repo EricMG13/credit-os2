@@ -91,7 +91,8 @@ def test_names_and_the_identity_are_written_exactly_as_passed(tmp_path: Path) ->
             given_name="Bo", family_name="Two", tenant_id="t-1", object_id="o-1",
         )  # fmt: skip
         assert (given.given_name, given.family_name) == ("Bo", "Two")
-        assert store.account_by_identity(db, "t-1", "o-1") == given
+        assert store.account_by_id(db, given.id) == given
+        assert given.identity_key == '["t-1","o-1"]'
         with pytest.raises(ValueError, match="identity"):
             make_account(
                 db, "Cy Three", "cy@example.org", now=NOW, tenant_id="t-1", object_id="o-1"

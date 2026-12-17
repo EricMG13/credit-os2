@@ -45,7 +45,7 @@ Owner decisions, 2026-11-25:
   merged 2026-11-25.
 - People sign in with work email and their own passcode, set from an Admin's single-use invite
   code (`docs/rulings/2026-12-14-front-page-and-invite-passcodes.md`). The launcher and sign-in
-  routes use passcodes. The unused `msal` dependency is scheduled for removal in B6.
+  routes use passcodes. B6 removed the retired sign-in modules and their `msal` dependency.
 - Users with offline pages get Signal as a read-only snapshot of stories only. Threads and
   comments stay in the running service.
 

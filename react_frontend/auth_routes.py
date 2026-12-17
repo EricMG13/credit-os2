@@ -89,7 +89,8 @@ class AuthRoutes:
                 return self._mutation_refusal(error)
             except store.InvalidAnalystName:
                 return _refused(400, "invalid analyst name")
-            assert summary is not None
+            if summary is None:
+                raise store.StoreError("the account summary could not be read back")
             return _say(200, {"account": {**summary, "analyst_name_override": analyst_name}})
         finally:
             db.close()

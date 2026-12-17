@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow.accounts import credentials, sessions, store
 
@@ -18,10 +19,7 @@ NOW = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
 
 def _reader(db: sqlite3.Connection, number: int) -> store.Account:
-    return store.register_reader(
-        db, tenant_id="t-1", object_id=f"o-{number}", name=f"Reader {number}",
-        email=f"reader{number}@example.org", given_name=None, family_name=None, now=NOW,
-    )  # fmt: skip
+    return make_account(db, f"Reader {number}", f"reader{number}@example.org", now=NOW)
 
 
 def test_a_hash_that_raises_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:

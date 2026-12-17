@@ -79,7 +79,7 @@ def server(accounts_dir: Path, tmp_path: Path) -> Iterator[Server]:
 
 @pytest.fixture
 def secure(accounts_dir: Path, tmp_path: Path) -> Iterator[Server]:
-    """The same service with its public HTTPS origin set and no Entra setting at all."""
+    """The same service with its public HTTPS origin set."""
     with running(accounts_dir, tmp_path, {"CREDIT_OS_HTTPS_ORIGIN": ORIGIN}) as made:
         yield made
 

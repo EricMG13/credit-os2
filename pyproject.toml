@@ -8,7 +8,6 @@ dependencies = [
     "pypdf==6.21.4",
     "openpyxl==3.1.5",
     "github-copilot-sdk==1.0.28",
-    "msal==1.39.0",
 ]
 
 [project.optional-dependencies]
