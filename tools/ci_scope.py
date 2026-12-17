@@ -1,12 +1,12 @@
 """Which suites a pull request can skip in `.github/workflows/checks.yml`.
 
 Reads `git diff --name-status -z` on stdin (`tools/ci_scope.sh` runs it) and prints two step
-outputs, `python=` (the Python test shards) and `web=` (the web test shards, the
-web checks, the build and the browser proofs). A suite is skipped only when every changed file is
-in its allow-list below (for `web=`, documentation and `WEB_UNREAD_*`). Anything else runs both:
-an unnamed path, a rename or copy, an empty diff, which is also what the shell script passes on
-any event but a pull request and when the
-checkout is not the request's merge commit with both parents.
+outputs, `python=` (the Python test shards) and `web=` (the web test shards, the web checks, the
+build and the browser proofs). A suite is skipped only when every changed file is in its
+allow-list below (for `web=`, documentation and `WEB_UNREAD_*`). Anything else runs both: an
+unnamed path, a rename or copy, an empty diff, which is also what the shell script passes on any
+event but a pull request and when the checkout is not the request's merge commit with both
+parents.
 
 The workflow no longer runs Python tests (docs/rulings/2026-12-15-fast-tests-outside-ci.md), so it
 reads only `web=`.
@@ -17,8 +17,12 @@ Standard library only: the workflow runs it with the runner's python3, before an
 from __future__ import annotations
 
 import argparse
+import ast
 import sys
 from collections.abc import Iterable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 # Markdown documentation. Not here: docs/reuse, docs/methodology, docs/templates and
 # docs/visualisations (the product reads them), docs/design and DESIGN.md (the web tests read
@@ -109,13 +113,18 @@ CONFIG_RULINGS = frozenset(
     }
 )
 
-# Paths no web test or browser proof reads: IQ (docs/superpowers/specs/2026-12-14-iq.md), which
-# no application module imports yet, and the Python import contracts. A change made only of these
-# and documentation skips the web suite (D1332); the Python fast tests still cover it.
-# test_ci_scope.py fails once an application module imports IQ: remove IQ from here then.
+# Paths no web test or browser proof checks: IQ (docs/superpowers/specs/2026-12-14-iq.md) and the
+# Python import contracts. A change made only of these and documentation skips the web suite
+# (D1332), IQ only while no module outside it imports IQ: main() checks on every run and, once
+# one does, IQ changes run everything. The application's digests (source provenance, the publisher
+# digest, the Coverage extractor version) hash IQ files, but no skipped job tests them (D1336).
 WEB_UNREAD_FOLDERS = ("src/deploy_workflow/iq/",)
 WEB_UNREAD_TEST_PREFIXES = ("tests/test_iq_", "tests/iq_")
 WEB_UNREAD_FILES = frozenset({".importlinter"})
+IQ_PACKAGE = "deploy_workflow.iq"
+# Where a module could import IQ, and the IQ-owned files there.
+IQ_IMPORT_ROOTS = ("src", "apps", "react_frontend", "proof")
+IQ_OWNED_PREFIXES = ("src/deploy_workflow/iq/", "proof/iq_")
 
 
 def _is_doc(path: str) -> bool:
@@ -133,23 +142,78 @@ def _is_web_only(path: str) -> bool:
     )
 
 
-def _is_web_unread(path: str) -> bool:
-    return (
+def _is_web_unread(path: str, *, iq: bool) -> bool:
+    if path in WEB_UNREAD_FILES:
+        return True
+    return iq and (
         path.startswith(WEB_UNREAD_FOLDERS)
         or (path.startswith(WEB_UNREAD_TEST_PREFIXES) and path.endswith(".py"))
-        or path in WEB_UNREAD_FILES
     )
 
 
-def scope(changes: Iterable[tuple[str, str]]) -> tuple[bool, bool]:
-    """(run the Python shards, run the web suite) for `git diff --name-status` entries."""
+def scope(changes: Iterable[tuple[str, str]], *, exempt_iq: bool = True) -> tuple[bool, bool]:
+    """(run the Python shards, run the web suite) for `git diff --name-status` entries.
+    `exempt_iq` False (IQ is imported by the application) leaves IQ paths out of the web skip."""
     listed = list(changes)
     if not listed or any(status not in ("A", "M", "D") for status, _ in listed):
         return True, True
     docs = [_is_doc(path) for _, path in listed]
     python = not all(doc or _is_web_only(path) for doc, (_, path) in zip(docs, listed, strict=True))
-    web = not all(doc or _is_web_unread(path) for doc, (_, path) in zip(docs, listed, strict=True))
+    web = not all(
+        doc or _is_web_unread(path, iq=exempt_iq)
+        for doc, (_, path) in zip(docs, listed, strict=True)
+    )
     return python, web
+
+
+def _names(node: ast.AST, package: tuple[str, ...]) -> list[str]:
+    """The dotted names an import, or a string constant, can refer to. `package` is the
+    importing module's package, for relative imports."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        if node.level - 1 > len(package):
+            return []
+        parts = list(package[: len(package) - node.level + 1]) if node.level else []
+        if node.module:
+            parts.append(node.module)
+        base = ".".join(parts)
+        return [base, *(f"{base}.{alias.name}" for alias in node.names)]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    return []
+
+
+def iq_importers(root: Path) -> list[str]:
+    """Files under IQ_IMPORT_ROOTS, outside IQ, that import IQ or name it in a string. A file
+    that cannot be read or parsed counts, so IQ changes then run everything."""
+    found: list[str] = []
+    for top in IQ_IMPORT_ROOTS:
+        base = root / top
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            name = path.relative_to(root).as_posix()
+            if name.startswith(IQ_OWNED_PREFIXES):
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+                if "iq" not in text:
+                    continue
+                tree = ast.parse(text, filename=name)
+            except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+                message = f"ci_scope: cannot parse {name!a}; IQ changes run everything"
+                print(message, file=sys.stderr)
+                found.append(name)
+                continue
+            package = path.relative_to(base if top == "src" else root).parent.parts
+            if any(
+                n == IQ_PACKAGE or n.startswith(f"{IQ_PACKAGE}.")
+                for node in ast.walk(tree)
+                for n in _names(node, package)
+            ):
+                found.append(name)
+    return found
 
 
 def parse(diff: str) -> list[tuple[str, str]]:
@@ -174,7 +238,10 @@ def main(argv: list[str] | None = None) -> int:
     changes = parse(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     for status, path in changes:
         print(f"ci_scope: {status} {path!a}", file=sys.stderr)
-    python, web = scope(changes)
+    importers = iq_importers(ROOT)
+    for name in importers:
+        print(f"ci_scope: {name!a} imports IQ; IQ changes run the web suite", file=sys.stderr)
+    python, web = scope(changes, exempt_iq=not importers)
     print(f"python={str(python).lower()}\nweb={str(web).lower()}")
     return 0
 
