@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from iq_1b_fixtures import iq_db
@@ -249,8 +251,19 @@ def test_a_page_add_takes_its_label(db: sqlite3.Connection) -> None:
 
 
 def test_public_session_loads_public_rows_and_one_boolean(db: sqlite3.Connection) -> None:
-    a = memory.add(db, PAGE, "Example P", now=NOW)
-    b = memory.add(db, PAGE, "Example Q", now=NOW)
+    draws: list[int] = []
+    randbelow = secrets.randbelow
+
+    def draw(limit: int) -> int:
+        draws.append(randbelow(limit) + 1)
+        return draws[-1] - 1
+
+    with patch("secrets.randbelow", side_effect=draw):
+        a = memory.add(db, PUBLIC, "Example P", now=NOW)
+        for _ in range(3):
+            memory.add(db, memory.PageWriter(2), SECRET, now=NOW, label="private")
+        b = memory.add(db, PUBLIC, "Example Q", now=NOW)
+    assert (a.id, b.id) == (draws[0], draws[-1])
     assert memory.load(db, 1, PUBLIC_HOLDER, now=NOW).private_part_exists is False
     private = memory.add(db, PAGE, SECRET, now=NOW, label="private")
     loaded = memory.load(db, 1, PUBLIC_HOLDER, now=NOW)
@@ -259,6 +272,14 @@ def test_public_session_loads_public_rows_and_one_boolean(db: sqlite3.Connection
     assert memory.load(db, 1, PRIVATE_HOLDER, now=NOW) == memory.Loaded((a, b, private), False)
     memory.remove(db, private.id, PAGE, rev=1, now=LATER)
     assert memory.load(db, 1, PUBLIC_HOLDER, now=LATER).private_part_exists is False
+    unused = next(value for value in range(1, 8) if value not in draws and value != private.id)
+    collision = a.id - 1
+    with patch("secrets.randbelow", side_effect=[collision, unused - 1] + [collision] * 8) as rnd:
+        assert memory.add(db, PUBLIC, SECRET, now=NOW).id == unused
+        with pytest.raises(sqlite3.IntegrityError, match="^memory store operation failed$"):
+            memory.add(db, PUBLIC, SECRET, now=NOW)
+        assert rnd.call_count == 10
+    assert db.execute("SELECT count(*) FROM memory_revs").fetchone()[0] == 8
 
 
 def test_another_owner_reaches_nothing(db: sqlite3.Connection) -> None:
@@ -288,6 +309,14 @@ def test_signal_carrying_row_is_not_loaded(
     assert memory.load(db, 1, PRIVATE_HOLDER, now=LATER) == memory.Loaded((), False)
     assert memory.listing(db, 1) == (row,)
     assert signal_carry.carried(db, (PUBLIC_HOLDER, PRIVATE_HOLDER)) == ()
+    changes = db.total_changes
+    for writer in (PUBLIC, PRIVATE):
+        for rev in (0, row.rev):
+            with pytest.raises(memory.Missing, match="^memory not found$"):
+                memory.edit(db, row.id, writer, memory.Edit(rev, SECRET), now=LATER)
+            with pytest.raises(memory.Missing, match="^memory not found$"):
+                memory.remove(db, row.id, writer, rev=rev, now=LATER)
+    assert db.total_changes == changes
 
 
 def test_a_write_in_a_session_copies_its_records(
@@ -305,17 +334,22 @@ def test_a_write_in_a_session_copies_its_records(
         assert signal_carry.carried(db, (signal_carry.Holder("memory", row.id),)) == (record,)
 
 
+@pytest.mark.parametrize("remove", [False, True])
 def test_after_the_witness_a_loaded_row_brings_its_records(
     db: sqlite3.Connection,
     signal: tuple[Path, sqlite3.Connection, signal_carry.Carried],
     monkeypatch: pytest.MonkeyPatch,
+    remove: bool,
 ) -> None:
     root, signal_db, record = signal
     monkeypatch.setattr(signal_carry, "SG3_WITNESSED", True)
     row = memory.add(db, PAGE, SECRET, now=NOW, label="private")
     with db:
         signal_carry.carry(db, signal_carry.Holder("memory", row.id), (record,), now=NOW)
-    assert memory.load(db, 1, PRIVATE_HOLDER, now=LATER) == memory.Loaded((row,), False)
+    if remove:
+        assert memory.remove(db, row.id, PRIVATE, rev=row.rev, now=LATER).text == SECRET
+    else:
+        assert memory.load(db, 1, PRIVATE_HOLDER, now=LATER) == memory.Loaded((row,), False)
     inherited = signal_carry.carried(db, (PRIVATE_HOLDER,))
     assert inherited == (record,)
     signal_carry.before_send(root, inherited)
@@ -341,6 +375,15 @@ def test_failed_carry_rolls_back_revision_and_preserves_callers_transaction(
         memory.add(db, PAGE, "Example P", now=NOW)
     assert db.in_transaction
     db.rollback()
+    statements: list[str] = []
+    db.set_trace_callback(statements.append)
+    with pytest.raises(ValueError, match="^invalid memory timestamp$"):
+        memory.add(db, PAGE, SECRET, now=NOW.replace(tzinfo=None))
+    assert statements == []
+    db.close()
+    with pytest.raises(sqlite3.OperationalError, match="^memory store operation failed$") as err:
+        memory.add(db, PAGE, SECRET, now=NOW)
+    assert err.value.__suppress_context__
 
 
 def test_invalid_ids_and_revisions_cannot_alias_valid_rows(db: sqlite3.Connection) -> None:
