@@ -53,22 +53,23 @@ function ClampedBody({
   const bodyRef = useRef<HTMLParagraphElement>(null);
   const bodyId = useId();
   const [expanded, setExpanded] = useState(false);
+  const isClamped = shouldClamp && !expanded;
+  const canExpand = clampControl && shouldClamp;
   const [overflowing, setOverflowing] = useState(() =>
     shouldClamp ? plainText(body).length > threshold : false,
   );
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
-    if (!el || !shouldClamp || expanded) return undefined;
+    if (!el || !isClamped) return undefined;
 
     const measure = () => {
-      const hadClass = el.classList.contains(clampUtility);
-      if (!hadClass) el.classList.add(clampUtility);
+      // The collapsed height is already set by CSS, so this does not invalidate layout.
+      const { clientHeight, scrollHeight } = el;
       const overflows =
-        el.clientHeight === 0 && el.scrollHeight === 0
+        clientHeight === 0 && scrollHeight === 0
           ? plainText(body).length > threshold
-          : el.scrollHeight > el.clientHeight + 2;
-      if (!hadClass && !overflows) el.classList.remove(clampUtility);
+          : scrollHeight > clientHeight + 2;
       setOverflowing(overflows);
     };
 
@@ -79,20 +80,24 @@ function ClampedBody({
     return () => {
       observer.disconnect();
     };
-  }, [body, clampUtility, expanded, shouldClamp, threshold]);
-
-  const isClamped = shouldClamp && overflowing && !expanded;
+  }, [body, isClamped, threshold]);
 
   return (
     <>
       <p
         id={bodyId}
         ref={bodyRef}
-        className={cx("cs-narrative-body text-body", isClamped && clampUtility, bodyClassName)}
+        className={cx(
+          "cs-narrative-body text-body",
+          isClamped && clampUtility,
+          // A paragraph that fit on screen stays open when the printable column is narrower.
+          isClamped && !overflowing && "print:line-clamp-none",
+          bodyClassName,
+        )}
       >
         {richParts(body, (text) => readerText(text, pathway))}
       </p>
-      {clampControl && shouldClamp && overflowing && (
+      {canExpand && overflowing && (
         <button
           type="button"
           aria-expanded={expanded}
