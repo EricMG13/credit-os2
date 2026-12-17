@@ -571,11 +571,8 @@ function UnavailableHandoff({
   current,
   next,
   slots,
-  isDefault,
 }: {
   current: ModuleItem;
-  /** The module `#modules` opens: its list link would reopen this same page. */
-  isDefault: boolean;
   next?: FrameModule;
   slots?: readonly ModuleSlot[];
 }) {
@@ -611,13 +608,13 @@ function UnavailableHandoff({
               : "No output was saved for this module."}
         </GapNote>
         <Button
-          href={isDefault ? "#evidence/summary" : "#modules"}
+          href="#modules"
           color="link-gray"
           size="sm"
           iconTrailing={ArrowRight}
           className="w-fit min-h-8 max-[480px]:min-h-11"
         >
-          {isDefault ? "Open Evidence" : "Open Modules"}
+          Open Modules
         </Button>
       </Tile>
       {slots && (
@@ -723,7 +720,6 @@ export function Modules({
             current={current}
             next={nextModule(view, current.id)}
             slots={emptySlots}
-            isDefault={current === (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])}
           />
         )}
       </div>
