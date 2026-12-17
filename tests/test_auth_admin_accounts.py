@@ -370,7 +370,10 @@ def test_summary_read_failure_after_update_returns_500_and_rolls_back(
     _, token = create_account(accounts_dir, "Trigger Admin", "admin")
     target, _ = create_account(accounts_dir, "Trigger Target", "reader")
 
-    def fail_summary(_db: sqlite3.Connection, _account_id: int) -> None:
+    def fail_summary(
+        _db: sqlite3.Connection, _account_id: int, *, states_at: datetime | None = None
+    ) -> None:
+        assert states_at is not None
         raise sqlite3.OperationalError("injected summary read failure")
 
     monkeypatch.setattr(store, "account_summary", fail_summary)

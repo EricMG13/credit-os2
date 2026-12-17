@@ -125,7 +125,6 @@ function CurrentPage({
   mode,
   readOnly,
   navigate,
-  signalProfileRevision,
   signIn,
   signedIn,
   signal,
@@ -138,7 +137,6 @@ function CurrentPage({
   mode: Mode;
   readOnly: boolean;
   navigate: (path: string) => void;
-  signalProfileRevision: number;
   signIn: boolean;
   signedIn: boolean;
   signal: boolean;
@@ -152,7 +150,6 @@ function CurrentPage({
         signIn={signIn && mode === "live" && !readOnly}
         readOnly={readOnly}
         signal={route.signal}
-        profileRevision={signalProfileRevision}
       />
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
@@ -174,13 +171,12 @@ function CurrentPage({
         from={prior ?? undefined}
         initialIssuer={draftIssuer ?? undefined}
         signIn={signIn}
-        profileRevision={signalProfileRevision}
       />
     );
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
+  if (route.kind === "signal") return <SignalLive />;
   return <PageNotFound readOnly={readOnly} />;
 }
 
@@ -191,8 +187,8 @@ function CurrentPage({
  */
 type AdminAccess = "off" | "loading" | "admin" | "other";
 
-function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
-  const [verdict, setVerdict] = useState<{ revision: string; admin: boolean } | null>(null);
+function useAdminAccess(signedIn: boolean, revision: number): AdminAccess {
+  const [verdict, setVerdict] = useState<{ revision: number; admin: boolean } | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
@@ -248,12 +244,8 @@ export function ConnectedApp({
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   const [accountRestores, setAccountRestores] = useState(0);
-  const adminAccess = useAdminAccess(
-    signedIn,
-    `${String(signalProfileRevision)}:${String(accountRestores)}`,
-  );
+  const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
   const routed = routeOf(path, hasSignal, signedIn);
   // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
@@ -324,16 +316,7 @@ export function ConnectedApp({
           <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />
         ) : undefined
       }
-      account={
-        signedIn ? (
-          <AccountControl
-            key={accountRestores}
-            onProfileUpdated={() => {
-              setSignalProfileRevision((value) => value + 1);
-            }}
-          />
-        ) : undefined
-      }
+      account={signedIn ? <AccountControl key={accountRestores} /> : undefined}
       // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
       action={
         route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
@@ -353,7 +336,6 @@ export function ConnectedApp({
               mode={mode}
               readOnly={readOnly}
               navigate={navigate}
-              signalProfileRevision={signalProfileRevision}
               signIn={signIn}
               signedIn={signedIn}
               signal={hasSignal}

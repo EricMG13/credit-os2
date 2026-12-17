@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountSettings } from "./AccountSettings";
 
-const signedIn = { signIn: true, readOnly: false, signal: true, profileRevision: 0 };
+const signedIn = { signIn: true, readOnly: false, signal: true };
 const account = { id: 4, display_name: "Casey", profile_type: "reader" };
 
 const market = {
@@ -51,11 +51,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows the actual Reader, the access path, and working addresses for hosted preferences", async () => {
+it("shows the Reader's permissions and hosted preference links", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ account })));
   render(<AccountSettings {...signedIn} />);
   expect(await screen.findByText("Casey · Reader")).toBeVisible();
-  expect(screen.getByText(/administrator.*Analyst code.*Access passcode/)).toBeVisible();
+  expect(screen.getByText(/requires Analyst or Admin access/)).toBeVisible();
   for (const [label, section] of [
     ["Topics", "topics"],
     ["Notifications", "notifications"],
@@ -70,7 +70,7 @@ it("shows the actual Reader, the access path, and working addresses for hosted p
   expect(screen.queryByRole("heading", { name: "Market file" })).toBeNull();
 });
 
-it("drops previous Admin controls during a profile refresh and shows the returned role", async () => {
+it("drops previous Admin controls when the restored page rechecks the profile", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
@@ -80,7 +80,7 @@ it("drops previous Admin controls during a profile refresh and shows the returne
     .mockResolvedValueOnce(Response.json(market))
     .mockResolvedValueOnce(Response.json({ account: { ...account, profile_type: "analyst" } }));
   vi.stubGlobal("fetch", fetch);
-  const page = render(<AccountSettings {...signedIn} />);
+  render(<AccountSettings {...signedIn} />);
   expect(await screen.findByText(/This device signs you in automatically/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveAttribute(
     "href",
@@ -88,7 +88,7 @@ it("drops previous Admin controls during a profile refresh and shows the returne
   );
   expect(screen.getByText(/Local work-PC mode uses this device’s single profile/)).toBeVisible();
   expect(screen.queryByText(/Multi-user management requires Microsoft sign-in/)).toBeNull();
-  page.rerender(<AccountSettings {...signedIn} profileRevision={1} />);
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
   expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
   expect(await screen.findByText("Casey · Analyst")).toBeVisible();
   expect(screen.getByText(/review the summary before you submit/i)).toBeVisible();

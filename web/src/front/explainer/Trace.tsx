@@ -22,7 +22,7 @@ interface Props {
 
 export function Trace({ layout, step = 0, choose }: Props) {
   const geo = layout && traceGeo(layout);
-  const cell = layout?.cell ?? 0;
+  const filingUnit = geo?.filingUnit ?? 0;
   const label = (index: number, name: string, style?: CSSProperties) =>
     choose ? (
       <button
@@ -77,10 +77,10 @@ export function Trace({ layout, step = 0, choose }: Props) {
             className="filing-row"
             style={
               geo && {
-                left: geo.px + 3 * cell,
-                top: geo.y - geo.ph / 2 + 17 * cell,
-                width: geo.pw - 6 * cell,
-                height: 6 * cell,
+                left: geo.px + 3 * filingUnit,
+                top: geo.y - geo.ph / 2 + 17 * filingUnit,
+                width: geo.pw - 6 * filingUnit,
+                height: 6 * filingUnit,
               }
             }
           >

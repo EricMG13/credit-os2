@@ -379,8 +379,8 @@ export function StartRun({
       ) : current && signIn && runAccess?.can_prepare === false ? (
         <div className="cs-ops-card max-w-3xl">
           <p className="text-body text-[var(--cs-ink-secondary)]">
-            Your Reader profile can view run setup, but only an Analyst or Admin can prepare or
-            submit a run. Ask an administrator for an Analyst access passcode.
+            You can read issuer reports and view run setup. Preparing and submitting a run requires
+            Analyst or Admin access.
           </p>
           <div className="mt-3">
             <TextLink href="/settings">Account &amp; settings</TextLink>

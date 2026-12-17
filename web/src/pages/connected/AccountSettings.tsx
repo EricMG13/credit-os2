@@ -121,11 +121,11 @@ function SignedInSettings({ signal }: { signal: boolean }) {
                 You can read issuer reports and view run setup. Preparing and submitting a run
                 requires Analyst or Admin access.
               </p>
-              <p className={copy}>
-                {account.local
-                  ? "This device’s profile is set by whoever starts the service."
-                  : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
-              </p>
+              {account.local && (
+                <p className={copy}>
+                  This device’s profile is set by whoever starts the service.
+                </p>
+              )}
             </>
           ) : (
             <p className={copy}>
@@ -160,12 +160,10 @@ export function AccountSettings({
   signIn,
   readOnly,
   signal,
-  profileRevision,
 }: {
   signIn: boolean;
   readOnly: boolean;
   signal: boolean;
-  profileRevision: number;
 }) {
   const [restores, setRestores] = useState(0);
   useEffect(() => {
@@ -181,7 +179,7 @@ export function AccountSettings({
     <div className="mx-auto grid w-full max-w-[96rem] gap-4">
       <PageHeader title="Account & settings" />
       {signIn && !readOnly ? (
-        <SignedInSettings key={`${String(profileRevision)}-${String(restores)}`} signal={signal} />
+        <SignedInSettings key={restores} signal={signal} />
       ) : (
         <div className={settingsGrid}>
           <section className={settingsCard}>
