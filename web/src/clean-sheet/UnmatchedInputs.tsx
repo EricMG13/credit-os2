@@ -11,6 +11,7 @@ import {
   type UnmatchedReply,
 } from "../pages/connected/iq/api";
 import { errorText, useResource } from "../pages/connected/useResource";
+import { CleanErrorState } from "./Limitations";
 
 type Topic = UnmatchedReply["topics"][number];
 type Issuer = UnmatchedReply["issuers"][number];
@@ -46,10 +47,6 @@ function offSentence(reason: unknown) {
     : OFF;
 }
 
-function failureText(error: Refusal["error"] | "revision_conflict") {
-  return error === "revision_conflict" ? CONFLICT : REFUSALS[error];
-}
-
 function assignBody(topic: Topic, issuer: Issuer, reason: string): AssignBody {
   const target = { run: issuer.run, reason, sourceRev: topic.rev, targetKey: issuer.key };
   return issuer.topic
@@ -69,7 +66,7 @@ function InputLine({ input }: { input: Topic["inputs"][number] }) {
     return (
       <li className="text-small text-text-small-strong">
         {input.author.name}, {day(input.committedAt)}: withdrawn by {input.withdrawnBy.name},{" "}
-        {day(input.withdrawnAt)}. {input.reason ?? "No reason given"}
+        {day(input.withdrawnAt)}.{input.reason ? ` ${input.reason}` : ""}
       </li>
     );
   }
@@ -190,11 +187,12 @@ function useUnmatched() {
     getUnmatched(controller.signal).then(
       (reply) => {
         if (controller.signal.aborted) return;
-        setLoad(
-          "error" in reply
-            ? { status: "failed", text: failureText(reply.error) }
-            : { status: "ready", reply },
-        );
+        if ("error" in reply) {
+          console.error("The unmatched analyst inputs were refused", reply.error);
+          setLoad({ status: "failed", text: errorText(null) });
+          return;
+        }
+        setLoad({ status: "ready", reply });
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
@@ -216,7 +214,7 @@ function UnmatchedList() {
   const { load, reload } = useUnmatched();
   const [notice, setNotice] = useState("");
   if (load.status === "loading") return null;
-  if (load.status === "failed") return <p role="alert">{load.text}</p>;
+  if (load.status === "failed") return <CleanErrorState title={load.text} onRetry={reload} />;
   const { topics, issuers } = load.reply;
   return (
     <>

@@ -63,6 +63,7 @@ _SCENARIOS = {
     "same-day-swapped": (*_TIE_RUNS, replace(_P2, published_at=OCTOBER_LATE), _P3),
     "named": (_P0,),
     "renamed": (_P0, replace(_P2, folder="P1", issuer_id="X1")),
+    "renamed-ambiguous": (_P0, replace(_P2, folder="P1", issuer_id="X1"), _R1),
     "replaced": (_R1,),
     "retained-replaced": (_P0, _R1),
     "three-names-a": _THREE_NAMES,

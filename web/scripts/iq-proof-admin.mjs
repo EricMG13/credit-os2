@@ -191,7 +191,7 @@ async function checkS0TwentyThree(resources, browser, artifacts) {
   try {
     await rowFor(page, "name:Example P").waitFor();
     await pickAndExplain(page, "name:Example P", "id:x1", "no analyst view yet");
-    await service.republish("named");
+    await service.republish("renamed-ambiguous");
     await moveButton(page, "name:Example P").click();
     const sentence = "This topic already belongs to a current issuer. Nothing was moved";
     await page.getByText(sentence, { exact: true }).waitFor();
