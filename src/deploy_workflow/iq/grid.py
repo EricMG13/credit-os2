@@ -104,6 +104,11 @@ class Grid:
     cells: Mapping[tuple[int, int], Cell] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.label == "public" and any(
+            row.file.mark != "public" or any(file.mark != "public" for file in row.earlier)
+            for row in self.rows
+        ):
+            raise ValueError("A public grid cannot contain private files")
         object.__setattr__(self, "cells", MappingProxyType(dict(self.cells)))
 
 
@@ -124,9 +129,11 @@ def cell(grid: Grid, row: int, column: int) -> Cell:
 
 
 def _file_label(grid: Grid, file: File, confirmed: bool) -> Label:
-    if grid.label == "public" and file.mark == "private" and not confirmed:
+    if file.mark == "public":
+        return grid.label
+    if grid.label == "public" and not confirmed:
         raise ConfirmationNeeded()
-    return "private" if file.mark == "private" else grid.label
+    return "private"
 
 
 def add_file(grid: Grid, file: File, *, confirmed: bool = False) -> Grid:
@@ -196,7 +203,7 @@ def queue(grid: Grid, keys: Iterable[tuple[int, int]] | None, *, covered: int) -
     cells = dict(grid.cells)
     for key in requested:
         row, column = key
-        if grid.phase == "trial" and row > TRIAL_ROWS:
+        if grid.phase == "trial" and not 1 <= row <= TRIAL_ROWS:
             raise TrialNotContinued()
         document, question = _at(grid.rows, row), _at(grid.columns, column)
         current = cells.get(key, Cell())
@@ -226,7 +233,7 @@ def _record(grid: Grid, key: tuple[int, int], number: int, reply: Answer | Refus
     late = attempt != current.attempt or current.state != "queued"
     if isinstance(reply, Answer):
         changed = (attempt.row_rev, attempt.column_rev) != (document.rev, question.rev)
-        outcome: Literal["stale", "answered"] = "stale" if changed and not late else "answered"
+        outcome: Literal["stale", "answered"] = "stale" if changed else "answered"
         result = Result(attempt, outcome, answer=reply, late=late)
     elif reply is not None:
         result = Result(attempt, "refused", refusal=reply, late=late)
