@@ -220,9 +220,7 @@ it("closes Trace before Inspector, then dismisses Filters without moving the Scr
   scroll.scrollTop = 80;
   const issuer = table.getByRole("button", { name: "Open details for Acme" });
   const inspector = await open(issuer, "Issuer inspector");
-  const traceTrigger = await within(inspector).findByRole("button", {
-    name: "Trace for Key credit ratios",
-  });
+  const traceTrigger = await within(inspector).findByRole("button", { name: "Trace" });
   const trace = await open(traceTrigger, "Trace");
   expect(await within(trace).findByText("Net debt ÷ EBITDA")).toBeVisible();
 

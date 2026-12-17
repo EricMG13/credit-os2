@@ -4,11 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-17 — Unslop Coverage Monitor and inspector
+## 2026-12-17 — Unslop Coverage Monitor
 
-- Application revision `0255c03dd735662ef49091faef3ea33599c4435f`, target `3d4c38848166984b2a626ff20174f6fa535aec19`. The scope is the Monitor rating medians, trend and distribution, market quotes, sector moves, mandate, scope controls, and inspector.
+- Earlier combined application revision `0255c03dd735662ef49091faef3ea33599c4435f`, target `3d4c38848166984b2a626ff20174f6fa535aec19`. The scope is the Monitor rating medians, trend and distribution, market quotes, sector moves, mandate, scope controls, and inspector.
 - Cloud Vitest passed 124 checks with one existing skip. Scoped ESLint, Prettier, TypeScript and the project quality gate passed. The independent populated Chromium fixture passed 27 checks, including 13 at each of 1024 and 1440 px.
-- The browser proof exercises exact medians and operands, unchanged and broken rating lines, histogram scaling, quote units, missing data, cohort positions and signed sector scales. Captures and gate runs are linked in the draft PR.
+- The browser proof exercises exact medians and operands, unchanged and broken rating lines, histogram scaling, quote units, missing data, cohort positions and signed sector scales. The Monitor and inspector were then split into separate drafts. Checks for the split Monitor candidate are tracked in the draft PR.
 - Not verified: Filter drawer, saved view and watchlist follow-ups, additional browser channels and themes, or live issuers.
 
 ## 2026-12-17 — Start Run draft preservation (#896)

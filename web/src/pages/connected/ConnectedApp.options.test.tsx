@@ -1097,7 +1097,9 @@ Basis: ${filing}, page 7.`,
     await preloadPage("/coverage", false);
     render(<ConnectedApp path="/coverage" mode="synthetic" />);
     expect(await screen.findByRole("rowheader", { name: "Acme" })).toBeVisible();
-    expect(screen.getByText("Test preview")).toBeVisible();
+    expect(
+      screen.getByText("Test preview uses retained test data. Run actions are unavailable."),
+    ).toBeVisible();
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     });

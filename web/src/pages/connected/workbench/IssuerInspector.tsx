@@ -285,19 +285,19 @@ export function TraceDrawer({
   const ops = page?.operands ?? [];
   const hashes = ops.filter((e) => "sha256" in e);
   const n = ops.length;
-  const span = page && n > 0 && `${s(offset + 1)}–${s(offset + n)} of ${s(page.totalOperands)}`;
+  const span = page && `${s(n && offset + 1)}–${s(offset + n)} of ${s(page.totalOperands)}`;
   const pg = (l: string, x: number, d: boolean) => (
     <Button size="sm" isDisabled={d} onPress={setOffset.bind(null, x)}>
       {l}
     </Button>
   );
-  const footer = page && page.totalOperands > 1 && (
+  const footer = (
     <>
       <span aria-live="polite" className="mr-auto text-small text-text-small-strong">
         {span}
       </span>
-      {pg("Previous", offset - 50, !offset)}
-      {pg("Next", offset + 50, offset + n >= page.totalOperands)}
+      {pg("Previous", offset - 50, !page || !offset)}
+      {pg("Next", offset + 50, !page || offset + n >= page.totalOperands)}
     </>
   );
   const groups = new Map<string | null, Op[]>();
@@ -401,13 +401,6 @@ export function IssuerInspector(p: Props) {
         if (!onRetry()) retry();
       }}
       onDismissed={clear}
-      footer={
-        href && (
-          <Button {...link} href={href}>
-            Open full report →
-          </Button>
-        )
-      }
       {...drawer}
     >
       {d && (
@@ -431,13 +424,15 @@ export function IssuerInspector(p: Props) {
             <div className="flex items-center justify-between border-b border-border-hairline pb-2">
               <h3 className={hCls}>Key credit ratios</h3>
               {d.traceId && (
-                <MonitorTrace id={d.traceId} label="Key credit ratios" onTrace={onTrace} />
+                <Button size="sm" color="tertiary" onPress={onTrace.bind(null, d.traceId)}>
+                  Trace
+                </Button>
               )}
             </div>
             <dl className="divide-y divide-border-hairline text-small">
               {RATIOS.map(([m, label, alt]) => {
                 const c = ratios?.[m] ?? (alt ? ratios?.[alt] : undefined);
-                const val = serviceText(displayNumber(c?.value, c?.unit, "grid"));
+                const val = w(c?.value && `${c.value}${c.unit ?? ""}`);
                 return (
                   <div key={m} className="flex justify-between gap-3 py-2">
                     <dt>{label}</dt>
@@ -472,6 +467,11 @@ export function IssuerInspector(p: Props) {
                 ))}
               </div>
             </section>
+          )}
+          {href && (
+            <Button {...link} href={href}>
+              Open full report →
+            </Button>
           )}
         </>
       )}
