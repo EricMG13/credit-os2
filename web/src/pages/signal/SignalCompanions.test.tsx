@@ -75,7 +75,8 @@ describe("Signal companions & master-detail split", () => {
 
   it("intersects authorized scopes with covenant filters", { timeout: 10_000 }, async () => {
     const svc = service();
-    const stories = () => within(screen.getByRole("tabpanel")).getAllByRole("article");
+    const stories = () =>
+      within(screen.getByRole("region", { name: "Feed results" })).getAllByRole("article");
     svc.replies.set("GET /connected/watchlists", () =>
       Response.json({
         watchlists: [{ id: "w1", name: "Focus", kind: "instruments", items: ["SYN01SXS88NT"] }],

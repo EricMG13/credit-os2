@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { arrival, currentWith, lookAgain, serve, showLive } from "./live/test-helpers";
-import { page, show, withMain, type Json } from "./test-helpers";
+import { chooseFeedOption, page, show, withMain, type Json } from "./test-helpers";
 
 const feedRoute = "/signal/main/feed/for-you";
 const latestRoute = "#/signal/main/feed/latest";
@@ -101,9 +101,9 @@ it("reveals only the waiting story and digest, keeping the same list and announc
 
 it("does not mark cards entering after a kind filter, search, order change or older reveal", () => {
   show(feedRoute, digestArrival());
-  fireEvent.click(screen.getByRole("tab", { name: "News" }));
+  chooseFeedOption("Kind of story", "News");
   expect(marked(expectList([corvane, brightwell]))).toEqual([]);
-  fireEvent.click(screen.getByRole("tab", { name: "All" }));
+  chooseFeedOption("Kind of story", "All");
   expect(marked(expectList([corvane, tessaly]))).toEqual([]);
   const search = screen.getByRole("textbox", { name: "Search stories" });
   fireEvent.change(search, { target: { value: "Brightwell" } });

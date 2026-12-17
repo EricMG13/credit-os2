@@ -103,7 +103,9 @@ async function openFiltered(
   );
   showLive(`#/signal/main/feed/${view}`);
   await screen.findByRole("heading", { name: existing.title, level: 2 });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   await screen.findByText(/matching/);
   return { server, route };
 }

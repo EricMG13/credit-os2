@@ -1,4 +1,4 @@
-// The feed controls: freshness line, Top or Latest, kind tabs, search, new stories, Show older.
+// The feed controls: freshness line, Top or Latest, kind filter, search, new stories, Show older.
 // Expected headlines and wording come from the mock and predecessor documents and the fixture's id
 // lists (main For you: top corvane, tessaly, halvorsen, brightwell; latest corvane, tessaly,
 // brightwell, halvorsen; waiting oakhaven, pellant, brightwell-clearance, oakhaven-affirm; older
@@ -7,7 +7,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { FeedControls } from "./FeedControls";
 import { RunChangesRail } from "./RunChangesRail";
-import { show } from "./test-helpers";
+import { chooseFeedOption, show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id`'s freshness replaced. */
 function withFreshness(id: string, freshness: Record<string, unknown>): unknown {
@@ -47,7 +47,8 @@ const headlines = () =>
     .getAllByRole("article")
     .map((a) => within(a).getByRole("heading", { level: 2 }).textContent);
 const noArticles = () => expect(screen.queryByRole("article")).not.toBeInTheDocument();
-const tab = (name: string) => screen.getByRole("tab", { name });
+const kindChoice = () => screen.getByRole("combobox", { name: "Kind of story" });
+const chooseKind = (name: string) => chooseFeedOption("Kind of story", name);
 const search = () => screen.getByRole("textbox", { name: "Search stories" });
 const type = (value: string) => fireEvent.change(search(), { target: { value } });
 
@@ -63,6 +64,7 @@ describe("Signal selection indicators", () => {
 
   it("moves the persistent market filter indicator with the pressed market", () => {
     show("/signal/main/feed/for-you");
+    fireEvent.click(screen.getByRole("button", { name: "Filters", expanded: false }));
     const group = within(screen.getByRole("group", { name: "Market filter" }));
     const all = group.getByRole("button", { name: "All markets", pressed: true });
     const clos = group.getByRole("button", { name: "CLOs", pressed: false });
@@ -105,22 +107,14 @@ describe("Signal selection indicators", () => {
     expect(latest).toHaveAttribute("data-selected", "true");
   });
 
-  it("uses the selected story kind's brand text and moves the motion marker", () => {
+  it("shows the selected story kind in the labelled control", () => {
     show("/signal/main/feed/for-you");
-    const all = screen.getByRole("tab", { name: "All", selected: true });
-    const news = screen.getByRole("tab", { name: "News", selected: false });
-    expect.soft(all).toHaveClass("text-brand-secondary");
-    expect.soft(all).not.toHaveClass("text-text-small-strong");
-    expect(all.querySelector("[data-motion]")).not.toBeNull();
-    expect(news).toHaveClass("text-text-small-strong");
-    expect(news).not.toHaveClass("text-brand-secondary");
-    fireEvent.click(news);
-    expect(news).toHaveAttribute("aria-selected", "true");
-    expect.soft(news).toHaveClass("text-brand-secondary");
-    expect.soft(news).not.toHaveClass("text-text-small-strong");
-    expect(news.querySelector("[data-motion]")).not.toBeNull();
-    expect(all).toHaveClass("text-text-small-strong");
-    expect(all).not.toHaveClass("text-brand-secondary");
+    const choice = kindChoice();
+    expect(choice).toHaveDisplayValue("All");
+    expect(choice).toHaveClass("border-border-control", "text-text-primary");
+    chooseKind("News");
+    expect(choice).toHaveDisplayValue("News");
+    expect(within(choice).getByRole("option", { name: "News", selected: true })).toBeInTheDocument();
   });
 
   it("marks pressed reading controls and moves the leading edge with the selected story", () => {
@@ -183,22 +177,18 @@ describe("Signal selection indicators", () => {
     );
   });
 
-  it("gives the enabled time window a control border and strong labels while moving its marker", () => {
+  it("gives the enabled time window a control border and displays its selected value", () => {
     show("/signal/main/feed/for-you");
-    const track = screen.getByRole("group", { name: "Time window" });
-    const current = within(track).getByRole("button", { name: "All", pressed: true });
-    const next = within(track).getByRole("button", { name: "1Y", pressed: false });
-    expect(next).toBeEnabled();
-    expect.soft(track).toHaveClass("border-border-control");
-    expect.soft(track).not.toHaveClass("border-border-hairline");
-    expect.soft(track).toHaveClass("[&>button[aria-pressed=false]]:text-text-small-strong");
-    expect(current.querySelector("[data-motion]")).not.toBeNull();
-    fireEvent.click(next);
-    expect(next).toHaveAttribute("aria-pressed", "true");
-    expect(next.querySelector("[data-motion]")).not.toBeNull();
+    const choice = screen.getByRole("combobox", { name: "Time window" });
+    expect(choice).toBeEnabled();
+    expect.soft(choice).toHaveClass("border-border-control", "text-text-primary");
+    expect.soft(choice).not.toHaveClass("border-border-hairline");
+    expect(choice).toHaveDisplayValue("All");
+    chooseFeedOption("Time window", "1Y");
+    expect(choice).toHaveDisplayValue("1Y");
   });
 
-  it("aligns both collapsed active filter clears with the 36px toolbar controls", () => {
+  it("aligns the active filter controls and can clear both values from the closed toolbar", () => {
     const onWindowFilter = vi.fn();
     const onMarketFilter = vi.fn();
     render(
@@ -211,28 +201,26 @@ describe("Signal selection indicators", () => {
         onWindowFilter={onWindowFilter}
         marketFilter="CLOs"
         onMarketFilter={onMarketFilter}
-        collapseEmptyFilters
         above={null}
       >
         <p>Stories</p>
       </FeedControls>,
     );
 
-    const window = screen.getByRole("button", { name: "1Y ×", pressed: true });
-    const market = screen.getByRole("button", { name: "CLOs ×", pressed: true });
+    const window = screen.getByRole("combobox", { name: "Time window" });
+    const market = screen.getByRole("button", { name: "Clear market filter: CLOs" });
+    expect(window).toHaveDisplayValue("1Y");
     expect.soft(window).toHaveClass("min-h-9");
-    expect.soft(market).toHaveClass("min-h-9");
-    for (const filter of [window, market]) {
-      expect.soft(filter).toHaveClass(...pressedFilterClasses);
-      expect.soft(filter).not.toHaveClass("border-border-control");
-    }
-    const showFilters = screen.getByRole("button", { name: "Show empty filters" });
+    expect.soft(market).toHaveClass("min-h-9", ...pressedFilterClasses);
+    expect.soft(market).not.toHaveClass("border-border-control");
+    const showFilters = screen.getByRole("button", { name: "Filters", expanded: false });
     expect(showFilters).toHaveClass("border-border-control");
     expect(showFilters).not.toHaveClass("border-pastel-blue-ink");
-    fireEvent.click(window);
+    chooseFeedOption("Time window", "All");
     fireEvent.click(market);
     expect(onWindowFilter).toHaveBeenCalledWith(null);
     expect(onMarketFilter).toHaveBeenCalledWith(null);
+    expect(showFilters).toHaveFocus();
   });
 });
 
@@ -386,20 +374,20 @@ describe("Top or Latest", () => {
   it("starts each view afresh: moving to another view resets the order, kind and search", () => {
     show("/signal/main/feed/for-you");
     fireEvent.click(screen.getByRole("radio", { name: "Latest" }));
-    fireEvent.click(tab("News"));
+    chooseKind("News");
     type("Corvane");
     window.location.hash = "#/signal/main/topic/shipping";
     fireEvent(window, new HashChangeEvent("hashchange"));
     expect(screen.getByRole("radio", { name: "Top" })).toBeChecked();
-    expect(tab("All")).toHaveAttribute("aria-selected", "true");
+    expect(kindChoice()).toHaveDisplayValue("All");
     expect(search()).toHaveValue("");
   });
 });
 
-describe("the kind tabs", () => {
+describe("the kind filter", () => {
   it("offers All, Regulatory cases, News, Rating actions, Research and Filings, All selected", () => {
     show("/signal/main/feed/for-you");
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+    expect(within(kindChoice()).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "All",
       "Regulatory cases",
       "News",
@@ -407,7 +395,7 @@ describe("the kind tabs", () => {
       "Research",
       "Filings",
     ]);
-    expect(tab("All")).toHaveAttribute("aria-selected", "true");
+    expect(kindChoice()).toHaveDisplayValue("All");
   });
 
   it.each([
@@ -417,14 +405,14 @@ describe("the kind tabs", () => {
     ["All", [CORVANE, TESSALY, HALVORSEN, BRIGHTWELL]],
   ])("%s shows its stories only, in the view's order", (name, expected) => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab(name));
-    expect(tab(name)).toHaveAttribute("aria-selected", "true");
+    chooseKind(name);
+    expect(kindChoice()).toHaveDisplayValue(name);
     expect(headlines()).toEqual(expected);
   });
 
   it("gives the kind empty state for Research", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab("Research"));
+    chooseKind("Research");
     noArticles();
     expect(
       screen.getByRole("heading", { level: 2, name: "No stories of this kind here" }),
@@ -435,22 +423,19 @@ describe("the kind tabs", () => {
   it("shows a digest card under All only", () => {
     show("/signal/ai-on/feed/for-you");
     expect(screen.getByText(WEEKLY)).toBeInTheDocument();
-    fireEvent.click(tab("News"));
+    chooseKind("News");
     expect(screen.queryByText(WEEKLY)).not.toBeInTheDocument();
-    fireEvent.click(tab("All"));
+    chooseKind("All");
     expect(screen.getByText(WEEKLY)).toBeInTheDocument();
   });
 
-  it("is operable from the keyboard: arrows move focus, Enter selects", () => {
+  it("keeps focus on the native kind control when the results change", () => {
     show("/signal/main/feed/for-you");
-    const all = tab("All");
-    all.focus();
-    fireEvent.keyDown(all, { key: "ArrowRight" });
-    const regulators = tab("Regulatory cases");
-    expect(regulators).toHaveFocus();
-    fireEvent.keyDown(regulators, { key: "Enter" });
-    fireEvent.keyUp(regulators, { key: "Enter" });
-    expect(regulators).toHaveAttribute("aria-selected", "true");
+    const choice = kindChoice();
+    choice.focus();
+    chooseKind("Regulatory cases");
+    expect(choice).toHaveFocus();
+    expect(choice).toHaveDisplayValue("Regulatory cases");
     expect(headlines()).toEqual([TESSALY]);
   });
 });
@@ -472,9 +457,9 @@ describe("the search", () => {
     expect(headlines()).toEqual(expected);
   });
 
-  it("combines with the kind tab", () => {
+  it("combines with the kind filter", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab("News"));
+    chooseKind("News");
     type("credit ledger");
     expect(headlines()).toEqual([BRIGHTWELL]);
   });
@@ -491,7 +476,7 @@ describe("the search", () => {
 
   it("names the search before the kind when both leave nothing", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab("Research"));
+    chooseKind("Research");
     type("zzzz");
     expect(screen.getByRole("heading", { name: "No story matches zzzz" })).toBeInTheDocument();
     expect(screen.queryByText("No stories of this kind here")).not.toBeInTheDocument();
@@ -553,7 +538,7 @@ describe("new stories and Show older", () => {
   it("filters the revealed entries too", () => {
     show("/signal/main/feed/for-you");
     fireEvent.click(screen.getByRole("button", { name: "Show 4 new stories" }));
-    fireEvent.click(tab("Rating actions"));
+    chooseKind("Rating actions");
     expect(headlines()).toEqual([AFFIRM, HALVORSEN]);
   });
 
@@ -598,7 +583,7 @@ describe("focus after the list grows", () => {
 
   it("moves to the first newly shown story when a kind filter hides the earlier older ones", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab("Regulatory cases"));
+    chooseKind("Regulatory cases");
     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
     expect(headingOf(KARSTEN)).toHaveFocus();
   });

@@ -164,9 +164,15 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
         <div>list</div>
       </FeedControls>,
     );
-    for (const w of SIGNAL_WINDOWS) expect(screen.getByRole("button", { name: w })).toBeVisible();
-    for (const m of SIGNAL_MARKETS) expect(screen.getByRole("button", { name: m })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+    const time = within(screen.getByRole("combobox", { name: "Time window" }));
+    expect(time.getByRole("option", { name: "All" })).toBeInTheDocument();
+    for (const w of SIGNAL_WINDOWS) expect(time.getByRole("option", { name: w })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filters", expanded: false }));
+    const market = within(screen.getByRole("group", { name: "Market filter" }));
+    for (const m of SIGNAL_MARKETS) expect(market.getByRole("button", { name: m })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+      target: { value: "1Y" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "CLOs" }));
     expect(onWindow).toHaveBeenCalledWith("1Y");
     expect(onMarket).toHaveBeenCalledWith("CLOs");
@@ -174,6 +180,7 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
 
   it("falls back safely offline when a market filter is chosen", () => {
     show("/signal/main/feed/latest");
+    fireEvent.click(screen.getByRole("button", { name: "Filters", expanded: false }));
     fireEvent.click(screen.getByRole("button", { name: "CLOs" }));
     expect(screen.getByRole("heading", { level: 2, name: "No matching stories" })).toBeVisible();
   });
@@ -288,7 +295,10 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     await screen.findByRole("heading", { level: 1, name: "For you" });
     expect(screen.getByRole("radiogroup", { name: "Order of stories" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+      target: { value: "1Y" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Filters", expanded: false }));
     fireEvent.click(screen.getByRole("button", { name: "CLOs" }));
 
     await screen.findByRole("heading", { level: 2, name: "CLO AAA spreads tighten 12 bps" });
@@ -478,7 +488,9 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
 
     showLive("#/signal/main/feed/latest");
     await screen.findByRole("heading", { level: 1, name: "Latest" });
-    fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+      target: { value: "1Y" },
+    });
 
     const region = await screen.findByRole("region", {
       name: "Table: Market backdrop: 5 December 2026",

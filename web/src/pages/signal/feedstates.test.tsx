@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { FeedPage, type FeedEntry } from "./FeedPage";
 import { readSlice } from "./slice";
-import { show } from "./test-helpers";
+import { chooseFeedOption, show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id` changed by `change`. */
 type Changeable = {
@@ -348,7 +348,7 @@ describe("focus after Show with everything revealed hidden", () => {
 
   it("moves to the page title when the kind filter hides every story Show older brings in", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "Research" }));
+    chooseFeedOption("Kind of story", "Research");
     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });

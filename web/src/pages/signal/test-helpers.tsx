@@ -1,6 +1,6 @@
 // Shared set-up for the Signal page and slice tests: render Signal pages on the Signal fixture,
 // the page query, the settle wait and the fixture copy helpers. Test-only: no test's expected value lives here.
-import { act, render, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { useHashRoute } from "../../route";
 import { PageHeader } from "../../shell/PageHeader";
@@ -64,6 +64,13 @@ export function show(hash: string, ...rest: [slice?: unknown]) {
 
 /** Queries within the Signal page itself, without the channel list beside it. */
 export const page = () => within(document.getElementById("signal-content") as HTMLElement);
+
+/** Chooses a native feed filter by the label displayed in its option list. */
+export function chooseFeedOption(label: string, name: string) {
+  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: label, exact: true });
+  const option = within(select).getByRole<HTMLOptionElement>("option", { name, exact: true });
+  fireEvent.change(select, { target: { value: option.value } });
+}
 
 /** Lets the animation frames after a close run, where the dialog library restores focus by itself. */
 export const settled = () =>

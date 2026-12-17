@@ -1248,15 +1248,6 @@ export function FeedPage({
             </>
           )
         }
-        collapseEmptyFilters={
-          !effectiveLoading &&
-          (!scene.snapshot.feed.sources.approved ||
-            (shown.length === 0 &&
-              !feed.filter.serverFiltered &&
-              feed.filter.windowFilter === null &&
-              feed.filter.marketFilter === null &&
-              feed.filter.needle === ""))
-        }
         filtersDisabled={!scene.snapshot.feed.sources.approved}
         above={
           <FeedNotices

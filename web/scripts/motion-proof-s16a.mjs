@@ -195,13 +195,12 @@ async function startFeed(page, reload = false) {
   await waitForSkeleton(page);
 }
 
-const windowButton = (page, name) =>
-  page.getByRole("group", { name: "Time window" }).getByRole("button", { name, exact: true });
+const timeWindow = (page) => page.getByRole("combobox", { name: "Time window" });
 
 async function startFiltered(page, nextFiltered, window) {
   const release = nextFiltered(window);
   const requested = page.waitForRequest((request) => request.url() === origin + filterPath(window));
-  await windowButton(page, window).click();
+  await timeWindow(page).selectOption(window);
   await requested;
   await waitForSkeleton(page);
   assert.equal(
@@ -622,11 +621,11 @@ async function readyProof(page) {
 async function rapidFilteredProof(page, nextFiltered) {
   const releaseFirst = await startFiltered(page, nextFiltered, "6M");
   const firstGrid = await skeletonGrid(page);
-  const button = await windowButton(page, "1Y").elementHandle();
+  const select = await timeWindow(page).elementHandle();
   const releaseSecond = nextFiltered("1Y");
   const requested = page.waitForRequest((request) => request.url() === origin + filterPath("1Y"));
   await page.evaluate(
-    ({ firstGrid, button, leaving, headline }) => {
+    ({ firstGrid, select, leaving, headline }) => {
       const content = firstGrid.parentElement;
       const layers = '[data-motion=""], [data-motion="leaving"]';
       const between = (node) => {
@@ -664,14 +663,15 @@ async function rapidFilteredProof(page, nextFiltered) {
           ) {
             interrupted = true;
             // Start the next real request in the frame where both first-swap layers are fading.
-            button.click();
+            select.value = "1Y";
+            select.dispatchEvent(new Event("change", { bubbles: true }));
           }
           if (interrupted && hasFinalStory && outgoing.length === 0) break;
         }
         return { interrupted, frames };
       })();
     },
-    { firstGrid, button, leaving, headline },
+    { firstGrid, select, leaving, headline },
   );
   releaseFirst();
   await requested;

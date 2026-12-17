@@ -3,7 +3,7 @@
 // written out by hand; the market figures there are sample values, not market data.
 import { fireEvent, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
-import { change, page, show } from "./test-helpers";
+import { chooseFeedOption, change, page, show } from "./test-helpers";
 
 const SCENE = 11;
 const MARKET = "Market backdrop: 25 November 2026";
@@ -21,7 +21,6 @@ const card = (headline: string) => {
   const heading = page().getByRole("heading", { level: 2, name: headline });
   return within(heading.closest("article") as HTMLElement);
 };
-const tab = (name: string) => page().getByRole("tab", { name });
 const texts = (elements: HTMLElement[]) => elements.map((element) => element.textContent);
 
 /** The scene with a watchlist that is delivered and holds no issuer: no channel, view, Settings row or story issuer. */
@@ -147,7 +146,7 @@ describe("an issuer's page", () => {
       "true",
     );
     expect(page().getByRole("radiogroup", { name: "Order of stories" })).toBeInTheDocument();
-    fireEvent.click(tab("Filings"));
+    chooseFeedOption("Kind of story", "Filings");
     expect(headlines()).toEqual([FILING]);
   });
 
@@ -241,8 +240,8 @@ describe("a story's issuers", () => {
 describe("a filing", () => {
   it("has its own tab, its kind badge and its form type as the first tag, and no AI mark", () => {
     show("/signal/issuers/feed/latest");
-    fireEvent.click(tab("Filings"));
-    expect(tab("Filings")).toHaveAttribute("aria-selected", "true");
+    chooseFeedOption("Kind of story", "Filings");
+    expect(page().getByRole("combobox", { name: "Kind of story" })).toHaveDisplayValue("Filings");
     expect(headlines()).toEqual([FILING]);
     const filing = card(FILING);
     expect(filing.getByText("Filing")).toBeInTheDocument();
@@ -263,7 +262,7 @@ describe("a filing", () => {
 
   it("says so when a view holds no filing", () => {
     show("/signal/issuers/issuer/corvane-packaging");
-    fireEvent.click(tab("Filings"));
+    chooseFeedOption("Kind of story", "Filings");
     expect(page().getByText("No stories of this kind here")).toBeInTheDocument();
   });
 });
@@ -277,11 +276,11 @@ describe("the market post", () => {
       ).getAllByRole("cell"),
     );
 
-  it("is under All only: no other tab shows it", () => {
+  it("is under All only: no other kind filter shows it", () => {
     show("/signal/issuers/feed/latest");
     expect(headlines()[0]).toBe(MARKET);
     for (const name of ["Regulatory cases", "News", "Rating actions", "Research", "Filings"]) {
-      fireEvent.click(tab(name));
+      chooseFeedOption("Kind of story", name);
       expect(page().queryByRole("heading", { level: 2, name: MARKET })).toBeNull();
     }
   });
