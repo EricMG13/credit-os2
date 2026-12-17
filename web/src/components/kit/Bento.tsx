@@ -1,6 +1,13 @@
 import { Maximize01, Minimize01 } from "@untitledui/icons";
-import { type ReactElement, type ReactNode, useState } from "react";
+import { createContext, type ReactElement, type ReactNode, useContext, useState } from "react";
 import { cx } from "@/utils/cx";
+
+const BentoExpandedContext = createContext(false);
+
+/** Whether the enclosing expandable BentoCard is currently expanded. */
+export function useBentoExpanded(): boolean {
+  return useContext(BentoExpandedContext);
+}
 
 /** Frozen §1.9.8 contract type; consumers land with S3/S5. @public */
 export type BentoSize = "metric" | "list" | "chart" | "table" | "prose";
@@ -78,7 +85,8 @@ export function BentoCard({
   const [expanded, setExpanded] = useState(false);
   if (children === null || children === undefined || children === false) return null;
   const canExpand = expandable === true && size === "chart";
-  const width = expanded && canExpand ? EXPANDED : span ? SPAN_CLASS[span] : SIZE_CLASS[size];
+  const isExpanded = expanded && canExpand;
+  const width = isExpanded ? EXPANDED : span ? SPAN_CLASS[span] : SIZE_CLASS[size];
   const Icon = expanded ? Minimize01 : Maximize01;
   return (
     <section
@@ -101,7 +109,7 @@ export function BentoCard({
           <Icon aria-hidden="true" className="size-4" />
         </button>
       ) : null}
-      {children}
+      <BentoExpandedContext.Provider value={isExpanded}>{children}</BentoExpandedContext.Provider>
     </section>
   );
 }

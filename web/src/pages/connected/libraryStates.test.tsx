@@ -185,18 +185,18 @@ describe("a library address", () => {
       }),
     );
     open();
-    // G-19: the run's state is a chip in the table's Report cell.
-    const row = within(await screen.findByRole("row", { name: /Alpha Foods/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Status & schedule" }));
+    const row = within(screen.getByRole("row", { name: /Alpha Foods/ }));
     expect(row.getByText("No report published")).toBeVisible();
-    expect(row.queryByRole("link", { name: /^Open / })).toBeNull();
+    expect(row.queryByRole("link")).toBeNull();
   });
 
   it("keeps the preview reason on screen above its rows", async () => {
     serve(ok({ ...FILLED, preview: { reason: "Retained test record." } }));
     open();
     expect(await screen.findByText("Retained test record.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Status & schedule" }));
     expect(
-      // G-19: the state chip of the row
       within(screen.getByRole("row", { name: /Alpha Foods/ })).getByText("Test preview"),
     ).toBeVisible();
   });
