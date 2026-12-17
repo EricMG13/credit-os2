@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
+import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import "./theme.css";
 import "./front.css";
@@ -47,6 +47,10 @@ function Page() {
   const wide = useSyncExternalStore(watchWidth, isWide);
   const [signedIn, setSignedIn] = useState(false);
   const [animationPaused, setAnimationPaused] = useState(false);
+  const [groundAtToggle, setGroundAtToggle] = useState(true);
+  const [panelAtToggle, setPanelAtToggle] = useState(true);
+  const ground = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const [picture, setPicture] = useState<Picture>(DEFAULT_PICTURE);
   // A field that comes back starts on the symbol. The wide explainer then sends its current picture.
   if (!wide && picture !== DEFAULT_PICTURE) setPicture(DEFAULT_PICTURE);
@@ -55,9 +59,38 @@ function Page() {
   useEffect(() => {
     if (signedIn && !wide) leave();
   }, [signedIn, wide]);
+  // Move the toggle from the form's left gutter to the clear space beside the banner's arrow
+  // once the form has scrolled above it. The explainer uses the ordinary right gutter.
+  useEffect(() => {
+    const hero = ground.current;
+    const formPanel = panel.current;
+    if (!wide || signedIn || !hero || !formPanel || typeof IntersectionObserver === "undefined")
+      return;
+    const bottom = getComputedStyle(hero).getPropertyValue("--motion-toggle-bottom").trim();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const setVisible = entry.target === formPanel ? setPanelAtToggle : setGroundAtToggle;
+          setVisible(entry.isIntersecting);
+        }
+      },
+      { rootMargin: `-${bottom} 0px 0px` },
+    );
+    observer.observe(hero);
+    observer.observe(formPanel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [wide, signedIn]);
   return (
     <>
-      <main className="ground" inert={signedIn}>
+      <main
+        ref={ground}
+        className="ground"
+        data-ground-at-toggle={groundAtToggle}
+        data-panel-at-toggle={panelAtToggle}
+        inert={signedIn}
+      >
         {wide ? (
           <DotField
             picture={picture}
@@ -68,7 +101,7 @@ function Page() {
         ) : (
           <Mark />
         )}
-        <div className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
+        <div ref={panel} className={signedIn ? "panel leaving" : "panel"} inert={signedIn}>
           <SignInPanel
             onSignedIn={() => {
               setSignedIn(true);

@@ -620,7 +620,17 @@ async function proveInvite(page, name) {
   const button = formButton(page, words.button);
   const [email, code, passcode] = words.fields.map((label) => labelled(page, label));
   await formButton(page, copy.signIn.switch).click();
-  await page.screenshot({ path: path.join(out, `${name}-invite.png`) });
+  const inviteShot = `${name}-invite.png`;
+  await page.screenshot({ path: path.join(out, inviteShot) });
+  if (name === "1440x900" || name === "1024x500") {
+    const heading = await page.getByRole("heading", { name: "Set up your account" }).boundingBox();
+    const check = checks(name, inviteShot, "invite: ");
+    check("heading has at least 16 px clear above it", true, heading !== null && heading.y >= 16);
+    for (const control of [email, code, passcode, button]) {
+      await control.scrollIntoViewIfNeeded();
+      check(`${await control.getAttribute("id")} fully reachable`, true, await inWindow(control));
+    }
+  }
   await email.fill("");
   await button.click();
   await expectAlert(page, name, "invite: email empty", copy.messages.emailEmpty);
@@ -649,8 +659,18 @@ async function proveInvite(page, name) {
     words.switch,
   ]);
   const show = formButton(page, words.showPasscode);
+  const underline = () =>
+    show.evaluate((control) => getComputedStyle(control).textDecorationThickness);
+  const beforeUnderline = await underline();
   await show.click();
   record(name, "invite: Show passcode reveals", "text", await passcode.getAttribute("type"), "");
+  record(
+    name,
+    "invite: Show passcode has a distinct non-colour pressed cue",
+    [true, "true"],
+    [(await underline()) !== beforeUnderline, await show.getAttribute("aria-pressed")],
+    "",
+  );
   const clear = await page.evaluate(() => {
     const input = document.getElementById("front-passcode").getBoundingClientRect();
     const control = document.querySelector("button.show").getBoundingClientRect();
@@ -770,11 +790,12 @@ async function proveAnswers(browser, base) {
   await expectAlert(page, name, state, copy.messages.invite401);
   record(
     name,
-    `${state}: passcode hidden and empty`,
-    ["password", ""],
+    `${state}: passcode hidden and empty, invite code focused`,
+    ["password", "", "front-code"],
     [
       await labelled(page, copy.invite.fields[2]).getAttribute("type"),
       await labelled(page, copy.invite.fields[2]).inputValue(),
+      await activeId(page),
     ],
     "",
   );
@@ -1709,11 +1730,19 @@ async function proveNarrow(page, name) {
   check("no canvas or bar", 0, await page.locator("canvas, #explainer header").count());
   const headings = await root.getByRole("heading", { level: 2 }).allTextContents();
   check("chapter headings in order", CHAPTER_HEADINGS, headings);
+  const diagramOnly = [...LABELS_BY_PART.flat(), "Repair"];
   const missing = await missingText(root, [
-    ...EXPLAINER_TEXT,
+    ...EXPLAINER_TEXT.filter((word) => !diagramOnly.includes(word)),
     ...explainer.nav.map(([, label]) => label),
   ]);
-  check("accessibility tree holds all frozen chapter text", [], missing);
+  check("accessibility tree holds the approved reading copy", [], missing);
+  for (const label of diagramOnly) {
+    check(`illustration label "${label}" is absent`, 0, await visibleText(root, label).count());
+  }
+  const linkHeights = await root
+    .locator(".chapter-links a")
+    .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
+  check("each chapter link is at least 32 px tall", true, Math.min(...linkHeights) >= 32);
   const layout = await root.evaluate((element) => {
     const sections = [...element.querySelectorAll(":scope > section")];
     const boxes = sections.map((section) => section.getBoundingClientRect());
@@ -1753,16 +1782,16 @@ async function proveNarrow(page, name) {
 
 // At 1024 wide the diagrams fit. Below that the complete explainer is laid out as normal text.
 async function proveWidths(browser, base) {
-  for (const width of [1024, 1000, 320]) {
+  for (const width of [1280, 1024, 1000, 390, 320]) {
     const context = await browser.newContext({
-      viewport: { width, height: 768 },
+      viewport: { width, height: width === 390 ? 844 : 768 },
       reducedMotion: "reduce",
     });
     const problems = trackProblems(context);
     const page = await context.newPage();
     await page.goto(`${base}/front.html`);
     await page.waitForSelector("form");
-    const name = `${String(width)}x768`;
+    const name = `${width}x${page.viewportSize().height}`;
     if (width < WIDE) {
       await proveNarrow(page, name);
     } else {
@@ -1782,8 +1811,12 @@ async function proveWidths(browser, base) {
         return {
           outside: right.some((edge) => edge > innerWidth),
           crossing: right.some((edge, i) => i + 1 < left.length && edge > left[i + 1]),
+          labelsReadable: [...document.querySelectorAll(".stages li li")].every(
+            (label) => Number.parseFloat(getComputedStyle(label).fontSize) >= 12,
+          ),
         };
       });
+      record(name, "explainer: flow labels are at least 12 px", true, fit.labelsReadable, "");
       record(
         name,
         "explainer: no stage leaves the window or crosses the next",
@@ -1796,6 +1829,18 @@ async function proveWidths(browser, base) {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
     record(name, "explainer: no sideways scroll", false, sideways, "");
+    if (width === 320) {
+      await page.setViewportSize({ width, height: 256 });
+      await formButton(page, copy.signIn.switch).press("Enter");
+      const email = labelled(page, copy.invite.fields[0]);
+      record(
+        "320x256",
+        "invite: Work email receives focus and scrolls fully into view",
+        ["front-email", true],
+        [await activeId(page), await inWindow(email)],
+        "",
+      );
+    }
     record(name, "explainer width: policy and script errors in the console", [], problems, "");
     await context.close();
   }
@@ -1893,6 +1938,86 @@ async function proveTraceSpacing(page, name) {
   );
 }
 
+// Default motion keeps the pause control visible during invite validation and scrolling.
+async function proveMovingInvite(browser, base, viewport) {
+  const { width, height } = viewport;
+  const name = `${width}x${height}`;
+  const context = await browser.newContext({ viewport, reducedMotion: "no-preference" });
+  const problems = trackProblems(context);
+  const page = await context.newPage();
+  const check = checks(name, "", "moving invite: ");
+  const words = copy.invite;
+  const heading = page.getByRole("heading", { name: words.heading });
+  const pause = page.getByRole("button", { name: "Pause animation", exact: true });
+  const resume = page.getByRole("button", { name: "Resume animation", exact: true });
+  const button = formButton(page, words.button);
+  const covered = () =>
+    page.evaluate(() => {
+      const toggle = document.querySelector(".motion-toggle").getBoundingClientRect();
+      const intersects = (box) =>
+        box.left < toggle.right &&
+        box.right > toggle.left &&
+        box.top < toggle.bottom &&
+        box.bottom > toggle.top;
+      const range = document.createRange();
+      const labels = [...document.querySelectorAll(".form h1, .form p, .form label, .banner span")];
+      const obscured = labels
+        .filter((label) => {
+          range.selectNodeContents(label);
+          return [...range.getClientRects()].some(intersects);
+        })
+        .map((label) => label.textContent);
+      const buttons = document.querySelectorAll(
+        ".form input, .form button, .banner .q, .banner svg",
+      );
+      for (const button of buttons) {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        if (hit?.closest(".motion-toggle")) obscured.push(button.id || button.textContent);
+      }
+      return obscured;
+    });
+  answers.set("/auth/invite", ["401", '{"error":"no"}']);
+  try {
+    await page.goto(`${base}/front.html`);
+    await page.evaluate(() => document.fonts.ready);
+    await pause.waitFor();
+    await formButton(page, copy.signIn.switch).click();
+    check("initial heading is contained", true, await inWindow(heading));
+    check("initial text is clear", [], await covered());
+    await button.click();
+    await expectAlert(page, name, "moving invite: empty email", copy.messages.emailEmpty);
+    check("validation text is clear", [], await covered());
+    await labelled(page, words.fields[0]).fill("proof@example.org");
+    await labelled(page, words.fields[1]).fill("ABCD-EFGH-JKLM");
+    await labelled(page, words.fields[2]).fill("proof-passcode-not-real");
+    await button.click();
+    await expectAlert(page, name, "moving invite: refused code", copy.messages.invite401);
+    check("refusal text is clear", [], await covered());
+    check("refusal focuses Invite code", "front-code", await activeId(page));
+
+    await pause.press("Enter");
+    await resume.waitFor();
+    check("resume control leaves text and fields clear", [], await covered());
+    await resume.press("Enter");
+    await pause.waitFor();
+
+    // Put the banner's title on the toggle's baseline while leaving part of the hero in the window.
+    await page.evaluate(async () => {
+      const title = document.querySelector(".banner .q");
+      window.scrollBy(0, title.getBoundingClientRect().top - 80);
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    check("banner title and subtitle stay clear during scroll", [], await covered());
+    await formButton(page, words.switch).click();
+    check("switch back focuses Work email", "front-email", await activeId(page));
+    check("no console policy or script errors", [], problems);
+  } finally {
+    answers.delete("/auth/invite");
+    await context.close();
+  }
+}
+
 async function provePages(browser, base, mockFile) {
   for (const viewport of VIEWPORTS) {
     const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
@@ -1917,6 +2042,8 @@ async function provePages(browser, base, mockFile) {
     record(viewport.name, "script errors after the states", [], problems.splice(0), "");
     await context.close();
   }
+  for (const viewport of [VIEWPORTS[0], VIEWPORTS[3], { width: 1440, height: 841 }])
+    await proveMovingInvite(browser, base, viewport);
   for (const viewport of VIEWPORTS.filter((one) => one.width >= WIDE))
     await proveField(browser, base, viewport);
   for (const viewport of VIEWPORTS.slice(0, 2)) {
