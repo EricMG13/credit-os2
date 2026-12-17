@@ -1827,7 +1827,7 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(section.querySelectorAll("button, input")).toHaveLength(0);
     expect(queryCell("r-rev", "B1")).not.toBeNull();
     expect(queryCell("r-rev", "D1")).not.toBeNull();
-    expect(queryCell("r-rev", "Q1")).toBeNull();
+    expect(queryCell("r-rev", "Q1")).not.toBeNull();
     expect(queryCell("r-yoy", "B1")).not.toBeNull();
     expect(queryCell("r-rep", "B1")).toBeNull();
 
@@ -1870,6 +1870,112 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(queryCell("r-rev", "Q1")).toBeNull();
     click("Reader");
     expect(queryCell("r-rev", "Q1")).not.toBeNull();
+  });
+});
+
+describe("ICS-10 full quarterly horizon", () => {
+  // U-19 frozen independent example. Use the written display precision from the model fixture.
+  const quarters = ["Q1-24", "Q2-24", "Q3-24", "Q4-24", "Q1-25", "Q2-25"];
+  const revenue = ["100.0", "110.0", "0.0", "130.0", "135.0", "141.0"];
+
+  function drawQuarters() {
+    draw(false, (model) => {
+      model.periods = [
+        ...quarters.map((id) => period(id, "quarterly")),
+        ...model.periods.filter((p) => p.group !== "quarterly"),
+      ];
+      const income = model.sections.find((section) => section.title === "Income statement");
+      const revenueRow = income?.rows.find((r) => r.id === "r-rev");
+      const ebitdaRow = income?.rows.find((r) => r.id === "r-ebitda");
+      if (revenueRow === undefined || ebitdaRow === undefined) {
+        throw new Error("Expected the income statement fixture");
+      }
+      const written = (value: string, display: string): ModelCell => ({
+        value,
+        display,
+        traceId: "t.profile",
+        reason: null,
+      });
+      revenueRow.cells = {
+        ...revenueRow.cells,
+        ...Object.fromEntries(
+          quarters.map((id, i) => {
+            const display = revenue[i];
+            if (display === undefined) throw new Error(`Expected written revenue for ${id}`);
+            return [id, written(display.slice(0, -2), display)];
+          }),
+        ),
+      };
+      ebitdaRow.cells = {
+        ...ebitdaRow.cells,
+        "Q2-24": written("22", "22.0"),
+        "Q3-24": { value: null, display: "–", traceId: null, reason: "not in handoff" },
+        "Q4-24": written("26", "26.0"),
+      };
+    });
+  }
+
+  function expectFullHorizon() {
+    const region = screen.getByRole("region", { name: "Model grid" });
+    const heads = within(region).getAllByRole("columnheader");
+    expect(
+      heads.map((head) => head.textContent?.trim()).filter((label) => /^Q\d-/.test(label ?? "")),
+    ).toEqual(quarters);
+    expect(quarters.map((id) => cellAt("r-rev", id).textContent)).toEqual(revenue);
+    expect(cellAt("r-ebitda", "Q2-24").textContent).toBe("22.0");
+    expect(cellAt("r-ebitda", "Q3-24").textContent).toBe("–");
+    expect(cellAt("r-ebitda", "Q4-24").textContent).toBe("26.0");
+    expect(cellAt("r-rev", "B1").textContent).toBe("1,100.0");
+    expect(cellAt("r-rev", "D1").textContent).toBe("1,000.0");
+    expect(cellAt("r-yoy", "B1")).toBeInTheDocument();
+  }
+
+  it("shows all published quarters in Reader with no prior Edit expansion", () => {
+    drawQuarters();
+    click("Reader");
+    expectFullHorizon();
+  });
+
+  it("restores the full Reader horizon when leaving a collapsed Edit view", () => {
+    drawQuarters();
+    click("Show quarters");
+    expect(cellAt("r-rev", "Q2-25").textContent).toBe("141.0");
+    click("Show quarters");
+    click("Base only");
+    click("Collapse Revenue");
+    expect(queryCell("r-rev", "Q2-25")).toBeNull();
+    expect(queryCell("r-rev", "D1")).toBeNull();
+    expect(queryCell("r-yoy", "B1")).toBeNull();
+    click("Reader");
+    expectFullHorizon();
+  });
+
+  it("prints all quarters from collapsed Edit with the analyst-edit disclosure", () => {
+    vi.useFakeTimers();
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      expectFullHorizon();
+      expect(screen.getByTestId("reader-edits-disclosure")).toHaveTextContent(
+        "Contains analyst edits layered over the immutable run baseline.",
+      );
+    });
+    try {
+      drawQuarters();
+      click("Downside only");
+      click("Collapse Revenue");
+      enter("r-debt", "D1", "1200");
+      expect(queryCell("r-yoy", "D1")).toBeNull();
+      expect(queryCell("r-rev", "Q2-25")).toBeNull();
+      expect(queryCell("r-rev", "B1")).toBeNull();
+      click("Print");
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(print).toHaveBeenCalledOnce();
+      expect(queryCell("r-rev", "Q2-25")).toBeNull();
+    } finally {
+      print.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 

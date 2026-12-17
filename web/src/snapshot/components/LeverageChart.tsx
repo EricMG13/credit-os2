@@ -93,33 +93,59 @@ export function LeverageChart({
       }
       figure={
         shown ? (
-          <div className={CHART_HEIGHT}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={320} minHeight={220}>
-              <LineChart data={points} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
-                <CartesianGrid stroke={GRID} vertical={false} />
-                <XAxis dataKey="compactLabel" tick={AXIS} padding={{ left: 20, right: 20 }} />
-                <YAxis tick={AXIS} unit="x" width={44} />
-                <Tooltip />
-                <Line
-                  dataKey="baseNetLeverage"
-                  name="Base"
-                  stroke="var(--color-chart-1)"
-                  strokeWidth={2}
-                  isAnimationActive={false}
-                  connectNulls
-                />
-                <Line
-                  dataKey="downsideNetLeverage"
-                  name="Downside"
-                  stroke="var(--color-chart-4)"
-                  strokeWidth={2}
-                  strokeDasharray="5 4"
-                  isAnimationActive={false}
-                  connectNulls
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          <>
+            <ul className="mb-1 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-text-primary">
+              <li className="inline-flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="relative inline-flex h-3 w-6 items-center justify-center text-chart-1"
+                >
+                  <span className="absolute w-full border-t-2 border-current" />
+                  <span className="relative size-1.5 rounded-full bg-current" />
+                </span>
+                Base
+              </li>
+              <li className="inline-flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="relative inline-flex h-3 w-6 items-center justify-center text-chart-4"
+                >
+                  <span className="absolute w-full border-t-2 border-dashed border-current" />
+                  <span className="relative size-2.5 rounded-full border-2 border-current bg-surface-card" />
+                </span>
+                Downside
+              </li>
+            </ul>
+            <div className={CHART_HEIGHT}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={320} minHeight={220}>
+                <LineChart data={points} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis dataKey="compactLabel" tick={AXIS} padding={{ left: 20, right: 20 }} />
+                  <YAxis tick={AXIS} unit="x" width={44} />
+                  <Tooltip />
+                  <Line
+                    dataKey="baseNetLeverage"
+                    name="Base"
+                    stroke="var(--color-chart-1)"
+                    strokeWidth={2}
+                    dot={{ r: 2.5 }}
+                    isAnimationActive={false}
+                    connectNulls={false}
+                  />
+                  <Line
+                    dataKey="downsideNetLeverage"
+                    name="Downside"
+                    stroke="var(--color-chart-4)"
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    dot={{ r: 5, fill: "none", strokeDasharray: "none" }}
+                    isAnimationActive={false}
+                    connectNulls={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </>
         ) : (
           <Empty>Net leverage series unavailable</Empty>
         )

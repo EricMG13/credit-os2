@@ -244,7 +244,7 @@ export function ModelTab({
   }, []);
 
   const effectiveScenario = editable ? scenario : "both";
-  const effectiveQuarters = editable ? showQuarters : quarters <= 4;
+  const effectiveQuarters = !editable || showQuarters;
   const periods = model.periods.filter(
     (period) =>
       (period.group !== "quarterly" || effectiveQuarters) &&
