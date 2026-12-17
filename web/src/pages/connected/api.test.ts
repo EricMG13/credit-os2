@@ -10,7 +10,7 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("connected pathway caps", () => {
+describe("connected context loading", () => {
   it("extracts signed run access without adding it to the issuer context", async () => {
     const template = {
       run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
@@ -52,7 +52,7 @@ describe("connected pathway caps", () => {
     expect(result.bics).toEqual(bics);
   });
 
-  it("keeps only known pathway ids with finite positive decimal string values", async () => {
+  it("strips submission_caps_usd and returns empty caps with showCosts false", async () => {
     const template = {
       run: {
         as_of: "",
@@ -86,8 +86,8 @@ describe("connected pathway caps", () => {
     expect(result).toEqual({
       template,
       copilotModels: { gpt: ["fast", "balanced"], luna: ["xhigh"] },
-      caps: { credit_snapshot: "30", lite_credit_assessment: "20.00" },
-      showCosts: true,
+      caps: {},
+      showCosts: false,
       profiles: {},
     });
   });

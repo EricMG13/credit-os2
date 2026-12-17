@@ -68,10 +68,6 @@ import {
   type Review,
   type Draft,
   type Reviewed,
-  capForPathway,
-  requireSummaryCap,
-  reviewCapStands,
-  reviewedCap,
   isFieldRow,
   type Forms,
   type SettledSlug,
@@ -84,7 +80,6 @@ import {
   intakeDocuments,
   readinessRows,
   accessibleText,
-  shownCapText,
   intakeRunDetails,
   repeatedDocuments,
   fileName,
@@ -505,8 +500,6 @@ function useDocumentSelectionState() {
 function IntakeForm({
   template,
   copilotModels,
-  caps,
-  showCosts = true,
   profiles = NO_PROFILES,
   bics = NO_BICS,
   initial,
@@ -520,8 +513,7 @@ function IntakeForm({
   template: Context;
   copilotModels?: Record<string, string[]>;
   bics?: BicsList;
-  caps: Record<string, string>;
-  /** False when the context reply carried no caps: an account that may not see costs. */
+  caps?: Record<string, string>;
   showCosts?: boolean;
   profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
@@ -633,12 +625,12 @@ function IntakeForm({
     contentQueueRef,
   } = useDocumentSelectionState();
 
-  const { run, identity, issuerId, requested, cap, earnings, canRead, checksComplete, newest } =
+  const { run, identity, issuerId, requested, earnings, canRead, checksComplete, newest } =
     intakeRunDetails({
       context,
       customSlug,
       settledSlug,
-      caps,
+      caps: {},
       files,
       copy,
       review,
@@ -1315,16 +1307,13 @@ function IntakeForm({
       );
     let answers = makeAnswers(result, details, await settleIssuerId());
     const noteAt = noteIndex(details, analystNote);
-    // An account that sees no cap shows none and sends none; the service binds it (rule C5).
-    const shownCap = showCosts ? capForPathway(caps, answers.context.run.pathway) : undefined;
+    // The service binds the run limit itself; no X-Shown-Cap header or UI price is sent.
     // The comparison portfolio is settled on the draft first, so the summary's digest covers it.
     await comparison.settle(draft.id);
     await newsPack.settle(draft.id, answers.context.identity.issuer_id);
-    const summary = await getSummary(draft.id, answers, shownCap).catch(
-      async (failure: unknown) => {
-        throw (await idProblem(failure)) ?? refusedField(failure, requested, noteAt) ?? failure;
-      },
-    );
+    const summary = await getSummary(draft.id, answers).catch(async (failure: unknown) => {
+      throw (await idProblem(failure)) ?? refusedField(failure, requested, noteAt) ?? failure;
+    });
     if (signIn) {
       if (!summary.digest)
         throw new Error(
@@ -1335,8 +1324,6 @@ function IntakeForm({
         throw new Error("The run summary did not include the authorized analyst name.");
       answers = { ...answers, submitted_by: authoritativeName };
     }
-    const custom = answers.context.run.pathway === CUSTOM;
-    if (shownCap !== undefined) requireSummaryCap(summary, shownCap, custom);
     if (comparison.files.length > 0 && !summary.reference_portfolio)
       throw new Error(
         "This summary does not cover the comparison portfolio. Select Review run to request a new summary.",
@@ -1358,8 +1345,7 @@ function IntakeForm({
       id: draft.id,
       answers,
       summary,
-      // A custom run is submitted at the cap its summary issued, not the table's ceiling.
-      cap: shownCap === undefined ? "" : reviewedCap(summary, shownCap, custom),
+      cap: "",
       // The file named in each box, for the review to show: shown only, never sent.
       attachmentNames: {
         management_bridge: attachments.management_bridge,
@@ -1425,27 +1411,12 @@ function IntakeForm({
       !review ||
       !approved ||
       !checksComplete ||
-      (mode === "synthetic" && review.summary.synthetic_blocker) ||
-      (mode === "live" && showCosts && !cap)
+      (mode === "synthetic" && review.summary.synthetic_blocker)
     )
       return;
-    if (showCosts && !reviewCapStands(review, caps, run.pathway)) {
-      setReview(undefined);
-      setAccepted(new Set());
-      setApproved(false);
-      setError(
-        "The pathway or spending cap changed after review. Review the run again before submitting.",
-      );
-      return;
-    }
     await withDraft("submit", async () => {
       try {
-        const { run: id } = await submit(
-          review.id,
-          review.answers,
-          review.summary.digest,
-          showCosts ? review.cap : undefined,
-        );
+        const { run: id } = await submit(review.id, review.answers, review.summary.digest);
         submittedRef.current = true;
         navigate(`/run/${encodeURIComponent(id)}`);
       } catch (failure) {
@@ -1619,7 +1590,6 @@ function IntakeForm({
   );
 
   const { title, previous, next } = FORM_STEPS[step];
-  const capText = shownCapText(cap);
   const synthetic = mode === "synthetic";
   // On the Purpose step a card is always selected, so the purpose is chosen from there on.
   const readiness = readinessRows(
@@ -1747,8 +1717,8 @@ function IntakeForm({
     turns,
     model,
     effort,
-    caps,
-    showCosts,
+    caps: {},
+    showCosts: false,
     profiles,
     synthetic,
     rvMatch,
@@ -1876,8 +1846,6 @@ function IntakeForm({
         checksComplete={checksComplete === true}
         busy={busy}
         submitUncertain={submitUncertain}
-        capText={capText}
-        cap={cap}
         synthetic={synthetic}
         view={view}
         folderInput={folderInput}

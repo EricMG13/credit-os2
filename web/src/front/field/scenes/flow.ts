@@ -39,7 +39,13 @@ export function flowDots(d: Dims): Float32Array {
       const knot = q.y0 + (i - (n - 1) / 2) * d.cell * 1.1;
       const thick = n === 1 ? 7 : n < 4 ? 3 : 2;
       const join = n === 1 ? 5 : 2;
-      g.path((f) => [x + f * q.seg, y], 90, thick, 0.95, (f) => phase(x + f * q.seg));
+      g.path(
+        (f) => [x + f * q.seg, y],
+        90,
+        thick,
+        0.95,
+        (f) => phase(x + f * q.seg),
+      );
       if (k < FLOW_COUNTS.length - 1) link(x + q.seg, y, knot, join);
       if (k > 0) link(x - mid, knot, y, join);
     }

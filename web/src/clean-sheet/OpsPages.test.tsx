@@ -360,7 +360,7 @@ describe("NotificationsBell screen notifications", () => {
 });
 
 describe("AdminConsole", () => {
-  it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
+  it("omits pathway USD caps and renders configured models from /connected/context", async () => {
     stubRoutes({
       "/auth/me": () =>
         Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
@@ -384,11 +384,9 @@ describe("AdminConsole", () => {
     const shortcut = await screen.findByRole("link", { name: "RV book settings" });
     expect(shortcut).toHaveClass("min-h-8 text-text-link");
     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
-    expect(await within(caps).findByText("USD 20.00")).toBeVisible();
-    expect(within(caps).getByText("USD 30.00")).toBeVisible();
-    expect(within(caps).getByText("USD 50.00")).toBeVisible();
-    expect(within(caps).getByText("USD 10.00")).toBeVisible();
-    expect(within(caps).getByText("≤ USD 50.00")).toBeVisible();
+    expect((await within(caps).findAllByText("Unavailable")).length).toBeGreaterThanOrEqual(5);
+    expect(within(caps).queryByText(/USD \d/)).toBeNull();
+    expect(within(caps).getByText("Full credit assessment")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
   });
