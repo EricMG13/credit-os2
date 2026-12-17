@@ -111,7 +111,7 @@ function keyFiguresSlot(props: LeadProps): ModuleSlotContent | null {
         span={12}
         label="Key figures"
         title="Key figures"
-        className="cs-mod-card [grid-column:1/-1]"
+        className="cs-mod-card col-span-12"
         table={{
           head: ["Measure", "Period", "Value", "Earlier period", "Earlier value", "Change"],
           endHeading: "Sources",
