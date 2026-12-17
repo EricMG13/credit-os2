@@ -156,6 +156,29 @@ def _check_duplicates(entries: list[Entry]) -> None:
         files.add(folded)
 
 
+def _identity(folder: Path, name: str, entry: str) -> _FileId | None:
+    # A name that breaks the path rule has no identity; load refuses it as path in its turn.
+    try:
+        return _file_path(folder, name, entry)[1]
+    except RegisterRefused:
+        return None
+
+
+def _check_identities(folder: Path, entries: list[Entry]) -> None:
+    texts: set[_FileId] = set()
+    notices: set[_FileId] = set()
+    for entry in entries:
+        text = _identity(folder, entry.file, entry.id)
+        notice = _identity(folder, entry.notice_file, entry.id)
+        clash = text is not None and (text in texts or text in notices or text == notice)
+        if clash or notice in texts:
+            raise RegisterRefused(entry.id, "duplicate")
+        if text is not None:
+            texts.add(text)
+        if notice is not None:
+            notices.add(notice)
+
+
 def _check_approval(entry: Entry, approvals: Mapping[str, tuple[str, str]]) -> None:
     if entry.licence not in APPROVED_LICENCES:
         raise RegisterRefused(entry.id, "licence")
@@ -174,18 +197,13 @@ def _load_text(
     folder: Path,
     entry: Entry,
     seen: dict[Path, bytes],
-    text_ids: set[_FileId],
     notice_paths: dict[_FileId, Path],
 ) -> Text:
     suffixes = (".md", ".txt")
     if not entry.file.endswith(suffixes) or not entry.notice_file.endswith(suffixes):
         raise RegisterRefused(entry.id, "path")
-    path, text_id = _file_path(folder, entry.file, entry.id)
+    path, _ = _file_path(folder, entry.file, entry.id)
     notice_path, notice_id = _file_path(folder, entry.notice_file, entry.id)
-    text_seen = text_id in text_ids or text_id in notice_paths
-    if text_seen or text_id == notice_id or notice_id in text_ids:
-        raise RegisterRefused(entry.id, "duplicate")
-    text_ids.add(text_id)
     raw = _read(path, seen, entry.id)
     if hashlib.sha256(raw).hexdigest() != entry.sha256:
         raise RegisterRefused(entry.id, "hash")
@@ -223,13 +241,13 @@ def load(
     seen: dict[Path, bytes] = {}
     entries = _entries(_read(manifest, seen, ""))
     _check_duplicates(entries)
+    _check_identities(folder, entries)
 
     texts = []
-    text_ids: set[_FileId] = set()
     notice_paths: dict[_FileId, Path] = {}
     for entry in entries:
         _check_approval(entry, approvals)
-        texts.append(_load_text(folder, entry, seen, text_ids, notice_paths))
+        texts.append(_load_text(folder, entry, seen, notice_paths))
     _check_inventory(folder, seen)
     return Register(tuple(texts))
 
