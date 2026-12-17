@@ -49,7 +49,15 @@ def test_action_bias_table_is_the_spec_table():
 
 @pytest.mark.parametrize(
     "value",
-    ["Watchlist", "Requires More Work", "Add Exposure", "core hold", "Core Hold.", " Core Hold", ""],
+    [
+        "Watchlist",
+        "Requires More Work",
+        "Add Exposure",
+        "core hold",
+        "Core Hold.",
+        " Core Hold",
+        "",
+    ],
 )
 def test_values_with_no_direction(value):
     from deploy_workflow.iq.direction import model_direction
@@ -73,9 +81,7 @@ def test_only_the_action_bias_label_maps(call):
 
 
 def test_6_2_example_modest_uw_against_core_hold():
-    assert compare("Modest UW", ModelCall("Action bias", "Core Hold")) == Differs(
-        "UW", "Core Hold"
-    )
+    assert compare("Modest UW", ModelCall("Action bias", "Core Hold")) == Differs("UW", "Core Hold")
 
 
 def test_6_2_example_watchlist():
@@ -148,9 +154,12 @@ def test_direction_reads_no_computed_proposal():
 
     path = Path(__file__).parents[1] / "src/deploy_workflow/iq/direction.py"
     tree = ast.parse(path.read_text())
-    imports = [
-        (node.module, tuple(alias.name for alias in node.names))
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("deploy_workflow")
-    ]
+    imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert all(not alias.name.startswith("deploy_workflow") for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            if node.module and node.module.startswith("deploy_workflow"):
+                imports.append((node.module, tuple(alias.name for alias in node.names)))
     assert imports == [("deploy_workflow.recommendation", ("RECOMMENDATION_NAMES",))]

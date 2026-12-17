@@ -1,7 +1,7 @@
 import inspect
 import traceback
 from dataclasses import dataclass
-from itertools import permutations
+from typing import get_protocol_members
 
 import pytest
 from hypothesis import given, settings, strategies as st
@@ -26,8 +26,9 @@ def _followers(result):
 
 
 def _latest_pair():
-    return Row(7, 1, author_id=1, grade="Modest UW", committed_at="2026-12-16T10:00:00+00:00"), Row(
-        9, 1, author_id=2, grade="MW", committed_at="2026-12-16T11:00:00+00:00"
+    return (
+        Row(7, 1, author_id=1, grade="Modest UW", committed_at="2026-12-16T10:00:00+00:00"),
+        Row(9, 1, author_id=2, grade="MW", committed_at="2026-12-16T11:00:00+00:00"),
     )
 
 
@@ -59,22 +60,38 @@ def test_withdrawal_passes_the_lead():
 
 def test_disabled_author_still_leads():
     assert len(inspect.signature(leading).parameters) == 1
-    assert {name for name, value in RecommendationRow.__dict__.items() if isinstance(value, property)} == {
-        "id", "topic_id", "kind", "author_id", "grade", "state", "label", "committed_at"
+    members = get_protocol_members(RecommendationRow)
+    assert members == {
+        "id",
+        "topic_id",
+        "kind",
+        "author_id",
+        "grade",
+        "state",
+        "label",
+        "committed_at",
     }
+    assert all(isinstance(vars(RecommendationRow)[name], property) for name in members)
     a, b = _latest_pair()
     assert leading([a, b]).leader.id == 9
 
 
 def test_older_and_missing_run_change_no_leader():
     a, b = _latest_pair()
-    assert not hasattr(a, "run")
+    assert "run" not in get_protocol_members(RecommendationRow)
     assert leading([a, b]).leader.id == 9
 
 
 def test_private_label_never_leads():
     a, b = _latest_pair()
-    private = Row(11, 1, author_id=3, grade="Strong OW", label="private", committed_at="2026-12-16T12:00:00+00:00")
+    private = Row(
+        11,
+        1,
+        author_id=3,
+        grade="Strong OW",
+        label="private",
+        committed_at="2026-12-16T12:00:00+00:00",
+    )
     result = leading([a, b, private])
     assert result.leader.id == 9
     assert _followers(result) == [(7, 1, "Modest UW", False)]
@@ -96,7 +113,12 @@ def test_no_rows_is_none():
 
 
 def test_follower_agrees_by_direction():
-    result = leading([Row(7, 1, grade="Modest OW"), Row(9, 1, grade="Strong OW", committed_at="2026-12-16T11:00:00+00:00")])
+    result = leading(
+        [
+            Row(7, 1, grade="Modest OW"),
+            Row(9, 1, grade="Strong OW", committed_at="2026-12-16T11:00:00+00:00"),
+        ]
+    )
     assert _followers(result) == [(7, 1, "Modest OW", True)]
 
 
@@ -109,22 +131,30 @@ def test_followers_keep_the_order():
     ]
     result = leading(rows)
     assert result.leader.id == 9
-    assert _followers(result) == [(8, 3, "MW", True), (7, 1, "Modest UW", False), (5, 3, "Strong UW", False)]
+    assert _followers(result) == [
+        (8, 3, "MW", True),
+        (7, 1, "Modest UW", False),
+        (5, 3, "Strong UW", False),
+    ]
 
 
 def test_order_is_by_instant_not_by_text():
-    result = leading([
-        Row(7, 1, committed_at="2026-12-16T12:30:00+02:00"),
-        Row(9, 1, committed_at="2026-12-16T11:00:00+00:00"),
-    ])
+    result = leading(
+        [
+            Row(7, 1, committed_at="2026-12-16T12:30:00+02:00"),
+            Row(9, 1, committed_at="2026-12-16T11:00:00+00:00"),
+        ]
+    )
     assert result.leader.id == 9
 
 
 def test_microseconds_order_as_instants():
-    result = leading([
-        Row(9, 1, committed_at="2026-12-16T10:00:00+00:00"),
-        Row(7, 1, committed_at="2026-12-16T10:00:00.000001+00:00"),
-    ])
+    result = leading(
+        [
+            Row(9, 1, committed_at="2026-12-16T10:00:00+00:00"),
+            Row(7, 1, committed_at="2026-12-16T10:00:00.000001+00:00"),
+        ]
+    )
     assert result.leader.id == 7
 
 
@@ -155,7 +185,7 @@ def test_candidate_with_a_bad_grade_is_a_value_error(grade):
 def test_candidates_of_two_topics_are_a_value_error():
     a, b = _latest_pair()
     with pytest.raises(ValueError):
-        leading([a, Row(**{**b.__dict__, "topic_id": 2})])
+        leading([Row(**{**a.__dict__, "topic_id": 2}), b])
     note = Row(3, 2, kind="note", grade=None)
     assert leading([a, b, note]).leader.id == 9
 
@@ -163,10 +193,21 @@ def test_candidates_of_two_topics_are_a_value_error():
 @settings(max_examples=200)
 @given(
     data=st.data(),
-    kinds=st.lists(st.sampled_from(["recommendation", "note", "research", "reviewed"]), min_size=0, max_size=8),
+    kinds=st.lists(
+        st.sampled_from(["recommendation", "note", "research", "reviewed"]),
+        min_size=0,
+        max_size=8,
+    ),
 )
 def test_input_order_is_irrelevant(data, kinds):
-    grades = ["Strong OW", "Modest OW", "MW", "Modest UW", "Strong UW"]
+    grade_directions = {
+        "Strong OW": "OW",
+        "Modest OW": "OW",
+        "MW": "MW",
+        "Modest UW": "UW",
+        "Strong UW": "UW",
+    }
+    grades = list(grade_directions)
     rows = [
         Row(
             index + 1,
@@ -183,11 +224,18 @@ def test_input_order_is_irrelevant(data, kinds):
     expected = leading(rows)
     shuffled = list(data.draw(st.permutations(rows)))
     assert leading(shuffled) == expected
-    candidates = [row for row in rows if row.kind == "recommendation" and row.state == "published" and row.label == "public"]
+    candidates = [
+        row
+        for row in rows
+        if row.kind == "recommendation" and row.state == "published" and row.label == "public"
+    ]
     ordered = sorted(candidates, key=lambda row: (row.committed_at, row.id), reverse=True)
     if ordered:
         assert expected is not None
         assert expected.leader == ordered[0]
         assert [f.row for f in expected.others] == ordered[1:]
+        leader_direction = grade_directions[ordered[0].grade]
+        for follower in expected.others:
+            assert follower.agrees == (grade_directions[follower.row.grade] == leader_direction)
     else:
         assert expected is None

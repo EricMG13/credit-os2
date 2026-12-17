@@ -50,8 +50,8 @@ class Leading:
 def _instant(row: RecommendationRow) -> datetime:
     try:
         instant = datetime.fromisoformat(row.committed_at)
-    except ValueError as exc:
-        raise ValueError(f"Recommendation row {row.id} has an unreadable committed_at") from exc
+    except ValueError:
+        raise ValueError(f"Recommendation row {row.id} has an unreadable committed_at") from None
     if instant.tzinfo is None or instant.utcoffset() is None:
         raise ValueError(f"Recommendation row {row.id} has an unreadable committed_at")
     return instant
@@ -82,7 +82,5 @@ def leading(rows: Iterable[RecommendationRow]) -> Leading | None:
     ordered = sorted(candidates, key=lambda row: (_instant(row), row.id), reverse=True)
     leader = ordered[0]
     leader_direction = _direction(leader)
-    followers = tuple(
-        Follower(row, _direction(row) == leader_direction) for row in ordered[1:]
-    )
+    followers = tuple(Follower(row, _direction(row) == leader_direction) for row in ordered[1:])
     return Leading(leader, followers)

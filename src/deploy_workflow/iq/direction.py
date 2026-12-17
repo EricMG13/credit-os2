@@ -73,9 +73,11 @@ def model_direction(call: ModelCall | None) -> Direction | None:
 def compare(leader_grade: str, call: ModelCall | None) -> NoModelCall | Agrees | Differs:
     """Compare directions, preserving the model's written value in a disagreement."""
     analyst = grade_direction(leader_grade)
-    model = model_direction(call)
+    if call is None or call.label != ACTION_BIAS_LABEL:
+        return NoModelCall()
+    model = ACTION_BIAS_DIRECTIONS.get(call.value)
     if model is None:
         return NoModelCall()
     if analyst == model:
         return Agrees(analyst)
-    return Differs(analyst, call.value if call is not None else "")
+    return Differs(analyst, call.value)
