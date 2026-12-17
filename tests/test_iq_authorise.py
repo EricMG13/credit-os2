@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import fields
 from datetime import UTC, datetime
 from inspect import getsource
+from io import StringIO
 from unittest.mock import Mock
 
 import pytest
@@ -375,6 +376,46 @@ def test_a_failed_notice_write_sends_nothing(db, caplog):
     (record,) = caplog.records
     assert record.levelname == "ERROR"
     assert "OperationalError" in record.getMessage() and "Example P covenant" not in caplog.text
+
+
+def test_a_failing_log_handler_never_prints_the_notice_sentence(db, capsys, monkeypatch):
+    private_text = "Example Q covenant reset"
+    query = _query("web_search", {"query": private_text})
+
+    def notify(conn, turn, sentence):
+        raise RuntimeError(f"notice failed for {sentence}")
+
+    logger = logging.getLogger("deploy_workflow.iq.outbound")
+    with StringIO() as stream:
+        handler = logging.StreamHandler(stream)
+    monkeypatch.setattr(logging, "raiseExceptions", True)
+    logger.addHandler(handler)
+    try:
+        policy = iq.Policy(iq.Guard(), notify)
+        _refuses("not_recorded", _authorise, db, query, policy=policy, session=2)
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+
+    stderr = capsys.readouterr().err
+    assert _rows(db) == _notices(db) == []
+    assert "--- Logging error ---" in stderr
+    assert f"Web search: {private_text}" not in stderr
+    assert private_text not in stderr
+
+
+def test_a_notice_writer_that_writes_no_row_never_authorises(db):
+    def notify(conn, turn, sentence):
+        _notify(conn, iq.Turn(turn.session_id, turn.message_id, "no-such-key"), sentence)
+
+    query = _query("web_search", SEARCH)
+    _refuses("not_recorded", _authorise, db, query, policy=iq.Policy(iq.Guard(), notify))
+    assert _rows(db) == _notices(db) == []
+    assert not db.in_transaction
+
+    saved = _authorise(db, query, policy=iq.Policy(iq.Guard(), _notify))
+    assert [(row["id"], row["outcome"]) for row in _rows(db)] == [(saved, "allowed")]
+    assert list(map(tuple, _notices(db))) == [(saved, "Web search: Example P covenant")]
 
 
 def test_outbound_log_is_append_only_and_constrained(db):
