@@ -30,7 +30,8 @@ it("requires five comparable issuers for an opt-in clipped fit and exposes exact
   expect(screen.getByText("Requires at least 5 issuers")).toBeVisible();
   rerender(view(rows));
   const trigger = button(/OLS fit Trace$/u);
-  expect(trigger).toHaveTextContent(/computed.*R²: 0.50 · n = 5/);
+  expect(trigger).toHaveTextContent(/^R²: 0\.50 · n = 5 · OLS fit Trace$/u);
+  expect(within(trigger).queryByText("computed")).toBeNull();
   fireEvent.click(trigger);
   expect(screen.getByText("Slope -1/5 · Intercept 4/5")).toBeVisible();
   expect(screen.getByText(/Issuer 1.*2\/5 bps above line/)).toBeVisible();
