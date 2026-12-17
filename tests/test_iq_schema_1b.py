@@ -104,7 +104,7 @@ def _tables(db: sqlite3.Connection) -> set[str]:
 def _insert(
     db: sqlite3.Connection,
     table: str,
-    row: Mapping[str, str | int | None],
+    row: Mapping[str, bytes | str | int | None],
     *,
     replace: bool = False,
 ) -> None:
@@ -168,6 +168,7 @@ def test_identity_and_label_columns_are_not_null(db: sqlite3.Connection) -> None
 
 
 def test_a_replacing_insert_keeps_the_first_row(db: sqlite3.Connection) -> None:
+    assert db.execute("PRAGMA recursive_triggers").fetchone()[0] == 0
     replacements: dict[str, tuple[dict[str, str | int], ...]] = {
         "memory_revs": ({"text": "new text"},),
         "outbound_log": ({"call_key": "call-2"}, {"id": 2, "query": "new query"}),
@@ -196,8 +197,9 @@ def test_create_all_runs_in_the_callers_transaction() -> None:
 
 def test_sec_files_origin_is_json_and_unique_by_name(db: sqlite3.Connection) -> None:
     first = _ROWS["sec_files"]
-    with pytest.raises(sqlite3.IntegrityError):
-        _insert(db, "sec_files", {**first, "origin": "not JSON"})
+    for origin in ("not JSON", '{"form":"10-K"}', '{"name":null}', "[]", b'{"name":"a.htm"}'):
+        with pytest.raises(sqlite3.IntegrityError):
+            _insert(db, "sec_files", {**first, "origin": origin})
     _insert(db, "sec_files", first)
     other = {**first, "id": 2, "origin": '{"name":"example-10k.htm","form":"10-K"}'}
     with pytest.raises(sqlite3.IntegrityError):
@@ -205,6 +207,38 @@ def test_sec_files_origin_is_json_and_unique_by_name(db: sqlite3.Connection) -> 
     _insert(db, "sec_files", {**other, "session_id": 11})
     rows = db.execute("SELECT id, session_id FROM sec_files ORDER BY id")
     assert [tuple(row) for row in rows] == [(1, 10), (2, 11)]
+
+
+def test_mcp_server_allows_only_an_audited_removal(db: sqlite3.Connection) -> None:
+    first = _ROWS["mcp_servers"]
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert(db, "mcp_servers", {**first, "removed_reason": "Example reason"})
+    _insert(db, "mcp_servers", first)
+    audit = "removed_by = 3, removed_at = :now, removed_reason = 'Example reason'"
+    removal = f"state = 'removed', rev = 2, {audit}"
+    for assignment in (
+        f"{removal}, host = 'other.example.test'",
+        f"{removal}, approved_by = 3",
+        f"{removal}, approved_at = '2026-12-17T09:01:00+00:00'",
+        f"state = 'removed', rev = 0, {audit}",
+        "state = 'removed', rev = 2",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(f"UPDATE mcp_servers SET {assignment} WHERE id = 1", {"now": _NOW})
+        assert dict(db.execute("SELECT * FROM mcp_servers").fetchone()) == first
+
+    db.execute(f"UPDATE mcp_servers SET {removal} WHERE id = 1", {"now": _NOW})
+    removed = {
+        **first,
+        "state": "removed",
+        "rev": 2,
+        "removed_by": 3,
+        "removed_at": _NOW,
+        "removed_reason": "Example reason",
+    }
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("UPDATE mcp_servers SET removed_by = 4, removed_reason = 'Rewritten' WHERE id = 1")
+    assert dict(db.execute("SELECT * FROM mcp_servers").fetchone()) == removed
 
 
 def _raise_with_query(cause: ValueError) -> NoReturn:
@@ -222,6 +256,7 @@ def test_error_frames_logs_type_and_frames_only() -> None:
         try:
             raise ValueError(f"chained cause {url}")
         except ValueError as cause:
+            caller_line = inspect.stack(context=0)[0].lineno + 1
             _raise_with_query(cause)
     except RuntimeError as error:
         safelog.error_frames(logger, "outbound write", error)
@@ -232,6 +267,7 @@ def test_error_frames_logs_type_and_frames_only() -> None:
     assert "RuntimeError" in record
     line = inspect.getsourcelines(_raise_with_query)[1] + 1
     assert f"{__file__}:{line} in _raise_with_query" in record
+    assert f"{__file__}:{caller_line} in test_error_frames_logs_type_and_frames_only" in record
     assert url not in record
     assert "Example" not in record
     assert "chained cause" not in record

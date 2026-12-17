@@ -189,7 +189,12 @@ END;
 CREATE TABLE sec_files (
     id INTEGER PRIMARY KEY NOT NULL,
     session_id INTEGER NOT NULL,
-    origin TEXT NOT NULL CHECK (json_valid(origin))
+    origin TEXT NOT NULL CHECK (
+        CASE WHEN typeof(origin) = 'text' AND json_valid(origin)
+            THEN json_type(origin, '$.name') IS 'text'
+            ELSE 0
+        END
+    )
 );
 """,
         """
@@ -225,7 +230,11 @@ CREATE TABLE mcp_servers (
     approved_at TEXT NOT NULL,
     removed_by INTEGER,
     removed_at TEXT,
-    removed_reason TEXT
+    removed_reason TEXT,
+    CHECK (
+        state <> 'approved'
+        OR (removed_by IS NULL AND removed_at IS NULL AND removed_reason IS NULL)
+    )
 );
 """,
         """
@@ -238,8 +247,11 @@ END;
         # An UPDATE OR REPLACE must not be able to evict another server either.
         refuse_update="""
     NEW.id IS NOT OLD.id OR NEW.name IS NOT OLD.name OR NEW.url IS NOT OLD.url
-    OR NEW.label IS NOT OLD.label
-    OR (NEW.state IS NOT OLD.state AND NOT (OLD.state = 'approved' AND NEW.state = 'removed'))
+    OR NEW.host IS NOT OLD.host OR NEW.label IS NOT OLD.label
+    OR NEW.approved_by IS NOT OLD.approved_by OR NEW.approved_at IS NOT OLD.approved_at
+    OR OLD.state IS NOT 'approved' OR NEW.state IS NOT 'removed'
+    OR NEW.rev IS NOT (OLD.rev + 1)
+    OR NEW.removed_by IS NULL OR NEW.removed_at IS NULL OR NEW.removed_reason IS NULL
         """.strip(),
     ),
     "drafts": _table(
@@ -267,7 +279,9 @@ END;
     ),
 }
 
-TABLES: Mapping[str, str] = {name: "\n".join(statements) for name, statements in _STATEMENTS.items()}
+TABLES: Mapping[str, str] = {
+    name: "\n".join(statements) for name, statements in _STATEMENTS.items()
+}
 
 
 def create_all(db: sqlite3.Connection) -> None:
