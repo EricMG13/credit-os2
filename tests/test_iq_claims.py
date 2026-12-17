@@ -300,6 +300,17 @@ def test_result_must_read_as_a_number():
         _claim(replace(P1, result=result), "unresolved", "not_numeric", others=(C1,))
 
 
+def test_result_with_non_ascii_digits_is_not_numeric():
+    for value, result in (("6.2", "٦.٢"), ("6.2", "６.２"), ("4", "৪")):
+        _claim(
+            replace(P1, result=result),
+            "unresolved",
+            "not_numeric",
+            others=(replace(C1, value=value),),
+            resolver=_wrong_row(value=value),
+        )
+
+
 def _q(operands, periods, result):
     return Derived(
         "q", "quotient", operands, "Example P", "revenue", periods, "test multiple", result
@@ -610,6 +621,11 @@ def test_binding_digest_refuses_a_label_and_audience_that_disagree():
             binding_digest(**(BINDING | {"label": label, "audience": audience}))
     with pytest.raises(ValueError):
         binding_digest(**(BINDING | {"kind": ""}))
+
+
+def test_binding_digest_refuses_bare_text_destinations():
+    with pytest.raises(ValueError):
+        binding_digest(**(BINDING | {"destinations": "signed-sheets"}))
 
 
 # Fix round 1
