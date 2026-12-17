@@ -222,6 +222,41 @@ def test_activity_omits_the_causal_module_for_a_legacy_stop(tmp_path):
     assert "stopped_module" not in reply(layout, "ended").body
 
 
+@pytest.mark.parametrize("audit_accepted", [False, True])
+def test_legacy_checker_stop_preserves_ambiguity_from_a_hidden_audit(tmp_path, audit_accepted):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    directory = layout.runs / "ended"
+    audit = "CP-5QL1"
+    events = [
+        {"event": "launch_started"},
+        {"event": "module_started", "module": "CP-0"},
+        {"event": "module_accepted", "module": "CP-0"},
+        {"event": "module_started", "module": "CP-1"},
+        {"event": "module_accepted", "module": "CP-1"},
+        {"event": "module_started", "module": audit},
+        {"event": "module_started", "module": "CP-2"},
+    ]
+    if audit_accepted:
+        events.append({"event": "module_accepted", "module": audit})
+    # A pre-attribution launcher omitted the field. The current event writer would add it.
+    events.append({"event": "stopped", "reason": "checker"})
+    raw = "".join(
+        json.dumps({"at": f"2026-11-17T08:02:{second:02d}Z", **event}) + "\n"
+        for second, event in enumerate(events)
+    )
+    (directory / EVENTS).write_text(raw, encoding="utf-8")
+
+    body = reply(layout, "ended").body
+    assert ["CP-2", "stopped"] in body["modules"]
+    assert all(code != audit for code, _ in body["modules"])
+    assert all(event.get("module") != audit for event in body["events"])
+    if audit_accepted:
+        assert "stopped_module" not in body
+    else:
+        assert body["stopped_module"] is None
+
+
 @pytest.mark.parametrize("code", [2, 3221225786, -9, -1073741510])
 def test_a_launcher_exit_reaches_the_page_in_the_readers_words(tmp_path, code):
     """The stored text is what ``runs.outcome`` writes, so a signal-killed launcher (a negative
