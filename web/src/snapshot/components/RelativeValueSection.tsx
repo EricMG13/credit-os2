@@ -3,6 +3,7 @@
 import { useContext, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import {
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -39,6 +40,10 @@ import { orDash } from "./Panel";
 import { TraceButton, TraceContext } from "./TraceButton";
 
 type Row = SnapshotPayload["relativeValue"]["peerRows"][number];
+const MATURITY_AXIS = "Maturity";
+const SPREAD_AXIS = "3Y DM (bps)";
+const ISSUER_MARK = "diamond";
+const PEER_MARK = "circle";
 const SHOWN = 10;
 const SLOTS = ["Ratings", "Maturity", "Margin", "3Y DM"] as const;
 const SLOT_META: Record<(typeof SLOTS)[number], readonly [RvField, string]> = {
@@ -228,24 +233,51 @@ export function RelativeValueSection({
                   <XAxis
                     type="number"
                     dataKey="x"
-                    name="Maturity"
+                    name={MATURITY_AXIS}
                     domain={["dataMin - 1", "dataMax + 1"]}
                     tick={AXIS}
                     tickFormatter={String}
                     padding={{ left: 20, right: 20 }}
+                    height={44}
+                    label={{ value: MATURITY_AXIS, position: "insideBottom", offset: 4, ...AXIS }}
                   />
-                  <YAxis type="number" dataKey="y" name="3Y DM (bps)" tick={AXIS} width={44} />
+                  <YAxis
+                    type="number"
+                    dataKey="y"
+                    name={SPREAD_AXIS}
+                    tick={AXIS}
+                    width={64}
+                    label={{
+                      value: SPREAD_AXIS,
+                      angle: -90,
+                      position: "insideLeft",
+                      offset: 10,
+                      textAnchor: "middle",
+                      ...AXIS,
+                    }}
+                  />
                   <Tooltip />
+                  <Legend
+                    verticalAlign="top"
+                    iconSize={12}
+                    formatter={(name: string) => (
+                      <span className="text-xs text-text-secondary">{name}</span>
+                    )}
+                  />
                   <Scatter
                     name="Issuer"
                     data={issuer}
                     fill="var(--color-chart-1)"
+                    shape={ISSUER_MARK}
+                    legendType={ISSUER_MARK}
                     isAnimationActive={false}
                   />
                   <Scatter
                     name="Peers"
                     data={others}
                     fill="var(--color-chart-2)"
+                    shape={PEER_MARK}
+                    legendType={PEER_MARK}
                     isAnimationActive={false}
                   />
                 </ScatterChart>
@@ -261,7 +293,7 @@ export function RelativeValueSection({
           plotted ? (
             <DataTable
               caption="3Y DM by maturity"
-              head={["Name", "Maturity", "3Y DM (bps)"]}
+              head={["Name", MATURITY_AXIS, SPREAD_AXIS]}
               rows={[
                 ...issuer.map((p) => ["Issuer: " + p.name, String(p.x), fmtNum(p.y)]),
                 ...others.map((p) => [p.name, String(p.x), fmtNum(p.y)]),
