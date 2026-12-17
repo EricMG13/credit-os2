@@ -3,26 +3,31 @@
 from __future__ import annotations
 
 import decimal
+import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import reduce
 from itertools import chain, groupby
-from typing import Literal
-from typing import Any
+from typing import Any, Literal
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
-from deploy_workflow.model.budget import BudgetError, exact_sum
 from deploy_workflow.model import copilot
-from deploy_workflow.model.turn import dump_json, load_json
+from deploy_workflow.model.budget import BudgetError
 from deploy_workflow.model.pricing import money_text
+from deploy_workflow.model.turn import dump_json, load_json
 
 BUDGET = "monthly budget"
 ABOVE_HOLD = "charge above its hold"
 TOO_LONG = "too long for its model"
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
+_UNKEYED_UNATTRIBUTED = "chat_unkeyed_unattributed"
+_LOG = logging.getLogger(__name__)
+
+Recorded = Literal["charge", "counted", "replay", "late", "reopened", "unattributed"]
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,27 @@ def _stop(row: sqlite3.Row) -> Stop:
     )
 
 
+def _add_money(left: Decimal, right: Decimal) -> Decimal:
+    left_exponent = left.as_tuple().exponent
+    right_exponent = right.as_tuple().exponent
+    if not isinstance(left_exponent, int) or not isinstance(right_exponent, int):
+        raise BudgetError("money sum not exact")
+    # Cover both operands' decimal places and one possible carry digit.
+    highest_place = max(left.adjusted(), right.adjusted())
+    lowest_place = min(left_exponent, right_exponent)
+    context = decimal.Context(
+        prec=highest_place - lowest_place + 2,
+        Emin=decimal.MIN_EMIN,
+        Emax=decimal.MAX_EMAX,
+        traps=[decimal.InvalidOperation, decimal.Overflow, decimal.Inexact, decimal.Rounded],
+    )
+    return context.add(left, right)
+
+
+def _sum_money(amounts: Iterable[Decimal]) -> Decimal:
+    return reduce(_add_money, amounts, Decimal(0))
+
+
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
         """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd
@@ -172,8 +198,116 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
             yield Decimal(settled)
             continue
         amounts = (row["charge_usd"] for row in chain((first,), group))
-        charged = exact_sum(Decimal(amount) for amount in amounts if amount is not None)
+        charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
         yield max(Decimal(first["usd"]), charged)
+
+
+def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decimal:
+    rows = db.execute(
+        "SELECT usd FROM charges WHERE hold_id = ? AND late = ? AND usd IS NOT NULL",
+        (hold_id, late),
+    )
+    return _sum_money(Decimal(row[0]) for row in rows)
+
+
+def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = db.execute(
+        """SELECT h.id, h.account_id, h.month, h.usd, h.state AS hold_state, h.first_settled_at,
+                  m.id AS message_id, m.state AS message_state, m.session_id
+           FROM sessions AS s JOIN messages AS m
+               ON m.session_id = s.id AND m.generation = s.generation
+           JOIN holds AS h ON h.id = m.hold_id AND h.message_id = m.id
+           WHERE s.id = ? AND s.generation = ? AND m.state <> 'saved'""",
+        (session_id, generation),
+    ).fetchone()
+    return row
+
+
+def _sqlite_token_count(count: int | None) -> int | None:
+    return count if count is not None and 0 <= count <= _MAX_SQLITE_INTEGER else None
+
+
+def _insert_charge(
+    db: sqlite3.Connection,
+    session_id: str,
+    usage: Usage,
+    at: str,
+    posting: tuple[int, bool, str | None] | None = None,
+) -> None:
+    hold_id, late, month = posting if posting is not None else (None, False, None)
+    nano = usage.nano_aiu
+    db.execute(
+        """INSERT INTO charges (session_id, hold_id, request_id, nano_aiu, usd, input_tokens,
+                                output_tokens, finish, reported_at, late, month)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            session_id,
+            hold_id,
+            usage.request_id,
+            str(nano) if nano is not None and nano >= 0 else None,
+            money_text(usage.usd) if usage.usd is not None else None,
+            _sqlite_token_count(usage.input_tokens),
+            _sqlite_token_count(usage.output_tokens),
+            usage.finish,
+            at,
+            late,
+            month,
+        ),
+    )
+
+
+def _unkeyed_unattributed(db: sqlite3.Connection) -> int:
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (_UNKEYED_UNATTRIBUTED,)).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _record_unattributed(db: sqlite3.Connection, session_id: str, usage: Usage, at: str) -> None:
+    if usage.request_id:
+        _insert_charge(db, session_id, usage, at)
+    else:
+        # Keep a durable count without making up an identifier or a charge.
+        chat.session(db, session_id)
+        db.execute(
+            """INSERT INTO meta (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+            (_UNKEYED_UNATTRIBUTED, str(_unkeyed_unattributed(db) + 1)),
+        )
+    _LOG.warning("IQ usage unattributed for session %s", session_id)
+
+
+def _count_message_usage(db: sqlite3.Connection, target: sqlite3.Row, usage: Usage) -> None:
+    unkeyed = not usage.request_id
+    if target["message_state"] in ("sending", "streaming"):
+        db.execute(
+            """UPDATE messages SET usage_events = usage_events + 1,
+                      unkeyed_usage = unkeyed_usage + ?, last_finish = ?
+               WHERE id = ?""",
+            (unkeyed, usage.finish, target["message_id"]),
+        )
+    elif unkeyed:
+        db.execute(
+            "UPDATE messages SET unkeyed_usage = unkeyed_usage + 1 WHERE id = ?",
+            (target["message_id"],),
+        )
+
+
+def _open_stop(
+    db: sqlite3.Connection,
+    account_id: int,
+    cause: str,
+    month: str | None,
+    at: str,
+) -> None:
+    db.execute(
+        """INSERT INTO stops (account_id, cause, month, opened_at, state)
+           SELECT :account, :cause, :month, :at, 'open'
+           WHERE NOT EXISTS (
+               SELECT 1 FROM stops
+               WHERE account_id = :account AND cause = :cause AND month IS :month
+                   AND state = 'open'
+           )""",
+        {"account": account_id, "cause": cause, "month": month, "at": at},
+    )
 
 
 class Spend:
@@ -253,7 +387,92 @@ class Spend:
             (account_id, month),
         )
         late_amounts = (Decimal(row[0]) for row in late)
-        return exact_sum(chain(_hold_amounts(db, account_id, month), late_amounts))
+        return _sum_money(chain(_hold_amounts(db, account_id, month), late_amounts))
+
+    def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
+        """Read the hold's charge total, including its late postings."""
+        row = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        if row is None:
+            raise chat.Missing("Hold not found.")
+        settled = Decimal(row[0]) if row[0] is not None else Decimal(0)
+        early = _charge_amount(db, hold_id, late=False)
+        return _add_money(max(settled, early), _charge_amount(db, hold_id, late=True))
+
+    def unattributed(self, db: sqlite3.Connection) -> int:
+        """Count usage that could not be assigned to a hold."""
+        (keyed,) = db.execute("SELECT count(*) FROM charges WHERE hold_id IS NULL").fetchone()
+        return int(keyed) + _unkeyed_unattributed(db)
+
+    def record_usage(
+        self,
+        db: sqlite3.Connection,
+        session_id: str,
+        usage: Usage,
+        *,
+        generation: int,
+        now: datetime,
+    ) -> Recorded:
+        """Record one usage event inside the caller's write transaction."""
+        if usage.request_id and db.execute(
+            "SELECT 1 FROM charges WHERE session_id = ? AND request_id = ?",
+            (session_id, usage.request_id),
+        ).fetchone():
+            return "replay"
+        if usage.usd is not None and not isinstance(usage.usd, Decimal):
+            raise TypeError("The charge must be a Decimal.")
+        at = utc_text(now)
+        with chat._savepoint(db):
+            target = _usage_target(db, session_id, generation)
+            if target is None:
+                _record_unattributed(db, session_id, usage, at)
+                return "unattributed"
+            return self._record_attributed(db, target, usage, at)
+
+    def _record_attributed(
+        self, db: sqlite3.Connection, target: sqlite3.Row, usage: Usage, at: str
+    ) -> Recorded:
+        keyed = bool(usage.request_id)
+        priced = keyed and usage.usd is not None
+        late = priced and target["first_settled_at"] is not None
+        reopen = target["hold_state"] == "settled" and not priced
+        restore = target["hold_state"] == "released" and keyed
+        _count_message_usage(db, target, usage)
+        if not (keyed or reopen):
+            return "counted"
+
+        # One event can change one month: the hold's month or the late posting's month.
+        month = at[:7] if late else target["month"]
+        before = self.month_total(db, target["account_id"], month)
+        if keyed:
+            posting = (target["id"], late, month if priced else None)
+            _insert_charge(db, target["session_id"], usage, at, posting)
+        if reopen or restore:
+            db.execute(
+                "UPDATE holds SET state = 'unknown', settled_usd = NULL WHERE id = ?",
+                (target["id"],),
+            )
+        self._check_charge(db, target, at, (month, before))
+        if reopen:
+            return "reopened"
+        return "late" if late else "charge"
+
+    def _check_charge(
+        self,
+        db: sqlite3.Connection,
+        target: sqlite3.Row,
+        at: str,
+        previous: tuple[str, Decimal],
+    ) -> None:
+        account_id = target["account_id"]
+        if self.cumulative(db, target["id"]) > Decimal(target["usd"]):
+            _open_stop(db, account_id, ABOVE_HOLD, None, at)
+
+        month, before = previous
+        budget = self.budget(db, account_id, month)
+        if budget is not None:
+            after = self.month_total(db, account_id, month)
+            if after > before and after >= budget[0]:
+                _open_stop(db, account_id, BUDGET, month, at)
 
     def open_stops(self, db: sqlite3.Connection, account_id: int | None = None) -> tuple[Stop, ...]:
         rows = db.execute(
@@ -282,22 +501,7 @@ class Spend:
         if budget is None:
             return BUDGET
         total = self.month_total(db, account_id, month)
-        total_exponent = total.as_tuple().exponent
-        hold_exponent = amount.as_tuple().exponent
-        if not isinstance(total_exponent, int) or not isinstance(hold_exponent, int):
-            raise BudgetError("money sum not exact")
-        # Cover the full range of decimal places in both amounts, plus a carry digit.
-        highest_place = max(total.adjusted(), amount.adjusted())
-        lowest_place = min(total_exponent, hold_exponent)
-        context = decimal.Context(
-            prec=highest_place - lowest_place + 2,
-            Emin=decimal.MIN_EMIN,
-            Emax=decimal.MAX_EMAX,
-            traps=[decimal.InvalidOperation, decimal.Overflow, decimal.Inexact, decimal.Rounded],
-        )
-        with decimal.localcontext(context):
-            total_with_hold = total + amount
-        if total_with_hold > budget[0]:
+        if _add_money(total, amount) > budget[0]:
             return BUDGET
         return None
 
