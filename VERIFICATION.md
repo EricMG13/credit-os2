@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — W3 front-page explainer (#793)
+
+- The owner approved landing W3 through #793 under a 2,900-line cap and updating the AI chapter to say “Approve the run summary.” The Start Run ruling supplies the pathway, modules and Submit wording.
+- Combined review passed on application tree `8d6e5475a96584c68c15a57e5cf81999a3649b8b` against base `d6066574`. The [landing checklist](https://github.com/EricMG13/credit-os2/pull/793) records the branded browser captures, timing comparison and affected gates.
+- **Not verified:** The weekly full repository suite and browser configurations outside the scoped proof.
+
 ## 2026-12-17 — Parallel host driver (#937)
 
 - S2, S3, S4a, S4b and width two combine #862, #866, #898, #899 and #904. The source PRs carry the per-slice writer and review ledger. The owner approved up to 4,050 changed lines for the integrated stack.
@@ -985,13 +991,7 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Real-data scope:** `tests/test_credit_snapshot_retained_tdg.py` and the retained page in `proof:snapshot` assemble retained FY2024 TransDigm handoffs (`CP-0`, `CP-1`, `CP-2`, `CP-2G`) offline. This is outdated evidence, not a live run, provider cost USD 0. The synthetic Northbridge case is separate and labelled synthetic.
 - **Gates:** `checks.yml` 12 of 12 on #809, #810, #812, #817, #823 (Edge motion flake rerun), #826 and #832, including Chrome and Edge `proof:snapshot` on #832; cloud `fast-tests.yml` 11 of 11 on #809 and on the #832 tip. #835 gates pending at the time of writing.
 - **Reviews:** per-slice Gemini `mx-precise` plus Claude Opus task reviews, one fix round each (F1-S1 two); `/security-review` on the `checks.yml` and proof-script change: pass. Cumulative confidence review and sweep discovery (Gemini `mx-autonomous`): four confirmed defects, repaired in F1-S5. F1-S5 was written by Claude after the Gemini writer quota failed six times, then reviewed by Claude (1 Medium Prettier, fixed). Whole-branch review by Gemini `mx-architect`: pending at the time of writing.
-- task=f1-s0 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s1 agent=mx-feature route=gemini/pro fix-rounds=2 gates-first-pass=n
-- task=f1-s2a agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s2b agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s3 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=n
-- task=f1-s4 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s5 agent=claude-cli-writer route=claude/opus-5-5/high fix-rounds=1 gates-first-pass=n/a
+- [Archived per-slice F1 task records](https://github.com/EricMG13/credit-os2/blob/d6066574432a59a618d89c86a4791c572ce06d93/VERIFICATION.md)
 - **Named gap:** no Codex seat (owner routed Claude and Gemini only).
 - **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
 - Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
