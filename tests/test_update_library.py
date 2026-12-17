@@ -154,6 +154,34 @@ def test_writes_static_library(tmp_path):
     assert not [s for s in strings(data) if "sha256=" in s and s.startswith("../")]
 
 
+def test_every_publication_is_marked_checked(tmp_path):
+    make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P")
+    for rebuild in (False, False, True):
+        update_library.update_library(tmp_path, rebuild=rebuild)
+        with closing(library_store.open_db(tmp_path / "library", read_only=True)) as db:
+            meta = library_store.read_meta(db)
+        assert meta["case_kind_checked_by"] == meta["publisher_code_digest"]
+        assert re.fullmatch(r"[0-9a-f]{64}", meta["publisher_code_digest"])
+
+
+def test_a_publication_by_other_code_is_admitted_again(tmp_path):
+    make_run(tmp_path, "P1", issuer_id="XP", issuer_name="Example P", case_kind=False)
+    update_library.update_library(tmp_path)
+    with closing(library_store.open_db(tmp_path / "library")) as db:
+        before = library_store.get_run_row(db, "P1")
+        assert before is not None and before["case_kind"] == "unrecognised"
+        db.execute("UPDATE meta SET value=? WHERE key='publisher_code_digest'", ("0" * 64,))
+        db.execute("UPDATE runs SET case_kind=NULL WHERE folder='P1'")
+
+    update_library.update_library(tmp_path)
+    with closing(library_store.open_db(tmp_path / "library", read_only=True)) as db:
+        after = library_store.get_run_row(db, "P1")
+        meta = library_store.read_meta(db)
+    assert after is not None and after["case_kind"] == "unrecognised"
+    assert meta["case_kind_checked_by"] == meta["publisher_code_digest"]
+    assert meta["publisher_code_digest"] != "0" * 64
+
+
 def test_the_runs_own_files_are_not_changed_or_copied(tmp_path):
     run_dir = make_run(tmp_path, "run-a")
     before = tree(tmp_path)
