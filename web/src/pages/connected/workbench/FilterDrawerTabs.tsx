@@ -1,4 +1,4 @@
-import { useRef, type ComponentProps } from "react";
+import { useId, useRef, type ComponentProps } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Input } from "@/components/base/input/input";
 import { SelectMenu } from "@/components/base/select/select-menu";
@@ -42,6 +42,8 @@ const market = {
   "rv.oas": "OAS (bps)",
   "rv.bid": "Bid price",
   "rv.maturity_year": "Maturity year",
+};
+const covenantHeadroom = {
   "covenant.headroom_x": "Covenant headroom (×)",
   "covenant.headroom_pct": "Covenant headroom (%)",
 };
@@ -50,10 +52,11 @@ const labels: Record<string, string> = {
   "issuer.key": "Linked issuer",
   "run.state": "Run state",
   "run.pathway": "Pathway",
-  "taxonomy.l1": "Taxonomy L1",
-  "taxonomy.l2": "Taxonomy L2",
+  "taxonomy.l1": "Sector level 1",
+  "taxonomy.l2": "Sector level 2",
   "run.sector": "Run sector",
   "rating.rank": "Composite rating",
+  "rating.bucket": "Rating bucket",
   "rating.outlook_watch": "Outlook / Watch",
   "rec.final": "Proposed recommendation",
   "rv.tenor_bucket": "Tenor bucket",
@@ -62,6 +65,7 @@ const labels: Record<string, string> = {
   ...completeness,
   ...financials,
   ...market,
+  ...covenantHeadroom,
 };
 const ratingOptions =
   "AAA AA+ AA AA- A+ A A- BBB+ BBB BBB- BB+ BB BB- B+ B B- CCC+ CCC CCC- CC C SD/RD D NR"
@@ -99,6 +103,39 @@ export function filterLabel(leaf: Leaf) {
     return `${label} ${bounds}${includeMissing ? " + missing" : ""}`;
   }
   return label;
+}
+
+const comparisons = { gt: ">", gte: "≥", lt: "<", lte: "≤" };
+
+/** Describe the saved operators only when the field has an analyst-facing name. */
+export function savedPredicateLabel(node: Node): string | undefined {
+  if ("children" in node) {
+    const children = node.children.map(savedPredicateLabel);
+    if (!children.length || !children.every(Boolean)) return undefined;
+    return `(${children.join(` ${node.op.toUpperCase()} `)})`;
+  }
+  if (node.op === "not") {
+    const child = savedPredicateLabel(node.child);
+    return child ? `NOT (${child})` : undefined;
+  }
+  const label = Object.hasOwn(labels, node.field) ? labels[node.field] : undefined;
+  if (!label || node.field === "issuer.key") return undefined;
+  switch (node.op) {
+    case "eq": {
+      if (isCompletenessFlag(node)) return label;
+      const match = `${label} is ${choiceLabel(node.field, String(node.value))}`;
+      return node.includeMissing ? `(${match} OR ${label} is missing)` : match;
+    }
+    case "in":
+    case "between":
+      return filterLabel(node);
+    case "contains_literal":
+      return `${label} contains ${JSON.stringify(node.value)}`;
+    case "is_missing":
+      return `${label} is missing`;
+    default:
+      return `${label} ${comparisons[node.op]} ${String(node.value)}`;
+  }
 }
 
 function decimal(raw: string) {
@@ -180,6 +217,7 @@ function FilterCheckbox({ label, ...props }: ComponentProps<"input"> & { label: 
 }
 
 function RangeField({ field, leaf, onChange }: Control) {
+  const rangeId = useId();
   const label = labels[field] ?? field;
   const range: Range =
     leaf?.op === "between"
@@ -194,20 +232,28 @@ function RangeField({ field, leaf, onChange }: Control) {
     <fieldset className="grid gap-2 border-b border-border-hairline pb-4">
       <legend className="mb-2 text-small font-semibold text-text-primary">{label}</legend>
       <div className="grid grid-cols-2 gap-3">
-        {(["min", "max"] as const).map((bound) => (
-          <Input
-            key={bound}
-            aria-label={`${label} ${bound === "min" ? "minimum" : "maximum"}`}
-            placeholder={bound === "min" ? "Min" : "Max"}
-            inputMode="decimal"
-            maxLength={maxDecimalLength}
-            isInvalid={Boolean(issue)}
-            value={String(range[bound] ?? "")}
-            onChange={(value) => {
-              update({ [bound]: value.trim() || null });
-            }}
-          />
-        ))}
+        {(["min", "max"] as const).map((bound) => {
+          const caption = bound === "min" ? "Minimum" : "Maximum";
+          const id = `${rangeId}-${bound}`;
+          return (
+            <div key={bound} className="grid gap-1.5">
+              <label htmlFor={id} className="text-small font-medium text-text-primary">
+                {caption}
+              </label>
+              <Input
+                id={id}
+                aria-label={`${label} ${caption.toLowerCase()}`}
+                inputMode="decimal"
+                maxLength={maxDecimalLength}
+                isInvalid={Boolean(issue)}
+                value={String(range[bound] ?? "")}
+                onChange={(value) => {
+                  update({ [bound]: value.trim() || null });
+                }}
+              />
+            </div>
+          );
+        })}
       </div>
       <FilterCheckbox
         label="Include missing"
@@ -309,6 +355,12 @@ export function FilterDrawerTabs({ meta, filters, onChange }: Props) {
         {select("rv.tenor_bucket", choices(["under 3 years", "3 to 5 years", "over 5 years"]))}
         {select("currency", choices(meta.currencies))}
         {ranges(market)}
+        <fieldset className="grid gap-4">
+          <legend className="mb-2 text-small font-semibold text-text-primary">
+            Covenant tests
+          </legend>
+          {ranges(covenantHeadroom)}
+        </fieldset>
       </TabPanel>
     </Tabs>
   );

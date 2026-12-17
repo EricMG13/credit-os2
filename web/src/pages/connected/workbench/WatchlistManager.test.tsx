@@ -117,6 +117,34 @@ it("enforces UTF-8 size, item count and character limits", async () => {
   await dialog.findByText("Focus");
   expect(payload(lists.mock.calls[1]?.[0])).toMatchObject({ kind: "instruments", items: keys });
 });
+it("U13-C04 keeps item guidance visible and specific to the selected kind", async () => {
+  setup((init) => {
+    expect(init?.method ?? "GET").toBe("GET");
+    return reply({ watchlists: [watchlist] });
+  });
+  const dialog = await open(1);
+  fireEvent.click(await dialog.findByRole("button", { name: "Edit" }));
+  const input = dialog.getByRole("textbox", { name: "Watchlist items" });
+  expect(input).toHaveValue("ABC,2029");
+  const entered = "ABC,2029\nfigi:F3";
+  fireEvent.change(input, { target: { value: entered } });
+
+  const label =
+    /^(?:(?:Watchlist )?(?:items|entries|identifiers|keys)|(?:issuer|instrument|tranche) keys?)(?: \(one per line\))?$/iu;
+  expect(dialog.getByText(label)).toBeVisible();
+  expect(dialog.getByText(/\bissuer keys?\b/iu)).toBeVisible();
+  expect(dialog.getByText(/\b(?:one per line|one .* per line|one .* each line)\b/iu)).toBeVisible();
+  expect(input).toHaveValue(entered);
+
+  fill("Watchlist kind", "instruments");
+  expect(dialog.getByText(label)).toBeVisible();
+  expect(dialog.getByText(/\b(?:instrument|tranche) keys?\b/iu)).toBeVisible();
+  expect(dialog.getByText(/\bFIGIs?\b/iu, { selector: "p" })).toBeVisible();
+  expect(dialog.getByText(/\bBloomberg\b/iu)).toBeVisible();
+  expect(dialog.getByText(/\b(?:all|every)\b[^.!?]*\b(?:tranches|instruments)\b/iu)).toBeVisible();
+  expect(dialog.getByRole("textbox", { name: "Watchlist items" })).toHaveValue(entered);
+});
+
 it("preserves comma keys on edit and syncs a CAS reload and rename to Scope", async () => {
   const latest = { ...watchlist, name: "Focus refreshed", revision: 2 };
   const lists = vi
