@@ -51,6 +51,9 @@ export function CreditSummaryCard({
               <Icon className="h-4 w-4" aria-hidden="true" />
               {title}
             </h3>
+            {mode === "reader" && narrative.creditSummary[key].length === 0 && (
+              <p className="border-t border-border-hairline py-2 text-sm text-text-secondary">–</p>
+            )}
             {narrative.creditSummary[key].map((item, i) =>
               passage(
                 item,

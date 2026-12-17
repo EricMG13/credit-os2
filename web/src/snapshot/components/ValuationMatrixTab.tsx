@@ -132,13 +132,13 @@ function Rules({ rules }: { rules: SnapshotPayload["recommendations"]["matrixRul
   );
 }
 
-function Limits({ portfolio, edit }: { portfolio: RecommendationPortfolio; edit: boolean }) {
+function Limits({ portfolio }: { portfolio: RecommendationPortfolio }) {
   const notes = portfolioNotes(portfolio);
   return (
     <section aria-label={portfolio.name} className="space-y-2 border-t border-border-hairline py-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-text-primary">{portfolio.name}</h3>
-        {edit && <TraceButton traceId={portfolio.traceId} label={portfolio.name} />}
+        <TraceButton traceId={portfolio.traceId} label={portfolio.name} />
       </div>
       <p className="text-xs text-text-secondary">
         As of {orDash(portfolio.asOf)} · {portfolio.state} · weight {orDash(portfolio.weight)}{" "}
@@ -203,7 +203,7 @@ export function ValuationMatrixTab({
       <Rules rules={recommendations.matrixRules} />
       <Panel title="Portfolio reference limits">
         {recommendations.portfolios.map((portfolio) => (
-          <Limits key={portfolio.key} portfolio={portfolio} edit={edit} />
+          <Limits key={portfolio.key} portfolio={portfolio} />
         ))}
       </Panel>
       <Panel title="Risk rubric factors">
@@ -226,23 +226,25 @@ export function ValuationMatrixTab({
           })}
         />
         {scorecard.assessments.length > 0 && (
-          <Table
-            heads={edit ? ["Assessment", "View", ""] : ["Assessment", "View"]}
-            rows={scorecard.assessments.map((a) => {
-              const cells: ReactNode[] = [
-                a.label,
-                <EditableText
-                  key="v"
-                  label={a.label}
-                  mode={mode}
-                  {...bindField(inputs, setAnalyst, assessmentKey(a.label), a.value)}
-                />,
-              ];
-              return edit
-                ? [...cells, <TraceButton key="t" traceId={a.traceId} label={a.label} />]
-                : cells;
-            })}
-          />
+          <div data-testid="rubric-assessments" className="mt-4">
+            <Table
+              heads={edit ? ["Assessment", "View", ""] : ["Assessment", "View"]}
+              rows={scorecard.assessments.map((a) => {
+                const cells: ReactNode[] = [
+                  a.label,
+                  <EditableText
+                    key="v"
+                    label={a.label}
+                    mode={mode}
+                    {...bindField(inputs, setAnalyst, assessmentKey(a.label), a.value)}
+                  />,
+                ];
+                return edit
+                  ? [...cells, <TraceButton key="t" traceId={a.traceId} label={a.label} />]
+                  : cells;
+              })}
+            />
+          </div>
         )}
       </Panel>
     </>

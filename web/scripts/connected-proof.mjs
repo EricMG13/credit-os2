@@ -19,6 +19,7 @@ import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
+import { checkDesignGrillS5 } from "./design-grill-proof-s5.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
@@ -188,10 +189,9 @@ async function checkRunDocuments(page, channel, paidPreview) {
   const stepper = page.getByRole("list", { name: "Steps in this run" });
   await checkDesktopIntake(page, stepper);
   await stepper.getByText(paidPreview ? "Paid run" : "No-cost test", { exact: true }).waitFor();
-  await page
-    .getByRole("complementary", { name: "Readiness", exact: true })
-    .getByText("USD 30.00", { exact: true })
-    .waitFor();
+  const readiness = page.getByRole("complementary", { name: "Readiness", exact: true });
+  await readiness.getByText("Before Submit", { exact: true }).waitFor();
+  assert.doesNotMatch(await readiness.innerText(), /USD|Spending cap|Unavailable/i);
   if (!paidPreview)
     await page.screenshot({ path: path.join(artifacts, `${channel}-run-documents.png`) });
   if (!desktopOnly) await checkMobileDocuments(page, channel, paidPreview);
@@ -381,7 +381,7 @@ export function openContextSection(page, name) {
   return page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") }).click();
 }
 
-async function approveRunInputs(page, paidPreview) {
+async function approveRunInputs(page) {
   const current = page
     .getByRole("list", { name: "Steps in this run" })
     .locator('[aria-current="step"]');
@@ -424,10 +424,7 @@ async function approveRunInputs(page, paidPreview) {
   await ratings.getByLabel("Outlook", { exact: true }).selectOption("Negative");
   await ratings.getByLabel("As-of", { exact: true }).fill("2025-02-28");
   await page.getByRole("button", { name: "Review run", exact: true }).click();
-  const submitButton = page.getByRole("button", {
-    name: paidPreview ? "Submit, spend up to USD 30.00" : "Submit run",
-    exact: true,
-  });
+  const submitButton = page.getByRole("button", { name: "Submit run", exact: true });
   await submitButton.waitFor();
   assert.match(await current.innerText(), /Review and start/u);
   const limits = page.getByRole("region", { name: "Limits to decide" });
@@ -443,8 +440,9 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   });
   await dialog.waitFor();
   if (paidPreview) {
-    await dialog.getByText(/spend up to USD 30\.00/u).waitFor();
-    await dialog.getByRole("button", { name: "Start run, up to USD 30.00" }).waitFor();
+    await dialog.getByText(/stops when it reaches its run limit/u).waitFor();
+    await dialog.getByRole("button", { name: "Start run", exact: true }).waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /USD/);
     await page.screenshot({
       path: path.join(artifacts, `${channel}-paid-confirmation.png`),
       animations: "disabled",
@@ -475,7 +473,7 @@ async function submit(page, channel, paidPreview = false) {
   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
   if (!paidPreview) await checkStandingNoFetch(page);
   await uploadRunDocuments(page);
-  const submitButton = await approveRunInputs(page, paidPreview);
+  const submitButton = await approveRunInputs(page);
   const consent = page.getByRole("checkbox", {
     name: "Approve: I have read this summary and want this run started",
     exact: true,
@@ -489,7 +487,8 @@ async function submit(page, channel, paidPreview = false) {
   const dialog = await checkRunConfirmation(page, channel, paidPreview, consent, submitButton);
   assert.equal(submitRequests, 0);
   if (paidPreview) {
-    assert.deepEqual(shownCaps, ["30"]);
+    assert.equal(shownCaps.length, 1);
+    assert.ok(shownCaps.every((value) => value === undefined));
     return;
   }
 
@@ -500,7 +499,8 @@ async function submit(page, channel, paidPreview = false) {
   assert.equal((await submitted).status(), 200);
   await activity;
   assert.equal(submitRequests, 1);
-  assert.deepEqual(shownCaps, ["30", "30"]);
+  assert.equal(shownCaps.length, 2);
+  assert.ok(shownCaps.every((value) => value === undefined));
   return new URL(page.url()).pathname.split("/").at(-1);
 }
 
@@ -533,22 +533,12 @@ async function checkPaidConfirmation(context, endpoint, channel, standingRespons
 async function checkActivity(page, channel) {
   const pipeline = page.getByRole("region", { name: "Pipeline", exact: true });
   const activity = page.getByRole("region", { name: "Activity", exact: true });
-  const spend = pipeline.getByRole("region", { name: "Spend", exact: true });
-  await spend.getByText("USD 30.00", { exact: true }).waitFor();
-  const spendMeter = spend.getByRole("progressbar", { name: "Spend against cap", exact: true });
-  await spendMeter.waitFor();
+  assert.equal(await pipeline.getByRole("region", { name: "Spend", exact: true }).count(), 0);
   assert.equal(
-    await spendMeter.getAttribute("aria-valuetext"),
-    "USD 0.00 of USD 30.00 cap usage; USD 0.00 settled, USD 0.00 reserved or unknown",
+    await pipeline.getByRole("progressbar", { name: "Spend against cap", exact: true }).count(),
+    0,
   );
-  // Settled and Reserved or unknown are the region's two term/definition pairs; the total is the
-  // one further "USD 0.00" (the markup gives the total no role, so it is counted, not addressed).
-  assert.deepEqual(await spend.getByRole("term").allInnerTexts(), [
-    "Settled",
-    "Reserved or unknown",
-  ]);
-  assert.deepEqual(await spend.getByRole("definition").allInnerTexts(), ["USD 0.00", "USD 0.00"]);
-  assert.equal(await spend.getByText("USD 0.00", { exact: true }).count(), 3);
+  assert.doesNotMatch(await pipeline.innerText(), /USD/);
   const modulesMeter = pipeline.getByRole("progressbar", { name: "Modules finished", exact: true });
   await modulesMeter.waitFor();
   assert.equal(await modulesMeter.getAttribute("aria-valuetext"), "18 of 18 modules");
@@ -638,11 +628,8 @@ async function checkRecord(report, page, channel) {
     .filter({ hasText: /^Synthetic test$/u })
     .waitFor();
   await report.getByText(/^(?:\d+ min )?\d+ s$/u).waitFor();
-  await report
-    .getByRole("progressbar", {
-      name: "USD 0.00 of USD 30.00 cap usage; USD 0.00 settled, USD 0.00 reserved or unknown",
-    })
-    .waitFor();
+  assert.equal(await report.getByRole("progressbar").count(), 0);
+  assert.equal(await report.getByText("Cap usage", { exact: true }).count(), 0);
   await report.getByRole("combobox", { name: "Module", exact: true }).selectOption("CP-1");
   await page.waitForURL((url) => url.hash === "#evidence/audit/CP-1");
   await openAudit(report);
@@ -2319,9 +2306,9 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "upload",
       "four-step intake, document drop zone and responsive readiness panel",
       "approved submission",
-      "paid cap confirmation and cancel without submission",
+      "paid confirmation without USD figures and cancel without submission",
       "synthetic confirmation and exactly one submission",
-      "run activity spend, module count, elapsed time and delivery feed",
+      "run activity without spend figures, module count, elapsed time and delivery feed",
       "run with no module limit shows four modules running, two finished, the rest waiting",
       "finished publication and retired library pages unavailable",
       "compact library index, repeated issuer searches and report-scoped browser requests",
@@ -3299,6 +3286,7 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS5(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS3b(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS4({ context, endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();

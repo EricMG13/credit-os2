@@ -748,6 +748,25 @@ describe("display polish", () => {
     expect(screen.getByRole("button", { name: "Copy Base to Downside" })).not.toHaveClass("flex-1");
     expect(screen.getByRole("button", { name: "Reset 1 base change" })).not.toHaveClass("flex-1");
   });
+
+  it("P1: the Reader grid drops row numbers and column letters; sections span all", () => {
+    draw();
+    const grid = () => screen.getByRole("region", { name: "Model grid" });
+    const chrome = () => grid().querySelectorAll("td.w-10, thead span.mr-2");
+    const spans = () => {
+      const heads = grid().querySelectorAll("thead tr:nth-child(2) th").length;
+      const section = grid().querySelector('th[scope="rowgroup"]');
+      return [heads, Number(section?.getAttribute("colspan"))] as const;
+    };
+    expect(chrome().length).toBeGreaterThan(0);
+    const [editHeads, editSpan] = spans();
+    expect(editSpan).toBe(editHeads - 1);
+    click("Reader");
+    expect(chrome()).toHaveLength(0);
+    const [readerHeads, readerSpan] = spans();
+    expect(readerSpan).toBe(readerHeads);
+    expect(cellAt("r-rev", "B1").closest("tr")?.firstElementChild?.tagName).toBe("TH");
+  });
 });
 
 // --- Slice M2: Model Controls UI & Wiring ---------------------------------------------------------

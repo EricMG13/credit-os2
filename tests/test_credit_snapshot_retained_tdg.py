@@ -15,17 +15,6 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_html as html_mod
 from deploy_workflow import credit_snapshot_payload as payload_mod
 
-_TESTS = Path(__file__).resolve().parent
-_LIVE_2026_11_15 = _TESTS / "fixtures" / "live_2026_11_15"
-_LIVE_2026_11_25 = _TESTS / "fixtures" / "live_2026_11_25"
-
-_RETAINED_HANDOFFS: dict[str, Path] = {
-    "CP-0": _LIVE_2026_11_25 / "CP-0-sources-replay-tdg.md",
-    "CP-1": _LIVE_2026_11_15 / "earnings_update-CP-1-draft3-accepted.md",
-    "CP-2": _LIVE_2026_11_25 / "CP-2-strengths-replay-tdg.md",
-    "CP-2G": _LIVE_2026_11_25 / "CP-2G-replay-tdg.md",
-}
-
 _HANDOFF_CODE_RE = re.compile(r"\bCP-(?:0|1[A-D]?|2[DG]?|3[ABC]?|5|6|8|DR|MODEL)\b")
 _HEX64_RE = re.compile(r"\b[0-9a-f]{64}\b")
 _EXTERNAL_URL_RE = re.compile(r"https?://|file://")
@@ -74,18 +63,7 @@ def _synthetic_bundle(root: Path) -> tuple[Path, Path]:
 @pytest.fixture(scope="module")
 def retained_tdg_bundle(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], str]:
     tmp_path = tmp_path_factory.mktemp("retained_tdg")
-    case = cs.Case(
-        name="tdg_retained_multi_module",
-        pathway="earnings_update",
-        handoffs=_RETAINED_HANDOFFS,
-        context=False,
-        references=False,
-        expected="",
-        issuer_id="transdigm-group",
-        issuer_name="TransDigm Group Incorporated",
-        as_of="2024-09-30",
-    )
-    built = cs.build_case(tmp_path / "workspace", case)
+    built = cs.build_case(tmp_path / "workspace", cs.RETAINED_TDG_CASE)
     run = snap.load_run(built.folder, built.stores.both())
     snapshot = snap.gather(run)
     payload = payload_mod.build_payload(snapshot)
@@ -155,7 +133,7 @@ def test_retained_tdg_segments_sources_and_verbatim_cp2_gap(
     assert digests["CP-1.md"]["moduleName"] == "Financial foundation"
     assert digests["CP-2.md"]["moduleName"] == "Fundamental credit"
     assert digests["CP-2G.md"]["moduleName"] == "Forward credit model"
-    for module, path in _RETAINED_HANDOFFS.items():
+    for module, path in cs.RETAINED_TDG_CASE.handoffs.items():
         expected_sha = hashlib.sha256(path.read_bytes()).hexdigest()
         assert digests[f"{module}.md"]["sha256"] == expected_sha
 

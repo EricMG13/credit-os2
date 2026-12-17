@@ -8,16 +8,9 @@ import {
   type ResolvedField,
 } from "../engines/editableFields";
 import type { AnalystState, ViewMode } from "../types";
-import { FOCUS_RING, orDash } from "./Panel";
+import { FOCUS_RING, orDash, QUIET_SURFACE } from "./Panel";
 
-const QUIET_SURFACE =
-  "min-h-8 rounded-ds-sm bg-transparent px-2 py-1 text-sm text-text-primary " +
-  "transition-colors duration-150 motion-reduce:transition-none " +
-  "hover:bg-surface-subtle focus:border-border-control focus:bg-surface-card";
-
-const BASE = `${QUIET_SURFACE} ${FOCUS_RING}`;
-
-export const QUIET_SELECT_CLASS = `w-full border border-border-hairline ${BASE}`;
+const BASE = `min-h-8 px-2 py-1 ${QUIET_SURFACE}`;
 
 const RESET_BTN =
   "inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-ds-xs " +
@@ -112,10 +105,21 @@ export function EditableMultiline({
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (mode !== "edit" || el === null || el.scrollHeight <= 0) return;
-    el.style.height = "auto";
-    const border = el.offsetHeight - el.clientHeight;
-    el.style.height = `${String(el.scrollHeight + border)}px`;
+    if (mode !== "edit" || el === null) return;
+    // A narrower column wraps more lines, so the height is read again whenever the box resizes.
+    const syncHeight = () => {
+      if (el.scrollHeight <= 0) return;
+      el.style.height = "auto";
+      const border = el.offsetHeight - el.clientHeight;
+      el.style.height = `${String(el.scrollHeight + border)}px`;
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
   }, [field.value, mode]);
   if (mode === "reader") {
     return <p className={`whitespace-pre-wrap ${displayClassName}`}>{orDash(field.effective)}</p>;

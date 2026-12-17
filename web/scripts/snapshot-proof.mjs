@@ -25,13 +25,7 @@ const PY_RENDER_SCRIPT = [
   "from deploy_workflow import credit_snapshot as snap, credit_snapshot_html as html_mod",
   "from deploy_workflow import credit_snapshot_payload as payload_mod",
   "out_dir, assets_dir, public_dir = (Path(a) for a in sys.argv[1:4])",
-  'l15, l25 = Path("tests/fixtures/live_2026_11_15"), Path("tests/fixtures/live_2026_11_25")',
-  'tdg_h = {"CP-0": l25 / "CP-0-sources-replay-tdg.md",',
-  '         "CP-1": l15 / "earnings_update-CP-1-draft3-accepted.md",',
-  '         "CP-2": l25 / "CP-2-strengths-replay-tdg.md", "CP-2G": l25 / "CP-2G-replay-tdg.md"}',
-  'tdg = cs.Case("tdg_retained_multi_module", "earnings_update", tdg_h, False, False, "",',
-  '              "transdigm-group", "TransDigm Group Incorporated", "2024-09-30")',
-  "meta = {}",
+  "meta, tdg = {}, cs.RETAINED_TDG_CASE",
   'for fn, c in [("synthetic-full.html", cs.CASES["full"]), ("retained-tdg.html", tdg)]:',
   '    b = cs.build_case(out_dir / "_work" / c.name, c)',
   "    pl = payload_mod.build_payload(snap.gather(snap.load_run(b.folder, b.stores.both())))",
@@ -212,6 +206,26 @@ async function checkEditBasicsAndCharts(page, spec, check) {
   await assertPositiveChartSvgs(page, `${spec.slug} Edit Tab 1`, check);
 }
 
+async function verifyInstrumentNamesFit(page, ctx) {
+  const { acceptance, spec, check } = ctx;
+  const names = region(page, "Capital structure table").getByRole("textbox", {
+    name: /^Instrument /,
+  });
+  check((await names.count()) > 0, `${spec.slug}: no instrument name controls`);
+  for (const width of acceptance.viewports) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitPaint(page);
+    const clipped = await names.evaluateAll((fields) =>
+      fields
+        .filter((f) => f.scrollWidth > f.clientWidth + 1 || f.scrollHeight > f.clientHeight + 1)
+        .map((f) => f.getAttribute("aria-label")),
+    );
+    check(clipped.length === 0, `${spec.slug} Edit @${width}: clipped ${clipped.join(", ")}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await waitPaint(page);
+}
+
 async function applyEditsAndVerify(page, ctx) {
   const { acceptance, spec, isSynth, check } = ctx;
   const { profileField: pf, capitalStructure: inst } = spec.a3;
@@ -223,10 +237,12 @@ async function applyEditsAndVerify(page, ctx) {
 
   const cap = region(page, /^Capital structure/);
   if (spec.instrumentCount !== undefined) {
-    const n = await cap.locator('tbody input[aria-label^="Instrument "]').count();
+    const n = await cap.getByRole("textbox", { name: /^Instrument / }).count();
     check(n === spec.instrumentCount, `Instrument count ${n} !== ${spec.instrumentCount}`);
   }
   const instBox = box(cap, inst.firstInstrumentLabel);
+  await instBox.fill(`${inst.firstInstrumentOriginal} — senior secured notes, second tranche`);
+  await verifyInstrumentNamesFit(page, ctx);
   await instBox.fill(inst.firstInstrumentEdited);
   const instRow = instBox.locator("xpath=ancestor::tr");
   const outCell = instRow.locator("td").nth(4);
@@ -256,8 +272,11 @@ async function applyEditsAndVerify(page, ctx) {
     await bidBox.fill(rv.bidValue);
     await box(rvReg, `Ask ${rv.peerName}`).fill(rv.askValue);
     const peerTxt = await bidBox.locator("xpath=ancestor::tr").innerText();
-    check(peerTxt.includes(rv.expectedMid) && peerTxt.includes("computed"), `Mid: ${peerTxt}`);
-    snippets.push(sf.edited, mgmt.tab3Edited, rv.expectedMid);
+    check(
+      peerTxt.includes(rv.expectedMid) && peerTxt.includes("computed from analyst quotes"),
+      `Mid: ${peerTxt}`,
+    );
+    snippets.push(sf.edited, mgmt.tab3Edited, rv.expectedMid, "computed from analyst quotes");
   }
   await page.getByRole("button", { name: spec.a3.expectedResetButtonLabel }).waitFor();
   await setMode(page, "Reader", check);
@@ -277,13 +296,24 @@ async function checkModelCell(page, modelEdit, check, msg) {
 }
 
 async function verifyPrintParity(page, ctx) {
-  const { snap, prefix, spec, check } = ctx;
+  const { snap, prefix, spec, isSynth, check } = ctx;
   const checkOff = async (tag) => {
     await waitNoControls(page);
     await assertPositiveChartSvgs(page, `${spec.slug} ${tag}`, check);
   };
   await page.emulateMedia({ media: "print" });
   await checkOff("@media print");
+  if (isSynth) {
+    const { peerName, expectedMid } = spec.a3.relativeValue;
+    const peer = region(page, "Valuation peers").getByRole("row", {
+      name: new RegExp(escapeRe(peerName)),
+    });
+    const displayed = await peer.innerText();
+    check(
+      displayed.includes(expectedMid) && displayed.includes("computed from analyst quotes"),
+      `Print lost analyst Mid provenance: ${displayed}`,
+    );
+  }
   await snap(`${prefix}-print-tab1-1440.png`);
   await page.emulateMedia({ media: "screen" });
   await waitEditInputs(page);
@@ -336,7 +366,7 @@ async function verifySaveAndReopen(context, page, workDir, ctx) {
     const { profileField: pf, capitalStructure: inst, expectedResetButtonLabel: rst } = spec.a3;
     const { summaryField: sf, crossTabAssessment: mgmt, relativeValue: rv, modelEdit } = spec.a3;
     const rdrWant = [pf.edited, inst.firstInstrumentEdited];
-    if (isSynth) rdrWant.push(sf.edited, rv.expectedMid);
+    if (isSynth) rdrWant.push(sf.edited, rv.expectedMid, "computed from analyst quotes");
     for (const s of rdrWant) check(txt.includes(s), `Reopened Reader missing: ${s}`);
     if (isSynth) {
       await clickTab(p2, acceptance.tabs[2]);
@@ -409,6 +439,7 @@ async function runCaseProof(context, workDir, shotDir, acceptance, spec, htmlNam
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await checkEditBasicsAndCharts(page, spec, check);
+    await verifyInstrumentNamesFit(page, ctx);
     await snap(`${prefix}-edit-tab1-1440.png`);
     if (isSynth) {
       await clickTab(page, acceptance.tabs[1]);

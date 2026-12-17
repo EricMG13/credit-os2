@@ -34,6 +34,7 @@ from deploy_workflow import reference_portfolios as rp
 TESTS = Path(__file__).resolve().parent
 FIXTURES = TESTS / "fixtures" / "credit_snapshot"
 HANDOFFS = FIXTURES / "handoffs"
+LIVE_2026_11_25 = TESTS / "fixtures" / "live_2026_11_25"
 TDG_CP1 = TESTS / "fixtures" / "live_2026_11_15" / "earnings_update-CP-1-draft3-accepted.md"
 
 ISSUER_ID = "northbridge"
@@ -118,6 +119,26 @@ CASES = {
         as_of="2024-09-30",
     ),
 }
+
+# The four retained FY2024 TDG handoffs (outdated evidence as of 2024-09-30, not a live run),
+# shared by the retained-data test and the browser proof. Kept out of `CASES`: it has no
+# expected-cells file.
+RETAINED_TDG_CASE = Case(
+    "tdg_retained_multi_module",
+    "earnings_update",
+    {
+        "CP-0": LIVE_2026_11_25 / "CP-0-sources-replay-tdg.md",
+        "CP-1": TDG_CP1,
+        "CP-2": LIVE_2026_11_25 / "CP-2-strengths-replay-tdg.md",
+        "CP-2G": LIVE_2026_11_25 / "CP-2G-replay-tdg.md",
+    },
+    False,
+    False,
+    "",
+    issuer_id="transdigm-group",
+    issuer_name="TransDigm Group Incorporated",
+    as_of="2024-09-30",
+)
 
 
 # The two interim cases of PR C (the Model sheet). They are kept out of `CASES` because the

@@ -118,7 +118,7 @@ export function ScrollRegion({
   className?: string;
   children: ReactNode;
 }) {
-  const classes = `relative overflow-x-auto ${FOCUS_RING} ${className}`;
+  const classes = `relative overflow-x-auto print:overflow-visible ${FOCUS_RING} ${className}`;
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
     <div className={classes} tabIndex={0} role="region" aria-label={label}>

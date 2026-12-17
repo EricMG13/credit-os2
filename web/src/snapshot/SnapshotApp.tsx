@@ -80,14 +80,14 @@ export interface SnapshotAppProps {
   editedModelCount?: number;
 }
 
-function startingState(asOf: string, saved: AnalystState | null): AnalystState {
+function startingState(payload: SnapshotPayload, saved: AnalystState | null): AnalystState {
   const rawInputs = (saved as Partial<AnalystState> | null)?.inputs;
   return {
     schema: "credit-snapshot-analyst/1",
     initialMode: "edit",
     thesis: "",
     analystName: "",
-    reviewDate: asOf,
+    reviewDate: payload.meta.asOf,
     portfolios: {},
     evMultiple: null,
     equityValue: null,
@@ -97,7 +97,7 @@ function startingState(asOf: string, saved: AnalystState | null): AnalystState {
     },
     manualOverrides: {},
     ...saved,
-    inputs: rawInputs !== undefined ? canonicalInputs(rawInputs) : {},
+    inputs: rawInputs !== undefined ? canonicalInputs(rawInputs, payload.relativeValue) : {},
   };
 }
 
@@ -146,7 +146,7 @@ export function SnapshotApp({
   editedModelCount,
 }: SnapshotAppProps) {
   const [workbench, dispatch] = useReducer(modelWorkbenchReducer, undefined, () =>
-    createWorkbenchState(startingState(payload.meta.asOf, initialAnalyst)),
+    createWorkbenchState(startingState(payload, initialAnalyst)),
   );
   const { analyst, history } = workbench;
   const setAnalyst: Dispatch<SetStateAction<AnalystState>> = useCallback((patch) => {
@@ -193,13 +193,15 @@ export function SnapshotApp({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onBefore = () => {
+      cancelPrintFrames();
       flushSync(() => {
         setOpenTrace(null);
         setPrinting(true);
       });
     };
     const onAfter = () => {
-      setPrinting(false);
+      cancelPrintFrames();
+      if (!isPrintMedia()) setPrinting(false);
     };
     const onMedia = (event: MediaQueryListEvent) => {
       flushSync(() => {
@@ -216,7 +218,7 @@ export function SnapshotApp({
       window.removeEventListener("afterprint", onAfter);
       media?.removeEventListener("change", onMedia);
     };
-  }, []);
+  }, [cancelPrintFrames]);
   const handlePrint = useCallback(() => {
     cancelPrintFrames();
     setOpenTrace(null);
@@ -260,7 +262,6 @@ export function SnapshotApp({
   const edited = editedModelCount ?? evaluated.overrideCount + modelChangeCount;
   const textEditCount = countTextOverrides(analyst.inputs);
   const hasAnyAnalystEdit =
-    textEditCount > 0 ||
     hasEffectiveInputEdit(analyst.inputs) ||
     edited > 0 ||
     analyst.thesis.trim() !== "" ||
@@ -349,7 +350,11 @@ export function SnapshotApp({
             </div>
           </>
         )}
-        <RiskRubricStrip factors={payload.scorecard.factors} mode={effectiveMode} />
+        <RiskRubricStrip
+          factors={payload.scorecard.factors}
+          mode={effectiveMode}
+          inputs={analyst.inputs}
+        />
         <CreditSummaryCard
           narrative={payload.narrative}
           mode={effectiveMode}
