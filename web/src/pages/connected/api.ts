@@ -108,27 +108,6 @@ export type ReadinessItem = {
   counted?: boolean;
   inherited_from?: string[];
 };
-/**
- * A custom run's estimate as the service computes it (`run_start.submissions._custom_estimate`):
- * each module's figure to the cent, the sum, the hold and the cap the run launches at.
- */
-export type CustomEstimate = {
-  rows: {
-    module: string;
-    name: string;
-    usd: string;
-    measured: boolean;
-    /** Why the launcher added the module; null for one the analyst chose. */
-    added: string | null;
-    modules_page_only: boolean;
-    /** Selected phases, in the method order the launcher will send. */
-    phases?: { name: string; added: string | null }[];
-  }[];
-  sum: string;
-  hold: string;
-  cap: string;
-  label: string;
-};
 export type HostSearchSummary = {
   provider: "brave" | "tavily" | null;
   provider_label: string | null;
@@ -139,11 +118,9 @@ export type HostSearchSummary = {
 };
 export type Summary = Reading & {
   digest: string;
-  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. Absent
-   * for an account that may not see costs. */
+  /** A preset's table cap; a custom run's is the launcher's own. Absent for an account that may
+   * not see costs. */
   cap?: string;
-  /** Present for a custom run only, and never for an account that may not see costs. */
-  estimate?: CustomEstimate;
   modules: string[];
   items: ReadinessItem[];
   omitted: string[];

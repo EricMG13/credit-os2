@@ -396,7 +396,7 @@ export function ScreenerLens(
             <GridGroup className="cs-cov-div-grid-head">
               <GridRow aria-rowindex={1}>
                 <GridCell role="columnheader">
-                  {chk("Select all visible rows", allChecked, rowKeys)}
+                  {chk("Select all matching rows", allChecked, rowKeys)}
                 </GridCell>
                 {cols.map((c) => {
                   const on = sId === c.id;

@@ -515,7 +515,7 @@ function changeOf(
   return (
     change && {
       ...change,
-      basis: `Computed · ${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}${rounded}`,
+      basis: `${last} ${shownTo}${unit} less ${first} ${shownFrom}${unit}${rounded}`,
     }
   );
 }

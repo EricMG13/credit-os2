@@ -41,14 +41,7 @@ import {
   PURPOSE_STEP,
   storedName,
 } from "./plain";
-import {
-  CUSTOM,
-  OFFERED,
-  PHASES,
-  complete,
-  customEffort,
-  estimate as customEstimate,
-} from "./customSelection";
+import { CUSTOM, OFFERED, PHASES, complete } from "./customSelection";
 import { asSentence, errorText, isUnreachable } from "../useResource";
 import type { FieldKey, FieldProblem } from "./fields";
 
@@ -79,7 +72,7 @@ const PLACES: readonly Place[] = [...FORM_STEP_KEYS, "review"];
 export const STEP_GUIDANCE: Record<FormStep, string> = {
   documents:
     "Add annual and interim reports, the credit agreement and any other material the analysis should read.",
-  purpose: "The purpose determines which modules run.",
+  purpose: "The purpose decides which modules run.",
   context: "Optional. You can continue if the documents provide all the context.",
 };
 
@@ -108,7 +101,6 @@ export type Review = {
   id: string;
   answers: Answers;
   summary: Summary;
-  cap: string;
   attachmentNames: Partial<Record<Attachment, string>>;
   edited?: EditedSections;
 };
@@ -127,22 +119,6 @@ export type Reviewed = {
   items: ReadinessItem[];
   accepted: Set<string>;
 };
-
-/** The page's own estimate of a custom run from the chosen modules; null without the table's cap. */
-export function pageEstimate(
-  chosen: readonly string[],
-  effort: string,
-  caps: Record<string, string>,
-) {
-  const ceiling = Number(caps[CUSTOM]);
-  return Number.isFinite(ceiling) && ceiling > 0
-    ? customEstimate(complete(chosen), {
-        compared: false,
-        effort: customEffort(effort),
-        ceiling,
-      })
-    : null;
-}
 
 /** The row editors of the Context step: each carries a `data-field` a refusal can name. */
 export const isFieldRow = (kind: RowKind): kind is (typeof CONTEXT_ROW_KINDS)[number] =>
@@ -278,9 +254,6 @@ export type IntakeView = {
   turns: string;
   model: string;
   effort: string;
-  caps: Record<string, string>;
-  /** False for an account that may not see costs: the page draws and sends no cap. */
-  showCosts?: boolean;
   /** Typical run time and depth of each pathway; the card says which when it has them. */
   profiles?: Record<string, PathwayProfile>;
   synthetic: boolean;
@@ -433,15 +406,10 @@ export function accessibleText(node: HTMLElement) {
   return node.getAttribute("aria-label") ?? node.textContent.trim();
 }
 
-export function shownCapText(cap: number | null) {
-  return cap === null || !Number.isFinite(cap) ? null : `USD ${cap.toFixed(2)}`;
-}
-
 export function intakeRunDetails({
   context,
   customSlug,
   settledSlug,
-  caps,
   files,
   copy,
   review,
@@ -451,12 +419,10 @@ export function intakeRunDetails({
   fetched = [],
   ignoredCopies,
   chosen,
-  effort,
 }: {
   context: Context;
   customSlug?: string;
   settledSlug?: SettledSlug;
-  caps: Record<string, string>;
   files: File[];
   copy?: { prior: PriorInputs };
   review?: Review;
@@ -466,12 +432,10 @@ export function intakeRunDetails({
   /** The files fetched from the SEC into the draft. */
   fetched?: readonly { name: string }[];
   ignoredCopies: readonly string[];
-  /** The modules the analyst chose and the effort: what a custom run is estimated from. */
+  /** The modules the analyst chose for a custom run. */
   chosen: readonly string[];
-  effort: string;
 }) {
   const { run, identity } = context;
-  const selectedCap = caps[run.pathway];
   const custom = run.pathway === CUSTOM;
   return {
     run,
@@ -482,16 +446,6 @@ export function intakeRunDetails({
       issuerSlug(identity.issuer_name),
     // A custom run runs the chosen modules and what the rules add, never the preset's two.
     requested: custom ? [...complete(chosen).modules] : pathwayModules(run.pathway),
-    // A custom run's cap is the summary's once there is one, else the page's estimate.
-    cap: custom
-      ? review
-        ? review.summary.cap === undefined
-          ? null
-          : Number(review.summary.cap)
-        : (pageEstimate(chosen, effort, caps)?.cap ?? null)
-      : selectedCap
-        ? Number(selectedCap)
-        : null,
     earnings: run.pathway === "earnings_update",
     canRead:
       files.length > 0 ||
