@@ -146,8 +146,10 @@ def issuer_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, IssuerM
             else []
         )
         has = bool(views)
-        needs = not has if not public_run else not (
-            reviews or any(row.run_id == latest.folder for row in views)
+        needs = (
+            not has
+            if not public_run
+            else not (reviews or any(row.run_id == latest.folder for row in views))
         )
         result[key] = IssuerMark(latest.folder, _mark(latest.folder, views, reviews), has, needs)
     return result

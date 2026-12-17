@@ -28,7 +28,7 @@ BLANK = Mark(None, None, False, 0)
 REVIEW_A = Mark("reviewed", A, False, 0)
 
 
-def input_row(
+def input_row(  # noqa: PLR0913 - row factory mirrors InputRow fields
     run: RunRef,
     *,
     id: int = 1,
@@ -392,3 +392,29 @@ def test_initials_and_figures():
     assert inputs.initials("Solo") == "S"
     assert inputs.has_figures("Leverage is 6.2x") is True
     assert inputs.has_figures("Spoke to management") is False
+
+
+def test_a_naive_publication_time_counts_as_missing():
+    library = [replace(P3, published_at="2025-10-02T10:00:00"), replace(P2, published_at=None)]
+    assert inputs.issuer_of("P2", library).runs[0].folder == "P2"
+
+
+def test_an_undated_run_is_never_the_latest():
+    assert inputs.latest_runs([P1, replace(P2, as_of=None)]) == {"id:xp": "P1"}
+
+
+def test_other_note_authors_count_as_others():
+    snap = snapshot(input_row(P2, author=A), input_row(P2, id=2, author=B))
+    assert inputs.run_marks([P1, P2], snap)["P2"] == Mark("note", B, False, 1)
+
+
+def test_an_older_reviewed_mark_is_not_a_view_on_the_latest_run():
+    snap = snapshot(input_row(P1, author=B, kind="reviewed"), input_row(P2, id=2))
+    assert inputs.run_marks([P1, P2], snap)["P2"] == Mark("note", A, False, 0)
+
+
+def test_initials_of_blank_two_and_three_word_names():
+    assert inputs.initials("") == ""
+    assert inputs.initials("   ") == ""
+    assert inputs.initials("Ann Bea") == "AB"
+    assert inputs.initials("Ann Bea Cox") == "AC"

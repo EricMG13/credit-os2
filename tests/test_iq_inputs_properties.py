@@ -42,6 +42,7 @@ def cases(draw):
     return library, snapshot(*rows, topics=TOPICS, marks=marks)
 
 
+# One argument per Hypothesis strategy.
 @settings(max_examples=150)
 @given(
     cases(),
@@ -51,7 +52,9 @@ def cases(draw):
     KINDS,
     STATES,
 )
-def test_private_changes_leave_other_projections_equal(case, run, topic, author, kind, state):
+def test_private_changes_leave_other_projections_equal(  # noqa: PLR0913
+    case, run, topic, author, kind, state
+):
     library, snap = case
     public_groups = inputs.issuers(library)
     public_issuers = inputs.issuer_marks(library, snap)
