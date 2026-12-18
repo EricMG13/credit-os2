@@ -176,10 +176,12 @@ class _Read:
     user: User | None
     now: datetime
     fmt: int
+    reading: feedview.Reading  # what `fmt` delivers, resolved against the store (`_reading`)
 
-    @property
-    def reading(self) -> feedview.Reading:
-        return feedview.FORMAT_1 if self.fmt == 1 else feedview.EVERY
+
+def _reading(db: sqlite3.Connection, fmt: int) -> feedview.Reading:
+    """What format `fmt` delivers, resolved once against the store (`Reading.resolve`)."""
+    return (feedview.FORMAT_1 if fmt == 1 else feedview.EVERY).resolve(db)
 
 
 def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, service and format
@@ -204,11 +206,11 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         raise ValueError(f"no snapshot format {fmt!r}")
     ai = service.ai
     on = ai is not None and ai.state == "on"
-    reading = feedview.FORMAT_1 if fmt == 1 else feedview.EVERY
     with feedview.read_transaction(db):
+        reading = _reading(db, fmt)
         listed = topics.list_topics(db, user.name if user is not None else "", reading.condition)
         now = at() if callable(at) else at
-        read = _Read(db, user, now, fmt)
+        read = _Read(db, user, now, fmt, reading)
         checked = _checked(read)
         held = _Cards(db, user, now, ai_on=on, fmt=fmt)
         held.issuer_check = _issuer_check_active(ai)
@@ -523,7 +525,7 @@ class _Cards:
         ai_on: bool = False,
         fmt: int = 1,
     ) -> None:
-        self.read, self.ai_on = _Read(db, user, now, fmt), ai_on
+        self.read, self.ai_on = _Read(db, user, now, fmt, _reading(db, fmt)), ai_on
         self.db, self.user, self.now = db, user, now
         self.found: dict[int, feedview.Card] = {}
         self.others: dict[int, tuple[tuple[int, str], ...]] = {}
