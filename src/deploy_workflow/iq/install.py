@@ -232,7 +232,6 @@ _CANNOT_OPEN = "The IQ store could not be opened."
 _NAME_FORM = re.compile(r"[a-z][a-z0-9]*")
 _STATEMENT_STARTS = ("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
 _SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
-_TABLE_AS_SELECT = re.compile(r"\bAS\s+(SELECT|WITH|VALUES)\b", re.IGNORECASE)
 
 
 def _slice_0_names() -> frozenset[str]:
@@ -257,6 +256,15 @@ def _check_form(name: str, version: int, ddl: tuple[str, ...]) -> None:
             raise ValueError("A family statement creates a table, an index or a trigger.")
 
 
+def _stored_as_written(db: sqlite3.Connection, statement: str) -> bool:
+    # SQLite stores an ordinary table's text from its name on, a query-made one's as a made-up list.
+    (stored,) = db.execute(
+        "SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        " ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
+    return statement.rstrip(" \t\r\n;").endswith(stored.removeprefix("CREATE TABLE "))
+
+
 def _schema_of(ddl: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str | None]]:
     # SQLite supplies the stored SQL and the implicit indexes made by constraints.
     with closing(sqlite3.connect(":memory:")) as db:
@@ -267,8 +275,8 @@ def _schema_of(ddl: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str | N
                 (after,) = db.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
                 if after == before:
                     raise ValueError("A family statement adds a main object.")
-                if statement.lstrip().startswith("CREATE TABLE ") and _TABLE_AS_SELECT.search(
-                    statement
+                if statement.lstrip().startswith("CREATE TABLE ") and not _stored_as_written(
+                    db, statement
                 ):
                     raise ValueError("A family table is made by its columns, not a query.")
         except sqlite3.Error as error:
