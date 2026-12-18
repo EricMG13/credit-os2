@@ -352,10 +352,12 @@ def _exact_share(usd: Decimal, percent: Decimal) -> Decimal:
     """Return usd x percent / 100 with no rounding."""
     digits = len(usd.as_tuple().digits) + len(percent.as_tuple().digits) + 2
     context = decimal.Context(prec=digits, traps=[decimal.Inexact, decimal.Rounded])
-    exact = context.scaleb(context.multiply(usd, percent), -2).normalize()
+    exact = context.normalize(context.scaleb(context.multiply(usd, percent), -2))
     # Written with as many places as it needs and never fewer than two.
-    cents = exact.quantize(_CENTS)
-    return cents if cents == exact else exact
+    exponent = exact.as_tuple().exponent
+    if isinstance(exponent, int) and exponent > -2:
+        return context.quantize(exact, _CENTS)
+    return exact
 
 
 def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> sqlite3.Row | None:
