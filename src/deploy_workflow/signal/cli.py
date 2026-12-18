@@ -6,6 +6,7 @@ clean-up of groups, threads and comments (which have no browser route), of sourc
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sqlite3
 import sys
@@ -49,6 +50,7 @@ from deploy_workflow.signal.store import (
 from deploy_workflow.signal.texts import plural
 from deploy_workflow.signal.topics import add_topic, list_topics
 
+log = logging.getLogger(__name__)
 LOOP_SECONDS = 60
 MAX_DAYS = 36500  # the longest age `groups prune` takes (a hundred years)
 _positive_int = cli_clean.bounded_int()
@@ -169,7 +171,7 @@ def _list_sources(db: sqlite3.Connection) -> None:
 def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | None = None) -> None:
     names = {row["id"]: row["name"] for row in sources(db)}
     for source_id, ok, reason in run_due(db, datetime.now(UTC)):
-        print(f"{names[source_id]}: {'ok' if ok else 'failed'}: {reason}")
+        print(f"{names.get(source_id, str(source_id))}: {'ok' if ok else 'failed'}: {reason}")
     if watcher is not None:
         try:
             out = watcher.poll_once(db, datetime.now(UTC))
@@ -184,13 +186,27 @@ def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | N
             )
 
 
+def _guarded_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | None) -> None:
+    """One pass of a `--loop` run. Fail-open on purpose, as `service.Loop._guarded` is: a pass
+    that fails (a locked or unreadable store, an unusable drop folder) is logged and noted on
+    stderr, and the next tick retries; only these ordinary errors are caught, never
+    KeyboardInterrupt or other BaseException."""
+    try:
+        _ingest_pass(db, watcher)
+    except (sqlite3.Error, OSError, StoreError) as error:
+        log.exception("signal ingest pass failed; the loop goes on")
+        print(f"error: an ingest pass failed ({error}); trying again next time", file=sys.stderr)
+
+
 def _ingest(db: sqlite3.Connection, loop: bool, drop_dir: Path | None = None) -> None:
     watcher = email_watch.DropDirWatcher(drop_dir) if drop_dir is not None else None
     try:
+        if loop:
+            _guarded_pass(db, watcher)
+            while True:
+                time.sleep(LOOP_SECONDS)
+                _guarded_pass(db, watcher)
         _ingest_pass(db, watcher)
-        while loop:
-            time.sleep(LOOP_SECONDS)
-            _ingest_pass(db, watcher)
     except KeyboardInterrupt:
         print("stopped")
     finally:
