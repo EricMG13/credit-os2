@@ -457,12 +457,15 @@ export function forwardPath(model: unknown) {
   if (!cases.some(hasFigure)) return null;
   // The model's own first statements of what it is, in reader words (codes named, Basis lines and
   // markers set aside); those that cite a source, and the full list, are on the Forecast page.
-  const limits = stringsIn(raw.limits)
-    .flatMap((line) => readerReason(line) ?? [])
-    .slice(0, MOST_LIMITS);
-  for (const [group, periods] of left)
-    if (periods.size)
-      limits.push(`${group}: ${[...periods].join(", ")} published more than once, so left out.`);
+  const twice = [...left]
+    .filter(([, periods]) => periods.size)
+    .map(([group, periods]) => `${group} ${[...periods].join(", ")}`);
+  // The note on repeated periods leads (it says why a drawn point is missing); one line, then the
+  // module's own statements fill what room the cap leaves.
+  const limits = [
+    ...(twice.length ? [`${twice.join("; ")} published more than once, so left out.`] : []),
+    ...stringsIn(raw.limits).flatMap((line) => readerReason(line) ?? []),
+  ].slice(0, MOST_LIMITS);
   const based = cases[0]?.group === BASE;
   return { measure: row.label, cases, based, unbased: based ? null : unbased(groups), limits };
 }

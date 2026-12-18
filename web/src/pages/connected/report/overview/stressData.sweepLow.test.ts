@@ -40,3 +40,40 @@ it("draws neither figure of a period a case publishes twice, and says so", () =>
   expect(path.limits.join(" ")).toContain("FY2026E");
   expect(path.limits.join(" ")).toContain("published more than once");
 });
+
+it("keeps the path's notes within the cap, the repeated-period note first", () => {
+  const path = forwardPath({
+    cashflow: {
+      limits: ["The model covers three forecast years only.", "Interest rates are held flat."],
+      columns: [
+        column("FY2026E", "Base case"),
+        column("FY2026E", "Base case"),
+        column("FY2027E", "Base case"),
+        column("FY2026E", "Downside case"),
+        column("FY2026E", "Downside case"),
+        column("FY2027E", "Downside case"),
+      ],
+      rows: [
+        {
+          label: "Net leverage (net debt / Adj EBITDA)",
+          band: "Leverage",
+          kind: "multiple",
+          total: false,
+          cells: [
+            value("4.0"),
+            value("9.0"),
+            value("2.0"),
+            value("5.5"),
+            value("6.5"),
+            value("3.0"),
+          ],
+        },
+      ],
+    },
+  });
+  if (!path) throw new Error("no path");
+  expect(path.limits.length).toBeLessThanOrEqual(2);
+  expect(path.limits[0]).toContain("published more than once");
+  expect(path.limits[0]).toContain("Base case");
+  expect(path.limits[0]).toContain("Downside case");
+});
