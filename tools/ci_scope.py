@@ -98,6 +98,7 @@ TESTS_WHEN_SKIPPED: tuple[str, ...] = (
     "tests/test_quality_loop_tools.py",  # the quality-loop audit folder
     "tests/test_repo_rules.py",  # every tracked file name, VERIFICATION.md, the PR manager ruling
     "tests/test_signal_market_sources.py",
+    "tests/test_sweep_harness_ops_repo_docs.py",  # README.md and the interactive-HTML ruling
 )
 # Rulings that are configuration: they lift live models or set run caps, and product code or
 # large test files read them. A change to one runs everything, as does any Signal AI pass ruling.
