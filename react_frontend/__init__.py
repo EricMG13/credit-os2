@@ -733,6 +733,9 @@ class _SignalReplies(service.Handler):
                 is_open=router.is_open,
             )
             self.renewed = auth_gate.renew(self, router.accounts, token)
+        elif self.accounts is not None:
+            # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
+            raise http_base.refuse(401, "sign in first")
 
     def end_headers(self) -> None:
         # Here, as the base's own: every reply passes, those http.server writes itself included.
