@@ -75,7 +75,10 @@ class _Plan:
 
 def _is_due(db: sqlite3.Connection, source_id: int, now: datetime) -> bool:
     previous = last_check(db, source_id)
-    return previous is None or datetime.fromisoformat(previous["at"]) <= now - MIN_INTERVAL
+    if previous is None:
+        return True
+    last = datetime.fromisoformat(previous["at"])
+    return last > now or last <= now - MIN_INTERVAL  # a check dated ahead of now is a wrong clock
 
 
 def _match_new(db: sqlite3.Connection, source_id: int, link: str) -> None:
