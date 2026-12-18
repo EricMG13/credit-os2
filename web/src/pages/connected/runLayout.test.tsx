@@ -28,7 +28,13 @@ const run = {
 function serve(body: unknown, status = 200) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(Response.json(body, { status }))),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url, "http://localhost").pathname === "/connected/reports") {
+        return Promise.resolve(Response.json({ reports: [] }));
+      }
+      return Promise.resolve(Response.json(body, { status }));
+    }),
   );
 }
 
