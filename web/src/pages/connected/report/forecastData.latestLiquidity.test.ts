@@ -35,11 +35,41 @@ const chart = (rows: string[][]) =>
   cp1("Chart data: liquidity", ["Period", "Accessible liquidity (USD millions)"], rows);
 
 it.each([
-  ["blank latest period", [["FY2023", "500"], ["FY2024", ""]]],
-  ["forecast-only periods", [["FY2026E", "100"], ["FY2027E", "200"]]],
-  ["period written twice", [["FY2025", "100"], ["FY2025", "300"]]],
-  ["mixed period formats", [["FY2025", "100"], ["2025-06-30", "300"]]],
-  ["unreadable period label", [["FY2025", "100"], ["Latest", "75"]]],
+  [
+    "blank latest period",
+    [
+      ["FY2023", "500"],
+      ["FY2024", ""],
+    ],
+  ],
+  [
+    "forecast-only periods",
+    [
+      ["FY2026E", "100"],
+      ["FY2027E", "200"],
+    ],
+  ],
+  [
+    "period written twice",
+    [
+      ["FY2025", "100"],
+      ["FY2025", "300"],
+    ],
+  ],
+  [
+    "mixed period formats",
+    [
+      ["FY2025", "100"],
+      ["2025-06-30", "300"],
+    ],
+  ],
+  [
+    "unreadable period label",
+    [
+      ["FY2025", "100"],
+      ["Latest", "75"],
+    ],
+  ],
 ])("chart: no latest liquidity for %s (REPORTS-Q-002)", (_name, rows) => {
   expect(cp1LiquidityFallback([chart(rows)])).toBeNull();
 });
@@ -58,9 +88,18 @@ it("coverage: forecast-only accessible liquidity rows draw nothing (REPORTS-Q-00
 
 it("chart controls still return the latest reported value", () => {
   const a = cp1LiquidityFallback([
-    chart([["FY2024", "400"], ["FY2025", "500"], ["FY2026E", ""]]),
+    chart([
+      ["FY2024", "400"],
+      ["FY2025", "500"],
+      ["FY2026E", ""],
+    ]),
   ]);
   expect([a?.period, a?.accessible]).toEqual(["FY2025", "500"]);
-  const b = cp1LiquidityFallback([chart([["FY2023", "500"], ["FY2024", "1,250"]])]);
+  const b = cp1LiquidityFallback([
+    chart([
+      ["FY2023", "500"],
+      ["FY2024", "1,250"],
+    ]),
+  ]);
   expect([b?.period, b?.accessible]).toEqual(["FY2024", "1250"]);
 });
