@@ -148,6 +148,13 @@ def _combine(a: Value, b: Value, fn: Callable[[Decimal, Decimal], Decimal]) -> V
     return _known(fn(a.amount, b.amount))
 
 
+def _after_hedge(exposure: Value, hedge: Value) -> Value:
+    """exposure * (1 - hedge); a known zero exposure stays zero whatever the hedge ratio is."""
+    if exposure.amount == 0:
+        return exposure
+    return _combine(exposure, hedge, lambda e, h: e * (1 - h))
+
+
 # --- the pure sensitivity arithmetic -----------------------------------------------------------
 @dataclass(frozen=True)
 class Operands:
@@ -220,7 +227,7 @@ def _gross(floating: Value, floor_bp: Decimal | None, shock_bp: Decimal) -> Valu
     return _known(floating.amount * shock_bp / 10000)
 
 
-def _rate_shock(
+def _rate_shock(  # noqa: PLR0913 -- the shock and the seven sensitivity operands it reads
     shock_bp: Decimal,
     *,
     floating: Value,
@@ -237,7 +244,7 @@ def _rate_shock(
     return RateShock(
         shock_bp=_known(shock_bp),
         gross=gross,
-        net=_combine(gross, hedge, lambda g, h: g * (1 - h)),
+        net=_after_hedge(gross, hedge),
         interest_after=interest_after,
         cov_after=cov_after,
         cov_change=_combine(cov_after, cov_base, lambda a, b: a - b),
@@ -326,7 +333,7 @@ def derive_sensitivity(
             floating_share=_ratio(floating, debt, "total debt"),
             cov_base=cov_base,
             lev_base=_ratio(debt, ebitda, "EBITDA"),
-            floating_after_hedge=_combine(floating, hedge, lambda f, h: f * (1 - h)),
+            floating_after_hedge=_after_hedge(floating, hedge),
             rate=rate,
             foreign_debt=foreign_debt,
             foreign_debt_share=_ratio(foreign_debt, debt, "total debt"),
