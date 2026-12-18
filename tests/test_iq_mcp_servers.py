@@ -266,6 +266,10 @@ def test_invalid_write_arguments_are_refused_before_sql() -> None:
             registry.approve(db, no_actor, NEW, now=NOW)
         with pytest.raises(registry.Forbidden, match="^forbidden$"):
             registry.remove(db, server.id, no_actor, change, now=LATER)
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.approve(db, no_actor, wrong_new, now=naive)
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.remove(db, server.id, no_actor, no_change, now=naive)
         for call, kind, message in (
             (
                 lambda: registry.approve(db, ADMIN, wrong_new, now=NOW),
