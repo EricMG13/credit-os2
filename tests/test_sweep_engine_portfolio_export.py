@@ -31,10 +31,9 @@ def test_all_unpriced_export_shows_no_zero_share():
     report = _unpriced()
     assert not any("(0.00%)" in i.problem for i in report.issues)
     rows = _sector_rows(report)
-    assert len(rows) == 3
-    for _label, _stated, held, gap in rows:
-        assert held == "not computable"
-        assert gap == ""
+    # No sector has a share, so none is ranked or named the largest: one row says so.
+    assert rows == [("largest sector", "", "not computable", "")]
+    assert not any(":" in row[0] for row in rows)
 
 
 def test_all_unpriced_export_is_still_reported():
@@ -66,3 +65,16 @@ def test_all_unpriced_export_does_not_check_largest_sector_against_zero_share():
     assert not any("largest sector" in p and "(0.00%)" in p for p in problems)
     assert any(p.startswith("Bid holds a vendor error token") for p in problems)
     assert any(p.startswith("Ask holds a vendor error token") for p in problems)
+
+
+def _unpriced_spec():
+    spec = synth.clean()
+    for row in spec.holdings:
+        row[BID] = row[ASK] = TOKEN
+    return spec
+
+
+def test_all_unpriced_export_names_no_sector_as_largest():
+    names = {row[0].partition(": ")[2] for row in _sector_rows(_unpriced())}
+    assert names == {""}
+

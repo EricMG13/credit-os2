@@ -2000,12 +2000,11 @@ def _sector_table(export: Export, found: Recomputed, findings: Findings) -> None
         columns = section_columns(section.header)
         for _, row in section.rows:
             stated[folded(label_of(row, columns))] = _cell_text(row, columns.pct)
+    if not found.value:  # no priced position: no sector share, so none is ranked or named
+        findings.table.append(("largest sector", "", "not computable", ""))
+        return
     for rank, name in enumerate(_sectors_ranked(found)[:3], 1):
         text = stated.get(folded(name), "")
-        if not found.value:  # no priced position: the holdings' share is undefined, not 0%
-            label = f"{_ordinal(rank)}largest sector: {name}"
-            findings.table.append((label, text or "not listed", "not computable", ""))
-            continue
         exact = share(found.sectors[name], found.value)
         given = quantity(text) if text else None
         places = given.places + 2 if given is not None else 2
