@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import iq_db, sid
 
 from deploy_workflow.iq import signal_carry as carry
 from deploy_workflow.signal import ai_ledger, store
@@ -22,7 +22,7 @@ NOW = datetime(2026, 12, 17, 9, tzinfo=UTC)
 CAUSE = "a source is no longer permitted"
 URL = "https://news.example.test/example-p"
 OTHER_URL = "https://news.example.test/example-q"
-SESSION = carry.Holder("session", 1)
+SESSION = carry.Holder("session", sid(1))
 
 
 def _admit(db: sqlite3.Connection, url: str = URL) -> carry.Carried:
@@ -78,8 +78,8 @@ def test_store_id_is_required_and_16_hex() -> None:
         for bad in (None, "x"):
             with pytest.raises(sqlite3.IntegrityError):
                 db.execute(
-                    "INSERT INTO signal_carry VALUES ('session',1,1,'news',?,0,0,0,?,?)",
-                    (URL, bad, NOW.isoformat()),
+                    "INSERT INTO signal_carry VALUES ('session',?,1,'news',?,0,0,0,?,?)",
+                    (sid(1), URL, bad, NOW.isoformat()),
                 )
 
 
@@ -414,7 +414,7 @@ def test_1b_5_records_survive_a_restart(tmp_path: Path) -> None:
 
 
 def test_1b_6_a_fork_made_earlier_is_refused(tmp_path: Path) -> None:
-    fork = carry.Holder("session", 2)
+    fork = carry.Holder("session", sid(2))
     with closing(store.open_db(tmp_path)) as signal, iq_db() as db:
         source = _admit(signal)
         carry.carry(db, SESSION, (source,), now=NOW)
@@ -430,15 +430,15 @@ def test_1b_6_a_fork_made_earlier_is_refused(tmp_path: Path) -> None:
 def test_a_closed_session_is_recorded_once(tmp_path: Path) -> None:
     path = tmp_path / "iq.db"
     with iq_db(path) as db:
-        assert not carry.closed(db, 1)
-        carry.close(db, 1, 2, now=NOW)
-        assert carry.closed(db, 1)
-        carry.close(db, 1, 3, now=NOW)
-        assert not carry.closed(db, 2)
+        assert not carry.closed(db, sid(1))
+        carry.close(db, sid(1), 2, now=NOW)
+        assert carry.closed(db, sid(1))
+        carry.close(db, sid(1), 3, now=NOW)
+        assert not carry.closed(db, sid(2))
         db.commit()
     with closing(sqlite3.connect(path)) as db:
-        assert carry.closed(db, 1)
-        expected = [(1, 2, "2026-12-17T09:00:00+00:00")]
+        assert carry.closed(db, sid(1))
+        expected = [(sid(1), 2, "2026-12-17T09:00:00+00:00")]
         assert db.execute("SELECT * FROM signal_closed").fetchall() == expected
         for sql in ("UPDATE signal_closed SET message_id = 3", "DELETE FROM signal_closed"):
             with pytest.raises(sqlite3.IntegrityError):
@@ -471,7 +471,7 @@ def test_nothing_of_signal_is_on_before_sg_3() -> None:
         carry.Holder("message", 2),
         SESSION,
     )
-    first, second = carry.Holder("session", 4), carry.Holder("draft", 3)
+    first, second = carry.Holder("session", sid(4)), carry.Holder("draft", 3)
     with iq_db() as db:
         source = carry.Carried(1, "news", URL, False, 0, 0, "0123456789abcdef")
         for holder in tainted:

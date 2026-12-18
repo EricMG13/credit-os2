@@ -10,7 +10,7 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 from test_weblookup import FakeNet, FakeTime, ok
 
 from deploy_workflow.iq import gates, web_search
@@ -34,11 +34,8 @@ def db_path(tmp_path):
 def db(db_path):
     with iq_db(db_path) as conn:
         with conn:
-            conn.executemany(
-                "INSERT INTO sessions (id, owner_id, label, model, rev, state) "
-                "VALUES (?, 1, ?, 'example', 1, 'open')",
-                [(1, "public"), (2, "private")],
-            )
+            add_session(conn, sid(1), label="public")
+            add_session(conn, sid(2), label="private")
         yield conn
 
 
@@ -60,7 +57,7 @@ def _runtime(net, *, connect=None):
     )
 
 
-_TURN = Turn(1, 9, "call")
+_TURN = Turn(sid(1), 9, "call")
 
 
 def _call(db, engine, arguments=ARGS, *, turn=_TURN):
@@ -95,7 +92,7 @@ def test_handler_is_off_by_default(db):
 def test_1b_1_private_session_is_refused(db, db_path):
     engine = Mock()
     with pytest.raises(OutboundRefused, match="^private_session$"):
-        _call(db, engine, turn=Turn(2, 9, "private"))
+        _call(db, engine, turn=Turn(sid(2), 9, "private"))
 
     with closing(sqlite3.connect(db_path)) as reader:
         assert list(reader.execute("SELECT label, outcome FROM outbound_log")) == [
@@ -116,7 +113,7 @@ def test_1b_3_the_row_is_committed_before_the_engine_is_called(db, db_path):
             )
             assert list(log) == [
                 (
-                    1,
+                    sid(1),
                     9,
                     "call",
                     "web_search",
@@ -131,14 +128,14 @@ def test_1b_3_the_row_is_committed_before_the_engine_is_called(db, db_path):
             notices = reader.execute(
                 "SELECT outbound_log_id, session_id, sentence FROM outbound_notice"
             )
-            assert list(notices) == [(1, 1, "Web search: Example P covenant")]
+            assert list(notices) == [(1, sid(1), "Web search: Example P covenant")]
         return websearch.SearchOutcome("example", "Example P covenant", ())
 
     _call(db, read_before_send)
 
     engine = Mock()
     with pytest.raises(OutboundRefused, match="^leak:blocked_private_name$"):
-        _call(db, engine, {"query": "Example Q covenant"}, turn=Turn(1, 9, "leak"))
+        _call(db, engine, {"query": "Example Q covenant"}, turn=Turn(sid(1), 9, "leak"))
 
     with closing(sqlite3.connect(db_path)) as reader:
         refused = reader.execute(
@@ -196,7 +193,7 @@ def test_a_padded_query_is_refused_and_a_redirect_is_not_followed(db):
 
     for key, text in (("leading", " Example P"), ("trailing", "Example P ")):
         with pytest.raises(OutboundRefused, match="^bad_ask$"):
-            _call(db, engine, {"query": text}, turn=Turn(1, 9, key))
+            _call(db, engine, {"query": text}, turn=Turn(sid(1), 9, key))
     assert [(row["query"], row["outcome"]) for row in _logs(db)] == [
         (" Example P", "bad_ask"),
         ("Example P ", "bad_ask"),
@@ -241,7 +238,7 @@ def test_an_engine_that_raises_is_engine_failed(db, caplog):
     free_reason = "Example provider refused this request"
     engine = Mock(return_value=weblookup.Refused(free_reason))
     with pytest.raises(web_search.SearchRefused) as refused:
-        _call(db, engine, turn=Turn(1, 9, "refused"))
+        _call(db, engine, turn=Turn(sid(1), 9, "refused"))
 
     _assert_fixed_error(failed.value, "engine_failed", caplog, QUERY, "Example P", url, reason)
     _assert_fixed_error(refused.value, "engine_refused", caplog, QUERY, url, free_reason)

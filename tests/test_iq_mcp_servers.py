@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import mcp_servers as registry
@@ -298,7 +298,7 @@ def test_writes_preserve_the_callers_open_transaction() -> None:
     with iq_db() as db:
         server = registry.approve(db, ADMIN, NEW, now=NOW)
         before = db.execute("SELECT * FROM mcp_servers").fetchone()[:]
-        db.execute("INSERT INTO sessions VALUES (1, 1, NULL, 'public', NULL, 'm', 1, 'open')")
+        session_id = add_session(db, sid(1))
         statements: list[str] = []
         db.set_trace_callback(statements.append)
         with pytest.raises(ValueError) as approval:
@@ -310,7 +310,7 @@ def test_writes_preserve_the_callers_open_transaction() -> None:
         db.set_trace_callback(None)
         assert statements == []
         assert db.in_transaction
-        assert db.execute("SELECT id FROM sessions").fetchone()[0] == 1
+        assert db.execute("SELECT id FROM sessions").fetchone()[0] == session_id
         db.rollback()
         assert db.execute("SELECT id FROM sessions").fetchall() == []
         assert [row[:] for row in db.execute("SELECT * FROM mcp_servers")] == [before]

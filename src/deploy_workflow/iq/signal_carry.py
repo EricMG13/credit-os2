@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from deploy_workflow.iq.outbound import Label
+from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.signal import ai_ledger
 
@@ -47,11 +47,19 @@ def _sqlite_text(value: object) -> bool:
 @dataclass(frozen=True)
 class Holder:
     kind: str
-    id: int
+    id: int | str
 
     def __post_init__(self) -> None:
-        if type(self.kind) is not str or self.kind not in HOLDER_KINDS or not _sqlite_int(self.id):
+        if type(self.kind) is not str or self.kind not in HOLDER_KINDS:
             raise ValueError("invalid Signal holder")
+        valid = is_session_id(self.id) if self.kind == "session" else _sqlite_int(self.id)
+        if not valid:
+            raise ValueError("invalid Signal holder")
+
+
+def _key(holder: Holder) -> str:
+    """The text a holder is stored and looked up by: a session's id, or an integer's digits."""
+    return holder.id if type(holder.id) is str else str(holder.id)
 
 
 @dataclass(frozen=True)
@@ -142,7 +150,7 @@ def _rows(holder: Holder, sources: Iterable[Carried], at: str) -> Iterator[tuple
     for source in sources:
         yield (
             holder.kind,
-            holder.id,
+            _key(holder),
             source.source_id,
             source.source_kind,
             source.source_url,
@@ -163,7 +171,7 @@ def carry(
 
 def carried(db: sqlite3.Connection, holders: Iterable[Holder]) -> tuple[Carried, ...]:
     """Return distinct records in insertion order across the selected holders."""
-    keys = [(holder.kind, holder.id) for holder in holders]
+    keys = [(holder.kind, _key(holder)) for holder in holders]
     if not keys:
         return ()
     rows = db.execute(
@@ -257,10 +265,10 @@ def before_release(root: Path, sources: Sequence[Carried]) -> Release | Withhold
 
 
 def close(
-    db: sqlite3.Connection, session_id: int, message_id: int | None, *, now: datetime
+    db: sqlite3.Connection, session_id: str, message_id: int | None, *, now: datetime
 ) -> None:
     """Record the first close in the caller's transaction."""
-    if not _sqlite_int(session_id) or (message_id is not None and not _sqlite_int(message_id)):
+    if not is_session_id(session_id) or (message_id is not None and not _sqlite_int(message_id)):
         raise ValueError("invalid Signal holder")
     db.execute(
         """
@@ -271,8 +279,8 @@ def close(
     )
 
 
-def closed(db: sqlite3.Connection, session_id: int) -> bool:
-    if not _sqlite_int(session_id):
+def closed(db: sqlite3.Connection, session_id: str) -> bool:
+    if not is_session_id(session_id):
         raise ValueError("invalid Signal holder")
     row = db.execute("SELECT 1 FROM signal_closed WHERE session_id = ?", (session_id,)).fetchone()
     return row is not None
@@ -288,5 +296,7 @@ def loadable(db: sqlite3.Connection, holders: Iterable[Holder]) -> tuple[Holder,
         return tuple(holders)
     sql = "SELECT 1 FROM signal_carry WHERE holder_kind = ? AND holder_id = ? LIMIT 1"
     return tuple(
-        holder for holder in holders if db.execute(sql, (holder.kind, holder.id)).fetchone() is None
+        holder
+        for holder in holders
+        if db.execute(sql, (holder.kind, _key(holder))).fetchone() is None
     )
