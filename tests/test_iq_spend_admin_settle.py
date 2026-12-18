@@ -622,3 +622,29 @@ def test_the_fallbacks_of_cumulative_and_a_small_hold(store, spend):
 def test_cumulative_of_a_missing_hold_is_missing(store, spend):
     with store.write() as db, pytest.raises(chat.Missing, match=r"^Hold not found\.$"):
         spend.cumulative(db, 9999)
+
+
+@pytest.mark.parametrize(
+    ("percent", "text"),
+    [
+        ("6.26", "2736424300966499352650.5425645"),
+        ("999999.99", "437128478211223057984911986.90009175"),
+    ],
+)
+def test_a_settled_amount_of_many_digits_is_never_rounded(store, spend, percent, text):
+    with store.write() as db:
+        hold_id = _unknown_with_charge(db, None)
+        db.execute(
+            "UPDATE holds SET usd = '43712848258250788380999.08250000' WHERE id = ?", (hold_id,)
+        )
+        _settle(spend, db, hold_id, percent)
+        (held,) = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        (written,) = db.execute("SELECT usd FROM admin_settlements").fetchone()
+        assert (held, written) == (text, text)
+
+
+def test_seen_percent_of_a_charge_just_over_a_step_rounds_up(store, spend):
+    with store.write() as db:
+        _unknown_with_charge(db, "1.0001")
+        (unknown,) = spend.unknown_holds(db)
+        assert unknown.seen_percent == "6.26"
