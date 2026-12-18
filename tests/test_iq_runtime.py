@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+import datetime
 import functools
 import inspect
 import io
@@ -445,9 +446,23 @@ def test_a_session_on_another_configuration_is_checked_again(
     sdk.resume_session.assert_not_awaited()
 
 
-def test_the_iq_record_lifts_no_pause(tmp_path: Path, launch_env: dict[str, str]) -> None:
+def test_the_iq_record_lifts_the_pause_for_the_five_configurations(
+    tmp_path: Path, launch_env: dict[str, str]
+) -> None:
+    lifted = (
+        "copilot-luna-xhigh",
+        "copilot-sol-medium",
+        "copilot-sol-high",
+        "copilot-opus-medium",
+        "copilot-opus-high",
+    )
+    for config in lifted:
+        result = adapter.check_ruling(config, runtime.IQ_RULING)
+        assert result.date == datetime.date(2026, 12, 18)
+    with pytest.raises(adapter.LivePauseInForce):
+        adapter.check_ruling("copilot-terra-high", runtime.IQ_RULING)
     with pytest.raises(runtime.RuntimeUnavailable) as caught:
-        runtime.check_live(LUNA, launch_env, tmp_path)
+        runtime.check_live("copilot-terra-high", launch_env, tmp_path)
     assert caught.value.reason == "pause_in_force"
 
 

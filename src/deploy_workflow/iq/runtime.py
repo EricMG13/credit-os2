@@ -34,7 +34,7 @@ from deploy_workflow.model.copilot_adapter import (
     runtime_environment,
 )
 
-IQ_RULING = adapter.LIVE_RULINGS_ROOT / "2026-12-14-iq-chat.md"
+IQ_RULING = adapter.LIVE_RULINGS_ROOT / "2026-12-18-iq-live-provider-pause.md"
 RESTRICTIONS: Final[Mapping[str, Any]] = MappingProxyType(
     {
         "enable_file_hooks": False,
