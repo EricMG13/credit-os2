@@ -156,7 +156,9 @@ def test_a_copy_that_fails_integrity_is_refused(live):
             "UPDATE run_marks SET state = 'invalid'",
         )
 
-    assert _read(backup, "PRAGMA integrity_check", mode="rw") == [("CHECK constraint failed in run_marks",)]
+    assert _read(backup, "PRAGMA integrity_check", mode="rw") == [
+        ("CHECK constraint failed in run_marks",)
+    ]
     assert _digests(backup) == _digests(live)
     _assert_refused_and_unchanged(live, backup)
 
