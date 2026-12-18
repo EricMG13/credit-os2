@@ -24,6 +24,10 @@ _OUTPUT_RULE_FAILURES = frozenset(
 )
 
 
+class DestinationsTypeError(TypeError, ValueError):
+    """A TypeError for bare-string destinations that stays a ValueError for PD-16 callers."""
+
+
 @dataclass(frozen=True)
 class PinnedRun:
     run_id: str
@@ -233,7 +237,7 @@ def _as_operand(claim: Claim) -> Operand | None:
     elif isinstance(claim, Derived):
         value, periods = claim.result, claim.periods
     else:
-        raise ValueError("An unchecked claim cannot be an operand")
+        raise TypeError("An unchecked claim cannot be an operand")
     if _NUMBER.fullmatch(value) is None:
         return None
     return Operand(claim.issuer, claim.metric, periods, claim.unit, Decimal(value))
@@ -363,7 +367,7 @@ def evaluate(
         elif isinstance(claim, Derived):
             continue
         else:
-            raise ValueError("Unsupported claim type")
+            raise TypeError("Unsupported claim type")
         inventory[claim.id] = item
 
     for node in order:
@@ -434,7 +438,7 @@ def _claim_body(claim: Claim) -> dict[str, object]:
     elif isinstance(claim, Accepted):
         body = {"kind": "accepted", "statement": claim.statement, "accepted_by": claim.accepted_by}
     else:
-        raise ValueError("Unsupported claim type")
+        raise TypeError("Unsupported claim type")
     return {**body, "id": claim.id}
 
 
@@ -469,8 +473,8 @@ def _binding_audience(label: str, audience: str | Sequence[int]) -> str | list[i
         return "public"
     if (
         label != "private"
-        or isinstance(audience, (str, bytes, bytearray))
         or not isinstance(audience, Sequence)
+        or isinstance(audience, (str, bytes, bytearray))
         or not audience
     ):
         raise ValueError("Audience does not match the sheet label")
@@ -496,7 +500,7 @@ def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
         raise ValueError("Signer must be a positive account id")
     readers = _binding_audience(label, audience)
     if isinstance(destinations, str):
-        raise ValueError("Destinations cannot be a single string")
+        raise DestinationsTypeError("Destinations cannot be a single string")
     names = tuple(destinations)
     if any(not isinstance(name, str) for name in names):
         raise ValueError("Destinations must be text")

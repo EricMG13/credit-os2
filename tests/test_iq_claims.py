@@ -28,7 +28,7 @@ from deploy_workflow.iq.claims import (
     quantities_in,
 )
 from deploy_workflow.iq.claims_policy import DRAFT_QUANTITY_WORDS
-from tests.iq_claims_case import A1, C, J1, OTHER, PIN, ROWS, SIGNER, Resolver
+from tests.iq_claims_case import A1, J1, OTHER, PIN, ROWS, SIGNER, C, Resolver
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 C1, C2, C3 = (C[key] for key in ("c1", "c2", "c3"))
@@ -496,14 +496,72 @@ def test_quantities_in():
 
 
 def test_draft_list_is_the_literal_list():
-    expected = (
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-        "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy "
-        "eighty ninety hundred thousand million billion trillion half halves halved third thirds "
-        "quarter quarters fifth fifths sixth sixths seventh sevenths eighth eighths ninth ninths "
-        "tenth tenths double doubled doubles doubling twice triple tripled treble trebled "
-        "quadruple quadrupled dozen"
-    ).split()
+    expected = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "hundred",
+        "thousand",
+        "million",
+        "billion",
+        "trillion",
+        "half",
+        "halves",
+        "halved",
+        "third",
+        "thirds",
+        "quarter",
+        "quarters",
+        "fifth",
+        "fifths",
+        "sixth",
+        "sixths",
+        "seventh",
+        "sevenths",
+        "eighth",
+        "eighths",
+        "ninth",
+        "ninths",
+        "tenth",
+        "tenths",
+        "double",
+        "doubled",
+        "doubles",
+        "doubling",
+        "twice",
+        "triple",
+        "tripled",
+        "treble",
+        "trebled",
+        "quadruple",
+        "quadrupled",
+        "dozen",
+    ]
     assert DRAFT_QUANTITY_WORDS == tuple(expected)
     assert len(set(expected)) == len(expected) == 64
     assert all(word.islower() for word in expected)
