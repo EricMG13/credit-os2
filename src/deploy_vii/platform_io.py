@@ -120,7 +120,7 @@ def regular_open(path: Path, options: int, mode: int = 0o600) -> int:
         before = path.lstat()
         if getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError("reparse points are not accepted")
-    fd = os.open(path, options | flags("O_BINARY"), mode)
+    fd = os.open(path, options | flags("O_BINARY", "O_NOFOLLOW"), mode)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
