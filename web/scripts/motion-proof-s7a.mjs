@@ -231,38 +231,39 @@ async function printClosed(page, artifact) {
 export async function checkDrawerPrintMidExit(page, dialog, artifact) {
   await settled(page, dialog);
   const original = await dialog.elementHandle();
-  const cdp = await page.context().newCDPSession(page);
   try {
-    await cdp.send("Animation.enable");
-    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
     await page.keyboard.press("Escape");
     await page.waitForFunction(
       (node) => node.isConnected && node.closest("[data-exiting]") !== null,
       original,
     );
+    // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
+    // CSS animations. At 0.1 the exit outlasts the print check below.
+    await original.evaluate((node) => {
+      const overlay = node.closest('[data-motion="leaving"]');
+      for (const animation of document.getAnimations()) {
+        const target = animation.effect?.target;
+        if (!target || !overlay || (target !== overlay && !overlay.contains(target))) continue;
+        if (animation.playState !== "running") continue;
+        if (animation.updatePlaybackRate) animation.updatePlaybackRate(0.1);
+        else animation.playbackRate = 0.1;
+      }
+    });
     await page.emulateMedia({ media: "print" });
     try {
-      // Undrawn: either still mounted with display: none, or already removed.
+      // Undrawn: still mounted (mid-exit) with display: none.
       const undrawn = await original.evaluate((node) => {
         const overlay = node.closest('[data-motion="leaving"]');
-        return (
-          !node.isConnected || (overlay !== null && getComputedStyle(overlay).display === "none")
-        );
+        return node.isConnected && overlay !== null && getComputedStyle(overlay).display === "none";
       });
-      assert.equal(undrawn, true, "A leaving drawer must not be drawn in print");
+      assert.equal(undrawn, true, "A leaving drawer must be mounted and undrawn in print");
       if (artifact) await page.screenshot({ path: artifact });
     } finally {
       await page.emulateMedia({ media: "screen" });
     }
-    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
     await page.waitForFunction((node) => !node.isConnected, original, { timeout: 3000 });
   } finally {
-    try {
-      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
-    } finally {
-      await cdp.detach();
-      await original.dispose();
-    }
+    await original.dispose();
   }
 }
 
