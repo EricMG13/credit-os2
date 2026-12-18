@@ -33,6 +33,7 @@ from deploy_workflow.iq.covers import (
     Cover,
     NewCover,
     Person,
+    can_cover,
     check_cover,
     is_active,
     valid_person,
@@ -244,11 +245,14 @@ def _active_covers(db: sqlite3.Connection, actor_id: int, now: datetime) -> tupl
 
 
 def cover_inbox(
-    db: sqlite3.Connection, *, actor_id: int, now: datetime
+    db: sqlite3.Connection, *, actor: Person, now: datetime
 ) -> tuple[tuple[Alert, Receipt], ...]:
-    _positive_id(actor_id, "actor_id")
+    valid_person(actor)
     now = values.aware_utc(now, "now")
     _require_transaction(db)
+    if not can_cover(actor):
+        return ()
+    actor_id = actor.id
     active = _active_covers(db, actor_id, now)
     if not active:
         return ()
@@ -269,13 +273,16 @@ def cover_inbox(
 
 
 def cover_mark_seen(
-    db: sqlite3.Connection, receipt_id: int, *, rev: int, actor_id: int, now: datetime
+    db: sqlite3.Connection, receipt_id: int, *, rev: int, actor: Person, now: datetime
 ) -> Receipt:
     _positive_id(receipt_id, "receipt_id")
-    _positive_id(actor_id, "actor_id")
+    valid_person(actor)
     values.revision(rev)
     now = values.aware_utc(now, "now")
     _require_transaction(db)
+    if not can_cover(actor):
+        raise Missing
+    actor_id = actor.id
     query = """
         SELECT id AS receipt_id, * FROM receipts
         WHERE id = ? AND recipient_id = ? AND role = 'cover'
@@ -302,19 +309,22 @@ def log_access(  # noqa: PLR0913 - plan Task 7 signature (six arguments)
     db: sqlite3.Connection,
     cover_ref: int,
     *,
-    actor_id: int,
+    actor: Person,
     action: str,
     subject: str,
     now: datetime,
 ) -> None:
     _positive_id(cover_ref, "cover_ref")
-    _positive_id(actor_id, "actor_id")
+    valid_person(actor)
     if action not in _ACTIONS:
         raise values.InvalidValue("action")
     if not isinstance(subject, str) or not subject:
         raise values.InvalidValue("subject")
     now = values.aware_utc(now, "now")
     _require_transaction(db)
+    if not can_cover(actor):
+        raise Missing
+    actor_id = actor.id
     cover = _cover_by_id(db, cover_ref)
     if cover.cover_id != actor_id or not is_active(cover, now):
         raise Missing

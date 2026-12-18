@@ -333,7 +333,7 @@ def test_c5_revocation_between_check_and_use(kit, recorded_db):
         end(kit, owner_side, 1, at(16, 11))
         before = snapshot(cover_side)
         with pytest.raises(kit.alerts.Missing), write(cover_side):
-            kit.store.cover_mark_seen(cover_side, 2, rev=1, actor_id=2, now=at(16, 12))
+            kit.store.cover_mark_seen(cover_side, 2, rev=1, actor=kit.people[2], now=at(16, 12))
         assert cover_list(kit, cover_side, at(16, 12)) == ()
         assert snapshot(cover_side) == before
         assert cover_side.execute(RECEIPTS).fetchall()[1] == (1, 2, "cover", 1, "new", 1)
@@ -745,6 +745,18 @@ def test_c12_cover_enabled_again_reads_everything_held(kit, recorded_db):
     assert owner_rows == [(1, 1, "owner", None, "new", 1), (2, 1, "owner", None, "new", 1)]
 
 
+def cover_reads(kit, db, actor, when):
+    """The three cover reads as calls, the third with a stale and the second with a fresh rev."""
+    return (
+        lambda: kit.store.cover_inbox(db, actor=actor, now=when),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor=actor, now=when),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=7, actor=actor, now=when),
+        lambda: kit.store.log_access(
+            db, 1, actor=actor, action="view_thesis", subject="thesis", now=when
+        ),
+    )
+
+
 def statements_run(kit, db, call):
     """Run `call` in a transaction opened first, tracing every statement, then roll back."""
     db.execute("BEGIN IMMEDIATE")
@@ -768,15 +780,7 @@ def test_refused_cover_runs_no_statement_on_iq_db(kit, recorded_db):
     when = at(16, 13)
     for ident, given in ((2, {"disabled": True}), (2, {"profile_type": "reader"})):
         change_account(kit, ident, **given)
-        actor = kit.people[ident]
-        calls = (
-            lambda: kit.store.cover_inbox(db, actor=actor, now=when),
-            lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor=actor, now=when),
-            lambda: kit.store.cover_mark_seen(db, 2, rev=7, actor=actor, now=when),
-            lambda: kit.store.log_access(
-                db, 1, actor=actor, action="view_thesis", subject="thesis", now=when
-            ),
-        )
+        calls = cover_reads(kit, db, kit.people[ident], when)
         for call in calls:
             assert statements_run(kit, db, call) == []
         kit.people[ident] = kit.covers.Person(ident, "analyst", False)
@@ -810,13 +814,7 @@ def test_malformed_actor_is_an_invalid_value(kit, recorded_db):
     )
     before = snapshot(db)
     for actor in bad:
-        calls = (
-            lambda: kit.store.cover_inbox(db, actor=actor, now=at(16, 10)),
-            lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor=actor, now=at(16, 10)),
-            lambda: kit.store.log_access(
-                db, 1, actor=actor, action="view_thesis", subject="thesis", now=at(16, 10)
-            ),
-        )
+        calls = cover_reads(kit, db, actor, at(16, 10))
         for call in calls:
             with pytest.raises(InvalidValue) as refused, write(db):
                 call()
