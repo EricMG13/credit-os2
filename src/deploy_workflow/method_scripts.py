@@ -232,6 +232,21 @@ def launcher_register_start(ident: str) -> re.Pattern[str]:
     return re.compile(rf"{tag}|{heading}", re.MULTILINE)
 
 
+def _continues(lines: list[str], end: int, columns: int) -> bool:
+    """Whether the register goes on after the table that ends before line ``end``: a pipe-less
+    row with the table's cells, or, after blank lines, more pipe rows (a new header and separator
+    start another table; a heading or tag ends the register)."""
+    first = lines[end] if end < len(lines) else ""
+    if first.strip():
+        plain = not (_HEADING.match(first) or _TABLE_TAG.match(first))
+        return plain and len(re.split(r"(?<!\\)\|", first)) >= columns
+    at = next((i for i in range(end, len(lines)) if lines[i].strip()), len(lines))
+    if at >= len(lines) or not lines[at].lstrip().startswith("|"):
+        return False
+    under = _cells(lines[at + 1]) if at + 1 < len(lines) else []
+    return not (under and all(_SEPARATOR.fullmatch(c) for c in under))  # a header starts a table
+
+
 def _table_after(
     lines: list[str],
     start: int,
@@ -241,7 +256,9 @@ def _table_after(
     own: re.Pattern[str] | None = None,
 ) -> Table | str:
     """The first pipe table after line ``start`` and before the next heading or the next
-    `<!-- table-id: ... -->` tag (a tag ``own`` matches is the register's own, not a boundary)."""
+    `<!-- table-id: ... -->` tag (a tag ``own`` matches is the register's own, not a boundary).
+    A table the register goes on with after a blank line, or in a row with no leading pipe, is
+    not read."""
     at = None
     for i in range(start + 1, len(lines)):
         line = lines[i]
@@ -259,12 +276,14 @@ def _table_after(
     if not separator or not all(_SEPARATOR.fullmatch(c) for c in separator):
         return f"{name}'s table has no separator row under its header"
     rows: list[list[str]] = []
-    for line in lines[at + 2 :]:
-        if not line.lstrip().startswith("|"):
-            break
-        rows.append(_cells(line, plain=not raw_cells))
+    end = at + 2
+    while end < len(lines) and lines[end].lstrip().startswith("|"):
+        rows.append(_cells(lines[end], plain=not raw_cells))
         if len(rows[-1]) != len(header):
             return f"{name}'s table has a row of {len(rows[-1])} cells under {len(header)} columns"
+        end += 1
+    if _continues(lines, end, len(header)):
+        return f"{name}'s table continues after a blank line or in a row with no leading pipe"
     return header, rows
 
 
