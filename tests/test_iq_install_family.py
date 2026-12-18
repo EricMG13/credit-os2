@@ -142,6 +142,9 @@ _UNBUILDABLE = [
         ),
         ("duplicate-if-not-exists", "probe", 1, (_A, "CREATE TABLE IF NOT EXISTS probe_a (x)")),
         ("table-as-select", "probe", 1, ("CREATE TABLE probe_y AS SELECT 1",)),
+        ("ctas-comment", "probe", 1, ("CREATE TABLE probe_y AS/**/SELECT 1",)),
+        ("ctas-line-comment", "probe", 1, ("CREATE TABLE probe_y AS -- c\nSELECT 1",)),
+        ("ctas-with", "probe", 1, ("CREATE TABLE probe_y AS/**/WITH c AS (SELECT 1) SELECT 1",)),
         ("upper-case-table", "probe", 1, ("CREATE TABLE Probe_Items (x)",)),
         ("slice-0-table-name", "probe", 1, ("CREATE TABLE inputs (x)",)),
         ("slice-0-index-name", "probe", 1, (_A, "CREATE INDEX one_review ON probe_a(x)")),
@@ -153,6 +156,38 @@ _UNBUILDABLE = [
 def test_a_family_that_cannot_be_checked_cannot_be_built(install, name, version, ddl):
     with pytest.raises(ValueError):
         install.Family(name=name, version=version, ddl=ddl)
+
+
+def test_a_failed_statement_names_nothing_of_itself(install):
+    ddl = ("CREATE INDEX probe_i ON probe_missing_table(x)",)
+    with pytest.raises(ValueError) as caught:
+        install.Family(name="probe", version=1, ddl=ddl)
+    assert not ("probe_missing_table" in str(caught.value) or "no such table" in str(caught.value))
+
+
+_I = lambda name: importlib.import_module(f"deploy_workflow.iq.{name}")
+_BUILDS = {
+    "chat": lambda: _I("chat_schema").DDL,
+    "slice-1b": lambda: _traced(_I("schema_1b").create_all),
+    "alerts": lambda: _traced(lambda db: db.executescript(_I("alerts_schema").SCHEMA)),
+    "thesis": lambda: _traced(_I("thesis").create_tables),
+    "check-text": lambda: ("CREATE TABLE probe_t (kind TEXT CHECK (kind <> 'as select'))",),
+    "default-text": lambda: ("CREATE TABLE probe_t (x TEXT DEFAULT 'kept as values')",),
+    "comment-text": lambda: ("CREATE TABLE probe_t (x TEXT -- stored AS VALUES\n)",),
+}
+
+
+def _traced(create):
+    seen = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.set_trace_callback(seen.append)
+        create(db)
+    return tuple(s.strip() for s in seen if s.strip().startswith("CREATE "))
+
+
+@pytest.mark.parametrize("case", _BUILDS)
+def test_real_and_wordy_statements_build(install, case):
+    assert install.Family(name="probe", version=1, ddl=_BUILDS[case]()).schema
 
 
 def test_the_probe_familys_names(install):
@@ -176,6 +211,14 @@ def test_the_chat_ddl_builds_with_the_literal_hash(install):
 
     assert family.sha256 == CHAT_SHA256
     assert family.backup == "iq.db.before-chat-1"
+
+
+def test_a_trigger_typed_in_capitals_is_still_found(install, live):
+    hand_install_probe(live)
+    with closing(sqlite3.connect(live)) as db, db:
+        db.execute("PRAGMA writable_schema = ON")
+        db.execute("UPDATE sqlite_master SET type = 'TRIGGER' WHERE name = 'probe_items_keep_rows'")
+    assert _check(install, live, probe()) is True
 
 
 def test_an_absent_family_is_not_installed(install, live):
