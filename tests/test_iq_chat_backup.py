@@ -332,3 +332,51 @@ def test_copy_includes_rows_still_in_the_wal(live):
         backup = verified_copy(live)
         assert _read(backup, "SELECT id, text FROM inputs") == [(1, "Only in the WAL")]
         installer.rollback()
+
+
+def _break_check(live, backup):
+    for path in (live, backup):
+        _write(
+            path,
+            "PRAGMA ignore_check_constraints = ON",
+            "UPDATE run_marks SET state = 'invalid'",
+        )
+
+
+def _open_read_only(path):
+    # What SQLite's unix VFS does when it cannot open the file O_RDWR.
+    return sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=30)
+
+
+def test_a_copy_opened_read_only_is_refused(live, monkeypatch):
+    backup = verified_copy(live)
+    _break_check(live, backup)
+    monkeypatch.setattr(chat_backup, "_read_write", _open_read_only)
+
+    _assert_refused_and_unchanged(live, backup)
+    expected = _digests(live)
+    with pytest.raises(CopyFailed):
+        chat_backup._verify(backup, live, expected)
+    assert not list(live.parent.glob(f"{BACKUP}-*"))
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_the_live_file_is_only_opened_read_only(live, monkeypatch, existing):
+    if existing:
+        verified_copy(live)
+    real = sqlite3.connect
+    opened = []
+
+    def record(database, *args, **kwargs):
+        opened.append(str(database))
+        return real(database, *args, **kwargs)
+
+    monkeypatch.setattr(chat_backup.sqlite3, "connect", record)
+    verified_copy(live)
+
+    to_live = [target for target in opened if live.name in target and BACKUP not in target]
+    assert to_live
+    assert all(target.endswith("?mode=ro") for target in to_live)
+    read_write = [target for target in opened if target.endswith("?mode=rw")]
+    assert read_write
+    assert all(BACKUP in target.rpartition('/')[2] for target in read_write)
