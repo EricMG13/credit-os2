@@ -643,6 +643,20 @@ def test_a_settled_amount_of_many_digits_is_never_rounded(store, spend, percent,
         assert (held, written) == (text, text)
 
 
+@pytest.mark.parametrize(
+    ("usd", "percent", "text"),
+    [("99.99", "9E+5", "899910.00"), ("16", "9E+5", "144000.00"), ("16", "5E+4", "8000.00")],
+)
+def test_a_percent_with_an_exponent_is_settled_exactly(store, spend, usd, percent, text):
+    with store.write() as db:
+        hold_id = _unknown_with_charge(db, None)
+        db.execute("UPDATE holds SET usd = ? WHERE id = ?", (usd, hold_id))
+        assert _settle(spend, db, hold_id, percent).settled_usd == Decimal(text)
+        (held,) = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        (written,) = db.execute("SELECT usd FROM admin_settlements").fetchone()
+        assert (held, written) == (text, text)
+
+
 def test_seen_percent_of_a_charge_just_over_a_step_rounds_up(store, spend):
     with store.write() as db:
         _unknown_with_charge(db, "1.0001")
