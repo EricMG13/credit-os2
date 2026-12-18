@@ -53,3 +53,16 @@ def test_clean_export_is_unchanged():
         ("2nd largest sector: Healthcare", "35.10%", "35.1000%", "0.0000%"),
         ("3rd largest sector: Chemicals", "not listed", "25.20%", ""),
     ]
+
+
+def test_all_unpriced_export_does_not_check_largest_sector_against_zero_share():
+    spec = synth.clean()
+    for row in spec.holdings:
+        row[BID] = row[ASK] = TOKEN
+    # No position is priced, so every sector share is undefined and no sector is "the largest":
+    # a summary naming a different sector than the arbitrary first pick must not be flagged.
+    synth._set(spec.exposure, "Max Single Sector", 1, "Utilities (39.70%)")
+    problems = [i.problem for i in _report(spec).issues]
+    assert not any("largest sector" in p and "(0.00%)" in p for p in problems)
+    assert any(p.startswith("Bid holds a vendor error token") for p in problems)
+    assert any(p.startswith("Ask holds a vendor error token") for p in problems)
