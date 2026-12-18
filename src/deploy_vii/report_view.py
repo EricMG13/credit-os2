@@ -1762,8 +1762,25 @@ def _columns_structure(
     return tuple(groups), base, tuple(absent)
 
 
-def _clip(text: str) -> str:
-    return text if len(text) <= _SUMMARY_LIMIT else text[: _SUMMARY_LIMIT - 1] + "…"
+def _clip(full: str, pieces: list[tuple[str, str]]) -> str:
+    """``full`` if it fits, else the ``(separator, text)`` pieces that fit, then the ellipsis.
+
+    The cut falls between pieces (a word, a figure, a cell), never inside one, so it never
+    leaves a partial number that reads as a different one.
+    """
+    if len(full) <= _SUMMARY_LIMIT:
+        return full
+    kept = ""
+    for sep, text in pieces:
+        if len(kept + sep + text) + 1 > _SUMMARY_LIMIT:
+            break
+        kept += sep + text
+    return kept + "…"
+
+
+def _words(text: str, sep: str) -> list[tuple[str, str]]:
+    """A text split at whitespace, its first word after ``sep``."""
+    return [(sep if index == 0 else " ", word) for index, word in enumerate(text.split())]
 
 
 #: Fields whose known text facts are producer-composed or analyst run text, checked by the
@@ -1881,10 +1898,20 @@ def _summary(lines: tuple[Line, ...], rows: tuple[Row, ...]) -> str | None:
     """The one line a collapsed block shows: its first line of prose or its first row."""
     if lines:
         # A figure run keeps its text; only the trace mark (a run whose text is its ref id) goes.
-        marks = (run for run in lines[0].runs if run.kind != "fig" or run.text != run.ref_id)
-        return _clip(" ".join(run.text for run in marks))
+        marks = [run for run in lines[0].runs if run.kind != "fig" or run.text != run.ref_id]
+        pieces: list[tuple[str, str]] = []
+        for run in marks:
+            sep = " " if pieces else ""
+            # A figure is one piece; prose is cut between words.
+            pieces += [(sep, run.text)] if run.kind == "fig" else _words(run.text, sep)
+        return _clip(" ".join(run.text for run in marks), pieces)
     if rows:
-        return _clip(f"{rows[0].label}: " + ", ".join(cell.text for cell in rows[0].cells))
+        head = _words(f"{rows[0].label}:", "")
+        cells = [
+            (" " if index == 0 else ", ", cell.text) for index, cell in enumerate(rows[0].cells)
+        ]
+        full = f"{rows[0].label}: " + ", ".join(cell.text for cell in rows[0].cells)
+        return _clip(full, head + cells)
     return None
 
 
