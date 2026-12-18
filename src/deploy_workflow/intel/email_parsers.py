@@ -215,8 +215,13 @@ def _cdates(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(ok))
 
 
+_TIER1_CATEGORIES = frozenset({"rating_action", "default_lme"})
+
+
 def _ecat(text: str) -> str:
-    return next((c for c, pat in _ECATS if pat.search(text)), "commentary")
+    """Keyword guess; Tier-1 categories come only from structured sources, never from keywords."""
+    cat = next((c for c, pat in _ECATS if pat.search(text)), "commentary")
+    return "commentary" if cat in _TIER1_CATEGORIES else cat
 
 
 def _mkts(text: str, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -438,7 +443,7 @@ def _subject_metadata(
     elif domain == "fitchratings.com":
         match = _FITCH_RE.match(_nws(subject))
         hints = (_nws(match[1]),) if match else ()
-        category = "rating_action" if hints or category == "rating_action" else "commentary"
+        category = "rating_action" if hints else "commentary"
     elif domain == "morganstanley.com":
         hints = tuple(dict.fromkeys(_BL_RE.findall(subject)))
         lower_subject = subject.lower()
