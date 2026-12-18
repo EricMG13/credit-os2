@@ -40,7 +40,7 @@ import {
   checkDesignGrillS3a1a,
 } from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
-import { checkDesignGrillS4 } from "./design-grill-proof-s4.mjs";
+import { checkDesignGrillS4, checkLibraryNames } from "./design-grill-proof-s4.mjs";
 import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
 import { checkDesignGrillS3a2 } from "./design-grill-proof-s3a2.mjs";
 import {
@@ -471,7 +471,11 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   });
   await dialog.waitFor();
   if (paidPreview) {
-    await dialog.getByText(/stops when it reaches its run limit/u).waitFor();
+    await dialog
+      .getByText(
+        /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+      )
+      .waitFor();
     await dialog.getByRole("button", { name: "Start run", exact: true }).waitFor();
     assert.doesNotMatch(await dialog.innerText(), /USD/);
     await page.screenshot({
@@ -3558,6 +3562,27 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  for (const surface of ["issuers", "evidence"]) {
+    test(`${brand} U12 Library ${surface} names`, { timeout: 180000 }, async () => {
+      await using resources = new AsyncDisposableStack();
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "u12-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      await checkLibraryNames({ context, endpoint: service.endpoint, artifacts, channel, surface });
+      guard.assertOffline();
+    });
+  }
+
   test(`${brand} Start Run repair walkthrough`, { timeout: 180000 }, async () => {
     await using resources = new AsyncDisposableStack();
     const workspace = await mkdtemp(

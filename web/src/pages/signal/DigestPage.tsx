@@ -124,11 +124,11 @@ function Row({ digest, issue }: { digest: SignalDigest; issue: SignalDigestIssue
         <h3 data-issue={issue.id} className={HEADLINE}>
           {issue.title}
         </h3>
-        {/* Keyed by slot, not by text: the summary and the nothing line may be the same sentence. */}
+        {/* Keyed by slot, not by text. A nothing line that repeats the summary is drawn once. */}
         {(
           [
             ["summary", issue.summary],
-            ["nothing", issue.nothing],
+            ["nothing", issue.nothing === issue.summary ? null : issue.nothing],
           ] as const
         ).map(([slot, line]) =>
           line === null ? null : (

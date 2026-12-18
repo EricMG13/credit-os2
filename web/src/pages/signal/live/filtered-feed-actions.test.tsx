@@ -42,7 +42,9 @@ it("retry repeats the failed filtered request and draws its recovered stories", 
   server.replies.set(request, refusal(503, "Please try again"));
   showLive("#/signal/main/feed/latest");
   await screen.findByRole("heading", { level: 1, name: "Latest" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   const retry = await screen.findByRole("button", { name: "Retry" });
   server.replies.set(request, () => page([card(900, "Recovered filtered story")]));
   await act(() => Promise.resolve(fireEvent.click(retry)));
@@ -70,7 +72,9 @@ it("unsaving from filtered Saved removes the story and updates the matching coun
   });
   showLive("#/signal/main/feed/saved");
   await screen.findByRole("heading", { level: 1, name: "Saved" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   const row = (await screen.findByRole("heading", { level: 2, name: headline })).closest("article");
   if (!row) throw new Error("expected a rendered story");
   const button = within(row).getByRole("button", { name: /^Saved:/ });
@@ -98,7 +102,9 @@ it("Show reveals a matching new story while the live window remains selected", a
   );
   showLive("#/signal/main/feed/latest");
   await screen.findByRole("heading", { level: 1, name: "Latest" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   await screen.findByRole("heading", { level: 2, name: old.headline });
   arrived = true;
   server.snapshot = currentWith(next);
@@ -107,7 +113,7 @@ it("Show reveals a matching new story while the live window remains selected", a
   await act(() => Promise.resolve(fireEvent.click(show)));
   expect(screen.queryByRole("heading", { level: 2, name: headline })).not.toBeNull();
   expect(screen.getByRole("heading", { level: 2, name: headline })).toHaveFocus();
-  expect(screen.getByRole("button", { name: "1Y" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "Time window" })).toHaveDisplayValue("1Y");
 });
 
 it("revealing one new filtered story keeps a previously loaded older page", async () => {
@@ -134,7 +140,9 @@ it("revealing one new filtered story keeps a previously loaded older page", asyn
   );
   showLive("#/signal/main/feed/latest");
   await screen.findByRole("heading", { level: 1, name: "Latest" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   const more = await screen.findByRole("button", { name: "Load more" });
   fireEvent.click(more);
   await screen.findByRole("heading", { name: earlier.title });
@@ -167,7 +175,9 @@ it("Show focuses the newly revealed story even when an existing story was publis
   server.replies.set(query, () => page([newest]));
   showLive("#/signal/main/feed/latest");
   await screen.findByRole("heading", { level: 1, name: "Latest" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   await screen.findByRole("heading", { name: newest.title });
   server.snapshot = currentWith((snapshot: (typeof first.scenes)[0]["snapshot"]) => {
     const id = String(lateArrival.id);
@@ -220,7 +230,9 @@ it("Retry resumes a failed Show refresh through the prior three-page depth", asy
 
   showLive("#/signal/main/feed/latest");
   await screen.findByRole("heading", { level: 1, name: "Latest" });
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
   await screen.findByRole("heading", { name: "Credit news report 901" });
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));

@@ -142,11 +142,11 @@ function instruments(lead: LeadProps): ModuleSlotContent {
     sectionLines: slotSections(entry, [matrix?.table.line, decisions?.line]),
     content: (
       <div className="flex min-w-0 flex-col gap-4">
-        {matrix && <InstrumentMatrix data={matrix} href={href} />}
         {typedRows && typedRows.length > 0 && !matrix?.gap && (
           <InstrumentDecisions entry={entry} rows={typedRows} href={href} />
         )}
         {decisions && <InstrumentTable data={decisions} href={href} />}
+        {matrix && <InstrumentMatrix data={matrix} href={href} />}
         {!matrix && !decisions && (
           <LeadGap
             span={12}
@@ -162,7 +162,6 @@ function instruments(lead: LeadProps): ModuleSlotContent {
 
 // Keep cp3Slots.ts (SECURITY_SLOTS_FOR_GAPS) in sync if any slot changes or starts returning null.
 const SLOTS: readonly ModuleSlot[] = [
-  { id: "comparables", size: "table", label: COMPARABLES, title: COMPARABLES, read: comparisons },
   {
     id: "instrument-matrix",
     size: "table",
@@ -170,6 +169,7 @@ const SLOTS: readonly ModuleSlot[] = [
     title: MATRIX,
     read: instruments,
   },
+  { id: "comparables", size: "table", label: COMPARABLES, title: COMPARABLES, read: comparisons },
 ];
 
 export const SecurityLead = withDraws(() => null, ["figures"]);

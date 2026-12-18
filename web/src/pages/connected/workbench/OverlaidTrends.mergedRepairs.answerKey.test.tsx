@@ -122,7 +122,7 @@ const USD_COHORT = "Median $200m · Q1 $100m · Q3 $300m · n = 3";
 const EUR_COHORT = "Median €500m · Q1 €400m · Q3 €600m · n = 3";
 
 async function expectCohortsKeepTheirOwnUnitAndPeriod() {
-  fireEvent.click(btn("Data Table"));
+  fireEvent.click(btn("Table"));
   const table = await screen.findByRole("table", { name: "Financial series" });
   const rows = within(table).getAllByRole("row", { name: /^Cohort band/ });
   const cohortCell = (header: string) => {
@@ -180,7 +180,7 @@ it("W1/PR-12 empty selection: USD and EUR cohorts are refused on one raw axis, t
   });
   const region = await chartRegion();
   const chart = within(region);
-  expect(await chart.findByText(/Mixed units\. See Data Table\./)).toBeVisible();
+  expect(await chart.findByText(/Mixed units\. See Table\./)).toBeVisible();
   expect(chart.queryByRole("img", { name: /Revenue.*chart$/ })).toBeNull();
   expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
   await expectCohortsKeepTheirOwnUnitAndPeriod();
@@ -198,7 +198,7 @@ it("W1/PR-12 combined revenue-and-margin template, empty selection: refused on o
     expect(reqs.at(-1)?.metrics).toEqual(["revenue", "ebitda_margin"]);
   });
   const chart = within(await chartRegion());
-  expect(await chart.findByText(/Mixed units\. See Data Table\./)).toBeVisible();
+  expect(await chart.findByText(/Mixed units\. See Table\./)).toBeVisible();
   expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
   await expectCohortsKeepTheirOwnUnitAndPeriod();
 }, 15_000);
@@ -270,7 +270,7 @@ it("W4: a single observation shows its period and value with no change, while a 
   expect(a.getByRole("img", { name: /^FY23 to FY25: \+1\.00x, worse$/ })).toBeVisible();
 
   // The exact table keeps Beta's other periods missing.
-  fireEvent.click(btn("Data Table"));
+  fireEvent.click(btn("Table"));
   const table = await screen.findByRole("table", { name: "Financial series" });
   const betaCells = within(table).getByRole("row", { name: /^Beta/ });
   expect(cellUnder(table, betaCells, "FY23")).toHaveTextContent(/^–$/);

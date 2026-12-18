@@ -61,8 +61,14 @@ async function fillInvite(email: string) {
   return form;
 }
 
+async function openRowActions(row: ScopedQueries, name: string) {
+  fireEvent.click(row.getByRole("button", { name: `Actions for ${name}` }));
+  return scopeTo(await screen.findByRole("menu", { name: `Actions for ${name}` }));
+}
+
 async function openReset() {
-  fireEvent.click(resetButton(scopeTo(await benRow())));
+  const menu = await openRowActions(scopeTo(await benRow()), ben.display_name);
+  fireEvent.click(menu.getByRole("menuitem", { name: "Reset passcode" }));
   return screen.findByRole("dialog", { name: resetQuestion });
 }
 
@@ -85,7 +91,7 @@ async function expectOneTimeCode(code: string) {
 it("KW5.1/KW5.4: shows status and email, with no Reset on the Admin's own row", async () => {
   const rows = [
     [ada, "Active"],
-    [account(2, "Ben Example", "invited"), "Invited · until 21 Dec"],
+    [account(2, "Ben Example", "invited"), "Invited · until 21 Dec 2026, 12:00:00 UTC"],
     [account(3, "Cy Example", "needs_invite"), "Needs a new invite"],
     [account(4, "Dee Example", "disabled"), "Disabled"],
   ] as const;
@@ -99,8 +105,114 @@ it("KW5.1/KW5.4: shows status and email, with no Reset on the Admin's own row", 
     expect(row.getByText(entry.email)).toBeVisible();
   }
   const self = scopeTo(screen.getByRole("row", { name: /Ada Example/ }));
+  const selfMenu = await openRowActions(self, ada.display_name);
+  expect(selfMenu.queryByRole("menuitem", { name: "Reset passcode" })).toBeNull();
+  fireEvent.keyDown(selfMenu.getByRole("menuitem", { name: "Set analyst name" }), {
+    key: "Escape",
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+  const otherMenu = await openRowActions(scopeTo(await benRow()), ben.display_name);
+  expect(otherMenu.getByRole("menuitem", { name: "Reset passcode" })).toBeVisible();
+});
+
+const shortReviewEmail = "ada@example.org";
+const longReviewEmail = "benjamin.long.department.testing+eu-04@credit-operations.example.org";
+const offsetSignIn = "2026-12-20T23:45:37.125-02:00";
+const exactOffsetUTC = /\b21 Dec(?:ember)? 2026[, ·]+01:45:37\.125[, ·]+\(?UTC\b/u;
+const exactExpiryUTC = /\b21 Dec(?:ember)? 2026[, ·]+(?:12:00(?::00)?|noon)[, ·]+\(?UTC\b/u;
+
+it("U11-A01 binds both complete emails and the You marker to the correct account rows", async () => {
+  const calls = directory([
+    { ...ada, email: shortReviewEmail },
+    { ...ben, email: longReviewEmail },
+  ]);
+  render(<AccountsSection profileType="admin" />);
+
+  const self = within(await screen.findByRole("row", { name: /Ada Example/ }));
+  const other = within(await benRow());
+  expect(self.getByText(shortReviewEmail, { exact: true })).toBeVisible();
+  expect(other.getByText(longReviewEmail, { exact: true })).toBeVisible();
+  expect(self.getByText("You", { exact: true })).toBeVisible();
+  expect(other.queryByText("You", { exact: true })).toBeNull();
   expect(self.queryByRole("button", { name: "Reset passcode" })).toBeNull();
-  expect(resetButton(scopeTo(await benRow()))).toBeVisible();
+  expect(key.posts(calls)).toHaveLength(0);
+});
+
+it.each(["admin", "reader"] as const)(
+  "U11-A02 shows the exact offset sign-in as a human-readable UTC instant for %s",
+  async (profileType) => {
+    const rows = [
+      { ...ada, profile_type: profileType, signed_in_at: offsetSignIn },
+      { ...ben, signed_in_at: null },
+    ];
+    const accounts =
+      profileType === "admin"
+        ? rows
+        : rows.map(({ id, display_name, profile_type, disabled, signed_in_at }) => ({
+            id,
+            display_name,
+            profile_type,
+            disabled,
+            signed_in_at,
+          }));
+    const calls = key.stubFetch((call) => {
+      if (call.method === "GET" && call.path === "/auth/me")
+        return key.reply(200, { account: { id: ada.id, profile_type: profileType } });
+      if (call.method === "GET" && call.path === invitePath) return key.reply(200, { accounts });
+      throw new Error("Unexpected account request");
+    });
+    render(<AccountsSection profileType={profileType} />);
+
+    const self = within(await screen.findByRole("row", { name: /Ada Example/ }));
+    expect(self.getByText(exactOffsetUTC)).toBeVisible();
+    expect(self.queryByText(offsetSignIn, { exact: true })).toBeNull();
+    const other = within(await benRow());
+    expect(other.getByText("No recorded sign-in", { exact: true })).toBeVisible();
+    if (profileType === "reader") {
+      expect(screen.queryByRole("button", { name: "Invite someone" })).toBeNull();
+      expect(other.queryByRole("button", { name: "Reset passcode" })).toBeNull();
+    }
+    expect(key.posts(calls)).toHaveLength(0);
+  },
+);
+
+it("U11-A02 shows the full invite expiry in the one-time dialog and the invited row", async () => {
+  const invited = { ...ben, state: "invited", invite_expires_at: expires, signed_in_at: null };
+  const code = newCode();
+  const accounts = [ada];
+  const calls = directory(accounts, (call) => {
+    expect(call.path).toBe(invitePath);
+    expect(call.body).toEqual({
+      name: ben.display_name,
+      email: invited.email,
+      profile_type: "analyst",
+    });
+    accounts.push(invited);
+    return key.reply(201, { account: invited, invite: { code, expires_at: expires } });
+  });
+  render(<AccountsSection profileType="admin" />);
+
+  const form = await fillInvite(invited.email);
+  fireEvent.click(form.getByRole("button", { name: /\bProfile\b/u }));
+  fireEvent.click(await screen.findByRole("option", { name: "Analyst" }));
+  key.press("Create invite");
+  const dialog = within(await screen.findByRole("dialog", { name: "Invite code for Ben Example" }));
+  expect(dialog.getByText(code, { exact: true })).toBeVisible();
+  expect(dialog.getByText(exactExpiryUTC)).toBeVisible();
+  expect(dialog.getByText(/works once and cannot be shown again/u)).toBeVisible();
+  expect(dialog.getByText(/Credit OS sends no email/u)).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+
+  const row = within(await benRow());
+  const expiry = row.getByText(exactExpiryUTC);
+  expect(expiry).toBeVisible();
+  expect(expiry).toHaveTextContent(/Invited/u);
+  await waitFor(() => {
+    expect(screen.queryByText(code, { exact: true })).toBeNull();
+  });
+  expect(key.posts(calls)).toHaveLength(1);
 });
 
 it("A4 and KW5.2: creates an invite and clears its code on Done", async () => {
@@ -124,7 +236,9 @@ it("A4 and KW5.2: creates an invite and clears its code on Done", async () => {
   expect(key.posts(calls).map(({ path, body }) => [path, body])).toEqual([
     [invitePath, { name: ben.display_name, email: invited.email, profile_type: "analyst" }],
   ]);
-  expect(scopeTo(await benRow()).getByText("Invited · until 21 Dec")).toBeVisible();
+  expect(
+    scopeTo(await benRow()).getByText("Invited · until 21 Dec 2026, 12:00:00 UTC"),
+  ).toBeVisible();
   expect(document.body.innerHTML.includes(code)).toBe(false);
 });
 
@@ -198,7 +312,8 @@ it("A11: draws the same last-Admin refusal on disable and demote", async () => {
   );
   render(<AccountsSection profileType="admin" />);
   const self = scopeTo(await screen.findByRole("row", { name: /Ada Example/ }));
-  fireEvent.click(self.getByRole("button", { name: "Disable" }));
+  const selfMenu = await openRowActions(self, ada.display_name);
+  fireEvent.click(selfMenu.getByRole("menuitem", { name: "Disable" }));
   expect(await screen.findByText("Keep at least one Admin who can sign in.")).toBeVisible();
   fireEvent.click(self.getByRole("button", { name: /Profile: Ada Example/ }));
   fireEvent.click(await screen.findByRole("option", { name: "Analyst" }));

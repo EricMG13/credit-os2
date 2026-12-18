@@ -361,12 +361,15 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
       )}
     </div>
   );
-  const mPills = pills("Downside metric", metrics, activeMetric, setMetricChoice);
-  const dsAct = metrics.length > 1 ? mPills : undefined;
+  const dsAct =
+    metrics.length > 1
+      ? pills("Downside metric", metrics, activeMetric, setMetricChoice)
+      : undefined;
+  const dsSubtitle = metrics.length === 1 && activeMetric ? activeMetric : DS_SUB;
   const recAct = pills("Recovery scenario", scenarios, activeScenario, setScenarioChoice);
   return (
     <WorkbenchBentoRow>
-      {dsRows.length > 0 && c6("downside", "Base → Downside", DS_SUB, dsAct, dsBody)}
+      {dsRows.length > 0 && c6("downside", "Base → Downside", dsSubtitle, dsAct, dsBody)}
       {recRows.length > 0 && c6("recovery", "Recovery by scenario", REC_SUB, recAct, recBody)}
     </WorkbenchBentoRow>
   );

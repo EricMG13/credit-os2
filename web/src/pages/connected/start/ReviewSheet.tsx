@@ -779,13 +779,7 @@ function EverythingSubmitSends({
       }
     >
       <div className="mt-4">
-        <Tile
-          span={12}
-          label="What will run"
-          kicker="Every input Submit sends"
-          title="What will run"
-          className="wrap-anywhere"
-        >
+        <Tile span={12} label="What will run" className="wrap-anywhere">
           <div className="grid min-w-0 gap-4 xl:grid-cols-2">
             <Block title="Issuer and documents" edit="documents" {...block}>
               <Facts

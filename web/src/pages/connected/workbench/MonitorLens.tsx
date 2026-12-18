@@ -9,7 +9,7 @@ import { hasScorePair, MonitorHeatmapCard } from "./MonitorHeatmapCard";
 import { MonitorMoversCard } from "./MonitorMoversCard";
 import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
 import { MonitorScorecardCard, sectorMeans } from "./MonitorScorecardCard";
-import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
+import { MonitorSectorChartCard, WorkbenchTable } from "./MonitorSectorChartCard";
 import { WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import { MonitorKpiRow } from "./MonitorKpiRow";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
@@ -188,45 +188,53 @@ export function MonitorLens({
         />
       </WorkbenchBentoRow>
       {fund && (fund.limits.length || fund.uncoveredHoldings.length) > 0 && (
-        <section className="cs-cov-card grid gap-4 text-small tabular-nums">
+        <section className="cs-cov-card grid min-w-0 gap-4 text-small tabular-nums">
           {fund.limits.length > 0 && (
-            <div>
+            <div className="grid min-w-0 gap-2 [&_tr>:nth-child(n+2):nth-child(-n+4)]:text-right">
               <h2 className="font-semibold">Mandate compliance</h2>
-              <ul className="divide-y divide-border-hairline">
-                {fund.limits.map((l, i) => (
-                  <li
-                    key={i}
-                    className="grid grid-cols-[2fr_repeat(3,1fr)_auto] items-center gap-3 py-2"
-                  >
-                    <strong>{written(l.parameter)}</strong>
-                    <span>Limit {written(l.limit)}</span>
-                    <span>Exposure {written(l.currentExposure)}</span>
-                    <span>Headroom {written(l.headroom)}</span>
-                    <Badge color={tones[l.state]}>{l.state}</Badge>
-                  </li>
-                ))}
-              </ul>
+              <WorkbenchTable
+                label="Mandate compliance"
+                headers={["Parameter", "Limit", "Exposure", "Headroom", "Status"]}
+                rows={fund.limits.map((limit) => [
+                  written(limit.parameter),
+                  written(limit.limit),
+                  written(limit.currentExposure),
+                  written(limit.headroom),
+                  <Badge key="state" color={tones[limit.state]}>
+                    {limit.state}
+                  </Badge>,
+                ])}
+              />
             </div>
           )}
           {fund.uncoveredHoldings.length > 0 && (
-            <div>
+            <div className="grid min-w-0 gap-2 [&_tr>:nth-child(2)]:text-right">
               <h2 className="font-semibold">Uncovered holdings</h2>
-              <ul className="divide-y divide-border-hairline">
+              <WorkbenchTable
+                label="Uncovered holdings"
+                headers={["Borrower or identifier", "Weight", ...(canStart ? ["Action"] : [])]}
+              >
                 {fund.uncoveredHoldings.map(({ row, borrower, identifiers, weight }) => (
-                  <li key={row} className="flex items-center gap-3 py-1">
-                    <strong>{written(borrower?.trim() || identifiers[0])}</strong>
-                    <span>{serviceText(displayNumber(weight, "%"))}</span>
-                    {canStart && borrower?.trim() && (
-                      <a
-                        className="inline-flex min-h-8 items-center text-text-link hover:underline"
-                        href={`/start?issuer=${encodeURIComponent(borrower)}`}
-                      >
-                        Start run →
-                      </a>
+                  <tr key={row}>
+                    <th scope="row" className="wrap-anywhere whitespace-normal">
+                      {written(borrower?.trim() || identifiers[0])}
+                    </th>
+                    <td>{serviceText(displayNumber(weight, "%"))}</td>
+                    {canStart && (
+                      <td>
+                        {borrower?.trim() && (
+                          <a
+                            className="inline-flex min-h-8 items-center whitespace-nowrap text-text-link hover:underline"
+                            href={`/start?issuer=${encodeURIComponent(borrower)}`}
+                          >
+                            Start run →
+                          </a>
+                        )}
+                      </td>
                     )}
-                  </li>
+                  </tr>
                 ))}
-              </ul>
+              </WorkbenchTable>
             </div>
           )}
         </section>

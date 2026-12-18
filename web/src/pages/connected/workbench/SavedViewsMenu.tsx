@@ -2,6 +2,7 @@ import { useCallback, useState, type SubmitEvent } from "react";
 import { Button as AriaButton, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { readAccount } from "../account";
 import { Alert } from "@/components/alert/Alert";
+import { Button } from "@/components/base/buttons/button";
 import { action, CheckField, viewBadge } from "./CollectionParts";
 import { filterAst, withoutField } from "./FilterDrawer";
 import {
@@ -111,17 +112,35 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                 const alerts = own && (notify?.membership || notify?.news || notify?.levels.length);
                 const toggle = write.bind(null, { ...v, deskDefault: !deskDefault }, v, undefined);
                 return (
-                  <li key={id} className="flex flex-wrap items-center gap-1 p-2">
-                    <AriaButton slot="close" className={TARGET} onPress={onApplyView.bind(null, v)}>
-                      {name}
-                    </AriaButton>
-                    {deskDefault
-                      ? viewBadge("Desk default", "brand")
-                      : shared && viewBadge("Shared", "gray")}
-                    {!!alerts && viewBadge("Alerts on", "sky")}
-                    {own && action("Edit", busy, edit.bind(null, v))}
-                    {own && action("Delete", busy, remove.bind(null, id))}
-                    {!own && canDesk && shared && action(label, busy, toggle)}
+                  <li key={id} className="grid gap-1 p-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <AriaButton
+                        slot="close"
+                        className={TARGET}
+                        onPress={onApplyView.bind(null, v)}
+                      >
+                        {name}
+                      </AriaButton>
+                      {deskDefault
+                        ? viewBadge("Desk default", "brand")
+                        : shared && viewBadge("Shared", "gray")}
+                      {!!alerts && viewBadge("Alerts on", "sky")}
+                      {!own && canDesk && shared && action(label, busy, toggle)}
+                    </div>
+                    {own && (
+                      <div className="flex items-center justify-between gap-2 border-t border-border-hairline pt-1">
+                        {action("Edit", busy, edit.bind(null, v))}
+                        <Button
+                          size="sm"
+                          color="link-destructive"
+                          className="min-h-8 min-w-8 px-2"
+                          isDisabled={busy}
+                          onPress={remove.bind(null, id)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -142,7 +161,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                   name: "deskDefault",
                   defaultChecked: target?.deskDefault,
                 })}
-              {CheckField("Notify changes", {
+              {CheckField("Notify when an issuer enters or leaves this view", {
                 name: "membership",
                 defaultChecked: target?.notify?.membership,
               })}

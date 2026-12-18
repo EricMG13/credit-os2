@@ -146,7 +146,11 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       cell: issuerCell((display) => {
         const { row } = display;
         const name = render.reportFolder ? (
-          <IssuerNameLink name={row.issuer} folder={render.reportFolder(row)} />
+          <IssuerNameLink
+            name={row.issuer}
+            folder={render.reportFolder(row)}
+            revealClipped
+          />
         ) : (
           <span data-text title={row.issuer} className="truncate">
             {row.issuer}

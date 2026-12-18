@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { arrival, currentWith, lookAgain, serve, showLive } from "./live/test-helpers";
-import { page, show, withMain, type Json } from "./test-helpers";
+import { chooseFeedOption, page, show, withMain, type Json } from "./test-helpers";
 
 const feedRoute = "/signal/main/feed/for-you";
 const latestRoute = "#/signal/main/feed/latest";
@@ -14,7 +14,6 @@ const digestId = "week-13-nov-card";
 const digestTitle = "Leveraged credit: the week to 13 November";
 
 const heading = (name: string) => screen.getByRole("heading", { name, level: 2 });
-const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 function activate(button: HTMLElement) {
   act(() => {
     button.focus();
@@ -101,9 +100,9 @@ it("reveals only the waiting story and digest, keeping the same list and announc
 
 it("does not mark cards entering after a kind filter, search, order change or older reveal", () => {
   show(feedRoute, digestArrival());
-  fireEvent.click(screen.getByRole("tab", { name: "News" }));
+  chooseFeedOption("Kind of story", "News");
   expect(marked(expectList([corvane, brightwell]))).toEqual([]);
-  fireEvent.click(screen.getByRole("tab", { name: "All" }));
+  chooseFeedOption("Kind of story", "All");
   expect(marked(expectList([corvane, tessaly]))).toEqual([]);
   const search = screen.getByRole("textbox", { name: "Search stories" });
   fireEvent.change(search, { target: { value: "Brightwell" } });
@@ -161,7 +160,7 @@ it.each([false, true])(
     showLive(latestRoute);
     await screen.findByRole("heading", { name: corvane, level: 2 });
     if (filtered) {
-      press("1Y");
+      chooseFeedOption("Time window", "1Y");
       await screen.findByText("1 matching");
     }
     expect(marked(expectList([corvane]))).toEqual([]);
@@ -206,7 +205,7 @@ it("appends each filtered page in response order with no marks and preserves the
   server.replies.set(request(next), () => filteredPage([oldest], 3));
   showLive(latestRoute);
   await screen.findByRole("heading", { name: corvane, level: 2 });
-  press("1Y");
+  chooseFeedOption("Time window", "1Y");
   const button = await screen.findByRole("button", { name: "Load more" });
   activate(button);
   await screen.findByRole("heading", { name: older.title, level: 2 });

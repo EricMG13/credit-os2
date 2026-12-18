@@ -295,7 +295,13 @@ export function CapitalStructureTable({
                   {instrumentName(inst)}
                 </th>
                 {tdCell(inst, "currency", "Currency", inst.currency, "w-16")}
-                {tdCell(inst, "couponMargin", "Coupon / margin", inst.couponMargin)}
+                {tdCell(
+                  inst,
+                  "couponMargin",
+                  "Coupon / margin",
+                  inst.couponMargin,
+                  "min-w-24 shrink-0 [field-sizing:content]",
+                )}
                 {tdCell(inst, "spreadBps", "Spread (bps)", inst.spreadBps, "w-20")}
                 {tdCell(inst, "maturity", "Maturity", inst.maturity)}
                 <td className="px-2 text-right tabular-nums">{orDash(inst.outstanding)}</td>
@@ -330,7 +336,12 @@ export function CapitalStructureTable({
                   )}
                 </td>
                 {edit && (
-                  <td className="pl-2">
+                  <td
+                    className="pl-2"
+                    onFocus={(event) => {
+                      event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+                    }}
+                  >
                     <TraceButton traceId={inst.traceId} label={inst.name} />
                   </td>
                 )}

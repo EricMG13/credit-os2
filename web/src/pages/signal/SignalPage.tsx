@@ -152,6 +152,11 @@ function emptyContext(
     propose: writer ? sceneHref(scene, "settings/sources") : null,
     noneFollowed: ![...channels.topics, ...(channels.issuers ?? [])].some((one) => one.followed),
     topics: channels.topics.map((t) => ({ id: t.id, name: t.name, on: follow.on(t) })),
+    issuers: (channels.issuers ?? []).map((one) => ({
+      id: one.id,
+      name: one.name,
+      href: sceneHref(scene, `issuer/${encodeURIComponent(one.id)}`),
+    })),
     onFollow: (id) => {
       const topic = channels.topics.find((t) => t.id === id);
       if (topic === undefined) throw new Error(`the empty state named an unknown topic "${id}"`);

@@ -18,13 +18,36 @@ const CASES = [
   { name: "three", order: [1, 2, 3], current: 1, inline: [1, 2, 3], overflow: [], prior: 2 },
   { name: "six", order: [1, 2, 3, 4, 5, 6], current: 6, inline: [1, 2, 3, 6], overflow: [4, 5] },
 ];
-const folderFor = (scene, number) => `s2-proof-${scene}-${number}`;
+const SAME_DATE = {
+  name: "same-date",
+  order: [1, 2, 3, 4, 5, 6],
+  current: 1,
+  prior: 3,
+  asOf: "2026-11-26",
+  starts: {
+    1: { attempt: 2, started: "2026-11-26T13:15:00Z" },
+    2: { attempt: 1, started: "2026-11-26T12:06:41.374957Z" },
+    3: { attempt: 1, started: "2026-11-26T11:38:46.314826+00:00" },
+  },
+};
+const SAME_DATE_FOLDERS = ["current", "mid", "twin", "older-zulu", "older-alpha", "older-aardvark"];
+const SAME_DATE_LABELS = [
+  /attempt 2.*2026-11-26 13:15:00 UTC/u,
+  /attempt 1.*2026-11-26 12:06:41\.374957 UTC/u,
+  /attempt 1.*2026-11-26 11:38:46\.314826 UTC/u,
+  /Entry 4 · First model-call time unavailable/u,
+  /Entry 5 · First model-call time unavailable/u,
+  /Entry 6 · First model-call time unavailable/u,
+];
+const sameDateFolder = (number) => `s2-proof-same-date-${SAME_DATE_FOLDERS[number - 1]}`;
+const folderFor = (scene, number) =>
+  scene === SAME_DATE.name ? sameDateFolder(number) : `s2-proof-${scene}-${number}`;
 const overview = (folder) => `/report/${encodeURIComponent(folder)}#overview`;
 
-function fixtureSnapshot({ name, order, current, prior }) {
+function fixtureSnapshot({ name, order, current, prior, asOf, starts }) {
   const issuer = `S2 synthetic fixture: ${name}`;
   const pathway = "credit_snapshot";
-  const date = (number) => `${2027 - number}-03-31`;
+  const date = (number) => asOf ?? `${2027 - number}-03-31`;
   const changes =
     prior === undefined
       ? { first_run: true }
@@ -43,7 +66,12 @@ function fixtureSnapshot({ name, order, current, prior }) {
     asOf: date(number),
     period: "FY2020",
     pathway,
-    history: { modules: [], earlierFormat: false, earlierMethods: false },
+    history: {
+      modules: [],
+      earlierFormat: false,
+      earlierMethods: false,
+      ...(starts?.[number] && { firstModelCall: starts[number] }),
+    },
     modules: {},
     evidence: {
       sources: [],
@@ -71,7 +99,7 @@ function fixtureSnapshot({ name, order, current, prior }) {
 
 async function installSnapshots(page, endpoint) {
   const snapshots = new Map();
-  for (const scene of CASES) {
+  for (const scene of [...CASES, SAME_DATE]) {
     const snapshot = fixtureSnapshot(scene);
     for (const number of scene.order) {
       const folder = folderFor(scene.name, number);
@@ -373,7 +401,7 @@ async function checkMenuAndHistory(page, header, folder, order, overflow, prior)
   await timeline.waitFor();
   assert.deepEqual(
     await timeline
-      .getByRole("link", { name: "Open overview", exact: true })
+      .getByRole("link", { name: /^Open overview(?:,|$)/u })
       .evaluateAll((items) => items.map((item) => item.getAttribute("href"))),
     order,
     "History retains the full issuer timeline in order",
@@ -463,7 +491,7 @@ async function liveScene(context, endpoint, folder) {
       const timeline = page.getByRole("list", { name: "Runs, newest first", exact: true });
       await timeline.waitFor();
       order = await timeline
-        .getByRole("link", { name: "Open overview", exact: true })
+        .getByRole("link", { name: /^Open overview(?:,|$)/u })
         .evaluateAll((items) => items.map((item) => item.getAttribute("href")));
       assert.deepEqual([...order].sort(), issuerRuns.map((item) => overview(item.folder)).sort());
     } finally {
@@ -501,6 +529,105 @@ function fixtureScene({ name, order, current, inline, overflow, prior }) {
   };
 }
 
+async function sameDateLabels(items, expected, { history = false, compare = false } = {}) {
+  const labels = await items.evaluateAll(
+    (nodes, history) =>
+      nodes.map((node) => ({
+        href: node.getAttribute("href"),
+        name: node.getAttribute("aria-label") ?? "",
+        text: (history ? node.closest("li") : node)?.innerText.replace(/\s+/gu, " ") ?? "",
+        clipped: node.scrollWidth > node.clientWidth + 1,
+      })),
+    history,
+  );
+  assert.deepEqual(
+    labels.map(({ href }) => href),
+    expected.map((number) => (compare ? "#changes" : overview(sameDateFolder(number)))),
+  );
+  for (const [index, number] of expected.entries()) {
+    const { name, text, clipped } = labels[index];
+    assert.equal(clipped, false);
+    assert.match(name, /Full credit assessment, 26 Nov 2026/u);
+    assert.match(name, SAME_DATE_LABELS[number - 1]);
+    assert.match(text, SAME_DATE_LABELS[number - 1]);
+    for (const value of [name, text]) {
+      assert.doesNotMatch(value, /s2-proof|older-(?:zulu|alpha|aardvark)/u);
+      if (number > 3) assert.doesNotMatch(value, /\b\d{1,2}:\d{2}\b/u);
+    }
+  }
+  assert.equal(new Set(labels.map(({ name }) => name)).size, expected.length);
+  return labels;
+}
+
+async function checkSameDateScene(page, { endpoint, theme, artifacts, name }) {
+  const take = async (state) => {
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
+      false,
+      `same-date ${state} must fit the viewport`,
+    );
+    const file = path.join(artifacts, `${name}-same-date-${state}.png`);
+    await page.screenshot({ path: file });
+    return file;
+  };
+
+  await openReport(page, endpoint, sameDateFolder(1), theme);
+  await page.evaluate(() => document.fonts.ready);
+  const nav = page.getByRole("navigation", { name: SECTION, exact: true });
+  await nav.waitFor();
+  const inline = await sameDateLabels(nav.getByRole("link"), [1, 2, 3, 4]);
+  assert.equal(
+    await nav.locator('[aria-current="page"]').getAttribute("href"),
+    overview(sameDateFolder(1)),
+  );
+  const overviewImage = await take("overview");
+
+  await page.getByRole("button", { name: /^Switch run:/u }).press("ArrowDown");
+  const menu = page.getByRole("menu", { name: /^Switch run(?::|$)/u });
+  await menu.waitFor();
+  const overflow = await sameDateLabels(
+    menu.getByRole("group", { name: "Published runs" }).getByRole("menuitem"),
+    [5, 6],
+  );
+  assert.ok(overflow.every(({ name }) => name.includes("Finished")));
+  const menuImage = await take("menu");
+
+  await menu.getByRole("menuitem", { name: "Compare with…" }).press("ArrowRight");
+  const comparison = page.getByRole("menu", { name: /Compare with/u }).getByRole("menuitem");
+  await comparison.waitFor();
+  const prior = await sameDateLabels(comparison, [3], { compare: true });
+  const compareImage = await take("comparison");
+  await comparison.press("ArrowLeft");
+  await menu.getByRole("menuitem", { name: "All runs of this issuer" }).press("Enter");
+  await page.waitForURL((url) => url.hash === "#history");
+  const timeline = page.getByRole("list", { name: "Runs, newest first" });
+  await timeline.waitFor();
+  const links = timeline.getByRole("link", { name: /^Open overview,/u });
+  const history = await sameDateLabels(links, [1, 2, 3, 4, 5, 6], { history: true });
+  const historyImage = await take("history");
+
+  const alpha = links.nth(4);
+  await Promise.all([
+    page.waitForURL(new URL(overview(sameDateFolder(5)), endpoint).href),
+    alpha.press("Enter"),
+  ]);
+  await nav.waitFor();
+  const switched = await sameDateLabels(nav.getByRole("link"), [1, 2, 3, 5]);
+  assert.equal(
+    await nav.locator('[aria-current="page"]').getAttribute("href"),
+    overview(sameDateFolder(5)),
+  );
+  const switchedImage = await take("switched");
+  return {
+    inline,
+    overflow,
+    prior,
+    history,
+    switched,
+    screenshots: [overviewImage, menuImage, compareImage, historyImage, switchedImage],
+  };
+}
+
 /** The connected proof supplies the published Northbridge run and installs the shared probe. */
 export async function checkMotionS2(context, { endpoint, run, artifacts, channel }) {
   const live = await liveScene(context, endpoint, run);
@@ -521,6 +648,7 @@ export async function checkMotionS2(context, { endpoint, run, artifacts, channel
             fixtureScene(scene),
           );
         }
+        if (!reduced) results[name].fixtures.sameDate = await checkSameDateScene(page, config);
       } finally {
         await page.close();
       }

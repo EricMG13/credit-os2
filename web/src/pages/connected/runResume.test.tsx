@@ -470,9 +470,12 @@ describe("RunProgress fault-tolerant resume", () => {
     expect(await screen.findByText("Resumed")).toBeVisible();
     const link = screen.getByRole("link", { name: "View earlier stopped run" });
     expect(link).toHaveAttribute("href", `/run/${RUN_ID}`);
-    const carriedList = screen.getByRole("list", { name: "Carried-over modules" });
-    expect(within(carriedList).getByText("Source readiness")).toBeVisible();
-    expect(within(carriedList).getByText("Financial foundation")).toBeVisible();
+    expect(screen.getByText(/carrying over 2 accepted modules/u)).toBeVisible();
+    const pipeline = await screen.findByRole("list", { name: "Modules in this run" });
+    for (const name of ["Source readiness", "Financial foundation"]) {
+      const node = within(pipeline).getByText(name).closest("li") as HTMLElement;
+      expect(node).toHaveTextContent("Carried over");
+    }
     expect(document.body.textContent).not.toMatch(/CP-/);
   });
 
@@ -848,4 +851,19 @@ describe("RunActivity fault-tolerant resume", () => {
     expect(secondLink).not.toBe(firstLink);
     expect(screen.getByRole("link", { name: "Northbridge" })).toHaveFocus();
   });
+});
+
+it("U20-07 says once in the resume preview that accepted modules are skipped without re-paying", async () => {
+  stubRoutes((url) => {
+    if (url === `/connected/activity/${RUN_ID}`) return Response.json(makeRun());
+    if (url === `/api/runs/${RUN_ID}/resume`) return Response.json(makePreview());
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  render(<RunProgress id={RUN_ID} mode="live" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+  await within(dialog).findByRole("checkbox");
+  expect(within(dialog).getByText("Skipped (already accepted)")).toBeVisible();
+  expect(within(dialog).getByText("Remaining to run")).toBeVisible();
+  expect(dialog.textContent.match(/without re-paying/gu) ?? []).toHaveLength(1);
 });

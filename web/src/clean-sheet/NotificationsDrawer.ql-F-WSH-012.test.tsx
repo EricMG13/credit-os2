@@ -40,3 +40,35 @@ describe("screen alerts", () => {
     expect(screen.queryByText("All caught up")).toBeNull();
   });
 });
+
+it("U12-S03 has one Run activity and one Signal entry for an actually empty drawer", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+      if (path === "/connected/activity") {
+        return Promise.resolve(
+          Response.json({
+            updated: "2026-11-28T10:00:00Z",
+            held: "",
+            ended_total: 0,
+            runs: [],
+            ended: [],
+          }),
+        );
+      }
+      if (path === "/connected/notifications") {
+        return Promise.resolve(Response.json({ notifications: [], unread: 0 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }),
+  );
+  render(<NotificationsBell readOnly={false} signal watch />);
+  fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+  await screen.findByText("All caught up", { exact: true });
+  expect(screen.getAllByText("All caught up", { exact: true })).toHaveLength(1);
+  const activity = screen.getAllByRole("link", { name: /run activity/i });
+  expect(activity).toHaveLength(1);
+  expect(activity[0]).toHaveAttribute("href", "/runs");
+  expect(screen.getAllByRole("link", { name: /signal/i })).toHaveLength(1);
+});

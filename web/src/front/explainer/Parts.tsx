@@ -15,22 +15,22 @@ import {
 
 export const PART_SCENES = ["coverage", "library", "signal", "runs"] as const;
 
-function partLabels(layout?: Dims) {
-  const stage = layout && stageGeo(layout);
+function partLabels(layout: Dims) {
+  const stage = stageGeo(layout);
   const changeLabel = (index: number) => CHANGE_LABELS[index < 2 ? 0 : 1];
   const rowY = (index: number) =>
-    stage && stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
+    stage.y + ((index + 0.3) * stage.h) / ISSUERS.length + 2.5 * layout.cell - 10;
   return [
     <>
-      <span style={stage && { left: stage.x + 14, top: stage.y - 4 }}>{SPREAD}</span>
-      <span style={stage && { right: layout.margin, top: stage.y + stage.h + 12 }}>{LEVERAGE}</span>
+      <span style={{ left: stage.x + 14, top: stage.y - 4 }}>{SPREAD}</span>
+      <span style={{ right: layout.margin, top: stage.y + stage.h + 12 }}>{LEVERAGE}</span>
     </>,
     ISSUERS.map((issuer, index) => (
       <div key={issuer}>
-        <span style={stage && { left: stage.x, top: rowY(index) }}>{issuer}</span>{" "}
+        <span style={{ left: stage.x, top: rowY(index) }}>{issuer}</span>{" "}
         <span
           className={index < 2 ? "changed" : undefined}
-          style={stage && { right: layout.margin, top: rowY(index) }}
+          style={{ right: layout.margin, top: rowY(index) }}
         >
           {changeLabel(index)}
         </span>
@@ -39,7 +39,7 @@ function partLabels(layout?: Dims) {
     <>
       {SIGNAL_NAMES.map((name, index) => {
         const [x, y] = at(SIGNAL_SOURCES, index);
-        const style: CSSProperties | undefined = stage && {
+        const style: CSSProperties = {
           [index < 3 ? "left" : "right"]:
             index < 3 ? stage.x + x * stage.w + 22 : layout.width - stage.x - x * stage.w + 22,
           top: stage.y + y * stage.h + at([-34, -34, 14, -34, -42, 14], index),
@@ -50,11 +50,11 @@ function partLabels(layout?: Dims) {
           </span>
         );
       })}
-      <strong style={stage && { left: stage.x + stage.w / 2, top: stage.y + stage.h / 2 }}>
+      <strong style={{ left: stage.x + stage.w / 2, top: stage.y + stage.h / 2 }}>
         {YOUR_ISSUERS}
       </strong>
     </>,
-    <span style={stage && { left: stage.x, top: stage.y + stage.h + 2 }}>{RUNS_LABEL}</span>,
+    <span style={{ left: stage.x, top: stage.y + stage.h + 2 }}>{RUNS_LABEL}</span>,
   ];
 }
 
@@ -65,7 +65,6 @@ interface Props {
 }
 
 export function Parts({ layout, selected = 0, choose }: Props) {
-  const labels = partLabels(layout);
   return (
     <>
       <div
@@ -92,14 +91,13 @@ export function Parts({ layout, selected = 0, choose }: Props) {
                   <h3>{name}</h3>
                 )}
                 <p className="part-sentence">{sentence}</p>
-                {!layout && <div className="part-labels">{labels[index]}</div>}
               </li>
             );
           })}
         </ol>
       </div>
       {layout &&
-        labels.map((content, index) => (
+        partLabels(layout).map((content, index) => (
           <div
             key={PART_SCENES[index]}
             className={index === selected ? "part-labels on" : "part-labels"}

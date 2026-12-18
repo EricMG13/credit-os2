@@ -7,18 +7,24 @@ import { field, heading } from "./layout";
 const walkthrough =
   "grid items-start gap-3 border-b border-secondary py-6 sm:grid-cols-[minmax(12rem,1fr)_2fr] sm:gap-8";
 const steps =
-  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-small-strong";
+  "max-w-prose list-decimal space-y-2 pl-5 text-body text-text-secondary marker:text-text-small-strong [&_a]:align-middle";
+
+const GLOSSARY_TITLE = "Glossary";
+const HOSTED_ACCESS =
+  "Use your work email and personal passcode to sign in. An Admin sends your one-time invite and can reset your access.";
+const LOCAL_ACCESS =
+  "Local work-PC mode signs this device in automatically using the local profile configured when the service starts.";
 
 const GLOSSARY = [
   {
     term: "Status pills [R] [F] [C] [M] [S]",
     detail:
-      "Readiness indicators on Library rows: [R] Report delivered, [F] Forecast published, [C] Covenants and legal terms, [M] Market pricing match (RV book), [S] Signal stories linked.",
+      "Readiness indicators on Library rows: [R] Report status, [F] Forecast availability, [C] Covenants and legal terms, [M] Market pricing match (RV book), [S] Signal updates in the last 7 days. A report may be partial, a forecast may be withheld, and a chip can show when an item is unavailable.",
   },
   {
     term: "RV book",
     detail:
-      "Desk relative-value workbook uploaded in Settings (Market file) to match peer spreads, ratings, and liquidity across issuers.",
+      "Desk relative-value workbook. An Admin sets its file path in Settings under Market file. It matches peer spreads, ratings, and liquidity across issuers.",
   },
   {
     term: "Clearance",
@@ -28,7 +34,7 @@ const GLOSSARY = [
   {
     term: "Watchlist",
     detail:
-      "Committee stance or monitored issuer set tracked across Coverage and Signal for elevated credit review.",
+      "A saved group of issuers or instruments used to filter Coverage and the Library and focus updates in Signal. A committee stance can also place an issuer on watch for closer credit review.",
   },
   {
     term: "Pathways",
@@ -57,6 +63,10 @@ type HelpSection = {
 export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: boolean }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  const glossary =
+    !needle || needle === GLOSSARY_TITLE.toLowerCase()
+      ? GLOSSARY
+      : GLOSSARY.filter(({ term, detail }) => `${term} ${detail}`.toLowerCase().includes(needle));
 
   const sections: HelpSection[] = [
     {
@@ -167,29 +177,21 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     {
       id: "help-access",
       title: "Sign-in & local work-PC mode",
-      keywords: "local auto sign in work-pc profile microsoft sso admin account settings role",
+      keywords: `account settings role invite code ${HOSTED_ACCESS} ${LOCAL_ACCESS}`.toLowerCase(),
       render: () => (
         <div className="max-w-prose space-y-2 text-body text-text-secondary">
-          <p>
-            Local work-PC mode signs this device in automatically using the local profile configured
-            when the service starts, with no Microsoft sign-in prompt or team user list.
-          </p>
-          <p>
-            Hosted services use Microsoft sign-in and Admin-managed access under{" "}
-            <TextLink href="/settings">Settings</TextLink>.
-          </p>
+          <p>{HOSTED_ACCESS}</p>
+          <p>{LOCAL_ACCESS}</p>
         </div>
       ),
     },
     {
       id: "help-glossary",
-      title: "Glossary",
-      keywords: GLOSSARY.map((item) => `${item.term} ${item.detail}`)
-        .join(" ")
-        .toLowerCase(),
+      title: GLOSSARY_TITLE,
+      keywords: "",
       render: () => (
         <dl className="max-w-prose space-y-3">
-          {GLOSSARY.map((item) => (
+          {glossary.map((item) => (
             <div key={item.term} className="grid gap-0.5">
               <dt className="text-small font-semibold text-text-primary">{item.term}</dt>
               <dd className="text-body text-text-secondary">{item.detail}</dd>
@@ -200,12 +202,11 @@ export function HelpPage({ signal, readOnly }: { signal: boolean; readOnly: bool
     },
   ];
 
-  const visible = needle
-    ? sections.filter(
-        (section) =>
-          section.title.toLowerCase().includes(needle) || section.keywords.includes(needle),
-      )
-    : sections;
+  const visible = sections.filter(({ id, title, keywords }) =>
+    id === "help-glossary"
+      ? glossary.length > 0
+      : title.toLowerCase().includes(needle) || keywords.includes(needle),
+  );
 
   return (
     <>

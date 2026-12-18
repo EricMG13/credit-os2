@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import { StartRun } from "../StartRun";
@@ -112,6 +112,24 @@ it("shows a Reader the Start a run page without mounting any preparation request
   expect(calls).not.toContain("/api/submissions");
   expect(calls).not.toContain("/api/reference-portfolios");
   expect(calls.some((path) => path.includes("/ensure"))).toBe(false);
+});
+
+it("U20-01 gives a Reader the page for reading reports, not just a link to account settings", async () => {
+  page({ can_prepare: false, analyst_name: null });
+  const card = (await screen.findByText(/Preparing and submitting a run requires/u)).closest(
+    "div",
+  ) as HTMLElement;
+  // The way a Reader can actually go: the issuer library, which is the app's home.
+  expect(
+    within(card)
+      .getAllByRole("link")
+      .some((link) => link.getAttribute("href") === "/"),
+  ).toBe(true);
+  expect(
+    within(card)
+      .getAllByRole("link")
+      .some((link) => link.getAttribute("href") === "/settings"),
+  ).toBe(true);
 });
 
 it("reads the new run access on the next page load before mounting intake", async () => {

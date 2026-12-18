@@ -306,15 +306,46 @@ const STAGE_LEGEND = [
 
 function StageBadgeLegend() {
   const legendId = useId();
+  // One tab stop for the five triggers (roving): the grid stays within a few Tab presses of the view control.
+  const [stop, setStop] = useState(0);
+  const group = useRef<HTMLDivElement | null>(null);
+  /** Moves the one tab stop for a roving key; false where the key is not one of them. */
+  const step = (key: string) => {
+    const move =
+      key === "ArrowRight" || key === "ArrowDown"
+        ? 1
+        : key === "ArrowLeft" || key === "ArrowUp"
+          ? -1
+          : 0;
+    const edge = key === "Home" ? 0 : key === "End" ? STAGE_LEGEND.length - 1 : null;
+    if (move === 0 && edge === null) return false;
+    const next = edge ?? Math.min(STAGE_LEGEND.length - 1, Math.max(0, stop + move));
+    setStop(next);
+    group.current?.querySelectorAll<HTMLElement>("button")[next]?.focus();
+    return true;
+  };
   return (
     <div
+      ref={group}
       role="group"
       aria-label="Stage badge legend"
+      aria-describedby={`${legendId}-keys`}
       className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
-      {STAGE_LEGEND.map(([letter, meaning, detail]) => (
+      <span id={`${legendId}-keys`} className="sr-only">
+        5 stages. Use the arrow keys to move between them.
+      </span>
+      {STAGE_LEGEND.map(([letter, meaning, detail], index) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
+            excludeFromTabOrder={index !== stop}
+            onKeyDown={(event) => {
+              if (step(event.key)) event.preventDefault();
+              else event.continuePropagation();
+            }}
+            onFocus={() => {
+              setStop(index);
+            }}
             aria-describedby={`${legendId}-${letter}`}
             className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-small-strong outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
