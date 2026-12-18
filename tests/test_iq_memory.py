@@ -134,8 +134,22 @@ def test_every_revision_is_kept(db: sqlite3.Connection) -> None:
         " FROM memory_revs ORDER BY rev"
     )
     assert tuple(map(tuple, saved)) == (
-        (1, "Example P", "active", sid(11), "2026-12-17T09:00:00+00:00", "2026-12-17T09:00:00+00:00"),
-        (2, "Example Q", "active", sid(12), "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
+        (
+            1,
+            "Example P",
+            "active",
+            sid(11),
+            "2026-12-17T09:00:00+00:00",
+            "2026-12-17T09:00:00+00:00",
+        ),
+        (
+            2,
+            "Example Q",
+            "active",
+            sid(12),
+            "2026-12-17T09:00:00+00:00",
+            "2026-12-17T10:00:00+00:00",
+        ),
         (3, "Example R", "active", None, "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
         (4, "Example R", "removed", None, "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
     )

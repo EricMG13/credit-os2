@@ -308,7 +308,16 @@ def test_1b_3_a_query_is_committed_before_authorise_returns(db, db_path):
                 "FROM outbound_log WHERE id = ?",
                 (row_id,),
             ).fetchone()
-            expected = (sid(1), 9, "call", "web_search", "public", "Example P covenant", "allowed", AT)
+            expected = (
+                sid(1),
+                9,
+                "call",
+                "web_search",
+                "public",
+                "Example P covenant",
+                "allowed",
+                AT,
+            )
             assert row == expected
             assert _notices(reader) == [(row_id, "Web search: Example P covenant")]
 

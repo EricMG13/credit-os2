@@ -347,7 +347,9 @@ def test_a_fork_of_a_fork_keeps_the_replaces_chain(tmp_path: Path) -> None:
             assert ids.isdisjoint((first, second, third))
             ids.update((first, second, third))
             assert tuple(drafts.read(place, key)[1] for key in (first, second, third)) == texts
-            assert all(drafts.read(place, key)[0].stored_in == sid(1) for key in (first, second, third))
+            assert all(
+                drafts.read(place, key)[0].stored_in == sid(1) for key in (first, second, third)
+            )
 
 
 def test_a_failed_copy_leaves_no_row(tmp_path: Path) -> None:

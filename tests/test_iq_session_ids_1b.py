@@ -58,6 +58,8 @@ def _row(table: str, column: str, value: Any, n: int = 1) -> dict[str, Any]:
         row["id"] = n
     if table == "outbound_log":
         row["call_key"] = f"call-{n}"
+    if table == "outbound_notice":
+        row["outbound_log_id"] = n
     if table == "memory_revs":
         row["memory_id"] = n
     if table == "signal_carry":
@@ -127,12 +129,23 @@ def test_holder_id_holds_a_session_as_text_and_an_integer_as_its_decimal_text() 
         row = db.execute("SELECT holder_id, typeof(holder_id) FROM signal_carry WHERE rowid = 3")
         assert tuple(row.fetchone()) == ("5", "text")
         with pytest.raises(sqlite3.IntegrityError):
-            put("draft", "5", 2)
+            put("draft", "5")
         for held in ("-7", "0", "9223372036854775807", "-9223372036854775808"):
             put("draft", held, 3)
         refused: list[tuple[str, Any]] = [("session", 5), ("session", "5"), ("draft", A)]
         for bad in (
-            "05", "+5", "5.0", " 5", "5 ", "", "-0", "1e3", "0x10", "9223372036854775808", 1.5, b"5"
+            "05",
+            "+5",
+            "5.0",
+            " 5",
+            "5 ",
+            "",
+            "-0",
+            "1e3",
+            "0x10",
+            "9223372036854775808",
+            1.5,
+            b"5",
         ):
             refused.append(("draft", bad))
         for kind, bad in refused:
@@ -332,12 +345,15 @@ def test_a_session_made_by_new_session_is_keyed_through_every_1b_table(tmp_path:
         iq.authorise(db, iq.Turn(key, 9, "n"), _query("web_search", SEARCH), now=NOW, policy=POLICY)
         carry.carry(db, carry.Holder("session", key), (_carried(1),), now=NOW)
         carry.close(db, key, None, now=NOW)
+        db.commit()
         memory.add(db, memory.SessionWriter(1, key), "Example P", now=NOW)
         place = drafts.Place(db, lambda stored: tmp_path / stored, iq.Turn(key, None, "x"))
         drafts.write(place, drafts.NewDraft("a.md", b"one", "model"), now=NOW)
         _insert(db, "sec_files", _row("sec_files", "session_id", key))
         for table, column in COLUMNS:
-            value, kind = db.execute(f"SELECT {column}, typeof({column}) FROM {table}").fetchone()
+            where = " WHERE holder_kind = 'session'" if table == "signal_carry" else ""
+            sql = f"SELECT {column}, typeof({column}) FROM {table}{where}"
+            value, kind = db.execute(sql).fetchone()
             assert (value, kind) == (key, "text"), (table, column)
 
 
