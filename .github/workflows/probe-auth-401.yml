@@ -1,0 +1,57 @@
+name: probe auth 401
+
+# Throwaway: runs the five failing auth tests alone. Delete the branch after use.
+run-name: probe auth 401 ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: require a full commit SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.12.5"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm --prefix web ci
+      - run: uv sync --locked --group dev --extra work-pc
+      - name: environment
+        run: |
+          date -u; whoami; nproc; free -m | head -2; echo "TMPDIR=${TMPDIR:-unset}"; ls -ld /tmp
+      - name: the five tests, alone
+        env:
+          CI: "true"
+        run: |
+          uv run --no-sync pytest -q -p no:cacheprovider -o addopts="-ra --strict-markers" \
+            tests/test_market_match_http.py::test_match_http_auth_roles \
+            "tests/test_watchlists_http.py::test_legacy_unicode" \
+            "tests/test_watchlists_http.py::test_owner_budget_refusal_is_a_clear_409"
+      - name: the two files whole
+        if: always()
+        env:
+          CI: "true"
+        run: |
+          uv run --no-sync pytest -q -p no:cacheprovider -o addopts="-ra --strict-markers" \
+            tests/test_market_match_http.py tests/test_watchlists_http.py
