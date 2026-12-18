@@ -131,13 +131,19 @@ async function armExit(dialog, rate = 1) {
               x: connected ? node.getBoundingClientRect().x : null,
               cssSlide: connected && modal.classList.contains("animate-out"),
               framed: document.documentElement.dataset.csDrawer === "true",
-              rate:
-                document
+              rate: (() => {
+                // The common rate of every running animation on the modal, null if they differ.
+                const rates = document
                   .getAnimations()
-                  .find(
+                  .filter(
                     (animation) =>
                       animation.playState === "running" && animation.effect?.target === modal,
-                  )?.playbackRate ?? null,
+                  )
+                  .map((animation) => animation.playbackRate);
+                return rates.length > 0 && rates.every((value) => value === rates[0])
+                  ? rates[0]
+                  : null;
+              })(),
             });
             if (connected && frames.length < 90 && performance.now() - began < 2500)
               requestAnimationFrame(capture);
