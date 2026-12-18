@@ -27,7 +27,9 @@ def test_name_quota_spent_answers_the_tomorrow_sentence(tmp_path: Path) -> None:
         text = req.messages[1].text
         if "BEGIN BRIEF" in text:
             ident = json.loads(text.splitlines()[5])["id"]
-            return fakes.ok(json.dumps({"points": [{"lead": "L", "body": "B.", "stories": [ident]}]}))
+            return fakes.ok(
+                json.dumps({"points": [{"lead": "L", "body": "B.", "stories": [ident]}]})
+            )
         lines = text.splitlines()[2:-1]
         return fakes.ok(fakes.labels_reply([fakes.label(int(json.loads(x)["id"])) for x in lines]))
 
