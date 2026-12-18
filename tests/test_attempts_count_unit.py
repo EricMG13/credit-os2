@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from account_fixtures import opened_store
 
 from deploy_workflow.accounts import attempts
 from deploy_workflow.accounts.store import StoreError, open_db, write_transaction
@@ -24,9 +25,7 @@ def folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def db(folder: Path) -> Iterator[sqlite3.Connection]:
-    conn = open_db(folder)
-    yield conn
-    conn.close()
+    yield from opened_store(folder)
 
 
 def rows(db: sqlite3.Connection) -> list[tuple[str, int, str | None]]:

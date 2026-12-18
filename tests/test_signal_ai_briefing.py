@@ -17,6 +17,7 @@ from urllib.parse import quote_plus
 import pytest
 import signal_ai_fakes as fakes
 from account_fixtures import account as value_account
+from signal_briefing_api import _api
 from test_cpdr_websearch import BRAVE_KEY
 from test_weblookup import Answer, FakeNet, FakeTime
 from test_weblookup import ok as net_ok
@@ -24,7 +25,6 @@ from test_weblookup import ok as net_ok
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.http_base import Reply
 from deploy_workflow.intel import fusion, leak_guard
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.turn import TurnRequest
@@ -44,7 +44,6 @@ from deploy_workflow.signal import (
     store,
 )
 from deploy_workflow.signal.feeds import Entry
-from deploy_workflow.signal.routing import Incoming
 from react_frontend import signal_host
 from react_frontend.signal_host import SignalHost
 
@@ -72,15 +71,6 @@ def _host(tmp_path: Path) -> tuple[Path, WatchlistStore, SignalHost]:
     accts.chmod(0o700)
     ws, pf = WatchlistStore(accts), rp.Store(pfs)
     return sig, ws, SignalHost(sig, environ={}, watchlist_store=ws, portfolio_store=pf)
-
-
-def _api(h: SignalHost, a: Account, m: str, p: str, d: dict[str, Any] | None = None) -> Reply:
-    fn = partial(dict, d or {})
-    req = Incoming(m, p, "", a, body=fn, optional_body=fn, scope_provider=h.scope_provider)
-    try:
-        return service.answer(h.loop.root, h.loop, req)
-    except Reply as reply:
-        return reply
 
 
 def _write_ruling(folder: Path, day: str = "2026-12-05", *, briefing: bool = True) -> Path:
