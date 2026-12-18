@@ -186,7 +186,7 @@ def test_a_replacement_flags_the_answers_that_cited_it(store, folder):
     assert by_id[second.id].replaces == first.id
     assert by_id[second.id].state == "attached"
     assert by_id[other.id].state == "attached"
-    assert files.FILE_REPLACED in _flags(store, cited)
+    assert files.REPLACED_FLAG in _flags(store, cited)
     assert _flags(store, elsewhere) == []
     assert len(_notices(store, s.id)) == 1
 
@@ -323,7 +323,25 @@ def test_sweep_removes_temporary_files(store, folder):
     assert files.stored_bytes(folder, stored) == b"Example P"
 
 
-@pytest.mark.parametrize("name", ["../x", "a/b", "a\x00b", "a\nb", "a\x1fb", "..", ""])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../x",
+        "a/b",
+        "a\x00b",
+        "a\nb",
+        "a\x1fb",
+        "..",
+        "",
+        "a\x85b.txt",
+        "a\u2028b.txt",
+        "a\u202eb.txt",
+        "a .txt",
+        "a.",
+        " x",
+        "a.txt ",
+    ],
+)
 def test_a_file_name_cannot_leave_the_folder(store, folder, name):
     s = _session(store)
     with pytest.raises(ValueError, match="name"):
@@ -339,3 +357,100 @@ def test_a_file_over_the_limit_is_refused(store, folder):
     assert _rows(store, s.id) == ()
     assert _on_disk(folder) == []
     assert _attach(store, folder, s.id, b"x" * files.MAX_BYTES).size == files.MAX_BYTES
+
+
+def _spoil_sweep(monkeypatch, error):
+    def refuse(*_):
+        raise error
+
+    monkeypatch.setattr(os, "unlink", refuse)
+
+
+def test_the_sweeps_errors_carry_no_path(store, folder, monkeypatch):
+    s = _session(store)
+    sha = hashlib.sha256(b"Example P").hexdigest()
+    (folder / "iq-files" / s.id).mkdir(parents=True)
+    (folder / "iq-files" / s.id / sha).write_bytes(b"Example P")
+    where = str(folder / "iq-files" / s.id / sha)
+    _spoil_sweep(monkeypatch, PermissionError(13, "Example U", where))
+    with pytest.raises(OSError) as raised:
+        files.sweep_unreferenced(store, folder)
+    text = str(raised.value) + repr(raised.value.args)
+    assert raised.value.errno == 13
+    for secret in (s.id, sha, str(folder), "Example U"):
+        assert secret not in text
+
+
+def test_a_file_already_gone_is_not_counted_or_raised(store, folder, monkeypatch):
+    s = _session(store)
+    sha = hashlib.sha256(b"Example P").hexdigest()
+    (folder / "iq-files" / s.id).mkdir(parents=True)
+    (folder / "iq-files" / s.id / sha).write_bytes(b"Example P")
+    _spoil_sweep(monkeypatch, FileNotFoundError(2, "Example U", "x"))
+    assert files.sweep_unreferenced(store, folder) == 0
+
+
+def test_a_sweep_between_the_rename_and_the_row_stores_no_row(store, folder, monkeypatch):
+    s = _session(store)
+    real = files._store_bytes
+
+    def store_then_sweep(*arguments):
+        real(*arguments)
+        files.sweep_unreferenced(store, folder)
+
+    monkeypatch.setattr(files, "_store_bytes", store_then_sweep)
+    with pytest.raises(OSError, match="could not be stored"):
+        _attach(store, folder, s.id, b"Example P")
+    assert _rows(store, s.id) == ()
+    assert _on_disk(folder) == []
+
+
+def test_the_sweep_holds_the_write_lock(store, folder):
+    s = _session(store)
+    _attach(store, folder, s.id, b"Example P")
+    held = []
+    real = store.write
+
+    @contextmanager
+    def write():
+        held.append(True)
+        with real() as db:
+            yield db
+
+    store.write = write
+    try:
+        files.sweep_unreferenced(store, folder)
+    finally:
+        del store.write
+    assert held == [True]
+
+
+@pytest.mark.parametrize(
+    "changes", [{"replaces": "1"}, {"accept_private": "false"}, {"rev": True}, {"replaces": True}]
+)
+def test_a_wrong_type_stores_nothing(store, folder, changes):
+    s = _session(store)
+    with pytest.raises(TypeError):
+        _attach(store, folder, s.id, **changes)
+    assert _rows(store, s.id) == ()
+    assert _on_disk(folder) == []
+
+
+def test_the_sweep_removes_an_empty_session_folder(store, folder):
+    with pytest.raises(chat.Missing):
+        files.attach(
+            store,
+            folder,
+            "unknown-session",
+            rev=1,
+            name="Example P.txt",
+            data=b"Example P",
+            mark="public",
+            replaces=None,
+            accept_private=False,
+            now=NOW,
+        )
+    assert len(_on_disk(folder)) == 1
+    assert files.sweep_unreferenced(store, folder) == 1
+    assert _on_disk(folder) == []
+    assert not (folder / "iq-files" / "unknown-session").exists()
