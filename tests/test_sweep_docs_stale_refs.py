@@ -92,8 +92,7 @@ def test_deliverables_layout_describes_current_tiles() -> None:
     text = _read("docs", "design", "layout", "deliverables.md")
     assert "Read `Snapshot.reportFolder` and `PublishedRun.evidence.downloads`" not in text
     assert (
-        "`ArtifactDownloads` (`web/src/pages/connected/report/ArtifactDownloads.tsx`), `StatusBadge`"
-        not in text
+        "`ArtifactDownloads` (`web/src/pages/connected/report/ArtifactDownloads.tsx`)," not in text
     )
     assert "one Credit Snapshot HTML tile" in text
     assert "File downloads (handoffs, zip, hashes) are in Evidence" in text
