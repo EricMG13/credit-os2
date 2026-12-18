@@ -197,13 +197,41 @@ class DigestsLeftDue(RuntimeError):
     for a limit or a refusal are not a fault."""
 
 
+class _CappedWriter:
+    """The digest writer while the AI pass is capped: it can make no call, so a digest with
+    stories in scope waits unchanged (``blocked``: nothing is closed, no period is ended with its
+    stories unwritten, ``api_settings._run_digest``); a digest with none still closes as it does."""
+
+    CAPPED = "the AI pass is at its cap, so the digest waits; nothing was changed"
+
+    def __init__(self, clock: Callable[[], datetime]) -> None:
+        self.stopped: str | None = self.CAPPED
+        self._clock = clock
+
+    def blocked(self, owner: str) -> digests.WriterFailed:
+        return digests.WriterFailed(self.CAPPED, again=True)
+
+    def clock(self) -> datetime:
+        return self._clock()
+
+    def draft(self, scope: digests.Scope) -> object:
+        raise digests.WriterFailed(self.CAPPED, again=True)
+
+    def store(self, db: sqlite3.Connection, scope: digests.Scope, draft: object, now: datetime) -> int:
+        raise digests.WriterFailed(self.CAPPED, again=True)
+
+
 def digest_pass(
     db: sqlite3.Connection, now: datetime, setup: Setup
 ) -> list[tuple[int, digests.Run]]:
     """The due digests, with the AI pass's writer while it is on. DigestsLeftDue when the pass
     left any due for the next tick or holds any claim, so the loop's digest error says so."""
     with session(db, now, setup, purpose="digest") as job:
-        writer = None if job is None else ai_digest.Writer(db, job.model, job.guard, now)
+        writer: digests.Writer | None = (
+            None if job is None else ai_digest.Writer(db, job.model, job.guard, now)
+        )
+        if job is None and status(db, now, setup, purpose="digest").state == "capped":
+            writer = _CappedWriter(setup.clock)
         ran = digests.run_due(db, now, writer, recovery_at=setup.clock())
     said = []
     if ran.left_due:
