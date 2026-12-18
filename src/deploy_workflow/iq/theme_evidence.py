@@ -56,6 +56,26 @@ class ThemeEvaluated:
     evidence: tuple[theme_sheet.Evidence, ...]
 
 
+@dataclass(frozen=True)
+class ThemeDraft:
+    criteria: tuple[theme_sheet.Criterion, ...]
+    quarter: theme_sheet.Quarter
+    names: tuple[theme_sheet.Name, ...]
+    rows: tuple[ThemeClaim, ...]
+    order: tuple[str, ...]
+    pins: Mapping[str, claims.PinnedRun]
+    drawn: tuple[str, ...]
+    signed: str
+    recorded: str | None
+
+
+@dataclass(frozen=True)
+class ThemeReady:
+    content_digest: str
+    sheet: theme_sheet.Sheet
+    evaluated: ThemeEvaluated
+
+
 class ClaimSetRefused(Exception):
     """A claim set was refused; `str()` holds the code only."""
 
@@ -226,3 +246,57 @@ def theme_content_digest(
     }
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _drawn_reasons(draft: ThemeDraft, evaluated: ThemeEvaluated) -> tuple[tuple[str, str], ...]:
+    saved = {row.claim.id for row in draft.rows}
+    drawn = set(draft.drawn)
+    if not drawn <= saved:
+        raise ValueError("A drawn claim id is no saved claim's")
+    named = set(draft.order)
+    return tuple(
+        (item.reason, item.claim.id)
+        for part in evaluated.parts
+        if part.key in named
+        for item in part.inventory
+        if item.claim.id in drawn and item.reason is not None
+    )
+
+
+def check_theme_sign_off(
+    draft: ThemeDraft, policy: claims.Policy, signer_id: int, resolver: claims.RowResolver
+) -> ThemeReady | claims.Refused:
+    """Apply PD-24's refusal order exactly; slice 2's `check_sign_off` is not used."""
+    if policy.approved is not True:
+        return claims.Refused((("owner_decisions_pending", ""),), ())
+    if not (  # S3C-6: both must be non-empty text and equal
+        isinstance(draft.signed, str)
+        and isinstance(draft.recorded, str)
+        and draft.signed != ""
+        and draft.signed == draft.recorded
+    ):
+        return claims.Refused((("draft_not_current", ""),), ())
+    try:
+        evaluated = evaluate_theme(draft.rows, draft.names, draft.pins, policy, signer_id, resolver)
+    except ClaimSetRefused:
+        # S3C-7: a set that was saved valid no longer validates at signing, so the stored
+        # data is at fault. Fixed text: no code, id, name or key leaves this function.
+        raise ValueError("The saved claim set no longer validates at signing") from None
+    combined = tuple(item for part in evaluated.parts for item in part.inventory)
+    reasons = _drawn_reasons(draft, evaluated)
+    if reasons:
+        return claims.Refused(reasons, combined)
+    sheet = theme_sheet.build(
+        draft.criteria, draft.quarter, draft.names, evaluated.evidence, draft.order
+    )
+    missing = tuple(
+        ("criterion_without_claim", str(index))
+        for index, criterion in enumerate(sheet.criteria)
+        if not any(
+            item.claim.metric == criterion.metric and item.claim.unit == criterion.unit
+            for item in sheet.inventory
+        )
+    )
+    if missing:
+        return claims.Refused(missing, combined)
+    return ThemeReady(theme_content_digest(sheet, draft.order, evaluated), sheet, evaluated)
