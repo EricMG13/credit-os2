@@ -682,13 +682,13 @@ describe("credit screening CP-L10 sections", () => {
   });
 });
 
-// WEBAPP-X-REPORTS-Q-024: a numbered key finding ("1. Point") is drawn with the list's own number
-// only; the Python prose checker (LIST_MARKER) accepts "N." as a list marker like "-" and "*".
+// WEBAPP-X-REPORTS-Q-024 (D1494): readParagraph drops a "-" or "*" marker only; a module's "N."
+// stays as written because the caller cannot tell whether a list marker draws the number.
 describe("readParagraph list markers", () => {
-  it("strips a leading numbered marker and keeps the text exactly", () => {
-    expect(readParagraph("1. Numbered point").body).toBe("Numbered point");
+  it("keeps a leading numbered marker and strips dash and star markers", () => {
+    expect(readParagraph("1. Numbered point").body).toBe("1. Numbered point");
     expect(readParagraph("12. Twelfth point, 1.5x leverage").body).toBe(
-      "Twelfth point, 1.5x leverage",
+      "12. Twelfth point, 1.5x leverage",
     );
     expect(readParagraph("- Dash point").body).toBe("Dash point");
     expect(readParagraph("Plain point").body).toBe("Plain point");

@@ -965,7 +965,7 @@ export function readParagraph(text: string) {
   if (basis !== null) lines.splice(lastContent);
   const body = lines
     .join(" ")
-    .replace(/^(?:[-*]|\d+\.) /, "")
+    .replace(/^[-*] /, "")
     .trim();
   if (basis !== null) return { body, basis };
   const citations: string[] = [];
