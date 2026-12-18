@@ -1582,7 +1582,10 @@ class WebLookup:
         lines = _filing_lines(self._json(got), self._cutoff)
         if not lines:
             return _unreadable(got)
-        head = f"Filings listed (first {MAX_LISTED}) from {got.source_id}: form, date, accession"
+        head = (
+            f"Filings listed (up to {MAX_LISTED}, those on or before the cutoff first) "
+            f"from {got.source_id}: form, date, accession"
+        )
         return EdgarResult(got.source_id, _summary([head, _FILING_DATED_SENTENCE, *lines]))
 
     def concept_facts(self, cik: str, tag: str, taxonomy: str = "us-gaap") -> EdgarResult | Refused:
@@ -1602,7 +1605,10 @@ class WebLookup:
         lines = _fact_lines(self._json(got), self._cutoff)
         if not lines:
             return _unreadable(got)
-        head = f"Latest {MAX_LISTED} facts, retained as {got.source_id}"
+        head = (
+            f"Up to {MAX_LISTED} facts, the latest on or before the cutoff first, "
+            f"retained as {got.source_id}"
+        )
         return EdgarResult(got.source_id, _summary([head, *lines]))
 
     def efts_search(
@@ -1958,10 +1964,15 @@ def _filing_lines(doc: object, cutoff: date) -> list[str]:
     columns = [recent.get(key) for key in ("form", "filingDate", "accessionNumber")]
     if not all(isinstance(column, list) for column in columns):
         return []
-    return [
-        f"{_field(f'{form} {filed} {accession}')}{_after_cutoff(filed, cutoff)}"
-        for form, filed, accession in list(zip(*columns, strict=False))[:MAX_LISTED]
+    rows = [
+        (f"{_field(f'{form} {filed} {accession}')}", _after_cutoff(filed, cutoff))
+        for form, filed, accession in zip(*columns, strict=False)
     ]
+    usable = [line + marker for line, marker in rows if not marker]
+    later = [line + marker for line, marker in rows if marker]
+    # rows on or before the cutoff first (newest first), later rows only fill the free slots
+    shown = usable[:MAX_LISTED]
+    return [*shown, *later[len(later) - min(len(later), MAX_LISTED - len(shown)) :]]
 
 
 def _fact_lines(doc: object, cutoff: date) -> list[str]:
@@ -1974,14 +1985,17 @@ def _fact_lines(doc: object, cutoff: date) -> list[str]:
             if isinstance(row, dict) and _iso_date(row.get("end")) and "val" in row:
                 facts.append((str(row["end"]), row, str(unit)))
     facts.sort(key=lambda fact: (fact[0], str(fact[1].get("filed", ""))))
-    lines = []
-    for _end, row, unit in facts[-MAX_LISTED:]:
+    usable: list[str] = []
+    later: list[str] = []
+    for _end, row, unit in facts:
         parts = [
             f"{key}={row[key]}" for key in ("end", "val", "form", "fy", "fp", "filed") if key in row
         ]
         marker = _after_cutoff(row.get("filed", row["end"]), cutoff)
-        lines.append(_field(f"{unit} " + " ".join(parts)) + marker)
-    return lines
+        (later if marker else usable).append(_field(f"{unit} " + " ".join(parts)) + marker)
+    # the latest facts on or before the cutoff first; later facts only fill the free slots
+    shown = usable[-MAX_LISTED:]
+    return [*shown, *later[: MAX_LISTED - len(shown)]]
 
 
 # ---- what the CP-DR tools and the handoff checks need (Task 2) ---------------------------------
