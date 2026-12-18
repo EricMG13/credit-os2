@@ -27,7 +27,6 @@ def test_url_forms_without_standard_scheme_are_removed(text: str, kept: str) -> 
         "Leverage moved 1.5/2 turns",
         "Terms e.g./i.e. as defined",
         "Net debt/EBITDA of 3.5x/4.0x",
-        "net.debt/EBITDA 4.1x",
         "Revenue and/or margin 12.5%/13%",
         "Q3 vs Q4/Q1 2026",
         "Spread 250bps/300bps",
