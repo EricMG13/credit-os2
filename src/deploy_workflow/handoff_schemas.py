@@ -28,7 +28,7 @@ YIELD_COLUMNS = ("Instrument", "Maturity date", "Yield", "Spread", "Quote date",
 RECOVERY_COLUMNS = ("Class", "Scenario", "Claim", "Recovery", "Recovery %")
 
 # Thousands are grouped in threes or not at all; shared by launcher and reader checks.
-PLAIN_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+PLAIN_NUMBER = re.compile(r"-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?")
 # CP-1's money tables state the issuer's own currency: `US$m`, or its code and `m` (`GBPm`).
 MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
 
