@@ -178,7 +178,9 @@ def run_local_exclusion(date_utc: object, as_of: date) -> str | None:
 def _seal_local_attachments(
     attachments: Iterable[RunLocalEmailItem], as_of: date
 ) -> list[dict[str, Any]]:
-    dedup = {(item.id, item.sha256): item for item in attachments}
+    dedup: dict[tuple[str, str], RunLocalEmailItem] = {}
+    for item in sorted(attachments, key=lambda it: (it.filename, repr(asdict(it)))):
+        dedup.setdefault((item.id, item.sha256), item)
     sealed = []
     for _, item in sorted(dedup.items()):
         record = asdict(item)
