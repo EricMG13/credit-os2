@@ -599,18 +599,43 @@ class Execution:
     def create(cls, directory: Path, pack: PreparedPack) -> "Execution":
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
-        directory.mkdir(parents=True, exist_ok=False)
-        try:  # this call made `directory`: a failed build removes only its own half-built tree
-            (directory / "snapshots").mkdir()
-            (directory / "blobs").mkdir()
-            store = cls(directory)
-            store._write(
-                ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
-            )
-        except BaseException:
-            # best-effort cleanup: a failed removal is logged; the original error is re-raised
-            shutil.rmtree(directory, onexc=_log_failed_cleanup)
-            raise
+        by_fd = os.mkdir in os.supports_dir_fd and shutil.rmtree.avoids_symlink_attacks
+        parent_fd: int | None = None
+        if by_fd:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            parent_fd = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            if parent_fd is None:
+                directory.mkdir(parents=True, exist_ok=False)
+            else:
+                os.mkdir(directory.name, dir_fd=parent_fd)
+            try:  # this call made `directory`: a failed build removes only its own half-built tree
+                (directory / "snapshots").mkdir()
+                (directory / "blobs").mkdir()
+                store = cls(directory)
+                store._write(
+                    ExecutionSnapshot(
+                        run=pack.run, pack_sha256=store._store(pack.model_dump_json())
+                    )
+                )
+            except BaseException:
+                # best-effort cleanup: a failed removal is logged; the original error is
+                # re-raised. Through the parent fd, a parent swapped for a symlink since the
+                # mkdir cannot redirect the removal outside the tree this call built.
+                if parent_fd is None:
+                    shutil.rmtree(directory, onexc=_log_failed_cleanup)
+                else:
+                    shutil.rmtree(
+                        directory.name,
+                        dir_fd=parent_fd,
+                        onexc=lambda function, path, error: _log_failed_cleanup(
+                            function, str(directory.parent / path), error
+                        ),
+                    )
+                raise
+        finally:
+            if parent_fd is not None:
+                os.close(parent_fd)
         return store
 
     @contextmanager
