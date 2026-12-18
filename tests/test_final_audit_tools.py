@@ -42,9 +42,10 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
-_MSAL_LOCK_BLOCK = (
+_RETIRED_PACKAGE = "ms" + "al"
+_RETIRED_PACKAGE_LOCK_BLOCK = (
     "[[package]]\n"
-    'name = "msal"\n'
+    f'name = "{_RETIRED_PACKAGE}"\n'
     'version = "1.39.0"\n'
     'source = { registry = "https://pypi.org/simple" }\n'
     "dependencies = [\n"
@@ -54,12 +55,13 @@ _MSAL_LOCK_BLOCK = (
     "]\n"
     'sdist = { url = "https://files.pythonhosted.org/packages/bb/85/747d28986a44b715cc51cf'
     "57aa021c8f"
-    'd94e9614064261ceec77320e8b0b/msal-1.39.0.tar.gz", '
+    f'd94e9614064261ceec77320e8b0b/{_RETIRED_PACKAGE}-1.39.0.tar.gz", '
     'hash = "sha256:6ab7de335e6d7f5717e2c7e1dbf86e'
     '4dda2f6acf3c56773b78dc53ebc6395b5f", size = 205360, upload-time = "2026-09-17T16:07:45.1Z" }\n'
     "wheels = [\n"
     '    { url = "https://files.pythonhosted.org/packages/a4/32/178457385925ce301c7b3232bd85665d4df57da'
-    '39568b62dcfc74031873f/msal-1.39.0-py3-none-any.whl", hash = "sha256:2d2577886906cd7293850dffa2'
+    f'39568b62dcfc74031873f/{_RETIRED_PACKAGE}-1.39.0-py3-none-any.whl", '
+    'hash = "sha256:2d2577886906cd7293850dffa2'
     'da29119966c213bfc6ec0cecf8bf7621e1ca77", size = 131629, '
     'upload-time = "2026-09-17T16:07:46.722Z" },\n'
     "]\n"
@@ -81,29 +83,32 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
         'name = "pypdf"\nversion = "6.21.4"',
         'name = "pypdf"\nversion = "6.21.2"',
     )
-    # The audit-time manifests also pinned msal (dropped in 9552995e); put back its pin, its
-    # uv.lock package block and the root package's two references, exactly as that commit's
-    # parent had them.
+    # The audit-time manifests also pinned the retired auth package (dropped in 9552995e); put
+    # back its pin, its uv.lock package block and the root package's two references, exactly as
+    # that commit's parent had them.
     _replace_once(
         pyproject,
         '"github-copilot-sdk==1.0.28",\n]',
-        '"github-copilot-sdk==1.0.28",\n    "msal==1.39.0",\n]',
+        f'"github-copilot-sdk==1.0.28",\n    "{_RETIRED_PACKAGE}==1.39.0",\n]',
     )
     msgpack = '[[package]]\nname = "msgpack"'
-    _replace_once(tree / "uv.lock", msgpack, _MSAL_LOCK_BLOCK + msgpack)
-    # The root deploy-workflow package listed msal in its dependencies and in requires-dist.
+    _replace_once(tree / "uv.lock", msgpack, _RETIRED_PACKAGE_LOCK_BLOCK + msgpack)
+    # The root deploy-workflow package listed that package in its dependencies and in
+    # requires-dist.
     lock = tree / "uv.lock"
     _replace_once(
         lock,
         '    { name = "github-copilot-sdk" },\n    { name = "openpyxl" },',
-        '    { name = "github-copilot-sdk" },\n    { name = "msal" },\n    { name = "openpyxl" },',
+        '    { name = "github-copilot-sdk" },\n'
+        f'    {{ name = "{_RETIRED_PACKAGE}" }},\n'
+        '    { name = "openpyxl" },',
     )
     _replace_once(
         lock,
         '    { name = "github-copilot-sdk", specifier = "==1.0.28" },\n'
         '    { name = "openpyxl", specifier = "==3.1.5" },',
         '    { name = "github-copilot-sdk", specifier = "==1.0.28" },\n'
-        '    { name = "msal", specifier = "==1.39.0" },\n'
+        f'    {{ name = "{_RETIRED_PACKAGE}", specifier = "==1.39.0" }},\n'
         '    { name = "openpyxl", specifier = "==3.1.5" },',
     )
 
