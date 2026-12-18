@@ -146,11 +146,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       cell: issuerCell((display) => {
         const { row } = display;
         const name = render.reportFolder ? (
-          <IssuerNameLink
-            name={row.issuer}
-            folder={render.reportFolder(row)}
-            revealClipped
-          />
+          <IssuerNameLink name={row.issuer} folder={render.reportFolder(row)} revealClipped />
         ) : (
           <span data-text title={row.issuer} className="truncate">
             {row.issuer}
@@ -165,8 +161,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             {render.expand(display)}
             {badge ? (
               <span className="inline-flex flex-col items-start leading-4 [&>a]:min-h-4 [&>a]:min-w-6 [&>a]:justify-start">
-                {badge}{" "}
-                {name}
+                {badge} {name}
               </span>
             ) : (
               name

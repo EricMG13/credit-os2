@@ -261,25 +261,21 @@ describe("W3 · assessment and latest run", () => {
     expect(alder.queryByText(/^(Delivered|Partial)$/)).toBeNull();
   }, 15_000);
 
-  it(
-    "sorts Latest run on the December date even though the assessment is from September",
-    async () => {
-      const grid = await open(reply([DECEMBER, SEPTEMBER, NOVEMBER]));
-      show("Status & schedule");
-      const header = within(grid).getByRole("columnheader", { name: "Latest run" });
-      const issuerLinks = () =>
-        within(grid)
-          .getAllByRole("link", { name: /^(Alder|Birch)$/ })
-          .map((link) => link.textContent);
-      fireEvent.click(within(header).getByText("Latest run"));
-      expect(header).toHaveAttribute("aria-sort", "ascending");
-      expect.soft(issuerLinks()).toEqual(["Birch", "Alder"]);
-      fireEvent.click(within(header).getByText("Latest run"));
-      expect(header).toHaveAttribute("aria-sort", "descending");
-      expect(issuerLinks()).toEqual(["Alder", "Birch"]);
-    },
-    15_000,
-  );
+  it("sorts Latest run on the December date even though the assessment is from September", async () => {
+    const grid = await open(reply([DECEMBER, SEPTEMBER, NOVEMBER]));
+    show("Status & schedule");
+    const header = within(grid).getByRole("columnheader", { name: "Latest run" });
+    const issuerLinks = () =>
+      within(grid)
+        .getAllByRole("link", { name: /^(Alder|Birch)$/ })
+        .map((link) => link.textContent);
+    fireEvent.click(within(header).getByText("Latest run"));
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+    expect.soft(issuerLinks()).toEqual(["Birch", "Alder"]);
+    fireEvent.click(within(header).getByText("Latest run"));
+    expect(header).toHaveAttribute("aria-sort", "descending");
+    expect(issuerLinks()).toEqual(["Alder", "Birch"]);
+  }, 15_000);
 
   it.each([
     [
@@ -305,10 +301,9 @@ describe("W3 · assessment and latest run", () => {
       show("Status & schedule");
       const alder = issuerRow("Alder");
       if (!query) {
-        expect.soft(alder.queryByRole("link", { name: "Alder" })).toHaveAttribute(
-          "href",
-          "/report/alder-september",
-        );
+        expect
+          .soft(alder.queryByRole("link", { name: "Alder" }))
+          .toHaveAttribute("href", "/report/alder-september");
         expect.soft(alder.queryByText("Partial")).toBeVisible();
       }
       expect.soft(alder.queryByText(latest)).toBeVisible();
