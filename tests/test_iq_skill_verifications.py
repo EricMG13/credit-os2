@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import Barrier, Event
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from deploy_workflow.accounts.store import Account
@@ -1140,6 +1140,16 @@ def test_no_refusal_carries_a_reason_or_a_digest(tmp_path: Path, caplog) -> None
 
 
 @settings(max_examples=60, deadline=None, derandomize=True)
+@example(
+    [("approve", 0, 0)] * 5
+    + [("withdraw", 0, 5), ("withdraw", 0, 3), ("withdraw", 0, 3), ("withdraw", 0, 5)]
+    + [("withdraw", 0, 6), ("approve", 0, 0), ("withdraw", 0, 4), ("withdraw", 0, 6)]
+)
+@example(
+    [("approve", 0, 0), ("approve", 1, 0)] * 3
+    + [("withdraw", 1, 3), ("withdraw", 0, 3), ("withdraw", 1, 3), ("refuse", 1, 0)]
+    + [("approve", 1, 0), ("withdraw", 0, 4), ("withdraw", 1, 4)]
+)
 @given(
     st.lists(
         st.one_of(
