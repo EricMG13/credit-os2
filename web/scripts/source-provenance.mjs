@@ -173,7 +173,8 @@ export function verifyServedBundle(pathname, bytes, builtBundles) {
  * The proof's base: the merge base of the source commit with the ref the caller names in
  * `CREDIT_OS_PROOF_BASE`, else with `origin/$GITHUB_BASE_REF` (set on pull requests); an empty
  * variable counts as unset. With neither, the base is recorded as unknown, with the reason; there
- * is no default ref. A named ref that git cannot resolve, or a source that is not a git checkout, fails the proof.
+ * is no default ref. A named ref that git cannot resolve, or a source that is not a git checkout,
+ * fails the proof.
  */
 export function proofBase(root, source, env = process.env) {
   const named = env.CREDIT_OS_PROOF_BASE || null;

@@ -97,6 +97,8 @@ test("a named base git cannot resolve fails the proof", async () => {
   for (const env of [
     { CREDIT_OS_PROOF_BASE: "origin/iq/all" },
     { CREDIT_OS_PROOF_BASE: "--all" },
+    { CREDIT_OS_PROOF_BASE: "--octopus" },
+    { CREDIT_OS_PROOF_BASE: "--independent" },
     { GITHUB_BASE_REF: "gone" },
     { GITHUB_BASE_REF: "--all" },
   ])
