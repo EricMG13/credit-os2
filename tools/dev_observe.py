@@ -1288,7 +1288,7 @@ def main() -> int:
     record.add_argument("--registry", type=Path)
     record.add_argument("--route-policy", type=Path)
     report = commands.add_parser("assess")
-    report.add_argument("cohort", type=Path, help="JSON object matching the cohort fields")
+    report.add_argument("cohort", type=Path, help="path to a JSON file holding the cohort fields")
     report.add_argument("--evidence-root", type=Path, required=True)
     export = commands.add_parser("export-trial")
     export.add_argument("run_id")
