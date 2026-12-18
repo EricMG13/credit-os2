@@ -255,7 +255,22 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
 
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = screen.getByRole("region", { name: "What will run" });
-    expect(within(sheet).getAllByRole("button", { name: /^Edit / })).toHaveLength(5);
+    // Spec 2026-11-24-redesign-s9-start-run.md ("Everything Submit sends"): at Basic the sheet
+    // carries Issuer and documents, Purpose and modules, Context, Issuer details, Context details
+    // and Advanced choices, each with its Edit button; Valuation, Module options and Scenario
+    // assumptions appear only at Advanced or when carried.
+    expect(
+      within(sheet)
+        .getAllByRole("button", { name: /^Edit / })
+        .map((button) => button.textContent),
+    ).toEqual([
+      "Edit issuer and documents",
+      "Edit purpose",
+      "Edit context",
+      "Edit issuer details",
+      "Edit context details",
+      "Edit form level",
+    ]);
     for (const label of [
       "Edit valuation and peers",
       "Edit module options",
