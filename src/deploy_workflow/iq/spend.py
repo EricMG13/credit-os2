@@ -350,8 +350,14 @@ _CENTS = Decimal("0.01")
 
 def _exact_share(usd: Decimal, percent: Decimal) -> Decimal:
     """Return usd x percent / 100 with no rounding."""
-    digits = len(usd.as_tuple().digits) + len(percent.as_tuple().digits) + 2
-    context = decimal.Context(prec=digits, traps=[decimal.Inexact, decimal.Rounded])
+    digits = len(usd.as_tuple().digits) + len(percent.as_tuple().digits)
+    # Padding to two places can need more digits than the product has (a percent of 9E+5).
+    context = decimal.Context(
+        prec=max(digits, usd.adjusted() + percent.adjusted() + 2),
+        Emin=decimal.MIN_EMIN,
+        Emax=decimal.MAX_EMAX,
+        traps=[decimal.InvalidOperation, decimal.Overflow, decimal.Inexact, decimal.Rounded],
+    )
     exact = context.normalize(context.scaleb(context.multiply(usd, percent), -2))
     # Written with as many places as it needs and never fewer than two.
     exponent = exact.as_tuple().exponent
