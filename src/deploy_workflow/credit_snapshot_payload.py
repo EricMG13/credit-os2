@@ -13,7 +13,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
 from deploy_workflow import credit_os_chips as chips
@@ -1505,13 +1505,20 @@ def _peer(
     }
 
 
+def _exact_mean(first: Decimal, second: Decimal) -> str:
+    """The unrounded mean of two finite decimals (a sum needs at most both digit counts)."""
+    with localcontext() as context:
+        context.prec = len(first.as_tuple().digits) + len(second.as_tuple().digits) + 2
+        return format((first + second) / 2, "f")
+
+
 def _extract_peer(ctx: _Context, at: int, row: Mapping[str, str]) -> dict[str, Any]:
     """D409: a stated Mid is copied; else the exact mean of a numeric Bid and Ask; else None."""
     name = next((row[key] for key in _NAME_KEYS if row.get(key)), f"Unnamed peer {at}")
     bid, ask, stated = (_plain_figure(row.get(key) or "") for key in _QUOTE_KEYS)
     mid = stated
     if mid is None and bid is not None and ask is not None:
-        mid = format((Decimal(bid) + Decimal(ask)) / 2, "f")
+        mid = _exact_mean(Decimal(bid), Decimal(ask))
         trace_id = ctx.traces.add(
             "computed",
             "note",
