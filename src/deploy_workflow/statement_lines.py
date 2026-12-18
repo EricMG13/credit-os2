@@ -143,14 +143,14 @@ def _cells(tokens: list[str]) -> list[str]:
     and a bare `)` the cell to its left."""
     cells: list[str] = []
     pending: list[str] = []
-    for token in tokens:
-        if token in _CURRENCY or token == "(" or _OPEN_SIGN.fullmatch(token):
-            pending.append(token)
+    for part in tokens:
+        if part in _CURRENCY or part == "(" or _OPEN_SIGN.fullmatch(part):
+            pending.append(part)
             continue
-        if token == ")" and cells and not pending:
+        if part == ")" and cells and not pending:
             cells[-1] = f"{cells[-1]} )"
             continue
-        cells.append(" ".join([*pending, token]))
+        cells.append(" ".join([*pending, part]))
         pending = []
     if pending:
         cells.append(" ".join(pending))
