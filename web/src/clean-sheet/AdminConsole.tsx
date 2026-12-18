@@ -213,7 +213,7 @@ export function AdminConsole({
         </dl>
       </section>
 
-      <UnmatchedInputs />
+      {signIn && <UnmatchedInputs />}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <section aria-labelledby="pathways-title" className="cs-ops-card lg:col-span-7">
