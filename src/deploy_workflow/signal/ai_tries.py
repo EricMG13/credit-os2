@@ -36,9 +36,6 @@ def claim(db: sqlite3.Connection, ids: Sequence[int], at: datetime) -> list[int]
     """Claim the stories of a batch for one call at `at`; the ids claimed, in order (those
     answered or claimed by a call still in flight are left out)."""
     live = _utc_text(at - ai_ledger.CALL_BOUND)
-    # A live claim may be stamped a little after `at` (the other pass read its clock before this
-    # one and wrote after); only a claim further ahead than a call can last is a wrong clock.
-    ahead = _utc_text(at + ai_ledger.CALL_BOUND)
     kept: list[int] = []
     with _write_transaction(db):
         present = existing(db, ids)  # a story deleted since the pass listed it is left out
@@ -47,8 +44,8 @@ def claim(db: sqlite3.Connection, ids: Sequence[int], at: datetime) -> list[int]
                 continue
             answered = db.execute("SELECT 1 FROM story_ai WHERE story_id=?", (story_id,))
             held = db.execute(
-                "SELECT 1 FROM story_ai_tries WHERE story_id=? AND claimed_at BETWEEN ? AND ?",
-                (story_id, live, ahead),
+                "SELECT 1 FROM story_ai_tries WHERE story_id=? AND claimed_at >= ?",
+                (story_id, live),
             )
             if answered.fetchone() is not None or held.fetchone() is not None:
                 continue
