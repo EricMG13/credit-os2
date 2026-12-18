@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,3 +55,28 @@ def test_create_never_removes_a_directory_it_did_not_create(tmp_path: Path) -> N
         Execution.create(directory, _pack())
     assert keep.read_text() == "mine"
     assert sorted(p.name for p in directory.iterdir()) == ["keep.txt"]
+
+
+def test_failed_cleanup_is_logged_and_the_original_error_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    directory = tmp_path / "exec"
+    real_rmdir = os.rmdir
+
+    def full_disk(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    def refuse_top(path: str | os.PathLike[str], *args: Any, **kwargs: Any) -> None:
+        if Path(path) == directory:
+            raise PermissionError("denied")
+        real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(execution, "_atomic_write", full_disk)
+    monkeypatch.setattr(os, "rmdir", refuse_top)
+    with (
+        caplog.at_level(logging.WARNING, logger="deploy_vii.execution"),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        Execution.create(directory, _pack())
+    records = [r for r in caplog.records if r.name == "deploy_vii.execution"]
+    assert any(r.levelno == logging.WARNING and str(directory) in r.getMessage() for r in records)
