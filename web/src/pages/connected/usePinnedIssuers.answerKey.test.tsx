@@ -339,7 +339,15 @@ const library = (extras: Partial<LibraryReply> = {}) => {
           {
             folder: id,
             issuerKey: key,
-            pathway: "full_credit_assessment",
+            pathway: "deep_credit_assessment",
+            assessmentScope: "standard",
+            lead: {
+              module: "CP-2",
+              output: `${id}/cp2`,
+              sha256: "a".repeat(64),
+              line: 4,
+              text: `${key} holds a stable credit position.`,
+            },
             publicationVerified: true,
             publishedAt: "2026-12-01T09:00:00Z",
           },
