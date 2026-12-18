@@ -8,6 +8,7 @@ The journal does not invoke models, spend money, or claim analytical qualificati
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -56,6 +57,7 @@ from deploy_vii.registry import (
 )
 
 Validator = Callable[[Module], tuple[str, ...]]
+LOGGER = logging.getLogger(__name__)
 SCHEMA = "execution/5"
 
 
@@ -585,6 +587,10 @@ def _canonical_result(sha256: str, raw: bytes) -> Module:
     return module
 
 
+def _log_failed_cleanup(_function: object, path: str, error: BaseException) -> None:
+    LOGGER.warning("could not remove half-built execution directory %s: %s", path, error)
+
+
 class Execution:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -602,7 +608,8 @@ class Execution:
                 ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
             )
         except BaseException:
-            shutil.rmtree(directory, ignore_errors=True)
+            # best-effort cleanup: a failed removal is logged; the original error is re-raised
+            shutil.rmtree(directory, onexc=_log_failed_cleanup)
             raise
         return store
 
