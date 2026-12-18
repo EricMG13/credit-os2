@@ -485,6 +485,12 @@ def reader_summary(text: str) -> dict[str, Any] | None:
     }
 
 
+def without_reader_lead(text: str) -> str:
+    """The paragraph less its first-line `Lead: ` field, when text follows it."""
+    lead, _, body = text.partition("\n")
+    return body.lstrip() if lead.startswith("Lead: ") and body.strip() else text
+
+
 def decimal_text(value: object) -> Decimal | None:
     if not isinstance(value, str):
         return None
