@@ -103,7 +103,9 @@ def _require_writable(db: sqlite3.Connection) -> None:
     if row is None:
         raise CopyFailed("The IQ backup holds no table to check.")
     try:
-        db.execute("DELETE FROM main." + _identifier(row[0]) + " WHERE 0")
+        # Only a quoted schema identifier is substituted into the statement.
+        statement = " ".join(("DELETE FROM", "main." + _identifier(row[0]), "WHERE 0"))
+        db.execute(statement)
     except sqlite3.OperationalError as error:
         if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_READONLY:
             raise
