@@ -764,6 +764,7 @@ def _drop_failed(
     submission. Never raises: what cannot be removed is logged."""
     name = record.name
     parts = name.split("/") if isinstance(name, str) else []
+    kept_earlier = False  # an earlier accepted record of these very bytes stays, with its answers
     if parts and all(part not in ("", ".", "..") for part in parts):
         target = files.joinpath(*parts)
         try:
@@ -772,6 +773,7 @@ def _drop_failed(
             earlier = any(  # an accepted record already holds these very bytes under this name
                 held.name == name and held.sha256 == ours for held in _read_manifest(files.parent)
             )
+            kept_earlier = earlier
             if (
                 ours is not None
                 and not earlier
@@ -787,7 +789,7 @@ def _drop_failed(
     others = {
         a.sha256
         for held in _read_manifest(files.parent)
-        if held.name != name and isinstance(held, public_origin.Written)
+        if (kept_earlier or held.name != name) and isinstance(held, public_origin.Written)
         for a in held.answers
     }
     for sha in set(wrote) - others:
