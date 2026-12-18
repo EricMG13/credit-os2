@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 
-from deploy_workflow.accounts import sessions, store
+from deploy_workflow.accounts import invites, sessions, store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import service
 from proof import iq_seed
@@ -37,17 +37,13 @@ def _mint(accounts_dir: Path) -> dict[str, str]:
     tokens = {}
     with closing(store.open_db(accounts_dir)) as db:
         for label, first, last, role in _ACCOUNTS:
-            account = store.register_reader(
+            account, _ = invites.create_account(
                 db,
-                tenant_id="iq-proof",
-                object_id=label,
                 name=f"{first} {last}",
                 email=f"{label}@example.org",
-                given_name=first,
-                family_name=last,
+                profile_type=role,
                 now=now,
             )
-            store.set_profile_type(db, account.id, role)
             tokens[label] = sessions.mint_session(db, account.id, now=now)
     return tokens
 
