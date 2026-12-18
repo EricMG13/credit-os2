@@ -595,8 +595,13 @@ class Spend:
         self, db: sqlite3.Connection, stop_id: int, *, actor_id: int, reason: str, now: datetime
     ) -> Stop:
         """Clear one open stop, keeping its row with who, why and when."""
+        for number in (stop_id, actor_id):
+            if isinstance(number, bool) or not isinstance(number, int):
+                raise TypeError("The stop and actor ids must be integers.")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required to clear a stop.")
+        if "\x00" in reason:
+            raise ValueError("The reason may not contain a NUL character.")
         row = db.execute(
             """UPDATE stops SET state = 'cleared', cleared_by = ?, cleared_at = ?, reason = ?
                WHERE id = ? AND state = 'open' RETURNING *""",
@@ -620,7 +625,11 @@ class Spend:
         if budget is None:
             return BudgetState(None, "Stopped", BUDGET, None, "raise")
         settings = self.settings(db)
-        one_hold = holds.hold(budget[1], settings.cap, settings.allowance, call=self._call)
+        try:
+            one_hold = holds.hold(budget[1], settings.cap, settings.allowance, call=self._call)
+        except holds.ModelUnavailable:
+            # The budget's model is no longer an IQ hold model: no hold can be reserved.
+            return BudgetState(percent, "Stopped", BUDGET, None, "raise")
         if self._budget_refusal(db, account_id, month, one_hold) is not None:
             return BudgetState(percent, "Stopped", BUDGET, None, "raise")
         if percent is not None and percent >= _WARNING_PERCENT:
