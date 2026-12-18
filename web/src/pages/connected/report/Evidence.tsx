@@ -396,10 +396,12 @@ function evidenceRoute(entries: OutputEntry[], target: string | undefined) {
   const file = sourceDetails ? /^file-(\d+)$/.exec(third ?? "")?.[1] : undefined;
   const location = section ? resolveEvidenceLocation(entries, section) : null;
   const namedTab = tabs.find(({ key }) => key === section)?.key ?? LEGACY_TAB.get(section);
-  const invalidTraceAddress = Boolean(section && !namedTab && !location);
+  // A tab's module segment is a module code; anything else is a link that matches nothing.
+  const invalidModule = Boolean(namedTab && module && !/^CP-[A-Za-z0-9-]+$/i.test(module));
+  const invalidTraceAddress = Boolean(section && !namedTab && !location) || invalidModule;
   const tab = namedTab ?? (section ? "find" : "trust");
   return {
-    module,
+    module: invalidModule ? undefined : module,
     location,
     invalidTraceAddress,
     tab,
