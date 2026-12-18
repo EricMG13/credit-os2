@@ -93,7 +93,7 @@ def read_inside(folder: Path, relative: str) -> bytes:
     name on the way, and at most ``MAX_FILE_BYTES``."""
     # Split the text itself: PurePosixPath would drop "." and empty segments before they are seen.
     parts = relative.split("/")
-    if "\\" in relative or any(not part or part.startswith(".") for part in parts):
+    if "\\" in relative or "\x00" in relative or any(not part or part.startswith(".") for part in parts):
         raise Refused(f"{relative!r} is not a path inside the run")
     path = folder
     for part in parts:
