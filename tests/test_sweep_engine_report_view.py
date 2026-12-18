@@ -128,3 +128,8 @@ def test_a_prose_summary_never_ends_on_the_first_group_of_a_spaced_figure() -> N
 def test_a_prose_figure_before_a_non_scale_word_still_clips_where_it_fits() -> None:
     summary = _prose_summary("y" * 100 + " 1,234.5 of debt " + "z" * 60)
     assert summary == "y" * 100 + " 1,234.5 of debt…"
+
+
+def test_a_prose_summary_keeps_tn_with_its_number() -> None:
+    summary = _prose_summary("y" * 128 + " 1.5 tn of debt")
+    assert summary in {"y" * 128 + "…", "y" * 128 + " 1.5 tn…"}

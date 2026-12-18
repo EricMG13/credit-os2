@@ -1801,7 +1801,7 @@ def _clip(full: str, pieces: list[tuple[str, str]]) -> str:
 #: (``1 234 567``) and an immediately following scale word, so a cut never leaves part of it.
 _PROSE_FIGURE = (
     r"(?<!\S)\d[\d,]*(?:\.\d+)?(?: \d{3})*"
-    r"(?:\s+(?:thousand|million|billion|trillion|mn|bn|m|k)(?![\w]))?[%,.;:)]*(?!\S)"
+    r"(?:\s+(?:thousand|million|billion|trillion|mn|bn|tn|m|k)(?![\w]))?[%,.;:)]*(?!\S)"
 )
 _PROSE_PIECE = re.compile(f"{_PROSE_FIGURE}|\\S+", re.IGNORECASE)
 
