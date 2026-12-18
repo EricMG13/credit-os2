@@ -15,10 +15,11 @@ Pure: reads no file, no environment, no network. An unexpected exception propaga
 
 from __future__ import annotations
 
+import bisect
 import codecs
 import html.parser
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
@@ -112,6 +113,8 @@ class _Lines(html.parser.HTMLParser):
         self.parts: list[str] = []
         self.stack: list[tuple[str, bool]] = []
         self.open_names: Counter[str] = Counter()  # open tag name -> count, keeps end tags linear
+        self.positions: defaultdict[str, list[int]] = defaultdict(list)  # name -> stack indices
+        self.hidden: list[tuple[int, str]] = []  # (stack index, name) of open hidden elements
         self.skipping = 0
 
     def _break(self, tag: str) -> None:
@@ -123,12 +126,23 @@ class _Lines(html.parser.HTMLParser):
     def _close_implied(self, tag: str) -> None:
         """Pop the open elements this start tag ends by HTML's implied-end rules."""
         closes, stops = _IMPLIED_END[tag]
+        floor = -1  # stack index of the nearest element the search must not cross
+        for name in stops:
+            if self.positions[name]:
+                floor = max(floor, self.positions[name][-1])
+        for index, name in reversed(self.hidden):
+            if index <= floor:
+                break
+            if name not in closes:
+                floor = index  # never pop through a hidden element that is not the target
+                break
+        lowest = -1
         outermost = ""
-        for name, hidden in reversed(self.stack):
-            if name in stops or (hidden and name not in closes):
-                break  # never pop through a hidden element that is not the target
-            if name in closes:
-                outermost = name
+        for name in closes:
+            at = self.positions[name]
+            first = bisect.bisect_right(at, floor)
+            if first < len(at) and (lowest < 0 or at[first] < lowest):
+                lowest, outermost = at[first], name
         if outermost:
             self._pop_to(outermost)
 
@@ -136,6 +150,9 @@ class _Lines(html.parser.HTMLParser):
         while True:
             name, hidden = self.stack.pop()
             self.open_names[name] -= 1
+            self.positions[name].pop()
+            if hidden:
+                self.hidden.pop()
             self.skipping -= hidden
             if name == tag:
                 return
@@ -151,6 +168,9 @@ class _Lines(html.parser.HTMLParser):
         hidden = tag in SKIP or any(k == "style" and HIDDEN.search(v or "") for k, v in attrs)
         self.stack.append((tag, hidden))
         self.open_names[tag] += 1
+        self.positions[tag].append(len(self.stack) - 1)
+        if hidden:
+            self.hidden.append((len(self.stack) - 1, tag))
         self.skipping += hidden
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
