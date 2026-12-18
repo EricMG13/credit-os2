@@ -22,7 +22,7 @@ def cli(db: Path, *args: str, as_json: bool = True):
 
 
 def seeded(tmp_path: Path) -> Path:
-    source = tmp_path / "VERIFICATION.md"
+    source = tmp_path / "ledger-records.md"
     entries = [("T1", 3), ("T2", 3), ("T3", 2), ("T4", 0)]
     lines = [
         f"task={task} agent=mx-feature {ROUTE} fix-rounds={rounds} gates-first-pass=y"
