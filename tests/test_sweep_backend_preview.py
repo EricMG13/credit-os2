@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from test_react_preview import _retained_run  # noqa: E402
+from test_react_preview import _retained_run
 
-from react_frontend.preview import _restore_snapshot_downloads, stage  # noqa: E402
+from react_frontend.preview import _restore_snapshot_downloads, stage
 
 
 def test_stage_copies_run_root_pinned_handoff_and_restore_succeeds(tmp_path: Path) -> None:
