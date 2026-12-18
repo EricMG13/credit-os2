@@ -1,5 +1,7 @@
 # Ruling D-01: Offline local work-PC Signal mode and local RSS/Atom feed import
 
+Amended by `docs/rulings/2026-12-14-front-page-and-invite-passcodes.md`: the Entra variables named here now stop every live start; `--local-user` still refuses `CREDIT_OS_HTTPS_ORIGIN`.
+
 by: user
 date: 2026-11-28
 

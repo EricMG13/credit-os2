@@ -214,8 +214,10 @@ BEGIN
 END;
 """,
         indexes=(
-            "CREATE UNIQUE INDEX sec_files_session_name "
-            "ON sec_files (session_id, json_extract(origin, '$.name'));",
+            (
+                "CREATE UNIQUE INDEX sec_files_session_name "
+                "ON sec_files (session_id, json_extract(origin, '$.name'));"
+            ),
         ),
     ),
     "mcp_servers": _table(

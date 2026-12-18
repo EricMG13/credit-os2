@@ -7,3 +7,9 @@ export function canvasRatio(width: number, height: number, deviceRatio: number):
   const device = deviceRatio > 0 ? deviceRatio : 1;
   return Math.min(device, MOST_RATIO, Math.sqrt(MOST_PIXELS / area));
 }
+
+/** The window's size in CSS pixels, less the scroll bar the page now has beside its canvas. */
+export function viewportSize() {
+  const width = document.documentElement.clientWidth || window.innerWidth;
+  return { width, height: window.innerHeight };
+}

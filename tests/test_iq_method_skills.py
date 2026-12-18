@@ -5,7 +5,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
-from typing import TypeVar
 
 import pytest
 
@@ -16,7 +15,6 @@ METHOD = "example-method"
 METHOD_FILE = f"{method_scripts.ARCHIVE}skills/{METHOD}/SKILL.md"
 KEY_HASH = "ab" * 32
 OUTPUT_HASH = "cd" * 32
-VerificationT = TypeVar("VerificationT")
 
 
 @pytest.fixture
@@ -45,11 +43,11 @@ def method_file(tmp_path: Path) -> Path:
     return path
 
 
-def _verification(
-    verification_type: Callable[..., VerificationT],
+def _verification[T](
+    verification_type: Callable[..., T],
     reproduction_type: Callable[..., object],
     pair: object,
-) -> VerificationT:
+) -> T:
     return verification_type(
         skill=SKILL,
         n=1,

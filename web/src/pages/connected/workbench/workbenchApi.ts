@@ -1,4 +1,5 @@
 import { requestAhead } from "../ahead";
+import { sessionEndedStore } from "../api";
 import type {
   ComparePayload,
   CompareRequest,
@@ -121,25 +122,146 @@ async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T>
   return readError(response);
 }
 const read = <T>(res: Response, signal?: AbortSignal) => readJson<CoverageEnvelope<T>>(res, signal);
-export async function fetchCoverageMeta(signal = new AbortController().signal) {
-  signal.throwIfAborted();
+async function readMeta(signal: AbortSignal) {
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
 }
-async function postCoverage(
+
+export async function fetchCoverageMeta(signal = new AbortController().signal) {
+  signal.throwIfAborted();
+  const preparation = preparedMonitor;
+  if (!preparation?.meta) return readMeta(signal);
+  const early = preparation.meta;
+  preparation.meta = undefined;
+  try {
+    const meta = await early;
+    signal.throwIfAborted();
+    return meta;
+  } catch (error) {
+    if (!signal.aborted && preparedMonitor === preparation) preparation.cancel();
+    throw error;
+  }
+}
+
+async function postCoverageBody(
   path: "query" | "export" | "series" | "compare",
-  spec: object,
+  body: string,
   signal?: AbortSignal,
 ) {
   return fetch(`/connected/coverage/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(spec),
+    body,
     cache: "no-store",
     signal,
   });
 }
-const runCoverageQuery = (spec: QuerySpec, signal?: AbortSignal) =>
-  postCoverage("query", spec, signal).then((r) => read<QueryPayload>(r, signal));
+const postCoverage = (
+  path: "query" | "export" | "series" | "compare",
+  spec: object,
+  signal?: AbortSignal,
+) => postCoverageBody(path, JSON.stringify(spec), signal);
+
+export const ALL_COVERAGE = { kind: "all" } as const;
+export const NO_REC_REFERENCE = { kind: "none" } as const;
+
+type MonitorSelection = Pick<
+  QuerySpec,
+  "scope" | "recommendationReference" | "periodKey" | "mode" | "sort" | "filter"
+>;
+
+export function monitorQuerySpec(
+  snapshotRevision: string,
+  {
+    scope = ALL_COVERAGE,
+    recommendationReference = NO_REC_REFERENCE,
+    periodKey = null,
+    mode,
+    sort,
+    filter = null,
+  }: MonitorSelection = {},
+): QuerySpec {
+  return {
+    snapshotRevision,
+    scope,
+    recommendationReference,
+    periodKey,
+    mode,
+    sort,
+    cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
+    filter,
+  };
+}
+
+const monitorPage = { limit: 200 };
+const firstMonitorSpec = (spec: QuerySpec): QuerySpec => ({ ...spec, page: monitorPage });
+const readQuery = (body: string, signal?: AbortSignal) =>
+  postCoverageBody("query", body, signal).then((res) => read<QueryPayload>(res, signal));
+
+type PreparedMonitor = {
+  meta: ReturnType<typeof readMeta> | undefined;
+  firstPage: Promise<{ body: string; reply: ReturnType<typeof readQuery> } | undefined>;
+  cancel: () => void;
+  stopWatching: () => void;
+};
+let preparedMonitor: PreparedMonitor | undefined;
+
+/** The plain Coverage route can start its first read while the workbench code loads. */
+export function prepareCoverageMonitor() {
+  preparedMonitor?.cancel();
+  const controller = new AbortController();
+  const meta = readMeta(controller.signal);
+  const firstPage = meta.then(
+    (envelope) => {
+      if (!envelope.snapshotRevision || controller.signal.aborted) return undefined;
+      const body = JSON.stringify(firstMonitorSpec(monitorQuerySpec(envelope.snapshotRevision)));
+      const reply = readQuery(body, controller.signal);
+      // A matching query takes this same promise and handles its error normally.
+      void reply.catch(() => undefined);
+      return { body, reply };
+    },
+    // The first metadata reader still receives this failure. There is no revision to query.
+    () => undefined,
+  );
+  // If preparation never reaches the Monitor, there is no awaiting consumer.
+  void firstPage.catch(() => undefined);
+  const stopWatching = sessionEndedStore.subscribe(() => {
+    if (sessionEndedStore.snapshot()) cancel();
+  });
+  const preparation: PreparedMonitor = { meta, firstPage, cancel, stopWatching };
+  function cancel() {
+    if (preparedMonitor === preparation) preparedMonitor = undefined;
+    controller.abort();
+    stopWatching();
+  }
+  preparedMonitor = preparation;
+  return cancel;
+}
+
+async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
+  const body = JSON.stringify(spec);
+  const preparation = preparedMonitor;
+  if (!preparation) return readQuery(body, signal);
+  preparedMonitor = undefined;
+  const { cancel, firstPage, stopWatching } = preparation;
+  if (signal?.aborted) cancel();
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const early = await firstPage;
+    signal?.throwIfAborted();
+    if (early?.body !== body) {
+      cancel();
+      return await readQuery(body, signal);
+    }
+    const reply = await early.reply;
+    signal?.throwIfAborted();
+    return reply;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    stopWatching();
+  }
+}
+
 const fetchSeries = (spec: SeriesRequest, signal?: AbortSignal) =>
   postCoverage("series", spec, signal).then((r) => read<SeriesPayload>(r, signal));
 type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
@@ -174,15 +296,16 @@ export async function fetchCompare(spec: CompareRequest, refresh: Refresh, signa
     if (!revision || revision === spec.snapshotRevision) throw error;
   }
 }
-const MONITOR_PAGE_SIZE = 200;
-
 async function allMonitorRows(spec: QuerySpec, signal?: AbortSignal) {
-  const page = { limit: MONITOR_PAGE_SIZE };
-  const first = await runCoverageQuery({ ...spec, page }, signal);
+  const first = await runCoverageQuery(firstMonitorSpec(spec), signal);
   const rows = [...first.data.rows];
   while (rows.length < first.data.totalCount) {
     const next = await runCoverageQuery(
-      { ...spec, snapshotRevision: first.snapshotRevision, page: { ...page, offset: rows.length } },
+      {
+        ...spec,
+        snapshotRevision: first.snapshotRevision,
+        page: { ...monitorPage, offset: rows.length },
+      },
       signal,
     );
     if (

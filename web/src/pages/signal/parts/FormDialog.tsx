@@ -54,6 +54,8 @@ type Props = {
   action?: string;
   /** The action cannot be undone (a removal): its button is the kit's destructive one. */
   destructive?: boolean;
+  /** An accepted write returns something shown once, so the form must stay open for its reply. */
+  lockWhileSending?: boolean;
   onSend: Send;
   /** A second write the form offers (a topic's Delete), with no field checked. */
   other?: { label: string; onSend: () => Promise<string | null> };
@@ -162,6 +164,7 @@ function Form({
   fields,
   action,
   destructive = false,
+  lockWhileSending = false,
   onSend,
   other,
   onClose,
@@ -257,7 +260,7 @@ function Form({
             {other.label}
           </Button>
         )}
-        <Button color="secondary" onPress={onClose}>
+        <Button color="secondary" isDisabled={lockWhileSending && busy} onPress={onClose}>
           Cancel
         </Button>
         {action === undefined ? null : (
@@ -284,6 +287,7 @@ export function FormDialog({ open, onClose, ...form }: Props & { open: boolean }
     [open],
   );
   const close = () => {
+    if (form.lockWhileSending && pendingRef.current !== null) return;
     pendingRef.current = null;
     onClose();
   };

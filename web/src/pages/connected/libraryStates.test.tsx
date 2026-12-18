@@ -253,3 +253,60 @@ describe("a library that cannot be read", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 });
+
+describe("U12 Library recovery conditions", () => {
+  /** Serves the library from `answers` in order, the last again; the Evidence Hub holds no documents. */
+  function serveWithEvidence(...answers: (Answer | Promise<Response>)[]) {
+    let reads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) => {
+        if (path.startsWith("/connected/library/evidence"))
+          return Promise.resolve(Response.json({ totalCount: 0, documents: [] }));
+        if (path !== "/connected/library") throw new Error(`Unexpected request ${path}`);
+        const answer = answers[Math.min(reads, answers.length - 1)];
+        reads += 1;
+        if (!answer) throw new Error("No answer given");
+        return typeof answer === "function" ? Promise.resolve(answer()) : answer;
+      }),
+    );
+  }
+
+  it("U12-L04 shows one failure and no earlier issuer rows once a later read of the library fails", async () => {
+    serveWithEvidence(ok(FILLED), refused);
+    open();
+    expect(await screen.findByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Evidence Hub" }));
+    await screen.findByText(/Showing 0 of 0 documents/);
+    fireEvent.click(screen.getByRole("tab", { name: "Issuers" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The library could not be loaded");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByRole("rowheader", { name: /Alpha Foods/ })).toBeNull();
+  });
+
+  it("U12-R02 announces one pending message while Try again is locked and the library is read again", async () => {
+    let answer!: (reply: Response) => void;
+    const second = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    serveWithEvidence(refused, second);
+    open();
+    const alert = await screen.findByRole("alert");
+    await act(async () => {
+      within(alert).getByRole("button", { name: "Try again" }).click();
+      await Promise.resolve();
+    });
+    expect(within(screen.getByRole("alert")).getByRole("button")).toBeDisabled();
+    // One visible message, and it sits in the live region that announces it.
+    const pending = screen.getAllByText(/Retrying/);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.closest('[aria-live="polite"], [role="status"]')).not.toBeNull();
+    await act(async () => {
+      answer(Response.json(FILLED));
+      await second;
+    });
+    expect(await screen.findByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible();
+    expect(screen.queryByText(/Retrying/)).toBeNull();
+  });
+});

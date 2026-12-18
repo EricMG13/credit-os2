@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReportReader } from "../ReportLibrary";
 import type { PublishedRun, Snapshot } from "../publishedReport";
@@ -6,6 +6,7 @@ import { reportExports } from "./reportExport";
 
 const folder = "exact-fold-43";
 const address = `/report/${folder}`;
+const reviewPath = `/connected/deliverables/${folder}/recommendation-review.json`;
 const sha = "e".repeat(64);
 const cp2 = `${folder}/CP-2.md`;
 const finding = "The credit view turns on refinancing the secured debt.";
@@ -113,8 +114,10 @@ function earningsFixture() {
   return snapshot;
 }
 
-function open(hash: string, data: Snapshot = fixture()) {
-  const fetch = vi.fn(() => Promise.resolve(Response.json(data)));
+function open(hash: string, data: Snapshot = fixture(), reviewReply?: () => Response) {
+  const fetch = vi.fn((url: string) =>
+    Promise.resolve(url === reviewPath && reviewReply ? reviewReply() : Response.json(data)),
+  );
   vi.stubGlobal("fetch", fetch);
   window.history.replaceState(null, "", address + hash);
   render(<ReportReader id={folder} mode="live" />);
@@ -523,4 +526,74 @@ it("includes host-session provenance in reportExports qualifiers only for host-s
     if (otherResult.state !== "ready") throw new Error("Expected ready export");
     expect(otherResult.qualifiers).not.toContain("Host session · no independent QA");
   }
+});
+
+const reviewUnavailable =
+  /\b(?:review(?: is)?\s*[:·–—]?\s*(?:unavailable|did not run|not (?:run|available|completed)|could not be (?:read|loaded)))\b/iu;
+const reviewClear =
+  /\b(?:no (?:contradictions|conflicts)(?: (?:were )?(?:found|recorded))?|review (?:is )?clear)\b/iu;
+
+async function snapshotTileWithReview(reply: () => Response) {
+  const fetch = open("#deliverables", fixture(), reply);
+  const entry = await screen.findByRole("link", {
+    name: /Credit Snapshot.*Open interactive report.*HTML/iu,
+  });
+  const tile = entry.closest("li");
+  if (!tile) throw new Error("Credit Snapshot is missing its deliverable tile");
+  await waitFor(() => {
+    expect(fetch).toHaveBeenCalledWith(reviewPath, expect.anything());
+  });
+  expect(entry).toHaveAttribute("href", `/connected/deliverables/${folder}/credit-snapshot.html`);
+  return within(tile);
+}
+
+it.each([
+  [
+    "the review artifact read fails",
+    () => new Response(null, { status: 503 }),
+    reviewUnavailable,
+    reviewClear,
+  ],
+  [
+    "the published review did not run",
+    () => Response.json({ ran: false, label: "proposed", contradictions: [] }),
+    reviewUnavailable,
+    reviewClear,
+  ],
+  [
+    "the published review ran without contradictions",
+    () => Response.json({ ran: true, label: "proposed", contradictions: [] }),
+    reviewClear,
+    reviewUnavailable,
+  ],
+] as const)(
+  "U18 delivery review reports the correct status when %s",
+  async (_case, reply, shown, absent) => {
+    const tile = await snapshotTileWithReview(reply);
+    expect(await tile.findByText(shown)).toBeVisible();
+    expect(tile.queryByText(absent)).toBeNull();
+    expect(tile.queryByText(/^Confirmed$/iu)).toBeNull();
+    expect(tile.queryByText(/^proposed · to review$/u)).toBeNull();
+  },
+);
+
+it("U18 delivery review retains the proposed warning and exact conflicting figures", async () => {
+  const tile = await snapshotTileWithReview(() =>
+    Response.json({
+      ran: true,
+      label: "proposed · to review",
+      contradictions: [
+        {
+          factor: "Liquidity",
+          level: 2,
+          figures: ["CP-2 Liquidity level 2", "CP-2D Months to Empty 11"],
+        },
+      ],
+    }),
+  );
+  expect(await tile.findByText("proposed · to review", { exact: true })).toBeVisible();
+  expect(tile.getByText("CP-2 Liquidity level 2", { exact: true })).toBeVisible();
+  expect(tile.getByText("CP-2D Months to Empty 11", { exact: true })).toBeVisible();
+  expect(tile.queryByText(reviewClear)).toBeNull();
+  expect(tile.queryByText(reviewUnavailable)).toBeNull();
 });

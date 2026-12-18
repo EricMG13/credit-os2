@@ -152,12 +152,10 @@ describe("Review and start", () => {
     expect(before(leaves, search)).toBe(true);
     expect(before(search, consent)).toBe(true);
     expect(before(consent, submit)).toBe(true);
-    expect(submit).toHaveAccessibleDescription(
-      /Once confirmed, this run starts and stops at its run limit\./,
-    );
-    expect(document.getElementById("run-submit-cost")).toHaveTextContent(
-      "Once confirmed, this run starts and stops at its run limit.",
-    );
+    const conditionalLimit =
+      /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu;
+    expect(submit).toHaveAccessibleDescription(conditionalLimit);
+    expect(document.getElementById("run-submit-cost")).toHaveTextContent(conditionalLimit);
   });
 
   it("at the Basic level keeps model, effort and turns out of the decision, in the disclosure only", () => {
@@ -241,6 +239,9 @@ describe("Review and start", () => {
     const dialog = await screen.findByRole("dialog", { name: "Start a paid run?" });
     expect(dialog).toHaveTextContent("IssuerNorthbridge");
     expect(dialog).toHaveTextContent("PathwayFull credit assessment");
+    expect(dialog).toHaveTextContent(
+      /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+    );
     expect(dialog.textContent).not.toMatch(/USD/);
     // The rest of what the review shows is restated too: nothing the summary does not hold.
     expect(dialog).toHaveTextContent("As of2025-03-31");

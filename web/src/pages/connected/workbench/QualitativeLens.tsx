@@ -147,9 +147,9 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
 
   return (
     <div className="grid min-w-0 grid-cols-12 gap-4">
-      <section className={CARD} aria-label="Structured research grid">
+      <section className={CARD} aria-label="Research passages">
         <div className={HDR}>
-          <h2 className={H2}>Structured research grid</h2>
+          <h2 className={H2}>Research passages</h2>
           <p role="status" aria-live="polite" className={`${MUTED} tabular-nums`}>
             {status}
           </p>
@@ -166,7 +166,7 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
             onChange={(e) => {
               updateSearch(e.target.value);
             }}
-            placeholder="Literal filter (e.g. liquidity, covenant)"
+            placeholder="e.g. liquidity, covenant"
             autoComplete="off"
             className={INPUT}
           />
@@ -184,10 +184,10 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
           </p>
         ) : (
           <div className="cs-cov-table-wrap" {...gridRegion}>
-            <table className="cs-cov-table" aria-label="Structured research grid table">
+            <table className="cs-cov-table" aria-label="Research passages table">
               <thead>
                 <tr>
-                  {["Issuer", "Posture & Clearance", "Authorized passages", "Trace"].map((c) => (
+                  {["Issuer", "Posture & Clearance", "Passages", "Trace"].map((c) => (
                     <th key={c} scope="col">
                       {c}
                     </th>
@@ -301,7 +301,7 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
         )}
         {!(terms.length > 0 && shown.length === 0) && (
           <PaginationBar
-            label="Structured research grid"
+            label="Research passages"
             page={currentGridPage}
             totalPages={gridTotalPages}
             start={gridStart}
@@ -316,6 +316,9 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
           <h2 className={H2}>Catalyst & decision timeline</h2>
           <span className={`${MUTED} tabular-nums`}>{milestoneCount}</span>
         </div>
+        {terms.length > 0 && (
+          <p className={MUTED}>Showing the milestones of matching issuers only.</p>
+        )}
         {disclosures.length > 0 && (
           <Alert tone="warning" title="Withheld & excluded event disclosure">
             <ul className="mt-1 list-disc space-y-1 pl-4">

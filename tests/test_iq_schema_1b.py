@@ -272,11 +272,33 @@ def _raise_with_query(cause: ValueError) -> NoReturn:
     raise RuntimeError("Example P https://user:pw@mcp.example.test/x?q=Example%20P") from cause
 
 
+@pytest.fixture(autouse=True)
+def _restore_isolated_loggers() -> Iterator[None]:
+    yield
+    for name in _ISOLATED_LOGGERS:
+        logger = logging.getLogger(name)
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+        logger.propagate = True
+
+
+_ISOLATED_LOGGERS = (
+    "iq-test-error-frames-logs-type",
+    "iq-test-error-frames-handler-fails",
+)
+
+
+def _isolated_logger(name: str) -> logging.Logger:
+    logger = logging.getLogger(name)
+    logger.propagate = False
+    return logger
+
+
 def test_error_frames_logs_type_and_frames_only() -> None:
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
     handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
-    logger = logging.Logger("iq-test")
+    logger = _isolated_logger("iq-test-error-frames-logs-type")
     logger.addHandler(handler)
     url = "https://user:pw@mcp.example.test/x?q=Example%20P"
     try:
@@ -304,7 +326,7 @@ def test_error_frames_logs_type_and_frames_only() -> None:
 def test_error_frames_hides_the_error_when_a_handler_fails() -> None:
     stream = io.StringIO()
     stream.close()
-    logger = logging.Logger("iq-test")
+    logger = _isolated_logger("iq-test-error-frames-handler-fails")
     logger.addHandler(logging.StreamHandler(stream))
     stderr = io.StringIO()
     previous_raise_exceptions = logging.raiseExceptions

@@ -27,6 +27,10 @@ _STORE_ID = re.compile(r"[0-9a-f]{16}")
 _SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
+class InvalidSourceTypeError(TypeError, ValueError):
+    """A TypeError for a non-Carried source that stays a ValueError for existing callers."""
+
+
 def _require_store_id(value: object) -> None:
     if type(value) is not str or _STORE_ID.fullmatch(value) is None:
         raise ValueError("invalid Signal store identity")
@@ -85,7 +89,7 @@ class Carried:
 
 def from_admitted(source: ai_ledger.AdmittedSource, store_id: str) -> Carried:
     if not isinstance(source, ai_ledger.AdmittedSource):
-        raise ValueError("invalid Signal source record")
+        raise TypeError("invalid Signal source record")
     return Carried(
         source.source_id,
         source.source_kind,
@@ -206,7 +210,7 @@ def check(signal_db: sqlite3.Connection, sources: Sequence[Carried]) -> None:
     by_store: dict[str, list[ai_ledger.AdmittedSource]] = {}
     for source in sources:
         if not isinstance(source, Carried):
-            raise ValueError("invalid Signal source record")
+            raise InvalidSourceTypeError("invalid Signal source record")
         store_id = source.store_id
         _require_store_id(store_id)
         by_store.setdefault(store_id, []).append(source.admitted())

@@ -467,3 +467,55 @@ Basis: annual.txt, page 2
     );
   },
 );
+
+it("U16-07 expands exact long challenge passages once and keeps the row source", async () => {
+  // TransDigm FY2024 replay, B1. The original words exercise the current typed ledger shape.
+  const evidenceFor =
+    "FY2024 CFO USD 2,045 million less capex USD 165 million supports FCF USD 1,880 million; organic sales growth 16.2%";
+  const challenge =
+    "FY2024 acquisitions plus dividends paid USD 4,385 million exceeded FCF USD 1,880 million; scheduled interest USD 1,524 million exceeds historical paid USD 1,158 million";
+  const markdown = `## Findings
+
+### T6A.4 Bear cross-examination
+
+| Item | CP-2 row | Counter-case | Evidence for | Evidence against | What would change the view | Basis |
+| --- | --- | --- | --- | --- | --- | --- |
+| r1 | B1 Cash conversion | – | ${evidenceFor} | ${challenge} | Retained cash and lower debt through a period of earnings pressure, without offsetting distribution borrowing | Financial foundation (CP-1) |
+`;
+  const hash = createHash("sha256").update(markdown).digest("hex");
+  renderPage({
+    output: { module: "CP-6", id: "fixture/CP-6", sha256: hash, href: "CP-6.md", label: "CP-6" },
+    sections: sectionsOf(markdown),
+    selected: true,
+  });
+  const row = region("Challenged points").getByRole("listitem");
+  for (const [key, words] of [
+    ["for", evidenceFor],
+    ["against", challenge],
+  ] as const) {
+    const cell = row.querySelector(`[data-cell="${key}"]`);
+    if (!cell) throw new Error(`Missing evidence ${key} the challenged point`);
+    const content = within(cell as HTMLElement);
+    const toggle = content.getByRole("button", { name: /^(?:Show )?More$/iu });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(content.getAllByText(words, { exact: true })[0]).toBeVisible();
+    act(() => {
+      toggle.focus();
+    });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveFocus();
+    expect.soft(content.getAllByText(words, { exact: true })).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  }
+  const pane = inspect(
+    within(row).getByRole("button", { name: "Show sources for B1 Cash conversion" }),
+  );
+  expect(pane.getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+    "href",
+    evidenceLink(hash, 7),
+  );
+  expect(screen.getByRole("dialog")).toHaveTextContent(challenge);
+  await closePane();
+});

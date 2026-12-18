@@ -43,3 +43,21 @@ it("AK-C-M2: with no report the Movers name is text plus No report yet", () => {
   expect(screen.queryByRole("link", { name: NAME })).toBeNull();
   expect(screen.getByText("No report yet")).toBeVisible();
 });
+
+it("publishes the original change with distinct report and inspector entry points", () => {
+  const onIssuer = draw([
+    {
+      ...row,
+      runAsOf: "2026-11-15",
+      runChanges: { bottomLine: "Reported leverage fell." },
+      storedDeltas: { dmSinceAsOf: "18" },
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Published Run Changes" }));
+  const table = within(screen.getByRole("table", { name: "Published Run Changes" }));
+  expect(table.getByText("Reported leverage fell.")).toBeVisible();
+  expect(table.getByText("18bps (2026-11-15)")).toBeVisible();
+  expect(table.getByRole("link", { name: NAME })).toHaveAttribute("href", `/report/${FOLDER}`);
+  fireEvent.click(table.getByRole("button", { name: `Open details for ${NAME}` }));
+  expect(onIssuer).toHaveBeenCalledWith("nb", expect.anything());
+});

@@ -30,6 +30,29 @@ _STORE_FIELDS = {"tenant_id", "object_id", "given_name", "family_name", "invited
 _VALUE_FIELDS = (_STORE_FIELDS - {"invited"}) | {"created_at", "disabled", "analyst_name_override"}
 
 
+def legacy_account(
+    db: sqlite3.Connection,
+    *,
+    identity: tuple[str, str],
+    name: str,
+    email: str,
+    now: datetime,
+) -> store.Account:
+    """Insert a historical identity without a sign-in email or passcode."""
+    with store.write_transaction(db):
+        cursor = db.execute(
+            "INSERT INTO accounts(identity_key, display_name, email, profile_type, created_at,"
+            " disabled) VALUES (?, ?, ?, 'reader', ?, 0)",
+            (store.pair_identity_key(*identity), name, email, store.utc_text(now)),
+        )
+        if cursor.lastrowid is None:
+            raise LookupError("the historical account has no row id")
+        saved = store.account_by_id(db, cursor.lastrowid)
+        if saved is None:
+            raise LookupError("the historical account cannot be read back")
+    return saved
+
+
 def _only(fields: dict[str, Any], allowed: set[str]) -> None:
     unknown = set(fields) - allowed
     if unknown:

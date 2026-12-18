@@ -119,10 +119,10 @@ kbd{font-family:var(--rb-font-mono);font-weight:500}
 .call-line .lab{font-size:var(--rb-fs-micro);letter-spacing:.04em;text-transform:uppercase;font-weight:600;color:var(--rb-on-navy-2);margin-right:var(--rb-s-2)}
 .call-note{margin:0;font-size:12px;color:var(--rb-on-navy-2)}
 
-/* Blocks (DS-04): square corners, 11px caps head with owner code, state word, link to the module */
+/* Blocks (DS-04): square corners, section heading, state word, and link to the module */
 .block{background:var(--rb-panel);border:1px solid var(--rb-rule);margin:var(--rb-s-5) 0;min-width:0;border-radius:var(--rb-r-panel)}
 .block-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--rb-s-3);padding:var(--rb-s-2) var(--rb-s-5);border-bottom:1px solid var(--rb-rule);font-size:var(--rb-fs-label);font-weight:600;letter-spacing:.06em;text-transform:uppercase;min-width:0}
-.block-head h3,.block-head h2{font-family:var(--rb-font-text);font-size:var(--rb-fs-label);font-weight:600;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
+.block-head h3,.block-head h2{letter-spacing:normal;text-transform:none;overflow-wrap:anywhere}
 .block-head .meta{font-weight:500;letter-spacing:0;text-transform:none;color:var(--rb-ink-2)}
 .block-head .spacer{flex:1}
 .block-head h3{min-width:0}

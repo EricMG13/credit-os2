@@ -1,8 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
 import type { buildReportView } from "../reportView";
-import { ModuleNarrativeBand } from "./ModuleFrame";
+import { sectionsOf } from "./leads/markdown.fixture";
+import { ANCHOR, ModuleNarrativeBand } from "./ModuleFrame";
 import { Modules } from "./Modules";
 import { slotRowsBesideGauges } from "./moduleSlotRows";
 
@@ -914,4 +917,67 @@ it("resolves reader-safe module slugs like issuer-news to CP-NEWS while withhold
 
   rerender(<Modules {...props} module="no-such-module" />);
   expect(screen.getByText("This module is unavailable in the published run.")).toBeInTheDocument();
+});
+
+// U16-08 and U16-16 answer key (frozen; the fixer may not edit these cases). jsdom has no layout,
+// so scroll-driven tracking is not keyed here: gap: browser proof needed.
+function legacyPage(module: string, name: string) {
+  const entry = output("legacy", true);
+  entry.output = { ...entry.output, module, label: name };
+  entry.sections = sectionsOf(
+    readFileSync(resolve(__dirname, "../../../../../proof/handoffs/CP-NEWS.md"), "utf8"),
+  );
+  const props = fixture([]);
+  props.view.modules = [{ id: module, name, state: "Delivered", outputs: [entry] }];
+  props.view.entries = [entry];
+  render(<Modules {...props} module={module} />);
+}
+
+const railEntries = () =>
+  within(screen.getByRole("list", { name: "On this page" })).getAllByRole("button");
+
+const LABEL_ANCHOR: Record<string, string> = {
+  "Bottom line": ANCHOR.bottomLine,
+  "Key findings": ANCHOR.findings,
+  "Contrary evidence": ANCHOR.contrary,
+  Limitations: ANCHOR.limitations,
+  "Statements and records": ANCHOR.records,
+};
+
+it.each([
+  ["U16-08", "CP-NEWS", "Issuer news"],
+  ["U16-16", "CP-ZZ9", "Older module"],
+])("%s marks exactly one On this page entry current on a legacy page", (_row, module, name) => {
+  legacyPage(module, name);
+  const current = railEntries().filter(
+    (entry) => entry.getAttribute("aria-current") === "location",
+  );
+  expect(current).toHaveLength(1);
+});
+
+it.each([
+  ["U16-08", "CP-NEWS", "Issuer news"],
+  ["U16-16", "CP-ZZ9", "Older module"],
+])("%s lists only sections that mount on a legacy page", (_row, module, name) => {
+  Element.prototype.scrollIntoView = vi.fn();
+  legacyPage(module, name);
+  const entries = railEntries();
+  expect(entries.length).toBeGreaterThan(0);
+  for (const entry of entries) {
+    const anchor = LABEL_ANCHOR[entry.textContent.trim()];
+    if (anchor) expect(document.getElementById(anchor)).not.toBeNull();
+    else expect(document.querySelector('[id^="module-section-"]')).not.toBeNull();
+  }
+});
+
+it("U16-16 leaves a module with no saved output a way out beyond the module list", () => {
+  const props = fixture([]);
+  props.view.modules = [{ id: "CP-ZZ9", name: "Older module", state: "Not run", outputs: [] }];
+  render(<Modules {...props} module="CP-ZZ9" />);
+  expect(screen.getByRole("heading", { name: "Module output unavailable" })).toBeInTheDocument();
+  const exits = screen
+    .getAllByRole("link")
+    .filter((link) => link.closest("nav") === null)
+    .map((link) => link.getAttribute("href") ?? "");
+  expect(exits.some((href) => href === "#modules" || href.startsWith("#evidence"))).toBe(true);
 });

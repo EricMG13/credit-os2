@@ -266,106 +266,110 @@ function ChannelList({
       <h2
         id={headingId}
         className={cx(
-          "flex items-center px-2 text-small font-medium text-text-primary",
+          "flex shrink-0 items-center px-2 text-small font-medium text-text-primary",
           // In the panel it shares its row with the close button.
           panel ? "min-h-9" : "min-h-8",
         )}
       >
         Signal
       </h2>
-      <p className={RAIL_LABEL}>Desk</p>
-      <ul className="flex flex-col gap-px">
-        {views.map((view) => (
+      {/* Beside the page the list scrolls between the title and the profile block, which stay
+          put. The panel scrolls as a whole, so there the wrapper adds no box. */}
+      <div className={panel ? "contents" : "min-h-0 flex-1 overflow-y-auto"}>
+        <p className={RAIL_LABEL}>Desk</p>
+        <ul className="flex flex-col gap-px">
+          {views.map((view) => (
+            <Row
+              key={view.id}
+              href={sceneHref(scene, `feed/${view.id}`)}
+              icon={view.icon}
+              on={isCurrent(current, "view", view.id)}
+              mark={view.count === null ? undefined : <Count>{view.count}</Count>}
+            >
+              {view.label}
+            </Row>
+          ))}
+        </ul>
+        <Heading>Topics</Heading>
+        {channels.topics.length === 0 ? (
+          <p className="px-2 py-2 text-small text-text-small-strong">No topics yet</p>
+        ) : (
+          <ul className="flex flex-col gap-px">
+            {channels.topics.map((topic) => (
+              <FollowRow
+                key={topic.id}
+                href={sceneHref(scene, `topic/${encodeURIComponent(topic.id)}`)}
+                icon={Hash02}
+                on={isCurrent(current, "topic", topic.id)}
+                item={topic}
+                follow={follows.topics}
+              />
+            ))}
+          </ul>
+        )}
+        <IssuerRows
+          scene={scene}
+          issuers={channels.issuers ?? []}
+          current={current}
+          follow={follows.issuers}
+        />
+        <Heading>Groups</Heading>
+        {channels.groups.length === 0 ? (
+          <p className="px-2 py-2 text-small text-text-small-strong">No groups yet</p>
+        ) : (
+          <ul className="flex flex-col gap-px">
+            {channels.groups.map((group) => (
+              <Row
+                key={group.id}
+                href={sceneHref(scene, `group/${encodeURIComponent(group.id)}`)}
+                icon={Users01}
+                on={isCurrent(current, "group", group.id)}
+                mark={
+                  group.unread === null ? undefined : (
+                    <Count unread={group.unread !== "0"}>{group.unread}</Count>
+                  )
+                }
+              >
+                {group.name}
+              </Row>
+            ))}
+          </ul>
+        )}
+        <Heading>Digests</Heading>
+        {channels.digests.length === 0 ? (
+          <p className="px-2 py-2 text-small text-text-small-strong">No digests yet</p>
+        ) : (
+          <ul className="flex flex-col gap-px">
+            {channels.digests.map((digest) => (
+              <Row
+                key={digest.id}
+                href={sceneHref(scene, `digest/${encodeURIComponent(digest.id)}`)}
+                icon={File05}
+                on={isCurrent(current, "digest", digest.id)}
+                mark={<DigestMark paused={digest.paused} unread={digest.unread} />}
+              >
+                {digest.name}
+              </Row>
+            ))}
+          </ul>
+        )}
+        <ul className="mt-6 flex flex-col gap-px">
           <Row
-            key={view.id}
-            href={sceneHref(scene, `feed/${view.id}`)}
-            icon={view.icon}
-            on={isCurrent(current, "view", view.id)}
-            mark={view.count === null ? undefined : <Count>{view.count}</Count>}
+            href={sceneHref(scene, "briefings")}
+            icon={FileSearch02}
+            on={isCurrent(current, "briefings")}
           >
-            {view.label}
+            Briefings
           </Row>
-        ))}
-      </ul>
-      <Heading>Topics</Heading>
-      {channels.topics.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-small-strong">No topics yet</p>
-      ) : (
-        <ul className="flex flex-col gap-px">
-          {channels.topics.map((topic) => (
-            <FollowRow
-              key={topic.id}
-              href={sceneHref(scene, `topic/${encodeURIComponent(topic.id)}`)}
-              icon={Hash02}
-              on={isCurrent(current, "topic", topic.id)}
-              item={topic}
-              follow={follows.topics}
-            />
-          ))}
+          <Row
+            href={sceneHref(scene, "settings/topics")}
+            icon={Sliders04}
+            on={isCurrent(current, "settings")}
+          >
+            Settings
+          </Row>
         </ul>
-      )}
-      <IssuerRows
-        scene={scene}
-        issuers={channels.issuers ?? []}
-        current={current}
-        follow={follows.issuers}
-      />
-      <Heading>Groups</Heading>
-      {channels.groups.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-small-strong">No groups yet</p>
-      ) : (
-        <ul className="flex flex-col gap-px">
-          {channels.groups.map((group) => (
-            <Row
-              key={group.id}
-              href={sceneHref(scene, `group/${encodeURIComponent(group.id)}`)}
-              icon={Users01}
-              on={isCurrent(current, "group", group.id)}
-              mark={
-                group.unread === null ? undefined : (
-                  <Count unread={group.unread !== "0"}>{group.unread}</Count>
-                )
-              }
-            >
-              {group.name}
-            </Row>
-          ))}
-        </ul>
-      )}
-      <Heading>Digests</Heading>
-      {channels.digests.length === 0 ? (
-        <p className="px-2 py-2 text-small text-text-small-strong">No digests yet</p>
-      ) : (
-        <ul className="flex flex-col gap-px">
-          {channels.digests.map((digest) => (
-            <Row
-              key={digest.id}
-              href={sceneHref(scene, `digest/${encodeURIComponent(digest.id)}`)}
-              icon={File05}
-              on={isCurrent(current, "digest", digest.id)}
-              mark={<DigestMark paused={digest.paused} unread={digest.unread} />}
-            >
-              {digest.name}
-            </Row>
-          ))}
-        </ul>
-      )}
-      <ul className="mt-6 flex flex-col gap-px">
-        <Row
-          href={sceneHref(scene, "briefings")}
-          icon={FileSearch02}
-          on={isCurrent(current, "briefings")}
-        >
-          Briefings
-        </Row>
-        <Row
-          href={sceneHref(scene, "settings/topics")}
-          icon={Sliders04}
-          on={isCurrent(current, "settings")}
-        >
-          Settings
-        </Row>
-      </ul>
+      </div>
       {chip}
     </nav>
   );
@@ -398,7 +402,7 @@ function NameChip({
   roleLabel: string;
 }) {
   return (
-    <div className="mt-auto px-2 pt-4 pb-1">
+    <div className="mt-auto shrink-0 px-2 pt-4 pb-1">
       <AvatarLabelGroup
         size="sm"
         initials={initials ?? "?"}

@@ -473,12 +473,16 @@ function Content(props: LeadProps) {
       {path ? (
         <ForwardTile props={props} path={path} />
       ) : (
-        <CardGapTile span={12} label="Forward net leverage" kicker="Net leverage by case">
+        <CardGapTile
+          span={12}
+          label="Forward net leverage"
+          kicker="Net leverage by case"
+          action={<OpenForecast />}
+        >
           {model
             ? (forwardStatement(model) ??
               "This page could not read a net leverage path from the published model.")
-            : "This page could not read a published model for this run."}{" "}
-          <OpenForecast />
+            : "This page could not read a published model for this run."}
         </CardGapTile>
       )}
     </>

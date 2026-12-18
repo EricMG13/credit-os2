@@ -142,9 +142,9 @@ export async function checkDesignGrillS1({ context, endpoint, artifacts, channel
       const y1 = await rule.getAttribute("y1");
       assert.ok(y1 !== null && y1 === (await rule.getAttribute("y2")));
       assert.doesNotMatch(await page.locator("body").innerText(), /computed/i);
-      await btn("Data Table", true).click();
+      await btn("Table", true).click();
       await page.getByText("(4.2%)").waitFor();
-      await btn("Chart", true).click();
+      await btn("Figure", true).click();
       await page.getByLabel("Transform").selectOption("indexed_100");
       await page.getByText("Base: FY24 = 100").waitFor();
       await page.locator('section.cs-cov-card footer [aria-label="Trace FY24"]').waitFor();

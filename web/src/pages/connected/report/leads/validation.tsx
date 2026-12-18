@@ -566,9 +566,10 @@ function ClearanceStatus({
   );
 }
 
-function remediationSlot(props: LeadProps): ModuleSlotContent {
+function remediationSlot(props: LeadProps): ModuleSlotContent | null {
   const { entry } = props;
   const { gaps, placeholders } = gapRegister(entry);
+  if (gaps.state === "absent" && !placeholders.length) return null;
   const title = REMEDIATION;
   if (gaps.state === "rows")
     return {

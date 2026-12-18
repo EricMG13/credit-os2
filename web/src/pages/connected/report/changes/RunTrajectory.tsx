@@ -8,6 +8,7 @@ import { pathwayName } from "../../api";
 import { containsReference, type HistoryPoint, type PublishedChanges } from "../../publishedReport";
 import { Sparkline } from "../../visuals/signal/Sparkline";
 import { Tile } from "../overview/Tile";
+import { scrollRegion } from "../overview/useFrameWidth";
 
 type Pack = NonNullable<PublishedChanges["pack"]>;
 type HistoryRow = NonNullable<Pack["run_history"]>[number];
@@ -158,73 +159,78 @@ export function RunTrajectory({ pack, evidenceHref }: { pack: Pack; evidenceHref
           />
         </figure>
       )}
-      <table
-        aria-label="Pinned runs in chronological order"
-        className="w-full table-auto border-collapse text-left text-small"
+      <div
+        className="min-w-0 overflow-x-auto rounded-ds-sm outline-focus-ring focus-visible:outline-2"
+        {...scrollRegion(true, "Run trajectory table")}
       >
-        <thead className="border-b border-border-hairline text-text-secondary">
-          <tr>
-            <th scope="col" className={`${CELL} text-right`}>
-              As of
-            </th>
-            <th scope="col" className={CELL}>
-              Pathway
-            </th>
-            {metric && (
+        <table
+          aria-label="Pinned runs in chronological order"
+          className="w-full table-auto border-collapse text-left text-small"
+        >
+          <thead className="border-b border-border-hairline text-text-secondary">
+            <tr>
               <th scope="col" className={`${CELL} text-right`}>
-                {metric.label}
+                As of
               </th>
-            )}
-            {metric && (
               <th scope="col" className={CELL}>
-                Period
+                Pathway
               </th>
-            )}
-            <th scope="col" className="w-12">
-              <span className="sr-only">Sources</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border-hairline text-text-primary">
-          {runs.map((run, index) => {
-            const date = periodLabel(run.as_of, { kind: "as-of" });
-            const pathway = pathwayName(run.pathway);
-            const point = points[index];
-            return (
-              <tr key={run.run}>
-                <th scope="row" className={`${CELL} whitespace-nowrap font-medium tabular-nums`}>
-                  {date}
+              {metric && (
+                <th scope="col" className={`${CELL} text-right`}>
+                  {metric.label}
                 </th>
-                <td className={CELL}>
-                  {pathway}
-                  {index === runs.length - 1 && (
-                    <span className="ml-2 text-caption text-text-secondary">This run</span>
-                  )}
-                </td>
-                {metric && (
-                  <td className={`${CELL} text-right tabular-nums`}>
-                    {displayNumber(point?.value, point?.unit, "table")}
-                  </td>
-                )}
-                {metric && (
-                  <td className={CELL}>{point?.period ? periodLabel(point.period) : "–"}</td>
-                )}
-                <td className="px-2 text-right">
-                  <LocalTrace
-                    trace={observationTrace(
-                      `${metric?.label ?? "Run"} · ${date} · ${pathway}`,
-                      run,
-                      point,
-                      limits[index]?.items ?? [],
+              )}
+              {metric && (
+                <th scope="col" className={CELL}>
+                  Period
+                </th>
+              )}
+              <th scope="col" className="w-12">
+                <span className="sr-only">Sources</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border-hairline text-text-primary">
+            {runs.map((run, index) => {
+              const date = periodLabel(run.as_of, { kind: "as-of" });
+              const pathway = pathwayName(run.pathway);
+              const point = points[index];
+              return (
+                <tr key={run.run}>
+                  <th scope="row" className={`${CELL} whitespace-nowrap font-medium tabular-nums`}>
+                    {date}
+                  </th>
+                  <td className={CELL}>
+                    {pathway}
+                    {index === runs.length - 1 && (
+                      <span className="ml-2 text-caption text-text-secondary">This run</span>
                     )}
-                    evidenceHref={evidenceHref}
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  </td>
+                  {metric && (
+                    <td className={`${CELL} text-right tabular-nums`}>
+                      {displayNumber(point?.value, point?.unit, "table")}
+                    </td>
+                  )}
+                  {metric && (
+                    <td className={CELL}>{point?.period ? periodLabel(point.period) : "–"}</td>
+                  )}
+                  <td className="px-2 text-right">
+                    <LocalTrace
+                      trace={observationTrace(
+                        `${metric?.label ?? "Run"} · ${date} · ${pathway}`,
+                        run,
+                        point,
+                        limits[index]?.items ?? [],
+                      )}
+                      evidenceHref={evidenceHref}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </Tile>
   );
 }

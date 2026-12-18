@@ -183,6 +183,13 @@ describe("Run activity, the group's home address", () => {
     expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
   });
 
+  it("keeps the first saved module's timing and hides its spend", () => {
+    showFixture("/run/activity");
+    const firstStep = steps()[0];
+    expect(firstStep).toHaveTextContent("Finished in 3 min 02 s");
+    expect(firstStep).not.toHaveTextContent("USD");
+  });
+
   it("current null draws No run to watch", () => {
     show("/run/activity", { ...fixture.slice, current: null });
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Run activity");

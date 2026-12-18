@@ -66,13 +66,29 @@ uv run python -m deploy_workflow.owners.cpos_launch --context ... --sources ... 
   --config copilot-luna-xhigh --cap 25 --out runs/example
 ```
 
-By default CP-OS runs `1` module at a time under the `D1046` hold until a live
-paid Copilot trial runs (`docs/rulings/2026-12-14-start-when-ready.md`,
-2026-12-15 amendment). `--parallel-modules N`, or
-`CREDIT_OS_PARALLEL_MODULES=N` in the launching environment (the run start
-service passes no flag), opts into concurrent execution (`N` from 1 to 4):
-when opted in (`N > 1`), CP-OS starts a module as soon as every module it
-reads from is accepted, with plan order deciding among ready modules.
+Ordinary host runs (`--config host`) default to two modules at once. Non-host
+runs, including Copilot, default to one under the D1046 hold pending a live paid
+Copilot trial. Set `--parallel-modules N` to override the default. Without the
+flag, `CREDIT_OS_PARALLEL_MODULES=N` in the launching environment overrides it.
+Both accept `N` from 1 to 4, and the run start service passes no flag. At an
+effective width above one, CP-OS starts a module when its dependencies are
+accepted and a slot is free. It uses plan order to choose among ready modules.
+On a concurrent host relaunch, eligible answer rechecks take priority and existing
+unanswered requests reserve slots ahead of fresh work. See the
+[host-mode ruling, P6](rulings/2026-12-16-host-mode-parallel.md#rules),
+[C3](rulings/2026-12-16-host-mode-parallel.md#clarifications-of-the-spec) and the
+[D1046 amendment](rulings/2026-12-14-start-when-ready.md#amendment-2026-12-15--rem-d4--d1046-hold).
+
+Plans with retained handoffs and legacy per-module hybrid plans run serially
+at any configured width. Host plans with CP-5 hybrid audits also run serially.
+A host launch with a configured width above one still prints a `Parallel:`
+readiness line. See [P4a](rulings/2026-12-16-host-mode-parallel.md#rules).
+
+D653 leaves hybrid checks off by default. If a pathway enables layer-hybrid
+checks, each layer-end handoff quality check in an eligible non-host plan
+(`CP-5QL1`–`CP-5QL4`) takes one slot once its layer's handoffs are accepted.
+Other ready modules can start while the check runs if a slot is free. Final
+CP-5 waits for every check. See the [D653 layer-end amendment](rulings/2026-12-12-qa-root-cause.md#amendment-2026-12-16--layer-end-handoff-quality-checks).
 
 A module is accepted when its own checks pass, not in plan order. Its check reads
 its upstream chain only, so unrelated modules may state the same limitation. The
@@ -88,8 +104,7 @@ so a revoked module fails with the revocation; after a revocation the purge
 checks every module that started, not only accepted ones, and nothing more is
 accepted. The reported failure is a
 revocation first, then the module whose call stopped the ledger, then the plain
-failure earliest in plan order. CP-8 runs last and alone, and a plan with
-retained handoffs or host mode runs one module at a time. A cap that is too
+failure earliest in plan order. CP-8 runs last and alone. A cap that is too
 small can end with fewer modules accepted.
 
 A halt refuses a call before it is sent: before its hold, again after the hold,

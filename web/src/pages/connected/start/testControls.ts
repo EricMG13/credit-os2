@@ -2,7 +2,8 @@
  * Test helpers for the Purpose step's three choices, by their label and stored key, so a test
  * says what it chooses, not how the control is drawn (a select, or a segmented group of buttons).
  */
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, vi } from "vitest";
 import { CASE_KIND_LABEL, CASE_KINDS, LEVELS, PURPOSES, RUN_PURPOSE_LABEL } from "./plain";
 
 const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -59,4 +60,18 @@ export function controlChoices(control: Control): string[] {
   return within(group(control))
     .getAllByRole("button")
     .map((button) => button.textContent.trim());
+}
+
+export async function confirmDraftChange(
+  name: "Use inputs from latest run" | "This is a different issuer",
+) {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => {
+      expect(confirm).toHaveBeenCalledTimes(1);
+    });
+  } finally {
+    confirm.mockRestore();
+  }
 }

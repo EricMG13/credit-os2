@@ -48,10 +48,21 @@ def _hook(db, call, key="hook", *, policy=POLICY, session=1):
             for bad in (float("nan"), float("inf"), {1: "x"}, {"x"}, b"x", "\ud800", _nested_list())
         ),
     ],
-    ids=(
-        "bool-id large-id small-id surrogate-query left-space right-space "
-        "nan infinity int-key set bytes surrogate-mcp nested"
-    ).split(),
+    ids=[
+        "bool-id",
+        "large-id",
+        "small-id",
+        "surrogate-query",
+        "left-space",
+        "right-space",
+        "nan",
+        "infinity",
+        "int-key",
+        "set",
+        "bytes",
+        "surrogate-mcp",
+        "nested",
+    ],
 )
 def test_argument_value_rules_through_hook_and_handler(store, name, args, expected):
     db, path = store

@@ -171,9 +171,14 @@ def query_of(tool_name: str, arguments: object) -> Query | None:
             case "mcp_tools", {"server_id": server, **extra} if not extra and _integer(server):
                 return Query(tool, tool_name, "tools/list", None, server)
             case "mcp_call", {"server_id": server, "tool": name, "arguments": payload, **extra}:
-                if not extra and _integer(server) and _text(name) and type(payload) is dict:
-                    if (encoded := _json({"tool": name, "arguments": payload})) is not None:
-                        return Query(tool, tool_name, encoded, None, server)
+                if (
+                    not extra
+                    and _integer(server)
+                    and _text(name)
+                    and type(payload) is dict
+                    and (encoded := _json({"tool": name, "arguments": payload})) is not None
+                ):
+                    return Query(tool, tool_name, encoded, None, server)
     return Query(tool, tool_name, _json(arguments), None, None, malformed=True)
 
 
@@ -339,7 +344,7 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
         if db.total_changes == changes_before:
             raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
     else:
@@ -446,6 +451,7 @@ def hook_decision(
         arguments = call.arguments
         registered = call.registered
         malformed_inbound = False
+        query: Query | None
         if type(registered) is not frozenset or not _text(name) or name not in registered:
             query = unknown_query(name, arguments)
         else:
@@ -460,10 +466,10 @@ def hook_decision(
         _authorise(db, turn, query, context, write_on_allow=False)
     except OutboundRefused:
         return "deny"
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001 -- fail closed: PD-8, error is deny
         try:
             safelog.error_frames(_LOG, "hook_decision", error)
-        except BaseException:
+        except BaseException:  # noqa: BLE001, S110 -- fail closed: log failure unloggable
             # PD-8 fails closed: the SDK treats a raising hook as no answer,
             # and a failure to log cannot itself be logged.
             pass

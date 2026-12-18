@@ -151,6 +151,7 @@ def test_a_failed_write_leaves_no_row(
     @contextmanager
     def fail_bytes(fd: int, mode: str) -> Iterator[Any]:
         with fdopen(fd, mode) as stream:
+
             class FailingFile:
                 def write(self, content: bytes) -> int:
                     stream.write(content[:1])

@@ -7,7 +7,15 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarketFileSettings } from "./MarketFileSettings";
 
-import { KESTREL, type Reply, flush, press, status, stubFetch } from "./MarketFileSettings.support";
+import {
+  KESTREL,
+  confirmClearBinding,
+  type Reply,
+  flush,
+  press,
+  status,
+  stubFetch,
+} from "./MarketFileSettings.support";
 
 afterEach(() => {
   cleanup();
@@ -19,7 +27,6 @@ afterEach(() => {
 describe("an action reply is not dropped for a re-read that started after it", () => {
   it("draws the action's reply when a poll started after the action lands first", async () => {
     vi.useFakeTimers();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const before = status({ bindings: [KESTREL] }, "running");
     const after = status({ bindings: [] }, "idle");
     let releasePost: (reply: Reply) => void = () => undefined;
@@ -36,6 +43,7 @@ describe("an action reply is not dropped for a re-read that started after it", (
     await flush();
     await flush(5000);
     fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     await flush(5000);
     posted = true;
     releasePost({ body: after });
@@ -48,7 +56,6 @@ describe("an action reply is not dropped for a re-read that started after it", (
 
   it("draws a re-read that started while an action was pending and returned after it was refused", async () => {
     vi.useFakeTimers();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const before = status({ bindings: [KESTREL] }, "running");
     const after = status({ bindings: [] }, "idle");
     let releasePost: (reply: Reply) => void = () => undefined;
@@ -72,6 +79,7 @@ describe("an action reply is not dropped for a re-read that started after it", (
     await flush(5000);
     posting = true;
     fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     holdRead = true;
     await flush(5000);
     releasePost({ status: 409, body: { detail: "Refused." } });

@@ -279,8 +279,10 @@ def _process_call(call: ast.Call, aliases: dict[str, str]) -> bool:
     if _os_process(name) or _process_import(name):
         return True
     if name in {"__import__", "builtins.__import__", "importlib.import_module"}:
-        module = call.args[0] if call.args else next(
-            (keyword.value for keyword in call.keywords if keyword.arg == "name"), None
+        module = (
+            call.args[0]
+            if call.args
+            else next((keyword.value for keyword in call.keywords if keyword.arg == "name"), None)
         )
         return (
             isinstance(module, ast.Constant)
@@ -338,8 +340,10 @@ def test_source_checks_flag_process_use_and_sandbox_construction() -> None:
     )
     contract_sources = (
         "from deploy_workflow.iq.sandbox import Limits as L\nL(1, 1)",
-        "from deploy_workflow.iq import gates, sandbox\n"
-        "contract = sandbox.Contract(sandbox.Limits(1, 1))",
+        (
+            "from deploy_workflow.iq import gates, sandbox\n"
+            "contract = sandbox.Contract(sandbox.Limits(1, 1))"
+        ),
         "import deploy_workflow.iq.sandbox as sb\nmake = sb.Contract\nmake(limits)",
     )
     assert [source for source in process_sources if not _runs_process(source)] == []

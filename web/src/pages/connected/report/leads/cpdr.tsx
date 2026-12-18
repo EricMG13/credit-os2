@@ -1,5 +1,7 @@
 import { MissingValue } from "@/components/gap/MissingValue";
-import { Expanding } from "@/components/kit/Expanding";
+import { ExpandingPanel } from "@/components/kit/Expanding";
+import { ChevronRight } from "@untitledui/icons";
+import { useId, useState } from "react";
 import type { OutputEntry, Row } from "../../publishedReport";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
@@ -93,56 +95,78 @@ function executiveQuestions(entry: OutputEntry) {
   return { questions, tables: questions.length === table.rows.length ? [table] : [] };
 }
 
-function WrittenAnswers({
-  questions,
+function WrittenAnswer({
+  question: { text, line, answer },
   href,
 }: {
-  questions: Question[];
+  question: Question;
   href: ReturnType<typeof leadHref>;
 }) {
+  const id = useId();
+  const panelId = `${id}-details`;
+  const [open, setOpen] = useState(false);
+  const hasDetails = Boolean(answer?.contrary || answer?.uncertainty);
+  const question = <span className="min-w-0 wrap-anywhere">{text}</span>;
   return (
-    <ul className="grid min-w-0 gap-2">
-      {questions.map(({ text, line, answer }) => (
-        <li
-          key={line}
-          className="flex min-w-0 items-start gap-2 border-t border-border-hairline pt-2"
-        >
-          <Expanding
-            className="min-w-0 flex-1"
-            summary={<span className="min-w-0 wrap-anywhere">{text}</span>}
-            triggerClassName="min-h-8 w-full py-1 text-text-primary focus-visible:outline-focus"
+    <li className="grid min-w-0 gap-2 border-t border-border-hairline py-2">
+      <div data-trace-item className="flex min-w-0 items-start gap-2">
+        {hasDetails ? (
+          <button
+            id={id}
+            type="button"
+            aria-expanded={open}
+            aria-controls={panelId}
+            className="group/disclosure flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-ds-xs text-left text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2"
+            onClick={() => {
+              setOpen((expanded) => !expanded);
+            }}
           >
-            <div className="flex min-w-0 items-start justify-between gap-2 py-2">
-              <div className="reading-copy grid min-w-0 gap-2 text-body wrap-anywhere text-text-secondary">
-                {answer?.state && <p className="text-small font-medium">{answer.state}</p>}
-                {answer?.text ? (
-                  <p>{answer.text}</p>
-                ) : (
-                  <MissingValue
-                    subject="Research answer"
-                    reason="No answer is linked to this question."
-                  />
-                )}
-                {answer?.contrary && (
-                  <p>
-                    <strong>Contrary evidence</strong> {answer.contrary}
-                  </p>
-                )}
-                {answer?.uncertainty && (
-                  <p>
-                    <strong>Uncertainty</strong> {answer.uncertainty}
-                  </p>
-                )}
-              </div>
-              {answer && answer.line !== line && (
-                <Trace href={href(answer.line)} name={`Answer to ${text}`} />
-              )}
-            </div>
-          </Expanding>
-          <Trace href={href(line)} name={text} />
-        </li>
-      ))}
-    </ul>
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3 shrink-0 group-aria-expanded/disclosure:rotate-90"
+            />
+            {question}
+          </button>
+        ) : (
+          <p className="flex min-h-8 min-w-0 flex-1 items-center text-small font-medium text-text-primary">
+            {question}
+          </p>
+        )}
+        <Trace href={href(line)} name={text} />
+      </div>
+      <div data-trace-item className="flex min-w-0 items-start justify-between gap-2">
+        <div className="reading-copy grid min-w-0 gap-1 text-body wrap-anywhere text-text-secondary">
+          {answer?.text ? (
+            <p>{answer.text}</p>
+          ) : (
+            <MissingValue
+              subject="Research answer"
+              reason="No answer is linked to this question."
+            />
+          )}
+          {answer?.state && <p className="text-small font-medium">{answer.state}</p>}
+        </div>
+        {answer && answer.line !== line && (
+          <Trace href={href(answer.line)} name={`Answer to ${text}`} />
+        )}
+      </div>
+      {hasDetails && (
+        <ExpandingPanel id={panelId} open={open} onOpenChange={setOpen} labelledBy={id}>
+          <div className="reading-copy grid min-w-0 gap-2 text-body wrap-anywhere text-text-secondary">
+            {answer?.contrary && (
+              <p>
+                <strong>Contrary evidence</strong> {answer.contrary}
+              </p>
+            )}
+            {answer?.uncertainty && (
+              <p>
+                <strong>Uncertainty</strong> {answer.uncertainty}
+              </p>
+            )}
+          </div>
+        </ExpandingPanel>
+      )}
+    </li>
   );
 }
 
@@ -154,7 +178,13 @@ function questionsOf(lead: LeadProps) {
       lead.entry,
       written.tables.map(({ line }) => line),
     ),
-    content: <WrittenAnswers questions={written.questions} href={leadHref(lead)} />,
+    content: (
+      <ul className="grid min-w-0 gap-2">
+        {written.questions.map((question) => (
+          <WrittenAnswer key={question.line} question={question} href={leadHref(lead)} />
+        ))}
+      </ul>
+    ),
   };
 }
 

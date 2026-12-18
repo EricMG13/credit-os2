@@ -212,7 +212,7 @@ def test_hand_built_values_are_refused_before_binding() -> None:
             with pytest.raises(registry.Refused, match="^bad_name$"):
                 registry.approve(db, ADMIN, replace(NEW, name=bad), now=NOW)
         server = registry.approve(db, ADMIN, NEW, now=NOW)
-        for bad_id in (True, 2**63, -2**63 - 1):
+        for bad_id in (True, 2**63, -(2**63) - 1):
             with pytest.raises(registry.Missing):
                 registry.get(db, bad_id)
             with pytest.raises(registry.Missing):
@@ -266,15 +266,28 @@ def test_invalid_write_arguments_are_refused_before_sql() -> None:
             registry.approve(db, no_actor, NEW, now=NOW)
         with pytest.raises(registry.Forbidden, match="^forbidden$"):
             registry.remove(db, server.id, no_actor, change, now=LATER)
-        for call in (
-            lambda: registry.approve(db, ADMIN, wrong_new, now=NOW),
-            lambda: registry.remove(db, server.id, ADMIN, no_change, now=LATER),
-            lambda: registry.approve(db, ADMIN, NEW, now=naive),
-            lambda: registry.remove(db, server.id, ADMIN, change, now=naive),
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.approve(db, no_actor, wrong_new, now=naive)
+        with pytest.raises(registry.Forbidden, match="^forbidden$"):
+            registry.remove(db, server.id, no_actor, no_change, now=naive)
+        for call, kind, message in (
+            (
+                lambda: registry.approve(db, ADMIN, wrong_new, now=NOW),
+                registry.InvalidRequestTypeError,
+                "^invalid approval$",
+            ),
+            (
+                lambda: registry.remove(db, server.id, ADMIN, no_change, now=LATER),
+                registry.InvalidRequestTypeError,
+                "^invalid removal$",
+            ),
+            (lambda: registry.approve(db, ADMIN, NEW, now=naive), ValueError, None),
+            (lambda: registry.remove(db, server.id, ADMIN, change, now=naive), ValueError, None),
         ):
-            with pytest.raises(ValueError) as exc:
+            with pytest.raises(ValueError, match=message) as exc:
                 call()
-            assert type(exc.value) is ValueError
+            assert type(exc.value) is kind
+            assert isinstance(exc.value, TypeError) is (kind is not ValueError)
         db.set_trace_callback(None)
         assert statements == []
         assert not db.in_transaction
