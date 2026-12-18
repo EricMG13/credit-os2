@@ -84,3 +84,24 @@ def test_single_producer_notes_keep_their_wording():
         "blocked",
         "Blocked: CP-1 is blocked; the reasons are listed under Limitations.",
     )
+
+
+def test_clip_cuts_oversized_digitless_first_piece() -> None:
+    word = "abcdefghij" * 20
+    out = rv._clip(word, [("", word)])
+    assert out.startswith("abcdefgh")
+    assert out.endswith("…")
+    assert len(out) <= rv._SUMMARY_LIMIT
+
+
+def test_clip_cuts_oversized_cjk_first_piece() -> None:
+    text = "信用" * 100
+    out = rv._clip(text, [("", text)])
+    assert out.startswith("信用信用")
+    assert out.endswith("…")
+    assert len(out) <= rv._SUMMARY_LIMIT
+
+
+def test_clip_never_cuts_oversized_figure_piece() -> None:
+    fig = "1234567" * 30
+    assert rv._clip(fig, [("", fig)]) == "…"

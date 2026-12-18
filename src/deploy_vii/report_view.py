@@ -1788,6 +1788,10 @@ def _clip(full: str, pieces: list[tuple[str, str]]) -> str:
     kept = ""
     for sep, text in pieces:
         if len(kept + sep + text) + 1 > _SUMMARY_LIMIT:
+            if not kept and not any(ch.isdigit() for ch in text):
+                # A first piece too long on its own (a long word, unspaced CJK) and carrying
+                # no figure: cut it at a character boundary rather than show nothing.
+                return (sep + text)[: _SUMMARY_LIMIT - 1] + "…"
             break
         kept += sep + text
     return kept + "…"
