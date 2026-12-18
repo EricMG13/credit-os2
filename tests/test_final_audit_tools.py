@@ -42,6 +42,31 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+_MSAL_LOCK_BLOCK = (
+    "[[package]]\n"
+    'name = "msal"\n'
+    'version = "1.39.0"\n'
+    'source = { registry = "https://pypi.org/simple" }\n'
+    "dependencies = [\n"
+    '    { name = "cryptography" },\n'
+    '    { name = "pyjwt", extra = ["crypto"] },\n'
+    '    { name = "requests" },\n'
+    "]\n"
+    'sdist = { url = "https://files.pythonhosted.org/packages/bb/85/747d28986a44b715cc51cf'
+    "57aa021c8f"
+    'd94e9614064261ceec77320e8b0b/msal-1.39.0.tar.gz", '
+    'hash = "sha256:6ab7de335e6d7f5717e2c7e1dbf86e'
+    '4dda2f6acf3c56773b78dc53ebc6395b5f", size = 205360, upload-time = "2026-09-17T16:07:45.1Z" }\n'
+    "wheels = [\n"
+    '    { url = "https://files.pythonhosted.org/packages/a4/32/178457385925ce301c7b3232bd85665d4df57da'
+    '39568b62dcfc74031873f/msal-1.39.0-py3-none-any.whl", hash = "sha256:2d2577886906cd7293850dffa2'
+    'da29119966c213bfc6ec0cecf8bf7621e1ca77", size = 131629, '
+    'upload-time = "2026-09-17T16:07:46.722Z" },\n'
+    "]\n"
+    "\n"
+)
+
+
 def _restore_audit_time_python_manifests(tree: Path) -> None:
     # The frozen requirements tool records the 2026-11-16 audit-time manifests, not today's:
     # it has no description for the later dev tools (mutmut included, #742) and asserts the
@@ -56,6 +81,15 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
         'name = "pypdf"\nversion = "6.21.4"',
         'name = "pypdf"\nversion = "6.21.2"',
     )
+    # The audit-time manifests also pinned msal (dropped in 9552995e); put back its pin and
+    # its uv.lock package block exactly as that commit's parent had them.
+    _replace_once(
+        pyproject,
+        '"github-copilot-sdk==1.0.28",\n]',
+        '"github-copilot-sdk==1.0.28",\n    "msal==1.39.0",\n]',
+    )
+    msgpack = '[[package]]\nname = "msgpack"'
+    _replace_once(tree / "uv.lock", msgpack, _MSAL_LOCK_BLOCK + msgpack)
 
 
 def _requirements_tree(tree: Path) -> Path:
