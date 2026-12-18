@@ -278,7 +278,7 @@ def test_a_hold_naming_another_message_is_refused(store):
 @pytest.mark.parametrize("which", ["other session", "missing"])
 def test_a_message_of_another_chat_is_refused(store, which):
     with store.write() as db:
-        session_id, message_id, hold = _started(db)
+        session_id, _, hold = _started(db)
         other_session, other_message, _ = _started(db)
         target = {"other session": other_message, "missing": 99_999}[which]
         before = _rows(db)
