@@ -89,7 +89,7 @@ def test_every_request_opener_passes_create_false(
 
     monkeypatch.setattr("react_frontend.auth_gate.store.open_db", recording)
     assert send(on, "/auth/me", cookies=cookie(token))[0] == 200
-    assert seen == [{"create": False}, {"create": False}]
+    assert seen == [{"create": False}]
 
 
 # S2-7: a quoted or escaped cookie is no session ------------------------------------------------
