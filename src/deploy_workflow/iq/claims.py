@@ -11,7 +11,7 @@ from typing import Literal, Protocol
 
 Status = Literal["sourced", "recomputed", "accepted", "unresolved"]
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
-_NUMBER = re.compile(r"-?\d{1,15}(\.\d{1,12})?")
+_NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,12})?")
 _OUTPUT_RULE_FAILURES = frozenset(
     (
         "operand_count",

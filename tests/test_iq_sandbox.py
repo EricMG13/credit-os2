@@ -8,7 +8,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 
 from deploy_workflow.iq import drafts, gates, sandbox
 from deploy_workflow.iq.outbound import Turn
@@ -43,12 +43,9 @@ class RecordingRunner:
 
 
 def _place(db: sqlite3.Connection, folder: Path, session: int) -> drafts.Place:
-    db.execute(
-        "INSERT INTO sessions (id, owner_id, label, model, rev, state) VALUES (?, ?, ?, ?, 1, ?)",
-        (session, 1, "private", "example-model", "open"),
-    )
+    add_session(db, sid(session), label="private")
     db.commit()
-    return drafts.Place(db, lambda session_id: folder / str(session_id), Turn(session, None, "x"))
+    return drafts.Place(db, lambda session_id: folder / session_id, Turn(sid(session), None, "x"))
 
 
 def _input(place: drafts.Place, content: bytes) -> drafts.Draft:
