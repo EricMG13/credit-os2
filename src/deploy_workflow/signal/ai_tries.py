@@ -44,8 +44,8 @@ def claim(db: sqlite3.Connection, ids: Sequence[int], at: datetime) -> list[int]
                 continue
             answered = db.execute("SELECT 1 FROM story_ai WHERE story_id=?", (story_id,))
             held = db.execute(
-                "SELECT 1 FROM story_ai_tries WHERE story_id=? AND claimed_at >= ?",
-                (story_id, live),
+                "SELECT 1 FROM story_ai_tries WHERE story_id=? AND claimed_at BETWEEN ? AND ?",
+                (story_id, live, _utc_text(at)),  # a claim dated after `at` is a wrong clock
             )
             if answered.fetchone() is not None or held.fetchone() is not None:
                 continue
