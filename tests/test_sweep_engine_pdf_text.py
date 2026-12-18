@@ -33,3 +33,16 @@ def test_digitless_section_label_keeps_current_behaviour() -> None:
         "| --- | --- | --- | --- |",
         "| Costs | 10 | 20 | 30 |",
     ]
+
+
+def test_blank_top_left_header_leaves_block_raw() -> None:
+    src = "2023  2024\nRevenue  100  200\nCosts  10  20"
+    out = lines_to_markdown(src).splitlines()
+    assert out == ["2023  2024", "Revenue  100  200", "Costs  10  20"]
+
+
+def test_data_row_wider_than_header_leaves_block_raw() -> None:
+    src = "Item  2023  2024\nRevenue  100  200  300\nCosts  10  20"
+    out = lines_to_markdown(src).splitlines()
+    assert not any(line.startswith("|") for line in out)
+    assert out == ["Item  2023  2024", "Revenue  100  200  300", "Costs  10  20"]
