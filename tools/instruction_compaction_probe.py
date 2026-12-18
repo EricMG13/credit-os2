@@ -24,8 +24,8 @@ CLI on the session's own access; the grader is a model, so its marks are an esti
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import random
 import re
 import subprocess
 import sys
@@ -152,23 +152,27 @@ def required_registers(module: str, text: str) -> list[str]:
     return sorted(required - cut - ROUTING.get(module, set()))
 
 
-def _passages(body: str, rng: random.Random, limit: int) -> list[str]:
+def _draw_key(seed: str, text: str) -> str:
+    """A fixed pseudo-random sort key: the sha256 of the seed and the text."""
+    return hashlib.sha256(f"{seed}\n{text}".encode()).hexdigest()
+
+
+def _passages(body: str, seed: str, limit: int) -> list[str]:
     starts = [m.start() for m in HEADING.finditer(body)] + [len(body)]
     found = [body[a:b] for a, b in pairwise(starts)]
     usable = [p for p in found if 500 <= len(p) <= 3000 and re.search(r"\d|`", p)]
-    rng.shuffle(usable)
-    return usable[:limit]
+    return sorted(usable, key=lambda p: _draw_key(seed, p))[:limit]
 
 
 def make_probes(module: str, text: str, call: Caller, effort: str) -> list[dict[str, str]]:
     """Detail questions from passages that compaction moves behind the index."""
-    rng = random.Random(f"{module}-probes")
+    seed = f"{module}-probes"
     _, files = split_instructions(text)
     large = [(n, f) for n, f in enumerate(files) if len(f.body.encode()) >= SMALL_FILE_BYTES]
-    pool = [(f.name, p, "reference") for n, f in large if n for p in _passages(f.body, rng, 3)]
-    rng.shuffle(pool)
+    pool = [(f.name, p, "reference") for n, f in large if n for p in _passages(f.body, seed, 3)]
+    pool.sort(key=lambda item: _draw_key(seed, item[1]))
     picked = pool[:4] + [
-        (f.name, p, "primary") for n, f in large if not n for p in _passages(f.body, rng, 2)
+        (f.name, p, "primary") for n, f in large if not n for p in _passages(f.body, seed, 2)
     ]
 
     def write(item: tuple[str, str, str]) -> dict[str, str]:
