@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from deploy_workflow.iq import claims
 from deploy_workflow.iq.claims import (
     Accepted,
     Evaluated,
@@ -90,3 +91,18 @@ def test_binding_digest_label_mismatch_message(label, audience):
 def test_binding_digest_bad_account_id_message(audience):
     with pytest.raises(ValueError, match="^Audience account ids must be positive integers$"):
         binding_digest(**(BINDING | {"audience": audience}))
+
+
+class TextSubclass(str):
+    """A str subclass: the bare-text check is an isinstance test."""
+
+
+@pytest.mark.parametrize("destinations", ("signed-sheets", TextSubclass("signed-sheets")))
+def test_binding_digest_bare_text_destinations_is_a_type_error_and_a_value_error(destinations):
+    with pytest.raises(
+        claims.DestinationsTypeError, match="^Destinations cannot be a single string$"
+    ) as raised:
+        binding_digest(**(BINDING | {"destinations": destinations}))
+    assert type(raised.value) is claims.DestinationsTypeError
+    assert isinstance(raised.value, TypeError)
+    assert isinstance(raised.value, ValueError)
