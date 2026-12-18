@@ -4,7 +4,6 @@ a second terminal input finds the outcome latched. Logs carry types, never conte
 from __future__ import annotations
 
 import asyncio
-import functools
 import logging
 import sqlite3
 import threading
@@ -212,15 +211,15 @@ class Runner:
         return None
 
     async def _drive(self, live: _Live) -> None:
-        """The one owner of the message's end (R22-16, R22-23): whatever `_attempt` or the wind-down
-        raises propagates, to be logged by `_done`, but only after the last act, which gives
-        death unless an end was latched first. Cancellation included."""
+        """The one owner of the end (R22-16, R22-23): an exception propagates to `_done` only after
+        the last act, which gives death unless an end was latched first; so does a cancel."""
         try:
             try:
                 await self._attempt(live)
             finally:
+                live.closed = True
                 try:
-                    self._settle_text(live)
+                    self._guarded(live, self._flush, live)  # unstored text sets `lost` (R22-17)
                 finally:
                     await self._drop_session(live)
         finally:
@@ -232,11 +231,7 @@ class Runner:
             return
         connected, created = opened
         live.fresh = connected if created else None
-        if not self._publish(live, connected):
-            live.latch(_End("stopped"))
-            return
-        live.fresh = None
-        if not self._begin(live):
+        if not (self._publish(live, connected) and self._begin(live)):
             live.latch(_End("stopped"))
             return
         live.sent = True
@@ -280,8 +275,9 @@ class Runner:
             with _sdk():
                 if connected.unsubscribe is not None:
                     connected.unsubscribe()
-                handler = functools.partial(self._guarded, live, self._handle, live)
-                connected.unsubscribe = connected.session.on(handler)
+                connected.unsubscribe = connected.session.on(
+                    lambda event: self._guarded(live, self._handle, live, event)
+                )
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ subscription failed (%s).", _category(error))
             live.latch(live.death())
@@ -317,6 +313,7 @@ class Runner:
             )
         if published:
             self._connected[live.session_id] = connected
+            live.fresh = None  # kept now
         return published
 
     def _begin(self, live: _Live) -> bool:
@@ -330,9 +327,8 @@ class Runner:
 
     @staticmethod
     def _guarded(live: _Live, call: Callable[..., None], *args: Any) -> None:
-        """A handler that did not complete loses a recording: the message ends as death, whatever
-        was latched first (R22-17). The exception propagates; the real SDK drops it and logs its
-        type only (R22-10, R22-23), so production loses no other chat."""
+        """A call that did not complete lost a recording: the end is death (R22-17). It propagates;
+        the SDK drops a handler's exception and logs its type."""
         done = False
         try:
             call(*args)
@@ -399,31 +395,20 @@ class Runner:
         if not live.parts:
             return
         text, live.parts, live.size = "".join(live.parts), [], 0
-        stored = False
-        try:
-            with self.store.write() as db:
-                chat.append_text(db, live.message_id, text, now=self.clock())
-            stored = True
-        finally:
-            live.lost = live.lost or not stored  # unstored text means interrupted (R22-17)
+        with self.store.write() as db:
+            chat.append_text(db, live.message_id, text, now=self.clock())
         self.waiters.bump(live.session_id)
 
-    def _settle_text(self, live: _Live) -> None:
-        """Store the text so far, then stop watching; a failed store sets `lost` in `_flush`."""
-        live.closed = True
-        try:
-            self._flush(live)
-        finally:
-            if live.watch is not None:
-                live.watch.discard(live)
-
     async def _drop_session(self, live: _Live) -> None:
-        """Disconnect a session created and not kept, and on a dead end the cached one (R22-18).
-        Nothing is awaited on cancellation: the host closes every client at shutdown."""
-        dropped = self._connected.pop(live.session_id, None) if live.outcome().dead else None
-        dropped = dropped or live.fresh
+        """Stop watching; disconnect a session created and not kept, and on a dead end the cached
+        one (R22-18); not on cancellation, when the host closes every client."""
+        if live.watch is not None:
+            live.watch.discard(live)
+        dropped = (
+            self._connected.pop(live.session_id, None) if live.outcome().dead else None
+        ) or live.fresh
         task = asyncio.current_task()
-        if dropped is not None and (task is None or not task.cancelling()):
+        if dropped is not None and not (task and task.cancelling()):
             await self._disconnect(dropped)
 
     def _last_act(self, message_id: int, session_id: str, end: _End) -> None:

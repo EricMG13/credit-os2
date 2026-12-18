@@ -103,11 +103,8 @@ class Rig:
 
     def hold(self, answer):
         with self.store.read() as db:
-            row = db.execute(
-                "SELECT id, state, settled_usd, forced FROM holds WHERE message_id = ?",
-                (answer.id,),
-            ).fetchone()
-        return tuple(row)
+            query = "SELECT id, state, settled_usd, forced FROM holds WHERE message_id = ?"
+            return tuple(db.execute(query, (answer.id,)).fetchone())
 
     def settled(self, answer):
         _, state, usd, _ = self.hold(answer)
@@ -183,7 +180,7 @@ def test_1a_1_a_plain_answer_streams(rig):
 
 
 def test_an_answer_with_no_delta_completes(rig):
-    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Idle())
+    r, answer = play(rig, *_step())
     done = r.wait(answer)
     assert (done.state, done.body) == ("complete", "")
     assert r.states(answer) == ["saved", "sending", "complete"]
@@ -216,11 +213,7 @@ def test_the_sends_identity_is_recorded(rig):
     r.wait(answer)
     assert runner.UNPROVEN == "a tool call from an earlier answer"
     assert r.runner.identity_of(answer.session_id) == runner.Identity(
-        generation=1,
-        send_id="u1",
-        interaction="i1",
-        turns=frozenset({"t1"}),
-        calls=frozenset({"c1"}),
+        1, "u1", "i1", frozenset({"t1"}), frozenset({"c1"})
     )
 
 
@@ -278,12 +271,8 @@ def test_a_send_that_raises_fails_the_message(rig, monkeypatch, caplog):
     monkeypatch.setattr(scripted.ScriptedSession, "send", refuse)
     r, answer = play(rig, scripted.TurnStart("t1"), scripted.Idle())
     done = r.wait(answer)
-    assert (done.state, done.cause, done.host_requests, done.usage_events) == (
-        "failed",
-        "ValueError",
-        1,
-        0,
-    )
+    got = (done.state, done.cause, done.host_requests, done.usage_events)
+    assert got == ("failed", "ValueError", 1, 0)
     assert r.hold(answer)[1] == "unknown"
     _no_secret(r, caplog)
 
@@ -320,9 +309,7 @@ def test_transport_loss_during_creation_fails_unsent(rig, monkeypatch, caplog):
     _unsent(rig, monkeypatch, caplog, "create_session", _lost_in_creation)
 
 
-def _cancel_run(r, *events):
-    """Emit `events` on the session, then cancel the runner's own asyncio task; return it."""
-
+def _cancel_run(r, *events):  # emit them, cancel the runner's task, return it
     def cancel():
         (task,) = [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_run"]
         for kind, data in events:
@@ -361,7 +348,7 @@ def test_a_message_stopped_before_begin_send_is_not_sent(rig, monkeypatch, cance
 
 @pytest.mark.parametrize("stopped", [True, False])
 def test_a_stopped_or_stale_invocation_makes_no_sdk_call(rig, stopped):
-    r = rig({"Example question": script(scripted.TurnStart("t1"), scripted.Idle())})
+    r = rig({"Example question": script(*_step())})
     answer = r.ask() if stopped else r.go()
     if stopped:
         with r.store.write() as db:
@@ -401,7 +388,7 @@ def test_sub_agent_events_are_not_this_messages(rig):
 
 def test_a_turn_start_mismatch_is_logged_not_gated(rig, caplog):
     caplog.set_level(logging.DEBUG)
-    r, answer = play(rig, scripted.TurnStart("t1"), scripted.TurnStart("t2"), scripted.Idle())
+    r, answer = play(rig, *_step(scripted.TurnStart("t2")))
     assert r.wait(answer).state == "complete"
     assert sum("turn_start_mismatch" in x.getMessage() for x in caplog.records) == 1
 
@@ -420,16 +407,16 @@ def _deliver(session, event):
 
 def _charge(r, request_id):
     with r.store.read() as db:
-        row = db.execute(
-            "SELECT hold_id, late, usd FROM charges WHERE request_id = ?", (request_id,)
-        ).fetchone()
+        query = "SELECT hold_id, late, usd FROM charges WHERE request_id = ?"
+        row = db.execute(query, (request_id,)).fetchone()
     return None if row is None else (row[0], row[1], Decimal(row[2]))
 
 
 def test_a_late_charge_on_the_ended_turns_subscription(rig):
-    first = script(scripted.TurnStart("t1"), scripted.Charge("r1", ONE), scripted.Idle())
-    second = script(scripted.TurnStart("t1"), scripted.Charge("r2", ONE), scripted.Idle())
-    r = rig({"first": first, "second": second})
+    scripts = {
+        n: script(*_step(scripted.Charge(c, ONE))) for n, c in (("first", "r1"), ("second", "r2"))
+    }
+    r = rig(scripts)
     one = r.go("first")
     assert r.wait(one).state == "complete"
     session, hold_one = r.clients[0].sessions[0], r.hold(one)[0]
@@ -474,8 +461,10 @@ def test_a_session_on_a_retired_client_is_not_reused(rig, monkeypatch):
     assert r.total() == Decimal("1.75")
 
 
-def _runner_log(caplog):
-    return [x.getMessage() for x in caplog.records if x.name == "deploy_workflow.iq.runner"]
+def _runner_log(r, caplog):
+    r.until(lambda: not r.runner._tasks)
+    lines = [x.getMessage() for x in caplog.records if x.name == "deploy_workflow.iq.runner"]
+    return [line.split(" [")[0] for line in lines]
 
 
 @pytest.mark.parametrize("name", ["publish_sdk_session", "begin_send"])
@@ -496,10 +485,7 @@ def test_a_store_error_in_set_up_ends_the_message_and_disconnects(rig, monkeypat
     r, answer = play(rig, *_step())
     _not_sent(r, answer)
     assert ended == [r.clients[0].sessions[0].session_id]
-    r.until(lambda: not r.runner._tasks)
-    assert [x.split(" [")[0] for x in _runner_log(caplog)] == [
-        "IQ runner stopped: OperationalError"
-    ]
+    assert _runner_log(r, caplog) == ["IQ runner stopped: OperationalError"]
     _no_secret(r, caplog)
 
 
@@ -527,7 +513,7 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
     "case",
     [
         ("create_session", KeyError, "IQ set-up failed (KeyError)."),
-        ("session_options", RuntimeError, "IQ runner stopped: RuntimeError ["),
+        ("session_options", RuntimeError, "IQ runner stopped: RuntimeError"),
     ],
 )
 def test_a_set_up_failure_logs_its_own_type(rig, monkeypatch, caplog, case):
@@ -543,10 +529,8 @@ def test_a_set_up_failure_logs_its_own_type(rig, monkeypatch, caplog, case):
     owner = scripted.ScriptedClient if target == "create_session" else runner
     monkeypatch.setattr(owner, target, refuse)
     r = rig({})
-    answer = r.go()
-    _not_sent(r, answer)
-    r.until(lambda: not r.runner._tasks)
-    assert [x[: len(line)] for x in _runner_log(caplog)] == [line]
+    _not_sent(r, r.go())
+    assert _runner_log(r, caplog) == [line]
     _no_secret(r, caplog)
 
 
@@ -633,8 +617,7 @@ def test_a_failing_event_handler_fails_closed(rig, monkeypatch, caplog, case):
     assert (done.state, r.hold(answer)[1:]) == ("interrupted", ("unknown", None, 1))
     assert _charge(r, "r3") == (r.hold(answer)[0], 0, Decimal("0.50"))
     assert r.clients[0].sessions[0]._handlers == {}
-    r.until(lambda: not r.runner._tasks)
-    assert [x.split(" [")[0] for x in _runner_log(caplog)] == ([line] if line else [])
+    assert _runner_log(r, caplog) == ([line] if line else [])
     _no_secret(r, caplog)
 
 
@@ -647,9 +630,7 @@ def test_a_store_error_in_the_last_act_is_logged_once(rig, monkeypatch, caplog):
 
     monkeypatch.setattr(Spend, "finish", rolled_back)
     r, answer = play(rig, *_step())
-    r.until(lambda: not r.runner._running)
-    lines = [x.split(" [")[0] for x in _runner_log(caplog)]
-    assert lines == ["IQ last act failed: OperationalError"]
+    assert _runner_log(r, caplog) == ["IQ last act failed: OperationalError"]
     assert (r.message(answer).state, r.hold(answer)[1]) == ("sending", "held")
 
 
@@ -660,7 +641,7 @@ def _delta_events(r, answer):
 
 
 def test_deltas_join_to_512_characters(rig):
-    r, answer = play(rig, scripted.TurnStart("t1"), *[scripted.Delta("x")] * 600, scripted.Idle())
+    r, answer = play(rig, *_step(*[scripted.Delta("x")] * 600))
     assert r.wait(answer).state == "complete"
     assert [len(body) for body in _delta_events(r, answer)] == [512, 88]
 
@@ -683,9 +664,7 @@ def _wakes(r, answer):
 
 
 def test_waiters_wake_on_the_flush_and_on_the_last_act(rig):
-    r, answer = play(
-        rig, scripted.TurnStart("t1"), scripted.Delta("x"), scripted.Barrier("b"), scripted.Idle()
-    )
+    r, answer = play(rig, *_step(scripted.Delta("x"), scripted.Barrier("b")))
     r.until(lambda: r.message(answer).state in ("sending", "streaming"))
     assert _wakes(r, answer).wait(1)  # the 0.2 s flush
     r.until(lambda: r.message(answer).state == "streaming")
