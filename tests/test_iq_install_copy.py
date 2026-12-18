@@ -47,6 +47,10 @@ def _digests(install, path):
         return install.table_digests(db)
 
 
+def _image(path):
+    return (path.stat().st_ino, path.read_bytes())
+
+
 def _journal_mode(path):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         return db.execute("PRAGMA journal_mode").fetchall()
@@ -65,14 +69,14 @@ def test_the_copy_takes_the_name_it_is_given(install, live):
 
 def test_two_names_are_two_files(install, live):
     first = install.verified_copy(live, PROBE)
-    before = first.read_bytes()
+    before = _image(first)
     second = install.verified_copy(live, OTHER)
 
     assert first != second
     assert first.stat().st_ino != second.stat().st_ino
     assert _digests(install, first) == _digests(install, live)
     assert _digests(install, second) == _digests(install, live)
-    assert first.read_bytes() == before
+    assert _image(first) == before
 
 
 def test_the_staged_file_carries_the_backup_name(install, live, monkeypatch):
@@ -93,10 +97,6 @@ def test_the_staged_file_carries_the_backup_name(install, live, monkeypatch):
     assert not list(live.parent.glob(f".{PROBE}-*"))
 
 
-def _image(path):
-    return (path.stat().st_ino, path.read_bytes())
-
-
 def test_an_existing_copy_of_other_content_is_copy_failed(install, live):
     from deploy_workflow.iq.store import StoreRefused
 
@@ -111,6 +111,63 @@ def test_an_existing_copy_of_other_content_is_copy_failed(install, live):
         install.verified_copy(live, PROBE)
     assert not isinstance(failure.value, StoreRefused)
     assert (_image(live), _image(backup)) == before
+
+
+def test_a_backup_made_in_the_race_is_verified(install, live, monkeypatch):
+    backup = live.with_name(PROBE)
+    real_link = os.link
+
+    def link(source, destination):
+        backup.write_bytes(b"Foreign file")
+        backup.chmod(0o600)
+        real_link(source, destination)
+
+    monkeypatch.setattr(os, "link", link)
+    with pytest.raises(install.CopyFailed):
+        install.verified_copy(live, PROBE)
+
+    assert backup.read_bytes() == b"Foreign file"
+    assert not list(live.parent.glob(f".{PROBE}-*"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and links")
+def test_a_backup_others_can_read_is_copy_failed(install, live):
+    backup = install.verified_copy(live, PROBE)
+    backup.chmod(0o644)
+    before = _image(backup)
+
+    with pytest.raises(install.CopyFailed):
+        install.verified_copy(live, PROBE)
+    assert _image(backup) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and links")
+def test_a_symlink_at_the_name_is_copy_failed(install, live):
+    target = install.verified_copy(live, OTHER)
+    link = live.with_name(PROBE)
+    link.symlink_to(target)
+    before = _image(target)
+
+    with pytest.raises(install.CopyFailed):
+        install.verified_copy(live, PROBE)
+    assert link.is_symlink()
+    assert link.readlink() == target
+    assert _image(target) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and links")
+def test_a_hard_link_to_the_live_file_is_copy_failed(install, live):
+    # Only a DELETE-mode file passes the other checks, so the link is the one thing that fails.
+    with closing(sqlite3.connect(live)) as db:
+        assert db.execute("PRAGMA journal_mode = DELETE").fetchone() == ("delete",)
+    backup = live.with_name(PROBE)
+    os.link(live, backup)
+    before = _image(live)
+
+    with pytest.raises(install.CopyFailed):
+        install.verified_copy(live, PROBE)
+    assert _image(live) == before
+    assert backup.samefile(live)
 
 
 def test_a_copy_opened_read_only_is_refused(install, live, monkeypatch):
