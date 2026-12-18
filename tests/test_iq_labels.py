@@ -275,6 +275,21 @@ def test_a_hold_naming_another_message_is_refused(store):
         assert _rows(db) == before
 
 
+@pytest.mark.parametrize("which", ["wrong id", "no hold on the message"])
+def test_the_holds_own_id_is_checked(store, which):
+    with store.write() as db:
+        session_id, message_id, hold = _started(db)
+        if which == "wrong id":
+            presented = replace(hold, id=hold.id + 1)
+        else:
+            db.execute("UPDATE messages SET hold_id = NULL WHERE id = ?", (message_id,))
+            presented = hold
+        before = _rows(db)
+        with pytest.raises(chat.Missing, match=r"^The hold does not belong to the message\.$"):
+            release(db, session_id, message_id, Labelled("Example P", "public"), presented)
+        assert _rows(db) == before
+
+
 @pytest.mark.parametrize("which", ["other session", "missing"])
 def test_a_message_of_another_chat_is_refused(store, which):
     with store.write() as db:
