@@ -57,6 +57,12 @@ class Card:
     ai_permitted: bool = True
 
 
+_PAUSED_VENDOR = (
+    "s.source_id NOT IN (SELECT id FROM sources"
+    f" WHERE kind = '{VENDOR_EMAIL}' AND state <> 'approved')"
+)
+
+
 @dataclass(frozen=True)
 class Reading:
     """Which stories a read delivers (see the module docstring)."""
@@ -65,9 +71,12 @@ class Reading:
     issuers: bool = True  # For you holds followed issuers' stories and the market posts
 
     @property
-    def condition(self) -> str | None:
-        """The SQL condition a story row `s` meets when it is delivered; None: every story."""
-        return kind_condition(self.kinds)
+    def condition(self) -> str:
+        """The SQL condition a story row `s` meets when it is delivered: of a kind the reading
+        delivers, and not of a vendor-email source that is not approved (pausing one is a
+        downward visibility change, the same rule `_filter_clauses` applies to the feed)."""
+        kinds = kind_condition(self.kinds)
+        return _both(kinds, _PAUSED_VENDOR) or _PAUSED_VENDOR
 
 
 EVERY = Reading()
