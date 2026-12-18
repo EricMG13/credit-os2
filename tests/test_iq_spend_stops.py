@@ -222,7 +222,7 @@ def test_a_late_charge_exhausts_the_second_month(store, spend):
         _january_exhausted(spend, db)
         _ended(db, _session(db, FEBRUARY), state="settled", settled="99.75", now=FEBRUARY)
         session = _session(db)
-        hold, generation = _settled(db, session)
+        _, generation = _settled(db, session)
         assert _stops(spend, db) == [(BUDGET, JAN)]
         late = _usage("late", 50_000_000_000)
         assert spend.record_usage(db, session, late, generation=generation, now=FEBRUARY) == "late"
