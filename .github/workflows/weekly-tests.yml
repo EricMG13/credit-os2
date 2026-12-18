@@ -29,4 +29,4 @@ jobs:
       - name: pytest (known failures deselected)
         run: |
           deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests
+          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
