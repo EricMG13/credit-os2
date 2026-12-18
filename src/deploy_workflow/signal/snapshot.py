@@ -289,7 +289,7 @@ def _lists(
         settings["sourcesMore"] = more  # optional: only while sources are left out
     settings["ai"] = ai_view.settings_ai(ai, user, now)
     if read.fmt == 2:
-        channels["issuers"] = issuer_view.channels(db, user)
+        channels["issuers"] = issuer_view.channels(db, user, read.reading.condition)
         settings["issuers"] = issuer_view.settings(
             db, {row["id"]: (row, h) for row, h in checked}, now
         )

@@ -32,20 +32,26 @@ PAUSED = "Paused. Nothing is fetched until the owner approves it again on the co
 NO_CONTACT = "Approved, but not fetched: the owner has not set the contact the SEC asks for."
 
 
-def _rows(db: sqlite3.Connection, user_name: str) -> list[sqlite3.Row]:
+def _rows(
+    db: sqlite3.Connection, user_name: str, condition: str | None = None
+) -> list[sqlite3.Row]:
+    """The issuers with their story counts; `condition` (over a story row `s`, the reading's, as
+    for a topic's count) leaves out stories not delivered, e.g. a paused vendor email's."""
+    kept = "" if condition is None else f" AND {condition}"
     rows = db.execute(
         "SELECT i.id, i.name,"
         " EXISTS(SELECT 1 FROM issuer_follows f WHERE f.issuer_id = i.id AND f.user_name = ?)"
         "  AS following,"
-        " (SELECT COUNT(*) FROM issuer_stories l WHERE l.issuer_id = i.id) AS stories"
+        " (SELECT COUNT(*) FROM issuer_stories l JOIN stories s ON s.id = l.story_id"
+        f"  WHERE l.issuer_id = i.id{kept}) AS stories"
         " FROM issuers i",
         (user_name,),
     ).fetchall()
     return sorted(rows, key=lambda row: (str(row["name"]).casefold(), int(row["id"])))
 
 
-def channels(db: sqlite3.Connection, user: User | None) -> list[Json]:
-    """``channels.issuers`` for `user` (None: no authenticated account)."""
+def channels(db: sqlite3.Connection, user: User | None, condition: str | None = None) -> list[Json]:
+    """``channels.issuers`` for `user` (None: no authenticated account); `condition` as ``_rows``."""
     named = user is not None
     return [
         {
@@ -54,7 +60,7 @@ def channels(db: sqlite3.Connection, user: User | None) -> list[Json]:
             "count": str(row["stories"]) if named else None,
             "followed": named and bool(row["following"]),
         }
-        for row in _rows(db, user.name if user is not None else "")
+        for row in _rows(db, user.name if user is not None else "", condition)
     ]
 
 
