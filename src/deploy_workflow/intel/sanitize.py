@@ -92,6 +92,7 @@ def _fold_for_screen(text: str) -> str:
     )
     return unicodedata.normalize("NFKC", kept)
 
+
 _BOIL_RE = re.compile(
     r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
     r"real time alert set for [^\n]+|"
