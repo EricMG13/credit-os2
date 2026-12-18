@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 
 from deploy_workflow.iq import memory, signal_carry
 from deploy_workflow.iq.outbound import Label
@@ -24,19 +24,15 @@ from deploy_workflow.signal import ai_ledger, store
 NOW = datetime(2026, 12, 17, 9, tzinfo=UTC)
 LATER = NOW + timedelta(hours=1)
 PAGE = memory.PageWriter(1)
-PUBLIC = memory.SessionWriter(1, 11)
-PRIVATE = memory.SessionWriter(1, 12)
+PUBLIC = memory.SessionWriter(1, sid(11))
+PRIVATE = memory.SessionWriter(1, sid(12))
 SECRET = "Example P private refinancing"
-PUBLIC_HOLDER = signal_carry.Holder("session", 11)
-PRIVATE_HOLDER = signal_carry.Holder("session", 12)
+PUBLIC_HOLDER = signal_carry.Holder("session", sid(11))
+PRIVATE_HOLDER = signal_carry.Holder("session", sid(12))
 
 
 def seed_session(db: sqlite3.Connection, writer: memory.SessionWriter, label: Label) -> None:
-    db.execute(
-        "INSERT INTO sessions (id, owner_id, label, model, rev, state)"
-        " VALUES (?, ?, ?, 'example', 1, 'open')",
-        (writer.session_id, writer.owner_id, label),
-    )
+    add_session(db, writer.session_id, owner_id=writer.owner_id, label=label)
 
 
 @pytest.fixture
@@ -138,8 +134,22 @@ def test_every_revision_is_kept(db: sqlite3.Connection) -> None:
         " FROM memory_revs ORDER BY rev"
     )
     assert tuple(map(tuple, saved)) == (
-        (1, "Example P", "active", 11, "2026-12-17T09:00:00+00:00", "2026-12-17T09:00:00+00:00"),
-        (2, "Example Q", "active", 12, "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
+        (
+            1,
+            "Example P",
+            "active",
+            sid(11),
+            "2026-12-17T09:00:00+00:00",
+            "2026-12-17T09:00:00+00:00",
+        ),
+        (
+            2,
+            "Example Q",
+            "active",
+            sid(12),
+            "2026-12-17T09:00:00+00:00",
+            "2026-12-17T10:00:00+00:00",
+        ),
         (3, "Example R", "active", None, "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
         (4, "Example R", "removed", None, "2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
     )
@@ -180,7 +190,7 @@ def test_a_session_write_raises_to_the_sessions_label(db: sqlite3.Connection) ->
     kept = memory.edit(db, row.id, PUBLIC, memory.Edit(1, "Example Q"), now=LATER)
     assert kept.label == "public"
     with db:
-        db.execute("UPDATE sessions SET label = 'private' WHERE id = 11")
+        db.execute("UPDATE sessions SET label = 'private' WHERE id = ?", (sid(11),))
     raised = memory.edit(db, row.id, PUBLIC, memory.Edit(2, SECRET, "public"), now=LATER)
     assert raised.label == "private"
 
@@ -221,10 +231,10 @@ def test_a_session_of_another_owner_is_missing(
 ) -> None:
     _, _, record = signal
     with db:
-        seed_session(db, memory.SessionWriter(2, 21), "private")
-        signal_carry.carry(db, signal_carry.Holder("session", 21), (record,), now=NOW)
+        seed_session(db, memory.SessionWriter(2, sid(21)), "private")
+        signal_carry.carry(db, signal_carry.Holder("session", sid(21)), (record,), now=NOW)
     row = memory.add(db, PAGE, SECRET, now=NOW, label="private")
-    for session_id in (21, 99):
+    for session_id in (sid(21), sid(99)):
         writer = memory.SessionWriter(1, session_id)
         with pytest.raises(memory.Missing) as add:
             memory.add(db, writer, "Example P", now=NOW)
@@ -285,9 +295,9 @@ def test_public_session_loads_public_rows_and_one_boolean(db: sqlite3.Connection
 def test_another_owner_reaches_nothing(db: sqlite3.Connection) -> None:
     outsider = memory.PageWriter(2)
     with db:
-        seed_session(db, memory.SessionWriter(2, 21), "public")
+        seed_session(db, memory.SessionWriter(2, sid(21)), "public")
     row = memory.add(db, PAGE, SECRET, now=NOW, label="private")
-    outsider_session = signal_carry.Holder("session", 21)
+    outsider_session = signal_carry.Holder("session", sid(21))
     assert memory.load(db, 2, outsider_session, now=NOW) == memory.Loaded((), False)
     assert memory.listing(db, 2) == ()
     for memory_id, writer in ((row.id, outsider), (99, outsider), (row.id, PUBLIC)):
