@@ -1797,9 +1797,21 @@ def _clip(full: str, pieces: list[tuple[str, str]]) -> str:
     return kept + "…"
 
 
+#: A prose figure kept whole: digits (with commas and a decimal part), space-grouped thousands
+#: (``1 234 567``) and an immediately following scale word, so a cut never leaves part of it.
+_PROSE_FIGURE = (
+    r"(?<!\S)\d[\d,]*(?:\.\d+)?(?: \d{3})*"
+    r"(?:\s+(?:thousand|million|billion|trillion|mn|bn|tn|m|k)(?![\w]))?[%,.;:)]*(?!\S)"
+)
+_PROSE_PIECE = re.compile(f"{_PROSE_FIGURE}|\\S+", re.IGNORECASE)
+
+
 def _words(text: str, sep: str) -> list[tuple[str, str]]:
-    """A text split at whitespace, its first word after ``sep``."""
-    return [(sep if index == 0 else " ", word) for index, word in enumerate(text.split())]
+    """A text split at whitespace, its first word after ``sep``; a figure and its scale are one."""
+    return [
+        (sep if index == 0 else " ", " ".join(match.group().split()))
+        for index, match in enumerate(_PROSE_PIECE.finditer(text))
+    ]
 
 
 #: Fields whose known text facts are producer-composed or analyst run text, checked by the

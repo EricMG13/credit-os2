@@ -105,3 +105,31 @@ def test_clip_cuts_oversized_cjk_first_piece() -> None:
 def test_clip_never_cuts_oversized_figure_piece() -> None:
     fig = "1234567" * 30
     assert rv._clip(fig, [("", fig)]) == "…"
+
+
+def _prose_summary(text: str) -> str:
+    line = rv.Line(runs=(rv.TextRun(text=text, kind="text"),))
+    summary = rv._summary((line,), ())
+    assert summary is not None
+    assert len(summary) <= rv._SUMMARY_LIMIT
+    return summary
+
+
+def test_a_prose_summary_never_ends_on_a_figure_without_its_scale_word() -> None:
+    summary = _prose_summary("y" * 128 + " 1,234.5 million of debt")
+    assert summary in {"y" * 128 + "…", "y" * 128 + " 1,234.5 million…"}
+
+
+def test_a_prose_summary_never_ends_on_the_first_group_of_a_spaced_figure() -> None:
+    summary = _prose_summary("y" * 132 + " 1 234 567 total")
+    assert summary == "y" * 132 + "…"
+
+
+def test_a_prose_figure_before_a_non_scale_word_still_clips_where_it_fits() -> None:
+    summary = _prose_summary("y" * 100 + " 1,234.5 of debt " + "z" * 60)
+    assert summary == "y" * 100 + " 1,234.5 of debt…"
+
+
+def test_a_prose_summary_keeps_tn_with_its_number() -> None:
+    summary = _prose_summary("y" * 134 + " 1.5 tn of debt")
+    assert summary in {"y" * 134 + "…", "y" * 134 + " 1.5 tn…"}
