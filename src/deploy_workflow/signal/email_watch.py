@@ -490,6 +490,30 @@ def _bound_vendor_domains(db: sqlite3.Connection) -> dict[str, int]:
     }
 
 
+def _reject_symlink(
+    db: sqlite3.Connection, ctx: _Ctx, sid: int | None, name: str, now: datetime
+) -> bool:
+    """Audit a symlink as rejected, then unlink the link itself (never its target), so a rejected
+    file persists nowhere and is not audited on every poll (ruling 2026-12-05, item 5). A link
+    that cannot be removed is logged and left; the next poll audits it again. True when the
+    audit row was not durable (the caller's rejected count)."""
+    failed = not audit_fail(db, sid, "REJECT_SYMLINK", now)
+    try:
+        if isinstance(ctx, int):
+            os.unlink(name, dir_fd=ctx)
+        else:
+            os.unlink(ctx / name)
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        log.warning(
+            "drop_dir could not remove a rejected symlink (%s, errno %s)",
+            type(err).__name__,
+            err.errno,
+        )
+    return failed
+
+
 class DropDirWatcher:
     """Exclusive-lock drop-folder watcher recovering interrupted claims before polling."""
 
@@ -594,7 +618,7 @@ class DropDirWatcher:
                 if _is_staging_name(fn):
                     continue
                 if ek == "lnk":
-                    rej += not audit_fail(db, sid, "REJECT_SYMLINK", now)
+                    rej += _reject_symlink(db, dom, sid, fn, now)
                 elif ek == "reg":
                     result = self._ingest_entry(db, dom, sid, fn, now)
                     imp += result.imported
@@ -623,7 +647,7 @@ class DropDirWatcher:
                 if kind == "reg":
                     rej += self._ingest_entry(db, inc, None, name, now).durable
                 elif kind == "lnk":
-                    rej += not audit_fail(db, None, "REJECT_SYMLINK", now)
+                    rej += _reject_symlink(db, inc, None, name, now)
                 elif kind == "dir":
                     di, dr = self._poll_domain(
                         db, inc, name, bindings.get(name.strip().lower()), now
