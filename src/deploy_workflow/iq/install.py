@@ -230,6 +230,9 @@ def verified_copy(live: Path, backup_name: str) -> Path:
 
 _CANNOT_OPEN = "The IQ store could not be opened."
 _NAME_FORM = re.compile(r"[a-z][a-z0-9]*")
+_TABLE_HEAD = re.compile(
+    r'CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?((main|"main")\s*\.\s*)?', re.IGNORECASE
+)
 _STATEMENT_STARTS = ("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
 _SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
 
@@ -257,12 +260,15 @@ def _check_form(name: str, version: int, ddl: tuple[str, ...]) -> None:
 
 
 def _stored_as_written(db: sqlite3.Connection, statement: str) -> bool:
-    # SQLite stores an ordinary table's text from its name on, a query-made one's as a made-up list.
+    # SQLite stores a table's text from its name on, a query-made one's as a made-up list. A
+    # trailing comment after the closing parenthesis is refused: SQLite drops it from that text.
     (stored,) = db.execute(
-        "SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        "SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'"
         " ORDER BY rowid DESC LIMIT 1"
     ).fetchone()
-    return statement.rstrip(" \t\r\n;").endswith(stored.removeprefix("CREATE TABLE "))
+    tail = stored.removeprefix("CREATE TABLE ")
+    text = statement.rstrip(" \t\r\n;")
+    return text.endswith(tail) and bool(_TABLE_HEAD.fullmatch(text[: len(text) - len(tail)]))
 
 
 def _schema_of(ddl: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str | None]]:
