@@ -1,4 +1,6 @@
-"""Sweep orchestration: a layer audit that exhausts its retries (ORCHESTRATION-Q-006). Offline, synthetic."""
+"""Sweep orchestration: a layer audit that exhausts its retries (ORCHESTRATION-Q-006).
+
+Offline, synthetic."""
 
 from __future__ import annotations
 
