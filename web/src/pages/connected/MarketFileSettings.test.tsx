@@ -401,7 +401,7 @@ describe("K7-1 each section of the page draws from the status", () => {
     expect(screen.getByRole("checkbox", { name: "Enable scheduled reads" })).toBeChecked();
     expect(screen.getByLabelText("Gross or net leverage (x) warm")).toHaveValue(5.5);
     expect(screen.getByLabelText("Gross or net leverage (x) hot")).toHaveValue(7);
-    expect(screen.getByLabelText("Covenant headroom (%) hot")).toHaveValue(5);
+    expect(screen.getByLabelText("Covenant headroom (pp) hot")).toHaveValue(5);
   });
 
   it("draws the last read with the stale mark, the last error and the read history", async () => {
