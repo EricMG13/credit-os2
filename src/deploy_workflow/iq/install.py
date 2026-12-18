@@ -5,15 +5,21 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Iterable
-from contextlib import closing
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
+from typing import Literal
 
 from deploy_workflow import platform_io
+from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.store import StoreError
+from deploy_workflow.iq import store
 
 _SIDECARS = ("-journal", "-wal", "-shm")
 _LOG = logging.getLogger(__name__)
@@ -220,3 +226,155 @@ def verified_copy(live: Path, backup_name: str) -> Path:
         _LOG.warning("IQ backup failed (%s, %s)", type(error).__name__, code)
         raise CopyFailed("The IQ backup could not be made or verified.") from None
     return backup
+
+
+_CANNOT_OPEN = "The IQ store could not be opened."
+_NAME_FORM = re.compile(r"[a-z][a-z0-9]*")
+_STATEMENT_STARTS = ("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
+_SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
+
+
+def _slice_0_names() -> frozenset[str]:
+    # Read once at import from slice 0's own DDL; none of its names is typed here.
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(store._SCHEMA)
+        return frozenset(name.lower() for (name,) in db.execute("SELECT name FROM sqlite_master"))
+
+
+_SLICE_0_NAMES = _slice_0_names()
+
+
+def _check_form(name: str, version: int, ddl: tuple[str, ...]) -> None:
+    if not _NAME_FORM.fullmatch(name):
+        raise ValueError("A family name is a lower case letter then lower case letters or digits.")
+    if type(version) is not int or version < 1:
+        raise ValueError("A family version is 1 or more.")
+    if not ddl:
+        raise ValueError("A family needs at least one statement.")
+    for statement in ddl:
+        if not statement.lstrip().startswith(_STATEMENT_STARTS):
+            raise ValueError("A family statement creates a table, an index or a trigger.")
+
+
+def _schema_of(ddl: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str | None]]:
+    # SQLite supplies the stored SQL and the implicit indexes made by constraints.
+    with closing(sqlite3.connect(":memory:")) as db:
+        try:
+            for statement in ddl:
+                db.execute(statement)
+        except sqlite3.Error as error:
+            raise ValueError(f"A family statement does not run alone: {error}") from error
+        rows = db.execute(_SCHEMA_QUERY).fetchall()
+    return {
+        (kind, name): (table, sql)
+        for kind, name, table, sql in rows
+        if not (kind == "table" and name.startswith("sqlite_"))
+    }
+
+
+def _check_names(schema: Mapping[tuple[str, str], tuple[str, str | None]]) -> None:
+    for _, name in schema:
+        if name != name.lower():
+            raise ValueError("A family object name is lower case.")
+        if name in _SLICE_0_NAMES:
+            raise ValueError("A family object name is one of slice 0's names.")
+
+
+@dataclass(frozen=True, eq=False)
+class Family:
+    """One table family: its statements, and everything the installer derives from them."""
+
+    name: str
+    version: int
+    ddl: tuple[str, ...]
+    backup: str = field(init=False)
+    version_key: str = field(init=False)
+    hash_key: str = field(init=False)
+    sha256: str = field(init=False)
+    schema: Mapping[tuple[str, str], tuple[str, str | None]] = field(init=False)
+    tables: frozenset[str] = field(init=False)
+    names: frozenset[str] = field(init=False)
+
+    def __post_init__(self) -> None:
+        _check_form(self.name, self.version, self.ddl)
+        schema = _schema_of(self.ddl)
+        _check_names(schema)
+        derived = {
+            "backup": f"{store.FILE}.before-{self.name}-{self.version}",
+            "version_key": f"{self.name}_schema_version",
+            "hash_key": f"{self.name}_schema_sha256",
+            "sha256": hashlib.sha256("\n".join(self.ddl).encode()).hexdigest(),
+            "schema": MappingProxyType(schema),
+            "tables": frozenset(name for kind, name in schema if kind == "table"),
+            "names": frozenset(name for _, name in schema),
+        }
+        for key, value in derived.items():
+            object.__setattr__(self, key, value)
+
+
+@contextmanager
+def connect(
+    path: Path, mode: Literal["ro", "rw"] = "rw", *, preserve_wal: bool = False
+) -> Iterator[sqlite3.Connection]:
+    """Open the IQ store after slice 0's folder and privacy checks."""
+    try:
+        store._check_folder(path.parent)
+        if path.is_symlink():
+            raise store.StoreRefused("not_private", "The IQ store is a symlink.")
+        if not path.is_file():
+            raise store.StoreRefused("cannot_open", _CANNOT_OPEN)
+        if not accounts._IS_WINDOWS:
+            store._check_private(path, "the IQ store")
+    except OSError:
+        raise store.StoreRefused("cannot_open", _CANNOT_OPEN) from None
+
+    uri = f"{path.as_uri()}?mode={mode}"
+    with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+        if preserve_wal:
+            # Closing the last connection can checkpoint committed WAL pages after rollback.
+            db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        yield db
+
+
+def _in_scope(family: Family, kind: str, name: str, table: str) -> bool:
+    table = table.lower()
+    return (
+        kind == "view"
+        or (kind == "trigger" and table == "meta")
+        or name.lower() in family.names
+        or table in family.tables
+    )
+
+
+def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
+    """True if the family is installed as this build has it, False if absent; else refuse."""
+    not_this_build = f"The IQ store does not have this build's {family.name} schema."
+    if not store._verify(db, live):
+        raise store.StoreRefused("not_this_build", not_this_build)
+
+    keys = dict(
+        db.execute(
+            "SELECT key, value FROM meta WHERE key IN (?, ?)", (family.version_key, family.hash_key)
+        )
+    )
+    version = keys.get(family.version_key)
+    if version is not None and version != str(family.version):
+        message = f"The IQ {family.name} schema version is unknown."
+        raise store.StoreRefused("unknown_version", message)
+
+    found = {
+        (kind, name): (table, sql)
+        for kind, name, table, sql in db.execute(_SCHEMA_QUERY)
+        if _in_scope(family, kind, name, table)
+    }
+    if not keys and not found:
+        return False
+    if (
+        version is None
+        or keys.get(family.hash_key) != family.sha256
+        or found != dict(family.schema)
+    ):
+        raise store.StoreRefused("not_this_build", not_this_build)
+    return True
