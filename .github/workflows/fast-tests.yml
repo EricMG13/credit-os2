@@ -22,7 +22,7 @@ permissions:
 jobs:
   shard:
     name: fast tests shard ${{ matrix.shard }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -71,7 +71,7 @@ jobs:
     name: fast tests passed
     needs: [shard]
     if: ${{ always() && !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: require a full commit SHA
