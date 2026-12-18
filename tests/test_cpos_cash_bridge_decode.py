@@ -3,11 +3,13 @@ text is skipped and logged, never swallowed or rejected; a task without the pin 
 nothing."""
 
 import logging
-from types import SimpleNamespace
+from contextlib import nullcontext
+from types import MethodType, SimpleNamespace
 
 import pytest
 from cash_bridge_helper import C, one
 
+from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners.cpos import CASH_BRIDGE_NOTE, _retain_cash_bridge
 
@@ -15,7 +17,12 @@ PIN = "\n\nCash conversion contract G29 v1. Reconcile.\n\n"
 
 
 def task(module: str = "CP-1", instructions: str = f"# CP-1{PIN}{METHOD_MARK}body"):
-    return SimpleNamespace(module_id=module, instructions=instructions.encode())
+    """A task carrying the real `HandoffTask.retain` over a no-op revocation barrier."""
+    fake = SimpleNamespace(
+        module_id=module, instructions=instructions.encode(), persistence=nullcontext
+    )
+    fake.retain = MethodType(HandoffTask.retain, fake)
+    return fake
 
 
 def test_a_response_that_is_not_text_is_skipped_and_logged(tmp_path, caplog):
