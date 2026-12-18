@@ -168,3 +168,32 @@ export function verifyServedBundle(pathname, bytes, builtBundles) {
     throw new Error(`Served bundle ${pathname} differs from the recorded build artifact`);
   return actual;
 }
+
+/**
+ * The proof's base: the merge base of the source commit with the ref the caller names in
+ * `CREDIT_OS_PROOF_BASE`, else with `origin/$GITHUB_BASE_REF` (set on pull requests); an empty
+ * variable counts as unset. With neither, the base is recorded as unknown, with the reason; there
+ * is no default ref. A named ref that git cannot resolve, or a source that is not a git checkout, fails the proof.
+ */
+export function proofBase(root, source, env = process.env) {
+  const named = env.CREDIT_OS_PROOF_BASE || null;
+  const ref = named ?? (env.GITHUB_BASE_REF ? `origin/${env.GITHUB_BASE_REF}` : null);
+  if (ref === null)
+    return {
+      base_ref: null,
+      base_commit: null,
+      base_reason: "no base ref given (CREDIT_OS_PROOF_BASE or GITHUB_BASE_REF)",
+    };
+  const commit =
+    source.git_commit === null
+      ? null
+      : gitOutput(root, ["merge-base", "--end-of-options", source.git_commit, ref]);
+  if (commit === null || !/^[0-9a-f]{40}$/u.test(commit))
+    throw new Error(`Cannot resolve the proof base ${JSON.stringify(ref)} in ${root}`);
+  const variable = named === null ? "GITHUB_BASE_REF" : "CREDIT_OS_PROOF_BASE";
+  return {
+    base_ref: ref,
+    base_commit: commit,
+    base_reason: `merge base of the source commit with ${variable}`,
+  };
+}
