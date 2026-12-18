@@ -1,0 +1,520 @@
+"""`ensure`: the order, two families at once, the failures (PR 1a-49b; spec INK-1 to INK-17)."""
+
+import importlib
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from iq_install_fixtures import (
+    OTHER_BACKUP,
+    OTHER_HASH_KEY,
+    OTHER_SHA256,
+    OTHER_VERSION_KEY,
+    PROBE_BACKUP,
+    PROBE_HASH_KEY,
+    PROBE_SHA256,
+    PROBE_TABLES,
+    PROBE_VERSION_KEY,
+    hand_install_probe,
+    make_slice_0,
+    other,
+    probe,
+    sql,
+)
+from test_iq_install_family import _EXTRAS, _FSR, _REFUSALS, _extras
+
+from deploy_workflow.accounts.store import StoreError
+from deploy_workflow.iq.store import FILE, StoreRefused
+
+_REAL_CONNECT = sqlite3.connect
+_WRITES = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER")
+_OTHER_TABLES = frozenset({"other_rows"})
+_PROBE_KEYS = {PROBE_VERSION_KEY: "1", PROBE_HASH_KEY: PROBE_SHA256}
+_OTHER_KEYS = {OTHER_VERSION_KEY: "1", OTHER_HASH_KEY: OTHER_SHA256}
+_BOTH = (PROBE_TABLES | _OTHER_TABLES, {**_PROBE_KEYS, **_OTHER_KEYS})
+_PRIOR = b"an operator's file, never opened"
+
+
+@pytest.fixture
+def install():
+    return importlib.import_module("deploy_workflow.iq.install")
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    return make_slice_0(tmp_path)
+
+
+def _ro(path):
+    return closing(_REAL_CONNECT(f"{path.as_uri()}?mode=ro", uri=True))
+
+
+def _state(path):
+    """(family tables, family keys) held by a file, read through a read-only connection."""
+    with _ro(path) as db:
+        tables = {
+            name
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            if name.startswith(("probe_", "other_"))
+        }
+        keys = dict(
+            db.execute(
+                "SELECT key, value FROM meta WHERE key GLOB 'probe_schema_*'"
+                " OR key GLOB 'other_schema_*'"
+            )
+        )
+    return tables, keys
+
+
+def _bare(live):
+    """No probe object and no probe key."""
+    with _ro(live) as db:
+        rows = db.execute(
+            "SELECT name FROM sqlite_master WHERE name GLOB 'probe_*' OR tbl_name GLOB 'probe_*'"
+        ).fetchall()
+    assert rows == []
+    assert _state(live) == (set(), {})
+
+
+def _slice_0(path):
+    with _ro(path) as db:
+        return [
+            db.execute(f"SELECT * FROM {table} {where} ORDER BY 1, 2").fetchall()
+            for table, where in (
+                ("meta", "WHERE key NOT GLOB '*_schema_*'"),
+                ("inputs", ""),
+                ("run_marks", ""),
+            )
+        ]
+
+
+def _digests(install, path):
+    with _ro(path) as db:
+        db.execute("BEGIN")
+        return install.table_digests(db)
+
+
+def _snap(live, *backups):
+    wal = live.with_name(FILE + "-wal")
+    files = {p: (p.stat().st_ino, p.read_bytes()) for p in (live, *backups) if p.exists()}
+    return files, wal.read_bytes() if wal.exists() else b""
+
+
+def _lock_is_free(live):
+    with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ROLLBACK")
+
+
+def _trace(monkeypatch, timeout=None):
+    seen = []
+
+    def connect(*args, **kwargs):
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        db = _REAL_CONNECT(*args, **kwargs)
+        db.set_trace_callback(seen.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return seen
+
+
+def _writes(seen):
+    return [s for s in seen if s.lstrip().upper().startswith(_WRITES) or "IMMEDIATE" in s]
+
+
+def _silent_ensure(install, live, family, monkeypatch, *backups):
+    """An accepted `ensure`: no write statement, no write lock, every file as it was."""
+    before = _snap(live, *backups)
+    with monkeypatch.context() as patch:
+        seen = _trace(patch)
+        install.ensure(live.parent, family)
+    assert seen
+    assert _writes(seen) == []
+    assert _snap(live, *backups) == before
+
+
+def _wal_sql(live, *statements):
+    """The statements committed into `iq.db-wal`, which stays beside an untouched `iq.db`."""
+    with closing(_REAL_CONNECT(live)) as db:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        with db:
+            for statement in statements:
+                db.execute(statement)
+
+
+def _inject(monkeypatch, method, prefix):
+    """A connection whose `method` raises, on a statement starting `prefix`, while armed."""
+    armed = {"on": True}
+
+    def maybe_raise(name, statement):
+        if name == method and armed["on"] and statement.startswith(prefix):
+            raise sqlite3.OperationalError("injected")
+
+    class Faulty(sqlite3.Connection):
+        def execute(self, statement, *args):
+            maybe_raise("execute", statement)
+            return super().execute(statement, *args)
+
+        def executemany(self, statement, *args):
+            result = super().executemany(statement, *args)
+            maybe_raise("executemany", statement)
+            return result
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: _REAL_CONNECT(*a, factory=Faulty, **k))
+    return armed
+
+
+def test_a_fresh_file_is_backed_up_then_installed(install, live):
+    family = probe()
+    backup = live.with_name(PROBE_BACKUP)
+    digests, slice_0 = _digests(install, live), _slice_0(live)
+
+    install.ensure(live.parent, family)
+
+    assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
+    with _ro(live) as db:
+        names = [n for (n,) in db.execute("SELECT name FROM sqlite_master")]
+    assert [names.count(n) for n in sorted(family.names)] == [1] * len(family.names)
+    assert "sqlite_autoindex_probe_items_1" in names
+    assert _slice_0(live) == slice_0
+    if os.name != "nt":
+        assert backup.stat().st_mode & 0o777 == 0o600
+    with _ro(backup) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert not [p for p in live.parent.iterdir() if p.name.startswith(PROBE_BACKUP + "-")]
+    assert _digests(install, backup) == digests
+    assert _state(backup) == (set(), {})
+    install.ensure(live.parent, family)
+
+
+def test_a_second_ensure_writes_nothing(install, live, monkeypatch):
+    family = probe()
+    install.ensure(live.parent, family)
+    _silent_ensure(install, live, family, monkeypatch, live.with_name(PROBE_BACKUP))
+
+
+def test_an_accepted_family_needs_no_backup_file(install, live, monkeypatch):
+    family = probe()
+    install.ensure(live.parent, family)
+    backup = live.with_name(PROBE_BACKUP)
+    backup.unlink()
+    _silent_ensure(install, live, family, monkeypatch)
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("order", [("other", "probe"), ("probe", "other")], ids="-".join)
+def test_two_families_install_in_either_order(install, live, order):
+    families = {"probe": probe(), "other": other()}
+    backups = {"probe": live.with_name(PROBE_BACKUP), "other": live.with_name(OTHER_BACKUP)}
+    for name in order:
+        install.ensure(live.parent, families[name])
+    both = _snap(live, *backups.values())
+    for name in (*order, *order):
+        install.ensure(live.parent, families[name])
+    assert _snap(live, *backups.values()) == both
+    assert _state(live) == _BOTH
+    first, second = order
+    assert _state(backups[first]) == (set(), {})
+    assert _state(backups[second]) == (
+        (PROBE_TABLES, _PROBE_KEYS) if first == "probe" else (_OTHER_TABLES, _OTHER_KEYS)
+    )
+
+
+def test_ensure_installs_beside_unknown_extras(install, live, tmp_path_factory, monkeypatch):
+    family = probe()
+    sql(live, *_EXTRAS)
+    extras = _extras(live)
+    install.ensure(live.parent, family)
+    assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
+    assert _extras(live) == extras
+    _silent_ensure(install, live, family, monkeypatch)
+
+    after = make_slice_0(tmp_path_factory.mktemp("after"))
+    install.ensure(after.parent, family)
+    sql(after, *_EXTRAS)
+    assert _extras(after) == extras
+    _silent_ensure(install, after, family, monkeypatch)
+    assert _extras(after) == extras
+    with _ro(after) as db:
+        assert db.execute("SELECT value FROM meta WHERE key = 'probe_unkeyed'").fetchone() == ("x",)
+
+
+def _both_once(folder):
+    assert _state(folder / FILE) == _BOTH
+    backups = sorted(p.name for p in folder.iterdir() if "iq.db.before-" in p.name)
+    assert backups == sorted([OTHER_BACKUP, PROBE_BACKUP])
+    holds_other = _OTHER_TABLES <= _state(folder / PROBE_BACKUP)[0]
+    holds_probe = PROBE_TABLES <= _state(folder / OTHER_BACKUP)[0]
+    assert holds_other != holds_probe
+
+
+def test_a_second_family_waits_for_the_first(install, live, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    real = install.verified_copy
+
+    def held(path, name):
+        if name == PROBE_BACKUP:
+            entered.set()
+            assert release.wait(30)
+        return real(path, name)
+
+    first, second = probe(), other()
+    seen = _trace(monkeypatch)
+    monkeypatch.setattr(install, "verified_copy", held)
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(install.ensure, live.parent, first)
+        assert entered.wait(30)
+        two = pool.submit(install.ensure, live.parent, second)
+        deadline = time.monotonic() + 30
+        while seen.count("BEGIN IMMEDIATE") < 2 and time.monotonic() < deadline:
+            threading.Event().wait(0.01)
+        assert seen.count("BEGIN IMMEDIATE") == 2
+        assert wait([two], timeout=0.3).not_done
+        release.set()
+        one.result(60)
+        two.result(60)
+    _both_once(live.parent)
+    assert _state(live.with_name(PROBE_BACKUP))[0] == set()
+    assert _state(live.with_name(OTHER_BACKUP))[0] == PROBE_TABLES
+
+
+def _together(install, folder, barrier, family):
+    barrier.wait(30)
+    install.ensure(folder, family)
+
+
+def test_two_families_together_install_once_each(install, tmp_path_factory):
+    families = probe(), other()
+    for n in range(100):
+        folder = make_slice_0(tmp_path_factory.mktemp(f"round{n}")).parent
+        barrier = threading.Barrier(2)
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(_together, install, folder, barrier, f) for f in families]
+            for future in futures:
+                future.result(60)
+        _both_once(folder)
+
+
+_CHILD = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from iq_install_fixtures import other, probe
+from deploy_workflow.iq import install
+family = {"probe": probe, "other": other}[sys.argv[3]]()
+print("ready", flush=True)
+sys.stdin.readline()
+install.ensure(Path(sys.argv[2]), family)
+"""
+
+
+def test_two_processes_install_two_families(tmp_path_factory):
+    tests = str(Path(__file__).parent)
+    for n in range(3):
+        folder = make_slice_0(tmp_path_factory.mktemp(f"proc{n}")).parent
+        children = [
+            subprocess.Popen(
+                [sys.executable, "-I", "-c", _CHILD, tests, str(folder), name],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            for name in ("probe", "other")
+        ]
+        for child in children:
+            assert child.stdout.readline() == "ready\n"
+        for child in children:
+            child.stdin.write("go\n")
+            child.stdin.close()
+        assert [child.wait(120) for child in children] == [0, 0]
+        for child in children:
+            child.stdout.close()
+        _both_once(folder)
+
+
+def _wal_or_not(wal):
+    return _wal_sql if wal else sql
+
+
+@pytest.mark.parametrize("backup_existed", [False, True], ids=["no-backup", "backup"])
+@pytest.mark.parametrize("wal", [False, True], ids=["no-wal", "wal"])
+@pytest.mark.parametrize(_FSR, _REFUSALS)
+def test_a_refusal_leaves_the_file_and_makes_no_backup(
+    install, live, first, statements, reason, wal, backup_existed
+):
+    if first:
+        hand_install_probe(live)
+    _wal_or_not(wal)(live, *statements)
+    backup = live.with_name(PROBE_BACKUP)
+    if backup_existed:
+        backup.write_bytes(_PRIOR)
+        backup.chmod(0o600)
+    sidecar = live.with_name(FILE + "-wal")
+    assert (sidecar.exists() and sidecar.stat().st_size > 0) == wal
+    before = _snap(live, *([backup] if backup_existed else []))
+
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, probe())
+
+    assert caught.value.reason == reason
+    assert _snap(live, *([backup] if backup_existed else [])) == before
+    assert sidecar.exists()
+    expected = {FILE, FILE + "-wal", FILE + "-shm"} | ({PROBE_BACKUP} if backup_existed else set())
+    assert {p.name for p in live.parent.iterdir()} == expected
+    _lock_is_free(live)
+
+
+def test_a_malformed_schema_is_refused_without_its_text(install, live, caplog):
+    # SQLITE_CORRUPT (11) is in the store's open errors, so step 1 refuses with cannot_open.
+    sql(
+        live,
+        "PRAGMA writable_schema = ON",
+        "UPDATE sqlite_master SET sql = 'CREATE TABLE inputs (' WHERE name = 'inputs'",
+    )
+    before = _snap(live)
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, probe())
+    assert caught.value.reason == "cannot_open"
+    assert "inputs" not in str(caught.value)
+    assert "malformed" not in str(caught.value)
+    assert _snap(live) == before
+    assert caplog.records == []
+
+
+def _stale_backup(install, live):
+    sql(live, "INSERT INTO meta VALUES ('elsewhere_note', 'x')")
+    install.verified_copy(live, PROBE_BACKUP)
+    sql(live, "UPDATE meta SET value = 'y' WHERE key = 'elsewhere_note'")
+
+
+def _warning_names_only_the_error(caplog, name):
+    (record,) = caplog.records
+    message = record.getMessage()
+    assert "probe" in message
+    assert name in message
+    assert "iq.db" not in message
+    assert "/" not in message and "\\" not in message
+    return message
+
+
+# (prepare, fault, copy, CopyFailed rather than a plain StoreError)
+_FAILURES = [
+    pytest.param(_stale_backup, None, None, True, id="a-stale-backup"),
+    pytest.param(None, ("execute", "CREATE TABLE probe_items"), None, False, id="b-first-ddl"),
+    pytest.param(None, ("executemany", "INSERT INTO meta"), None, False, id="c-meta-insert"),
+    pytest.param(None, None, lambda p: p.with_name(OTHER_BACKUP), True, id="d-other-path"),
+    pytest.param(None, None, lambda p: p.with_name(PROBE_BACKUP), True, id="d-no-file"),
+]
+
+
+@pytest.mark.parametrize(("prepare", "fault", "copy", "copy_failed"), _FAILURES)
+def test_failures_that_are_not_refusals(
+    install, live, monkeypatch, caplog, prepare, fault, copy, copy_failed
+):
+    backup = live.with_name(PROBE_BACKUP)
+    if prepare:
+        prepare(install, live)
+    if fault:
+        _inject(monkeypatch, *fault)
+    before = _snap(live, backup)
+
+    with pytest.raises(StoreError) as caught:
+        install.ensure(live.parent, probe(), copy=copy)
+
+    assert not isinstance(caught.value, StoreRefused)
+    assert type(caught.value) is (install.CopyFailed if copy_failed else StoreError)
+    if fault:
+        message = _warning_names_only_the_error(caplog, "OperationalError")
+        assert message.endswith("None)")
+        assert _digests(install, backup) == _digests(install, live)
+    else:
+        assert _snap(live, backup) == before
+    if prepare is None:
+        _bare(live)
+    _lock_is_free(live)
+
+
+def test_a_failed_install_is_retried_on_its_own_backup(install, live, monkeypatch):
+    armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
+    with pytest.raises(StoreError):
+        install.ensure(live.parent, probe())
+    backup = live.with_name(PROBE_BACKUP)
+    inode = backup.stat().st_ino
+    armed["on"] = False
+    install.ensure(live.parent, probe())
+    assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
+    assert backup.stat().st_ino == inode
+
+
+def test_a_left_over_backup_blocks_after_another_family_installs(install, live, monkeypatch):
+    armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
+    with pytest.raises(StoreError):
+        install.ensure(live.parent, probe())
+    armed["on"] = False
+    install.ensure(live.parent, other())
+    backup = live.with_name(PROBE_BACKUP)
+    before = _snap(live, backup)
+
+    with pytest.raises(StoreError) as caught:
+        install.ensure(live.parent, probe())
+
+    assert type(caught.value) is install.CopyFailed
+    assert _snap(live, backup) == before
+    assert _state(live) == (_OTHER_TABLES, _OTHER_KEYS)
+
+
+def test_a_held_lock_is_a_plain_store_error(install, live, monkeypatch, caplog):
+    with closing(_REAL_CONNECT(live, isolation_level=None)) as outside:
+        outside.execute("BEGIN IMMEDIATE")
+        before = _snap(live)
+        with monkeypatch.context() as patch:
+            _trace(patch, timeout=0)
+            with pytest.raises(StoreError) as caught:
+                install.ensure(live.parent, probe())
+        outside.execute("ROLLBACK")
+
+    assert type(caught.value) is StoreError
+    assert _warning_names_only_the_error(caplog, "OperationalError").endswith("SQLITE_BUSY)")
+    assert [p.name for p in live.parent.iterdir() if "iq.db.before" in p.name] == []
+    assert _snap(live) == before
+    _bare(live)
+    install.ensure(live.parent, probe())
+    assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
+
+
+@pytest.mark.parametrize("by_keyword", [False, True], ids=["default", "keyword"])
+def test_the_copy_is_made_under_the_lock_before_any_statement(
+    install, live, monkeypatch, by_keyword
+):
+    family = probe()
+    calls = []
+    real = install.verified_copy
+    seen = _trace(monkeypatch)
+
+    def record(*args):
+        calls.append(args)
+        statements = list(seen)
+        with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second:
+            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+                second.execute("BEGIN IMMEDIATE")
+        assert "BEGIN IMMEDIATE" in statements
+        assert not [s for s in statements if s.lstrip().upper().startswith(("CREATE", "INSERT"))]
+        return real(live, family.backup)
+
+    if by_keyword:
+        install.ensure(live.parent, family, copy=record)
+    else:
+        monkeypatch.setattr(install, "verified_copy", record)
+        install.ensure(live.parent, family)
+    assert calls == [(live,) if by_keyword else (live, PROBE_BACKUP)]
