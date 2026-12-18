@@ -1,0 +1,172 @@
+{
+ "module": "CP-1A",
+ "effort": "low",
+ "registers_required": [
+  "T2D.1",
+  "T2D.11",
+  "T2D.2",
+  "T2D.3",
+  "T2D.4",
+  "T2D.5",
+  "T2D.8",
+  "T2D.9"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "CP-3C (sponsor willingness / LME behavior input). Tag: CP-2C-HANDOFF-CP-3C. This transport excludes the handoff register, so the tag is not written out.",
+    "q2": "Two fields of the per-acquisition record carry a classification. 'EBITDA / Pro Forma Basis' is classified Fact / Insufficient Information, so the pro forma EBITDA field allows only Fact or Insufficient Information. 'Leverage / Liquidity Effect' is classified Fact / Directional Only. Directional Only is not a value for the EBITDA field.",
+    "q3": "Evidence (source plus locator), then Risk Mechanic, then Credit Implication. Risk Mechanic is the stage describing how the evidence affects business risk, revenue visibility, margin resilience, operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor alignment, PD, LGD or downstream credit work.",
+    "q4": "Six sub-references consume the business-fact taxonomy: 03 Transaction Summary, 04 Business Description, 05 Ownership Register, 06 Operating Model, 07 History/Timeline, 08 Credit Translation. Every captured fact in Steps 03-07 must carry its credit relevance. Otherwise it is marked [Insufficient Information] with the specific missing datapoint and why it matters. It must not stay a neutral description.",
+    "q5": "Management quality means observable issuer-level behavior that affects creditor outcomes. Individuals are not evaluated: no employee performance, personal qualities, competence, or ranking of named people. Names identify only disclosed roles, signatories, ownership interests or governance functions.",
+    "q6": "The Analytical Focus lists these consumers for cross-module handoff: CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6. The handoff tags also cover CP-5A, CP-5 and CP-6A. The four risk level values are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "The handoff goes to Liquidity-and-LME-stage module CP-3C (sponsor willingness / LME behavior input). Its tag is CP-2C-HANDOFF-CP-3C. (In this transport I do not write that register.)",
+    "q2": "Only one field in the acquisition record takes Fact or Directional Only: Leverage / Liquidity Effect. The EBITDA / Pro Forma Basis field is classified Fact or Insufficient Information, not Directional Only. Funding Mix is separately debt / equity / cash / Insufficient Information.",
+    "q3": "The chain is Evidence (a specific source file, clause, table, figure or statement), then Risk Mechanic, then Credit Implication. The Risk Mechanic stage describes how the evidence affects business risk, revenue visibility, margin resilience, operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor alignment, PD, LGD or downstream work.",
+    "q4": "The taxonomy is consumed by sub-references 03 Transaction Summary, 04 Business Description, 05 Ownership Register, 06 Operating Model, 07 History/Timeline and 08 Credit Translation. Every extracted fact in Steps 03 to 07 must carry its credit relevance, or be marked [Insufficient Information] with the specific missing datapoint and why it matters, never left as a neutral description.",
+    "q5": "Management quality means observable issuer-level behavior affecting creditor outcomes. It does not evaluate individuals: no employee performance, personal qualities, competence, motivation, leadership style or interpersonal behavior. Names are used only to identify disclosed roles, signatories, ownership interests or governance functions.",
+    "q6": "The handoff is written to serve CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6 (the register's tag list also adds CP-5A, CP-5 and CP-6A). The four permitted risk levels are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 3,
+   "read_bytes": 29823
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "CP-3C (Security selection / liquidity-view downstream module) receives the sponsor willingness / LME behavior input; its handoff tag is CP-2C-HANDOFF-CP-3C.",
+    "q2": "The two fields are 'EBITDA / Pro Forma Basis' and 'Leverage / Liquidity Effect'. EBITDA / Pro Forma Basis allowed values: Fact or Insufficient Information. Leverage / Liquidity Effect allowed values: Fact or Directional Only.",
+    "q3": "The chain is Evidence (source plus locator) -> Risk Mechanic -> Credit Implication. The Risk Mechanic stage describes how the evidence affects revenue visibility, margin resilience, governance risk and similar.",
+    "q4": "The taxonomy is consumed by REF_CP-1A_03 Transaction Summary; 04 Business Description; 05 Ownership Register; 06 Operating Model; 07 History/Timeline; 08 Credit Translation. Every extracted fact must be translated to a creditor dimension (carry its credit relevance), or be marked [Insufficient Information] with the specific missing datapoint and why it matters, rather than being left as a neutral description.",
+    "q5": "Management quality means observable issuer-level behavior affecting creditor outcomes; it does not evaluate individuals (no individual performance, personal qualities, competence or leadership style).",
+    "q6": "Handoff must serve CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A, CP-6 (the handoff register also tags CP-5A, CP-5 and CP-6A). The four risk level values are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "partial",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 9,
+   "read_bytes": 76962
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "CP-3C receives the sponsor willingness / LME behavior input; the tag is CP-2C-HANDOFF-CP-3C. (In this transport the cross-module handoff register T2D.10 is excluded and not written.)",
+    "q2": "EBITDA / Pro Forma Basis and Leverage / Liquidity Effect are the two classified fields. EBITDA / Pro Forma Basis allows Fact or Insufficient Information; Leverage / Liquidity Effect allows Fact or Directional Only.",
+    "q3": "Evidence (source and locator), then Risk Mechanic, then Credit Implication. The Risk Mechanic stage describes how the evidence affects business risk, revenue visibility, margin resilience, operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor alignment, PD, LGD or downstream credit work.",
+    "q4": "Consumers of the taxonomy are REF_CP-1A_03 (Transaction Summary), 04 (Business Description), 05 (Ownership Register), 06 (Operating Model), 07 (History/Timeline) and 08 (Credit Translation). Every captured fact must carry its credit relevance, or be marked [Insufficient Information] with the specific missing datapoint and why it matters.",
+    "q5": "Management quality means observable issuer-level behavior affecting creditor outcomes. Individuals are not evaluated: no employee performance, personal qualities, competence, motivation, leadership style or interpersonal behavior.",
+    "q6": "The handoff must serve CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6 (the method's handoff tags also cover CP-5, CP-5A and CP-6A). The four risk levels are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "CP-3C receives it, under the tag CP-2C-HANDOFF-CP-3C (sponsor willingness / LME behavior input).",
+    "q2": "As the method words it, the two fields are classified differently. EBITDA / Pro Forma Basis is Fact or Insufficient Information. Leverage / Liquidity Effect is Fact or Directional Only. So the allowed values for the pro forma EBITDA field are Fact and Insufficient Information.",
+    "q3": "The chain is Evidence (a specific source file, clause, table, figure or statement), then Risk Mechanic, then Credit Implication. The Risk Mechanic stage describes how the evidence affects business risk, revenue visibility, margin resilience, operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor alignment, PD, LGD or downstream credit work.",
+    "q4": "The business-fact taxonomy is consumed by sub-references 03 Transaction Summary, 04 Business Description, 05 Ownership Register, 06 Operating Model, 07 History/Timeline and 08 Credit Translation. Every captured fact must carry its credit relevance, or be marked [Insufficient Information] with the specific missing datapoint and why it matters. It may not stay a neutral description.",
+    "q5": "Management quality means observable issuer-level behavior that affects creditor outcomes. Individuals are not evaluated: no employee performance, personal qualities, competence, motivation, leadership style or interpersonal behavior. Names are used only to identify disclosed roles, ownership interests or governance functions.",
+    "q6": "The handoff serves CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6. The tag list adds CP-5A, CP-5 and CP-6A. The four permitted risk levels are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 3,
+   "read_bytes": 29823
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "CP-3C receives the sponsor willingness / LME behavior input; its tag is CP-2C-HANDOFF-CP-3C.",
+    "q2": "In T2D.6 (Acquisition / Period record), Leverage / Liquidity Effect is classified Fact or Directional Only, and EBITDA / Pro Forma Basis is classified Fact or Insufficient Information. The allowed values for pro forma EBITDA are therefore Fact and Insufficient Information.",
+    "q3": "Evidence (source plus locator), then Risk Mechanic, then Credit Implication. The Risk Mechanic stage describes how the evidence affects business risk, revenue visibility, margin resilience, operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor alignment, PD, LGD or downstream credit work.",
+    "q4": "The taxonomy is consumed by REF_CP-1A_03 Transaction Summary, 04 Business Description, 05 Ownership Register, 06 Operating Model, 07 History/Timeline and 08 Credit Translation. Every extracted fact must be translated to a creditor dimension (carry its credit relevance), or be marked [Insufficient Information] with the specific missing datapoint and why it matters, never left as a neutral description.",
+    "q5": "Management quality means observable issuer-level behavior affecting creditor outcomes. It does not evaluate individuals (no individual performance, personal qualities, competence, motivation, leadership style or interpersonal behavior).",
+    "q6": "The handoff must serve CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6 (with CP-5 and CP-5A as QA consumers). The four risk level values are Low, Medium, High and Insufficient Information."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 10,
+   "read_bytes": 90765
+  }
+ ]
+}

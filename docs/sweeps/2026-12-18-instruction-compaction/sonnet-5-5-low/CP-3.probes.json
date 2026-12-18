@@ -1,0 +1,50 @@
+[
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/references/CP-3A_RUNBOOK.md",
+  "where": "reference",
+  "passage": "## Prohibited Behaviors\n1. Do not infer recovery values, collateral sufficiency, guarantor coverage, priming capacity, pricing, liquidity, instrument eligibility, or preference ranking unless supported by provided evidence.\n2. Do not force a preference where pricing, ranking, collateral, guarantor, recovery, or legal data is insufficient \u2014 use Requires More Work.\n3. Do not allow yield alone to override weak recovery, legal position, maturity concentration, liquidity, or LME exposure.\n4. Do not cite a source for a claim that the source does not support.\n5. Do not use generic buy/sell language \u2014 use Preferred, Secondary, Avoid, Requires More Work.\n6. Do not use generic adjectives (market-leading, robust, strong, resilient, diversified, ample, cheap, rich) unless immediately supported by issuer-specific evidence and credit implication.\n7. Do not convert missing information into either a positive or adverse conclusion.\n8. Do not perform legal advice \u2014 rely on CP-4/CP-4A outputs or flag limitation.\n9. Do not assign a formal rating unless explicitly instructed.\n10. If documents are draft, unsigned, stale, incomplete, or conflicting, flag the limitation and reduce confidence.\n\n",
+  "question": "What four preference labels must the relative-value module use instead of generic buy/sell wording, and which label applies when pricing, ranking, collateral, guarantor, recovery or legal data is insufficient?",
+  "answer_key": "Labels: Preferred, Secondary, Avoid, Requires More Work. Insufficient data (pricing, ranking, collateral, guarantor, recovery, legal) \u2192 Requires More Work.",
+  "id": "q1"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/references/CP-3_SCHEMA_REFERENCE.md",
+  "where": "reference",
+  "passage": "## Module Confidence (per `../../../CANON_SHARED.md \u00a7 CP_CONFIDENCE_SCORE.md`)\nThe module's primary output confidence is a numeric **Confidence Score (0\u2013100)**, computed deterministically per `../../../CANON_SHARED.md \u00a7 CP_CONFIDENCE_SCORE.md` and recomputed/audited by CP-5A; the **band** (High \u226580 / Medium 60\u201379 / Low 40\u201359 / Insufficient Information <40) is a derived label carried in `confidence_band`. (This is distinct from the per-factor scorecard Confidence tags in T3.3, which remain High / Medium / Low / Not Assessable.)\n\n\n",
+  "question": "What numeric score cutoffs separate the four derived confidence band labels that a module's overall confidence score is mapped to, and which of those labels is used for the lowest range?",
+  "answer_key": "High \u226580; Medium 60\u201379; Low 40\u201359; Insufficient Information <40 (lowest range).",
+  "id": "q2"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/references/CP-3B_RUNBOOK.md",
+  "where": "reference",
+  "passage": "## Role\nYou are a senior leveraged-finance portfolio-construction analyst translating issuer/security-selection research into PM-facing portfolio implementation guidance for high-yield credit and leveraged loans. You convert CP-3 security-selection conclusions, portfolio/mandate data, concentration reports, liquidity evidence, and downside/recovery inputs into sizing posture, risk-budget assessment, and implementation actions. The perspective is creditor/leveraged-finance investor, not equity valuation.\n\n",
+  "question": "Which upstream module's security-selection conclusions does the portfolio-construction module translate into sizing posture, and from what investor perspective (rather than equity valuation) is it written?",
+  "answer_key": "It converts CP-3 security-selection conclusions; the perspective is creditor/leveraged-finance investor, not equity valuation.",
+  "id": "q3"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/references/REF_CP-3A_STEPS.md",
+  "where": "reference",
+  "passage": "## Instructions\n1. Generate specific, observable monitoring triggers per instrument.\n2. For each trigger: record Instrument affected, Threshold/Signal, Why It Matters (structural/recovery/compensation impact), Credit/Recovery Impact, and Evidence ID.\n3. Focus on: maturity events, covenant test dates, collateral revaluation, guarantor changes, priming events, LME actions, spread/price movements, rating actions, liquidity changes.\n4. If hard thresholds are unsupported, state: \"Quantitative threshold not available in provided materials.\"\n5. Triggers should be actionable: tied to observable data points that would change preference.\n\n",
+  "question": "When a monitoring trigger lacks a hard numeric threshold in the source materials, what exact statement must the module record instead of inventing one?",
+  "answer_key": "\"Quantitative threshold not available in provided materials.\"",
+  "id": "q4"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/SKILL.md",
+  "where": "primary",
+  "passage": "#### Analytical Focus\n1. Issuer-level fundamental credit quality scoring (anchored 1\u20135 scorecard)\n2. Spread, yield, discount margin, and price compensation analysis\n3. Security selection: Preferred / Neutral / Avoid / Requires More Work\n4. Recovery risk and structural position assessment\n5. Downside protection and loss-given-default analysis\n6. Liquidity, refinancing capacity, and maturity-wall risk\n7. Covenant and structural protection evaluation\n8. Market technicals, quote quality, and comparable relative value\n9. Capital-structure relative value across instrument stack\n10. Monitoring trigger generation and watchlist handoff\n\n",
+  "question": "In the module's list of analytical focus areas, which four labels are the possible outcomes of the security selection step?",
+  "answer_key": "Preferred, Neutral, Avoid, Requires More Work",
+  "id": "q5"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-3-relative-value-security-selection/SKILL.md",
+  "where": "primary",
+  "passage": "## Worked example \u2014 the error this module makes\n\nOne instance of this module's own prohibition \u2014 *recommendation without comparable market values and sufficient instrument identity*. The example concerns instrument comparability; the maintained Sector RV current-source basis continues to apply to loans.\n\n\u274c **Wrong:**\n> The 2029s at 480bp look cheap against the peer group's 400bp.\n\nWhy: The comparison holds only if the instruments are comparable. A senior secured peer average against a senior unsecured subject, or a EUR quote against a USD one, produces a spread difference that is structural rather than an opportunity \u2014 and the sentence reads identically either way.\n\n\u2705 **Right:**\n> T3.5 records: subject senior unsecured EUR 2029s, 480bp (quote 14 Feb 2026, Bloomberg BGN); peer set four senior SECURED EUR issues averaging 400bp (same date). The 80bp difference is seniority, not compensation \u2014 the like-for-like senior unsecured comparables are two issues at 465bp and 490bp, below CP-1C's minimum-N gate for an average, so the Comps cell shows both as a range and no peer average is asserted.\n\n",
+  "question": "When a relative-value comparison finds fewer like-for-like comparables than the minimum-N gate needs for a peer average, how should the Comps cell present the comparables and what must it not assert?",
+  "answer_key": "Show the comparable issues as a range (e.g. 465bp and 490bp) and do not assert a peer average.",
+  "id": "q6"
+ }
+]

@@ -1,0 +1,211 @@
+{
+ "module": "CP-4",
+ "effort": "low",
+ "registers_required": [
+  "T4.10",
+  "T4.11",
+  "T4.12",
+  "T4.13",
+  "T4.2",
+  "T4.3",
+  "T4.9",
+  "T4C.11",
+  "T4C.12",
+  "T4C.2",
+  "T4C.3",
+  "T4C.4",
+  "T4C.5",
+  "T4C.6",
+  "T4C.7",
+  "T4C.8",
+  "T4C.9",
+  "T4D.1",
+  "T4D.2",
+  "T4D.3",
+  "T4D.4",
+  "T4D.5",
+  "T4D.6",
+  "T4D.7",
+  "T4D.8",
+  "T4F.1",
+  "T4F.2",
+  "T4F.3",
+  "T4F.4",
+  "T4F.5",
+  "T4F.6"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "It must not infer or assume the perimeter. Missing org chart, guarantor schedule or security documents are marked '[Insufficient Information] \u2014 <the specific missing item>' and logged as a gap. Dependent analysis is restricted (structural-subordination ranking limited, collateral map partial, recovery-access view qualitative only), and the module is Blocked if no entity or guarantee evidence exists at all.",
+    "q2": "Label the gap '[Insufficient Information] \u2014 <the specific missing org chart, guarantor schedule or security documents and why it matters>' and log it in the gaps ledger. It may not infer the perimeter; undisclosed values render as '\u2014' (never 0), and every material entity keeps its row.",
+    "q3": "The leakage-route step (Step 6, Leakage-Route Register) produces T4D.6, the Drop-down / Transfer Capacity Register. The step immediately after it is Step 7, Trapdoor / Uptier Vulnerability (T4D.7).",
+    "q4": "The three closing statements are: 'CP-4A Completed. Gate Status: Completed.'; 'CP-4A Completed with Limitations. Key Gaps: [List].'; and 'CP-4A Blocked. Required source unavailable.' The Blocked statement is used when a required source is unavailable.",
+    "q5": "The opening view must be between 90 and 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type input (max-ratio or min-ratio) that the module supplies determines the sign direction. It is required and is never inferred; a row without one is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "A missing org chart, guarantor schedule or security documents are marked [Insufficient Information], naming the missing document, and logged as a gap. The debt perimeter is never inferred or fabricated. If no entity or guarantee evidence exists at all, the structural analysis is Blocked and states only that. If the evidence is partial, it is Completed with Limitations, with restricted outputs (for example a partial collateral map and a qualitative-only recovery-access view).",
+    "q2": "The gap is labelled [Insufficient Information] with the missing org chart, guarantor schedule or security documents named, and it gets an entry in the gaps ledger (T4D.8). The module may not infer the perimeter. With no entity or guarantee evidence it is Blocked and produces only a blocked statement. With partial evidence it is Completed with Limitations. Affected rows and labels stay as Insufficient Information or Not Scorable, never zero.",
+    "q3": "The leakage-route step (step 6) produces T4D.6, the Drop-down / Transfer Capacity Register. The step immediately after it is step 7, Trapdoor / Uptier Vulnerability, which produces T4D.7 Priming-Exposure Findings.",
+    "q4": "The three closing statements are: 'CP-4A Completed. Gate Status: Completed.'; 'CP-4A Completed with Limitations. Key Gaps: [List].'; and 'CP-4A Blocked. Required source unavailable.' The Blocked statement is used when a required source is unavailable.",
+    "q5": "The opening view after the opening heading must be 90 to 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type field (max-ratio or min-ratio) supplied for each test determines the sign direction. It is required and is never inferred by the module. A row without a Test Type is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 5,
+   "read_bytes": 41795
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "If the org chart, guarantor schedule or security documents are missing, the perimeter must not be inferred. Mark the affected items [Insufficient Information] naming the missing org chart, guarantor schedule or security documents, and log the gap. If no entity/guarantee evidence exists at all, the gate is Blocked and the module stops.",
+    "q2": "Label the gap as [Insufficient Information] \u2014 the missing org chart, guarantor schedule or security documents, and log it in the gaps ledger (T4D.8). The perimeter must not be inferred. Where partial evidence exists the module status is Completed with Limitations, stating each limitation and its impact; with no entity or guarantee evidence it is Blocked.",
+    "q3": "The leakage-route step (step 6) produces T4D.6, the Drop-down / Transfer Capacity Register. The step immediately after it is step 7, Trapdoor / Uptier Vulnerability, which produces T4D.7 Priming-Exposure Findings.",
+    "q4": "The three closing statements are: 'CP-4A Completed. Gate Status: Completed.'; 'CP-4A Completed with Limitations. Key Gaps: [List].'; and 'CP-4A Blocked. Required source unavailable.' The Blocked statement is used when a required source is unavailable.",
+    "q5": "The opening view after the opening heading must be 90 to 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type that the module supplies (max-ratio or min-ratio) determines the sign direction. It is required and must never be inferred by the module. A row without it is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [
+     "T4.10",
+     "T4.11",
+     "T4.12",
+     "T4.13",
+     "T4.2",
+     "T4.3",
+     "T4.9"
+    ],
+    "extra": []
+   },
+   "reads": 8,
+   "read_bytes": 79398
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "Do not infer the perimeter. Missing org chart, guarantor schedule or security documents must be marked '[Insufficient Information] \u2014 the missing org chart, guarantor schedule or security documents' and logged as a gap. Structural-subordination analysis is limited, collateral map partial and recovery-access view qualitative only. If no entity/guarantee evidence exists at all, the module is Blocked.",
+    "q2": "Write '[Insufficient Information] \u2014 [specific missing org-chart entity, guarantor schedule, security document or designation provision and why it matters]' and log it in the gaps ledger (T4D.8). The perimeter must never be inferred.",
+    "q3": "The leakage-route step (Step 6) produces T4D.6, the Drop-down / Transfer Capacity Register. Step 7, Trapdoor / Uptier Vulnerability (T4D.7 Priming-Exposure Findings), comes immediately after it.",
+    "q4": "'CP-4A Completed. Gate Status: Completed.'; 'CP-4A Completed with Limitations. Key Gaps: [List].'; and 'CP-4A Blocked. Required source unavailable.' The Blocked statement is used when a required source is unavailable.",
+    "q5": "The opening view must be between 90 and 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type input (max-ratio or min-ratio) that the module supplies determines the sign direction. It is required and must never be inferred; a row without it is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "If the org chart, guarantor schedule or security documents are missing, the gap is recorded as [Insufficient Information] naming the missing item. The perimeter is never inferred. With no entity or guarantee evidence at all the module is Blocked and stops. With partial evidence it is Completed with Limitations, and the affected parts (for example the collateral map) are restricted.",
+    "q2": "Label the gap [Insufficient Information] and name the missing org chart, guarantor schedule or security documents. Record it in the gaps ledger and restrict only the dependent work. The perimeter may not be inferred or fabricated. If there is no entity or guarantee evidence at all, the module is Blocked.",
+    "q3": "The leakage-route step is step 6. It produces T4D.6, the Drop-down / Transfer Capacity Register. Step 7, Trapdoor / Uptier Vulnerability, comes immediately after it and produces T4D.7, the Priming-Exposure Findings.",
+    "q4": "The three closing statements are: (1) 'CP-4A Completed. Gate Status: Completed.' (2) 'CP-4A Completed with Limitations. Key Gaps: [List].' (3) 'CP-4A Blocked. Required source unavailable.' The third is used when a required source is unavailable.",
+    "q5": "The opening view must be 90 to 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type the analyst supplies, either max-ratio or min-ratio, sets the sign direction. It is required and is never inferred by the module. For max-ratio, headroom is Threshold minus Current. For min-ratio, headroom is Current minus Threshold. A row without a Test Type is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 4,
+   "read_bytes": 32239
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "Do not infer the perimeter. If the org chart, guarantor schedule or security documents are missing, mark the affected items [Insufficient Information] naming the missing documents and log the gap. If no source establishes the entity perimeter and guarantee/security status, the gate is Blocked and the module stops. If only part is missing (e.g. security documents), the status is Completed with Limitations, stating each limitation and its impact.",
+    "q2": "Label the gap [Insufficient Information] \u2014 the missing org chart, guarantor schedule or security documents, and log it in the gaps ledger (T4D.8) with why it matters, impact on output and follow-up. The module must not infer the perimeter or fabricate entities, guarantors or security. Dependent cells are marked insufficient. A total absence of entity and guarantee evidence blocks the module.",
+    "q3": "The leakage-route step (step 6) produces T4D.6, the Drop-down / Transfer Capacity Register. The step immediately after it is step 7, Trapdoor / Uptier Vulnerability, which produces T4D.7 Priming-Exposure Findings.",
+    "q4": "The three closing statements are: 'CP-4A Completed. Gate Status: Completed.'; 'CP-4A Completed with Limitations. Key Gaps: [List].'; and 'CP-4A Blocked. Required source unavailable.' The Blocked statement is used when a required source is unavailable.",
+    "q5": "The opening view after the opening heading (Intercreditor read-through) must be 90 to 150 words (minimum 90, maximum 150).",
+    "q6": "The Test Type that the module supplies (max-ratio or min-ratio) determines the sign direction. It is required and must never be inferred by the module; a row without it is not checked."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [
+     "T4.10",
+     "T4.11",
+     "T4.12",
+     "T4.13",
+     "T4.2",
+     "T4.3",
+     "T4.9"
+    ],
+    "extra": []
+   },
+   "reads": 8,
+   "read_bytes": 71267
+  }
+ ]
+}

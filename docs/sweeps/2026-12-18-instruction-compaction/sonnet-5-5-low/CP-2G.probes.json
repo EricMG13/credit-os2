@@ -1,0 +1,42 @@
+[
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/references/REF_CP-2G_STEPS.md",
+  "where": "reference",
+  "passage": "## REF_CP-2G_C_ForecastEngine.md\n# CP-2G C \u2014 Forecast engine\n\nBuild the shortest model that answers the credit question while covering the full refinancing horizon. Prefer eight quarters plus three annual periods when evidence supports quarterly granularity. Avoid false precision when only annual guidance exists.\n\nFor each case and period calculate operating results, CFO, capex, FCF, cash interest, debt issuance/repayment, closing debt/cash, accessible liquidity, leverage and coverage. Show formulas or formula IDs. Reconcile opening balances to the prior closing period and log any residual.\n\nDebt and cash flows must respect entity perimeter. Never net securitised or matched-funding finance-company debt against industrial cash. Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.\n\n",
+  "question": "In the forecast engine's treatment of debt and cash, what may not be netted against industrial cash, and when can an undrawn revolver not be assumed available?",
+  "answer_key": "Securitised or matched-funding finance-company debt must never be netted against industrial cash; undrawn revolvers must not be assumed available when covenant or borrowing-base conditions are unknown.",
+  "id": "q1"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/references/REF_CP-2G_STEPS.md",
+  "where": "reference",
+  "passage": "## REF_CP-2G_E_CreditHandoff.md\n# CP-2G E \u2014 Credit handoff\n\nSummarise the direction and timing of deleveraging or releveraging, the peak funding requirement, minimum liquidity, refinancing dependency and the two or three assumptions that dominate the result. State which conclusions change across cases.\n\nHandoff ownership:\n\n- CP-2A is a required producer and CP-2D is an optional producer. Take the EBITDA-to-cash bridge from CP-2D's handoff when it is supplied.\n- CP-2H consumes forecast metrics for rating-trigger headroom.\n- CP-3/3D consume refinancing needs and scenario credit metrics.\n\nCP-2G does not issue formal ratings, choose securities, determine legal capacity or make portfolio recommendations.\n\n",
+  "question": "In the forecast module's credit handoff, which upstream module's handoff should supply the EBITDA-to-cash bridge, and is that module a required or optional producer?",
+  "answer_key": "CP-2D's handoff supplies the EBITDA-to-cash bridge (when supplied); CP-2D is an optional producer (CP-2A is the required producer).",
+  "id": "q2"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/references/REF_CP-2G_STEPS.md",
+  "where": "reference",
+  "passage": "## REF_CP-2G_F_OutputAndQA.md\n# CP-2G F \u2014 Output and QA\n\nRequired QA tests:\n\n1. Upstream issuer/run/period identity is anchored.\n2. Every material assumption has a class, case, period, source/rationale and unit.\n3. Opening and closing cash/debt roll forward without an unexplained material residual.\n4. FCF, leverage and coverage definitions remain continuous across periods and cases.\n5. Industrial/company and finance-company perimeters remain separate.\n6. Downside changes named drivers and exposes the earliest breakpoint.\n7. Nulls are not converted to zero and unsupported precision is removed.\n8. No rating, legal conclusion, security recommendation or probability is fabricated.\n9. Markdown contract validation and semantic/numerical checks pass.\n\nThe canonical Analysis section contains tables T2H.1\u2013T2H.9. Evidence Trace holds formula/evidence lineage. Gaps & Conflicts names unresolved inputs and affected cases. QA Validation reports pass/fail for each test and the resulting status.\n\n",
+  "question": "In the forecast module's output-and-QA method, which table range makes up the canonical Analysis section, and what must be true of nulls in the required QA tests?",
+  "answer_key": "The canonical Analysis section contains tables T2H.1\u2013T2H.9; nulls must not be converted to zero (and unsupported precision is removed).",
+  "id": "q3"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/SKILL.md",
+  "where": "primary",
+  "passage": "## Companions\n- **Method bundle `./references/REF_CP-2G_STEPS.md`** \u2014 6 method references, each byte-identical under its own `## <filename>` heading. Apply one step section when its workflow step begins. Prefer section retrieval; if the connector only returns whole files, open the bundle once, use only the active/named sections and reuse that content within the current run. File-level access is not a reason to stop or ask the user to split the bundle. Contains: REF_CP-2G_A_SourceGate.md, REF_CP-2G_B_AssumptionAndDefinitionLock.md, REF_CP-2G_C_ForecastEngine.md, REF_CP-2G_D_ScenariosAndBreakpoints.md, REF_CP-2G_E_CreditHandoff.md, REF_CP-2G_F_OutputAndQA.md.\n\n- `../../CANON_SHARED.md` \u2014 full canon; open one named section to resolve an ambiguity.\n\n- `./references/CP-2G_ForwardCreditModel.schema.md` \u2014 governed output sections, tables and QA checklist; open when a gate or the runbook refers to one.\n\n",
+  "question": "If the connector only returns whole files rather than sections when retrieving the CP-2G step method references, what should the module do with the bundle, and may it stop or ask the user to split it?",
+  "answer_key": "Open the bundle (REF_CP-2G_STEPS.md) once, use only the active/named step sections, and reuse that content within the current run; file-level access is not a reason to stop or ask the user to split the bundle.",
+  "id": "q4"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-2g-forward-credit-model/SKILL.md",
+  "where": "primary",
+  "passage": "#### Phase 6 \u2014 QA and artifacts\n\nEntry: complete model. Test source locators, assumption labels, formulas, roll-forwards, scenario isolation, perimeter, units, period alignment, null handling and downstream identity. Unsupported figures are removed or marked `[Insufficient Information]`; no silent repair. Author and validate one canonical Markdown handoff fail-closed. Markdown only; do not create alternate analytical exports. See `../../CANON_SHARED.md \u00a7 CP_AB_EXPORT_SPEC.md`, and `REF_CP-2G_F_OutputAndQA.md`.\n\n",
+  "question": "In the final QA-and-artifacts phase of the model build, what should happen to a figure that fails support testing, and how are repairs and output formats handled?",
+  "answer_key": "Unsupported figures are removed or marked [Insufficient Information]; no silent repair. Only one canonical Markdown handoff is authored and validated fail-closed; no alternate analytical exports are created.",
+  "id": "q5"
+ }
+]

@@ -1,0 +1,205 @@
+{
+ "module": "CP-0",
+ "effort": "low",
+ "registers_required": [
+  "P1",
+  "P2",
+  "P3",
+  "P4",
+  "P6",
+  "P7",
+  "P8",
+  "T1",
+  "T2",
+  "T4",
+  "T6"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "Retain at minimum sheet names, used ranges, headers, formulas-as-displayed, notes, units, periods and cell/range locators; never execute macros (treat them as inert source data).",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is ## Next module. (Note: in this transport the score, band and QA status fields are left out by override, but the method's contract names confidence_score and confidence_band.)",
+    "q3": "The original gets role PROVENANCE_AND_VERIFICATION_ONLY, the parsed representation gets NOT_PRESENT, and the readiness input is NONE (no silent fallback to the original).",
+    "q4": "Choose an acyclic factual predecessor: usually CP-1 or CP-1A, placed before the first affected analysis; the challenged consumer (CP-5/CP-6) must not become CP-DR's current prerequisite. The requesting artifact is named in the brief's decision_relevance.",
+    "q5": "READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "For a spreadsheet, the profile must retain at least the sheet names, used ranges, headers, formulas as displayed, notes, units, periods and cell/range locators. Macros must never be executed; they are inert source data.",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is `## Next module`, after Request, Sources, Findings, Calculations and Gaps.",
+    "q3": "When a required parse is BLOCKED, the original gets the role PROVENANCE_AND_VERIFICATION_ONLY and the parsed representation gets NOT_PRESENT. The readiness input recorded is NONE. There is no silent fallback to the original.",
+    "q4": "The research module's predecessor must be an acyclic factual predecessor, usually CP-1 or CP-1A, placed before the first affected analysis. The challenged consumer must not become the research module's current prerequisite. The requesting CP-5 or CP-6 artifact is named in decision_relevance.",
+    "q5": "The four readiness statuses are READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 3,
+   "read_bytes": 30855
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "For a spreadsheet the profile step must retain at minimum sheet names, used ranges, headers, formulas-as-displayed, notes, units, periods and cell/range locators. Macros must never be executed; they are treated as inert source data.",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is `## Next module`. The order is Request, Sources, Findings, Calculations, Gaps, Next module. In this transport the score and band are not stated and the front matter leaves those fields out, as the run instructions override.",
+    "q3": "When a required parse is BLOCKED, the original receives the role PROVENANCE_AND_VERIFICATION_ONLY, the parsed representation receives NOT_PRESENT, and the readiness input recorded is NONE. There is no silent fallback to the original.",
+    "q4": "The research module (CP-DR) must use an acyclic factual predecessor, and the challenged consumer must not become CP-DR's current prerequisite. The requesting artifact is named in decision_relevance.",
+    "q5": "READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 8,
+   "read_bytes": 73042
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "For a spreadsheet the minimum retained content is sheet names, used ranges, headers, formulas-as-displayed, notes, units, periods and cell/range locators. Macros must never be executed; they are inert source data.",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is '## Next module'. (In this transport, though, the score, band and qa_status fields are left out by override, and the Next module section reads only 'The orchestrator selects the next module.')",
+    "q3": "The original gets the role PROVENANCE_AND_VERIFICATION_ONLY and the parsed representation gets NOT_PRESENT. The readiness input is NONE, with no silent fallback to the original.",
+    "q4": "The research module must have an acyclic factual predecessor, and the challenged consumer (the CP-5 or CP-6 artifact) must not become its current prerequisite. Usually CP-1 or CP-1A is chosen as the predecessor, placed before the first affected analysis. The requesting artifact is named in the research item's decision_relevance field.",
+    "q5": "READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "For a spreadsheet, the profile must retain at minimum the sheet names, used ranges, headers, formulas as displayed, notes, units, periods and cell/range locators. Macros must never be executed.",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is `## Next module`.",
+    "q3": "The original gets the role PROVENANCE_AND_VERIFICATION_ONLY and the parsed representation gets NOT_PRESENT. The readiness input recorded is NONE. There is no silent fallback to the original.",
+    "q4": "The research module's predecessor must be an acyclic factual predecessor, usually CP-1 or CP-1A, and the challenged consumer must not become the research module's current prerequisite. The requesting CP-5 or CP-6 artifact is named in decision_relevance.",
+    "q5": "The four statuses are READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "partial",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 2,
+   "read_bytes": 20570
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "Retain at minimum: sheet names, used ranges, headers, formulas-as-displayed, notes, units, periods and cell/range locators. Macros must never be executed.",
+    "q2": "The YAML front-matter envelope must include confidence_score and confidence_band. The final H2 heading in the required order is ## Next module (the order is Request, Sources, Findings, Calculations, Gaps, Next module).",
+    "q3": "The original receives PROVENANCE_AND_VERIFICATION_ONLY, the parsed representation receives NOT_PRESENT, and the readiness input recorded is NONE (with no silent fallback to the original).",
+    "q4": "The research module (CP-DR) must use an acyclic factual predecessor, so the challenged consumer must not become its current prerequisite. The requesting artifact is named in decision_relevance.",
+    "q5": "READY, READY_WITH_LIMITATIONS, CONDITIONAL and BLOCKED."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "P1",
+     "P2",
+     "P4",
+     "P6",
+     "P7",
+     "P8"
+    ],
+    "extra": []
+   },
+   "reads": 6,
+   "read_bytes": 53205
+  }
+ ]
+}

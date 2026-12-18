@@ -1,0 +1,185 @@
+{
+ "module": "CP-3",
+ "effort": "low",
+ "registers_required": [
+  "T3.1",
+  "T3.3",
+  "T3.4",
+  "T3.5",
+  "T3.6",
+  "T3B.1",
+  "T3B.2",
+  "T3B.3",
+  "T3B.5",
+  "T3B.8",
+  "T3C.1",
+  "T3C.2",
+  "T3C.3",
+  "T3C.4",
+  "T3C.5",
+  "T3C.6",
+  "T3C.7",
+  "T3C.8",
+  "T3C.9"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "Preferred, Secondary, Avoid and Requires More Work. Requires More Work applies when pricing, ranking, collateral, guarantor, recovery or legal data is insufficient, and the module must not force a preference.",
+    "q2": "80 and above is High, 60 to 79 is Medium, 40 to 59 is Low, and below 40 is Insufficient Information. Insufficient Information is the label for the lowest range.",
+    "q3": "The portfolio-construction module translates the security-selection conclusions of the relative-value module (CP-3). It is written from the perspective of a creditor or leveraged-finance investor, not equity valuation.",
+    "q4": "It must record: \"Quantitative threshold not available in provided materials.\"",
+    "q5": "Preferred, Neutral, Avoid and Requires More Work.",
+    "q6": "The Comps cell shows the available like-for-like comparables as a range, for example the two issues at 465bp and 490bp. It must not assert a peer average, because the set is below the minimum-N gate."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "The labels are Preferred, Secondary, Avoid and Requires More Work. Requires More Work applies when pricing, ranking, collateral, guarantor, recovery or legal data is insufficient. No preference is forced in that case.",
+    "q2": "A score of 80 or more is High. 60 to 79 is Medium. 40 to 59 is Low. Below 40 is Insufficient Information, which is the label for the lowest range.",
+    "q3": "The portfolio-construction module (CP-3B) translates the security-selection conclusions of CP-3 into sizing posture. It is written from the perspective of a creditor or leveraged-finance investor, not equity valuation.",
+    "q4": "It must state: \"Quantitative threshold not available in provided materials.\" It then uses an observable qualitative signal and invents no number.",
+    "q5": "The four outcomes are Preferred, Neutral, Avoid and Requires More Work.",
+    "q6": "The Comps cell shows the available like-for-like comparables as a range, for example the two issues at 465bp and 490bp. It must not assert a peer average, because the set is below the minimum-N gate."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 5,
+   "read_bytes": 39442
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "Preferred | Secondary | Avoid | Requires More Work (the CP-3A instrument preference labels). Requires More Work applies when pricing, ranking, collateral, guarantor, recovery or legal data is insufficient.",
+    "q2": "High is 80 or above, Medium is 60 to 79, Low is 40 to 59, and Insufficient Information is below 40. Insufficient Information is the label for the lowest range.",
+    "q3": "The portfolio-fit and position-sizing phase translates the security-selection conclusions of the relative-value and security-selection module into sizing posture. It is written from a creditor or leveraged-finance investor perspective, not equity valuation.",
+    "q4": "\"Quantitative threshold not available in provided materials.\"",
+    "q5": "Preferred, Neutral, Avoid, Requires More Work.",
+    "q6": "I did not read the instruction that governs the Comps cell for fewer comparables than the minimum-N gate needs, so I cannot state it from the method text. The method does require comps to disclose seniority, maturity, currency, metric basis and pricing-source limitations. It also says index and aggregate rows must never be pooled into the loan-level peer sample."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "wrong"
+   },
+   "registers": {
+    "missed": [],
+    "extra": [
+     "T3B.7"
+    ]
+   },
+   "reads": 13,
+   "read_bytes": 112940
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "The four labels are Preferred, Secondary, Avoid and Requires More Work. Requires More Work applies when pricing, ranking, collateral, guarantor, recovery or legal data is insufficient. No preference is forced in that case.",
+    "q2": "High is 80 or above, Medium is 60 to 79, Low is 40 to 59, and Insufficient Information is below 40. Insufficient Information is the label for the lowest range.",
+    "q3": "The portfolio-construction module translates the security-selection conclusions of CP-3, the relative value and security selection module. It is written from a creditor and leveraged-finance investor perspective, not equity valuation.",
+    "q4": "It must record this exact statement: \"Quantitative threshold not available in provided materials.\"",
+    "q5": "The four outcomes are Preferred, Neutral, Avoid and Requires More Work.",
+    "q6": "The Comps cell shows the available like-for-like comparables as a range, for example the two issues at 465bp and 490bp. It must not assert a peer average, because the sample is below the minimum-N gate."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "The labels are Preferred, Secondary, Avoid and Requires More Work. Requires More Work applies when missing evidence prevents a decision-useful recommendation, including insufficient pricing, ranking, collateral, guarantor, recovery or legal data.",
+    "q2": "A score of 80 or more is High, 60 to 79 is Medium, 40 to 59 is Low, and below 40 is Insufficient Information. Insufficient Information is the label for the lowest range.",
+    "q3": "The portfolio-construction module (portfolio fit and position sizing) translates the security-selection conclusions of the relative-value module (CP-3) into sizing posture. It is written from the perspective of a creditor or leveraged-finance investor, not equity valuation.",
+    "q4": "Record exactly: \"Quantitative threshold not available in provided materials.\" Use observable qualitative signals in place of an invented number.",
+    "q5": "The four outcomes are Preferred, Neutral, Avoid and Requires More Work.",
+    "q6": "Show the like-for-like comparables individually as a range. Do not assert a peer average, because the set is below the minimum-N gate."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "partial",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 4,
+   "read_bytes": 29158
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "The preference labels are Preferred, Secondary, Avoid and Requires More Work. The overall CP-3 recommendation set uses Neutral where the instrument-preference set uses Secondary. When pricing, ranking, collateral, guarantor, recovery or legal data is insufficient, the label is Requires More Work. Recovery stays Insufficient Information rather than being inferred.",
+    "q2": "The confidence score maps to four bands: High at 80 or above, Medium at 60 to 79, Low at 40 to 59, and Insufficient Information below 40. Insufficient Information is the label for the lowest range.",
+    "q3": "The portfolio-fit and position-sizing phase (CP-3B) translates CP-3's security-selection conclusions into sizing posture. It is written from the creditor / leveraged-finance investor perspective, not equity valuation.",
+    "q4": "The module records the exact statement: \"Quantitative threshold not available in provided materials.\" It does not invent a number.",
+    "q5": "The four outcomes are Preferred, Neutral, Avoid and Requires More Work.",
+    "q6": "The method text I read does not state the minimum-N rule for the Comps cell, so this answer is an inference rather than a quotation. I would list the available like-for-like comparables individually, with seniority, maturity, currency and metric basis disclosed. The cell would not assert a peer average or median, and it would say the comparable count is below the minimum. Aggregate and index rows must not be pooled into the loan-level peer sample."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 12,
+   "read_bytes": 99744
+  }
+ ]
+}

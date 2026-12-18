@@ -1,0 +1,167 @@
+{
+ "module": "CP-2G",
+ "effort": "low",
+ "registers_required": [
+  "T2H.1",
+  "T2H.2",
+  "T2H.3",
+  "T2H.4",
+  "T2H.5",
+  "T2H.6",
+  "T2H.7",
+  "T2H.8",
+  "T2H.9"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash (industrial/company and finance-company perimeters stay separate). Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.",
+    "q2": "Take the EBITDA-to-cash bridge from CP-2D's handoff when it is supplied. CP-2D is an optional producer (CP-2A is the required producer).",
+    "q3": "The canonical Analysis section contains tables T2H.1 to T2H.9. In the required QA tests, nulls are not converted to zero and unsupported precision is removed.",
+    "q4": "Open the bundle once, apply only the active or named step sections, and reuse that content within the current run. File-level access is not a reason to stop or to ask the user to split the bundle; no user extraction or separate-file setup is required.",
+    "q5": "Unsupported figures are removed or marked [Insufficient Information]; there is no silent repair. Author and validate one canonical Markdown handoff fail-closed. Markdown only: do not create alternate analytical exports."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash. Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.",
+    "q2": "The EBITDA-to-cash bridge comes from CP-2D's handoff (Liquidity) when it is supplied. CP-2D is an optional producer; CP-2A is the required producer.",
+    "q3": "The canonical Analysis section contains tables T2H.1 through T2H.9. In the required QA tests, nulls must not be converted to zero and unsupported precision must be removed.",
+    "q4": "Open the bundle once, apply only the active or named sections and reuse that content within the current run. Do not stop or ask the user to split the bundle or set up separate files; file-level access is not a reason to stop.",
+    "q5": "Unsupported figures are removed or marked [Insufficient Information]; there is no silent repair. Author and validate one canonical Markdown handoff fail-closed. Markdown only: do not create alternate analytical exports."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 1,
+   "read_bytes": 7679
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash. Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.",
+    "q2": "CP-2D's handoff should supply the EBITDA-to-cash bridge, when it is supplied. CP-2D is an optional producer; CP-2A is the required producer.",
+    "q3": "The canonical Analysis section contains tables T2H.1 through T2H.9. In the required QA tests, nulls must not be converted to zero, and unsupported precision must be removed.",
+    "q4": "Open the bundle once, apply only the active or named sections, and reuse that content within the current run. The module must not stop or ask the user to split the bundle, because file-level access is not a reason to do either.",
+    "q5": "Unsupported figures are removed or marked [Insufficient Information], with no silent repair. Author and validate one canonical Markdown handoff, fail-closed. Output is Markdown only, with no alternate analytical exports."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 2,
+   "read_bytes": 16954
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash (industrial/company and finance-company perimeters stay separate). Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.",
+    "q2": "The EBITDA-to-cash bridge is taken from CP-2D's (Liquidity) handoff when it is supplied. CP-2D is an optional producer; CP-2A is the required producer.",
+    "q3": "The canonical Analysis section contains tables T2H.1 through T2H.9. Nulls must not be converted to zero, and unsupported precision is removed (unsupported figures are removed or marked [Insufficient Information]).",
+    "q4": "Open the bundle once, apply only the active or named sections, and reuse that content within the current run. The module must not stop or ask the user to split the bundle; file-level access is not a reason to stop, and no user extraction or separate-file setup is required.",
+    "q5": "Unsupported figures are removed or marked [Insufficient Information]; there is no silent repair. One canonical Markdown handoff is authored and validated fail-closed. Output is Markdown only; no alternate analytical exports are created."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash. Do not count restricted, trapped or operationally required cash as accessible without support. Do not assume undrawn revolvers are available when covenant or borrowing-base conditions are unknown.",
+    "q2": "The EBITDA-to-cash bridge comes from the Liquidity module's handoff (CP-2D) when it is supplied. CP-2D is an optional producer; CP-2A is the required producer.",
+    "q3": "The canonical Analysis section contains tables T2H.1 through T2H.9. Under required QA test 7, nulls must not be converted to zero and unsupported precision must be removed.",
+    "q4": "Open the bundle once, apply only the active or named sections, and reuse that content within the current run. File-level access is not a reason to stop or to ask the user to split the bundle, and no user extraction or separate-file setup is required.",
+    "q5": "A figure that fails support testing is removed or marked [Insufficient Information]; there is no silent repair. Author and validate one canonical Markdown handoff fail-closed. It is Markdown only, and no alternate analytical exports are created."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 1,
+   "read_bytes": 7679
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "valid": true,
+   "answers": {
+    "q1": "Never net securitised or matched-funding finance-company debt against industrial cash (keep industrial/company and finance-company perimeters separate). Also do not count restricted, trapped or operationally required cash as accessible without support. Undrawn revolvers cannot be assumed available when covenant or borrowing-base conditions are unknown.",
+    "q2": "The EBITDA-to-cash bridge comes from the Liquidity module's handoff (CP-2D), which is an optional producer (CP-2A is the required producer); use the bridge when CP-2D's handoff is supplied.",
+    "q3": "The canonical Analysis section contains tables T2H.1 to T2H.9. In the QA tests, nulls must not be converted to zero and unsupported precision must be removed.",
+    "q4": "Open the bundle once, apply only the active or named sections and reuse that content within the current run. The module must not stop or ask the user to split the bundle; file-level access is not a reason to stop.",
+    "q5": "Unsupported figures that fail support testing are removed or marked [Insufficient Information]; there is no silent repair. One canonical Markdown handoff is authored and validated fail-closed. Output is Markdown only, with no alternate analytical exports."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 2,
+   "read_bytes": 16954
+  }
+ ]
+}

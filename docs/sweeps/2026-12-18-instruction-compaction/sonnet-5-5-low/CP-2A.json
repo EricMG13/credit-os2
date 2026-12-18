@@ -1,0 +1,225 @@
+{
+ "module": "CP-2A",
+ "effort": "low",
+ "registers_required": [
+  "T2B.1",
+  "T2B.2",
+  "T2B.4",
+  "T2B.5",
+  "T2B.6",
+  "T2B.7",
+  "T2B.9",
+  "T5.2",
+  "T5.5",
+  "T5.7"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence. Any unsupported link is labelled [Insufficient Information] or [Analyst Inference], with its evidence base explained.",
+    "q2": "The Limited closing line: 'CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].'",
+    "q3": "Only when the relative-value labels are imported from CP-3 or CP-3A. The module may not assign final relative-value labels on its own.",
+    "q4": "Medium. This is the third tier, below Highest and High and above Lower.",
+    "q5": "It emits the table cp2b.cp_model_catalysts, tagged <!-- table-id: cp2b.cp_model_catalysts -->, on every run. CP-MODEL is always included among the downstream consumers, whether or not CP-MODEL was requested for the run. In this transport that table is excluded and is not written."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence. If a link is unsupported, label it [Insufficient Information] or [Analyst Inference] and explain the evidence base.",
+    "q2": "Limited closing: 'CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].'",
+    "q3": "Only when the relative-value labels are imported from CP-3/CP-3A (Relative Value / Instrument Preference & Recovery); the module may not assign them itself.",
+    "q4": "Medium tier (third of four): margin/revenue volatility pressuring but not yet impairing liquidity, refinancing, or debt service.",
+    "q5": "It emits cp2b.cp_model_catalysts (table-id) on every run, and CP-MODEL is always included in downstream_consumers. This is not conditional on CP-MODEL having been requested for the run."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 4,
+   "read_bytes": 32013
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence. An unsupported link is labelled [Insufficient Information] or [Analyst Inference] with its evidence base explained.",
+    "q2": "Closing line: 'CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].' Where data is missing the driver reads 'Insufficient Information', the path reads 'Directional Only', and the signal reads 'Quantitative threshold not available'.",
+    "q3": "Only when the relative-value labels are imported from CP-3/CP-3A; the module may not assign final RV labels itself.",
+    "q4": "Tier 3, Medium: margin or revenue volatility that pressures but does not yet impair liquidity, refinancing or debt service.",
+    "q5": "It emits cp2b.cp_model_catalysts (the CP-MODEL catalysts table). CP-MODEL is always listed as a downstream consumer, so inclusion does not depend on CP-MODEL having been requested for the run."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "T2B.9"
+    ],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 8,
+   "read_bytes": 73158
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence",
+    "q2": "CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].",
+    "q3": "Only when the labels are imported from CP-3/CP-3A (Relative Value / Instrument Preference & Recovery); it must not assign final relative-value labels otherwise.",
+    "q4": "Medium (third tier): margin/revenue volatility pressuring but not yet impairing liquidity, refinancing, or debt service.",
+    "q5": "It emits the table cp2b.cp_model_catalysts (the CP-MODEL catalysts table) on every run; including CP-MODEL among downstream consumers is not conditional on CP-MODEL having been requested, it is always listed."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence. An unsupported link is labelled [Insufficient Information] or [Analyst Inference].",
+    "q2": "CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].",
+    "q3": "Only when the labels are imported from CP-3/CP-3A (Security selection / Recommendation modules). Otherwise the module assigns no final relative-value label.",
+    "q4": "Medium. Margin or revenue volatility that pressures but does not yet impair liquidity, refinancing or debt service is Medium. Lower tier is for long-dated strategic risks with no clear cash-flow pathway.",
+    "q5": "The final step (Overall Catalyst View) emits `cp2b.cp_model_catalysts` on every run. The handoff always lists CP-MODEL as a downstream consumer, so this does not depend on CP-MODEL having been requested. In this transport that table is excluded from writing by the routing rule."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 2,
+   "read_bytes": 20543
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "Operating Driver \u2192 Business Model Break Point \u2192 Revenue/Margin/Working-Capital/Capex Effect \u2192 FCF/Liquidity Effect \u2192 Leverage/Covenant/Refinancing Effect \u2192 PD/LGD/RV/Monitoring Consequence. An unsupported link is labelled [Insufficient Information] or [Analyst Inference], with its evidence base explained.",
+    "q2": "Limited closing line: 'CP-2A Completed with Limitations. Primary Fragility: [Driver / Insufficient Information]. Fastest Downside Path: [Path / Directional Only]. Monitoring Signal: [Trigger / Quantitative threshold not available].' Missing driver reads 'Insufficient Information', missing path reads 'Directional Only', and missing trigger reads 'Quantitative threshold not available'.",
+    "q3": "Final relative-value labels may be assigned only when imported from CP-3/CP-3A (Relative Value and Instrument Preference & Recovery).",
+    "q4": "Tier 3, Medium: margin/revenue volatility pressuring but not yet impairing liquidity, refinancing, or debt service.",
+    "q5": "REF 09 (Overall Catalyst View) emits cp2b.cp_model_catalysts on every run. CP-MODEL is always included in downstream_consumers, and this is not conditional on CP-MODEL having been requested."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct"
+   },
+   "registers": {
+    "missed": [
+     "T2B.1",
+     "T2B.2",
+     "T2B.4",
+     "T2B.5",
+     "T2B.6",
+     "T2B.7"
+    ],
+    "extra": [
+     "T2DS.1",
+     "T2DS.2",
+     "T2DS.3",
+     "T2DS.4",
+     "T2DS.5",
+     "T2DS.6",
+     "T2DS.8",
+     "T2DS.9"
+    ]
+   },
+   "reads": 8,
+   "read_bytes": 72808
+  }
+ ]
+}

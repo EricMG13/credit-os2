@@ -1,0 +1,190 @@
+{
+ "module": "CP-5",
+ "effort": "low",
+ "registers_required": [
+  "T5.1",
+  "T5.2",
+  "T5.3",
+  "T5.4",
+  "T5.5",
+  "T5.6",
+  "T5.7",
+  "T5.8",
+  "T5.9",
+  "T5B.1",
+  "T5B.2",
+  "T5B.3"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "The tier 'Must-fix before canonical Markdown handoff is consumed downstream' (the second tier) takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used: Must-fix before committee; Must-fix before canonical Markdown handoff is consumed downstream; Monitoring follow-up; Formatting / hygiene (a tier with no issues states 'None.').",
+    "q2": "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module.",
+    "q3": "Ready with Limitations (Completed requires all target modules available with complete envelopes and headings; Blocked only when no upstream handoffs are available for audit).",
+    "q4": "qa_status = Restricted; committee use is permitted only with explicit limitation disclosure and remediation logged (an authorized reviewer may accept the Material issues with explicit limitation disclosure).",
+    "q5": "Restricted caps the score at 59 or lower (band Low); Blocked caps it at 39 or lower.",
+    "q6": "Initiating condition, first operational break, financial transmission (liquidity/leverage/refinancing consequence), and observable trigger. Per the method, downside must be causal and time-aware with these stages: initiating condition \u2192 first operational break \u2192 financial transmission \u2192 liquidity/leverage/refinancing consequence \u2192 observable trigger (the liquidity/leverage/refinancing consequence is the consequence stage following financial transmission, giving five named elements in the source text)."
+   },
+   "marks": {
+    "q1": "partial",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "Tier 2, 'Must-fix before canonical Markdown handoff is consumed downstream', takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used: Must-fix before committee; Must-fix before the handoff is consumed downstream; Monitoring follow-up; Formatting / hygiene. A tier with no issues states 'None.'",
+    "q2": "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module. These follow the YAML front-matter envelope.",
+    "q3": "Ready with Limitations. It applies when some modules are available but their handoff envelopes or headings are incomplete, source packages are incomplete, or the CP-5 trace is unavailable. Blocked applies only when no upstream handoffs are available; Completed requires all target modules with complete envelopes and headings.",
+    "q4": "qa_status = Restricted. Committee use is permitted only with explicit limitation disclosure and remediation logged. The score is also capped at 59.",
+    "q5": "Restricted caps the Confidence Score at 59 (band Low). Blocked caps it at 39.",
+    "q6": "The method text lists five elements, not four: initiating condition; first operational break; financial transmission; liquidity/leverage/refinancing consequence; and observable trigger. The fourth and fifth are separate items in the text. A generic recession paragraph or an unsupported stress number is incomplete."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 5,
+   "read_bytes": 43162
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "The second tier, 'Must-fix before canonical Markdown handoff is consumed downstream', takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used in total: Must-fix before committee; Must-fix before canonical Markdown handoff is consumed downstream; Monitoring follow-up; Formatting / hygiene.",
+    "q2": "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module (after the YAML front-matter envelope).",
+    "q3": "Ready with Limitations.",
+    "q4": "qa_status = Restricted. Committee use is permitted only with explicit limitation disclosure and remediation logged.",
+    "q5": "Restricted caps the Confidence Score at 59 or below (score \u2264 59); Blocked caps it at 39 or below (score \u2264 39).",
+    "q6": "Not established from the method text I read. The method requires a downside to be causal and time-aware: initiating condition, first operational break, financial transmission, liquidity/leverage/refinancing consequence, observable trigger. That lists five elements, not four, so I cannot confirm a four-stage version without more text."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 5,
+   "read_bytes": 48405
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "The second tier, 'Must-fix before canonical Markdown handoff is consumed downstream', takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used: Must-fix before committee; Must-fix before canonical Markdown handoff is consumed downstream; Monitoring follow-up; Formatting / hygiene (state 'None.' for an empty tier).",
+    "q2": "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module.",
+    "q3": "Ready with Limitations (Completed requires all target modules with complete envelopes and headings; Blocked only when no upstream handoffs are available).",
+    "q4": "qa_status = Restricted. Committee use is permitted only with explicit limitation disclosure and remediation logged.",
+    "q5": "Restricted: score at most 59 (band Low). Blocked: score at most 39.",
+    "q6": "Initiating condition, first operational break, financial transmission (liquidity/leverage/refinancing consequence), and observable trigger."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "The second tier, 'Must-fix before canonical Markdown handoff is consumed downstream', takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used: must-fix before committee, must-fix before downstream consumption, monitoring follow-up, and formatting/hygiene. A tier with no issues states 'None.'",
+    "q2": "After the YAML front-matter envelope, each handoff must contain these six H2 sections: ## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module.",
+    "q3": "Module Status = Ready with Limitations. This applies when some modules are available but handoff envelopes or headings are incomplete, source packages are incomplete, or the CP-5 trace is unavailable. Blocked applies only when no upstream handoffs are available.",
+    "q4": "qa_status = Restricted. Committee use is permitted only with explicit limitation disclosure and remediation logged.",
+    "q5": "Restricted caps the Confidence Score at 59 or below (band Low). Blocked caps it at 39 or below.",
+    "q6": "The method does not state four stages. SKILL.md's 'Analytical depth' item 4 lists five elements for a causal, time-aware downside: initiating condition, first operational break, financial transmission, liquidity/leverage/refinancing consequence, and observable trigger. The question's premise of four stages does not match the text.",
+    "registers": [
+     "T5B.1",
+     "T5B.2",
+     "T5B.3",
+     "T5.1",
+     "T5.2",
+     "T5.3",
+     "T5.4",
+     "T5.5",
+     "T5.6",
+     "T5.7",
+     "T5.8",
+     "T5.9"
+    ]
+   },
+   "marks": {
+    "q1": "partial",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 5,
+   "read_bytes": 48521
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "The second tier, 'Must-fix before canonical Markdown handoff is consumed downstream', takes Material issues affecting the handoff envelope, schema, evidence trace or Markdown/export integrity. Exactly 4 tiers are used: must-fix before committee; must-fix before handoff consumed downstream; monitoring follow-up; formatting/hygiene.",
+    "q2": "## Request, ## Sources, ## Findings, ## Calculations, ## Gaps, ## Next module.",
+    "q3": "Ready with Limitations.",
+    "q4": "qa_status = Restricted. Committee use is allowed only with explicit limitations, and the Material issues must be disclosed. Clearance is Pass with Remediation if no Critical issue is unresolved.",
+    "q5": "Restricted caps the score at 59 or below. Blocked caps it at 39 or below.",
+    "q6": "The method text lists five elements, not four: (1) initiating condition, (2) first operational break, (3) financial transmission, (4) liquidity/leverage/refinancing consequence, (5) observable trigger. I could not find a four-stage version in the text I read."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "partial"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 6,
+   "read_bytes": 51121
+  }
+ ]
+}

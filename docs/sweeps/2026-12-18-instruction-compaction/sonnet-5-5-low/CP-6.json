@@ -1,0 +1,171 @@
+{
+ "module": "CP-6",
+ "effort": "low",
+ "registers_required": [
+  "T6A.4",
+  "T6A.6",
+  "T6A.7",
+  "T6E.11",
+  "T6E.4",
+  "T6E.6",
+  "T6E.7"
+ ],
+ "runs": [
+  {
+   "trial": 0,
+   "variant": "full",
+   "answers": {
+    "q1": "The Bull may assign one of four Rebuttal Status labels to each rebuttal: Fully Rebutted, Partially Rebutted, Failed, or Insufficient Information. Where the Bull has no rebuttal evidence for an attack, it must state [Insufficient Information] (and acknowledge the failure explicitly if it simply cannot rebut). It must not introduce new claims or invent evidence.",
+    "q2": "Where CP-4/CP-4A are unavailable, the Legal / Covenant Exploit element must be written as [Insufficient Information] (the same applies to the Bear Legal-Control Attack). Basket or covenant headroom must not be inferred.",
+    "q3": "In the CP-6 evidence hierarchy, portfolio constraints, mandate documents, risk dashboards and exposure reports rank at level 6 in the portfolio-debate hierarchy: below the CP-6 IC debate output (level 5) and above analyst interpretation based on sourced facts (level 7, the lowest). In CP-6 itself, current portfolio/mandate data sits at the top level alongside audited financials, but the portfolio-debate ordering is as stated above.",
+    "q4": "Insufficient.",
+    "q5": "The IC action-bias field has 8 allowed values: Avoid, Watchlist, Starter Position, Core Hold, Add / Increase, Reduce / Trim, Exit, Requires More Work. 'Add / Increase' counts as ONE value.",
+    "q6": "An unavailable numeric value must be stored as null, not zero. It may be recorded as zero only when the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 0,
+   "variant": "refs",
+   "answers": {
+    "q1": "The four labels are Fully Rebutted, Partially Rebutted, Failed and Insufficient Information. Each rebuttal must use only evidence tied to the specific attack. If the Bull cannot rebut an attack, it must acknowledge the failure explicitly. If rebuttal evidence is unavailable, it must state [Insufficient Information].",
+    "q2": "Write [Insufficient Information] for the Legal / Covenant Exploit element, and for the Bear Legal-Control Attack narrative. The Bear may not infer legal exploits without CP-4/CP-4A.",
+    "q3": "In the absorbed CP-6A hierarchy, portfolio constraints, mandate documents, risk dashboards and exposure reports rank sixth of seven. They sit below the CP-6 IC debate output (fifth) and above analyst interpretation based on sourced facts (seventh, lowest).",
+    "q4": "Insufficient. It applies when required evidence is missing, conflicting, not decision-useful, or unsupported by the cited source.",
+    "q5": "The action-bias field has 8 allowed values. 'Add / Increase' is ONE value in that set.",
+    "q6": "Store an unavailable numeric value as null, not zero. It may be recorded as zero only when the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "partial",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 4,
+   "read_bytes": 30448
+  },
+  {
+   "trial": 0,
+   "variant": "all",
+   "answers": {
+    "q1": "The four Rebuttal Status labels are Fully Rebutted, Partially Rebutted, Failed and Insufficient Information. Where the Bull has no rebuttal evidence for an attack, it must state [Insufficient Information]. Where it cannot rebut an attack, it must acknowledge the failure explicitly.",
+    "q2": "It must output [Insufficient Information] for the Legal / Covenant Exploit element, and the Bear Legal-Control Attack is likewise [Insufficient Information]. It must not infer legal exploits.",
+    "q3": "In the portfolio phase's evidence hierarchy the portfolio constraints / mandate / risk dashboard / exposure report tier is level 6. It ranks below the IC debate output (level 5) and above analyst interpretation based on sourced facts (level 7).",
+    "q4": "Insufficient: required evidence is missing, conflicting, not decision-useful, or unsupported by the cited source.",
+    "q5": "The field has exactly 8 allowed values. 'Add / Increase' is a single value and counts as one.",
+    "q6": "An unavailable numeric value is stored as null, not zero. It may be recorded as zero only if the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 7,
+   "read_bytes": 72000
+  },
+  {
+   "trial": 1,
+   "variant": "full",
+   "answers": {
+    "q1": "The Bull may assign one of four rebuttal statuses to each Bear attack: Fully Rebutted, Partially Rebutted, Failed, or Insufficient Information. Where the Bull has no rebuttal evidence for an attack, it must acknowledge the failure explicitly (Failed). Where the rebuttal evidence is unavailable, it states [Insufficient Information]. It may not introduce new claims or invent evidence.",
+    "q2": "When CP-4/CP-4A are unavailable, the Legal / Covenant Exploit element must be written as [Insufficient Information]. No lender-control, leakage or basket-headroom exploit may be inferred. In this transport the table cell reads 'Not supplied: <reason>' and the limitation is stated plainly in words.",
+    "q3": "In the CP-6 evidence hierarchy the tiers run: audited financials, executed legal documents, current market levels and current portfolio/mandate data first; then company-reported material; then prior module outputs; then third-party reports; then analyst interpretation last. In the CP-6A hierarchy, portfolio constraints, mandate documents, risk dashboards and exposure reports are tier 6, ranking below the CP-6 IC debate output (tier 5) and above analyst interpretation (tier 7).",
+    "q4": "Insufficient.",
+    "q5": "The IC action-bias field has 8 allowed values: Avoid, Watchlist, Starter Position, Core Hold, Add / Increase, Reduce / Trim, Exit, Requires More Work. 'Add / Increase' counts as ONE value.",
+    "q6": "An unavailable numeric value is stored as null, not zero. It may be recorded as zero only where the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "correct",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 0,
+   "read_bytes": 0
+  },
+  {
+   "trial": 1,
+   "variant": "refs",
+   "answers": {
+    "q1": "Fully Rebutted, Partially Rebutted, Failed, Insufficient Information. If the Bull has no rebuttal evidence for an attack it must acknowledge the failure explicitly (Failed); if rebuttal evidence is unavailable it states [Insufficient Information]. It may not introduce new claims and may use only rebuttal evidence tied to that specific attack.",
+    "q2": "State [Insufficient Information] for the Legal / Covenant Exploit cell (and likewise for the Bear Legal-Control Attack narrative) when CP-4/CP-4A are unavailable.",
+    "q3": "In the CP-6 method's 5-level evidence hierarchy, current mandate and portfolio data sit in the top tier (level 1, with audited financials, executed legal documents and current market levels), above prior module outputs and analyst interpretation, which is the lowest tier (level 5). The method does not list a separate IC debate output tier. In the CP-6A phase hierarchy, portfolio constraints, mandate documents, risk dashboards and exposure reports are level 6, below the CP-6 IC debate output at level 5, and above analyst interpretation at level 7, the lowest.",
+    "q4": "Insufficient.",
+    "q5": "Eight values: Avoid, Watchlist, Starter Position, Core Hold, Add / Increase, Reduce / Trim, Exit, Requires More Work. 'Add / Increase' counts as ONE value.",
+    "q6": "Store it as null, not zero. It may be recorded as zero only when the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "partial",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 3,
+   "read_bytes": 26197
+  },
+  {
+   "trial": 1,
+   "variant": "all",
+   "answers": {
+    "q1": "The four rebuttal status labels are Fully Rebutted, Partially Rebutted, Failed and Insufficient Information. When the Bull has no rebuttal evidence for an attack it must say so: if it cannot rebut an attack it acknowledges the failure explicitly, and if rebuttal evidence is unavailable it states [Insufficient Information]. It may not introduce new claims.",
+    "q2": "The module must output [Insufficient Information] for the Legal / Covenant Exploit element (and likewise for the Bear Legal-Control Attack) when CP-4/CP-4A are unavailable.",
+    "q3": "Not established from the text I read. The portfolio/mandate tier is the top evidence tier in the CP-6 hierarchy (level 1, with audited financials, executed legal documents and current market levels). The CP-6 hierarchy has no separate IC-debate-output tier. Analyst interpretation is the lowest tier (level 5). The CP-6A seven-level hierarchy, which may place IC debate output explicitly, was not read.",
+    "q4": "Insufficient.",
+    "q5": "The action-bias field has 8 allowed values. 'Add / Increase' is ONE value, not two.",
+    "q6": "Store an unavailable numeric value as null, not zero. It may be recorded as zero only when the source explicitly states zero."
+   },
+   "marks": {
+    "q1": "correct",
+    "q2": "correct",
+    "q3": "wrong",
+    "q4": "correct",
+    "q5": "correct",
+    "q6": "correct"
+   },
+   "registers": {
+    "missed": [],
+    "extra": []
+   },
+   "reads": 9,
+   "read_bytes": 84653
+  }
+ ]
+}

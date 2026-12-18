@@ -1,0 +1,50 @@
+[
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6_STEPS.md",
+  "where": "reference",
+  "passage": "## Instructions\n1. Respond directly to each Bear attack using **only rebuttal evidence tied to the specific attack**.\n2. For each Bear attack, provide:\n   - Bull rebuttal evidence (source, metric, mechanic)\n   - Why the rebuttal mitigates the Bear's identified fragility vector\n   - Rebuttal Status: **Fully Rebutted** / **Partially Rebutted** / **Failed** / **Insufficient Information**\n3. Do not introduce new claims \u2014 only rebut existing Bear attacks.\n4. If Bull cannot rebut a Bear attack \u2192 acknowledge the failure explicitly.\n5. If evidence for rebuttal is unavailable \u2192 state [Insufficient Information].\n\n",
+  "question": "In the Bull's response step to the Bear's attacks, what four status labels may the Bull assign to each rebuttal, and what must it do when it has no rebuttal evidence for an attack?",
+  "answer_key": "Statuses: Fully Rebutted, Partially Rebutted, Failed, Insufficient Information. If rebuttal evidence is unavailable, state [Insufficient Information] (and if Bull cannot rebut an attack, explicitly acknowledge the failure); no new claims may be introduced.",
+  "id": "q1"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6_STEPS.md",
+  "where": "reference",
+  "passage": "## Instructions\n1. Attack the Bull's **exact 3 claims** using a cross-examination table.\n2. For each Bull claim attacked, provide:\n   - Bear Counter-Evidence (specific source, metric, module)\n   - Fragility Vector (stress-transmission mechanism)\n   - Legal / Covenant Exploit (from CP-4/CP-4A; if unavailable \u2192 [Insufficient Information])\n   - Risk Mechanic (how Bear evidence undermines Bull claim)\n   - Credit Implication (from 13-value set)\n   - What Would Prove Bear Wrong (falsifiability test)\n3. After the table, provide:\n   - **Bear Zero-Bound Path:** Attempt the full chain: [Operating Stress] \u2192 [EBITDA/FCF Impact] \u2192 [Liquidity/Leverage Result] \u2192 [Legal/Refinancing Consequence] \u2192 [Credit Outcome]. If chain cannot be completed \u2192 state which link is missing.\n   - **Bear Legal-Control Attack:** Test lender-control weakening via EBITDA add-backs, ratio debt, incremental facilities, restricted payments, unrestricted subsidiaries, asset transfers, collateral release, priming debt, uptier flexibility, amendment thresholds. If CP-4/CP-4A unavailable \u2192 [Insufficient Information].\n   - **Bear Conclusion:** Summary of Bear case strength.\n\n",
+  "question": "In the Bear case cross-examination, what must the module output for the Legal / Covenant Exploit element when the legal modules CP-4/CP-4A are unavailable?",
+  "answer_key": "It must output [Insufficient Information] for the Legal / Covenant Exploit (and likewise for the Bear Legal-Control Attack).",
+  "id": "q2"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6A_STEPS.md",
+  "where": "reference",
+  "passage": "## Evidence Hierarchy (highest \u2192 lowest)\n1. Current market data (spreads, yields, prices, DM, trading levels) from dated, sourced pricing runs or broker sheets\n2. CP-3 / CP-3A / CP-3B RV and portfolio-fit outputs citing underlying market data and peer comparables\n3. CP-2A / CP-2D / CP-2E downside, liquidity, and macro outputs with source-supported stress scenarios\n4. CP-4 / CP-4A legal / covenant outputs citing governing documents\n5. CP-6 IC debate output with evidence-based action bias\n6. Portfolio constraints, mandate documents, risk dashboards, exposure reports\n7. Analyst interpretation based on sourced facts\n\n",
+  "question": "When weighing conflicting evidence, where does the portfolio-constraints/mandate/risk-dashboard/exposure-report tier rank relative to the IC debate output and to the analyst-interpretation tier?",
+  "answer_key": "It ranks sixth: below the CP-6 IC debate output (fifth) and above analyst interpretation based on sourced facts (seventh, lowest).",
+  "id": "q3"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/references/REF_CP-6_STEPS.md",
+  "where": "reference",
+  "passage": "## Evidence Quality Labels (4)\n- **Strong:** Directly supported by audited financials, executed legal documents, current market data, mandate/exposure data, or source-backed module output.\n- **Moderate:** Supported by company-reported data, management reporting, lender materials, or source-backed module analysis with limitations.\n- **Weak:** Partial, stale, draft, incomplete, unaudited, non-comparable, or provisional evidence.\n- **Insufficient:** Required evidence missing, conflicting, not decision-useful, or unsupported by cited source.\n\n",
+  "question": "Under the module's evidence quality labelling scheme, which label applies when required evidence is missing, conflicting, not decision-useful, or unsupported by the cited source?",
+  "answer_key": "Insufficient",
+  "id": "q4"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/SKILL.md",
+  "where": "primary",
+  "passage": "#### IC Action Bias (8 values)\nAvoid | Watchlist | Starter Position | Core Hold | Add / Increase | Reduce / Trim | Exit | Requires More Work\n*NOTE: \"Add / Increase\" is ONE value.*\n\n> **Load `REF_CP-6_ScoringAndBias.md`** for the authoritative adjudication rules: action-bias definitions, the 13-value credit-implication set, evidence hierarchy and quality labels, the Chair decision rules, the final-bias guardrails, the 9-dimension Chair scoring rubric, and the debate-winner definitions. Apply them to Step 6 weighting, Step 7 resolution, and Step 8 action-bias determination.\n\n",
+  "question": "How many allowed values does the final committee action-bias field have, and how is the 'Add / Increase' option to be counted within that set?",
+  "answer_key": "Eight values; 'Add / Increase' counts as one single value (not two).",
+  "id": "q5"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-6-ic-debate-challenge/SKILL.md",
+  "where": "primary",
+  "passage": "#### Prohibited Behaviors\n1. Do not fabricate metrics, market levels, legal capacity, sponsor behavior, recovery values, liquidity runway, covenant headroom, or portfolio constraints.\n2. Do not allow the Bull to claim resilience without a source-supported cash-flow mechanic.\n3. Do not allow the Bear to claim fragility without a source-supported stress-transmission mechanic.\n4. Do not allow the Chair to split the difference where evidence favors one side.\n5. Do not cite a module for a claim that the module does not explicitly support.\n6. Do not use unsupported optimism, TAM language, sector growth, valuation upside, or generic resilience (Bull).\n7. Missing evidence reduces conviction; it does not automatically prove either side.\n8. Do not score a dimension if both sides lack evidence; mark [Insufficient Information].\n9. Store unavailable numeric values as null in machine-readable exports, not zero, unless the source explicitly states zero.\n\n",
+  "question": "In machine-readable exports, how should a numeric value that is unavailable be stored, and under what single condition may it be recorded as zero instead?",
+  "answer_key": "Store it as null, not zero; zero is allowed only if the source explicitly states zero.",
+  "id": "q6"
+ }
+]

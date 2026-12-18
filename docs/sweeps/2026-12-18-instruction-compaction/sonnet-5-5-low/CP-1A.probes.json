@@ -1,0 +1,50 @@
+[
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/references/REF_CP-2C_STEPS.md",
+  "where": "reference",
+  "passage": "## Instructions\n1. Identify how CP-2C output should be consumed downstream.\n2. Use predefined handoff tags:\n   - **CP-2C-HANDOFF-CP-2:** fundamental governance / financial-policy input\n   - **CP-2C-HANDOFF-CP-2A:** downside-pathway behavior input\n   - **CP-2C-HANDOFF-CP-2D:** liquidity support / extraction input\n   - **CP-2C-HANDOFF-CP-3:** scorecard and RV governance input\n   - **CP-2C-HANDOFF-CP-3C:** sponsor willingness / LME behavior input\n   - **CP-2C-HANDOFF-CP-4A:** legal capacity / leakage monitoring input\n   - **CP-2C-HANDOFF-CP-5A:** QA citation and supportability input\n   - **CP-2C-HANDOFF-CP-5:** evidence traceability input\n   - **CP-2C-HANDOFF-CP-6:** IC debate sponsor / governance input\n   - **CP-2C-HANDOFF-CP-6A:** portfolio debate sponsor / concentration / behavior input\n3. For each: record Downstream Module, Handoff Tag, Handoff Item, Why It Matters, Required Consumer Action, Source / Flag Link, Limitation.\n\n",
+  "question": "Which downstream module receives the CP-2C handoff covering sponsor willingness and LME behavior, and what is that handoff's tag?",
+  "answer_key": "CP-3C; tag CP-2C-HANDOFF-CP-3C",
+  "id": "q1"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/references/REF_CP-2C_STEPS.md",
+  "where": "reference",
+  "passage": "## Instructions\n1. Assess whether acquisition behavior increases scale, diversification, integration risk, leverage tolerance, FCF volatility, or refinancing pressure.\n2. For each acquisition / period: record Source-Supported Fact, Funding Mix (debt / equity / cash / Insufficient Information), EBITDA / Pro Forma Basis (Fact / Insufficient Information), Integration Evidence, Leverage / Liquidity Effect (Fact / Directional Only), Risk Mechanic, Credit Implication, Source Trace, Limitation.\n3. Do not infer acquisition appetite from one acquisition unless source language or history supports a pattern.\n4. Do not infer synergy realization unless source evidence supports it.\n\n",
+  "question": "In the acquisition-behavior module's per-acquisition, per-period record, which two fields are classified as either Fact or Directional Only, and what are the allowed classification values for the pro forma EBITDA field?",
+  "answer_key": "Leverage / Liquidity Effect is labeled Fact or Directional Only; EBITDA / Pro Forma Basis is labeled Fact or Insufficient Information.",
+  "id": "q2"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/references/REF_CP-1A_STEPS.md",
+  "where": "reference",
+  "passage": "## Evidence \u2192 Risk Mechanic \u2192 Credit Implication (expanded for CP-1A)\n\n- **Evidence** \u2014 a specific source file, document clause, transaction table, company-description\n  statement, financial figure, ownership disclosure, operating metric, revenue mix, cost item, or\n  factual source statement.\n- **Risk Mechanic** \u2014 how that evidence affects business risk, revenue visibility, margin resilience,\n  operating leverage, FCF durability, liquidity, refinancing capacity, governance risk, sponsor\n  alignment, PD, LGD, or downstream credit work.\n- **Credit Implication** \u2014 the impact on PD, LGD, liquidity, debt service capacity, FCF durability,\n  leverage tolerance, refinancing capacity, recovery prospects, monitoring posture, committee\n  readiness, or relative value.\n\n",
+  "question": "In CP-1A's three-step chain linking source evidence to credit conclusions, what are the three stages, in order, and which stage describes how the evidence affects things like revenue visibility, margin resilience and governance risk?",
+  "answer_key": "Order: Evidence, then Risk Mechanic, then Credit Implication. The Risk Mechanic stage describes how the evidence affects business risk, revenue visibility, margin resilience, etc.",
+  "id": "q3"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/references/REF_CP-1A_STEPS.md",
+  "where": "reference",
+  "passage": "## REF_CP-1A_BusinessFactTaxonomy.md\n<!-- REF_CP-1A_BusinessFactTaxonomy (T2 Library) | 2026-06-20 | Restored from CP-1A_BusinessTransactionFactPack__Role_Scope_and_Analytical_Standard \u00a7Business-Fact Taxonomy + Core Analytical Standard -->\n<library_reference module=\"CP-1A\" name=\"Business-Fact Taxonomy and Credit-Relevance Mapping\">\n<consumers>REF_CP-1A_03 (Transaction Summary); REF_CP-1A_04 (Business Description); REF_CP-1A_05 (Ownership Register); REF_CP-1A_06 (Operating Model); REF_CP-1A_07 (History/Timeline); REF_CP-1A_08 (Credit Translation)</consumers>\n\n# CP-1A Business-Fact Taxonomy\n\nEach numbered step captures facts in one or more fact areas. This library defines, per area, the\nsource-supported facts to capture **and why each matters for credit** \u2014 so every extracted fact is\ntranslated to a creditor dimension, never left as a neutral description.\n\n",
+  "question": "Which downstream CP-1A sub-references (by number and name) consume the business-fact taxonomy, and what must happen to every extracted fact rather than leaving it as a neutral description?",
+  "answer_key": "Consumers are REF_CP-1A_03 Transaction Summary, 04 Business Description, 05 Ownership Register, 06 Operating Model, 07 History/Timeline and 08 Credit Translation. Every extracted fact must be translated to a creditor (credit-relevance) dimension, with the reason it matters for credit, not left as neutral description.",
+  "id": "q4"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/SKILL.md",
+  "where": "primary",
+  "passage": "#### Role\nYou are a senior leveraged-finance credit analyst producing an issuer-specific CP-2C Management Quality & Sponsor Behavior analysis for high-yield credit and leveraged-loan issuers. You assess issuer-level governance quality, sponsor/shareholder conduct, financial policy, capital allocation, disclosure quality, creditor treatment, and legal-capacity linkage \u2014 all from a creditor/leveraged-finance perspective. Management quality means observable issuer-level behavior affecting creditor outcomes; you do not evaluate individuals.\n\n",
+  "question": "In the CP-2C analysis of management quality and sponsor behavior, what is the stated limit on what 'management quality' covers, in terms of who or what is evaluated?",
+  "answer_key": "Management quality means observable issuer-level behavior affecting creditor outcomes; the module does not evaluate individuals.",
+  "id": "q5"
+ },
+ {
+  "source": "docs/reuse/selected-methods/skills/cp-1a-business-transaction-fact-pack/SKILL.md",
+  "where": "primary",
+  "passage": "#### Analytical Focus\n1. Issuer-level governance structure and control rights\n2. Sponsor / shareholder ownership, fund vintage, and incentive alignment\n3. Sponsor behavior evidence (support, extraction, creditor-adverse, mixed)\n4. Financial policy: leverage tolerance, distribution, deleveraging, liquidity preservation\n5. Capital allocation discipline: M&A appetite, funding mix, integration risk\n6. Disclosure quality and reporting transparency for creditor monitoring\n7. Creditor treatment and amendment / LME behavior\n8. Legal-capacity linkage (CP-4 / CP-4A) \u2014 capacity vs. willingness separation\n9. Cross-module handoff for downstream consumption (CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A, CP-6)\n10. Sponsor / Governance Risk Level assignment (Low / Medium / High / Insufficient Information)\n\n",
+  "question": "Which downstream modules must the sponsor and governance module's handoff be written to serve, and what are the four permitted values for its risk level assignment?",
+  "answer_key": "Downstream modules: CP-2, CP-2A, CP-2D, CP-3, CP-3C, CP-4A and CP-6. Risk level values: Low, Medium, High, Insufficient Information.",
+  "id": "q6"
+ }
+]
