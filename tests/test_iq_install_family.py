@@ -100,6 +100,7 @@ _INK_11 = [
     ("g", False, [_META_TRIGGER, *_UPPER_TYPE], NTB),
     ("h", True, [_VIEW, *_UPPER_TYPE], NTB),
 ]
+_FSR = ("first", "statements", "reason")
 _REFUSALS = [
     pytest.param(first, statements, reason, id=f"{row}-{case}")
     for row, cases in (("INK-3", _INK_3), ("INK-4", _INK_4), ("INK-5", _INK_5), ("INK-11", _INK_11))
@@ -114,6 +115,8 @@ def _plant(live, first, statements):
 
 
 _A = "CREATE TABLE probe_a (x)"
+_PT = "CREATE TRIGGER {}probe_t AFTER INSERT ON {} BEGIN SELECT 1; END"
+_ABS = ("CREATE TABLE abs(x)", "CREATE TABLE sqlitex AS SELECT x FROM abs WHERE abs(x)")
 _UNBUILDABLE = [
     pytest.param(name, version, ddl, id=case)
     for case, name, version, ddl in (
@@ -125,27 +128,25 @@ _UNBUILDABLE = [
         ("view", "probe", 1, (_A, "CREATE VIEW probe_v AS SELECT 1")),
         ("insert", "probe", 1, (_A, "INSERT INTO probe_a VALUES (1)")),
         ("drop", "probe", 1, (_A, "DROP TABLE probe_a")),
-        (
-            "trigger-on-meta",
-            "probe",
-            1,
-            (_A, "CREATE TRIGGER probe_t AFTER INSERT ON meta BEGIN SELECT 1; END"),
-        ),
+        ("trigger-on-meta", "probe", 1, (_A, _PT.format("", "meta"))),
         ("index-on-a-foreign-table", "probe", 1, (_A, "CREATE INDEX probe_i ON elsewhere(x)")),
         ("index-and-no-table", "probe", 1, ("CREATE INDEX probe_i ON probe_a(x)",)),
         ("temp-table", "probe", 1, ("CREATE TABLE temp.probe_x (a)",)),
-        (
-            "temp-trigger",
-            "probe",
-            1,
-            (_A, "CREATE TRIGGER temp.probe_t AFTER INSERT ON probe_a BEGIN SELECT 1; END"),
-        ),
+        ("temp-trigger", "probe", 1, (_A, _PT.format("temp.", "probe_a"))),
         ("duplicate-if-not-exists", "probe", 1, (_A, "CREATE TABLE IF NOT EXISTS probe_a (x)")),
         ("table-as-select", "probe", 1, ("CREATE TABLE probe_y AS SELECT 1",)),
         ("ctas-comment", "probe", 1, ("CREATE TABLE probe_y AS/**/SELECT 1",)),
         ("ctas-line-comment", "probe", 1, ("CREATE TABLE probe_y AS -- c\nSELECT 1",)),
         ("ctas-with", "probe", 1, ("CREATE TABLE probe_y AS/**/WITH c AS (SELECT 1) SELECT 1",)),
         ("upper-case-table", "probe", 1, ("CREATE TABLE Probe_Items (x)",)),
+        ("ctas-in-where", "probe", 1, ("CREATE TABLE abs AS SELECT 1 AS x WHERE abs(x)",)),
+        (
+            "ctas-trailing-comment",
+            "probe",
+            1,
+            ("CREATE TABLE probe_t AS SELECT 1 AS x -- probe_t(x)",),
+        ),
+        ("ctas-after-abs-table", "probe", 1, _ABS),
         ("slice-0-table-name", "probe", 1, ("CREATE TABLE inputs (x)",)),
         ("slice-0-index-name", "probe", 1, (_A, "CREATE INDEX one_review ON probe_a(x)")),
     )
@@ -173,6 +174,11 @@ _BUILDS = {
     "thesis": lambda: _traced(_I("thesis").create_tables),
     "check-text": lambda: ("CREATE TABLE probe_t (kind TEXT CHECK (kind <> 'as select'))",),
     "default-text": lambda: ("CREATE TABLE probe_t (x TEXT DEFAULT 'kept as values')",),
+    "sqlite-prefix": lambda: ("CREATE TABLE sqlitefiles (x)",),
+    "sqlite-prefix-after": lambda: (_A, "CREATE TABLE sqlitefiles (x)"),
+    "if-not-exists": lambda: ("CREATE TABLE IF NOT EXISTS probe_a (x)",),
+    "main-schema": lambda: ("CREATE TABLE main.probe_a (x)",),
+    "double-space": lambda: ("CREATE TABLE  probe_a (x)",),
     "comment-text": lambda: ("CREATE TABLE probe_t (x TEXT -- stored AS VALUES\n)",),
 }
 
@@ -234,30 +240,21 @@ def test_a_family_installed_by_hand_is_accepted(install, live):
     assert _check(install, live, probe()) is True
 
 
-@pytest.mark.parametrize(
-    ("first", "statements", "reason"), [p for p in _REFUSALS if p.id.startswith("INK-3")]
-)
+@pytest.mark.parametrize(_FSR, [p for p in _REFUSALS if p.id.startswith("INK-3")])
 def test_a_partial_family_is_refused(install, live, first, statements, reason):
     _plant(live, first, statements)
-
     assert _refusal(install, live) == reason
 
 
-@pytest.mark.parametrize(
-    ("first", "statements", "reason"), [p for p in _REFUSALS if p.id.startswith("INK-4")]
-)
+@pytest.mark.parametrize(_FSR, [p for p in _REFUSALS if p.id.startswith("INK-4")])
 def test_another_version_is_refused(install, live, first, statements, reason):
     _plant(live, first, statements)
-
     assert _refusal(install, live) == reason
 
 
-@pytest.mark.parametrize(
-    ("first", "statements", "reason"), [p for p in _REFUSALS if p.id.startswith("INK-5")]
-)
+@pytest.mark.parametrize(_FSR, [p for p in _REFUSALS if p.id.startswith("INK-5")])
 def test_another_hash_is_refused(install, live, first, statements, reason):
     _plant(live, first, statements)
-
     assert _refusal(install, live) == reason
 
 
@@ -318,13 +315,10 @@ def test_another_family_beside_the_probe_is_out_of_scope(install, live):
     assert _check(install, live, other()) is True
 
 
-@pytest.mark.parametrize(
-    ("first", "statements", "reason"), [p for p in _REFUSALS if p.id.startswith("INK-11")]
-)
+@pytest.mark.parametrize(_FSR, [p for p in _REFUSALS if p.id.startswith("INK-11")])
 def test_a_meta_trigger_or_a_view_is_refused(install, live, first, statements, reason):
     # On the "after" cases the trigger goes in after the install, so the install never fires it.
     _plant(live, first, statements)
-
     assert _refusal(install, live) == reason
 
 
