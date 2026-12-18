@@ -75,7 +75,10 @@ class _Plan:
 
 def _is_due(db: sqlite3.Connection, source_id: int, now: datetime) -> bool:
     previous = last_check(db, source_id)
-    return previous is None or datetime.fromisoformat(previous["at"]) <= now - MIN_INTERVAL
+    if previous is None:
+        return True
+    last = datetime.fromisoformat(previous["at"])
+    return last > now or last <= now - MIN_INTERVAL  # a check dated ahead of now is a wrong clock
 
 
 def _match_new(db: sqlite3.Connection, source_id: int, link: str) -> None:
@@ -143,6 +146,7 @@ class ImportOutcome:
     new: int
     folded: int
     total: int
+    rest: int = 0  # older entries this import left out (a later import takes them)
 
 
 def _validate_import_source(
@@ -194,7 +198,7 @@ def import_feed_bytes(
         )
         check = Check(now, True, reason, etag, modified, new)
         record_check(db, source_id, check)
-    return ImportOutcome(check, new, folded, len(entries))
+    return ImportOutcome(check, new, folded, len(entries), rest)
 
 
 def _newest_first(entries: list[Entry]) -> list[Entry]:
@@ -259,6 +263,9 @@ def run_due(
     reason names only the exception type (the text may hold internal detail), keeping the
     previous etag and modified; the pass goes on to the later sources. This is a documented,
     logged fail-open so one bad source cannot starve the rest. BaseException is not caught.
+    A source removed while its fetch was in flight has no row to record its check on: that one
+    `Missing` from record_check is logged as a warning and the source gets no result (the only
+    narrow catch there; any other StoreError still propagates).
     The pass ends by pruning checks older than KEEP_CHECKS (at most PRUNE_PER_PASS)."""
     results: list[tuple[int, bool, str]] = []
     chosen = fetch.fetch if fetch_fn is None else fetch_fn
@@ -276,7 +283,11 @@ def run_due(
                 previous["modified"] if previous else None,
                 0,
             )
-        record_check(db, source["id"], check)
+        try:
+            record_check(db, source["id"], check)
+        except Missing:
+            log.warning("source %s was removed during the pass", source["id"])
+            continue
         results.append((source["id"], check.ok, check.reason))
     prune_checks(db, now - KEEP_CHECKS, PRUNE_PER_PASS)
     set_meta(db, "last_pass_at", _utc_text(now))

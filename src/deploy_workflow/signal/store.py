@@ -716,7 +716,17 @@ def _schema_version(db: sqlite3.Connection) -> int:
     if has_meta is None:
         return 0
     row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    return int(row[0]) if row else 0
+    return _version_number(row[0]) if row else 0
+
+
+def _version_number(value: object) -> int:
+    """A recorded schema version as a number; StoreError when the record is not one."""
+    try:
+        return int(str(value))
+    except ValueError as error:
+        raise StoreError(
+            f"the store's recorded schema version {value!r} is not a number"
+        ) from error
 
 
 @contextmanager
@@ -932,7 +942,7 @@ def _made_by(db: sqlite3.Connection) -> tuple[int, str | None]:
         "SELECT key, value FROM meta WHERE key IN ('schema_version', 'schema_hash')"
     ).fetchall()
     held = {str(row["key"]): str(row["value"]) for row in rows}
-    return int(held.get("schema_version", 0)), held.get("schema_hash")
+    return _version_number(held.get("schema_version", 0)), held.get("schema_hash")
 
 
 def _check_made_here(db: sqlite3.Connection, folder: Path) -> None:
@@ -1599,7 +1609,7 @@ def record_check(db: sqlite3.Connection, source_id: int, check: Check) -> None:
                 ),
             )
     except sqlite3.IntegrityError as exc:
-        raise StoreError(f"no source with id {source_id}") from exc
+        raise Missing(f"no source with id {source_id}") from exc
 
 
 def last_check(db: sqlite3.Connection, source_id: int) -> sqlite3.Row | None:
@@ -1635,17 +1645,23 @@ def _earliest_match(
     """Id of the earliest story with this link key (as a story or a folded duplicate), or, from
     another source, this title key within the window. A source never folds into itself by title,
     and a filing folds by its link only, in both directions: filings of one issuer from two filing
-    sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings."""
+    sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings. Only
+    stories of an approved source are candidates: a story folded into a paused source's story would
+    vanish from the feed with it (on resume of that source both stories show)."""
     incoming = db.execute("SELECT kind FROM sources WHERE id=?", (source_id,)).fetchone()
     if incoming is not None and incoming["kind"] == VENDOR_EMAIL:
         return None
     isolated = f"(SELECT id FROM sources WHERE kind IN ('{FILING}', '{VENDOR_EMAIL}'))"
+    approved = "(SELECT id FROM sources WHERE state = 'approved')"
     rows = db.execute(
         "SELECT id, published_at, link_key = ? AS same_link FROM stories"
-        f" WHERE link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {isolated})"
+        " WHERE (link_key = ? OR (title_key = ? AND source_id != ?"
+        f" AND source_id NOT IN {isolated}))"
+        f" AND source_id IN {approved}"
         " UNION ALL"
         " SELECT s.id, s.published_at, 1 AS same_link FROM story_duplicates d"
-        " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?",
+        " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?"
+        f" AND s.source_id IN {approved}",
         (lkey, lkey, tkey, source_id, lkey, source_id),
     ).fetchall()
     is_isolated = incoming is not None and incoming["kind"] == FILING

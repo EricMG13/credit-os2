@@ -1,11 +1,12 @@
 """Command line for Signal sources, ingest passes and stories, the owner's moderation and
-clean-up of groups, threads and comments (which have no browser route), of sources and digests
-(``cli_clean``), the owner's AI commands (``cli_ai``), the issuers, filings and market post
-(``cli_issuers``) and the sources' logos (``cli_logos``)."""
+clean-up of groups, threads and comments (also open to an Admin through ``api_admin``'s routes),
+of sources and digests (``cli_clean``, command line only), the owner's AI commands (``cli_ai``),
+the issuers, filings and market post (``cli_issuers``) and the sources' logos (``cli_logos``)."""
 
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sqlite3
 import sys
@@ -26,6 +27,7 @@ from deploy_workflow.signal import (
     email_watch,
     fetch,
     groups,
+    issuers,
     threads,
 )
 from deploy_workflow.signal import (
@@ -48,6 +50,7 @@ from deploy_workflow.signal.store import (
 from deploy_workflow.signal.texts import plural
 from deploy_workflow.signal.topics import add_topic, list_topics
 
+log = logging.getLogger(__name__)
 LOOP_SECONDS = 60
 MAX_DAYS = 36500  # the longest age `groups prune` takes (a hundred years)
 _positive_int = cli_clean.bounded_int()
@@ -168,9 +171,14 @@ def _list_sources(db: sqlite3.Connection) -> None:
 def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | None = None) -> None:
     names = {row["id"]: row["name"] for row in sources(db)}
     for source_id, ok, reason in run_due(db, datetime.now(UTC)):
-        print(f"{names[source_id]}: {'ok' if ok else 'failed'}: {reason}")
+        print(f"{names.get(source_id, str(source_id))}: {'ok' if ok else 'failed'}: {reason}")
     if watcher is not None:
-        out = watcher.poll_once(db, datetime.now(UTC))
+        try:
+            out = watcher.poll_once(db, datetime.now(UTC))
+        except OSError as error:  # the drop folder, not the store: name it
+            raise StoreError(
+                f"the drop directory {watcher.drop_dir} cannot be used: {error}"
+            ) from error
         if not out.locked:
             print(f"drop_dir {watcher.drop_dir}: locked by another watcher")
         else:
@@ -180,13 +188,25 @@ def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | N
             )
 
 
+def _guarded_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | None) -> None:
+    """One pass of a `--loop` run. Fail-open on purpose, as `service.Loop._guarded` is: a pass
+    that fails (a locked or unreadable store, an unusable drop folder) is logged and noted on
+    stderr, and the next tick retries; only these ordinary errors are caught, never
+    KeyboardInterrupt or other BaseException."""
+    try:
+        _ingest_pass(db, watcher)
+    except (sqlite3.Error, OSError, StoreError) as error:
+        log.exception("signal ingest pass failed; the loop goes on")
+        print(f"error: an ingest pass failed ({error}); trying again next time", file=sys.stderr)
+
+
 def _ingest(db: sqlite3.Connection, loop: bool, drop_dir: Path | None = None) -> None:
     watcher = email_watch.DropDirWatcher(drop_dir) if drop_dir is not None else None
     try:
-        _ingest_pass(db, watcher)
+        _ingest_pass(db, watcher)  # the first pass is not guarded: a usage error ends the run (2)
         while loop:
             time.sleep(LOOP_SECONDS)
-            _ingest_pass(db, watcher)
+            _guarded_pass(db, watcher)
     except KeyboardInterrupt:
         print("stopped")
     finally:
@@ -207,7 +227,8 @@ def _split(text: str) -> list[str]:
 
 def _topics(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.action == "add":
-        add_topic(db, args.name, _split(args.keywords), _split(args.kinds), args.by)
+        by = issuers.writer_name(args.by, "who adds the topic")
+        add_topic(db, args.name, _split(args.keywords), _split(args.kinds), by)
     else:
         for row in list_topics(db, ""):
             print(f"{row['id']}  {row['stories']}  {row['name']}")
@@ -217,7 +238,9 @@ def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.action == "propose":
         check_form(args.url)
         check_address(args.url)
-        propose_source(db, args.name, args.kind, args.url, args.by)
+        propose_source(
+            db, args.name, args.kind, args.url, issuers.writer_name(args.by, "who proposes it")
+        )
     elif args.action == "add-vendor-email":
         sid = create_vendor_email_source(db, args.name, args.domain, args.by)
         print(f"{sid}  {args.name.strip()}  vendor-email://{args.domain.strip().lower()}")
@@ -262,6 +285,11 @@ def _import_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     row = db.execute("SELECT name FROM sources WHERE id=?", (args.source,)).fetchone()
     name = str(row["name"]) if row is not None else str(args.source)
     print(f"{name}: imported {outcome.new} new ({outcome.folded} folded)")
+    if outcome.rest:
+        print(
+            f"{name}: {plural(outcome.rest, 'older entry', 'older entries')} skipped;"
+            " run it again to take the next ones"
+        )
 
 
 def _import_email_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
