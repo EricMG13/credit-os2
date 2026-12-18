@@ -111,9 +111,7 @@ def test_only_the_chat_store_passes_copy():
     assert found == ["iq/chat_store.py"]
 
 
-def test_chat_accepts_a_file_holding_the_real_1b_and_alerts_tables(
-    folder, monkeypatch, chat_store
-):
+def test_chat_accepts_a_file_holding_the_real_1b_and_alerts_tables(folder, monkeypatch, chat_store):
     """I8-40: chat accepts a file that also holds the real slice 1b and alerts DDL."""
     schema_1b = importlib.import_module("deploy_workflow.iq.schema_1b")
     alerts_schema = importlib.import_module("deploy_workflow.iq.alerts_schema")
