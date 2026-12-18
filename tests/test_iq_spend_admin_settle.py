@@ -553,6 +553,7 @@ REFUSED = [
     ({"percent": 10.0}, TypeError, r"The percent must be a Decimal\."),
     ({"percent": Decimal(0)}, ValueError, r"The percent must be above zero\."),
     ({"hold_id": 9999}, chat.Missing, r"Hold not found\."),
+    ({"hold_id": "settled"}, ValueError, r"Only an unknown hold can be settled by the Admin\."),
     (
         {"percent": Decimal("6.25"), "charge": "1.0001"},
         ValueError,
@@ -567,6 +568,9 @@ def test_a_refused_settlement_writes_nothing(store, spend, over, error, text):
         hold_id = _unknown_with_charge(db, over.get("charge", "1.00"))
         given = {"hold_id": hold_id, "percent": Decimal(10), "actor_id": 9, "reason": REASON}
         given |= {key: value for key, value in over.items() if key != "charge"}
+        if given["hold_id"] == "settled":
+            session = chat.new_session(db, 1, MODEL, context_bytes=0, now=START).id
+            given["hold_id"], _ = _ended(db, session, "settled", "1.00")
         started = time.perf_counter()
         with pytest.raises(error, match=rf"^{text}$"):
             spend.admin_settle(db, given.pop("hold_id"), given.pop("percent"), now=JAN10, **given)
@@ -613,3 +617,8 @@ def test_the_fallbacks_of_cumulative_and_a_small_hold(store, spend):
         cheap.set_settings(db, 2, 1, actor_id=7, now=START)
         _reserve(db, cheap)
         assert cheap.month_total(db, 1, JAN) == Decimal("16.20")
+
+
+def test_cumulative_of_a_missing_hold_is_missing(store, spend):
+    with store.write() as db, pytest.raises(chat.Missing, match=r"^Hold not found\.$"):
+        spend.cumulative(db, 9999)
