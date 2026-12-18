@@ -36,3 +36,26 @@ def test_bps_threshold_is_a_figure():
         outcomes = _outcomes(*args)
         assert not any(o.reason and "none is plainly" in o.reason for o in outcomes), args
         assert not any(o.status == "disagreed" for o in outcomes), args
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [
+        "6.0 from 2026 months",
+        "6.0 tested LTM 2025",
+        "6.0 until 2027 minimum",
+        "6.0 until DEC 2025",
+        "6.0 from FYE 2025",
+        "6.0 after 2025 market close",
+        "6.0 from 2025 Mar",
+    ],
+)
+def test_year_beside_word_or_code_is_not_a_figure(threshold):
+    outcomes = _outcomes("maximum", threshold, "5.2", "0.8", "Compliant")
+    assert not any(o.status in ("disagreed", "unchecked") for o in outcomes), threshold
+    assert any(o.status == "agreed" for o in outcomes), threshold
+
+
+def test_amount_with_other_currency_code_is_a_figure():
+    outcomes = _outcomes("minimum", "EUR 2000m", "EUR 2500m", "EUR 500m", "Compliant")
+    assert not any(o.status == "disagreed" for o in outcomes)

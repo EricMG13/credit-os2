@@ -91,8 +91,11 @@ _LOW_RISK = re.compile(r"^breach risk:?\s+(?:is\s+)?(?:low|remote|minimal|neglig
 _RANGE = re.compile(r"(?<=[\d%x×])\s*[-–—]\s*(?=\d)")
 _YEAR = re.compile(r"(?<![\d,.])(?:FY|CY|LTM|H[12]|Q[1-4]\s*)?(?:19|20)\d{2}[A-Z]?(?![\d,.])")
 # A comma-free amount (`USD 2000m`, `2000 bps`) is a figure: a currency before it or a unit after.
-_AMOUNT_BEFORE = re.compile(r"(?:\b[A-Z]{3}|[$£€¥])\s*$")
-_AMOUNT_AFTER = re.compile(r"\s*(?:[mkM%x×]|bn\b|bps\b)", re.IGNORECASE)
+_AMOUNT_BEFORE = re.compile(
+    r"(?:\b(?:USD|EUR|GBP|CHF|JPY|CAD|AUD|NZD|HKD|SGD|SEK|NOK|DKK|CNY|RMB|INR|BRL)|[$£€¥])\s*$"
+)
+# a unit is a whole word: `2026 months` or `2025 market` is a year beside a word
+_AMOUNT_AFTER = re.compile(r"\s*(?:(?:m|k|bn|bps|x)(?![A-Za-z])|[%×])", re.IGNORECASE)
 
 
 def _strip_years(text: str) -> str:
