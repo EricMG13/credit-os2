@@ -4,8 +4,9 @@ How the app arrives at the recommendation it proposes for an issuer in each port
 an analyst can check any proposal by hand.
 
 Status: approved by the owner on 2026-11-25 with the design it belongs to
-(`docs/rulings/2026-11-25-deliverables-and-recommendations.md`). Not built yet: no code computes
-any of this today. Where this document and the ruling differ, the ruling governs; for the rubric
+(`docs/rulings/2026-11-25-deliverables-and-recommendations.md`). Built: the calculation is
+`src/deploy_workflow/recommendation.py` (tests: `tests/test_recommendation.py`,
+`tests/test_recommendation_qualifiers.py`, `tests/test_qa_s7_recommendation_review.py`). Where this document and the ruling differ, the ruling governs; for the rubric
 text, section 9 of the approved design governs. Four statements below are marked "Confirmed by
 the owner, 2026-11-25": the approved design did not state them, and the owner confirmed them that
 day ("fine").
@@ -18,8 +19,8 @@ day ("fine").
 - The credit analysis scores 17 rubric factors from 1 to 5, each with a one-line basis. Everything
   after that is fixed arithmetic and table lookup on those scores, supplied prices and the
   portfolio's reference files: no judgement is added downstream.
-- Every recommendation is shown as proposed until the analyst confirms it in the Credit Snapshot
-  workbook. The analyst can change any score or recommendation.
+- Every recommendation is shown as proposed until the analyst confirms it in the interactive HTML Credit
+  Snapshot's Edit mode. The analyst can change any score or recommendation.
 
 ## 2. The three scales
 
@@ -185,23 +186,22 @@ hold, the reference they are measured against and their limits.
 | High-yield index | SSGA JNK daily holdings | Fetched by the app, or a file the analyst supplies |
 | Custom | Any portfolio the analyst supplies when starting the run | Analyst's file |
 
-Each reference is stored with its as-of date, and that date is printed on the workbook. A
+Each reference is stored with its as-of date, and that date is printed on the Credit Snapshot. A
 Valuation is only as current as its reference file and the prices supplied.
 
 ## 9. Proposed and confirmed
 
 - The app proposes; the analyst confirms. Each recommendation carries a "proposed" tag until the
-  analyst sets the confirm cell in the workbook. The analyst's name and the confirmation date are
-  analyst cells and are blank when the file is downloaded.
-- The workbook's Matrix sheet holds this rubric, the valuation bands and the 5×5 table. The
-  Snapshot's recommendation cells look up into it, so an analyst's edit to a score re-derives the
-  proposal in Excel.
-- Open: the approved design has the analyst confirm in the workbook and does not say whether the
-  app records that confirmation. As designed, it exists only in the analyst's copy of the file.
+  analyst confirms it in the interactive HTML Credit Snapshot's Edit mode. The analyst's name and the
+  confirmation date are analyst entries and are blank in a freshly generated report. No Excel
+  workbook is generated (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`, ICS-1).
+- The analyst's confirmations and overrides live in the report's Edit mode and travel with the file
+  when the analyst chooses Save HTML (ICS-6); the saved file opens offline in Reader mode.
+- Open: the app does not record that confirmation outside the analyst's saved HTML file.
 
 ## 10. Limitations
 
-- Not built and not tested: no proposal has been computed from a real run.
+- Built and unit-tested on literal examples, but no proposal has been computed from a real run.
 - The factors are equally weighted; apart from the Liquidity and Maturity profile floor, a single
   very weak factor can be averaged away.
 - Valuation is relative to one rating bucket's median on one date. It says nothing about whether

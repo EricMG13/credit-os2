@@ -195,8 +195,19 @@ def _flush_table_buf(
     emitted_chars: int,
     max_chars: int | None,
 ) -> int:
-    if len(table_buf) >= 2 and any(
-        ch.isdigit() for _, row in table_buf for cell in row for ch in cell
+    # pdfium drops empty cells, so a numeric row whose width differs from the header's
+    # (narrower, wider, or a blank top-left header) cannot be placed under a column without
+    # guessing its period: leave the block raw.
+    numeric_widths = {
+        len(row) for _, row in table_buf if any(ch.isdigit() for cell in row for ch in cell)
+    }
+    ragged = bool(table_buf) and (
+        len(numeric_widths) > 1 or len(table_buf[0][1]) not in numeric_widths
+    )
+    if (
+        not ragged
+        and len(table_buf) >= 2
+        and any(ch.isdigit() for _, row in table_buf for cell in row for ch in cell)
     ):
         width = max(len(row) for _, row in table_buf)
         if len(table_buf) * width <= MAX_TABLE_CELLS:

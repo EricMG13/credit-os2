@@ -8,8 +8,10 @@ The journal does not invoke models, spend money, or claim analytical qualificati
 
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -39,6 +41,8 @@ from deploy_vii.contracts import (
     Text,
     View,
 )
+from deploy_vii.platform_io import locks as fcntl
+from deploy_vii.platform_io import replace as replace_file
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.prose import prose_issues
 from deploy_vii.readiness import citation_issues
@@ -51,10 +55,9 @@ from deploy_vii.registry import (
     plan,
     within_attempt_repair,
 )
-from deploy_vii.platform_io import locks as fcntl
-from deploy_vii.platform_io import replace as replace_file
 
 Validator = Callable[[Module], tuple[str, ...]]
+LOGGER = logging.getLogger(__name__)
 SCHEMA = "execution/5"
 
 
@@ -584,6 +587,28 @@ def _canonical_result(sha256: str, raw: bytes) -> Module:
     return module
 
 
+def _log_failed_cleanup(_function: object, path: str, error: BaseException) -> None:
+    LOGGER.warning("could not remove half-built execution directory %s: %s", path, error)
+
+
+def _open_child_dir(parent_fd: int, name: str) -> int:
+    """Open the directory just made and create its subdirectories through that descriptor."""
+    dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        os.mkdir("snapshots", dir_fd=dir_fd)
+        os.mkdir("blobs", dir_fd=dir_fd)
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    return dir_fd
+
+
+def _require_same_directory(dir_fd: int, directory: Path) -> None:
+    made, now = os.fstat(dir_fd), os.stat(directory)
+    if (made.st_dev, made.st_ino) != (now.st_dev, now.st_ino):
+        raise OSError("execution directory changed during create")
+
+
 class Execution:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -592,13 +617,50 @@ class Execution:
     def create(cls, directory: Path, pack: PreparedPack) -> "Execution":
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
-        directory.mkdir(parents=True, exist_ok=False)
-        (directory / "snapshots").mkdir()
-        (directory / "blobs").mkdir()
-        store = cls(directory)
-        store._write(
-            ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
-        )
+        by_fd = os.mkdir in os.supports_dir_fd and shutil.rmtree.avoids_symlink_attacks
+        parent_fd: int | None = None
+        dir_fd: int | None = None
+        if by_fd:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            parent_fd = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            if parent_fd is None:
+                directory.mkdir(parents=True, exist_ok=False)
+            else:
+                os.mkdir(directory.name, dir_fd=parent_fd)
+            try:  # this call made `directory`: a failed build removes only its own half-built tree
+                if parent_fd is None:
+                    (directory / "snapshots").mkdir()
+                    (directory / "blobs").mkdir()
+                else:
+                    dir_fd = _open_child_dir(parent_fd, directory.name)
+                store = cls(directory)
+                store._write(
+                    ExecutionSnapshot(
+                        run=pack.run, pack_sha256=store._store(pack.model_dump_json())
+                    )
+                )
+                if dir_fd is not None:
+                    _require_same_directory(dir_fd, directory)
+            except BaseException:
+                # best-effort cleanup: a failed removal is logged; the original error is
+                # re-raised. Through the parent fd, a parent swapped for a symlink since the
+                # mkdir cannot redirect the removal outside the tree this call built.
+                if parent_fd is None:
+                    shutil.rmtree(directory, onexc=_log_failed_cleanup)
+                else:
+                    shutil.rmtree(
+                        directory.name,
+                        dir_fd=parent_fd,
+                        onexc=lambda function, path, error: _log_failed_cleanup(
+                            function, str(directory.parent / path), error
+                        ),
+                    )
+                raise
+        finally:
+            for descriptor in (dir_fd, parent_fd):
+                if descriptor is not None:
+                    os.close(descriptor)
         return store
 
     @contextmanager

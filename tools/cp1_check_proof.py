@@ -14,6 +14,7 @@ import argparse
 import ast
 import hashlib
 import json
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -145,7 +146,13 @@ def main() -> int:
     parser.add_argument("handoffs", nargs="*", type=Path)
     parser.add_argument("--instructions", type=Path, metavar="DIR")
     args = parser.parse_args()
-    found = check_handoffs(args.handoffs)
+    if not args.handoffs and args.instructions is None:
+        parser.error("a HANDOFF.md path or --instructions DIR is required")
+    try:
+        found = check_handoffs(args.handoffs)
+    except OSError as error:
+        print(f"{error.filename or 'handoff'}: {error.strerror or error}", file=sys.stderr)
+        return 2
     if args.instructions is not None:
         report_sizes(args.instructions.resolve())
     return 1 if found else 0

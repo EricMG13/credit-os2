@@ -3,6 +3,7 @@
 import errno
 import hashlib
 import json
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -1345,6 +1346,9 @@ def test_exchange_directories_propagates_unexpected_os_error(tmp_path, monkeypat
     assert exc_info.value.errno == errno.EACCES
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
 def test_remove_folder_handles_symlinks_files_and_propagates_errors(tmp_path):
     broken = tmp_path / "broken"
     broken.symlink_to(tmp_path / "does-not-exist")
@@ -1366,6 +1370,9 @@ def test_remove_folder_handles_symlinks_files_and_propagates_errors(tmp_path):
     update_library.remove_folder(stray)
     assert not stray.exists()
 
+
+@pytest.mark.skipif(AS_ROOT, reason="root removes from any folder")
+def test_remove_folder_propagates_errors_from_a_locked_parent(tmp_path):
     locked_parent = tmp_path / "locked-parent"
     locked_parent.mkdir()
     victim = locked_parent / "victim"

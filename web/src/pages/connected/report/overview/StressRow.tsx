@@ -8,6 +8,7 @@ import {
   type PublishedRun,
   type Snapshot,
 } from "../../publishedReport";
+import { measureName } from "../Downside";
 import type { ReportView } from "../../reportView";
 import { moduleSource } from "./figureData";
 import { FigureGap, FigureSourceControl, GapPattern, Key } from "./figureParts";
@@ -57,7 +58,7 @@ function downsideReading(cases: Downside["cases"], panels: DownsidePanel[]) {
   return cases
     .map(
       (item, at) =>
-        `${item.name}: ${panels.map((panel) => `${panel.measure} ${cellReading(panel.measure, panel.cells[at])}`).join(", ")}`,
+        `${item.name}: ${panels.map((panel) => `${measureName(panel.measure)} ${cellReading(panel.measure, panel.cells[at])}`).join(", ")}`,
     )
     .join(". ");
 }
@@ -71,7 +72,7 @@ function downsideNotes(data: Downside): Note[] {
         ? []
         : [
             {
-              lead: `${data.cases[at]?.name ?? ""}, ${panel.measure}: `,
+              lead: `${data.cases[at]?.name ?? ""}, ${measureName(panel.measure)}: `,
               text,
               line: panel.line,
               end: ".",
@@ -87,7 +88,7 @@ function downsideNotes(data: Downside): Note[] {
       (stressLabel(cell.text) !== cell.text || qualifiedFigure(panel.measure, cell.text))
         ? [
             {
-              lead: `${data.cases[at]?.name ?? ""}, ${panel.measure}: `,
+              lead: `${data.cases[at]?.name ?? ""}, ${measureName(panel.measure)}: `,
               text: cell.text,
               line: panel.line,
               end: ".",

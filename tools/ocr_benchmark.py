@@ -53,6 +53,7 @@ from proof import launcher
 from tools.ocr_benchmark_compare import (
     BENCHMARK_MODULES,
     can_overlap_matrix,
+    compare_input_refusal,
     compare_runs,
     score_extraction_against_caesars_golden,
     score_extraction_against_tdg_financial_gold,
@@ -1127,6 +1128,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_offline_benchmark(_offline_from_args(args))
         return 0
     if args.command == "compare":
+        refusal = compare_input_refusal(args.runs, args.module_golden)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
         report = compare_runs(args.runs, module_golden=args.module_golden)
         write_comparison_report(report, args.out)
         return 0

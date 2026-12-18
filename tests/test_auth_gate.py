@@ -9,17 +9,16 @@ No network beyond the test's own localhost server; no Microsoft, no model.
 import json
 import os
 import re
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import pytest
 from account_fixtures import get_or_make_account
+from web_serving import serving, short_root, write_web_folder
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
@@ -31,38 +30,17 @@ ME = {"account": {"id": 1, "display_name": "A. Kovac", "profile_type": "reader"}
 
 @pytest.fixture
 def web(tmp_path: Path) -> Path:
-    folder = tmp_path / "web"
-    (folder / "assets").mkdir(parents=True)
-    (folder / "index.html").write_text(
-        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
-        '<script src="./assets/app.js"></script></head><body></body></html>',
-        encoding="utf-8",
-    )
-    (folder / "assets" / "app.js").write_text("void 0", encoding="utf-8")
-    return folder
+    return write_web_folder(tmp_path / "web")
 
 
 @pytest.fixture
 def root() -> Iterator[Path]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:  # a short path
-        yield Path(name)
+    yield from short_root()
 
 
 @pytest.fixture
 def accounts_dir(tmp_path: Path) -> Path:
     return tmp_path / "accounts-store"
-
-
-@contextmanager
-def serving(root: Path, web: Path, **options: object) -> Iterator[Server]:
-    with make_server(root, web=web, environ={}, **options) as server:  # type: ignore[arg-type]
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 @pytest.fixture

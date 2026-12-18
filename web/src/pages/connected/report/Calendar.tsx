@@ -63,12 +63,12 @@ const EVENT_INLINE_CITATION = new RegExp(
   "i",
 );
 const EVENT_INLINE_REFERENCE = new RegExp(
-  String.raw`(?:(?<!\s)\s+(?:per|from|in|see)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  String.raw`(?:(?<!\s)\s+(?:per|from|in|see|ref)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
   "gi",
 );
 const UNSAFE_INLINE_SCHEME = /(?<![A-Za-z0-9])(?:javascript|vbscript|data):/i;
 const EMPTY_BRACKET_RE =
-  /\((?:(?:per|from|in|see)\b|[;,\s])*\)|\[(?:(?:per|from|in|see)\b|[;,\s])*\]/gi;
+  /\((?:(?:per|from|in|see)\b|[;,:\s])*\)|\[(?:(?:per|from|in|see)\b|[;,:\s])*\]/gi;
 
 function hasBalancedDelimiters(text: string) {
   let parens = 0;

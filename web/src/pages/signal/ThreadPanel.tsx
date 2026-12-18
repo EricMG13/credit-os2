@@ -358,7 +358,12 @@ function Conversation({
     const { replyTo } = draft;
     setRefused((last) => ({ ...last, text: "" }));
     const accept = () => {
-      setDraft((current) => (current === draft ? { text: "", replyTo: null } : current));
+      // Reply pressed during the send moved the parent only: the sent text goes, the new parent stays.
+      setDraft((current) =>
+        current.text === draft.text
+          ? { text: "", replyTo: current === draft ? null : current.replyTo }
+          : current,
+      );
       say(
         replyTo === null
           ? "Comment posted"

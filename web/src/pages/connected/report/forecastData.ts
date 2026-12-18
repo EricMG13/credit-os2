@@ -277,8 +277,10 @@ function scenarioMatchKey(group: string): string {
 const PLAIN_NUMBER = /^-?[\d,]+(?:\.\d+)?$/u;
 
 function cleanDecimal(raw: string): string | null {
-  const stripped = raw.replaceAll("−", "-").replace(/,/gu, "").trim();
-  return PLAIN_NUMBER.test(stripped) && readDecimal(stripped) ? stripped : null;
+  // Validate the written text first: readDecimal's strict thousands grouping must see the commas,
+  // so "1,5" or "12,34" is a gap, never a different number.
+  const written = raw.replaceAll("−", "-").trim();
+  return PLAIN_NUMBER.test(written) && readDecimal(written) ? written.replace(/,/gu, "") : null;
 }
 
 function activeModuleEntry(
@@ -335,6 +337,8 @@ export function writtenLiquidityFromForward(
     const unitCol = findColumn(table.headers, /^(?:Unit|Reporting unit)$/iu);
     if (headerUnit && !unitsCompatible(modelUnits, headerUnit)) continue;
     if (!headerUnit && unitCol < 0) continue;
+    // A period and case the table publishes twice with different figures is not guessed.
+    const conflicted = new Set<string>();
     for (const row of table.rows) {
       const period = (row.cells[periodCol] ?? "").trim();
       const caseName = (row.cells[caseCol] ?? "").trim();
@@ -343,9 +347,11 @@ export function writtenLiquidityFromForward(
       if (!period || !caseName || !exact || !rowUnit || !unitsCompatible(modelUnits, rowUnit))
         continue;
       const key = `${period}\0${scenarioMatchKey(caseName)}`;
-      if (!out.has(key))
-        out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
+      const first = out.get(key);
+      if (!first) out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
+      else if (first.exact !== exact) conflicted.add(key);
     }
+    for (const key of conflicted) out.delete(key);
     if (out.size > 0) break;
   }
   return out;
@@ -381,7 +387,7 @@ function pickLatestRow<T>(rows: readonly T[], periodOf: (row: T) => string): T |
     rows.map((row) => ({ row, period: periodOf(row) })),
     ({ period }) => periodPlace(period),
   );
-  return picked ? picked.latest.row : rows.at(-1);
+  return picked?.latest.row;
 }
 
 function coverageLiquidity(
@@ -428,8 +434,7 @@ function chartLiquidity(
     /\(([^()]+)\)\s*$/u.exec(liqCol >= 0 ? (chart.headers[liqCol] ?? "") : "")?.[1] ?? ""
   ).trim();
   if (periodCol < 0 || liqCol < 0 || (!headerUnit && unitCol < 0)) return null;
-  const rows = chart.rows.filter((r) => (r.cells[liqCol] ?? "").trim() !== "");
-  const picked = pickLatestRow(rows, (r) => (r.cells[periodCol] ?? "").trim());
+  const picked = pickLatestRow(chart.rows, (r) => (r.cells[periodCol] ?? "").trim());
   const accessible = picked ? cleanDecimal(picked.cells[liqCol] ?? "") : null;
   if (!picked || !accessible) return null;
   return {

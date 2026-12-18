@@ -78,6 +78,8 @@ _RULE = re.compile(r":?-{3,}:?")
 # aside). `Not supplied: <reason>` says what is missing, so only an unscored row may give it.
 _NO_BASIS = frozenset({"none", "n/a", "n.a", "tbd", "not stated", "not supplied"})
 _NOT_SUPPLIED = "not supplied"
+# The cell alone, or `Not supplied: <reason>` / `Not supplied - <reason>`.
+_PLACEHOLDER = re.compile(rf"{_NOT_SUPPLIED}(?:\s*:|\s+[-–—]\s|$)")
 # A heading the module page takes for a register, whose table it holds in Evidence instead of
 # drawing: `REGISTERS` of web/src/pages/connected/publishedReport.ts (a test holds the two equal).
 _PAGE_REGISTERS = re.compile(
@@ -170,7 +172,7 @@ def _basis(cell: str, *, evidence: bool) -> str:
     word alone, or, on a row with a level or view (``evidence``), the transport's `Not supplied`."""
     said = _name(cell).rstrip(" .:;,!?")
     nothing = said in _NO_BASIS or not any(character.isalnum() for character in said)
-    return "" if nothing or (evidence and said.startswith(_NOT_SUPPLIED)) else cell.strip()
+    return "" if nothing or (evidence and _PLACEHOLDER.match(said)) else cell.strip()
 
 
 def _starts(lines: list[str], ident: str) -> list[int]:

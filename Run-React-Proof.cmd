@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "CREDIT_OS_PROOF_BROWSER="
 pushd "%~dp0" || exit /b 1
 
 uv sync --locked || goto failed

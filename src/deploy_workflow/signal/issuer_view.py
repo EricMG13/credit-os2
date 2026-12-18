@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from deploy_workflow.signal import filings, ingest, issuers
+from deploy_workflow.signal import feedview, filings, ingest, issuers
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.store import FILING, VENDOR_EMAIL
 from deploy_workflow.signal.texts import ago
@@ -33,25 +33,29 @@ NO_CONTACT = "Approved, but not fetched: the owner has not set the contact the S
 
 
 def _rows(db: sqlite3.Connection, user_name: str) -> list[sqlite3.Row]:
+    """The issuers, each with whether `user_name` follows it, by name (A to Z)."""
     rows = db.execute(
         "SELECT i.id, i.name,"
         " EXISTS(SELECT 1 FROM issuer_follows f WHERE f.issuer_id = i.id AND f.user_name = ?)"
-        "  AS following,"
-        " (SELECT COUNT(*) FROM issuer_stories l WHERE l.issuer_id = i.id) AS stories"
+        "  AS following"
         " FROM issuers i",
         (user_name,),
     ).fetchall()
     return sorted(rows, key=lambda row: (str(row["name"]).casefold(), int(row["id"])))
 
 
-def channels(db: sqlite3.Connection, user: User | None) -> list[Json]:
-    """``channels.issuers`` for `user` (None: no authenticated account)."""
+def channels(db: sqlite3.Connection, user: User | None, condition: str | None = None) -> list[Json]:
+    """``channels.issuers`` for `user` (None: no account, so no counts). `condition` (over a story
+    row `s`, the reading's, as for a topic's count) leaves out stories not delivered from each
+    count, e.g. a paused vendor email's."""
     named = user is not None
     return [
         {
             "id": str(row["id"]),
             "name": row["name"],
-            "count": str(row["stories"]) if named else None,
+            "count": str(feedview.issuer_story_count(db, int(row["id"]), condition))
+            if named
+            else None,
             "followed": named and bool(row["following"]),
         }
         for row in _rows(db, user.name if user is not None else "")

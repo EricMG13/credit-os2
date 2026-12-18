@@ -24,6 +24,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
+import loopback_http
 import pytest
 from inbox_fixtures import CONTEXT, KEY, layout, pump, settings, submit_run
 
@@ -101,7 +102,7 @@ class Service:
         for name, value in (headers or {}).items():
             request.add_header(name, value)
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            with loopback_http.urlopen(request, timeout=20) as response:
                 return Reply(response.status, response.headers, response.read())
         except urllib.error.HTTPError as error:
             return Reply(error.code, error.headers, error.read())

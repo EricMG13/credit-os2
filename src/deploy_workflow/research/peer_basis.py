@@ -61,6 +61,21 @@ _SCALE: Final = re.compile(
     r"|(?:(?<![A-Za-z])[A-Z]{3}|[$€£¥]|(?<=[0-9]))\s?(k|m|mn|bn)\b"
     r"|(?<![0-9,.])(?<![0-9] )'?(000)s?(?![0-9A-Za-z,.])"
 )
+# A bare month-length token (``12m``, ``9m``, ``LTM 12m``) is a period length, not "millions"; one
+# led by a currency symbol or listed ISO code (``EUR 12m``, ``$12m``, ``$ 12m``, ``(USD) 12m``,
+# ``USD: 12m``) is still a money amount.
+_MONTH_TOKEN: Final = re.compile(r"(?<![A-Za-z0-9,.$€£¥])(?:3|6|9|12|18|24)m\b")
+_CURRENCY_LEAD: Final = re.compile(r"(?:(?<![A-Za-z])([A-Z]{3})\$?|[$€£¥])[\s)(:,]*$")
+
+
+def _drop_month_token(match: re.Match[str]) -> str:
+    """Blank a month-length token unless a currency symbol or listed ISO code leads it."""
+    lead = _CURRENCY_LEAD.search(match.string, 0, match.start())
+    if lead and (lead.group(1) is None or lead.group(1) in ISO_4217):
+        return match.group(0)
+    return " "
+
+
 _SCALE_OF: Final = {
     "thousand": "thousands",
     "thousands": "thousands",
@@ -144,7 +159,7 @@ def scales(text: str) -> frozenset[str]:
     ``mn``, ``bn``, ``k`` after a currency code or symbol)."""
     return frozenset(
         _SCALE_OF[(match.group(1) or match.group(2) or match.group(3)).lower()]
-        for match in _SCALE.finditer(text)
+        for match in _SCALE.finditer(_MONTH_TOKEN.sub(_drop_month_token, text))
     )
 
 

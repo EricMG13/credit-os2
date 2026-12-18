@@ -2189,7 +2189,7 @@ def record_report(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         for row in db.execute(
             """SELECT coalesce(route,'unknown') AS route, count(*) AS tasks,
                   avg(gates_first_pass='y') AS first_pass_rate, avg(fix_rounds) AS mean_fix_rounds,
-                  count(CASE WHEN fix_rounds > 3 THEN 1 END) AS above_three
+                  count(CASE WHEN fix_rounds > 2 THEN 1 END) AS above_two
            FROM task_records GROUP BY 1 ORDER BY 1"""
         )
     ]
@@ -2213,7 +2213,7 @@ def record_report(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             }
         )
         return
-    print("Route | Tasks | First-pass rate | Mean fix rounds | Above 3 rounds")
+    print("Route | Tasks | First-pass rate | Mean fix rounds | Above 2 rounds")
     for row in routes:
         print(" | ".join("—" if value is None else str(value) for value in row.values()))
     for name, value in {**escapes, **quality}.items():

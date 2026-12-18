@@ -4,7 +4,7 @@ import { mountInitial } from "@/motion/mountInitial";
 import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
 import { field } from "../layout";
-import type { SearchHit } from "./evidenceSearchModel";
+import { wordSpans, type SearchHit } from "./evidenceSearchModel";
 import { PublishedSource } from "./PublishedTrace";
 
 const CAP = 50;
@@ -61,12 +61,7 @@ export function EvidenceSearchStatus({ query, found }: { query: string; found: F
 
 /** The hit's own words with each typed word marked where it sits; the text itself is unchanged. */
 function Marked({ text, words }: { text: string; words: string[] }) {
-  const lower = text.toLowerCase();
-  const spans: [number, number][] = [];
-  for (const word of words) {
-    for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length))
-      spans.push([at, at + word.length]);
-  }
+  const spans = words.flatMap((word) => wordSpans(text, word));
   spans.sort(([a], [b]) => a - b);
   const parts: (string | [text: string, start: number])[] = [];
   let done = 0;

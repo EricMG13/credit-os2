@@ -18,6 +18,10 @@ from library_fixtures import CITED, SOURCE_NAME, SOURCE_PAGES, inventory_text, m
 from deploy_workflow import update_library
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
+@pytest.mark.skipif(AS_ROOT, reason="root reads any file")
 def test_chip_reason_names_no_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # As tests/test_credit_os_chips.py: the fixture runs were made by the stand-in method.
     monkeypatch.setattr("deploy_workflow.library_index.current_method", method)

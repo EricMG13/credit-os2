@@ -15,9 +15,12 @@ asserts on the identity pair passes both explicitly. `account` also takes `creat
 `disabled` and `analyst_name_override`.
 """
 
+import hashlib
 import secrets
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -162,3 +165,20 @@ def get_or_make_account(
     if existing is not None:
         return existing
     return _register(db, name, email, profile_type, {**fields, "now": now})
+
+
+def text(at: datetime) -> str:
+    """A timestamp as the account store writes it."""
+    return at.isoformat(timespec="microseconds")
+
+
+def sha(value: str) -> str:
+    """The SHA-256 hex digest the attempts buckets are keyed by."""
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def opened_store(folder: Path) -> Iterator[sqlite3.Connection]:
+    """An open account store in `folder`, closed on exit; the body of the `db` fixtures."""
+    conn = store.open_db(folder)
+    yield conn
+    conn.close()

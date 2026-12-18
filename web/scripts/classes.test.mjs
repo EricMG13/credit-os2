@@ -181,15 +181,16 @@ test("every class in src has a rule in the built stylesheets", () => {
     assert.ok(found.length > 0, `no .css file in ${folder}: run \`npm run build\``);
     return found.map((name) => readFileSync(path.join(folder, name), "utf8")).join("\n");
   });
-  // The standalone snapshot loads only its own stylesheet, and no other page loads it.
-  const others = classProblems(
-    path.join(web, "src"),
-    `${assets}\n${connected}\n${front}`,
-    NOT_CLASSES,
-  );
+  // The standalone snapshot and the signed-out front page each load only their own stylesheet,
+  // and no other page loads theirs.
+  const others = classProblems(path.join(web, "src"), `${assets}\n${connected}`, NOT_CLASSES);
   assert.deepEqual(
-    others.filter((problem) => !problem.startsWith(`snapshot${path.sep}`)),
+    others.filter(
+      (problem) =>
+        !problem.startsWith(`snapshot${path.sep}`) && !problem.startsWith(`front${path.sep}`),
+    ),
     [],
   );
   assert.deepEqual(classProblems(path.join(web, "src", "snapshot"), snapshot, NOT_CLASSES), []);
+  assert.deepEqual(classProblems(path.join(web, "src", "front"), front, NOT_CLASSES), []);
 });

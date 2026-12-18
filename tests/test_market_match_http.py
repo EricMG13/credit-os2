@@ -16,6 +16,7 @@ from test_react_frontend_signal import mint_account
 from deploy_workflow import rv_book as rvb
 from deploy_workflow.bics_sectors import TabMapping
 from react_frontend import _AppRoutes, _handler
+from react_frontend.auth_routes import AuthRoutes
 from react_frontend.market import Desk, Snapshot
 from react_frontend.market_match import MATCH_PATH
 
@@ -34,6 +35,8 @@ def _call(
     handler_type = _handler(_AppRoutes(Path("."), b"", {}, {}, None, None, desk))
     handler = handler_type.__new__(handler_type)
     handler.accounts = accounts
+    if accounts is not None:
+        handler.auth_routes = AuthRoutes(accounts, None, {})
     handler.server = SimpleNamespace(
         allowed_hosts={HOST}, advertised_port=8080, origin_scheme="http"
     )

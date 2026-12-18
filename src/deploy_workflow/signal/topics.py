@@ -6,6 +6,7 @@ A topic of no kinds takes every feed kind and filings; no topic takes a market p
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
 import unicodedata
@@ -66,20 +67,25 @@ def _clean_kinds(kinds: Sequence[str]) -> list[str]:
     return list(kinds)
 
 
-def _matches(db: sqlite3.Connection, story_id: int, topic: sqlite3.Row) -> bool:
-    """Whether the story meets the topic's rule; one phrase query per keyword."""
-    kinds = json.loads(topic["kinds"])
-    source = db.execute(
-        "SELECT src.kind, src.shared_excerpt_permitted"
-        " FROM stories s JOIN sources src ON src.id = s.source_id WHERE s.id = ?",
-        (story_id,),
-    ).fetchone()
-    if source is None or source["kind"] == MARKET or (kinds and source["kind"] not in kinds):
+@functools.lru_cache(maxsize=256)
+def _rule(keywords: str, kinds: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A topic's stored rule (its keywords and kinds JSON lists) parsed; a pure function of the two
+    texts, so a rule that changes is a new key."""
+    return tuple(json.loads(keywords)), tuple(json.loads(kinds))
+
+
+def _matches(
+    db: sqlite3.Connection, story_id: int, topic: sqlite3.Row, source: sqlite3.Row
+) -> bool:
+    """Whether the story, of `source` (its kind and excerpt permission), meets the topic's rule;
+    one phrase query per keyword."""
+    keywords, kinds = _rule(topic["keywords"], topic["kinds"])
+    if source["kind"] == MARKET or (kinds and source["kind"] not in kinds):
         return False
     title_only = source["kind"] == FILING or (
         source["kind"] == VENDOR_EMAIL and not source["shared_excerpt_permitted"]
     )
-    for keyword in json.loads(topic["keywords"]):
+    for keyword in keywords:
         phrase = fts_phrase(keyword)
         match_query = f"{{title}} : ({phrase})" if title_only else phrase
         if db.execute(
@@ -109,11 +115,20 @@ def match_story(db: sqlite3.Connection, story_id: int) -> list[int]:
 
 
 def _match_story(db: sqlite3.Connection, story_id: int) -> list[int]:
-    found = [
-        topic["id"]
-        for topic in db.execute("SELECT * FROM topics ORDER BY id").fetchall()
-        if _matches(db, story_id, topic)
-    ]
+    source = db.execute(
+        "SELECT src.kind, src.shared_excerpt_permitted"
+        " FROM stories s JOIN sources src ON src.id = s.source_id WHERE s.id = ?",
+        (story_id,),
+    ).fetchone()
+    found = (
+        []
+        if source is None
+        else [
+            topic["id"]
+            for topic in db.execute("SELECT * FROM topics ORDER BY id").fetchall()
+            if _matches(db, story_id, topic, source)
+        ]
+    )
     for topic_id in found:
         _link(db, topic_id, story_id)
     threads.post_topic_story(db, story_id, found)  # a group topic's new story posts there
