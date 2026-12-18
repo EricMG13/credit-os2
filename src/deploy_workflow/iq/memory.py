@@ -168,14 +168,17 @@ _CURRENT_ROW = (
     " WHERE memory_id = ? AND owner_id = ? ORDER BY rev DESC LIMIT 1"
 )
 # Keep creation order independently of the exposed memory IDs.
-_LIST_ROWS = """
-WITH latest AS (
-    SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE owner_id = ? GROUP BY memory_id
-), active AS (
-    SELECT memory_revs.* FROM memory_revs JOIN latest USING (memory_id, rev)
-    WHERE memory_revs.state = 'active'
+_LIST_ROWS = (
+    "\nWITH latest AS (\n"
+    "    SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE owner_id = ? GROUP BY memory_id\n"
+    "), active AS (\n"
+    "    SELECT memory_revs.* FROM memory_revs JOIN latest USING (memory_id, rev)\n"
+    "    WHERE memory_revs.state = 'active'\n"
+    ")\n"
+    "SELECT memory_id, owner_id, label, text, state, rev, written_in_session, created_at,"
+    " changed_at FROM active WHERE (? OR label = 'public')"
+    " ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = 1)"
 )
-SELECT memory_id, owner_id, label, text, state, rev, written_in_session, created_at, changed_at FROM active WHERE (? OR label = 'public') ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = 1)"""
 _PRIVATE_PART = """
 WITH latest AS (
     SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE owner_id = ? GROUP BY memory_id
