@@ -167,7 +167,7 @@ test("a near miss of a real token class is reported", () => {
 // in the built stylesheets. Runs after `npm run build`, like policy.test.mjs; a missing build fails.
 test("every class in src has a rule in the built stylesheets", () => {
   const web = path.resolve(import.meta.dirname, "..");
-  const folders = ["assets", "connected-assets", "snapshot-assets"].map((name) =>
+  const folders = ["assets", "connected-assets", "snapshot-assets", "front-assets"].map((name) =>
     path.join(web, "dist", name),
   );
   for (const folder of folders) {
@@ -176,16 +176,21 @@ test("every class in src has a rule in the built stylesheets", () => {
       `${folder} is missing: run \`npm run build\` before test:scripts`,
     );
   }
-  const [assets, connected, snapshot] = folders.map((folder) => {
+  const [assets, connected, snapshot, front] = folders.map((folder) => {
     const found = readdirSync(folder).filter((name) => name.endsWith(".css"));
     assert.ok(found.length > 0, `no .css file in ${folder}: run \`npm run build\``);
     return found.map((name) => readFileSync(path.join(folder, name), "utf8")).join("\n");
   });
-  // The standalone snapshot loads only its own stylesheet, and no other page loads it.
+  // The standalone snapshot and the signed-out front page each load only their own stylesheet,
+  // and no other page loads theirs.
   const others = classProblems(path.join(web, "src"), `${assets}\n${connected}`, NOT_CLASSES);
   assert.deepEqual(
-    others.filter((problem) => !problem.startsWith(`snapshot${path.sep}`)),
+    others.filter(
+      (problem) =>
+        !problem.startsWith(`snapshot${path.sep}`) && !problem.startsWith(`front${path.sep}`),
+    ),
     [],
   );
   assert.deepEqual(classProblems(path.join(web, "src", "snapshot"), snapshot, NOT_CLASSES), []);
+  assert.deepEqual(classProblems(path.join(web, "src", "front"), front, NOT_CLASSES), []);
 });
