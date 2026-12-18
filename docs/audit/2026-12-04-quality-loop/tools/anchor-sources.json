@@ -9,7 +9,7 @@
  {"kind": "http", "file": "react_frontend/signal_companions.py"},
  {"kind": "http", "file": "react_frontend/artifacts.py"},
  {"kind": "http", "file": "react_frontend/deliverables.py"},
- {"kind": "http", "file": "react_frontend/iq.py"},
+ {"kind": "http", "file": "react_frontend/iq.py", "prefix": "/connected/iq"},
  {"kind": "http", "file": "react_frontend/library_evidence.py"},
  {"kind": "http", "file": "react_frontend/market.py"},
  {"kind": "http", "file": "react_frontend/market_match.py"},
