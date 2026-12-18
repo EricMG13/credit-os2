@@ -123,9 +123,13 @@ _ROSTER_PHONE_RE = re.compile(
     r"(?i)(?<!\d)(?:\+\d{1,3}[\s.-])?(?:\(\d{2,4}\)[\s.-]?|"
     r"\d{2,4}[\s.-])[\d\s().-]{6,}(?!\d)"
 )
+# An address may use a fullwidth at-sign, a Unicode (IDN) domain or TLD, soft hyphens inside the
+# domain, or an IP-literal domain; each is removed like the ASCII form (ANALYTICAL-Q-015).
 _EMAIL_RE = re.compile(
-    r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
-    r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
+    r"(?<![^\s@＠<>])[^\s@＠<>]+[@＠]"
+    r"(?:(?:(?:[^\W_]|[-\u00ad])+\.)+"
+    r"(?:(?:[^\W\d_]|\u00ad){2,}|xn--[A-Za-z0-9-]{2,})(?![^\W_]|[-\u00ad])"
+    r"|\[[0-9A-Fa-f:.]+\])"
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
