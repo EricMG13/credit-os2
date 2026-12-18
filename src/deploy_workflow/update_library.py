@@ -1041,7 +1041,8 @@ def _enrich_chips(
         parts[output["run"]]["chips"][name] = value
 
 
-def _earlier_format(sections: list[dict[str, Any]]) -> bool:
+def earlier_format(sections: list[dict[str, Any]]) -> bool:
+    """Match the report frame's label for a held, structured handoff."""
     if not sections or (
         len(sections) == 1
         and sections[0].get("level") == 1
@@ -1077,7 +1078,7 @@ def _history_summary(run: dict[str, Any], part: dict[str, Any]) -> dict[str, Any
     modules = run["modules"]
     steps = (run.get("record") or {}).get("steps", [])
     order = dict.fromkeys([step["module"] for step in steps] + list(modules))
-    earlier = any(_earlier_format(sections) for sections in part["handoffs"].values())
+    earlier = any(earlier_format(sections) for sections in part["handoffs"].values())
     calls = run["evidence"]["record"].get("calls") or ()
     first = min((x for raw in calls if (x := _started(raw))), key=lambda x: x[0], default=None)
     return {
