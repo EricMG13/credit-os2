@@ -1,5 +1,7 @@
 """Sweep orchestration: the custom cap is the sum plus the hold rounded up to the whole dollar,
-at most USD 50 (AGENTS.md; ORCHESTRATION-Q-013). Expected caps are literals from that rule. Offline."""
+at most USD 50 (AGENTS.md; ORCHESTRATION-Q-013).
+
+Expected caps are literals from that rule. Offline."""
 
 from __future__ import annotations
 
@@ -43,5 +45,5 @@ def test_cap_rounds_up_and_is_held_at_fifty(sum_with_hold, cap):
 
 
 def test_a_large_hold_is_held_at_fifty():
-    est = cpos_custom.estimate(_done(), compared=False, high=frozenset(), hold=Decimal("60"))
+    est = cpos_custom.estimate(_done(), compared=False, high=frozenset(), hold=Decimal(60))
     assert est.cap == 50
