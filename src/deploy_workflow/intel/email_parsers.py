@@ -225,8 +225,9 @@ _TIER1_CATEGORIES = frozenset({"rating_action", "default_lme"})
 
 def _ecat(text: str) -> str:
     """Keyword guess; Tier-1 categories come only from structured sources, never from keywords."""
-    cat = next((c for c, pat in _ECATS if pat.search(text)), "commentary")
-    return "commentary" if cat in _TIER1_CATEGORIES else cat
+    return next(
+        (c for c, pat in _ECATS if c not in _TIER1_CATEGORIES and pat.search(text)), "commentary"
+    )
 
 
 def _mkts(text: str, default: tuple[str, ...]) -> tuple[str, ...]:

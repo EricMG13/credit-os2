@@ -53,3 +53,16 @@ def test_keyword_only_guess_is_commentary_and_not_solid(dom: str, subject: str, 
         (fusion.LaneHit("vendor_email", 1),),
     )
     assert fusion.score_item(item).confidence == "not_solid"
+
+
+@pytest.mark.parametrize(
+    ("subject", "category"),
+    [
+        ("Q3 earnings preview: downgrade risk", "earnings"),
+        ("New issue pipeline amid default worries", "primary_issuance"),
+        ("Covenant waiver talks as default risk rises", "covenant"),
+        ("Default rates edge lower in November", "commentary"),
+    ],
+)
+def test_a_tier1_keyword_does_not_mask_a_later_non_tier1_match(subject: str, category: str) -> None:
+    assert _parse("rbccm.com", subject).event_category == category
