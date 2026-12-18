@@ -49,4 +49,7 @@ it.each(["trace/bogus", "sources/file-99999999999999999999999", "gaps/bogus"])(
 it("still opens a module address and the Sources file row address", () => {
   show("trace/CP-1");
   expect(screen.queryByText("Evidence link unavailable")).toBeNull();
+  cleanup();
+  show("sources/-/file-0");
+  expect(screen.queryByText("Evidence link unavailable")).toBeNull();
 });
