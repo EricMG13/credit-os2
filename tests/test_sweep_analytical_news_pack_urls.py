@@ -13,7 +13,8 @@ from deploy_workflow.intel.news_pack import _scrub_urls
         ("short bit.ly/3abc link", "short link"),
         ("go https:\\\\example.com\\a now", "go now"),
         ("img //cdn.example.com/x end", "img end"),
-        ("host Www.Example.CO.UK/page tail", "host tail"),
+        ("host Www.Example.CO.UK/page tail", "host tail"),  # www. branch, any case
+        ("host news.example.co.uk/page tail", "host tail"),  # scheme-less branch, lowercase TLD
     ],
 )
 def test_url_forms_without_standard_scheme_are_removed(text: str, kept: str) -> None:
@@ -33,4 +34,16 @@ def test_url_forms_without_standard_scheme_are_removed(text: str, kept: str) -> 
     ],
 )
 def test_ordinary_ratios_and_abbreviations_are_untouched(text: str) -> None:
+    assert _scrub_urls(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SAP.DE/ADS.DE rallied",
+        "BMW.DE/VOW3.DE spread",
+        "Pair SAP.DE/ADS.DE rallied",
+    ],
+)
+def test_reuters_ric_pairs_are_untouched(text: str) -> None:
     assert _scrub_urls(text) == text
