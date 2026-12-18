@@ -221,6 +221,23 @@ def _restore_snapshot_downloads(root: Path, snapshot: dict[str, Any]) -> None:
             _run_downloads(engine, key, run, outputs)
 
 
+def _copy_root_handoffs(original: Path, copied: Path, outputs: Any, folder: str) -> None:
+    """Copy run-root handoffs (legacy layout) that the run's pins name; never follow links."""
+    if not isinstance(outputs, dict):
+        return
+    for output in outputs.values():
+        if not isinstance(output, dict) or not str(output.get("id", "")).startswith(f"{folder}/"):
+            continue
+        source = output.get("source")
+        module = output.get("module")
+        if not isinstance(module, str) or source != f"{module}.md":
+            continue
+        path = original / source
+        if path.is_symlink() or not path.is_file():
+            continue
+        shutil.copy2(path, copied / source, follow_symlinks=False)
+
+
 def stage(engine: Path, snapshot_file: Path, run: str, root: Path) -> None:
     """Copy the original publication, source pins and retained input bytes; never edit the run."""
     if RUN_ID.fullmatch(run) is None or run in {".", ".."}:
@@ -238,6 +255,7 @@ def stage(engine: Path, snapshot_file: Path, run: str, root: Path) -> None:
     shutil.copy2(original / "workflow.json", copied / "workflow.json", follow_symlinks=False)
     for name in ("inputs", "deliveries"):
         shutil.copytree(original / name, copied / name, symlinks=True)
+    _copy_root_handoffs(original, copied, snapshot["workspace"].get("outputs"), run)
     library = root / "_engine" / "library"
     source_library = engine / "library"
     library_root = source_library.resolve()

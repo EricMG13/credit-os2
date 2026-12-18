@@ -614,7 +614,12 @@ def extract_covenants(
     financial_leverage: Decimal | None = None,
 ) -> CovenantProfile:
     _, idx, rows = _tbl(_sec(markdown, sections), "Chart data: covenant headroom") or ([], {}, [])
-    return CovenantProfile(tuple(_cov_row(r, idx, financial_leverage) for r in rows))
+    # A Test cell that is itself a stated gap (a blocked CP-4 placeholder) is no covenant test.
+    return CovenantProfile(
+        tuple(
+            _cov_row(r, idx, financial_leverage) for r in rows if _gap(_c(r, idx, "test")) is None
+        )
+    )
 
 
 def _match_fulc(scen: str, fulcra: Mapping[str, str]) -> str | None:
