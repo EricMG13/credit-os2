@@ -1609,7 +1609,7 @@ def record_check(db: sqlite3.Connection, source_id: int, check: Check) -> None:
                 ),
             )
     except sqlite3.IntegrityError as exc:
-        raise StoreError(f"no source with id {source_id}") from exc
+        raise Missing(f"no source with id {source_id}") from exc
 
 
 def last_check(db: sqlite3.Connection, source_id: int) -> sqlite3.Row | None:

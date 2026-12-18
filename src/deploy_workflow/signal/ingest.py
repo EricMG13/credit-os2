@@ -263,6 +263,9 @@ def run_due(
     reason names only the exception type (the text may hold internal detail), keeping the
     previous etag and modified; the pass goes on to the later sources. This is a documented,
     logged fail-open so one bad source cannot starve the rest. BaseException is not caught.
+    A source removed while its fetch was in flight has no row to record its check on: that one
+    `Missing` from record_check is logged as a warning and the source gets no result (the only
+    narrow catch there; any other StoreError still propagates).
     The pass ends by pruning checks older than KEEP_CHECKS (at most PRUNE_PER_PASS)."""
     results: list[tuple[int, bool, str]] = []
     chosen = fetch.fetch if fetch_fn is None else fetch_fn
@@ -280,7 +283,11 @@ def run_due(
                 previous["modified"] if previous else None,
                 0,
             )
-        record_check(db, source["id"], check)
+        try:
+            record_check(db, source["id"], check)
+        except Missing:
+            log.warning("source %s was removed during the pass", source["id"])
+            continue
         results.append((source["id"], check.ok, check.reason))
     prune_checks(db, now - KEEP_CHECKS, PRUNE_PER_PASS)
     set_meta(db, "last_pass_at", _utc_text(now))
