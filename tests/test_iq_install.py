@@ -28,7 +28,7 @@ from iq_install_fixtures import (
     probe,
     sql,
 )
-from test_iq_install_family import _EXTRAS, _FSR, _REFUSALS, _extras
+from test_iq_install_family import _EXTRAS, _REFUSALS, _extras
 
 from deploy_workflow.accounts.store import StoreError
 from deploy_workflow.iq.store import FILE, StoreRefused
@@ -349,10 +349,9 @@ def _wal_or_not(wal):
 
 @pytest.mark.parametrize("backup_existed", [False, True], ids=["no-backup", "backup"])
 @pytest.mark.parametrize("wal", [False, True], ids=["no-wal", "wal"])
-@pytest.mark.parametrize(_FSR, _REFUSALS)
-def test_a_refusal_leaves_the_file_and_makes_no_backup(
-    install, live, first, statements, reason, wal, backup_existed
-):
+@pytest.mark.parametrize("case", [pytest.param(p.values, id=p.id) for p in _REFUSALS])
+def test_a_refusal_leaves_the_file_and_makes_no_backup(install, live, case, wal, backup_existed):
+    first, statements, reason = case
     if first:
         hand_install_probe(live)
     _wal_or_not(wal)(live, *statements)
@@ -418,10 +417,9 @@ _FAILURES = [
 ]
 
 
-@pytest.mark.parametrize(("prepare", "fault", "copy", "copy_failed"), _FAILURES)
-def test_failures_that_are_not_refusals(
-    install, live, monkeypatch, caplog, prepare, fault, copy, copy_failed
-):
+@pytest.mark.parametrize("case", _FAILURES)
+def test_failures_that_are_not_refusals(install, live, monkeypatch, caplog, case):
+    prepare, fault, copy, copy_failed = case
     backup = live.with_name(PROBE_BACKUP)
     family = probe()
     if prepare:
@@ -508,9 +506,11 @@ def test_the_copy_is_made_under_the_lock_before_any_statement(
     def record(*args):
         calls.append(args)
         statements = list(seen)
-        with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second:
-            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-                second.execute("BEGIN IMMEDIATE")
+        with (
+            closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second,
+            pytest.raises(sqlite3.OperationalError, match="database is locked"),
+        ):
+            second.execute("BEGIN IMMEDIATE")
         assert "BEGIN IMMEDIATE" in statements
         assert not [s for s in statements if s.lstrip().upper().startswith(("CREATE", "INSERT"))]
         return real(live, family.backup)

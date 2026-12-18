@@ -431,9 +431,7 @@ def _accepted(live: Path, family: Family) -> bool:
         raise StoreError("The IQ store could not be inspected.") from None
 
 
-def _install(
-    live: Path, family: Family, copy: Callable[[Path], Path] | None
-) -> None:
+def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
     try:
         with connect(live, preserve_wal=True) as db, db:
             db.execute("BEGIN IMMEDIATE")
