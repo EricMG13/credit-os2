@@ -50,88 +50,14 @@ def _refusal(install, live, family=None):
     return caught.value.reason
 
 
-# (id, hand-install the probe first, statements, expected reason)
-_INK_3 = [
-    ("a", False, ["CREATE TABLE probe_items (other TEXT)"], "not_this_build"),
-    ("b", False, [f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '1')"], "not_this_build"),
-    (
-        "c",
-        False,
-        [
-            f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '1')",
-            f"INSERT INTO meta VALUES ('{PROBE_HASH_KEY}', '{PROBE_SHA256}')",
-        ],
-        "not_this_build",
-    ),
-    ("d", True, ["DROP INDEX probe_notes_by_item"], "not_this_build"),
-    ("e", True, ["DROP TRIGGER probe_items_keep_rows"], "not_this_build"),
-    ("f", True, ["CREATE INDEX probe_notes_extra ON probe_notes(body)"], "not_this_build"),
-    (
-        "g",
-        True,
-        ["CREATE TRIGGER probe_items_extra AFTER INSERT ON probe_items BEGIN SELECT 1; END"],
-        "not_this_build",
-    ),
-    (
-        "h",
-        False,
-        ["CREATE TABLE elsewhere (x)", "CREATE INDEX probe_notes_by_item ON elsewhere(x)"],
-        "not_this_build",
-    ),
-    (
-        "i",
-        False,
-        ["CREATE TABLE elsewhere (x)", "CREATE INDEX PROBE_NOTES_BY_ITEM ON elsewhere(x)"],
-        "not_this_build",
-    ),
-    (
-        "j",
-        True,
-        ["CREATE TRIGGER probe_extra AFTER INSERT ON PROBE_ITEMS BEGIN SELECT 1; END"],
-        "not_this_build",
-    ),
-    ("k", True, [f"DELETE FROM meta WHERE key = '{PROBE_VERSION_KEY}'"], "not_this_build"),
-    (
-        "l",
-        False,
-        [f"INSERT INTO meta VALUES ('{PROBE_HASH_KEY}', '{PROBE_SHA256}')"],
-        "not_this_build",
-    ),
-    ("m", True, ["ALTER TABLE probe_notes ADD COLUMN extra TEXT"], "not_this_build"),
-]
-_INK_4 = [
-    (
-        "a",
-        True,
-        [f"UPDATE meta SET value = '2' WHERE key = '{PROBE_VERSION_KEY}'"],
-        "unknown_version",
-    ),
-    (
-        "b",
-        True,
-        [f"UPDATE meta SET value = '0' WHERE key = '{PROBE_VERSION_KEY}'"],
-        "unknown_version",
-    ),
-    ("c", False, [f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '2')"], "unknown_version"),
-    (
-        "d",
-        False,
-        [
-            "UPDATE meta SET value = 'other-hash' WHERE key = 'schema_hash'",
-            f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '2')",
-        ],
-        "not_this_build",
-    ),
-]
-_INK_5 = [
-    (
-        "a",
-        True,
-        [f"UPDATE meta SET value = 'other-hash' WHERE key = '{PROBE_HASH_KEY}'"],
-        "not_this_build",
-    ),
-    ("b", True, [f"DELETE FROM meta WHERE key = '{PROBE_HASH_KEY}'"], "not_this_build"),
-]
+NTB, UV = "not_this_build", "unknown_version"
+_VK, _HK = PROBE_VERSION_KEY, PROBE_HASH_KEY
+_PUT_V = lambda v: f"INSERT INTO meta VALUES ('{_VK}', '{v}')"
+_PUT_H = f"INSERT INTO meta VALUES ('{_HK}', '{PROBE_SHA256}')"
+_SET = lambda key, v: f"UPDATE meta SET value = '{v}' WHERE key = '{key}'"
+_DEL = lambda key: f"DELETE FROM meta WHERE key = '{key}'"
+_TRIG = "CREATE TRIGGER probe_extra AFTER INSERT ON {} BEGIN SELECT 1; END"
+_ELSE = "CREATE TABLE elsewhere (x)"
 _META_TRIGGER = (
     "CREATE TRIGGER meta_watch AFTER INSERT ON meta BEGIN UPDATE inputs SET rev = rev + 1; END"
 )
@@ -141,15 +67,38 @@ _UPPER_TYPE = (
     "PRAGMA writable_schema = ON",
     "UPDATE sqlite_master SET type = upper(type) WHERE name IN ('meta_watch', 'inputs_view')",
 )
+# (id, hand-install the probe first, statements, expected reason)
+_INK_3 = [
+    ("a", False, ["CREATE TABLE probe_items (other TEXT)"], NTB),
+    ("b", False, [_PUT_V(1)], NTB),
+    ("c", False, [_PUT_V(1), _PUT_H], NTB),
+    ("d", True, ["DROP INDEX probe_notes_by_item"], NTB),
+    ("e", True, ["DROP TRIGGER probe_items_keep_rows"], NTB),
+    ("f", True, ["CREATE INDEX probe_notes_extra ON probe_notes(body)"], NTB),
+    ("g", True, [_TRIG.format("probe_items").replace("extra", "items_extra")], NTB),
+    ("h", False, [_ELSE, "CREATE INDEX probe_notes_by_item ON elsewhere(x)"], NTB),
+    ("i", False, [_ELSE, "CREATE INDEX PROBE_NOTES_BY_ITEM ON elsewhere(x)"], NTB),
+    ("j", True, [_TRIG.format("PROBE_ITEMS")], NTB),
+    ("k", True, [_DEL(_VK)], NTB),
+    ("l", False, [_PUT_H], NTB),
+    ("m", True, ["ALTER TABLE probe_notes ADD COLUMN extra TEXT"], NTB),
+]
+_INK_4 = [
+    ("a", True, [_SET(_VK, 2)], UV),
+    ("b", True, [_SET(_VK, 0)], UV),
+    ("c", False, [_PUT_V(2)], UV),
+    ("d", False, [_SET("schema_hash", "other-hash"), _PUT_V(2)], NTB),
+]
+_INK_5 = [("a", True, [_SET(_HK, "other-hash")], NTB), ("b", True, [_DEL(_HK)], NTB)]
 _INK_11 = [
-    ("a", False, [_META_TRIGGER], "not_this_build"),
-    ("b", True, [_META_TRIGGER], "not_this_build"),
-    ("c", False, [_VIEW], "not_this_build"),
-    ("d", True, [_VIEW], "not_this_build"),
-    ("e", False, [_META_TRIGGER_UPPER], "not_this_build"),
-    ("f", True, [_META_TRIGGER_UPPER], "not_this_build"),
-    ("g", False, [_META_TRIGGER, *_UPPER_TYPE], "not_this_build"),
-    ("h", True, [_VIEW, *_UPPER_TYPE], "not_this_build"),
+    ("a", False, [_META_TRIGGER], NTB),
+    ("b", True, [_META_TRIGGER], NTB),
+    ("c", False, [_VIEW], NTB),
+    ("d", True, [_VIEW], NTB),
+    ("e", False, [_META_TRIGGER_UPPER], NTB),
+    ("f", True, [_META_TRIGGER_UPPER], NTB),
+    ("g", False, [_META_TRIGGER, *_UPPER_TYPE], NTB),
+    ("h", True, [_VIEW, *_UPPER_TYPE], NTB),
 ]
 _REFUSALS = [
     pytest.param(first, statements, reason, id=f"{row}-{case}")
@@ -164,60 +113,39 @@ def _plant(live, first, statements):
     sql(live, *statements)
 
 
+_A = "CREATE TABLE probe_a (x)"
 _UNBUILDABLE = [
-    pytest.param("Chat", 1, PROBE_DDL, id="upper-case-name"),
-    pytest.param("a-b", 1, PROBE_DDL, id="hyphen-name"),
-    pytest.param("", 1, PROBE_DDL, id="empty-name"),
-    pytest.param("probe", 0, PROBE_DDL, id="version-0"),
-    pytest.param("probe", 1, (), id="no-statement"),
-    pytest.param(
-        "probe", 1, ("CREATE TABLE probe_a (x)", "CREATE VIEW probe_v AS SELECT 1"), id="view"
-    ),
-    pytest.param(
-        "probe", 1, ("CREATE TABLE probe_a (x)", "INSERT INTO probe_a VALUES (1)"), id="insert"
-    ),
-    pytest.param("probe", 1, ("CREATE TABLE probe_a (x)", "DROP TABLE probe_a"), id="drop"),
-    pytest.param(
-        "probe",
-        1,
+    pytest.param(name, version, ddl, id=case)
+    for case, name, version, ddl in (
+        ("upper-case-name", "Chat", 1, PROBE_DDL),
+        ("hyphen-name", "a-b", 1, PROBE_DDL),
+        ("empty-name", "", 1, PROBE_DDL),
+        ("version-0", "probe", 0, PROBE_DDL),
+        ("no-statement", "probe", 1, ()),
+        ("view", "probe", 1, (_A, "CREATE VIEW probe_v AS SELECT 1")),
+        ("insert", "probe", 1, (_A, "INSERT INTO probe_a VALUES (1)")),
+        ("drop", "probe", 1, (_A, "DROP TABLE probe_a")),
         (
-            "CREATE TABLE probe_a (x)",
-            "CREATE TRIGGER probe_t AFTER INSERT ON meta BEGIN SELECT 1; END",
+            "trigger-on-meta",
+            "probe",
+            1,
+            (_A, "CREATE TRIGGER probe_t AFTER INSERT ON meta BEGIN SELECT 1; END"),
         ),
-        id="trigger-on-meta",
-    ),
-    pytest.param(
-        "probe",
-        1,
-        ("CREATE TABLE probe_a (x)", "CREATE INDEX probe_i ON elsewhere(x)"),
-        id="index-on-a-foreign-table",
-    ),
-    pytest.param("probe", 1, ("CREATE INDEX probe_i ON probe_a(x)",), id="index-and-no-table"),
-    pytest.param("probe", 1, ("CREATE TABLE temp.probe_x (a)",), id="temp-table"),
-    pytest.param(
-        "probe",
-        1,
+        ("index-on-a-foreign-table", "probe", 1, (_A, "CREATE INDEX probe_i ON elsewhere(x)")),
+        ("index-and-no-table", "probe", 1, ("CREATE INDEX probe_i ON probe_a(x)",)),
+        ("temp-table", "probe", 1, ("CREATE TABLE temp.probe_x (a)",)),
         (
-            "CREATE TABLE probe_a (x)",
-            "CREATE TRIGGER temp.probe_t AFTER INSERT ON probe_a BEGIN SELECT 1; END",
+            "temp-trigger",
+            "probe",
+            1,
+            (_A, "CREATE TRIGGER temp.probe_t AFTER INSERT ON probe_a BEGIN SELECT 1; END"),
         ),
-        id="temp-trigger",
-    ),
-    pytest.param(
-        "probe",
-        1,
-        ("CREATE TABLE probe_a (x)", "CREATE TABLE IF NOT EXISTS probe_a (x)"),
-        id="duplicate-if-not-exists",
-    ),
-    pytest.param("probe", 1, ("CREATE TABLE probe_y AS SELECT 1",), id="table-as-select"),
-    pytest.param("probe", 1, ("CREATE TABLE Probe_Items (x)",), id="upper-case-table"),
-    pytest.param("probe", 1, ("CREATE TABLE inputs (x)",), id="slice-0-table-name"),
-    pytest.param(
-        "probe",
-        1,
-        ("CREATE TABLE probe_a (x)", "CREATE INDEX one_review ON probe_a(x)"),
-        id="slice-0-index-name",
-    ),
+        ("duplicate-if-not-exists", "probe", 1, (_A, "CREATE TABLE IF NOT EXISTS probe_a (x)")),
+        ("table-as-select", "probe", 1, ("CREATE TABLE probe_y AS SELECT 1",)),
+        ("upper-case-table", "probe", 1, ("CREATE TABLE Probe_Items (x)",)),
+        ("slice-0-table-name", "probe", 1, ("CREATE TABLE inputs (x)",)),
+        ("slice-0-index-name", "probe", 1, (_A, "CREATE INDEX one_review ON probe_a(x)")),
+    )
 ]
 
 
