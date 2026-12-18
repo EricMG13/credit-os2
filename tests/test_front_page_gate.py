@@ -10,13 +10,10 @@ import importlib
 import inspect
 import logging
 import os
-import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
 
 import pytest
 from account_fixtures import get_or_make_account
@@ -27,6 +24,7 @@ from test_auth_deny_by_default import (
     _own_path,
     expected_without_session,
 )
+from web_serving import serving, short_root
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
@@ -107,18 +105,6 @@ def front_folder(folder: Path) -> Path:
     return folder
 
 
-@contextmanager
-def serving(root: Path, web: Path, **options: Any) -> Iterator[Server]:
-    with make_server(root, web=web, environ={}, **options) as server:
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
-
-
 def mint(accounts: Path, *, now: datetime | None = None) -> str:
     db = store.open_db(accounts)
     try:
@@ -143,8 +129,7 @@ def front(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Server, st
 
 @pytest.fixture
 def root() -> Iterator[Path]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:  # a short path
-        yield Path(name)
+    yield from short_root()
 
 
 def get(server: Server, path: str, token: str | None = None) -> tuple[int, bytes, dict[str, str]]:

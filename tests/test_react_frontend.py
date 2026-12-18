@@ -18,6 +18,7 @@ from typing import Any, get_args
 
 import credit_snapshot_case as cs
 import pytest
+from web_serving import short_root
 
 from deploy_workflow import (
     credit_snapshot,
@@ -56,8 +57,7 @@ def web(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def root() -> Iterator[Path]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:
-        yield Path(name)
+    yield from short_root()
 
 
 @pytest.fixture
