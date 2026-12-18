@@ -1291,7 +1291,7 @@ export function FeedPage({
                   aria-label={`Clear covenant filter: ${covenantLabel}`}
                   onPress={() => {
                     setCovenant(null);
-                    allIssuers.current?.focus();
+                    allIssuers.current?.focus({ preventScroll: true });
                   }}
                 >
                   Clear

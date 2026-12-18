@@ -23,7 +23,7 @@ const BAND_LABELS = {
   cover: "Interest cover (x)",
   fcf_debt: "Free cash flow / debt (%)",
   liquidity: "Liquidity / near-term debt (x)",
-  covenant_headroom: "Covenant headroom (%)",
+  covenant_headroom: "Covenant headroom (pp)",
 } as const;
 type Band = keyof typeof BAND_LABELS;
 type Options = {
