@@ -231,7 +231,7 @@ def verified_copy(live: Path, backup_name: str) -> Path:
 _CANNOT_OPEN = "The IQ store could not be opened."
 _NAME_FORM = re.compile(r"[a-z][a-z0-9]*")
 _TABLE_HEAD = re.compile(
-    r'CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?((main|"main")\s*\.\s*)?', re.IGNORECASE
+    r'\s*CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?((main|"main")\s*\.\s*)?', re.IGNORECASE
 )
 _STATEMENT_STARTS = ("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
 _SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
