@@ -416,6 +416,7 @@ def test_list_tests_prints_one_path_per_line(capsys):
 # Files that name a documentation path without reading the repository's copy.
 NAMES_ONLY = frozenset(
     {
+        "src/deploy_workflow/model/adapter.py",  # reads docs/rulings at run time; tests/model/test_gate.py (listed) covers every ruling
         "apps/issuer-library/packaging/build.py",  # its own README.md
         "tests/test_dev_done_gate.py",  # a fixture repository's
         "tests/test_dev_ledger.py",  # a fixture repository's, and git history
@@ -429,6 +430,31 @@ NAMES_ONLY = frozenset(
         "tools/ci_scope.py",
     }
 )
+
+
+def _strings(nodes):
+    return [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+
+def _named_paths(node):
+    """Strings a node names as a path: a constant; a call joining two or more string
+    arguments (`_read("docs", "x.md")`); or a `/` chain's string operands (`ROOT / "docs" / "x")`."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.Call):
+        parts = _strings(node.args)
+        if len(parts) >= 2 and len(parts) == len(node.args):
+            return ["/".join(parts)]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        chain, cur = [], node
+        while isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
+            chain.append(cur.right)
+            cur = cur.left
+        chain.append(cur)
+        parts = _strings(reversed(chain))
+        if len(parts) >= 2 or (parts and not isinstance(cur, ast.Constant)):
+            return ["/".join(parts)] if parts else []
+    return []
 
 
 def test_every_file_naming_a_skippable_doc_is_listed():
@@ -457,10 +483,16 @@ def test_every_file_naming_a_skippable_doc_is_listed():
         if source in ci_scope.TESTS_WHEN_SKIPPED or source in NAMES_ONLY:
             continue
         for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                named = node.value.split(" § ")[0]
+            for candidate in _named_paths(node):
+                named = candidate.split(" § ")[0]
                 if named in docs:
                     unlisted.append((source, docs[named]))
+                elif (
+                    not isinstance(node, ast.Constant)
+                    and "/" in named
+                    and any(path.startswith(named + "/") for path in docs if "/" in path)
+                ):
+                    unlisted.append((source, named + "/"))
     assert unlisted == []
 
 
