@@ -26,5 +26,8 @@ Scope:
   check fails.
 - The scripted runtime under `proof/` still builds no provider client.
 - Tests never reach a provider.
-- This record authorises no paid run of its own, changes no run's cap, and changes no non-IQ
-  module's pause.
+- This record authorises no paid run of its own and changes no run's cap. Its four header
+  lines are not limited to IQ: any launcher that checks a ruling file against a configuration
+  (`adapter.check_ruling`) would accept this file for these five configurations. That widens
+  nothing today, since the run-start ruling already lifts the same five, and only IQ reads this
+  file by default (`iq/runtime.py::IQ_RULING`); scoping the check to its caller is queued.
