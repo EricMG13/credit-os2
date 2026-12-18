@@ -137,12 +137,19 @@ def test_vs7_no_row_is_deleted_or_rewritten(tmp_path: Path) -> None:
         for column in set(ALT) - set(WITHDRAWAL):
             statement = f"UPDATE skill_verifications SET {column} = ? WHERE skill = ? AND n = 2"
             _refused(db, statement, (ALT[column], SKILL))
+            # The same change with a whole withdrawal: only the guard's per-column terms refuse it.
+            combined = (
+                f"UPDATE skill_verifications {SET_WITHDRAWN}, {column} = ?"
+                " WHERE skill = ? AND n = 2"
+            )
+            _refused(db, combined, (ALT[column], SKILL), match="update refused")
         for columns in [
             WITHDRAWAL[:1],
             WITHDRAWAL[1:2],
             WITHDRAWAL[2:],
             WITHDRAWAL[:2],
             WITHDRAWAL[1:],
+            WITHDRAWAL[::2],
         ]:
             sets = ", ".join(f"{column} = ?" for column in columns)
             statement = f"UPDATE skill_verifications SET {sets} WHERE skill = ? AND n = 2"
@@ -190,10 +197,8 @@ def test_vs7_an_insert_cannot_replace_a_row_or_skip_a_number(tmp_path: Path) -> 
         ):
             with pytest.raises(sqlite3.IntegrityError):
                 _put(db, **over)
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute(
-                "INSERT OR REPLACE INTO skill_verifications (skill, n) VALUES (?, 2)", (SKILL,)
-            )
+        replace = f"INSERT OR REPLACE INTO skill_verifications (skill, n, {COLS})"
+        _refused(db, f"{replace} VALUES (:skill, 2, {VALS})", ROW, match="insert refused")
         assert _rows(db) == before
         _put(db, n=3)
         assert len(_rows(db)) == len(before) + 1
@@ -260,9 +265,11 @@ def test_vs7_no_conflict_clause_removes_or_rekeys_a_row(tmp_path: Path) -> None:
         _seed(db)
         for statement, error in cases:
             _refused(db, statement, ROW, error or sqlite3.IntegrityError)
-        accepted = (
-            f"UPDATE OR REPLACE skill_verifications SET {withdraw} WHERE skill = :skill AND n = 2"
-        )
+    accepted = (
+        f"UPDATE OR REPLACE skill_verifications SET {withdraw} WHERE skill = :skill AND n = 2"
+    )
+    with _db(_made(sv, tmp_path, "fresh.db")) as db:
+        _seed(db)
         db.execute(accepted, ROW)
         assert [row[16] for row in _rows(db)] == [None, 7, 7]
 
@@ -306,6 +313,21 @@ def test_vs10_author_and_actor_columns_are_required_account_ids(tmp_path: Path) 
                 with pytest.raises(sqlite3.IntegrityError, match="^(CHECK|NOT NULL) constraint"):
                     _put(db, **{column: value})
         assert _rows(db) == []
+
+
+def test_vs10_a_nul_inside_a_skill_or_digest_is_refused(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for column in ("skill", *DIGESTS):
+            good = ROW[column]
+            assert isinstance(good, str)
+            for value in (good + "\x00junk", good + "\x00", good + "\x00X Y"):
+                with pytest.raises(sqlite3.IntegrityError, match="^CHECK constraint failed"):
+                    _put(db, **{column: value})
+        assert _rows(db) == []
+        _put(db)
 
 
 DIGESTS = (
@@ -418,7 +440,10 @@ def test_vs11_create_tables_is_the_callers_transaction_and_slice_0_still_opens_t
         db.execute("BEGIN")
         sv.create_tables(db)
         db.execute("COMMIT")
-        assert _objects(db) != []
+        kinds = db.execute(
+            "SELECT type FROM sqlite_master WHERE name = 'skill_verifications'"
+        ).fetchall()
+        assert kinds == [("table",)]
         assert db.execute("SELECT key, value FROM meta ORDER BY key").fetchall() == meta
     (row,) = store.Store(tmp_path).snapshot(frozenset()).inputs
     assert row.text == "Spoke to management"
