@@ -135,15 +135,33 @@ def _split(tokens: list[str]) -> tuple[int, list[str]]:
     return index, values
 
 
-def _unreadable_cells(line: str) -> list[str]:
+def _value_columns(header: str) -> int | None:
+    """The number of period columns a header line ends in (its trailing run of bare years), or
+    None when it ends in fewer than two: the table's value columns, so that cells before them
+    (a `Notes` column) are not value cells."""
+    count = 0
+    for token in reversed(header.split()):
+        if not _YEAR.fullmatch(token):
+            break
+        count += 1
+    return count if count >= 2 else None
+
+
+def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
-    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value."""
+    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
+
+    `columns` is the table's value-column count from its header. The cells of the run before the
+    last `columns` are in the notes position (`5,6`, `12,13` note references), so the European
+    decimal forms are not looked for there (ANALYTICAL-Q-006-r2)."""
     tokens = line.split(" ")
     _, values = _split(tokens)
     found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
     start = len(tokens)
     while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
         start -= 1
+    if columns is not None:
+        start = max(start, len(tokens) - columns) if len(tokens) - start > columns else start
     run = " ".join(tokens[start:])
     found += [m.group() for m in _UNREADABLE_FORMS.finditer(run) if m.group() not in found]
     return found
@@ -185,13 +203,16 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     refused call."""
     first, last = _range_of(item)
     texts = []
+    columns: int | None = None
     for number in range(first, last + 1):
         span = spans.get(number)
         if span is None:
             raise ToolError(f"line:{number} is not a located span of {source_id}")
         if "\n" in span.text:
             raise ToolError(f"line:{number} of {source_id} holds a newline and cannot be ranged")
-        if unreadable := _unreadable_cells(span.text):
+        if _is_header(span.text):
+            columns = _value_columns(span.text) or columns
+        if unreadable := _unreadable_cells(span.text, columns):
             # Fail closed: the extractor would drop the line (or read it without these cells)
             # and a negative row such as an operating loss would vanish without a flag.
             cells = ", ".join(repr(cell) for cell in unreadable)
