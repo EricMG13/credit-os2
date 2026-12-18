@@ -31,16 +31,19 @@ def _call(
     *,
     accounts: Path | None = None,
     headers: tuple[str, ...] = (ORIGIN,),
+    path: str = MATCH_PATH,
+    routed: bool = True,
 ) -> tuple[int, dict[str, str], bytes]:
     handler_type = _handler(_AppRoutes(Path("."), b"", {}, {}, None, None, desk))
     handler = handler_type.__new__(handler_type)
     handler.accounts = accounts
-    handler.auth_routes = None if accounts is None else AuthRoutes(accounts, None, {})
+    routes = AuthRoutes(accounts, None, {}) if accounts is not None and routed else None
+    handler.auth_routes = routes
     handler.server = SimpleNamespace(
         allowed_hosts={HOST}, advertised_port=8080, origin_scheme="http"
     )
     handler.client_address = ("127.0.0.1", 50000)
-    request = (f"{method} {MATCH_PATH}{query} HTTP/1.1", f"Host: {HOST}", *headers, "", "")
+    request = (f"{method} {path}{query} HTTP/1.1", f"Host: {HOST}", *headers, "", "")
     handler.rfile = BytesIO("\r\n".join(request).encode())
     handler.wfile = BytesIO()
     handler.handle_one_request()
@@ -100,6 +103,19 @@ def test_match_http_auth_roles(tmp_path: Path, method: str) -> None:
     status, response_headers, _ = _call(desk, method, accounts=accounts, headers=headers)
     assert status == (200 if method == "GET" else 405)
     assert response_headers.get("Allow") == (None if method == "GET" else "GET")
+
+
+@pytest.mark.parametrize("signed_in", (False, True))
+def test_a_store_without_sign_in_routes_refuses_every_request(
+    tmp_path: Path, signed_in: bool
+) -> None:
+    desk, accounts = Desk(tmp_path), tmp_path / "accounts"
+    analyst = mint_account(accounts, "Analyst", "analyst")
+    cookie = (f"Cookie: credit_os_session={analyst}",) if signed_in else ()
+    headers = (ORIGIN, *cookie)
+    status, _, raw = _call(desk, path="/", accounts=accounts, routed=False, headers=headers)
+    assert (status, json.loads(raw)) == (401, {"error": "sign in first"})
+    assert _call(desk, path="/")[0] == 200
 
 
 def _northbridge_book() -> rvb.RvBookRead:
