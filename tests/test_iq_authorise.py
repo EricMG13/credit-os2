@@ -11,7 +11,7 @@ from io import StringIO
 from unittest.mock import Mock
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 from test_iq_outbound import (
     MALFORMED,
     MCP,
@@ -45,11 +45,8 @@ def db_path(tmp_path):
 def db(db_path):
     with iq_db(db_path) as conn:
         with conn:
-            conn.executemany(
-                "INSERT INTO sessions (id, owner_id, label, model, rev, state) "
-                "VALUES (?, 1, ?, 'example', 1, 'open')",
-                [(1, "public"), (2, "private")],
-            )
+            add_session(conn, sid(1), label="public")
+            add_session(conn, sid(2), label="private")
             conn.executemany(
                 "INSERT INTO mcp_servers "
                 "(id, name, url, host, label, state, rev, approved_by, approved_at) "
@@ -66,7 +63,7 @@ def db(db_path):
 
 
 def _authorise(db, query, key="call", *, policy=POLICY, session=1):
-    return iq.authorise(db, iq.Turn(session, 9, key), query, now=NOW, policy=policy)
+    return iq.authorise(db, iq.Turn(sid(session), 9, key), query, now=NOW, policy=policy)
 
 
 def _rows(db):
@@ -311,7 +308,7 @@ def test_1b_3_a_query_is_committed_before_authorise_returns(db, db_path):
                 "FROM outbound_log WHERE id = ?",
                 (row_id,),
             ).fetchone()
-            expected = (1, 9, "call", "web_search", "public", "Example P covenant", "allowed", AT)
+            expected = (sid(1), 9, "call", "web_search", "public", "Example P covenant", "allowed", AT)
             assert row == expected
             assert _notices(reader) == [(row_id, "Web search: Example P covenant")]
 
@@ -337,17 +334,17 @@ def test_1b_3_a_refused_query_is_logged_with_its_code(db):
 
 
 def test_the_label_is_read_from_the_sessions_row(db, db_path, caplog):
-    turn = iq.Turn(1, 9, "call")
+    turn = iq.Turn(sid(1), 9, "call")
     assert "label" not in {field.name for field in fields(turn)}
     with closing(sqlite3.connect(db_path)) as writer, writer:
-        writer.execute("UPDATE sessions SET label = 'private' WHERE id = 1")
+        writer.execute("UPDATE sessions SET label = 'private' WHERE id = ?", (sid(1),))
     query = _query("web_search", SEARCH)
     _refuses("private_session", iq.authorise, db, turn, query, now=NOW, policy=POLICY)
     assert _rows(db)[0]["label"] == "private"
     _refuses("no_session", _authorise, db, query, "missing", session=31)
     assert len(_rows(db)) == len(_notices(db)) == 1
     (record,) = caplog.records
-    assert (record.levelname, record.getMessage()) == ("WARNING", "no_session 31")
+    assert (record.levelname, record.getMessage()) == ("WARNING", f"no_session {sid(31)}")
 
 
 def test_a_call_key_has_one_row_and_one_outcome(db):
@@ -364,7 +361,7 @@ def test_a_call_key_has_one_row_and_one_outcome(db):
     assert send.call_count == 2
     assert [row["outcome"] for row in _rows(db)] == ["allowed", "allowed", "private_session"]
     with pytest.raises(ValueError, match="call_key"):
-        iq.Turn(1, 9, "")
+        iq.Turn(sid(1), 9, "")
 
 
 @pytest.mark.parametrize(("session", "code"), [(1, "bad_ask"), (2, "private_session")])

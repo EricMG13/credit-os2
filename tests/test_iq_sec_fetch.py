@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 from public_filings_fixtures import CONTACT, Pace, Reply, Sec, ok, set_contact
 
 from deploy_workflow.inbox.layout import Layout
@@ -59,6 +59,7 @@ class Case:
     into: sec_fetch.Into
     sec: Sec
     db_path: Path
+    session_id: str
 
     def call(self, arguments: object = ASK, *, key: str = "fetch-1", now: datetime = NOW):
         into = replace(self.into, turn=replace(self.into.turn, call_key=key))
@@ -89,18 +90,15 @@ def case(tmp_path, offline):
     desk = public_sources.Desk(tmp_path, wiring)
     db_path = tmp_path / "iq.db"
     with iq_db(db_path) as db:
-        db.execute(
-            "INSERT INTO sessions (id, owner_id, label, model, rev, state) "
-            "VALUES (1, 1, 'private', 'example', 1, 'open')"
-        )
+        session_id = add_session(db, sid(1), label="private")
         db.commit()
         into = sec_fetch.Into(
             db,
-            tmp_path / "iq-files" / "1",
-            outbound.Turn(1, None, "fetch-1"),
+            tmp_path / "iq-files" / session_id,
+            outbound.Turn(session_id, None, "fetch-1"),
             outbound.Policy(guard=outbound.Guard(), notify=None),
         )
-        yield Case(desk, into, sec, db_path)
+        yield Case(desk, into, sec, db_path, session_id)
 
 
 def test_1b_2_every_request_is_built_from_the_ask(case):
@@ -186,7 +184,7 @@ def test_1b_2_the_fetch_is_not_a_model_tool():
 
 @pytest.mark.parametrize("label", ["public", "private"])
 def test_1b_3_the_row_is_committed_before_the_first_request(case, label):
-    case.into.db.execute("UPDATE sessions SET label = ? WHERE id = 1", (label,))
+    case.into.db.execute("UPDATE sessions SET label = ? WHERE id = ?", (label, case.session_id))
     case.into.db.commit()
 
     def connect_with_audit(target):
@@ -194,7 +192,7 @@ def test_1b_3_the_row_is_committed_before_the_first_request(case, label):
             row = db.execute(
                 "SELECT session_id, label, tool, query, outcome, shown FROM outbound_log"
             ).fetchone()
-            assert row == (1, label, "sec_fetch", AUDIT_ASK, "allowed", NOTICE)
+            assert row == (case.session_id, label, "sec_fetch", AUDIT_ASK, "allowed", NOTICE)
             assert db.execute("SELECT sentence FROM outbound_notice").fetchone() == (NOTICE,)
         return case.sec(target)
 
@@ -248,27 +246,27 @@ def test_the_file_is_stored_once_with_its_origin(case):
     assert stored.label == "public"
     sql = "SELECT session_id, origin FROM sec_files"
     raw = json.dumps(ORIGIN, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    assert [tuple(row) for row in case.into.db.execute(sql)] == [(1, raw)]
+    assert [tuple(row) for row in case.into.db.execute(sql)] == [(case.session_id, raw)]
     before = path.stat()
 
     case.desk.wiring = replace(case.desk.wiring, now=lambda: NOW.replace(hour=13))
     assert case.call(key="fetch-2") == stored
     assert list(case.into.folder.iterdir()) == [path]
     assert path.stat().st_mtime_ns == before.st_mtime_ns
-    assert [tuple(row) for row in case.into.db.execute(sql)] == [(1, raw)]
+    assert [tuple(row) for row in case.into.db.execute(sql)] == [(case.session_id, raw)]
 
     case.sec.table[DOCUMENT] = ok(b"<p>Different bytes.</p>", "text/html")
     with pytest.raises(sec_fetch.NameTaken):
         case.call(key="fetch-3")
     assert path.read_bytes() == BODY
-    assert [tuple(row) for row in case.into.db.execute(sql)] == [(1, raw)]
+    assert [tuple(row) for row in case.into.db.execute(sql)] == [(case.session_id, raw)]
 
     path.write_bytes(b"<p>Existing bytes from a different file.</p>")
     case.sec.table[DOCUMENT] = ok(BODY, "text/html")
     with pytest.raises(sec_fetch.NameTaken):
         case.call(key="fetch-4")
     assert path.read_bytes() == b"<p>Existing bytes from a different file.</p>"
-    assert [tuple(row) for row in case.into.db.execute(sql)] == [(1, raw)]
+    assert [tuple(row) for row in case.into.db.execute(sql)] == [(case.session_id, raw)]
     assert not case.into.db.in_transaction
 
 
