@@ -1,6 +1,5 @@
 import { SearchLg } from "@untitledui/icons";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
-import { ProgressBar } from "@/components/base/progress-indicators/progress-indicators";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import type { Reader, RunRecord } from "./slice";
 import { DownloadButton } from "./parts/DownloadButton";
@@ -145,17 +144,29 @@ function Registers({ registers }: { registers: RunRecord["registers"] }) {
 const CODE_HEAD = "Code";
 
 /**
- * The model-calls table as drawn: the delivered table without its "Code" column, every other head
- * and cell as delivered. A row's cells are one fewer than the heads, so column `at` is cell `at - 1`.
+ * What no page draws: a price, a cost or a spending cap (ruling 2026-12-16, coverage/F-5). A delivered
+ * column, sentence or section that names one is left out whole, never reworded.
+ */
+const PRICE =
+  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent|cost)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
+
+/**
+ * The model-calls table as drawn: the delivered table without its "Code" column and any column whose
+ * head names a price, every other head and cell as delivered. A row's cells are one fewer than the
+ * heads, so column `at` is cell `at - 1`.
  */
 function withoutCodes({ columns, rows, total }: RunRecord["calls"]) {
-  const at = columns.indexOf(CODE_HEAD, 1);
-  const drop = <T,>(items: readonly T[], index: number) => items.filter((_, i) => i !== index);
+  const gone = new Set<number>();
+  columns.forEach((head, at) => {
+    if (at > 0 && (head === CODE_HEAD || PRICE.test(head))) gone.add(at);
+  });
+  const drop = <T,>(items: readonly T[], shift: number) =>
+    items.filter((_, i) => !gone.has(i + shift));
   const row = ({ label, cells }: RunRecord["calls"]["total"]) => ({
     label,
-    cells: drop(cells, at - 1),
+    cells: drop(cells, 1),
   });
-  return { head: drop(columns, at), rows: rows.map(row), total: row(total) };
+  return { head: drop(columns, 0), rows: rows.map(row), total: row(total) };
 }
 
 /**
@@ -187,11 +198,12 @@ function Calls({
     );
   }
   const partial = chosen === null && rows.length < modules;
+  const note = PRICE.test(calls.note) ? null : calls.note;
   return (
     <TableCard
       title={calls.title}
       count={chosen === null ? calls.count : null}
-      note={chosen === null ? calls.note : `Unfiltered call record: ${calls.note}`}
+      note={chosen === null || note === null ? note : `Unfiltered call record: ${note}`}
       label={calls.title}
       size="text-h4"
       trace={null}
@@ -210,8 +222,7 @@ function Calls({
 }
 
 /**
- * The Record tab: when each module started and was accepted, the hashes to copy, the spend against
- * the cap, the model calls and the registers as written. Configuration names and file names appear
+ * The Record tab: when each module started and was accepted, the hashes to copy, the model calls and the registers as written. Configuration names and file names appear
  * only here. Every figure is the delivered text. `modules` is the number of modules the run holds;
  * `module` is the one chosen in the Evidence filter, which narrows the two tables of modules.
  */
@@ -227,7 +238,7 @@ export function EvidenceRecord({
   onClear: () => void;
 }) {
   const Heading = SUBSECTION_HEADING;
-  const { hashes, spend, calls } = record;
+  const { hashes, calls } = record;
   return (
     <div className="flex flex-col gap-8">
       <Timings timings={record.timings} chosen={module} onClear={onClear} />
@@ -244,15 +255,6 @@ export function EvidenceRecord({
               what={item.what}
             />
           ))}
-        </section>
-        <section className="flex flex-col gap-4">
-          <Heading className={H}>{spend.title}</Heading>
-          <ProgressBar
-            value={spend.progress.value}
-            max={spend.progress.max}
-            label={spend.progress.text}
-          />
-          <p className="text-small text-text-secondary">{spend.note}</p>
         </section>
       </div>
       <Calls calls={calls} modules={modules} chosen={module} onClear={onClear} />

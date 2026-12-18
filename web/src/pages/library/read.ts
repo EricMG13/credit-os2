@@ -1936,7 +1936,9 @@ function readRunRecord(value: unknown, path: string, modules: readonly Module[])
   const hashesPath = child(path, "hashes");
   const hashes = rec(own(r, "hashes"), hashesPath);
   const spendPath = child(path, "spend");
-  const spend = rec(own(r, "spend"), spendPath);
+  // The spend is no longer drawn (coverage/F-5); a data file may omit it, and one that has it is still checked.
+  const spendValue = own(r, "spend");
+  const spend = spendValue === undefined ? null : rec(spendValue, spendPath);
   const callsPath = child(path, "calls");
   const calls = rec(own(r, "calls"), callsPath);
   const columns = readHeads(calls, "columns", callsPath, null);
@@ -1980,11 +1982,14 @@ function readRunRecord(value: unknown, path: string, modules: readonly Module[])
         child(hashesPath, "items"),
       ),
     },
-    spend: {
-      title: named(spend, "title", spendPath),
-      progress: readProgress(own(spend, "progress"), child(spendPath, "progress")),
-      note: named(spend, "note", spendPath),
-    },
+    spend:
+      spend === null
+        ? null
+        : {
+            title: named(spend, "title", spendPath),
+            progress: readProgress(own(spend, "progress"), child(spendPath, "progress")),
+            note: named(spend, "note", spendPath),
+          },
     calls: {
       title: named(calls, "title", callsPath),
       count: named(calls, "count", callsPath),
