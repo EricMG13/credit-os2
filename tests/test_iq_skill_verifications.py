@@ -1,12 +1,25 @@
-"""Frozen cases VS-7, VS-10, VS-11, VS-12 and VS-15 for the IQ skill verification table."""
+"""Frozen cases VS-1 to VS-12, VS-14, VS-15 and D1527 for the IQ skill verification store."""
 
+import enum
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Barrier, Event
 
 import pytest
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.iq.method_skills import (
+    EvidenceRefused,
+    Pair,
+    Reproduction,
+    Verification,
+)
 
 SKILL = "leveraged-loans/loan-terms"
 OTHER = "leveraged-loans/amendment-check"
@@ -16,7 +29,10 @@ AT = "2026-12-18T09:30:00+00:00"
 LATER_AT = "2026-12-18T11:00:00+00:00"
 RAT = "2026-12-18T09:29:59+00:00"
 REASON = "The independent key was reproduced."
+NOW = datetime(2026, 12, 18, 10, 30, tzinfo=timezone(timedelta(hours=1)))
+MARKER = "marker-word-for-reasons"
 WAIT = 10
+ROUNDS = 100
 
 ROW = {
     "skill": SKILL,
@@ -77,6 +93,36 @@ SET_WITHDRAWN = (
 )
 
 
+def _account(account_id: int = 7, profile: str = "admin", *, disabled: bool = False) -> Account:
+    return Account(
+        account_id, f"example-{account_id}", "Example P", "p@example.test", None, None,
+        profile, NOW, disabled,
+    )  # fmt: skip
+
+
+ADMIN = _account()
+
+
+def _approval(sv, **over):
+    pair = Pair(SD, MD)
+    base = {
+        "skill": SKILL,
+        "pair": pair,
+        "skill_author": 11,
+        "key_sha256": KS,
+        "key_author": 12,
+        "reproduction": Reproduction(pair, KS, OS, True, RAT),
+        "reason": REASON,
+    }
+    return sv.Approval(**(base | over))
+
+
+def _expected(skill: str = SKILL, n: int = 1, by: int = 7, at: str = AT) -> Verification:
+    pair = Pair(SD, MD)
+    reproduction = Reproduction(pair, KS, OS, True, RAT)
+    return Verification(skill, n, pair, 11, KS, 12, reproduction, by, at, REASON)
+
+
 def _made(sv, tmp_path: Path, name: str = "iq.db") -> Path:
     path = tmp_path / name
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
@@ -116,6 +162,174 @@ def _refused(db, statement, params=(), error=sqlite3.IntegrityError, match=None)
     with pytest.raises(error, match=match):
         db.execute(statement, params)
     assert _rows(db) == before
+
+
+def _held(path: Path, first: Callable, second: Callable):
+    """Run `first` held inside its transaction, probe the lock, then run `second`."""
+    began, held, release = Event(), Event(), Event()
+
+    def hold(statement: str) -> None:
+        if began.is_set():
+            if not held.is_set():
+                held.set()
+                release.wait(WAIT)
+        elif statement == "BEGIN IMMEDIATE":
+            began.set()
+
+    def run_first():
+        with _db(path) as db:
+            db.set_trace_callback(hold)
+            return first(db)
+
+    def run_second():
+        with _db(path) as db:
+            return second(db)
+
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(run_first)
+        deadline = time.monotonic() + WAIT
+        while not held.wait(0.05):
+            if one.done():
+                one.result()  # the held call ended early: surface its error
+            assert time.monotonic() < deadline
+        with _db(path, timeout=0) as probe, pytest.raises(sqlite3.OperationalError) as locked:
+            probe.execute("BEGIN IMMEDIATE")
+        assert "database is locked" in str(locked.value)
+        two = pool.submit(run_second)
+        assert wait([two], timeout=0.3).not_done == {two}
+        release.set()
+        return one.result(WAIT), two.result(WAIT)
+
+
+def _free(path: Path, first: Callable, second: Callable) -> list:
+    barrier = Barrier(2)
+
+    def run(call: Callable):
+        with _db(path) as db:
+            barrier.wait(WAIT)
+            try:
+                return call(db)
+            except (ValueError, LookupError) as exc:
+                return exc
+
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(run, first), pool.submit(run, second)]
+        return [future.result(WAIT) for future in futures]
+
+
+def test_vs1_valid_approvals_are_numbered_from_one_per_skill(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        first = sv.record(db, ADMIN, _approval(sv), now=NOW)
+        second = sv.record(db, ADMIN, _approval(sv), now=NOW)
+        other = sv.record(db, ADMIN, _approval(sv, skill=OTHER), now=NOW)
+        assert (first, second) == (_expected(), _expected(n=2))
+        assert other == _expected(OTHER)
+        assert sv.records(db) == (_expected(OTHER), _expected(), _expected(n=2))
+        assert sv.records(db, SKILL) == (_expected(), _expected(n=2))
+
+
+FAULTS = [
+    ({"key_sha256": "C3" * 32}, "key"),
+    ({"key_author": 0}, "key"),
+    ({"skill_author": True}, "author"),
+    ({"skill_author": 11, "key_author": 11}, "self_authored"),
+    ({"reproduction": ("output_sha256", "")}, "output"),
+    ({"reproduction": ("pair", Pair(E, MD))}, "version"),
+    ({"reproduction": ("key_sha256", E)}, "version"),
+    ({"reproduction": ("passed", False)}, "not_reproduced"),
+    ({"reproduction": ("at", AT)}, "order"),
+    ({"reproduction": ("at", "2026-12-18T09:30:01+00:00")}, "order"),
+]
+
+
+def test_vs2_each_evidence_refusal_stores_nothing(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for fault, code in FAULTS:
+            over = dict(fault)
+            if "reproduction" in over:
+                field, value = over["reproduction"]
+                over["reproduction"] = replace(_approval(sv).reproduction, **{field: value})
+            with pytest.raises(EvidenceRefused) as refused:
+                sv.record(db, ADMIN, _approval(sv, **over), now=NOW)
+            assert refused.value.code == code
+            assert _rows(db) == []
+        assert sv.record(db, ADMIN, _approval(sv), now=NOW).n == 1
+
+
+def _not_admins() -> list:
+    return [
+        _account(11, "analyst"),
+        _account(11, "reader"),
+        _account(7, disabled=True),
+        _account(0),
+        None,
+    ]
+
+
+def _live(sv, db) -> None:
+    sv.record(db, ADMIN, _approval(sv), now=NOW)
+
+
+def test_d1527_record_refuses_a_reason_with_a_nul_before_the_table(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for bad in ("\x00ok", "ok\x00"):
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, ADMIN, _approval(sv, reason=bad), now=NOW)
+            assert refused.value.code == "reason"
+        assert _rows(db) == []
+
+
+def test_d1527_record_blank_is_the_tables_trim_set_and_no_wider(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for blank in ("", " \t\n\r"):
+            with pytest.raises(sv.Refused):
+                sv.record(db, ADMIN, _approval(sv, reason=blank), now=NOW)
+        # Form feed and no-break space are not in the table's trim set, so they are text.
+        for text in ("\x0c", "\u00a0"):
+            stored = sv.record(db, ADMIN, _approval(sv, reason=text), now=NOW)
+            assert stored.reason == text
+
+
+def test_vs6_two_approvals_at_once_get_numbers_one_and_two(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    for index in range(ROUNDS):
+        path = _made(sv, tmp_path, f"{index}.db")
+        calls = [
+            lambda db, who=who: sv.record(db, _account(who), _approval(sv), now=NOW).n
+            for who in (7, 8)
+        ]
+        assert sorted(_free(path, *calls)) == [1, 2]
+        with _db(path) as db:
+            assert [record.n for record in sv.records(db)] == [1, 2]
+
+
+def test_vs6_a_second_approval_waits_for_the_first_and_takes_the_next_number(
+    tmp_path: Path,
+) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    path = _made(sv, tmp_path)
+    first, second = _held(
+        path,
+        lambda db: sv.record(db, ADMIN, _approval(sv), now=NOW).n,
+        lambda db: sv.record(db, _account(8), _approval(sv), now=NOW).n,
+    )
+    assert (first, second) == (1, 2)
 
 
 def test_vs7_no_row_is_deleted_or_rewritten(tmp_path: Path) -> None:
@@ -531,7 +745,270 @@ def test_vs15_the_table_refuses_a_row_whose_approver_is_an_author(tmp_path: Path
             assert str(refused.value).startswith("CHECK constraint failed")
             assert _rows(db) == []
         db.execute(insert, ROW | {"approved_by": 7})
-        # Part 1 has no `records`; the stored row is read by SQL. Part 2 reads it back through it.
         assert db.execute(
             "SELECT skill, n, approved_by, skill_author, key_author FROM skill_verifications"
         ).fetchall() == [(SKILL, 1, 7, 11, 12)]
+        assert sv.records(db) == (_expected(),)
+
+
+def _withdraw_one(sv, skill: str, n: int):
+    return lambda db: sv.withdraw(db, ADMIN, sv.WithdrawalRequest(skill, n, REASON), now=LATER)
+
+
+def test_vs14_an_approver_who_is_an_author_is_refused_before_any_statement(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+
+    class Seven(enum.IntEnum):
+        ADMIN = 7
+
+    cases = [
+        {"skill_author": 7, "key_author": 12},
+        {"skill_author": 11, "key_author": 7},
+        {"skill_author": 7, "key_author": 7},
+        {"skill_author": Seven.ADMIN, "key_author": 12},
+        {"skill_author": 11, "key_author": Seven.ADMIN},
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        for over in cases:
+            seen: list[str] = []
+            db.set_trace_callback(seen.append)
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, ADMIN, _approval(sv, **over), now=NOW)
+            assert (refused.value.code, str(refused.value)) == (
+                "approver_is_author",
+                "approver_is_author",
+            )
+            assert not isinstance(refused.value, EvidenceRefused)
+            assert seen == []
+            db.set_trace_callback(None)
+            assert _rows(db) == []
+
+
+def test_vs14_the_admin_check_comes_before_the_approver_check(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        with pytest.raises(sv.Forbidden):
+            sv.record(db, _account(11, "analyst"), _approval(sv), now=NOW)
+        assert seen == []
+        db.set_trace_callback(None)
+        assert _rows(db) == []
+
+
+def test_vs14_an_approver_who_is_neither_author_is_stored(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+
+    class Seven(enum.IntEnum):
+        ADMIN = 7
+
+    refused = [
+        (ADMIN, {"skill_author": 7}),
+        (ADMIN, {"key_author": 7}),
+        (ADMIN, {"skill_author": 7, "key_author": 7}),
+        (_account(11, "analyst"), {}),
+        (ADMIN, {"skill_author": Seven.ADMIN}),
+        (ADMIN, {"key_author": Seven.ADMIN}),
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        for actor, over in refused:
+            with pytest.raises((sv.Refused, sv.Forbidden)):
+                sv.record(db, actor, _approval(sv, **over), now=NOW)
+        assert _rows(db) == []
+        stored = sv.record(db, ADMIN, _approval(sv), now=NOW)
+        assert (stored.n, stored.by, stored.skill_author, stored.key_author) == (1, 7, 11, 12)
+        assert sv.records(db) == (stored,)
+
+
+MALFORMED = [
+    ({"skill": None}, "skill"),
+    ({"skill": 7}, "skill"),
+    ({"skill": "leveraged-loans"}, "skill"),
+    ({"skill": "a/b/c"}, "skill"),
+    ({"skill": "Leveraged-loans/loan-terms"}, "skill"),
+    ({"pair": Pair("a" * 63, MD)}, "pair"),
+    ({"pair": Pair(SD, "B2" * 32)}, "pair"),
+    ({"skill_author": 2**63}, "account"),
+    ({"key_author": 2**63}, "account"),
+    ({"reason": ""}, "reason"),
+    ({"reason": "   "}, "reason"),
+    ({"reason": None}, "reason"),
+    ({"reason": "\ud800"}, "reason"),
+]
+
+
+# Fix round 1: the lock span, refusal order, crafted values, ranges, reprs.
+
+
+def _locked_to_the_write(path: Path, call: Callable) -> None:
+    """Run `call`; from its first BEGIN IMMEDIATE to its INSERT or UPDATE the lock is held."""
+    seen: list[tuple[str, bool]] = []
+    state = {"began": False, "done": False}
+
+    def trace(statement: str) -> None:
+        if state["done"]:
+            return
+        if not state["began"]:
+            state["began"] = statement == "BEGIN IMMEDIATE"
+            return
+        with _db(path, timeout=0) as probe:
+            try:
+                probe.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                held = "database is locked" in str(exc)
+            else:
+                probe.execute("ROLLBACK")
+                held = False
+        seen.append((statement.split()[0], held))
+        state["done"] = statement.startswith(("INSERT", "UPDATE"))
+
+    with _db(path) as db:
+        db.set_trace_callback(trace)
+        call(db)
+    assert seen
+    assert seen[-1][0] in ("INSERT", "UPDATE")
+    assert [word for word, held in seen if not held] == []
+
+
+def test_record_reads_the_number_and_inserts_under_one_lock(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    path = _made(sv, tmp_path)
+    _locked_to_the_write(path, lambda db: sv.record(db, ADMIN, _approval(sv), now=NOW))
+    _locked_to_the_write(path, lambda db: sv.record(db, ADMIN, _approval(sv), now=NOW))
+    with _db(path) as db:
+        assert sv.records(db) == (_expected(), _expected(n=2))
+
+
+def test_record_refuses_in_the_ruled_order_when_two_things_are_wrong(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    two_faults = [
+        ({"skill": "Bad", "reason": " "}, "skill"),
+        ({"pair": Pair("a" * 63, MD), "skill_author": 2**63}, "pair"),
+        ({"skill_author": 2**63, "reason": " "}, "account"),
+        ({"skill_author": 7, "reason": " "}, "reason"),
+        ({"key_author": 7, "reason": None}, "reason"),
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        with pytest.raises(sv.Forbidden):
+            sv.record(db, _account(11, "analyst"), None, now=NOW)
+        for over, code in two_faults:
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, ADMIN, _approval(sv, **over), now=NOW)
+            assert refused.value.code == code
+        assert seen == []
+        db.set_trace_callback(None)
+        assert _rows(db) == []
+
+
+def test_records_of_a_skill_that_cannot_be_an_id_is_empty(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        for skill in ("\ud800", "Bad/Id", "a/b/c", "no-slash", ""):
+            assert sv.records(db, skill) == ()
+        assert sv.records(db, SKILL) == (_expected(),)
+
+
+class _Liar(int):
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    __hash__ = int.__hash__
+
+
+class _Strips(str):
+    def strip(self, chars: str | None = None) -> str:
+        return "x"
+
+
+class _Hides(str):
+    def __contains__(self, item: object) -> bool:
+        return False
+
+
+def _drifting(first: int, then: int) -> Account:
+    """An Admin whose `id` reads `first` once and `then` on every later read."""
+    reads = iter([first])
+
+    class Drifting(Account):
+        def __getattribute__(self, name: str):
+            value = super().__getattribute__(name)
+            return next(reads, then) if name == "id" else value
+
+    return Drifting(7, "example-7", "Example P", "p@example.test", None, None, "admin", NOW, False)
+
+
+def test_record_refuses_crafted_values_under_their_code(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    crafted = [
+        (ADMIN, {"skill_author": _Liar(7)}, "approver_is_author"),
+        (ADMIN, {"key_author": _Liar(7)}, "approver_is_author"),
+        (ADMIN, {"reason": _Strips("   ")}, "reason"),
+        (ADMIN, {"reason": _Hides("a\x00b")}, "reason"),
+        (_drifting(11, 7), {}, "approver_is_author"),
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        for actor, over, code in crafted:
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, actor, _approval(sv, **over), now=NOW)
+            assert refused.value.code == code
+        assert _rows(db) == []
+        stored = sv.record(db, _drifting(7, 11), _approval(sv), now=NOW)
+        assert stored == _expected()
+        assert [row[13] for row in _rows(db)] == [7]
+
+
+def test_record_refuses_an_author_id_outside_sqlites_range_as_account(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for value in (2**63, 2**64, -(2**63) - 1, -(2**64)):
+            for field in ("skill_author", "key_author"):
+                with pytest.raises(sv.Refused) as refused:
+                    sv.record(db, ADMIN, _approval(sv, **{field: value}), now=NOW)
+                assert refused.value.code == "account"
+        with pytest.raises(EvidenceRefused):  # in range, so the evidence decides
+            sv.record(db, ADMIN, _approval(sv, skill_author=-(2**63)), now=NOW)
+        assert _rows(db) == []
+
+
+EXTREME = [
+    datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+    datetime(9999, 12, 31, 23, 30, tzinfo=timezone(timedelta(hours=-1))),
+]
+
+
+def test_record_at_an_extreme_time_is_a_value_error(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for now in EXTREME:
+            with pytest.raises(ValueError):
+                sv.record(db, ADMIN, _approval(sv), now=now)
+        assert _rows(db) == []
+
+
+def test_an_approval_repr_holds_no_reason_and_no_digest() -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    text = repr(_approval(sv, reason=f"Reason {MARKER}."))
+    assert not any(word in text for word in (MARKER, SD, MD, KS, OS))
