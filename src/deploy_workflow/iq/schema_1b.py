@@ -48,7 +48,10 @@ _STATEMENTS = {
         """
 CREATE TABLE outbound_log (
     id INTEGER PRIMARY KEY NOT NULL,
-    session_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
     message_id INTEGER,
     call_key TEXT NOT NULL UNIQUE,
     tool TEXT NOT NULL CHECK (tool IN ('web_search', 'mcp', 'sec_fetch', 'unknown')),
@@ -83,7 +86,10 @@ END;
 CREATE TABLE outbound_notice (
     id INTEGER PRIMARY KEY NOT NULL,
     outbound_log_id INTEGER NOT NULL UNIQUE,
-    session_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
     sentence TEXT NOT NULL,
     at TEXT NOT NULL
 );
@@ -105,7 +111,7 @@ CREATE TABLE signal_carry (
     holder_kind TEXT NOT NULL CHECK (holder_kind IN (
         'session', 'message', 'memory', 'subagent', 'draft'
     )),
-    holder_id INTEGER NOT NULL,
+    holder_id TEXT NOT NULL,
     source_id INTEGER NOT NULL,
     source_kind TEXT NOT NULL,
     source_url TEXT NOT NULL,
@@ -117,6 +123,12 @@ CREATE TABLE signal_carry (
         AND instr(store_id, char(0)) = 0 AND typeof(store_id) = 'text'
     ),
     at TEXT NOT NULL,
+    CHECK (
+        typeof(holder_id) = 'text' AND instr(holder_id, char(0)) = 0 AND CASE holder_kind
+            WHEN 'session' THEN length(holder_id) = 32 AND holder_id NOT GLOB '*[^0-9a-f]*'
+            ELSE holder_id = CAST(CAST(holder_id AS INTEGER) AS TEXT)
+        END
+    ),
     PRIMARY KEY (
         holder_kind, holder_id, store_id, source_id, source_kind, source_url,
         used_excerpt, ai_epoch, excerpt_epoch
@@ -143,7 +155,10 @@ END;
         "signal_closed",
         """
 CREATE TABLE signal_closed (
-    session_id INTEGER NOT NULL UNIQUE,
+    session_id TEXT NOT NULL CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ) UNIQUE,
     message_id INTEGER,
     at TEXT NOT NULL
 );
@@ -166,7 +181,13 @@ CREATE TABLE memory_revs (
     label TEXT NOT NULL CHECK (label IN ('public', 'private')),
     text TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('active', 'removed')),
-    written_in_session INTEGER,
+    written_in_session TEXT CHECK (
+        written_in_session IS NULL OR (
+            typeof(written_in_session) = 'text' AND length(written_in_session) = 32
+            AND written_in_session NOT GLOB '*[^0-9a-f]*'
+            AND instr(written_in_session, char(0)) = 0
+        )
+    ),
     created_at TEXT NOT NULL,
     changed_at TEXT NOT NULL,
     PRIMARY KEY (memory_id, rev)
@@ -188,7 +209,10 @@ END;
         """
 CREATE TABLE sec_files (
     id INTEGER PRIMARY KEY NOT NULL,
-    session_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
     origin TEXT NOT NULL CHECK (
         CASE WHEN typeof(origin) = 'text' AND instr(origin, char(0)) = 0 AND json_valid(origin)
             THEN json_type(origin, '$.name') IS 'text'
@@ -267,10 +291,16 @@ END;
         """
 CREATE TABLE drafts (
     id INTEGER PRIMARY KEY NOT NULL,
-    session_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
     name TEXT NOT NULL,
     sha256 TEXT NOT NULL,
-    stored_in INTEGER NOT NULL,
+    stored_in TEXT NOT NULL CHECK (
+        typeof(stored_in) = 'text' AND length(stored_in) = 32
+        AND stored_in NOT GLOB '*[^0-9a-f]*' AND instr(stored_in, char(0)) = 0
+    ),
     label TEXT NOT NULL CHECK (label IN ('public', 'private')),
     origin TEXT NOT NULL CHECK (origin IN ('model', 'sandbox')),
     replaces INTEGER,

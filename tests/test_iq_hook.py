@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import add_session, iq_db, sid
 from test_iq_authorise import NOW, POLICY, UNENCODABLE, _nested_list, _notices, _notify, _rows
 from test_iq_outbound import MALFORMED, MCP, SEARCH, UNKNOWN
 
@@ -22,16 +22,13 @@ def store(tmp_path):
     path = tmp_path / "iq.db"
     with iq_db(path) as db:
         with db:
-            db.executemany(
-                "INSERT INTO sessions (id, owner_id, label, model, rev, state) "
-                "VALUES (?, 1, ?, 'example', 1, 'open')",
-                [(1, "public"), (2, "private")],
-            )
+            add_session(db, sid(1), label="public")
+            add_session(db, sid(2), label="private")
         yield db, path
 
 
 def _hook(db, call, key="hook", *, policy=POLICY, session=1):
-    return hook_decision(db, Turn(session, 9, key), call, now=NOW, policy=policy)
+    return hook_decision(db, Turn(sid(session), 9, key), call, now=NOW, policy=policy)
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from deploy_workflow.iq import signal_carry
-from deploy_workflow.iq.outbound import Label, Turn
+from deploy_workflow.iq.outbound import Label, Turn, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
 
@@ -45,17 +45,17 @@ class Missing(LookupError):
 @dataclass(frozen=True)
 class Place:
     db: sqlite3.Connection
-    folder_of: Callable[[int], Path]
+    folder_of: Callable[[str], Path]
     turn: Turn
 
 
 @dataclass(frozen=True)
 class Draft:
     id: int
-    session_id: int
+    session_id: str
     name: str
     sha256: str
-    stored_in: int
+    stored_in: str
     label: Label
     origin: _Origin
     replaces: int | None
@@ -72,11 +72,11 @@ def _sqlite_id(value: object) -> bool:
     return type(value) is int and -(2**63) <= value < 2**63
 
 
-def _session_id(place: Place) -> int:
+def _session_id(place: Place) -> str:
     if not isinstance(place, Place) or not isinstance(place.turn, Turn):
         raise Missing
     session_id = place.turn.session_id
-    if not _sqlite_id(session_id):
+    if not is_session_id(session_id):
         raise Missing
     if not isinstance(place.db, sqlite3.Connection) or not callable(place.folder_of):
         raise DraftRefused("damaged")
@@ -106,7 +106,7 @@ def _validate(new: NewDraft) -> None:
         raise DraftRefused("bad_type") from None
 
 
-def _folder(place: Place, stored_in: int) -> Path:
+def _folder(place: Place, stored_in: str) -> Path:
     try:
         folder = place.folder_of(stored_in)
     except LookupError as error:
@@ -175,7 +175,7 @@ def _publish(folder: Path, content: bytes, sha256: str) -> None:
 
 def _insert(
     db: sqlite3.Connection,
-    values: tuple[int, str, str, int, Label, _Origin, int | None, str],
+    values: tuple[str, str, str, str, Label, _Origin, int | None, str],
 ) -> Draft:
     row = db.execute(
         """
@@ -190,7 +190,7 @@ def _insert(
     return Draft(*row)
 
 
-def _label(db: sqlite3.Connection, session_id: int) -> Label:
+def _label(db: sqlite3.Connection, session_id: str) -> Label:
     row = db.execute("SELECT label FROM sessions WHERE id = ?", (session_id,)).fetchone()
     if row is None:
         raise Missing
@@ -202,9 +202,9 @@ def _label(db: sqlite3.Connection, session_id: int) -> Label:
     raise DraftRefused("damaged")
 
 
-def _append(place: Place, session: Holder, new: NewDraft, sha256: str, now: datetime) -> Draft:
+def _append(place: Place, session_id: str, new: NewDraft, sha256: str, now: datetime) -> Draft:
     db = place.db
-    session_id = session.id
+    session = Holder("session", session_id)
     db.execute("BEGIN IMMEDIATE")
     try:
         label = _label(db, session_id)
@@ -248,7 +248,7 @@ def write(place: Place, new: NewDraft, *, now: datetime) -> Draft:
             raise Missing
         sha256 = hashlib.sha256(new.content).hexdigest()
         _publish(_folder(place, session_id), new.content, sha256)
-        return _append(place, Holder("session", session_id), new, sha256, now)
+        return _append(place, session_id, new, sha256, now)
     except DraftRefused:
         raise
     except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError) as error:
@@ -275,7 +275,7 @@ def read(place: Place, draft_id: int) -> tuple[Draft, bytes]:
         draft = Draft(*row)
         if type(draft.sha256) is not str or not _SHA256.fullmatch(draft.sha256):
             raise DraftRefused("damaged")
-        if not _sqlite_id(draft.stored_in):
+        if not is_session_id(draft.stored_in):
             raise DraftRefused("damaged")
         return draft, _verified_bytes(_folder(place, draft.stored_in) / draft.sha256, draft.sha256)
     except DraftRefused:
@@ -285,9 +285,9 @@ def read(place: Place, draft_id: int) -> tuple[Draft, bytes]:
         raise DraftRefused("damaged") from None
 
 
-def copy_rows(db: sqlite3.Connection, source: int, target: int, *, now: datetime) -> int:
+def copy_rows(db: sqlite3.Connection, source: str, target: str, *, now: datetime) -> int:
     """Copy revisions and provenance in the caller's fork transaction."""
-    if not _sqlite_id(source) or not _sqlite_id(target) or source == target:
+    if not is_session_id(source) or not is_session_id(target) or source == target:
         raise DraftRefused("damaged")
     try:
         if not isinstance(db, sqlite3.Connection) or not db.in_transaction:
