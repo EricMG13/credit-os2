@@ -165,7 +165,9 @@ def coverage_values(instruments: list[dict[str, str]]) -> dict[str, tuple[str, s
 
 def _missing(cell: str) -> bool:
     label = cell.casefold()
-    return label in {"", "-", "—", "n/a", "not stated"} or label.startswith("not supplied")
+    return label in {"", "-", "–", "—", "n/a", "n.a.", "not stated"} or label.startswith(
+        "not supplied"
+    )
 
 
 def _reasoned_gap(cell: str) -> bool:

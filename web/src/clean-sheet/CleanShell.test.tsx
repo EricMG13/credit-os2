@@ -378,7 +378,8 @@ describe("CleanShell", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
-    expect(combobox).toHaveAttribute("placeholder", "Jump to Coverage, Library, or issuer...");
+    expect(combobox).toHaveAttribute("placeholder", "Search destinations and issuers");
+    expect(combobox).toHaveAccessibleName("Search destinations and issuers");
     fireEvent.change(combobox, { target: { value: "Atlas" } });
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
@@ -486,12 +487,10 @@ describe("CleanShell", () => {
     expect(options[0]).toHaveAttribute("aria-selected", "false");
   });
 
-  it("omits 'or issuer...' from CommandPalette placeholder when no Issuers items are present", () => {
+  it("names destination search when there are no issuer results", () => {
     render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
-    expect(screen.getByRole("combobox")).toHaveAttribute(
-      "placeholder",
-      "Jump to Library, Coverage...",
-    );
+    const input = screen.getByRole("combobox", { name: "Search destinations" });
+    expect(input).toHaveAttribute("placeholder", "Search destinations");
   });
 
   it("registers and cleans up child quickItems via useRegisterQuickItems", () => {

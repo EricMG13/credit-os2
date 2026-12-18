@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { AnimatePresence, MotionGlobalConfig, motion, useIsPresent } from "motion/react";
 import { Alert } from "@/components/alert/Alert";
@@ -153,17 +154,16 @@ function FeedHeader({
 function matchesOfflineFilters(
   entry: FeedEntry,
   windowFilter: SignalWindow | null,
-  marketFilter: SignalMarketName | null,
+  market: { tag: string; phrase: RegExp } | null,
 ): boolean {
-  if (windowFilter === null && marketFilter === null) return true;
+  if (windowFilter === null && market === null) return true;
   if (entry.kind === "digest") return false;
   const { story } = entry;
-  if (marketFilter !== null) {
-    const target = marketFilter.toLowerCase();
+  if (market !== null) {
     const hit =
-      story.tags.some((tag) => tag.toLowerCase() === target) ||
-      story.headline.toLowerCase().includes(target) ||
-      (story.summary ?? "").toLowerCase().includes(target);
+      story.tags.some((tag) => tag.toLowerCase() === market.tag) ||
+      market.phrase.test(story.headline) ||
+      market.phrase.test(story.summary ?? "");
     if (!hit) return false;
   }
   if (windowFilter === "1W" && story.time !== null) {
@@ -191,8 +191,13 @@ function visible(
   { kind, needle: query, windowFilter, marketFilter, issuerId }: FeedFilters,
 ): FeedEntry[] {
   const needle = query.toLowerCase();
+  // The market choices are fixed labels. Match a whole phrase so CLOs does not match “close”.
+  const market =
+    marketFilter === null
+      ? null
+      : { tag: marketFilter.toLowerCase(), phrase: new RegExp(`\\b${marketFilter}\\b`, "iu") };
   return entries.filter((entry) => {
-    if (!matchesOfflineFilters(entry, windowFilter, marketFilter)) return false;
+    if (!matchesOfflineFilters(entry, windowFilter, market)) return false;
     if (entry.kind === "digest") return kind === "all" && needle === "" && issuerId === null;
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;
@@ -714,33 +719,37 @@ function useFeedView(
       reveal,
     ).then(({ cards, nextBefore, meta, loadedOlder, failure }) => {
       if (controller.signal.aborted) return;
-      if (failure?.unauthorized) readUnauthorized?.(failure.text);
-      const loaded: FeedEntry[] = cards.map((story) => ({ kind: "story", story }));
-      const latest = snapshotRef.current.snapshotStories;
-      const entries =
-        latest === started.snapshotStories ? loaded : reconcileFilteredEntries(loaded, latest);
-      setServerState({
-        key: requestKey,
-        snapshotStories: latest,
-        entries,
-        meta,
-        nextBefore,
-        loadedOlder,
-        revealRetry: failure && !failure.unauthorized ? reveal : null,
-        loadingMore: false,
-        error: failure?.kind ?? null,
+      // Motion starts CrossFade fades in a passive effect; a sync commit makes React run those
+      // effects in the same task so both fades exist before the next frame.
+      flushSync(() => {
+        if (failure?.unauthorized) readUnauthorized?.(failure.text);
+        const loaded: FeedEntry[] = cards.map((story) => ({ kind: "story", story }));
+        const latest = snapshotRef.current.snapshotStories;
+        const entries =
+          latest === started.snapshotStories ? loaded : reconcileFilteredEntries(loaded, latest);
+        setServerState({
+          key: requestKey,
+          snapshotStories: latest,
+          entries,
+          meta,
+          nextBefore,
+          loadedOlder,
+          revealRetry: failure && !failure.unauthorized ? reveal : null,
+          loadingMore: false,
+          error: failure?.kind ?? null,
+        });
+        if (!failure && reveal !== null) {
+          const revealedEntries = entries.filter(matchRef.current);
+          const keys = new Set(
+            revealedEntries
+              .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
+              .map(entryKey),
+          );
+          recordArrival(effectScope, { kind: "reveal", keys });
+          const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
+          setFocusAt(index < 0 ? "title" : index);
+        }
       });
-      if (!failure && reveal !== null) {
-        const revealedEntries = entries.filter(matchRef.current);
-        const keys = new Set(
-          revealedEntries
-            .filter((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id))
-            .map(entryKey),
-        );
-        recordArrival(effectScope, { kind: "reveal", keys });
-        const index = revealedEntries.findIndex((entry) => keys.has(entryKey(entry)));
-        setFocusAt(index < 0 ? "title" : index);
-      }
     });
     return () => {
       controller.abort();
@@ -1118,6 +1127,7 @@ export function FeedPage({
   const [previews, setPreviews] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [covenant, setCovenant] = useState<CovenantQuickFilterId | null>(null);
+  const allIssuers = useRef<HTMLButtonElement>(null);
   const listMode = desktop && split;
   const live = useSignalActions() !== null;
   const data = issuerRoom ? null : companions;
@@ -1125,6 +1135,7 @@ export function FeedPage({
   const scopePending = Boolean(data?.scope && scopeKeys === null);
   const covenantKeys =
     data?.covenantQuickFilters.find((item) => item.id === covenant)?.issuerKeys ?? null;
+  const covenantLabel = data?.covenantQuickFilters.find((item) => item.id === covenant)?.label;
   const matches = useMemo(
     () => feedScope(scopeKeys, covenantKeys, linkedKeys),
     [scopeKeys, covenantKeys, linkedKeys],
@@ -1164,6 +1175,7 @@ export function FeedPage({
       filters={data.covenantQuickFilters}
       selected={covenant}
       onSelect={setCovenant}
+      allRef={allIssuers}
       status={data.status}
     />
   );
@@ -1248,15 +1260,6 @@ export function FeedPage({
             </>
           )
         }
-        collapseEmptyFilters={
-          !effectiveLoading &&
-          (!scene.snapshot.feed.sources.approved ||
-            (shown.length === 0 &&
-              !feed.filter.serverFiltered &&
-              feed.filter.windowFilter === null &&
-              feed.filter.marketFilter === null &&
-              feed.filter.needle === ""))
-        }
         filtersDisabled={!scene.snapshot.feed.sources.approved}
         above={
           <FeedNotices
@@ -1279,6 +1282,22 @@ export function FeedPage({
           }
         >
           <div className="min-w-0">
+            {covenantLabel === undefined ? null : (
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-small text-text-secondary">
+                <span>Showing issuers with: {covenantLabel}</span>
+                <Button
+                  color="link-gray"
+                  size="sm"
+                  aria-label={`Clear covenant filter: ${covenantLabel}`}
+                  onPress={() => {
+                    setCovenant(null);
+                    allIssuers.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Clear
+                </Button>
+              </div>
+            )}
             <FeedResult
               loading={effectiveLoading}
               hasEntries={shown.length > 0}

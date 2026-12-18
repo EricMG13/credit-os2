@@ -204,3 +204,76 @@ it("keeps the full History timeline in descending order when the current run is 
   expect(within(rows[5] as HTMLElement).getByText("This run")).toBeVisible();
   expect(timeline.getAllByText("This run")).toHaveLength(1);
 });
+
+it("U17 same-date run choices distinguish published identity inline and in the menu", async () => {
+  const { snapshot, run } = fixture(1, 0);
+  run.asOf = "2026-11-26";
+  const history = { modules: [], earlierFormat: false, earlierMethods: false };
+  run.history = {
+    ...history,
+    firstModelCall: { attempt: 2, started: "2026-11-26T13:15:00Z" },
+  };
+  // The published summaries carry only their own first call. These timestamps also anchor History.
+  const older = [
+    { folder: "older-aardvark" },
+    { folder: "older-alpha" },
+    { folder: "older-zulu" },
+    { folder: "twin", started: "2026-11-26T11:38:46.314826+00:00" },
+    { folder: "mid", started: "2026-11-26T12:06:41.374957Z" },
+  ];
+  for (const { folder, started } of older) {
+    snapshot.workspace.runs[`stored-${folder}`] = {
+      ...run,
+      folder,
+      history: {
+        ...history,
+        ...(started && { firstModelCall: { attempt: 1, started } }),
+      },
+    };
+  }
+  const change = {
+    pack: {
+      schema: "cpos-changes/4",
+      prior: { run: "twin", as_of: "2026-11-26", pathway: "credit_snapshot" },
+      current: { as_of: "2026-11-26", pathway: "credit_snapshot" },
+    },
+  };
+  render(<RunSwitcher snapshot={snapshot} run={run} catalogue={undefined} change={change} />);
+
+  const links = within(screen.getByRole("navigation", { name: NAV })).getAllByRole("link");
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/report/acme-26#overview",
+    "/report/mid#overview",
+    "/report/twin#overview",
+    "/report/older-zulu#overview",
+  ]);
+  expect(links[0]).toHaveAttribute("aria-current", "page");
+  const [mid, twin] = links.slice(1, 3);
+  expect.soft(mid).toHaveTextContent("12:06:41.374957");
+  expect.soft(mid).toHaveAccessibleName(/12:06:41\.374957/u);
+  expect.soft(twin).toHaveTextContent("11:38:46.314826");
+  expect.soft(twin).toHaveAccessibleName(/11:38:46\.314826/u);
+
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Switch run:/u }), { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu", { name: /^Switch run(?::|$)/u }));
+  const published = within(menu.getByRole("group", { name: "Published runs" }));
+  const overflow = published.getAllByRole("menuitem");
+  expect(overflow.map((item) => item.getAttribute("href"))).toEqual([
+    "/report/older-alpha#overview",
+    "/report/older-aardvark#overview",
+  ]);
+  expect.soft(new Set(overflow.map((item) => item.textContent)).size).toBe(2);
+  const spoken = overflow.map((item) => item.getAttribute("aria-label") ?? item.textContent);
+  expect.soft(new Set(spoken).size).toBe(2);
+  for (const item of overflow) {
+    expect(item).toHaveAccessibleName(/Full credit assessment.*26 Nov 2026.*Finished/u);
+    expect(item).not.toHaveTextContent(/older-(?:aardvark|alpha)|\b\d{1,2}:\d{2}\b/u);
+    expect(item).not.toHaveAccessibleName(/older-(?:aardvark|alpha)|\b\d{1,2}:\d{2}\b/u);
+  }
+
+  fireEvent.keyDown(menu.getByRole("menuitem", { name: "Compare with…" }), { key: "ArrowRight" });
+  const compare = within(await screen.findByRole("menu", { name: /Compare with/u }));
+  const prior = compare.getByRole("menuitem");
+  expect(prior).toHaveAttribute("href", "#changes");
+  expect.soft(prior).toHaveAccessibleName(/11:38:46\.314826/u);
+});

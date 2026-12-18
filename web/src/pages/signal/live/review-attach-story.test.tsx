@@ -48,3 +48,15 @@ it("preserves the note and requires a new selection when the story to attach dis
     JSON.stringify({ story: "2", note: "Useful for the watchlist" }),
   ]);
 });
+
+it("U21-03 describes New thread as a note thread in its group, not as attaching a story", async () => {
+  serve(currentWith());
+  showLive("#/signal/main/group/2");
+  fireEvent.click(await screen.findByRole("button", { name: "New thread" }));
+  const dialog = screen.getByRole("dialog", { name: "New thread" });
+  // The thread starts in the group the page is for, and the form never talks of a story it does not take.
+  expect(dialog).toHaveTextContent("Shipping desk");
+  expect(dialog).not.toHaveTextContent(/stor(y|ies)/i);
+  expect(within(dialog).getByRole("textbox", { name: /Note/ })).toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: /Story/ })).toBeNull();
+});

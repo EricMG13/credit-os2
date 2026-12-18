@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+from test_react_frontend_run_metadata_events import HYBRID_CASES, hybrid_run
+
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from react_frontend import run_activity
@@ -44,3 +47,13 @@ def test_listing_of_a_queued_custom_run_shows_the_completed_custom_plan(tmp_path
 def test_reply_of_a_queued_custom_run_shows_the_completed_custom_plan(tmp_path: Path) -> None:
     reply = run_activity.reply(_queued_custom(tmp_path), "custom-q")
     assert reply.body["modules"] == COMPLETED_PLAN
+
+
+@pytest.mark.parametrize(("audit", "damage", "log"), HYBRID_CASES)
+def test_ak8_activity_returns_only_verified_analytical_outputs(
+    tmp_path: Path, audit: str, damage: str, log: str
+) -> None:
+    layout = ensure_layout(tmp_path)
+    record, expected = hybrid_run(layout.runs / "hybrid", audit, damage, log, retained=True)
+    runs.save(layout, record)
+    assert run_activity.reply(layout, record.id).body["module_outputs"] == expected

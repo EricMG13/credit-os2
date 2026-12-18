@@ -33,7 +33,6 @@ def front_server(base: Path) -> Iterator[Server]:
             front_folder(base / "web"),
             sign_in=True,
             accounts_dir=base / "accounts",
-            passcode_routes=True,
         ) as server,
     ):
         yield server

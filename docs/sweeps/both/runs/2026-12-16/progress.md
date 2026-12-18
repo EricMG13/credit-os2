@@ -1,0 +1,17 @@
+# Sweep Progress Log — `both` (`section: app`, 2026-12-16)
+
+- **Prepare & Pre-Flight:** Reset `section_performance_optimization_sweep` to live `origin/main` (`a2bcef1fe`); bootstrapped `uv sync --locked` and `npm --prefix web ci`; verified 15 open PRs (`#792–#809`) to enforce zero file overlap; recorded owner decisions `D-SW-1b` (one-off Mac sequential `workers = 1` exception after Codespace `HTTP 402`), `D-SW-2`, `D-SW-3`, `D-SW-4`; completed `mx-advisor` plan critique (15 findings resolved).
+- **Stage A — Refactoring (Sealed `00233487d`):**
+  - `70be2f79f` (`REF-001`, 560 lines): Deduplicated `module_outputs` provenance core across `run_metadata.py` & `run_activity.py`; `mx-precise` PASS (Low applied); Python `jscpd` clones `10 -> 3` (`-70%`).
+  - `00233487d` (`REF-002`, 518 lines): Removed 11 disjoint TS/TSX clone pairs across 12 `web/src/**` files; `mx-precise` PASS; `web` `jscpd` `2.96% -> 2.93%`; `174` Vitest files / `2,523` tests passed.
+- **Re-Baseline Barrier (`00233487d`):** Captured all 4 locked Stage A baselines (`measure_bundle.mjs`, `benchmark_library_coverage_db.py`, `profile_stage_a_python.py`, `profile_browser.mjs`).
+- **Stage B — Optimization (`df10a90aa` -> `7931e44c1`):**
+  - `df10a90aa` (`PERF-001`, 189 lines): Targeted shallow copies in `sources.py:enrich`; `mx-precise` PASS (`0H/0M/0L`); `get_snapshot_single_run` `-47.8%` (`deepcopy 31,160 -> 0`).
+  - `7aa794292` (`PERF-002`, 752 lines): Bulk prefetch + content-addressed LRU + atomic SQL CAS in `library.py`; R1 fixed `H1`/`L1`, R2 (`mx-autonomous` root-cause plan + fresh `mx-feature`) resolved `H2`/`M1`/`L2`; `mx-invariants` PASS (`0H/0M`, `L1` test fix applied); `get_library` `-29.7%`, `SQL 168 -> 20`.
+  - `PERF-003` (`Evidence` lazy `EvidenceGaps`): Reported `BLOCKED` by `mx-feature` against protected synchronous answer keys (`answerKey.G6.test.tsx`, `gapReader.answerKey.test.tsx`); recorded deferred without touching answer keys.
+  - `7931e44c1` (`PERF-004`, 641 lines): Stat-validated descriptor-guarded `state/*.json` cache in `run_activity.py`; owner switched remaining implementers to Codex CLI (`gpt-6.2-sol`, `high`, `ultrafast`) and reviewer to Astra (`gpt-6.3-astra`, `high`, `default`); R1 fixed `H1`/`M1`/`M2`/`M4`/`L1–L3`, R2 fixed `M3` (`_CACHE_EPOCH` ABA); Astra PASS (`0H/0M/0L`); `get_activity_warm` `-68.1%`, `150 -> 0` opens.
+- **Stage C — Hardening, Full Gates, Real-Browser Proof & Whole-Branch Reviews (`c2c9c48a4` -> `a8da3ed30`):**
+  - `proof:connected` in Google Chrome `159.0.8154.60`: **23/23 PASS** (`0` failures) + visual screenshot audit (`Overview`, `Run Activity`, `Coverage`, `Evidence`).
+  - Whole-branch Pass 1 (Astra `gpt-6.3-astra`) + Pass 2 (`mx-architect` Gemini review seat, incl. `confidence-review` & `rewrite-tournament`): `mx-architect` `0H/0M` code findings (`Incumbent holds`); Astra surfaced `H1`/`M1–M6`/`L1–L2` -> fixed in `c2c9c48a4` (250 lines, `gpt-6.2-sol`), re-verified by Astra -> surfaced `H2` (4 identity columns in `JOIN runs r`) + `L3` -> fixed in `a8da3ed30` (37 lines, `gpt-6.2-sol`) + isolated `K=5` Coverage peak proof (`+0.10%`).
+  - **Final Astra (`gpt-6.3-astra`, high, `default`) Code Verdict on `a8da3ed30`: `PASS` (`0 High · 0 Medium · 0 Low remaining code findings`)**.
+  - **Final Stage C Docs Commit:** Committed lean records + trimmed `VERIFICATION.md` (`< 1,000` lines), re-ran `test_repo_rules.py`, `test_dev_ledger.py`, and `gitleaks_pr_history.sh`. Branch unmerged (`OD-6`).

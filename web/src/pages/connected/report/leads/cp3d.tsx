@@ -156,6 +156,7 @@ function quotes(table: SourceTable, sharedBasis: string) {
 
 type Quote = NonNullable<ReturnType<typeof quotes>>[number];
 type Placed = Quote & { day: number; value: number };
+type KeyedPoint = Placed & { marker: number };
 
 const DIFFERENT_BASES = "The yields have different quote bases and cannot be compared here.";
 
@@ -263,8 +264,19 @@ const pct = (share: number) => `${String(Number((share * 100).toFixed(6)))}%`;
 const anchor = (share: number) =>
   share < 0.08 ? "" : share > 0.92 ? "-translate-x-full" : "-translate-x-1/2";
 
+/** Coincident observations keep their original coordinates and share their first row's marker. */
+function keyPoints(points: readonly Placed[]): KeyedPoint[] {
+  const markers = new Map<string, number>();
+  return points.map((point, at) => {
+    const coordinate = `${String(point.day)}:${String(point.value)}`;
+    const marker = markers.get(coordinate) ?? at + 1;
+    markers.set(coordinate, marker);
+    return { ...point, marker };
+  });
+}
+
 /** The points on a true date axis, yield from zero; every label is page text over the plot. */
-function Scatter({ points, label }: { points: Placed[]; label: string }) {
+function Scatter({ points, label }: { points: readonly KeyedPoint[]; label: string }) {
   const days = points.map((point) => point.day);
   const pad = Math.max(120 * DAY, (Math.max(...days) - Math.min(...days)) * 0.06);
   const low = Math.min(...days) - pad;
@@ -299,20 +311,22 @@ function Scatter({ points, label }: { points: Placed[]; label: string }) {
             style={{ bottom: pct(y(tick.value)) }}
           />
         ))}
-        {points.map((point, at) => (
-          <span
-            key={point.index}
-            data-point={point.name}
-            aria-hidden="true"
-            className="absolute flex -translate-x-1/2 translate-y-1/2 flex-col items-center"
-            style={{ left: pct(x(point.day)), bottom: pct(y(point.value)) }}
-          >
-            <span className="absolute bottom-full mb-0.5 font-mono text-caption font-medium text-text-primary">
-              {at + 1}
+        {points
+          .filter((point, at) => point.marker === at + 1)
+          .map((point) => (
+            <span
+              key={point.index}
+              data-point={point.name}
+              aria-hidden="true"
+              className="absolute flex -translate-x-1/2 translate-y-1/2 flex-col items-center"
+              style={{ left: pct(x(point.day)), bottom: pct(y(point.value)) }}
+            >
+              <span className="absolute bottom-full mb-0.5 font-mono text-caption font-medium text-text-primary">
+                {point.marker}
+              </span>
+              <span className="size-2.5 rounded-ds-full bg-chart-1" />
             </span>
-            <span className="size-2.5 rounded-ds-full bg-chart-1" />
-          </span>
-        ))}
+          ))}
       </div>
       <span />
       <div aria-hidden="true" className="relative h-6">
@@ -340,7 +354,13 @@ function yieldLabel({ cell, unit }: Placed) {
 }
 
 /** The placed instruments, numbered as on the plot, each with its maturity and stated yield. */
-function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
+function Points({
+  points,
+  href,
+}: {
+  points: readonly (Placed & { marker?: number })[];
+  href: Href;
+}) {
   return (
     <ol aria-label="Instruments by maturity" className="flex min-w-0 flex-col">
       {points.map((point, at) => (
@@ -348,7 +368,9 @@ function Points({ points, href }: { points: readonly Placed[]; href: Href }) {
           key={point.index}
           className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto_auto] items-baseline gap-2 border-t border-border-hairline py-2 first:border-t-0 first:pt-0"
         >
-          <span className="font-mono text-small text-text-small-strong">{at + 1}</span>
+          <span className="font-mono text-small text-text-small-strong">
+            {point.marker ?? at + 1}
+          </span>
           <span className="flex min-w-0 flex-col">
             <span className="text-small wrap-anywhere text-text-primary">{point.name}</span>
             <time
@@ -492,6 +514,7 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
     )
     .join(" ")}`;
   const axis = placed.length >= AXIS_FROM;
+  const keyed = axis ? keyPoints(placed) : [];
   const content = (
     <LeadFigure
       span={12}
@@ -512,8 +535,8 @@ function yieldSlot(lead: LeadProps): ModuleSlotContent | null {
             <CompactGap>{gap}</CompactGap>
           ) : axis ? (
             <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <Scatter points={placed} label={reading} />
-              <Points points={placed} href={href} />
+              <Scatter points={keyed} label={reading} />
+              <Points points={keyed} href={href} />
             </div>
           ) : (
             <Points points={placed} href={href} />

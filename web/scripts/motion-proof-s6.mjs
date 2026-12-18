@@ -8,7 +8,7 @@ const navSelector = 'nav[aria-label="Coverage lenses"]';
 const marker = '[aria-current="page"] [data-motion]';
 const springMs = 500; // D819 and D886, plus two measured frame intervals below.
 const envelopeMs = 200;
-const period = "Q4 2025 · FY";
+const period = "FY25";
 const sector = "Sector · Telecoms";
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const chip = (name) => `[aria-label="Remove ${name}"]`;
@@ -352,7 +352,7 @@ async function scopeChips(page, reduced) {
   await (await option(page, "Period", period)).click();
   const group = card.locator('[role="group"][aria-label="Active filters"]');
   const existing = chip(`filter ${period}`);
-  const added = chip(`filter ${sector}`);
+  const added = chip(`filter Scope · ${sector}`);
   const initial = await group.evaluate((node) => window.__motionProbe.sample(node));
   assert.ok(initial.settled);
   assert.deepEqual(initial.atRest, []);

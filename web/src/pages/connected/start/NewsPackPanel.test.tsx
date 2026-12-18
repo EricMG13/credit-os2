@@ -588,6 +588,28 @@ describe("NewsPackPanel", () => {
     expect(screen.queryByText(/No archived Signal stories matched/)).toBeNull();
   });
 
+  it("U20-02 does not send the reader to a database path on the host when the archive is unavailable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json(
+            makeState({
+              signal_db_available: false,
+              signal_db_warning: "The Signal archive is unavailable for this run.",
+              items: [],
+            }),
+          ),
+        ),
+      ),
+    );
+    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("The Signal archive is unavailable for this run.");
+    expect(note).not.toHaveTextContent(/signal\.db|workflow workspace|readable in/iu);
+    expect(screen.getByRole("button", { name: "Attach .eml or .json" })).toBeEnabled();
+  });
+
   it.each(["vendor_email", "filing"])("saves and toggles a %s story", async (sourceKind) => {
     const item = makeItem({
       source_kind: sourceKind,

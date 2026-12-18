@@ -10,10 +10,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from account_fixtures import PASSCODE
 from harness import Harness, live_harness
 
-from deploy_workflow.accounts import passcodes
-from deploy_workflow.accounts import store as account_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.signal import service as signal_service
@@ -83,55 +82,44 @@ def test_it_is_the_live_application_on_loopback_over_temporary_folders(web: Path
 
 
 def on_localhost(app: Harness) -> dict[str, str]:
-    """The sign-in page's own host: the identity routes keep their cookies on ``localhost``."""
+    """The sign-in page's own host: the sign-in routes keep their cookies on ``localhost``."""
     return {"Host": f"localhost:{app.port}"}
 
 
-def set_passcode(app: Harness, profile_type: str, passcode: str) -> None:
-    """As the owner does from the accounts command line: no route sets a passcode."""
-    db = account_store.open_db(app.accounts_dir)
-    try:
-        passcodes.set_passcode(db, profile_type, passcode=passcode, now=NOW)
-    finally:
-        db.close()
-
-
-def redeem(app: Harness, cookie: str, passcode: str) -> str:
-    """The new session cookie ``POST /auth/passcode`` answers a right passcode with."""
-    status, headers, body = app.call(
-        "POST", "/auth/passcode", cookie=cookie, body={"passcode": passcode}
-    )
-    assert status == 200, body
-    return headers["Set-Cookie"].partition(";")[0]
-
-
-def test_an_account_registers_is_promoted_and_signs_out_through_the_servers_routes(
-    web: Path,
-) -> None:
-    """TEST-ONLY identity (owner ruling D132): Microsoft is replaced by the loopback provider of
-    ``tests/auth_provider.py``; every route and store is the application's own."""
-    with live_harness(web=web, test_only_identity=True) as app:
-        assert app.label == "live-harness, TEST-ONLY loopback identity provider"
-        set_passcode(app, "analyst", "analyst-passcode-1")
+def test_an_account_accepts_an_invite_signs_out_and_signs_back_in(web: Path) -> None:
+    with live_harness(web=web) as app:
+        assert app.label == "live-harness"
         status, _, page = app.call("GET", "/sign-in", headers=on_localhost(app))
-        assert status == 200 and b"Sign in with your work account" in page
-        cookie = app.register_by_identity()
-        reader = {"id": 1, "display_name": "A. Kovac", "profile_type": "reader"}
-        assert me(app, cookie) == reader  # the provider's one identity, registered as a Reader
+        assert status == 200 and b"Sign in" in page
+        admin = app.sign_in(app.account("Ada", "Admin", "admin"))
+        email = "reader@example.org"
         status, _, body = app.call(
-            "POST", "/auth/passcode", cookie=cookie, body={"passcode": "not-the-passcode"}
+            "POST",
+            "/auth/accounts",
+            cookie=admin,
+            body={"name": "A. Kovac", "email": email, "profile_type": "reader"},
         )
-        assert (status, body) == (403, b'{"error": "wrong passcode"}')
-        promoted = redeem(app, cookie, "analyst-passcode-1")
-        assert me(app, cookie) is None  # the old session ended with the promotion
-        assert me(app, promoted) == {**reader, "profile_type": "analyst"}
-        status, _, _ = app.call("POST", "/auth/sign-out", cookie=promoted)
+        assert status == 201
+        code = json.loads(body)["invite"]["code"]
+        status, headers, _ = app.call(
+            "POST", "/auth/invite", body={"email": email, "code": code, "passcode": PASSCODE}
+        )
+        cookie = app.session_cookie(status, headers)
+        reader = {"id": 2, "display_name": "A. Kovac", "profile_type": "reader"}
+        assert me(app, cookie) == reader
+        status, _, body = app.call(
+            "POST", "/auth/sign-in", body={"email": email, "passcode": "not-the-passcode"}
+        )
+        assert (status, body) == (401, b'{"error": "not recognised"}')
+        status, _, _ = app.call("POST", "/auth/sign-out", cookie=cookie)
         assert status == 204
-        assert me(app, promoted) is None
-        status, headers, _ = app.call("GET", "/", cookie=promoted)
+        assert me(app, cookie) is None
+        status, headers, _ = app.call("GET", "/", cookie=cookie)
         assert (status, headers["Location"]) == (303, "/sign-in")
-        again = app.register_by_identity()
-        assert me(app, again) == {**reader, "profile_type": "analyst"}  # the same account
+        status, headers, _ = app.call(
+            "POST", "/auth/sign-in", body={"email": email, "passcode": PASSCODE}
+        )
+        assert me(app, app.session_cookie(status, headers)) == reader
 
 
 def listed(app: Harness, cookie: str) -> list[tuple[object, ...]]:
@@ -154,24 +142,25 @@ def changed(app: Harness, cookie: str, action: str, body: object = None) -> dict
 def test_an_admin_lists_disables_enables_and_changes_accounts_through_the_servers_routes(
     web: Path,
 ) -> None:
-    """TEST-ONLY identity (owner ruling D132): the routes J-09 drives."""
-    with live_harness(web=web, test_only_identity=True) as app:
-        set_passcode(app, "admin", "admin-passcode-12")
-        admin = redeem(app, app.register_by_identity(), "admin-passcode-12")
+    with live_harness(web=web) as app:
+        admin = app.sign_in(app.account("Ada", "Admin", "admin"))
         target = app.account("Tess", "Target", "reader")
         theirs = app.sign_in(target)
         assert listed(app, admin) == [
-            (1, "A. Kovac", "admin", False),
+            (1, "Ada Admin", "admin", False),
             (2, "Tess Target", "reader", False),
         ]
         status, _, body = app.call("POST", "/auth/accounts/1/disable", cookie=theirs)
         assert (status, body) == (403, b'{"error": "only an Admin can do this"}')
         promoted = changed(app, admin, "profile-type", {"profile_type": "analyst"})
         assert promoted["profile_type"] == "analyst"
-        assert changed(app, admin, "analyst-name", {"analyst_name": "Tess T"}) == {
-            "id": 2,
-            "analyst_name_override": "Tess T",
-        }
+        renamed = changed(app, admin, "analyst-name", {"analyst_name": "Tess T"})
+        assert (renamed["id"], renamed["analyst_name_override"]) == (2, "Tess T")
+        assert (renamed["email"], renamed["state"], renamed["invite_expires_at"]) == (
+            target.email,
+            "active",
+            None,
+        )
         theirs = app.sign_in(target)
         status, _, body = app.call("GET", "/connected/context", cookie=theirs)
         assert status == 200
@@ -186,36 +175,6 @@ def test_an_admin_lists_disables_enables_and_changes_accounts_through_the_server
             "display_name": "Tess Target",
             "profile_type": "analyst",
         }
-
-
-def test_the_identity_provider_is_off_unless_asked_for(web: Path) -> None:
-    with live_harness(web=web) as app:
-        assert app.label == "live-harness"
-        assert app.server.auth_config is None
-        with pytest.raises(RuntimeError, match="test_only_identity"):
-            app.register_by_identity()
-
-
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/sign-in"),
-        ("GET", "/auth/start"),
-        ("POST", "/auth/passcode"),
-        ("POST", "/auth/sign-out"),
-        ("GET", "/auth/accounts"),
-        ("POST", "/auth/accounts/1/disable"),
-    ],
-)
-def test_by_default_no_sign_in_or_account_administration_route_exists(
-    web: Path, method: str, path: str
-) -> None:
-    """``make_server`` builds these routes only where Entra is configured, and by default the
-    harness gives the server an empty environment."""
-    with live_harness(web=web) as app:
-        cookie = app.sign_in(app.account("Ad", "Min", "admin"))
-        status, _, body = app.call(method, path, cookie=cookie)
-        assert (status, json.loads(body)) == (404, {"error": "not found"})
 
 
 def test_a_signal_api_request_is_served_and_its_fetch_is_the_fake(web: Path) -> None:

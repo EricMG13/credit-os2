@@ -186,7 +186,7 @@ function meterEl(t: CovTest) {
   const w = `${String(Math.max(0, Math.min(100, (cur / (thr * 1.5)) * 100)))}%`;
   return (
     <span aria-hidden="true" className="relative h-2 w-16 rounded-ds-full bg-surface-subtle">
-      <span className={M_BAR} style={{ width: w, minWidth: "2px" }} />
+      <span className={M_BAR} style={{ width: w, minWidth: cur > 0 ? "2px" : undefined }} />
       <span className={M_LIM} style={{ left: `${String(100 / 1.5)}%` }} />
     </span>
   );
@@ -428,7 +428,7 @@ export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
         {groupBars(matRows).map((g) => (
           <div key={g.unit} className="grid min-w-0 gap-2">
             <div className={C_GRP}>
-              <span>{serviceText(g.unit)} · Unstacked annual bars</span>
+              <span>{serviceText(g.unit)}</span>
             </div>
             <ul className={C_UL}>{g.items.map((i) => wallCol(i, g.max, g.unit, onTrace))}</ul>
           </div>

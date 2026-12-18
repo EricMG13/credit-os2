@@ -472,7 +472,8 @@ function planSlot(lead: LeadProps): ModuleSlotContent | null {
 const SLOTS: readonly ModuleSlot[] = [
   { id: "allocation", size: "chart", label: "Allocation", title: TITLE, read: allocationSlot },
   { id: "class-recovery", size: "table", label: "Recovery", title: RECOVERY, read: recoverySlot },
-  { id: "plan-treatment", size: "list", label: "Plan", title: "Plan treatment", read: planSlot },
+  // A half-row Plan can backfill beside Allocation ahead of the full-row Recovery card.
+  { id: "plan-treatment", size: "table", label: "Plan", title: "Plan treatment", read: planSlot },
 ];
 
 export const RestructuringLead = withDraws(() => null, ["figures"]);

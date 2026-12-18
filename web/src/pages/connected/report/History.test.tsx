@@ -172,7 +172,7 @@ it("orders same-as-of runs by first model call and labels the deterministic fall
   const same = items.filter((item) => within(item).queryByText("Same as-of date"));
   expect(same).toHaveLength(4);
   expect(same.every((item) => item.textContent.includes("26 November 2026"))).toBe(true);
-  const links = same.map((item) => within(item).getByRole("link", { name: "Open overview" }));
+  const links = same.map((item) => within(item).getByRole("link", { name: /^Open overview,/u }));
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     "/report/mid#overview",
     "/report/twin#overview",
@@ -192,6 +192,70 @@ it("orders same-as-of runs by first model call and labels the deterministic fall
   expect(
     within(same[2] as HTMLElement).getByText("First model-call time unavailable"),
   ).toBeVisible();
+  expect(links[0]).toHaveAccessibleName(/26 Nov 2026.*attempt 1.*12:06:41\.374957 UTC/u);
+  expect(links[1]).toHaveAccessibleName(/26 Nov 2026.*attempt 1.*11:38:46\.314826 UTC/u);
+  expect(links[2]).toHaveAccessibleName(/26 Nov 2026.*Entry 3.*time unavailable/u);
+  expect(links[3]).toHaveAccessibleName(/26 Nov 2026.*Entry 4.*time unavailable/u);
+  expect(links[2]).not.toHaveAccessibleName(/\bzulu\b/u);
+  expect(links[3]).not.toHaveAccessibleName(/\balpha\b/u);
+  expect(within(same[2] as HTMLElement).getByText(/^Entry 3/u)).toBeVisible();
+  expect(within(same[3] as HTMLElement).getByText(/^Entry 4/u)).toBeVisible();
+});
+
+it("explains the fixed order when same-date runs have no recorded call time", () => {
+  const { snapshot, runs } = setup();
+  runs.aSecond = summary("a-second", "2026-11-26");
+  runs.zFirst = summary("z-first", "2026-11-26");
+  render(<RunHistory snapshot={snapshot} run={runs.newKey as PublishedRun} issuer="Acme" />);
+  const timeline = within(screen.getByRole("list", { name: "Runs, newest first" }));
+  const links = timeline.getAllByRole("link", { name: /^Open overview, full, 26 Nov 2026,/u });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/report/z-first#overview",
+    "/report/a-second#overview",
+  ]);
+  expect(links[0]).toHaveAccessibleName(
+    "Open overview, full, 26 Nov 2026, Entry 1 · First model-call time unavailable",
+  );
+  expect(links[1]).toHaveAccessibleName(
+    "Open overview, full, 26 Nov 2026, Entry 2 · First model-call time unavailable",
+  );
+  expect(links[0]?.closest("li")).not.toHaveTextContent(/z-first|a-second/u);
+  expect(links[1]?.closest("li")).not.toHaveTextContent(/z-first|a-second/u);
+  expect(screen.getByText(/in a fixed order that does not show which ran first\./u)).toBeVisible();
+});
+
+it("distinguishes matching receipts and orders starts within the same millisecond", () => {
+  const { snapshot, runs } = setup();
+  const asOf = "2026-11-26";
+  const starts = {
+    alpha: "2026-11-26T00:00:01.123457Z",
+    mike: "2026-11-26T00:00:01.123456Z",
+    zulu: "2026-11-25T19:00:01.123456-05:00",
+    invalid: "2026-11-31T00:00:01.123456Z",
+  };
+  for (const [folder, started] of Object.entries(starts)) {
+    const run = summary(folder, asOf);
+    runs[folder] = {
+      ...run,
+      history: {
+        ...(run.history as NonNullable<PublishedRun["history"]>),
+        firstModelCall: { started, attempt: null },
+      },
+    };
+  }
+  render(<RunHistory snapshot={snapshot} run={runs.newKey as PublishedRun} issuer="Acme" />);
+  const timeline = within(screen.getByRole("list", { name: "Runs, newest first" }));
+  const links = timeline.getAllByRole("link", { name: /^Open overview, full, 26 Nov 2026,/u });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    "/report/alpha#overview",
+    "/report/zulu#overview",
+    "/report/mike#overview",
+    "/report/invalid#overview",
+  ]);
+  expect(links[0]).toHaveAccessibleName(/First model call · 2026-11-26 00:00:01\.123457 UTC$/u);
+  expect(links[1]).toHaveAccessibleName(/Entry 2.*2026-11-26 00:00:01\.123456 UTC$/u);
+  expect(links[2]).toHaveAccessibleName(/Entry 3.*2026-11-26 00:00:01\.123456 UTC$/u);
+  expect(links[3]).toHaveAccessibleName(/Entry 4 · First model-call time unavailable$/u);
 });
 
 it("marks only the current run", () => {
@@ -204,7 +268,7 @@ it("shows pathway, finished state, labels, modules run and the two links", () =>
   const items = rows();
   expect(within(row(items, 0)).getByText("full")).toBeTruthy();
   // Every listed run is finished: the tile explains the timeline once, and no row repeats it.
-  expect(screen.getAllByText(/As-of dates descend\./)).toHaveLength(1);
+  expect(screen.getAllByText(/Finished runs, newest first\./u)).toHaveLength(1);
   expect(within(row(items, 0)).queryByText(/Finished/)).toBeNull();
   // D646: The names remain in the mounted panel, initially closed.
   for (const at of [0, 1]) {
@@ -229,7 +293,9 @@ it("says who started each run is not published", () => {
 it("explains the run ordering basis and labels missing call times", () => {
   rows();
   expect(
-    screen.getByText(/As-of dates descend.*first model-call start.*follow deterministically/u),
+    screen.getByText(
+      /same as-of date.*recorded first model-call time come first, latest to earliest, followed by runs without one/u,
+    ),
   ).toBeVisible();
   expect(screen.getAllByText("First model-call time unavailable")).toHaveLength(4);
 });

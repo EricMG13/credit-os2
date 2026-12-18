@@ -41,21 +41,14 @@ export function scopeLabel(kind: BriefingScopeKind): string {
   return SCOPE_OPTIONS.find((opt) => opt.value === kind)?.label ?? kind;
 }
 
-export function BriefingComposer({
-  mode,
-  onMode,
-  onCreated,
-}: {
-  mode: BriefingMode;
-  onMode: (mode: BriefingMode) => void;
-  onCreated: (created: BriefingRecord) => void;
-}) {
+export function BriefingComposer({ onCreated }: { onCreated: (created: BriefingRecord) => void }) {
   const briefingErrorText = useBriefingErrorText();
   const webCheckId = useId();
   const fromDateId = useId();
   const toDateId = useId();
   const marketSelectId = useId();
 
+  const [mode, setMode] = useState<BriefingMode>("pulse");
   const [name, setName] = useState("");
   const [scopeKind, setScopeKind] = useState<BriefingScopeKind>("desk_all");
   const [scopeRef, setScopeRef] = useState("");
@@ -138,10 +131,10 @@ export function BriefingComposer({
           </p>
         </div>
         <Segmented
-          label="Briefing mode in form"
+          label="Briefing mode"
           current={mode}
           onSelect={(value) => {
-            onMode(value as BriefingMode);
+            setMode(value as BriefingMode);
           }}
           segments={[
             { key: "pulse", label: "Pulse" },

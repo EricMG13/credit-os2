@@ -137,7 +137,7 @@ describe("screenerPacks", () => {
     };
     expect([cell(s1, "rv.Size"), cell(s2, "rv.Size")]).toEqual(["$40m", "€500m"]);
     expect(cell(cov, "covenant.headroom_x")).toBe("0.45x");
-    expect(cell(cov, "covenant.headroom_pct")).toBe("12.3%");
+    expect(cell(cov, "covenant.headroom_pct")).toBe("12.3 pp");
     expect(cell({ key: "1", composite: null, ratingRank: 23 }, "rating.rank")).toBe("–");
     expect(cell({ key: "2", composite: "NR", ratingRank: 23 }, "rating.rank")).toBe("–");
     expect(sort(r, "rating.rank", "asc")).toBe("AAA,B2*+,C,SD/RD,D,NR,");
@@ -332,7 +332,7 @@ describe("useVirtualRows & Screener live lens", () => {
       vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       render(h(CoverageWorkbench));
       fireEvent.click(await screen.findByRole("button", { name: "Screener" }));
-      const heading = await screen.findByRole("button", { name: "Proposed rec" });
+      const heading = await screen.findByRole("button", { name: "Recommendation" });
       expect(heading).toHaveProperty("disabled", !supplied);
       await settle("Export CSV");
       expect(exported[0]?.columns).toContain("rec.credit_score");
@@ -387,8 +387,13 @@ describe("useVirtualRows & Screener live lens", () => {
     const rec = { status: "proposed", finalRecommendation: "Modest OW" };
     const ratings = [{ agency: "Moody's", symbol: "B2", date: "2024-09-30", watch: null }];
     const iRow = { ...issuer, ...rec, ratings, covenants: covenants("0E-8") };
-    const tranche = (name: string) => ({ ...iRow, key: name, issuerKey: "b", name });
-    const trRows = ["Beta Tranche", "Beta Senior"].map(tranche);
+    const tranche = (key: string, name: string) => ({
+      ...iRow,
+      key,
+      issuerKey: "b",
+      rv: { ...rv, "Loan Name": name },
+    });
+    const trRows = [tranche("b-1", "Beta Tranche"), tranche("b-2", "Beta Senior")];
     const moreIssuers = [
       iRow,
       { key: "a", name: "Alpha Corp", covenants: covenants("0.45") },
@@ -480,7 +485,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(within(liveTbl).queryByRole("columnheader", { name: "FIGI" })).toBeNull();
     expect(hdr(/Issuer/)).toHaveAttribute("aria-sort", "ascending");
     clk("Instruments");
-    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Tranche" });
+    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Corp · Beta Tranche" });
     fireEvent.click(trBox);
     hold = true;
     clk("Composite rating");
@@ -510,8 +515,8 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
     expect(spark.querySelectorAll("circle")).toHaveLength(2);
     fireEvent.click(screen.getByRole("tab", { name: "Risk, Covenants & Posture" }));
-    await settle("Covenant headroom (×)");
-    expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
+    await settle("Minimum covenant headroom (x)");
+    expect(hdr(/headroom \(x\)/)).toHaveAttribute("aria-sort", "ascending");
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
     expect(screen.getByText("0.00x")).toBeVisible();
     await act(() =>
@@ -536,7 +541,7 @@ describe("useVirtualRows & Screener live lens", () => {
     select("Beta Corp");
     await settle("Instruments");
     expect(screen.getByText("Selected 2 tranches for 1 issuer")).toBeVisible();
-    expect(box("Beta Tranche")).toBeChecked();
+    expect(box("Beta Corp · Beta Tranche")).toBeChecked();
     inspectedIssuer = "";
     await settle("Inspect first");
     expect(inspectedIssuer).toContain("/issuer/b?");
@@ -548,10 +553,37 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
     expect(exports).toHaveLength(8);
     expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
-    select("Beta Tranche");
-    select("Beta Senior");
+    select("Beta Corp · Beta Tranche");
+    select("Beta Corp · Beta Senior");
     await settle("Issuers");
     expect(screen.getByText("Mapped 2 selected instruments to 1 issuer")).toBeVisible();
     expect(box("Beta Corp")).toBeChecked();
+  });
+});
+
+describe("U14-S03 minimum covenant headroom", () => {
+  const tests = [
+    { name: "Net leverage", applies: true, unit: "x", headroom: "0.80" },
+    { name: "Gross leverage", applies: true, unit: "x", headroom: "-0.50" },
+    { name: "Interest cover", applies: false, unit: "x", headroom: "-99" },
+    { name: "Equity cure", applies: true, unit: "pp", headroom: "4.0" },
+    { name: "Liquidity", applies: true, unit: "pp", headroom: "-5.0" },
+  ];
+  const row: QueryRow = { key: "min", name: "Minimum fixture", covenants: { tests } };
+
+  it("U14-S03 draws the minimum applicable headroom in its own unit, never the inapplicable one", () => {
+    const multiple = cell(row, "covenant.headroom_x");
+    expect(multiple).toMatch(/0\.50\s?[x×]/u);
+    expect(multiple).not.toMatch(/99|0\.80/u);
+    const points = cell(row, "covenant.headroom_pct");
+    expect(points).toMatch(/5\.0\s?pp/u);
+    expect(points).not.toMatch(/99|4\.0|%/u);
+  });
+
+  it("U14-S03 headings say minimum and keep the multiple apart from percentage points", () => {
+    expect(col("covenant.headroom_x").label).toMatch(/minimum/i);
+    expect(col("covenant.headroom_x").label).toMatch(/\(\s*[x×]\s*\)/u);
+    expect(col("covenant.headroom_pct").label).toMatch(/minimum/i);
+    expect(col("covenant.headroom_pct").label).toMatch(/\(\s*pp\s*\)/u);
   });
 });

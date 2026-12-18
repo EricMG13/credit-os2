@@ -2,7 +2,7 @@
 cookies), K3.2, K3.3, K3.4 (a good code, every refusal alike) and K3.14 (sign-out). K3.4's 422 and
 lock and all of K3.5 are in ``test_passcode_limits.py``.
 
-The server runs behind the test-only switch; every request is real HTTP and a hash is counted by
+The server runs in interactive mode; every request is real HTTP and a hash is counted by
 watching ``hashlib.scrypt``. The helpers are imported by the other three files.
 """
 

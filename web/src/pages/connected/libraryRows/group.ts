@@ -7,6 +7,7 @@ import {
 import {
   isIssuerAssessment,
   issuerGroups,
+  latestIssuerReport,
   relatedIssuerReports,
   reportDate,
   scopeLabel,
@@ -36,6 +37,8 @@ export type IssuerGroup = {
   openable: ReadonlySet<string>;
   /** The selected run's published record, when it has one. */
   published: LibraryRun | undefined;
+  /** The chronologically latest report under the active pathway. */
+  latest: { catalogue: CatalogueRun; state: RunState } | undefined;
   pathway: string;
   state: RunState;
   /** Whether the selected run is a partial or non-assessment verified report, regardless of filter. */
@@ -109,6 +112,18 @@ function comparePublishedAt(a: string | null | undefined, b: string | null | und
   return left.iso.localeCompare(right.iso);
 }
 
+const isPartialRun = (run: LibraryRun) =>
+  run.assessmentScope === "partial" ||
+  (run.publicationVerified === true && !isIssuerAssessment(run));
+
+function runState(run: LibraryRun | undefined, preview: boolean): RunState {
+  if (!run) return "No report published";
+  if (preview) return "Test preview";
+  // D146: a publication that is not verified is never drawn as Delivered.
+  if (run.publicationVerified !== true || run.assessmentScope === "unverified") return "Unverified";
+  return isPartialRun(run) ? "Partial" : "Delivered";
+}
+
 /**
  * One group per issuer, in the order the service first listed the issuer. With `pathway` other
  * than "all", only that pathway's runs are candidates and an issuer with none is left out.
@@ -138,23 +153,8 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
     const openable = new Set(items.flatMap(({ run, catalogue }) => (run ? [catalogue.id] : [])));
     const published = selected.run;
     const assessmentUnavailable = !filtered && !isIssuerAssessment(published);
-    const isPartial =
-      Boolean(published) &&
-      (published?.assessmentScope === "partial" ||
-        (published?.publicationVerified === true && !isIssuerAssessment(published)));
-    // D146: a publication that is not verified is never drawn as Delivered.
-    const isUnverified =
-      Boolean(published) &&
-      (published?.publicationVerified !== true || published.assessmentScope === "unverified");
-    const state: RunState = !published
-      ? "No report published"
-      : index.preview
-        ? "Test preview"
-        : isUnverified
-          ? "Unverified"
-          : isPartial
-            ? "Partial"
-            : "Delivered";
+    const preview = Boolean(index.preview);
+    const latest = latestIssuerReport(candidates);
     return [
       {
         key,
@@ -163,9 +163,12 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
         linked: published ? selected.catalogue : entries.find((entry) => openable.has(entry.id)),
         openable,
         published,
+        latest: latest
+          ? { catalogue: latest.catalogue, state: runState(latest.run, preview) }
+          : undefined,
         pathway: runPathway(published ?? { pathway: null }, selected.catalogue),
-        state,
-        partial: isPartial,
+        state: runState(published, preview),
+        partial: published ? isPartialRun(published) : false,
         scope: published ? scopeLabel(published) : undefined,
         assessmentUnavailable,
         related: relatedIssuerReports(items, selected).flatMap(({ catalogue, run, timing }) =>

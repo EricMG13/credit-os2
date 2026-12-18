@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { useSource } from "../../source";
+import { RunEmptyState } from "../RunEmptyState";
 import { TextLink } from "../TextLink";
 import { readSlice, type StartDraft, withoutRunPricing } from "../slice";
 import { Confirm } from "./Confirm";
@@ -65,30 +65,21 @@ function Empty({
   noData?: boolean;
 }) {
   return (
-    <EmptyState>
-      <EmptyState.Header>
-        <EmptyState.FeaturedIcon />
-      </EmptyState.Header>
-      <EmptyState.Content>
-        <EmptyState.Title>{title}</EmptyState.Title>
-        {noData ? (
-          <EmptyState.Description>This library holds no run records.</EmptyState.Description>
-        ) : null}
-      </EmptyState.Content>
-      {noData ? (
-        <EmptyState.Footer>
+    <RunEmptyState
+      title={title}
+      description={noData ? "This library holds no run records." : undefined}
+      footer={
+        noData ? (
           <Button href="#/" color="secondary">
             Back to the library
           </Button>
-        </EmptyState.Footer>
-      ) : action === true ? (
-        <EmptyState.Footer>
+        ) : action === true ? (
           <Button href="#/run" color="secondary">
             Go to Run
           </Button>
-        </EmptyState.Footer>
-      ) : null}
-    </EmptyState>
+        ) : undefined
+      }
+    />
   );
 }
 

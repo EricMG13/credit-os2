@@ -88,6 +88,11 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
     <ChartPanel
       title={`Maturity wall${unit}`}
       traceId={capital.traceId}
+      subtitle={
+        multiCurrency ? (
+          <p className="text-xs text-text-secondary">Shown in native currency (unconverted).</p>
+        ) : undefined
+      }
       figure={
         wall.length === 0 ? (
           empty
@@ -124,13 +129,6 @@ export function MaturityWallChart({ capital }: { capital: SnapshotPayload["capit
             rows={years.map((year) => [year, ...tiers.map((t) => fmtNum(amountAt(year, t)))])}
           />
         )
-      }
-      footer={
-        multiCurrency ? (
-          <p className="pt-2 text-xs text-text-secondary">
-            Shown in native currency (unconverted).
-          </p>
-        ) : null
       }
     />
   );

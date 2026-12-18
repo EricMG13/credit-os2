@@ -319,6 +319,71 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("U11-M01 puts the failed read and exact zero above staged settings and re-reads through GET", async () => {
+  const failure = "Missing market columns: Fitch date.";
+  const unavailable = "Market file settings could not be loaded.";
+  const stale = {
+    ...EMPTY,
+    last_read: FULL.last_read,
+    last_error: failure,
+    row_count: 0,
+    stale: true,
+  };
+  const current = {
+    ...FULL,
+    last_error: null,
+    stale: false,
+    history: FULL.history.filter((entry) => entry.error === null),
+  };
+  const replies = [
+    { status: 503, body: { error: unavailable } },
+    { body: stale },
+    { body: current },
+  ];
+  const seen = stubFetch((call) => {
+    expect(call).toEqual({ url: API, method: "GET", body: undefined });
+    const reply = replies.shift();
+    if (!reply) throw new Error("Unexpected market status read");
+    return reply;
+  });
+  render(<MarketFileSettings />);
+
+  const openingError = await screen.findByRole("alert");
+  expect(openingError).toHaveTextContent(unavailable);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+  const market = within(screen.getByRole("region", { name: /market file|rv book/i }));
+  const failed = await market.findByText("Last read failed. " + failure);
+  const lastRead = market.getByText(/1 Dec 2026,?\s+10:00/u);
+  const utc = market.getByText(/\bUTC\b/u);
+  const staleFlag = market.getByText("Stale");
+  const zero = market.getByText(/^(?:0(?: instrument rows)?|instrument rows\s*0)$/iu);
+  const path = market.getByLabelText(/^Market file path/i);
+  const after = Node.DOCUMENT_POSITION_FOLLOWING;
+  for (const detail of [failed, lastRead, utc, staleFlag, zero]) {
+    expect(detail).toBeVisible();
+    expect(detail.compareDocumentPosition(path) & after).toBe(after);
+  }
+  expect(path).toHaveValue("/desk/rv-book.xlsx");
+  expect(market.getByLabelText("Read interval (minutes)")).toHaveValue(60);
+
+  fireEvent.click(market.getByRole("button", { name: "Refresh status" }));
+  expect(await market.findByText("Market file status refreshed.")).toBeVisible();
+  expect(market.queryByText("Stale")).toBeNull();
+  expect(market.queryByText("Last read failed. " + failure)).toBeNull();
+  expect(
+    market.getByText(/^(?:469(?: instrument rows)?|instrument rows\s*469)$/iu, { selector: "dd" }),
+  ).toBeVisible();
+  const history = market.getByRole("button", { name: "Read history" });
+  if (history.getAttribute("aria-expanded") !== "true") fireEvent.click(history);
+  const historyDate = await market.findByText(
+    (text, node) => text === "1 Dec 2026, 10:00 UTC" && Boolean(node?.closest("li")),
+  );
+  expect(within(rowOf(historyDate)).getByText("469 instrument rows")).toBeVisible();
+  expect(gets(seen)).toHaveLength(3);
+  expect(posts(seen)).toHaveLength(0);
+});
+
 describe("K7-1 each section of the page draws from the status", () => {
   it("keeps the id market-file", async () => {
     stubFetch(() => ({ body: FULL }));
@@ -336,7 +401,7 @@ describe("K7-1 each section of the page draws from the status", () => {
     expect(screen.getByRole("checkbox", { name: "Enable scheduled reads" })).toBeChecked();
     expect(screen.getByLabelText("Gross or net leverage (x) warm")).toHaveValue(5.5);
     expect(screen.getByLabelText("Gross or net leverage (x) hot")).toHaveValue(7);
-    expect(screen.getByLabelText("Covenant headroom (%) hot")).toHaveValue(5);
+    expect(screen.getByLabelText("Covenant headroom (pp) hot")).toHaveValue(5);
   });
 
   it("draws the last read with the stale mark, the last error and the read history", async () => {
@@ -720,14 +785,15 @@ describe("K7-5 clearing a binding", () => {
       .find((button) => rowOf(button).textContent.includes("Kestrel Telecom")) as HTMLElement;
 
   it("asks first, then posts exactly the clear_binding action and draws the returned status", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const seen = stubFetch((call) => ({
       body: call.method === "POST" ? { ...FULL, bindings: [LUMEN] } : FULL,
     }));
     render(<MarketFileSettings />);
     await loaded();
     fireEvent.click(kestrelClear());
-    expect(confirm).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog", { name: /clear the binding for kestrel/i });
+    expect(posts(seen)).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm clear binding" }));
     await waitFor(() => {
       expect(posts(seen)).toHaveLength(1);
     });
@@ -742,12 +808,12 @@ describe("K7-5 clearing a binding", () => {
   });
 
   it("sends nothing when the confirmation is cancelled", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const seen = stubFetch(() => ({ body: FULL }));
     render(<MarketFileSettings />);
     await loaded();
     fireEvent.click(kestrelClear());
-    expect(confirm).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog", { name: /clear the binding for kestrel/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -756,7 +822,6 @@ describe("K7-5 clearing a binding", () => {
   });
 
   it("shows the server's text when the clear is refused with 400, and keeps the binding", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const refusal = "That binding cannot be cleared.";
     stubFetch((call) =>
       call.method === "POST" ? { status: 400, body: { error: refusal } } : { body: FULL },
@@ -764,9 +829,69 @@ describe("K7-5 clearing a binding", () => {
     render(<MarketFileSettings />);
     await loaded();
     fireEvent.click(kestrelClear());
+    const dialog = await screen.findByRole("dialog", { name: /clear the binding for kestrel/i });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm clear binding" }));
     expect(await screen.findByText(refusal)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /clear binding/i })).toHaveLength(2);
   });
+});
+
+it("U11-M03 names the binding confirmation and focuses Cancel before any write", async () => {
+  const nativeConfirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const refusal = "That binding cannot be cleared.";
+  let refuse = true;
+  const seen = stubFetch((call) => {
+    if (call.method === "GET") return { body: FULL };
+    expect(call).toEqual({
+      url: API,
+      method: "POST",
+      body: { action: "clear_binding", issuer: "id:kestrel" },
+    });
+    return refuse
+      ? { status: 400, body: { error: refusal } }
+      : { body: { ...FULL, bindings: [LUMEN] } };
+  });
+  render(<MarketFileSettings />);
+
+  const name = { name: /clear.*(?:binding.*kestrel|kestrel.*binding)/i };
+  const openedDialog = () =>
+    screen.queryByRole("alertdialog", name) ?? screen.queryByRole("dialog", name);
+  const open = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear binding for Kestrel Telecom" }),
+    );
+    expect(nativeConfirmation).not.toHaveBeenCalled();
+    const dialog = await waitFor(() => openedDialog() ?? screen.getByRole("alertdialog", name));
+    expect(dialog).toHaveTextContent(
+      "Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.",
+    );
+    return dialog;
+  };
+  const confirm = (dialog: HTMLElement) =>
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^(?:confirm|clear).*\bbinding\b/i }),
+    );
+  let dialog = await open();
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(cancel).toHaveFocus();
+  expect(posts(seen)).toHaveLength(0);
+  fireEvent.click(cancel);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(posts(seen)).toHaveLength(0);
+
+  dialog = await open();
+  confirm(dialog);
+  expect(await screen.findByText(refusal)).toBeVisible();
+  expect(posts(seen)).toHaveLength(1);
+  expect(screen.getByText(/BBG000KESTR1/u)).toBeVisible();
+  expect(screen.getByText("Lumen Cable")).toBeVisible();
+
+  refuse = false;
+  confirm(openedDialog() ?? (await open()));
+  expect(await screen.findByText("Binding cleared.")).toBeVisible();
+  expect(posts(seen)).toHaveLength(2);
+  expect(screen.queryByText(/BBG000KESTR1/u)).toBeNull();
+  expect(screen.getByText("Lumen Cable")).toBeVisible();
 });
 
 describe("K7-6 a non-admin sees none of the controls", () => {
@@ -799,7 +924,7 @@ describe("K7-6 a non-admin sees none of the controls", () => {
         ? { body: { account: { id: 4, display_name: "Casey", profile_type: "reader" } } }
         : { body: {} },
     );
-    render(<AccountSettings signIn readOnly={false} signal={false} profileRevision={0} />);
+    render(<AccountSettings signIn readOnly={false} signal={false} />);
     expect(await screen.findByText("Casey · Reader")).toBeInTheDocument();
     expect(seen.some((call) => call.url === API)).toBe(false);
     expect(screen.queryByRole("heading", { name: /market file|rv book/i })).toBeNull();

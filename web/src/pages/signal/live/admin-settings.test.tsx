@@ -44,7 +44,7 @@ function signedIn(
 
 function accountRoutes(service: ReturnType<typeof serve>) {
   service.replies.set(ACCOUNTS, () => Response.json(DIRECTORY));
-  service.replies.set(ME, () => Response.json({ account: { id: 1 } }));
+  service.replies.set(ME, () => Response.json({ account: { id: 2 } }));
 }
 
 describe("authenticated Settings sections", () => {

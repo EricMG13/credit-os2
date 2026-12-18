@@ -28,7 +28,6 @@ import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
 import {
   comparisonForRun,
   getSnapshot,
-  outputEntries,
   publishedNewsPack,
   publishedRunForFolder,
   runLabels,
@@ -49,7 +48,7 @@ import {
   type Mode,
   type ConnectedRun,
 } from "./api";
-import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+import { buildReportView, moduleOrder, runMoneyUnit, type ReportView } from "./reportView";
 import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
 import { CreditSnapshotReview, useRecommendationReview } from "./export/recommendationReview";
@@ -69,6 +68,7 @@ import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
 import { overviewView, retainedPreviewLead } from "./report/overview/decision";
+import type { RowProps } from "./report/overview/read";
 import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
@@ -325,8 +325,9 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
       {
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
-      }[hash] ?? (namesRecords(hash) ? "module-records" : undefined);
-    const target = section && document.getElementById(section);
+      }[hash] ?? modulePlace(hash);
+    const landmark = section && document.getElementById(section);
+    const target = landmark && root.current?.contains(landmark) ? landmark : null;
     if (suspendedRef.current && ((section && !target) || back !== undefined)) {
       pendingPlace.current = id;
     }
@@ -393,6 +394,37 @@ function ReportNav({ tab }: { tab: Tab }) {
   );
 }
 
+/** These tiles use the report inputs. The entrance flag and sidebar updates need no new pass. */
+const OverviewTiles = memo(function OverviewTiles({
+  snapshot,
+  run,
+  view,
+  animate,
+}: RowProps & { animate: boolean }) {
+  // The Overview's lead is the run's published credit view, never a decision module's passage.
+  const reading = overviewView(view, run);
+  const preview = Boolean(snapshot.preview);
+  const previewLead = retainedPreviewLead(reading, run, preview);
+  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
+  const props = { snapshot, run, view: reading };
+  const structureInScope =
+    moduleOrder(run).includes("CP-1") ||
+    (Array.isArray(run.requested) && run.requested.includes("CP-1"));
+  return (
+    <Bento animate={animate}>
+      <CallRow {...props} retainedPreview={preview} />
+      {!preview && <AnalystViewRow folder={run.folder} />}
+      <OverviewCreditGauges {...props} />
+      <JudgementRow {...props} view={judgementView} />
+      {structureInScope && <StructureRow {...props} />}
+      <StressRow {...props} />
+      <ModuleViewsRow {...props} view={judgementView} />
+      <DatesRow {...props} />
+      <NewsStrip run={run} view={reading} />
+    </Bento>
+  );
+});
+
 /** The credit view, its evidence, and key dates in the Redo reading order. */
 function Overview({
   snapshot,
@@ -415,15 +447,10 @@ function Overview({
   useEffect(() => {
     onEntered(run.folder);
   }, [onEntered, run.folder]);
-  // The Overview's lead is the run's published credit view, never a decision module's passage.
-  const reading = useMemo(() => overviewView(view, run), [view, run]);
-  const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
-  const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
-  const props = { snapshot, run, view: reading };
   const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
-  const review = useRecommendationReview(run.folder, workbook);
+  const { review } = useRecommendationReview(run.folder, workbook);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -431,17 +458,7 @@ function Overview({
       </h2>
       <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
         <div className="min-w-0">
-          <Bento animate={animate}>
-            <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
-            {!snapshot.preview && <AnalystViewRow folder={run.folder} />}
-            <OverviewCreditGauges {...props} />
-            <JudgementRow {...props} view={judgementView} />
-            <StructureRow {...props} />
-            <StressRow {...props} />
-            <ModuleViewsRow {...props} view={judgementView} />
-            <DatesRow {...props} />
-            <NewsStrip run={run} view={reading} />
-          </Bento>
+          <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
           aria-label="Resources and Signal"
@@ -541,7 +558,7 @@ const ReportPage = memo(function ReportPage({
       .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
       ?.focus();
   }, [tab]);
-  const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  const labels = useMemo(() => runLabels(view.entries, run), [view, run]);
   // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
   // this report stays open (E-RP-03).
   const [hideSignatures, setHideSignatures] = useState(true);
@@ -684,7 +701,7 @@ function Deliverables({
   workbookAvailable: boolean;
 }) {
   const printOptions = exports.options;
-  const review = useRecommendationReview(folder, workbookAvailable);
+  const { review, status } = useRecommendationReview(folder, workbookAvailable);
   const empty = !workbookAvailable && printOptions.length === 0;
   return (
     <section aria-labelledby="deliverables-title" className="grid min-w-0 gap-4">
@@ -706,7 +723,7 @@ function Deliverables({
       )}
       <ul className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
         {workbookAvailable && (
-          <li className="min-w-0 [&>[data-recommendation-review]]:pl-[calc(var(--cs-pad-card)+1px)]">
+          <li className="min-w-0">
             <a
               data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
@@ -728,7 +745,10 @@ function Deliverables({
                 }
               />
             </a>
-            <CreditSnapshotReview review={review} />
+            <div aria-live="polite" className="pl-[calc(var(--cs-pad-card)+1px)]">
+              <CreditSnapshotReview review={review} />
+              {status && <p className="mt-2 text-caption text-text-secondary">{status}</p>}
+            </div>
           </li>
         )}
         {printOptions.map(({ id, name }) => (
@@ -1236,18 +1256,28 @@ export function ReportReader({ id, mode }: { id: string; mode: Mode }) {
   return <ReportReaderPage key={attempt} id={id} mode={mode} retry={retry} />;
 }
 
-/** A module address after its code: an output index, then `records` and a table title, each optional. */
+function sectionSlot(rest: string[]) {
+  const [kind, id] = rest;
+  return kind === "section" && rest.length === 2 && id && /^[a-z0-9-]+$/.test(id) ? id : undefined;
+}
+
+/** A module's default section, or its output index, records and table, each optional. */
 function moduleAddress(rest: string[]) {
+  if (sectionSlot(rest)) return { records: false };
   const at = rest.indexOf("records");
   const output = at === 0 ? undefined : rest[0];
   if (at === -1) return { output, records: false };
   return { output, records: true, table: tableTitle(rest[at + 1]) };
 }
 
-/** True when the address is a module's and names its records. */
-function namesRecords(hash: string) {
+/** The mounted landmark named by a module address. */
+function modulePlace(hash: string) {
   const { tab, parts } = reportRoute(hash);
-  return tab === "modules" && moduleAddress(parts.slice(1)).records;
+  if (tab !== "modules") return undefined;
+  const rest = parts.slice(1);
+  const slot = sectionSlot(rest);
+  if (slot) return `module-slot-${slot}`;
+  return moduleAddress(rest).records ? "module-records" : undefined;
 }
 
 /** A table title from the address; an escape that is not UTF-8 names no table. */

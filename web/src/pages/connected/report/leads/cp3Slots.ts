@@ -17,17 +17,17 @@ const PRESENT_SLOT: ModuleSlotContent = {
  */
 export const SECURITY_SLOTS_FOR_GAPS: readonly ModuleSlot[] = [
   {
-    id: "comparables",
-    size: "table",
-    label: SECURITY_COMPARABLES_TITLE,
-    title: SECURITY_COMPARABLES_TITLE,
-    read: (lead) => (drawsNothing(lead.entry) ? null : PRESENT_SLOT),
-  },
-  {
     id: "instrument-matrix",
     size: "table",
     label: "Instruments",
     title: SECURITY_MATRIX_TITLE,
+    read: (lead) => (drawsNothing(lead.entry) ? null : PRESENT_SLOT),
+  },
+  {
+    id: "comparables",
+    size: "table",
+    label: SECURITY_COMPARABLES_TITLE,
+    title: SECURITY_COMPARABLES_TITLE,
     read: (lead) => (drawsNothing(lead.entry) ? null : PRESENT_SLOT),
   },
 ];

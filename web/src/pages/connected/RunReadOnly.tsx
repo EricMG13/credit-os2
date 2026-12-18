@@ -4,7 +4,8 @@ import { PageHeader } from "../../shell/PageHeader";
 
 const WHY = {
   "Run activity": "Runs are not available in a read-only preview. The library and reports are.",
-  "Run progress": "Runs are not available in a read-only preview. The library and reports are.",
+  "Run progress":
+    "Run progress is not available in a read-only preview. The library and reports are.",
   "Start run":
     "This preview has no Credit OS service behind it, so it cannot start or follow a run. Library and Coverage show the saved reports.",
 } as const;
@@ -16,7 +17,7 @@ export function RunReadOnly({ title }: { title: keyof typeof WHY }) {
       <PageHeader title={title} />
       <CleanEmptyState
         icon={PlayCircle}
-        title="Unavailable in read-only preview"
+        title="Runs unavailable"
         description={WHY[title]}
         action={{ label: "Back to Library", href: "/" }}
       />

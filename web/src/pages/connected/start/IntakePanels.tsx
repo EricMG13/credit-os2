@@ -18,6 +18,7 @@ import { copilotEfforts, copilotPairVerified, refusalLines } from "./plain";
 import {
   PREFLIGHT_GUIDANCE,
   type FormStep,
+  type IntakeEditTarget,
   STEPPER_STEPS,
   STEP_TOTAL,
   FORM_STEP_KEYS,
@@ -27,7 +28,7 @@ import {
   type IntakeView,
   type ReadinessRow,
 } from "./intake";
-import { DocumentFields } from "./DocumentsStep";
+import { DOCUMENTS_BLOCKER_ID, DocumentFields } from "./DocumentsStep";
 import { PurposeFields } from "./PurposeStep";
 import { ContextFields } from "./ContextStep";
 import { ReviewConfirmation } from "./ReviewStep";
@@ -73,7 +74,7 @@ type IntakePanelsProps = {
   focusHeading: boolean;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onApprove: (value: boolean) => void;
-  onEdit: (step: FormStep) => void;
+  onEdit: (step: IntakeEditTarget) => void;
   onModules: (modules: string[]) => void;
   onSubmit: () => void;
   onAdvance: (event: SubmitEvent<HTMLFormElement>) => void;
@@ -315,21 +316,14 @@ function InputStepForm({
               {`${String(1 + view.problem.also.size)} ${view.problem.also.size ? "problems" : "problem"} to fix: ${view.problem.message}`}
             </Button>
           )}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-            {blocked && (
-              <p id="run-step-blocker" className="text-small text-text-secondary">
-                Add at least one document to continue.
-              </p>
-            )}
-            <Button
-              type="submit"
-              className={TARGET}
-              aria-describedby={blocked ? "run-step-blocker" : undefined}
-              isDisabled={view.busy !== undefined || blocked}
-            >
-              {view.busy === "review" ? "Preparing review…" : next}
-            </Button>
-          </div>
+          <Button
+            type="submit"
+            className={cx("ml-auto", TARGET)}
+            aria-describedby={blocked ? DOCUMENTS_BLOCKER_ID : undefined}
+            isDisabled={view.busy !== undefined || blocked}
+          >
+            {view.busy === "review" ? "Preparing review…" : next}
+          </Button>
         </div>
       </form>
     </Tile>
