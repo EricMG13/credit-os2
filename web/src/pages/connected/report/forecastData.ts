@@ -383,7 +383,7 @@ function pickLatestRow<T>(rows: readonly T[], periodOf: (row: T) => string): T |
     rows.map((row) => ({ row, period: periodOf(row) })),
     ({ period }) => periodPlace(period),
   );
-  return picked ? picked.latest.row : rows.at(-1);
+  return picked?.latest.row;
 }
 
 function coverageLiquidity(
@@ -430,8 +430,7 @@ function chartLiquidity(
     /\(([^()]+)\)\s*$/u.exec(liqCol >= 0 ? (chart.headers[liqCol] ?? "") : "")?.[1] ?? ""
   ).trim();
   if (periodCol < 0 || liqCol < 0 || (!headerUnit && unitCol < 0)) return null;
-  const rows = chart.rows.filter((r) => (r.cells[liqCol] ?? "").trim() !== "");
-  const picked = pickLatestRow(rows, (r) => (r.cells[periodCol] ?? "").trim());
+  const picked = pickLatestRow(chart.rows, (r) => (r.cells[periodCol] ?? "").trim());
   const accessible = picked ? cleanDecimal(picked.cells[liqCol] ?? "") : null;
   if (!picked || !accessible) return null;
   return {
