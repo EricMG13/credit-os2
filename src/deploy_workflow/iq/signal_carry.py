@@ -85,7 +85,7 @@ class Carried:
 
 def from_admitted(source: ai_ledger.AdmittedSource, store_id: str) -> Carried:
     if not isinstance(source, ai_ledger.AdmittedSource):
-        raise ValueError("invalid Signal source record")
+        raise TypeError("invalid Signal source record")
     return Carried(
         source.source_id,
         source.source_kind,

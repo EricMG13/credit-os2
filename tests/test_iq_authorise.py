@@ -143,10 +143,21 @@ def _nested_list():
             for bad in (float("nan"), float("inf"), {1: "x"}, {"x"}, b"x", "\ud800", _nested_list())
         ),
     ],
-    ids=(
-        "bool-id large-id small-id surrogate-query left-space right-space "
-        "nan infinity int-key set bytes surrogate-mcp nested"
-    ).split(),
+    ids=[
+        "bool-id",
+        "large-id",
+        "small-id",
+        "surrogate-query",
+        "left-space",
+        "right-space",
+        "nan",
+        "infinity",
+        "int-key",
+        "set",
+        "bytes",
+        "surrogate-mcp",
+        "nested",
+    ],
 )
 def test_argument_value_rules_through_hook_and_handler(db, name, args, expected):
     # D1301 assigns the hook assertions to the next PR.
@@ -433,10 +444,7 @@ def test_outbound_log_is_append_only_and_constrained(db):
         {**original, "call_key": "new"},
         {**original, "id": 2},
         {**new, "tool": "x"},
-        *(
-            {**new, "outcome": code}
-            for code in ("ok", "no_session", "replayed", "not_recorded")
-        ),
+        *({**new, "outcome": code} for code in ("ok", "no_session", "replayed", "not_recorded")),
     ):
         with pytest.raises(sqlite3.IntegrityError), db:
             db.execute(insert, changed)
@@ -552,7 +560,10 @@ def test_invalid_mcp_server_id_records_a_fixed_notice(db, query):
     _refuses("bad_ask", _authorise, db, query)
     (row,) = _rows(db)
     assert (row["server_id"], row["outcome"], row["notice_kind"], row["shown"]) == (
-        None, "bad_ask", "malformed", MALFORMED
+        None,
+        "bad_ask",
+        "malformed",
+        MALFORMED,
     )
     assert _notices(db)[0][1] == MALFORMED
     assert not db.in_transaction

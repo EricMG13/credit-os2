@@ -59,6 +59,16 @@ def test_carry_and_carried_round_trip(tmp_path: Path) -> None:
         assert carry.carried(db, (draft, SESSION)) == ()
 
 
+def test_from_admitted_rejects_a_wrong_type_source_with_type_error(tmp_path: Path) -> None:
+    bad: Any = "not an admitted source"
+    with (
+        closing(store.open_db(tmp_path)) as signal,
+        pytest.raises(Exception, match="invalid Signal source record") as exc,
+    ):
+        carry.from_admitted(bad, ai_ledger.store_id(signal))
+    assert type(exc.value) is TypeError
+
+
 def test_store_id_is_required_and_16_hex() -> None:
     bad_ids: tuple[Any, ...] = ("", "a" * 15, "A" * 16, None, 123)
     for bad in bad_ids:

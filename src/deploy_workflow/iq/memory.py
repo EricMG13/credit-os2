@@ -121,7 +121,7 @@ def _store_operation(db: sqlite3.Connection, *, write: bool) -> Iterator[None]:
 
 
 def _sqlite_int(value: object) -> bool:
-    return type(value) is int and -2**63 <= value <= _MAX_INTEGER
+    return type(value) is int and -(2**63) <= value <= _MAX_INTEGER
 
 
 def _validate_text(text: str) -> None:
@@ -163,8 +163,7 @@ def _writer_scope(db: sqlite3.Connection, writer: Writer) -> _Scope:
 
 
 _COLUMNS = (
-    "memory_id, owner_id, label, text, state, rev, "
-    "written_in_session, created_at, changed_at"
+    "memory_id, owner_id, label, text, state, rev, written_in_session, created_at, changed_at"
 )
 _CURRENT_ROW = (
     "SELECT " + _COLUMNS + " FROM memory_revs"

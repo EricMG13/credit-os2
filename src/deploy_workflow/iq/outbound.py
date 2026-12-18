@@ -171,9 +171,14 @@ def query_of(tool_name: str, arguments: object) -> Query | None:
             case "mcp_tools", {"server_id": server, **extra} if not extra and _integer(server):
                 return Query(tool, tool_name, "tools/list", None, server)
             case "mcp_call", {"server_id": server, "tool": name, "arguments": payload, **extra}:
-                if not extra and _integer(server) and _text(name) and type(payload) is dict:
-                    if (encoded := _json({"tool": name, "arguments": payload})) is not None:
-                        return Query(tool, tool_name, encoded, None, server)
+                if (
+                    not extra
+                    and _integer(server)
+                    and _text(name)
+                    and type(payload) is dict
+                    and (encoded := _json({"tool": name, "arguments": payload})) is not None
+                ):
+                    return Query(tool, tool_name, encoded, None, server)
     return Query(tool, tool_name, _json(arguments), None, None, malformed=True)
 
 
@@ -446,6 +451,7 @@ def hook_decision(
         arguments = call.arguments
         registered = call.registered
         malformed_inbound = False
+        query: Query | None
         if type(registered) is not frozenset or not _text(name) or name not in registered:
             query = unknown_query(name, arguments)
         else:

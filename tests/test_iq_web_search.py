@@ -60,7 +60,10 @@ def _runtime(net, *, connect=None):
     )
 
 
-def _call(db, engine, arguments=ARGS, *, turn=Turn(1, 9, "call")):
+_TURN = Turn(1, 9, "call")
+
+
+def _call(db, engine, arguments=ARGS, *, turn=_TURN):
     return web_search.handle(web_search.Search(engine, POLICY), db, turn, arguments, now=NOW)
 
 
@@ -166,7 +169,7 @@ def test_the_repository_adapter_answers_through_a_connector_double(db, caplog):
     assert row["query"] == parse_qs(urlsplit(path).query)["q"][0] == "Example P covenant"
     assert row["notice_kind"] == "web_search"
     assert row["shown"] == SENTENCE
-    assert list(db.execute("SELECT sentence FROM outbound_notice"))[0][0] == SENTENCE
+    assert next(iter(db.execute("SELECT sentence FROM outbound_notice")))[0] == SENTENCE
     assert (result.label, result.sources, result.origin) == ("public", (), "host")
     assert result.text == (
         "<<<SEARCH provider=brave query=Example P covenant count=1>>>\n"
