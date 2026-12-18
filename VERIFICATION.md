@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-18 — Main checks green on hosted runners (#1019, head `9c93809d2`, base `911851027`, D1497/D1503/D1506)
+
+- **Scope:** test-only repairs of seven stale checks on `main` (class check reads `front-assets`; Review Edit count 6; E-RN-01 reports stub; D1020 key fixture runs are Delivered (D1503); proof expects U-15 designations and the U-14 screener row header (D1506); audit-time msal manifest). No production code.
+- **Evidence:** on `0943fefa` (GitHub-hosted) web shards 1-2, static checks, ruff/mypy gate, gitleaks and audits passed. On `9c93809d` the `gcp-ci` runners failed browser installs (no passwordless sudo) and timed out web shard 1; not a code failure. Locally (Claude cloud) the three web files (35/35), `classes.test.mjs` (23/23) and the msal fixture test passed.
+- task=mcg-1-3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=n/a
+- task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+
 ## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
 
 - **Scope:** Slice 1 typed cost and source refusals and the run-page bond-price filter; Slice 2 overlaid trends mixed units and single observations; Slice 3 Library latest run, status and next event; Slice 4 Library cache keeps no source blobs; Slice 5 execution bound to the approved cap from `Prepared.plan`, explainer copy and the host ruling record. One PR by owner instruction (D1440), over the 800-line ceiling.
@@ -946,22 +955,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Claude reviews at `81c35ebb2`:** `/security-review` no High or Medium (reservation re-measured never smaller than the real entry, margin 0–110 bytes). `/code-review` one Medium, CR-1: a resumed pre-D387 run with a prior is refused; this is the designed fail-closed behaviour stated in the ruling and probed in the pre-merge review, so no change. Lows CR-2–CR-5 and SR-1 parked. CI 20/20 green.
 - **Not verified:** a live CP-8 response; executor behaviour at an actual cap or context boundary; Edge, dark and dim themes.
 
-## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
-
-#608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
-
-- #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
-- Not verified: #608 docs not rendered; #609 items listed in its PR body.
-
-## 2026-12-12 — factory-gaps S5, PR E: Haiku `Explore` search agent
-
-- **Change:** `.claude/agents/Explore.md` (base `cbe62512d`, build `c4a222106`): project agent `Explore`, `model: haiku`, tools `Read, Grep, Glob`, locates files and symbols and returns `path:line` only. It overrides Claude Code's built-in `Explore`. The global copy is owner step O4.
-- **Gates:** answer key A1–A6 exit 0, rerun by all three reviewers; `tests/test_repo_rules.py` 33 passed.
-- **Reviews:** `mx-precise` (Opus 5.5 high) PASS; `mx-adversary` (Opus 5.5) PASS; Sol (`gpt-6.2-sol` xhigh ultrafast, observed) spec PASS. Sol raised a Medium: installed skills (`playwright-pro-coverage`, `-generate`, `-init`, `shepherd`) ask `Explore` for analysis, and the new agent declines it. Ruled not a defect against the spec ("never reviews or judges"). It goes to the owner with O4. Lows/Info parked: the agent loads CLAUDE.md (about 14k tokens a dispatch, no `omitClaudeMd`); an Agent `model` parameter overrides `haiku`.
-- T1 `Explore.md`: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role; no sandbox refusal, so no Sonnet fallback) fix-rounds=0 gates-first-pass=y (A6 could not run in the Codex sandbox; the coordinator ran it on the candidate, first pass)
-- K5 (after owner O4, D604 option a; global copy SHA-256 `621d9b20…458e69`, the same as the repo file): K5.1 drift command exit 0. K5.2 an `Explore` dispatch reports Haiku 5.5 (`claude-haiku-5-5`), and its transcript's assistant turns carry that model. K5.3 its tools are Read, Grep, Glob plus the host's report-only SubagentHandback: no Write, Edit or Bash, and Grep and Glob are present.
-- Not verified: cloud sessions' override of the built-in; Haiku's recall on this repo; the `haiku` alias through the configured gateway.
-
 ## 2026-12-12 — Motion S0a: go/no-go spike and frame-sampling probe (`claude/motion-s0`, base `origin/main` `164cad75b`)
 - **Scope:** `motion` 14.14.0 and `@animate-ui/react` 2.5.1 pinned; `web/src/motion/` (tokens, print rule, `mountInitial`, probe page); `web/scripts/motion-probe*.mjs`. Nothing in the product imports Motion yet (S0b). about 1703 changed lines without the lock at the final head (1,419 before the review fixes and the ruling file): a recorded cap exception (D727).
 - **Spike:** GO (D729). CSP: zero violations and no `<style>` added for layout, `layoutId`, exit, custom property and Disclosure in served and `file://` forms. The closed Disclosure stays mounted and is exempt from the at-rest check (D719). Print and at-rest pass. Reduce: first paint still with `mountInitial` (D723); D724 semantics.
@@ -989,3 +982,5 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 [Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
 
 [Archived verification for #868](https://github.com/EricMG13/credit-os2/blob/bb1cf7bb370eb9e0b72ce407355294cdfcb9d3d6/VERIFICATION.md) remains in the prior ledger revision.
+
+[Archived factory-gaps #608/#609 and S5 PR E verification](https://github.com/EricMG13/credit-os2/blob/9118510272315c45e561140f96a7d60192067691/VERIFICATION.md)
