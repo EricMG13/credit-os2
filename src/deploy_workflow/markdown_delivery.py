@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Context, Decimal
 from pathlib import Path
@@ -40,6 +40,7 @@ from deploy_vii.report_view import (
     CallWithheld,
     FactCoord,
     Figure,
+    Pathway,
     ReportView,
     _call,
     _ChartPoint,
@@ -49,6 +50,7 @@ from deploy_vii.report_view import (
     _refs_by_fact,
     _Slot,
     _slot,
+    _Spec,
     _spec_of,
     _unplaced,
     build_index,
@@ -62,6 +64,7 @@ from deploy_workflow.handoff_delivery import (
     FENCE,
     SOURCE_NUMBER,
     DeliveryRequest,
+    MarkdownLayout,
     MarkdownRoute,
     heading_of,
     hide_comments,
@@ -1069,14 +1072,26 @@ def check_coverage(raw_by_module: dict[str, str], record: dict[str, Any]) -> Non
                     )
 
 
-def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
-    request: DeliveryRequest, base: Path
-) -> dict[str, bytes]:
-    """Select literal source sections into the existing requested pathway design."""
-    layout = request.layout
-    if layout is None:
-        raise ValueError("markdown_layout: select explicit presentation routes")
-    preset = next(p for p in pathways() if p.id == request.run.pathway)
+@dataclass
+class _Build:
+    """The mutable state `markdown_files` accumulates while it loads and routes the handoffs."""
+
+    module_views: list[ModuleView] = field(default_factory=list)
+    sources: list[Source] = field(default_factory=list)
+    metadata: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
+    files: dict[str, bytes] = field(default_factory=dict)
+    owner_lines: dict[str, dict[str, int]] = field(default_factory=dict)
+    entries: dict[str, list[Binding]] = field(default_factory=dict)
+    used: set[tuple[str, str]] = field(default_factory=set)
+    source_of: dict[tuple[str, str], str] = field(default_factory=dict)  # chart copy -> its table
+    yield_charts: dict[str, tuple[str, tuple[str, ...], tuple[_ChartPoint, ...]]] = field(
+        default_factory=dict
+    )
+    strip_charts: dict[str, dict[str, _StripSpec]] = field(default_factory=dict)
+
+
+def _check_layout_blocks(request: DeliveryRequest, layout: MarkdownLayout, preset: Pathway) -> None:
+    """The layout's blocks and routes must name the pathway's blocks and the supplied modules."""
     if len(set(layout.blocks)) != len(layout.blocks) or not set(layout.blocks) <= set(
         preset.blocks
     ):
@@ -1092,6 +1107,10 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         for r in layout.routes
     ):
         raise ValueError("markdown_layout: routes must name supplied modules and selected blocks")
+
+
+def _check_layout_kinds(layout: MarkdownLayout) -> None:
+    """Literal presentation takes table and prose blocks and whole tables; strips take charts."""
     if any(
         _spec_of(block_id).kind not in {"dense", "prose", "keyvalue", "period_grid"}
         and block_id not in {"yield-against-maturity", *STRIP_FIGURES}
@@ -1111,31 +1130,46 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         for route in layout.routes
     ):
         raise ValueError("markdown_layout: a chart strip block takes only chart routes")
-    module_views = []
-    sources = []
-    metadata = {}
-    files = {}
-    owner_lines: dict[str, dict[str, int]] = {}
-    for module_id, spec in request.handoffs.items():
-        raw = (base / spec.path).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != spec.sha256:
-            raise ValueError(f"Changed handoff: {module_id}")
-        require_issuer(request.run, layout.issuer_aliases, module_id, physical_lines(raw.decode()))
-        module, source, meta, owner_lines[module_id] = _literal_view(module_id, raw)
-        words: tuple[str, ...] = ()
-        if request.module_execution is not None:
-            if module_id not in request.module_execution:
-                raise ValueError(f"module_execution: no execution named for {module_id}")
-            words = (EXECUTION_WORDS[request.module_execution[module_id]],)
-        if module_id in request.module_compaction:
-            words = (*words, compaction_line(request.module_compaction[module_id]))
-        if words:
-            module = module.model_copy(update={"limitations": (*words, *module.limitations)})
-        module_views.append(module)
-        sources.append(source)
-        metadata[module_id] = meta
-        files[module_id + ".md"] = raw
-    audit_lines = physical_lines(files.get(f"{AUDIT_MODULE}.md", b"").decode())
+
+
+def _load_handoff(
+    request: DeliveryRequest, base: Path, layout: MarkdownLayout, module_id: str
+) -> tuple[ModuleView, Source, dict[str, tuple[str, str]], dict[str, int], bytes]:
+    """One handoff read, hash-checked and made into its literal view with its execution words."""
+    spec = request.handoffs[module_id]
+    raw = (base / spec.path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != spec.sha256:
+        raise ValueError(f"Changed handoff: {module_id}")
+    require_issuer(request.run, layout.issuer_aliases, module_id, physical_lines(raw.decode()))
+    module, source, meta, lines = _literal_view(module_id, raw)
+    words: tuple[str, ...] = ()
+    if request.module_execution is not None:
+        if module_id not in request.module_execution:
+            raise ValueError(f"module_execution: no execution named for {module_id}")
+        words = (EXECUTION_WORDS[request.module_execution[module_id]],)
+    if module_id in request.module_compaction:
+        words = (*words, compaction_line(request.module_compaction[module_id]))
+    if words:
+        module = module.model_copy(update={"limitations": (*words, *module.limitations)})
+    return module, source, meta, lines, raw
+
+
+def _load_handoffs(request: DeliveryRequest, base: Path, layout: MarkdownLayout) -> _Build:
+    """Every supplied handoff as a literal module view, in the request's order."""
+    build = _Build()
+    for module_id in request.handoffs:
+        module, source, meta, lines, raw = _load_handoff(request, base, layout, module_id)
+        build.owner_lines[module_id] = lines
+        build.module_views.append(module)
+        build.sources.append(source)
+        build.metadata[module_id] = meta
+        build.files[module_id + ".md"] = raw
+    return build
+
+
+def _mark_audit(request: DeliveryRequest, build: _Build) -> None:
+    """Each module carries the audit marker the audit handoff writes for it."""
+    audit_lines = physical_lines(build.files.get(f"{AUDIT_MODULE}.md", b"").decode())
     tagged = hide_comments(audit_lines, AUDIT_MODULE, strip_inline=False)
     visible = hide_comments(audit_lines, AUDIT_MODULE)
     audit_lines = [
@@ -1143,311 +1177,385 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         for tag, line in zip(tagged, visible, strict=True)
     ]
     markers = audit_markers(
-        module_views,
+        build.module_views,
         module_names(request.run.pathway),
         hide_fenced(audit_lines),
     )
-    module_views = [
+    build.module_views = [
         m.model_copy(update={"audit_marker": markers[m.module_id]}) if m.module_id in markers else m
-        for m in module_views
+        for m in build.module_views
     ]
-    if request.changes is not None:
-        pack = (base / request.changes.path).read_bytes()
-        if hashlib.sha256(pack).hexdigest() != request.changes.sha256:
-            raise ValueError("Changed comparison pack: changes.json")
-        files["changes.json"] = pack
-    if request.model is not None:
-        if not {"CP-1", "CP-2"} <= set(request.handoffs) or "CP-MODEL" in request.handoffs:
-            raise ValueError("markdown_model: annual CP-1 and current CP-2 handoffs required")
-        inputs = model_inputs(request.model, request.handoffs)
-        publication = build_model(
-            request.run,
-            inputs,
-            {k: (base / v.path).read_bytes() for k, v in inputs.items()},
-            request.model,
-            layout.issuer_aliases,
+
+
+def _add_model(request: DeliveryRequest, base: Path, layout: MarkdownLayout, build: _Build) -> None:
+    """Publish CP-MODEL from the annual CP-1 and current CP-2 handoffs when one is requested."""
+    if request.model is None:
+        return
+    if not {"CP-1", "CP-2"} <= set(request.handoffs) or "CP-MODEL" in request.handoffs:
+        raise ValueError("markdown_model: annual CP-1 and current CP-2 handoffs required")
+    inputs = model_inputs(request.model, request.handoffs)
+    publication = build_model(
+        request.run,
+        inputs,
+        {k: (base / v.path).read_bytes() for k, v in inputs.items()},
+        request.model,
+        layout.issuer_aliases,
+    )
+    build.module_views.append(publication.module)
+    build.sources.extend(publication.sources)
+    build.files.update(publication.files)
+    build.metadata["CP-MODEL"] = {t.table_id: (t.title, "table") for t in publication.module.tables}
+
+
+def _add_extra_files(request: DeliveryRequest, base: Path, build: _Build) -> None:
+    """The comparison pack, published unchanged, once it still matches its hash."""
+    if request.changes is None:
+        return
+    pack = (base / request.changes.path).read_bytes()
+    if hashlib.sha256(pack).hexdigest() != request.changes.sha256:
+        raise ValueError("Changed comparison pack: changes.json")
+    build.files["changes.json"] = pack
+
+
+def _add_forecast(request: DeliveryRequest, build: _Build) -> None:
+    """The forecast files, from CP-2G when it was supplied and CP-1 otherwise."""
+    if not request.forecast:
+        return
+    if "CP-1" not in request.handoffs:
+        raise ValueError("markdown_forecast: a CP-1 handoff is required")
+    origin = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"
+    build.files.update(
+        model_files(
+            build.files["CP-1.md"], build.files[f"{origin}.md"], origin, history=request.history
         )
-        module_views.append(publication.module)
-        sources.extend(publication.sources)
-        files.update(publication.files)
-        metadata["CP-MODEL"] = {t.table_id: (t.title, "table") for t in publication.module.tables}
-    if request.forecast:
-        if "CP-1" not in request.handoffs:
-            raise ValueError("markdown_forecast: a CP-1 handoff is required")
-        origin = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"
-        files.update(
-            model_files(files["CP-1.md"], files[f"{origin}.md"], origin, history=request.history)
+    )
+
+
+def _select_table(
+    module: ModuleView, route: MarkdownRoute, meta: dict[str, tuple[str, str]]
+) -> ReportTable:
+    """The one table the route names, or the selector's refusal."""
+    tables = [
+        t
+        for t in module.tables
+        if meta[t.table_id] == (route.heading, "table" if route.kind == "chart" else route.kind)
+        and (route.table_header is None or t.row_header == route.table_header)
+        and (route.kind != "chart" or set(route.value_columns) <= {c.label for c in t.columns})
+    ]
+    if len(tables) != 1:
+        raise ValueError(
+            f"markdown_selector: expected one "
+            f"{route.module_id}/{route.heading}/{route.table_header}"
         )
-    entries: dict[str, list[Binding]] = {m.module_id: [] for m in module_views}
-    used: set[tuple[str, str]] = set()
-    source_of: dict[tuple[str, str], str] = {}  # typed chart copy -> its source table
-    yield_charts: dict[str, tuple[str, tuple[str, ...], tuple[_ChartPoint, ...]]] = {}
-    strip_charts: dict[str, dict[str, _StripSpec]] = {}
+    return tables[0]
+
+
+def _select_rows(
+    module: ModuleView, table: ReportTable, route: MarkdownRoute, used: set[tuple[str, str]]
+) -> list[TableRow]:
+    """The table's rows not yet drawn that the route's prefix selects."""
+    facts = {f.fact_id: f for f in module.facts}
+    selected = [
+        r
+        for r in table.rows
+        if all((module.module_id, fid) not in used for fid in r.fact_ids)
+        and (route.prefix is None or _opens_with(facts[r.fact_ids[0]].text, route.prefix))
+    ]
+    if not selected and route.kind != "chart":
+        raise ValueError(f"markdown_selector: no unused content for {route.heading}")
+    return selected
+
+
+def _adopt_typed(
+    build: _Build, module: ModuleView, updated: ModuleView, table: ReportTable, route: MarkdownRoute
+) -> str:
+    """Replace the module by its copy carrying the typed chart table; return that table's id."""
+    build.module_views[build.module_views.index(module)] = updated
+    typed = updated.tables[-1]
+    build.source_of[(module.module_id, typed.table_id)] = table.table_id
+    build.metadata[module.module_id][typed.table_id] = (route.heading, "chart")
+    return typed.table_id
+
+
+def _route_chart(
+    build: _Build, module: ModuleView, table: ReportTable, route: MarkdownRoute
+) -> None:
+    """A chart route: type its cells for one figure of the block's strip."""
+    if route.figure_id not in STRIP_FIGURES.get(route.block_id, ()):
+        raise ValueError("markdown_chart: figure does not belong to this pathway block")
+    figure_specs = build.strip_charts.setdefault(route.block_id, {})
+    if route.figure_id in figure_specs:
+        raise ValueError("markdown_chart: exactly one selector per figure")
+    raw = build.files.get(module.module_id + ".md")
+    money = _handoff_money(raw) if _is_money(route) else None
+    names = _handoff_names(module.module_id, raw)
+    updated, series, points, label_unit = _numeric_observations(module, table, route, money, names)
+    if module.module_id != "CP-MODEL":
+        table_id = _adopt_typed(build, module, updated, table, route)
+        build.entries[module.module_id].append(
+            Binding(
+                fact_coord=FactCoord(module_id=module.module_id, table_id=table_id),
+                block_id=route.block_id,
+                cell_slot=route.figure_id,
+                unit_class=CHART_UNITS[route.chart_unit or ""],
+            )
+        )
+        build.used.update((module.module_id, point.fact_id) for point in points)
+    figure_specs[route.figure_id] = (
+        module.module_id,
+        route.label or table.title,
+        label_unit,
+        series,
+        points,
+        CHART_UNITS[route.chart_unit or ""],
+    )
+
+
+def _route_yield(
+    build: _Build, as_of: date, module: ModuleView, table: ReportTable, route: MarkdownRoute
+) -> None:
+    """The yield-against-maturity route: one complete source table typed for its line figure."""
+    if route.kind != "table" or route.block_id in build.yield_charts:
+        raise ValueError("markdown_yield: exactly one complete source table required")
+    names = _handoff_names(module.module_id, build.files.get(module.module_id + ".md"))
+    updated, series, points = _yield_observations(module, table, as_of, names)
+    table_id = _adopt_typed(build, module, updated, table, route)
+    build.entries[module.module_id].append(
+        Binding(
+            fact_coord=FactCoord(module_id=module.module_id, table_id=table_id),
+            block_id=route.block_id,
+            cell_slot="conditional-yield",
+            unit_class="percent",
+        )
+    )
+    build.used.update((module.module_id, p.fact_id) for p in points)
+    build.yield_charts[route.block_id] = (module.module_id, series, points)
+
+
+def _route_table(
+    build: _Build,
+    module: ModuleView,
+    table: ReportTable,
+    route: MarkdownRoute,
+    selected: list[TableRow],
+) -> None:
+    """A table or prose route: bind the whole table, or each selected row on its own."""
+    entries = build.entries[module.module_id]
+    groups = [None] if len(selected) == len(table.rows) else [r.row_id for r in selected]
+    for row_id in groups:
+        entries.append(
+            Binding(
+                fact_coord=FactCoord(
+                    module_id=module.module_id, table_id=table.table_id, row_id=row_id
+                ),
+                block_id=route.block_id,
+                cell_slot=f"{module.module_id}-{len(entries)}",
+                unit_class=("amount" if table.table_id == "history" else "multiple")
+                if module.module_id == "CP-MODEL" and table.table_id in {"history", "ratios"}
+                else "text",
+                label=route.label or table.title,
+            )
+        )
+    build.used.update((module.module_id, fid) for r in selected for fid in r.fact_ids)
+
+
+def _route_all(request: DeliveryRequest, layout: MarkdownLayout, build: _Build) -> None:
+    """Bind every planned route to its handoff content, then the rest to the evidence block."""
+    build.entries = {m.module_id: [] for m in build.module_views}
     for planned in layout.routes:
-        module = next(m for m in module_views if m.module_id == planned.module_id)
-        route = _headed_route(planned, module, metadata[module.module_id])
-        tables = [
-            t
-            for t in module.tables
-            if metadata[module.module_id][t.table_id]
-            == (route.heading, "table" if route.kind == "chart" else route.kind)
-            and (route.table_header is None or t.row_header == route.table_header)
-            and (route.kind != "chart" or set(route.value_columns) <= {c.label for c in t.columns})
-        ]
-        if len(tables) != 1:
-            raise ValueError(
-                f"markdown_selector: expected one "
-                f"{route.module_id}/{route.heading}/{route.table_header}"
-            )
-        table = tables[0]
-        facts = {f.fact_id: f for f in module.facts}
-        selected = [
-            r
-            for r in table.rows
-            if all((module.module_id, fid) not in used for fid in r.fact_ids)
-            and (route.prefix is None or _opens_with(facts[r.fact_ids[0]].text, route.prefix))
-        ]
-        if not selected and route.kind != "chart":
-            raise ValueError(f"markdown_selector: no unused content for {route.heading}")
+        module = next(m for m in build.module_views if m.module_id == planned.module_id)
+        route = _headed_route(planned, module, build.metadata[module.module_id])
+        table = _select_table(module, route, build.metadata[module.module_id])
+        selected = _select_rows(module, table, route, build.used)
         if route.kind == "chart":
-            if route.figure_id not in STRIP_FIGURES.get(route.block_id, ()):
-                raise ValueError("markdown_chart: figure does not belong to this pathway block")
-            figure_specs = strip_charts.setdefault(route.block_id, {})
-            if route.figure_id in figure_specs:
-                raise ValueError("markdown_chart: exactly one selector per figure")
-            money = (
-                _handoff_money(files.get(module.module_id + ".md")) if _is_money(route) else None
-            )
-            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
-            updated, series, points, label_unit = _numeric_observations(
-                module, table, route, money, names
-            )
-            if module.module_id != "CP-MODEL":
-                module_views[module_views.index(module)] = updated
-                typed = updated.tables[-1]
-                source_of[(module.module_id, typed.table_id)] = table.table_id
-                metadata[module.module_id][typed.table_id] = (route.heading, "chart")
-                entries[module.module_id].append(
-                    Binding(
-                        fact_coord=FactCoord(module_id=module.module_id, table_id=typed.table_id),
-                        block_id=route.block_id,
-                        cell_slot=route.figure_id,
-                        unit_class=CHART_UNITS[route.chart_unit or ""],
-                    )
-                )
-                used.update((module.module_id, point.fact_id) for point in points)
-            figure_specs[route.figure_id] = (
-                module.module_id,
-                route.label or table.title,
-                label_unit,
-                series,
-                points,
-                CHART_UNITS[route.chart_unit or ""],
-            )
-            continue
-        if route.block_id == "yield-against-maturity":
-            if route.kind != "table" or route.block_id in yield_charts:
-                raise ValueError("markdown_yield: exactly one complete source table required")
-            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
-            updated, series, points = _yield_observations(module, table, request.run.as_of, names)
-            module_views[module_views.index(module)] = updated
-            typed = updated.tables[-1]
-            source_of[(module.module_id, typed.table_id)] = table.table_id
-            metadata[module.module_id][typed.table_id] = (route.heading, "chart")
-            entries[module.module_id].append(
-                Binding(
-                    fact_coord=FactCoord(module_id=module.module_id, table_id=typed.table_id),
-                    block_id=route.block_id,
-                    cell_slot="conditional-yield",
-                    unit_class="percent",
-                )
-            )
-            used.update((module.module_id, p.fact_id) for p in points)
-            yield_charts[route.block_id] = (module.module_id, series, points)
-            continue
-        groups = [None] if len(selected) == len(table.rows) else [r.row_id for r in selected]
-        for row_id in groups:
-            entries[module.module_id].append(
-                Binding(
-                    fact_coord=FactCoord(
-                        module_id=module.module_id, table_id=table.table_id, row_id=row_id
-                    ),
-                    block_id=route.block_id,
-                    cell_slot=f"{module.module_id}-{len(entries[module.module_id])}",
-                    unit_class=("amount" if table.table_id == "history" else "multiple")
-                    if module.module_id == "CP-MODEL" and table.table_id in {"history", "ratios"}
-                    else "text",
-                    label=route.label or table.title,
-                )
-            )
-        used.update((module.module_id, fid) for r in selected for fid in r.fact_ids)
-    for module in module_views:
+            _route_chart(build, module, table, route)
+        elif route.block_id == "yield-against-maturity":
+            _route_yield(build, request.run.as_of, module, table, route)
+        else:
+            _route_table(build, module, table, route, selected)
+    _bind_remaining(build)
+
+
+def _bind_remaining(build: _Build) -> None:
+    """Rows no route used go to the evidence block."""
+    for module in build.module_views:
+        entries = build.entries[module.module_id]
         for table in module.tables:
             remaining = [
                 r
                 for r in table.rows
-                if all((module.module_id, fid) not in used for fid in r.fact_ids)
+                if all((module.module_id, fid) not in build.used for fid in r.fact_ids)
             ]
             groups = [None] if len(remaining) == len(table.rows) else [r.row_id for r in remaining]
             for row_id in groups:
-                entries[module.module_id].append(
+                entries.append(
                     Binding(
                         fact_coord=FactCoord(
                             module_id=module.module_id, table_id=table.table_id, row_id=row_id
                         ),
                         block_id="evidence",
-                        cell_slot=f"{module.module_id}-{len(entries[module.module_id])}",
+                        cell_slot=f"{module.module_id}-{len(entries)}",
                         unit_class="text",
                     )
                 )
-    view = View(
-        run=request.run,
-        mode="candidate",
-        modules=tuple(module_views),
-        sources=tuple(sources),
-        analytical_qualification="partial",
-        native_host_qualification="unrun",
-    )
-    maps = tuple(
-        BindingMap(module_id=module_id, entries=tuple(items))
-        for module_id, items in entries.items()
-    )
-    pathway = preset.model_copy(
-        update={
-            "blocks": layout.blocks,
-            "requested_modules": request.run.requested_modules,
-            "title": layout.title or preset.title,
-            "question": layout.question or preset.question,
-        }
-    )
-    if issues := validate_bindings(view, maps, pathway=pathway):
-        raise ValueError("markdown_bindings: " + "; ".join(issues))
-    passports, index = build_index(view)
-    refs = _refs_by_fact(index)
-    blocks = []
-    for block_id in layout.blocks:
-        bound = tuple(e for items in entries.values() for e in items if e.block_id == block_id)
-        if not bound and block_id not in strip_charts:
-            raise ValueError(f"markdown_content: selected block has no handoff content: {block_id}")
-        block_spec = _spec_of(block_id)
-        labels = tuple(
-            dict.fromkeys(r.label for r in layout.routes if r.block_id == block_id and r.label)
+
+
+@dataclass(frozen=True)
+class _BlockContext:
+    """What every block of the report is composed from."""
+
+    layout: MarkdownLayout
+    build: _Build
+    view: View
+    refs: dict[tuple[str, str], tuple[str, ...]]
+
+
+def _module_view(build: _Build, module_id: str) -> ModuleView:
+    return next(m for m in build.module_views if m.module_id == module_id)
+
+
+def _strip_block(ctx: _BlockContext, block_id: str, title: str) -> Block:
+    """A chart strip block: every requested figure, or the refusal naming the gap."""
+    specs = ctx.build.strip_charts.get(block_id, {})
+    if set(specs) != set(STRIP_FIGURES[block_id]):
+        raise ValueError(
+            "markdown_chart: supply every requested strip figure, preserving explicit gaps"
         )
-        presentation_note = " · ".join(labels) or None
-        owner = " · ".join(dict.fromkeys(e.fact_coord.module_id for e in bound))
-        if block_spec.kind == "chart":
-            if block_id in strip_charts:
-                specs = strip_charts.get(block_id, {})
-                if set(specs) != set(STRIP_FIGURES[block_id]):
-                    raise ValueError(
-                        "markdown_chart: supply every requested strip figure, "
-                        "preserving explicit gaps"
-                    )
-                figures = [
-                    _strip_figure(
-                        block_id,
-                        next(m for m in module_views if m.module_id == specs[fig_id][0]),
-                        refs,
-                        fig_id,
-                        specs[fig_id],
-                    )
-                    for fig_id in STRIP_FIGURES[block_id]
-                ]
-                blocks.append(
-                    Block(
-                        block_id=block_id,
-                        title=block_spec.title,
-                        kind="chart",
-                        owner=" · ".join(dict.fromkeys(spec[0] for spec in specs.values())),
-                        state="populated",
-                        full_analysis_route=next(iter(specs.values()))[0],
-                        width="full",
-                        figures=tuple(figures),
-                    )
-                )
-                continue
-            if block_id not in yield_charts:
-                raise ValueError(
-                    "markdown_chart: explicit numeric selectors required for each figure"
-                )
-            module_id, series, points = yield_charts[block_id]
-            figure = _figure_of_points(
-                block_id,
-                next(m for m in module_views if m.module_id == module_id),
-                refs,
-                fig_id="RV.1",
-                title="Conditional maturity yield by note maturity",
-                kind="line",
-                unit_class="percent",
-                unit="%",
-                series=series,
-                points=points,
-                placement="above",
-                summary=(
-                    "Separate clean/dirty assumptions; categorical note maturities, not an "
-                    "observed or fitted curve. Raw values remain in the source table; labels use "
-                    "at most six decimal places."
-                ),
-            )
-            blocks.append(
-                Block(
-                    block_id=block_id,
-                    title=block_spec.title,
-                    kind="chart",
-                    owner=owner,
-                    state="populated",
-                    full_analysis_route=module_id,
-                    width="full",
-                    figures=(figure,),
-                )
-            )
-        elif block_spec.kind == "prose":
-            blocks.append(
-                Block(
-                    block_id=block_id,
-                    title=block_spec.title,
-                    kind="prose",
-                    owner=owner,
-                    state="populated",
-                    full_analysis_route=bound[0].fact_coord.module_id,
-                    width="full",
-                    lines=_prose_lines(bound, view, refs),
-                    note=presentation_note,
-                )
-            )
-        else:
-            slots = _registers(bound, module_views, refs)
-            primary, *further = slots
-            tabs = tuple(
-                BlockTab(label=s.label, row_header=s.row_header, columns=s.columns, rows=s.rows)
-                for s in further
-            )
-            blocks.append(
-                Block(
-                    block_id=block_id,
-                    title=block_spec.title,
-                    kind=block_spec.kind,
-                    owner=owner,
-                    state="populated",
-                    full_analysis_route=bound[0].fact_coord.module_id,
-                    width="full",
-                    row_header=primary.row_header,
-                    columns=primary.columns,
-                    rows=primary.rows,
-                    note=" · ".join(
-                        dict.fromkeys([*labels, *_section_sentences(bound, module_views)])
-                    )
-                    or None,
-                    tab_label=primary.label if tabs else None,
-                    tabs=tabs,
-                )
-            )
-    call, withheld = _call({m.module_id: m for m in module_views}, pathway)
-    cp6 = next((m for m in module_views if m.module_id == "CP-6"), None)
+    figures = [
+        _strip_figure(
+            block_id,
+            _module_view(ctx.build, specs[fig_id][0]),
+            ctx.refs,
+            fig_id,
+            specs[fig_id],
+        )
+        for fig_id in STRIP_FIGURES[block_id]
+    ]
+    return Block(
+        block_id=block_id,
+        title=title,
+        kind="chart",
+        owner=" · ".join(dict.fromkeys(spec[0] for spec in specs.values())),
+        state="populated",
+        full_analysis_route=next(iter(specs.values()))[0],
+        width="full",
+        figures=tuple(figures),
+    )
+
+
+def _yield_block(ctx: _BlockContext, block_id: str, title: str, owner: str) -> Block:
+    """The yield-against-maturity block: its one line figure."""
+    if block_id not in ctx.build.yield_charts:
+        raise ValueError("markdown_chart: explicit numeric selectors required for each figure")
+    module_id, series, points = ctx.build.yield_charts[block_id]
+    figure = _figure_of_points(
+        block_id,
+        _module_view(ctx.build, module_id),
+        ctx.refs,
+        fig_id="RV.1",
+        title="Conditional maturity yield by note maturity",
+        kind="line",
+        unit_class="percent",
+        unit="%",
+        series=series,
+        points=points,
+        placement="above",
+        summary=(
+            "Separate clean/dirty assumptions; categorical note maturities, not an "
+            "observed or fitted curve. Raw values remain in the source table; labels use "
+            "at most six decimal places."
+        ),
+    )
+    return Block(
+        block_id=block_id,
+        title=title,
+        kind="chart",
+        owner=owner,
+        state="populated",
+        full_analysis_route=module_id,
+        width="full",
+        figures=(figure,),
+    )
+
+
+def _table_block(
+    ctx: _BlockContext,
+    block_spec: _Spec,
+    bound: tuple[Binding, ...],
+    owner: str,
+    labels: tuple[str, ...],
+) -> Block:
+    """A register block: the first slot as the block's table and the others as tabs."""
+    slots = _registers(bound, ctx.build.module_views, ctx.refs)
+    primary, *further = slots
+    tabs = tuple(
+        BlockTab(label=s.label, row_header=s.row_header, columns=s.columns, rows=s.rows)
+        for s in further
+    )
+    return Block(
+        block_id=bound[0].block_id,
+        title=block_spec.title,
+        kind=block_spec.kind,
+        owner=owner,
+        state="populated",
+        full_analysis_route=bound[0].fact_coord.module_id,
+        width="full",
+        row_header=primary.row_header,
+        columns=primary.columns,
+        rows=primary.rows,
+        note=" · ".join(
+            dict.fromkeys([*labels, *_section_sentences(bound, ctx.build.module_views)])
+        )
+        or None,
+        tab_label=primary.label if tabs else None,
+        tabs=tabs,
+    )
+
+
+def _block(ctx: _BlockContext, block_id: str) -> Block:
+    """One block of the report, composed from the bindings routed to it."""
+    bound = tuple(
+        e for items in ctx.build.entries.values() for e in items if e.block_id == block_id
+    )
+    if not bound and block_id not in ctx.build.strip_charts:
+        raise ValueError(f"markdown_content: selected block has no handoff content: {block_id}")
+    block_spec = _spec_of(block_id)
+    labels = tuple(
+        dict.fromkeys(r.label for r in ctx.layout.routes if r.block_id == block_id and r.label)
+    )
+    owner = " · ".join(dict.fromkeys(e.fact_coord.module_id for e in bound))
+    if block_spec.kind == "chart":
+        if block_id in ctx.build.strip_charts:
+            return _strip_block(ctx, block_id, block_spec.title)
+        return _yield_block(ctx, block_id, block_spec.title, owner)
+    if block_spec.kind == "prose":
+        return Block(
+            block_id=block_id,
+            title=block_spec.title,
+            kind="prose",
+            owner=owner,
+            state="populated",
+            full_analysis_route=bound[0].fact_coord.module_id,
+            width="full",
+            lines=_prose_lines(bound, ctx.view, ctx.refs),
+            note=" · ".join(labels) or None,
+        )
+    return _table_block(ctx, block_spec, bound, owner, labels)
+
+
+def _call_band(
+    request: DeliveryRequest,
+    build: _Build,
+    refs: dict[tuple[str, str], tuple[str, ...]],
+    pathway: Pathway,
+) -> tuple[tuple[CallItem, ...], CallWithheld | None, str | None]:
+    """The call band, CP-6's written posture over it, and why the call is withheld if it is."""
+    call, withheld = _call({m.module_id: m for m in build.module_views}, pathway)
+    cp6 = next((m for m in build.module_views if m.module_id == "CP-6"), None)
     posture = _portfolio_call(
         cp6,
-        files.get("CP-6.md", b"").decode(),
-        metadata.get("CP-6", {}),
+        build.files.get("CP-6.md", b"").decode(),
+        build.metadata.get("CP-6", {}),
         refs,
         portfolio=pathway.id == "portfolio_decision",
     )
@@ -1462,25 +1570,11 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         call = (CallItem(kind="na", label="Assessment", value_text="Call withheld"),)
     if "CP-6" not in request.handoffs:
         withheld, reason = "not_requested", None
-    report = ReportView(
-        pathway=pathway,
-        call=call,
-        call_withheld=withheld,
-        call_withheld_reason=reason,
-        blocks=tuple(blocks),
-        passports=passports,
-        index=index,
-        unplaced=_unplaced(view, pathway, maps),
-    )
-    record_of = coverage_record(module_views, metadata, owner_lines, entries, source_of)
-    check_coverage({m: files[m + ".md"].decode() for m in owner_lines}, record_of)
-    files["coverage.json"] = (json.dumps(record_of, indent=2) + "\n").encode()
-    files.update(
-        {
-            "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
-            "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
-        }
-    )
+    return call, withheld, reason
+
+
+def _delivery_record(request: DeliveryRequest, layout: MarkdownLayout) -> dict[str, object]:
+    """The receipt's record of what the delivery is and what it published."""
     record: dict[str, object] = {
         "kind": "literal_handoff_delivery",
         "scope": " ".join(
@@ -1495,4 +1589,70 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         record["signal_authority_schema"] = request.signal_authority_schema
     if request.signal_authority is not None:
         record["signal_authority"] = request.signal_authority
-    return with_receipt(files, record)
+    return record
+
+
+def markdown_files(request: DeliveryRequest, base: Path) -> dict[str, bytes]:
+    """Select literal source sections into the existing requested pathway design."""
+    layout = request.layout
+    if layout is None:
+        raise ValueError("markdown_layout: select explicit presentation routes")
+    preset = next(p for p in pathways() if p.id == request.run.pathway)
+    _check_layout_blocks(request, layout, preset)
+    _check_layout_kinds(layout)
+    build = _load_handoffs(request, base, layout)
+    _mark_audit(request, build)
+    _add_extra_files(request, base, build)
+    _add_model(request, base, layout, build)
+    _add_forecast(request, build)
+    _route_all(request, layout, build)
+    view = View(
+        run=request.run,
+        mode="candidate",
+        modules=tuple(build.module_views),
+        sources=tuple(build.sources),
+        analytical_qualification="partial",
+        native_host_qualification="unrun",
+    )
+    maps = tuple(
+        BindingMap(module_id=module_id, entries=tuple(items))
+        for module_id, items in build.entries.items()
+    )
+    pathway = preset.model_copy(
+        update={
+            "blocks": layout.blocks,
+            "requested_modules": request.run.requested_modules,
+            "title": layout.title or preset.title,
+            "question": layout.question or preset.question,
+        }
+    )
+    if issues := validate_bindings(view, maps, pathway=pathway):
+        raise ValueError("markdown_bindings: " + "; ".join(issues))
+    passports, index = build_index(view)
+    refs = _refs_by_fact(index)
+    ctx = _BlockContext(layout, build, view, refs)
+    blocks = [_block(ctx, block_id) for block_id in layout.blocks]
+    call, withheld, reason = _call_band(request, build, refs, pathway)
+    report = ReportView(
+        pathway=pathway,
+        call=call,
+        call_withheld=withheld,
+        call_withheld_reason=reason,
+        blocks=tuple(blocks),
+        passports=passports,
+        index=index,
+        unplaced=_unplaced(view, pathway, maps),
+    )
+    files = build.files
+    record_of = coverage_record(
+        build.module_views, build.metadata, build.owner_lines, build.entries, build.source_of
+    )
+    check_coverage({m: files[m + ".md"].decode() for m in build.owner_lines}, record_of)
+    files["coverage.json"] = (json.dumps(record_of, indent=2) + "\n").encode()
+    files.update(
+        {
+            "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+            "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
+        }
+    )
+    return with_receipt(files, _delivery_record(request, layout))

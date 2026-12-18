@@ -6,7 +6,7 @@ The active reader is the connected React application described in [Run Credit OS
 
 `update_library.py` validates completed CP-OS runs and atomically replaces `<workspace>/library/` with:
 
-- `data.js`, containing the catalogue, run store, activity and trace data;
+- `library.db`, containing the catalogue, run store, activity and trace data (plus `data.js` with the same content only when `write_legacy_data_js=True`, the legacy export);
 - `downloads/<run>/`, containing the original handoffs and instructions copied byte for byte only after their recorded SHA-256 values are checked, plus `handoffs.zip`.
 
 Every publication reads every file and checks every recorded hash again. Within one process (the scheduler publishes at each run end), what was parsed from bytes with a given SHA-256 is kept in memory and reused, at most 256 MiB, least recently used dropped first (`deploy_workflow.derived`); the published files are the same bytes either way.

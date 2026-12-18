@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from deploy_workflow import update_library
+from deploy_workflow.credit_os.store import ATTEMPT_STEM
 from proof import DUMMY_KEY
 from react_frontend import RUN_ID, make_server
 
@@ -48,11 +49,22 @@ def _plain_descendants(root: Path, target: Path) -> bool:
     return True
 
 
+def _is_root_attempt(source: str, module: str) -> bool:
+    """`{module}-attempt-<n>.md`, the run-root name `store.output_label` numbers."""
+    stem = source.removeprefix(f"{module}-").removesuffix(".md")
+    return (
+        source.startswith(f"{module}-")
+        and source.endswith(".md")
+        and (match := ATTEMPT_STEM.fullmatch(stem)) is not None
+        and match[1] is None
+    )
+
+
 def _safe_source(source: Any, module: str) -> str:
     """Only accept a module's retained root handoff or its normal delivery location."""
     if not isinstance(source, str):
         raise TypeError("retained handoff source is missing")
-    if source == f"{module}.md":
+    if source == f"{module}.md" or _is_root_attempt(source, module):
         return source
     if re.fullmatch(rf"deliveries/[0-9a-f]{{64}}/{re.escape(module)}\.md", source):
         return source
@@ -221,6 +233,30 @@ def _restore_snapshot_downloads(root: Path, snapshot: dict[str, Any]) -> None:
             _run_downloads(engine, key, run, outputs)
 
 
+def _copy_root_handoffs(original: Path, copied: Path, outputs: Any, folder: str) -> None:
+    """Copy run-root handoffs (legacy layout) that the run's pins name; never follow links.
+
+    A pin of this run that names an invalid module or source is refused here; restore checks
+    only each Evidence handoff's default output."""
+    if not isinstance(outputs, dict):
+        return
+    for output in outputs.values():
+        if not isinstance(output, dict) or not str(output.get("id", "")).startswith(f"{folder}/"):
+            continue
+        module = output.get("module")
+        if not isinstance(module, str) or re.fullmatch(r"CP-[A-Z0-9]+", module) is None:
+            raise ValueError("retained handoff module is invalid")
+        source = _safe_source(output.get("source"), module)
+        if "/" in source:
+            continue  # a delivery-folder handoff is copied with deliveries
+        path = original / source
+        target = copied / source
+        if target.parent != copied or not _plain_descendants(original, path):
+            raise ValueError("retained handoff source contains a link or junction")
+        if path.is_file():
+            shutil.copy2(path, target, follow_symlinks=False)
+
+
 def stage(engine: Path, snapshot_file: Path, run: str, root: Path) -> None:
     """Copy the original publication, source pins and retained input bytes; never edit the run."""
     if RUN_ID.fullmatch(run) is None or run in {".", ".."}:
@@ -238,6 +274,7 @@ def stage(engine: Path, snapshot_file: Path, run: str, root: Path) -> None:
     shutil.copy2(original / "workflow.json", copied / "workflow.json", follow_symlinks=False)
     for name in ("inputs", "deliveries"):
         shutil.copytree(original / name, copied / name, symlinks=True)
+    _copy_root_handoffs(original, copied, snapshot["workspace"].get("outputs"), run)
     library = root / "_engine" / "library"
     source_library = engine / "library"
     library_root = source_library.resolve()
