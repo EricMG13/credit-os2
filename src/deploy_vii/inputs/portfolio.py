@@ -182,6 +182,10 @@ RULE_FIX: Mapping[str, str] = {
         "enter the same figure on Compliance_Monitor and Sector_Exposure, or correct the one "
         "that is wrong"
     ),
+    "sector_ambiguous": (
+        "name one sector in the parameter, spelled as on one Sector_Exposure row, or delete the "
+        "repeated Sector_Exposure row"
+    ),
     "amount_nav": (
         "enter the current value in the Mandate nav_currency and the same unit as nav (units, "
         "not thousands), or correct it"
@@ -1329,13 +1333,40 @@ def constraint_findings(row: Row, basis: NavBasis, findings: Findings) -> None:
         findings.add(sheet, f"I{row.number}", problem, RULE_FIX["amount_nav"])
 
 
+def named_sector_rows(row: Row, sectors: Table) -> list[Row]:
+    """The Sector_Exposure rows whose name is in the row's parameter, keeping the longest name
+    when the others are parts of it ("Leisure" inside "Leisure Facilities & Services")."""
+    found = [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in row.raw["parameter"]]
+    if not found:
+        return []
+    longest = max(len(s.raw["sector"]) for s in found)
+    top = [s for s in found if len(s.raw["sector"]) == longest]
+    if len(top) == 1 and all(s.raw["sector"] in top[0].raw["sector"] for s in found):
+        return top
+    return found
+
+
 def sector_row_findings(row: Row, sectors: Table | None, findings: Findings) -> None:
-    """The sector-limit row against the Sector_Exposure row its parameter names (exactly one):
-    the same exposure and, where the sector states one, the same limit, to within `TOLERANCE`."""
+    """The sector-limit row against the Sector_Exposure row its parameter names (exactly one; of
+    overlapping names the longest): the same exposure and, where the sector states one, the same
+    limit, to within `TOLERANCE`. A parameter that names more than one row is a finding."""
     if sectors is None or row.raw["id"] != SECTOR_ID or row.raw["limit_unit"] != PCT_NAV:
         return
-    named = [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in row.raw["parameter"]]
-    if len(named) != 1:
+    named = named_sector_rows(row, sectors)
+    if len(named) > 1:
+        rows = ", ".join(str(s.number) for s in named)
+        problem = (
+            f"parameter {echo(row.raw['parameter'])} names more than one Sector_Exposure row "
+            f"(rows {rows}): the sector-limit row cannot be checked against one sector"
+        )
+        findings.add(
+            COMPLIANCE.name,
+            f"{COMPLIANCE.letter('parameter')}{row.number}",
+            problem,
+            RULE_FIX["sector_ambiguous"],
+        )
+        return
+    if not named:
         return
     (sector,) = named
     for mine, theirs in (("current_value", "pct_nav"), ("limit", "limit_pct_nav")):
