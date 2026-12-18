@@ -64,14 +64,15 @@ def _snapshot(desk: market.Desk | None) -> market.Snapshot | None:
 
 
 def _rv_issuers(issuers: Mapping[str, inputs.Issuer]) -> tuple[rvm.RvIssuer, ...]:
-    identities = [
-        MarketIssuer(
-            key,
-            issuer.name,
-            aliases=tuple(dict.fromkeys(run.name for run in issuer.runs if run.name)),
-        )
-        for key, issuer in issuers.items()
-    ]
+    """Names to match on: the runs' recorded names, plus the issuer's own only when a run
+    records one. A folder name is never a matching name."""
+    identities: list[MarketIssuer] = []
+    for key, issuer in issuers.items():
+        recorded = tuple(dict.fromkeys(run.name for run in issuer.runs if run.name))
+        if recorded:
+            identities.append(MarketIssuer(key, issuer.name, aliases=recorded))
+        else:
+            identities.append(MarketIssuer(key, ""))
     return market.rv_issuers(identities)
 
 
@@ -83,10 +84,18 @@ def _topics(rows: Sequence[RvRow]) -> tuple[str, ...] | None:
     }
     if len(seen) != 1 or None in seen:
         return None
-    industry, sector = next(iter(seen)) or ("", None)
-    keys = [topic_keys.key_for("industry", industry)]
-    if sector is not None:
-        keys.append(topic_keys.key_for("sector", sector))
+    only = next(iter(seen))
+    if only is None:
+        return None
+    industry, sector = only
+    try:
+        keys = [topic_keys.key_for("industry", industry)]
+        if sector is not None:
+            keys.append(topic_keys.key_for("sector", sector))
+    except ValueError:
+        # S3C-3: topic_keys has no public validator; text it refuses (a control character) leaves
+        # the issuer unclassified. Nothing is logged: the text is desk data.
+        return None
     return tuple(keys)
 
 
@@ -131,11 +140,13 @@ def resolve_names(
     unknown = tuple(key for key in keys if key not in issuers)
     if unknown:
         raise NamesRefused(unknown)
+    if any(not issuers[key].runs for key in keys):
+        raise ValueError("issuer_without_runs")
     return tuple(
         Resolved(
             key,
             issuers[key].name,
-            "private" if any(run.label == "private" for run in issuers[key].runs) else "public",
+            "public" if all(run.label == "public" for run in issuers[key].runs) else "private",
         )
         for key in keys
     )

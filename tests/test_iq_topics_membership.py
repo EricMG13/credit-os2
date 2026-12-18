@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import sqlite3
 from datetime import UTC, datetime
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 
 from deploy_workflow import rv_matching
-from deploy_workflow.iq import inputs
+from deploy_workflow.iq import inputs, topic_keys
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.rv_book import (
     BICS_HEADERS,
@@ -50,12 +50,14 @@ def _desk(snap: market.Snapshot | Exception) -> market.Desk:
     return cast("market.Desk", _Desk(snap))
 
 
-def _run(label: str = "public", name: str | None = None, folder: str = "f1") -> RunRef:
-    return RunRef(folder, None, name, None, None, "d" * 8, None, cast("inputs.Label", label))
+def _run(label: str | None = "public", name: str | None = None, folder: str = "f1") -> RunRef:
+    return RunRef(
+        folder, None, name, None, None, "d" * 8, None, cast("Literal['public', 'private']", label)
+    )
 
 
 def _issuer(key: str, name: str, *runs: RunRef) -> inputs.Issuer:
-    return inputs.Issuer(key, name, runs or (_run(),))
+    return inputs.Issuer(key, name, runs or (_run(name=name),))
 
 
 ISSUERS = {
@@ -64,8 +66,8 @@ ISSUERS = {
     "id:r": _issuer("id:r", "Example R"),
     "id:s": _issuer("id:s", "Example S"),
     "id:t": _issuer("id:t", "Example T"),
-    "id:u": _issuer("id:u", "Shared Name"),
-    "id:v": _issuer("id:v", "Shared Name"),
+    "id:u1": _issuer("id:u1", "Shared Name"),
+    "id:u2": _issuer("id:u2", "Shared Name"),
 }
 A1 = {"Industry": "Industry A", "Sector": "Sector A1"}
 ROWS = (
@@ -118,8 +120,8 @@ def test_r17_alias_from_a_run_name_matches() -> None:
 def test_r17_conflicting_names_are_members_of_none() -> None:
     got = iq_topics.members(ISSUERS, _desk(_snap(*ROWS)))
     members_ = {key for keys in got.by_topic.values() for key in keys}
-    assert not members_ & {"id:s", "id:t", "id:u", "id:v"}
-    assert not {"id:s", "id:t", "id:u", "id:v"} & set(got.unclassified)
+    assert not members_ & {"id:s", "id:t", "id:u1", "id:u2"}
+    assert not {"id:s", "id:t", "id:u1", "id:u2"} & set(got.unclassified)
 
 
 def test_stale_from_snapshot_or_kept_matched_tab() -> None:
@@ -140,27 +142,24 @@ def test_one_match_call_for_all_issuers(monkeypatch: pytest.MonkeyPatch) -> None
     assert calls == [len(ISSUERS)]
 
 
-@pytest.mark.parametrize("error", [sqlite3.OperationalError("x"), OSError("x")])
+@pytest.mark.parametrize(
+    "error", [sqlite3.OperationalError("x"), OSError("x"), market.MarketStoreCorrupt("x")]
+)
 def test_r18_snapshot_errors_are_unavailable_and_logged_by_name(
     error: Exception, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.DEBUG):
         got = iq_topics.members(ISSUERS, _desk(error))
-    assert got.status == "unavailable"
-    assert got.by_topic == {}
+    assert got == iq_topics.Membership({}, (), topic_keys.Catalogue((), ()), "unavailable", False)
     text = " ".join(r.getMessage() for r in caplog.records)
     assert type(error).__name__ in text
     assert not any(name in text for name in ("id:p", "Example"))
 
 
-def test_r18_corrupt_store_is_unavailable() -> None:
-    corrupt = market.MarketStoreCorrupt("x")
-    assert iq_topics.members(ISSUERS, _desk(corrupt)).status == "unavailable"
-
-
 def test_r18_no_desk_and_no_book_are_unavailable() -> None:
-    assert iq_topics.members(ISSUERS, None).status == "unavailable"
-    assert iq_topics.members(ISSUERS, _desk(market.Snapshot(None, False))).status == "unavailable"
+    gone = iq_topics.Membership({}, (), topic_keys.Catalogue((), ()), "unavailable", False)
+    assert iq_topics.members(ISSUERS, None) == gone
+    assert iq_topics.members(ISSUERS, _desk(market.Snapshot(None, False))) == gone
 
 
 def test_r18_empty_read_book_is_ready_with_empty_catalogue() -> None:
@@ -193,3 +192,77 @@ def test_r38_unknown_keys_are_refused_never_matched(bad: str) -> None:
     assert caught.value.code == "unknown_issuer"
     assert caught.value.keys == (bad, "id:z")
     assert str(caught.value) == "unknown_issuer"
+
+
+def test_r38_order_does_not_hide_a_private_run() -> None:
+    issuers = {
+        "id:p": _issuer("id:p", "Example P", _run("private"), _run("public", folder="f2")),
+        "id:q": _issuer(
+            "id:q",
+            "Example Q",
+            _run("public"),
+            _run("private", folder="f2"),
+            _run("public", folder="f3"),
+        ),
+    }
+    assert [r.label for r in iq_topics.resolve_names(["id:p", "id:q"], issuers)] == [
+        "private",
+        "private",
+    ]
+
+
+def test_r38_issuer_without_runs_fails_closed() -> None:
+    issuers = {"id:p": inputs.Issuer("id:p", "Example P", ())}
+    with pytest.raises(ValueError, match="^issuer_without_runs$"):
+        iq_topics.resolve_names(["id:p"], issuers)
+
+
+@pytest.mark.parametrize("label", [None, "Private", ""])
+def test_r38_label_is_public_only_when_exactly_public(label: str | None) -> None:
+    issuers = {"id:p": _issuer("id:p", "Example P", _run("public"), _run(label, folder="f2"))}
+    assert iq_topics.resolve_names(["id:p"], issuers)[0].label == "private"
+
+
+def test_s3c2_sectors_differ_issuer_with_agreeing_industry_rows_is_a_member() -> None:
+    bics = dict(zip(BICS_HEADERS, ("Bics L1", "Bics L2"), strict=True))
+    issuers = {"id:p": ISSUERS["id:p"]}
+    rows = (_row(2, "Example P", A1), _row(3, "Example P", A1 | bics))
+    want = {"industry:Industry A": ("id:p",), "sector:Sector A1": ("id:p",)}
+    assert iq_topics.members(issuers, _desk(_snap(*rows))).by_topic == want
+    mapped = market.Snapshot(
+        None,
+        False,
+        book=_book(_tab(rows)),
+        mapping={"Example Desk": ("Mapped Industry", "Mapped Sector")},
+    )
+    assert iq_topics.members(issuers, _desk(mapped)).by_topic == want
+
+
+def test_s3c3_text_key_for_refuses_leaves_the_issuer_unclassified() -> None:
+    rows = (
+        _row(2, "Example P", {"Industry": "Industry\nA", "Sector": "Sector\tA1"}),
+        _row(3, "Example Q", A1),
+    )
+    issuers = {"id:p": ISSUERS["id:p"], "id:q": ISSUERS["id:q"]}
+    got = iq_topics.members(issuers, _desk(_snap(*rows)))
+    assert got.status == "ready"
+    assert got.unclassified == ("id:p",)
+    assert got.by_topic == {"industry:Industry A": ("id:q",), "sector:Sector A1": ("id:q",)}
+
+
+def test_names_never_match_on_a_folder_name() -> None:
+    issuer = _issuer(
+        "id:p", "Other Name", RunRef("Example P", None, None, None, None, "d" * 8, None, "public")
+    )
+    named = _issuer("id:q", "Example P", _run(name=None, folder="Example P"))
+    got = iq_topics.members({"id:p": issuer, "id:q": named}, _desk(_snap(*ROWS[:1])))
+    assert got.by_topic == {}
+    assert got.unclassified == ()
+
+
+def test_issuer_name_counts_only_when_a_run_records_a_name() -> None:
+    issuer = _issuer("id:p", "Other Name", _run(name="Example P"))
+    got = iq_topics.members({"id:p": issuer}, _desk(_snap(*ROWS[:1])))
+    assert got.by_topic["sector:Sector A1"] == ("id:p",)
+    row = (_row(2, "Other Name", A1),)
+    assert iq_topics.members({"id:p": issuer}, _desk(_snap(*row))).by_topic == got.by_topic
