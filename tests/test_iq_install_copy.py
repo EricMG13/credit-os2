@@ -93,19 +93,24 @@ def test_the_staged_file_carries_the_backup_name(install, live, monkeypatch):
     assert not list(live.parent.glob(f".{PROBE}-*"))
 
 
+def _image(path):
+    return (path.stat().st_ino, path.read_bytes())
+
+
 def test_an_existing_copy_of_other_content_is_copy_failed(install, live):
     from deploy_workflow.iq.store import StoreRefused
 
-    backup = live.with_name(PROBE)
-    backup.write_bytes(b"Foreign file")
+    backup = install.verified_copy(live, PROBE)
+    with closing(sqlite3.connect(backup)) as db, db:
+        db.execute("UPDATE inputs SET text = 'Spoke to managemenT'")
     backup.chmod(0o600)
-    before = live.read_bytes()
+    assert _journal_mode(backup) == [("delete",)]
+    before = (_image(live), _image(backup))
 
     with pytest.raises(install.CopyFailed) as failure:
         install.verified_copy(live, PROBE)
     assert not isinstance(failure.value, StoreRefused)
-    assert backup.read_bytes() == b"Foreign file"
-    assert live.read_bytes() == before
+    assert (_image(live), _image(backup)) == before
 
 
 def test_a_copy_opened_read_only_is_refused(install, live, monkeypatch):
