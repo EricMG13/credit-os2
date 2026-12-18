@@ -1,9 +1,5 @@
-"""Run one IQ answer: set up, send, stream, record usage and end on one terminal input.
-
-One runner call owns one message. Every end of the message goes through `_last_act`,
-the only caller of `Spend.finish`; a second terminal input finds the outcome already
-latched and changes nothing. Logs carry categories and type names, never content.
-"""
+"""Run one IQ answer. Every end goes through `_last_act`, the only caller of `Spend.finish`;
+a second terminal input finds the outcome latched. Logs carry types, never content."""
 
 from __future__ import annotations
 
@@ -34,7 +30,7 @@ _STORE_ERRORS = (sqlite3.Error, ValueError, TypeError, LookupError)
 
 
 class SdkFailure(Exception):
-    """An SDK call failed other than by runtime death; carries the type name only."""
+    """An SDK call failed, not by runtime death; the type name only."""
 
     def __init__(self, type_name: str) -> None:
         super().__init__(type_name)
@@ -54,7 +50,7 @@ def _sdk() -> Iterator[None]:
 
 @dataclass(frozen=True)
 class Identity:
-    """The current send's identity (PD-1a-56), as the events have filled it so far."""
+    """The current send's identity (PD-1a-56)."""
 
     generation: int
     send_id: str | None
@@ -129,7 +125,7 @@ class _Connected:
 
 
 def _unsubscribed(_event: Any) -> None:
-    """The SDK needs a callback at creation; events arrive on the per-send subscription."""
+    """The creation callback; events arrive on the per-send subscription."""
 
 
 @dataclass(eq=False)
@@ -154,15 +150,12 @@ class Runner:
         task.add_done_callback(self._done)
 
     def identity_of(self, session_id: str) -> Identity | None:
-        live = self._latest.get(session_id)
-        return None if live is None else live.identity()
+        return live.identity() if (live := self._latest.get(session_id)) else None
 
     def _done(self, task: Any) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             error_frames(_LOG, "IQ runner stopped", error)
-
-    # -- one message --------------------------------------------------------
 
     async def _run(self, session_id: str, message_id: int) -> None:
         acquired = self._acquire(message_id)
@@ -177,7 +170,7 @@ class Runner:
             generation = chat.acquire_generation(db, message_id)
             if generation is not None:
                 row = db.execute(
-                    """SELECT m.session_id, h.cap, s.owner_id, s.model,
+                    """SELECT m.session_id, s.owner_id, s.model, h.cap,
                               (SELECT p.body FROM messages AS p
                                WHERE p.session_id = m.session_id AND p.seq = m.seq - 1) AS prompt
                        FROM messages AS m JOIN holds AS h ON h.id = m.hold_id
@@ -186,22 +179,13 @@ class Runner:
                 ).fetchone()
                 if row is None:
                     raise chat.Missing("The message has no hold.")
-                live = _Live(
-                    message_id,
-                    row["session_id"],
-                    generation,
-                    row["owner_id"],
-                    row["model"],
-                    row["cap"],
-                    row["prompt"],
-                )
+                live = _Live(message_id, row[0], generation, *row[1:])
                 self._latest[live.session_id] = live
                 return live
         with self.store.read() as db:
             row = db.execute(
                 "SELECT state, stop_requested FROM messages WHERE id = ?", (message_id,)
             ).fetchone()
-        # Stopped while waiting: end it unsent. Anything else is a stale invocation (T-1).
         if row is not None and row["state"] == "saved" and row["stop_requested"]:
             return _End("stopped")
         return None
@@ -293,8 +277,6 @@ class Runner:
             self.waiters.bump(live.session_id)
         return begun
 
-    # -- events -------------------------------------------------------------
-
     def _subscription(self, live: _Live) -> Callable[[Any], None]:
         def deliver(event: Any) -> None:
             self._guarded(live, self._handle, live, event)
@@ -302,8 +284,7 @@ class Runner:
         return deliver
 
     def _guarded(self, live: _Live, call: Callable[..., None], *args: Any) -> None:
-        """Fail closed: an event that cannot be recorded ends the message as runtime death
-        (interrupted and forced unknown once authorised), logged by type and position."""
+        """Fail closed: an event that cannot be recorded ends the message as runtime death."""
         try:
             call(*args)
         except _STORE_ERRORS as error:
@@ -370,8 +351,6 @@ class Runner:
         with self.store.write() as db:
             chat.append_text(db, live.message_id, text, now=self.clock())
         self.waiters.bump(live.session_id)
-
-    # -- the last act -------------------------------------------------------
 
     def _settle_text(self, live: _Live, end: _End) -> _End:
         """Store the text so far before the terminal state; unstored text means interrupted."""

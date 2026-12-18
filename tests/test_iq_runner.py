@@ -26,6 +26,8 @@ SYSTEM = "Answer from the supplied evidence."
 ONE = 100_000_000_000  # nano AIU of 1.00 (1 USD = 10**11 nano AIU)
 SECRET = "SECRET-SCRIPT-TEXT"
 WAIT = 10.0
+SEND = {"pins": (), "private_pick": False, "accept_private": False, "seat_tokens": None, "now": NOW}
+TABLES = ("SELECT * FROM events", "SELECT * FROM messages")
 TERMINAL = ("complete", "stopped", "capped", "failed", "interrupted")
 
 
@@ -33,9 +35,8 @@ class Rig:
     def __init__(self, tmp_path, scripts, **options):
         from deploy_workflow.iq import runner
 
-        self.scripts = scripts
         self.clients = []
-        inner = scripted.factory(self._pick, **options)
+        inner = scripted.factory(lambda t: scripts.get(t, scripted.Script([])), **options)
 
         def make(request):
             self.clients.append(client := inner(request))
@@ -53,26 +54,14 @@ class Rig:
         with self.store.write() as db:
             self.spend.set_budget(db, 1, Decimal("100.00"), MODEL, actor_id=7, now=NOW)
 
-    def _pick(self, text):
-        return self.scripts.get(text, scripted.Script([]))
-
     def ask(self, text="Example question", session_id=None):
         with self.store.write() as db:
-            if session_id is None:
-                session = chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW)
-            else:
-                session = chat.session(db, session_id)
-            sent = self.spend.send(
-                db,
-                session,
-                rev=session.rev,
-                text=text,
-                pins=(),
-                private_pick=False,
-                accept_private=False,
-                seat_tokens=None,
-                now=NOW,
+            session = (
+                chat.session(db, session_id)
+                if session_id
+                else chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW)
             )
+            sent = self.spend.send(db, session, rev=session.rev, text=text, **SEND)
         assert isinstance(sent, Sent)
         return sent.answer
 
@@ -98,13 +87,10 @@ class Rig:
 
     def until(self, condition):
         async def poll():
-            for _ in range(2000):
-                if condition():
-                    return
+            while not condition():
                 await asyncio.sleep(0.005)
-            raise TimeoutError
 
-        self.host.run(poll()).result(WAIT)
+        self.host.run(asyncio.wait_for(poll(), WAIT)).result(WAIT + 1)
 
     def on_loop(self, call):
         async def run():
@@ -137,11 +123,9 @@ class Rig:
             if e.kind == "state" and e.message_id == answer.id
         ]
 
-    def dump(self, answer):
+    def dump(self, query="SELECT body, cause FROM messages UNION ALL SELECT body, '' FROM events"):
         with self.store.read() as db:
-            rows = [tuple(r) for r in db.execute("SELECT body, cause FROM messages")]
-            rows += [tuple(r) for r in db.execute("SELECT body FROM events")]
-        return json.dumps(rows)
+            return json.dumps([tuple(r) for r in db.execute(query)])
 
 
 @pytest.fixture
@@ -163,51 +147,51 @@ def script(*steps, **options):
     return scripted.Script(list(steps), **options)
 
 
-def _no_secret(rig, answer, caplog):
-    assert SECRET not in caplog.text
-    assert SECRET not in rig.dump(answer)
+def play(rig, *steps, **options):
+    r = rig({"Example question": script(*steps)}, **options)
+    return r, r.go()
+
+
+def _no_secret(rig, caplog):
+    assert SECRET not in caplog.text + rig.dump()
 
 
 def test_1a_1_a_plain_answer_streams(rig):
-    steps = [
+    r, answer = play(
+        rig,
         scripted.TurnStart("t1"),
         scripted.Delta("Leverage is "),
         scripted.Delta("2.1x."),
         scripted.Charge("r1", 175_000_000_000),
         scripted.Idle(),
-    ]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    )
     done = r.wait(answer)
     assert (done.state, done.body, done.host_requests) == ("complete", "Leverage is 2.1x.", 1)
     assert r.settled(answer) == ("settled", Decimal("1.75"))
     with r.store.read() as db:
         events = chat.events_after(db, answer.session_id, 0).events
     kinds = [(e.kind, json.loads(e.body)["state"] if e.kind == "state" else e.body) for e in events]
-    first_delta = next(i for i, (kind, _) in enumerate(kinds) if kind == "delta")
-    last_state = max(i for i, (kind, _) in enumerate(kinds) if kind == "state")
-    assert ("state", "streaming") in kinds[:first_delta]
-    assert last_state == len(kinds) - 1 and kinds[last_state] == ("state", "complete")
+    names = [kind for kind, _ in kinds]
+    assert kinds.index(("state", "streaming")) < names.index("delta")
+    assert kinds[-1] == ("state", "complete")  # every delta precedes the last state event
     assert "".join(body for kind, body in kinds if kind == "delta") == "Leverage is 2.1x."
 
 
 def test_an_answer_with_no_delta_completes(rig):
-    r = rig({"Example question": script(scripted.TurnStart("t1"), scripted.Idle())})
-    answer = r.go()
+    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Idle())
     done = r.wait(answer)
     assert (done.state, done.body) == ("complete", "")
     assert r.states(answer) == ["saved", "sending", "complete"]
 
 
 def test_usage_is_recorded_with_its_generation(rig):
-    steps = [
+    r, answer = play(
+        rig,
         scripted.TurnStart("t1"),
         scripted.Charge("r1", ONE),
         scripted.Charge("r2", ONE // 2),
         scripted.Idle(),
-    ]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    )
     done = r.wait(answer)
     assert (done.state, done.usage_events, done.host_requests) == ("complete", 2, 1)
     hold_id = r.hold(answer)[0]
@@ -225,15 +209,14 @@ def test_usage_is_recorded_with_its_generation(rig):
 def test_the_sends_identity_is_recorded(rig):
     from deploy_workflow.iq import runner
 
-    steps = [
+    r, answer = play(
+        rig,
         scripted.TurnStart("t1"),
         scripted.Announce("c1", "find_issuer"),
         scripted.Announce("c0", "find_issuer", turn="t0"),
         scripted.TurnStart("t2", agent_id="a1"),
         scripted.Idle(),
-    ]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    )
     r.wait(answer)
     assert runner.UNPROVEN == "a tool call from an earlier answer"
     assert r.runner.identity_of(answer.session_id) == runner.Identity(
@@ -248,21 +231,19 @@ def test_the_sends_identity_is_recorded(rig):
 def test_a_reported_error_fails_the_message(rig, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(runtime, "REPORTED_ERRORS", frozenset({"X"}))
-    steps = [scripted.TurnStart("t1"), scripted.Charge("r1", ONE), scripted.Fail("X", SECRET)]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    r, answer = play(
+        rig, scripted.TurnStart("t1"), scripted.Charge("r1", ONE), scripted.Fail("X", SECRET)
+    )
     done = r.wait(answer)
     assert (done.state, done.cause) == ("failed", "X")
     assert r.settled(answer) == ("settled", Decimal("1.00"))
-    _no_secret(r, answer, caplog)
+    _no_secret(r, caplog)
 
 
 @pytest.mark.parametrize("ending", [scripted.Fail("Y", SECRET), scripted.Exit()])
 def test_an_unnamed_error_or_a_client_exit_is_runtime_death(rig, caplog, ending):
     caplog.set_level(logging.DEBUG)
-    steps = [scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), ending]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), ending)
     done = r.wait(answer)
     assert (done.state, done.cause) == ("interrupted", None)
     assert r.hold(answer)[1:] == ("unknown", None, 1)
@@ -270,13 +251,13 @@ def test_an_unnamed_error_or_a_client_exit_is_runtime_death(rig, caplog, ending)
     r.on_loop(lambda: None)
     assert [s for s in r.states(answer) if s in TERMINAL] == ["interrupted"]
     assert r.message(answer).state == "interrupted"
-    _no_secret(r, answer, caplog)
+    _no_secret(r, caplog)
 
 
 def test_a_pending_send_that_dies_is_runtime_death(rig):
-    steps = [scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), scripted.Dies()]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    r, answer = play(
+        rig, scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), scripted.Dies()
+    )
     assert r.wait(answer).state == "interrupted"
     r.until(lambda: r.clients[0]._closed)
     r.on_loop(lambda: None)
@@ -292,8 +273,7 @@ def test_a_send_that_raises_fails_the_message(rig, monkeypatch, caplog):
         raise ValueError(SECRET)
 
     monkeypatch.setattr(scripted.ScriptedSession, "send", refuse)
-    r = rig({"Example question": script(scripted.TurnStart("t1"), scripted.Idle())})
-    answer = r.go()
+    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Idle())
     done = r.wait(answer)
     assert (done.state, done.cause, done.host_requests, done.usage_events) == (
         "failed",
@@ -302,31 +282,25 @@ def test_a_send_that_raises_fails_the_message(rig, monkeypatch, caplog):
         0,
     )
     assert r.hold(answer)[1] == "unknown"
-    _no_secret(r, answer, caplog)
+    _no_secret(r, caplog)
 
 
-def test_a_client_that_cannot_start_releases_the_hold(rig, monkeypatch, caplog):
+async def _cannot_start(self):
+    raise RuntimeError(SECRET)
+
+
+async def _lost_in_creation(self, **options):
+    raise RuntimeDied(SECRET)
+
+
+@pytest.mark.parametrize(
+    ("attribute", "replacement"), [("start", _cannot_start), ("create_session", _lost_in_creation)]
+)
+def test_setup_failures_release_the_hold_and_fail_unsent(
+    rig, monkeypatch, caplog, attribute, replacement
+):
     caplog.set_level(logging.DEBUG)
-
-    async def refuse(self):
-        raise RuntimeError(SECRET)
-
-    monkeypatch.setattr(scripted.ScriptedClient, "start", refuse)
-    r = rig({})
-    answer = r.go()
-    done = r.wait(answer)
-    assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
-    assert r.hold(answer)[1] == "released"
-    _no_secret(r, answer, caplog)
-
-
-def test_transport_loss_during_creation_fails_unsent(rig, monkeypatch, caplog):
-    caplog.set_level(logging.DEBUG)
-
-    async def lose(self, **options):
-        raise RuntimeDied(SECRET)
-
-    monkeypatch.setattr(scripted.ScriptedClient, "create_session", lose)
+    monkeypatch.setattr(scripted.ScriptedClient, attribute, replacement)
     r = rig({})
     answer = r.go()
     done = r.wait(answer)
@@ -335,13 +309,11 @@ def test_transport_loss_during_creation_fails_unsent(rig, monkeypatch, caplog):
     assert r.total() == Decimal(0)
     assert [s for s in r.states(answer) if s in TERMINAL] == ["failed"]
     assert sum(len(c.sessions) for c in r.clients) == 0
-    _no_secret(r, answer, caplog)
+    _no_secret(r, caplog)
 
 
 def test_a_message_stopped_before_begin_send_is_not_sent(rig):
-    steps = [scripted.TurnStart("t1"), scripted.Idle()]
-    r = rig({"Example question": script(*steps)}, create_barrier={"s1": "a"})
-    answer = r.go()
+    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Idle(), create_barrier={"s1": "a"})
     r.until(lambda: r.clients and r.clients[0].created == 1)
     with r.store.write() as db:
         assert r.spend.stop(db, answer.session_id, now=NOW) is not None
@@ -357,37 +329,30 @@ def test_a_message_stopped_before_begin_send_is_not_sent(rig):
         assert chat.session(db, answer.session_id).sdk_session_id is None
 
 
-def test_a_message_stopped_before_its_generation_sends_nothing(rig):
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_stopped_or_stale_invocation_makes_no_sdk_call(rig, stopped):
     r = rig({"Example question": script(scripted.TurnStart("t1"), scripted.Idle())})
-    answer = r.ask()
-    with r.store.write() as db:
-        r.spend.stop(db, answer.session_id, now=NOW)
+    answer = r.ask() if stopped else r.go()
+    if stopped:
+        with r.store.write() as db:
+            r.spend.stop(db, answer.session_id, now=NOW)
+    else:
+        r.wait(answer)
+    before = [r.dump(query) for query in TABLES]
     r.runner.start(answer.session_id, answer.id)
-    assert r.wait(answer).state == "stopped"
-    assert r.hold(answer)[1] == "released"
-    assert r.clients == [] or all(c.created == 0 for c in r.clients)
-
-
-def test_a_stale_invocation_changes_nothing(rig):
-    r = rig({"Example question": script(scripted.TurnStart("t1"), scripted.Idle())})
-    answer = r.go()
     r.wait(answer)
-    with r.store.read() as db:
-        before = [tuple(row) for row in db.execute("SELECT * FROM events")]
-        before += [tuple(row) for row in db.execute("SELECT * FROM messages")]
-    sends = len(r.clients[0].sessions[0].sent)
-    r.runner.start(answer.session_id, answer.id)
     r.on_loop(lambda: None)
-    r.on_loop(lambda: None)
-    with r.store.read() as db:
-        after = [tuple(row) for row in db.execute("SELECT * FROM events")]
-        after += [tuple(row) for row in db.execute("SELECT * FROM messages")]
-    assert after == before
-    assert len(r.clients[0].sessions[0].sent) == sends == 1
+    sessions = [x for c in r.clients for x in c.sessions]
+    if stopped:
+        assert (r.message(answer).state, r.hold(answer)[1], sessions) == ("stopped", "released", [])
+    else:
+        assert [r.dump(query) for query in TABLES] == before
+        assert [x.sent for x in sessions] == [["Example question"]]
 
 
 def test_sub_agent_events_are_not_this_messages(rig):
-    steps = [
+    r, answer = play(
+        rig,
         scripted.TurnStart("t1"),
         scripted.Delta("Own text."),
         scripted.AgentEvent("assistant.message_delta", "a1"),
@@ -396,9 +361,7 @@ def test_sub_agent_events_are_not_this_messages(rig):
         scripted.AgentEvent("subagent.started", "a1"),
         scripted.AgentEvent("assistant.usage", "a1"),
         scripted.Idle(),
-    ]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    )
     done = r.wait(answer)
     assert (done.state, done.body, done.usage_events) == ("complete", "Own text.", 1)
     identity = r.runner.identity_of(answer.session_id)
@@ -407,28 +370,16 @@ def test_sub_agent_events_are_not_this_messages(rig):
 
 def test_a_turn_start_mismatch_is_logged_not_gated(rig, caplog):
     caplog.set_level(logging.DEBUG)
-    steps = [scripted.TurnStart("t1"), scripted.TurnStart("t2"), scripted.Idle()]
-    r = rig({"Example question": script(*steps)})
-    answer = r.go()
+    r, answer = play(rig, scripted.TurnStart("t1"), scripted.TurnStart("t2"), scripted.Idle())
     assert r.wait(answer).state == "complete"
-    assert [x for x in caplog.records if "turn_start_mismatch" in x.getMessage()].__len__() == 1
+    assert sum("turn_start_mismatch" in x.getMessage() for x in caplog.records) == 1
 
 
 def _usage_event(request_id):
-    wire = {
-        "id": str(uuid4()),
-        "timestamp": scripted.TIMESTAMP.isoformat(),
-        "parentId": None,
-        "type": "assistant.usage",
-        "data": {
-            "model": "gpt-6-luna",
-            "apiCallId": request_id,
-            "aiCreditsStatus": "complete",
-            "copilotUsage": {"totalNanoAiu": ONE // 2},
-            "finishReason": "stop",
-        },
-    }
-    return SessionEvent.from_dict(wire)
+    data = {"model": "gpt-6-luna", "apiCallId": request_id, "aiCreditsStatus": "complete"}
+    data |= {"copilotUsage": {"totalNanoAiu": ONE // 2}, "finishReason": "stop"}
+    wire = {"id": str(uuid4()), "timestamp": scripted.TIMESTAMP.isoformat(), "parentId": None}
+    return SessionEvent.from_dict({**wire, "type": "assistant.usage", "data": data})
 
 
 def _deliver(session, event):
@@ -453,24 +404,17 @@ def test_a_late_charge_on_the_ended_turns_subscription(rig):
     session = r.clients[0].sessions[0]
     hold_one = r.hold(one)[0]
 
-    # After complete, a new keyed charge on the same subscription is late on that hold.
     r.on_loop(lambda: _deliver(session, _usage_event("late-1")))
     assert _charge(r, "late-1") == (hold_one, 1, Decimal("0.50"))
-
-    # The session's next send opens a new generation on the same connected session.
     old_handlers = list(session._handlers.values())
     two = r.go("second", one.session_id)
     assert r.wait(two).state == "complete"
     assert (r.clients[0].created, len(r.clients[0].sessions)) == (1, 1)
     hold_two = r.hold(two)[0]
     assert _charge(r, "r2") == (hold_two, 0, Decimal("1.00"))
-
-    # An event the old subscription delivers now belongs to no message.
     r.on_loop(lambda: [handler(_usage_event("old-1")) for handler in old_handlers])
     assert _charge(r, "old-1") == (None, 0, Decimal("0.50"))
     with r.store.read() as db:
         assert r.spend.unattributed(db) == 1
-
-    # One the new subscription delivers is the new message's.
     r.on_loop(lambda: _deliver(session, _usage_event("new-1")))
     assert _charge(r, "new-1") == (hold_two, 1, Decimal("0.50"))
