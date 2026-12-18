@@ -304,12 +304,21 @@ def test_only_allowed_modules_write_workbooks():
     assert len(WORKBOOK_WRITERS_ALLOWED) <= 1
     for allowed in WORKBOOK_WRITERS_ALLOWED:
         assert workbook_writers((REPO / allowed).read_text()), f"{allowed} is not detected"
+    assert unlisted_workbook_writers(REPO) == {}
+
+
+def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
+    """Workbook writers in every git-tracked production `*.py` under `root`, minus the
+    allowlist. `tests/` is skipped (it holds the guard's own probe strings); so is
+    `tools/`: its synthetic input-workbook generators (synthetic_portfolio_exports,
+    synthetic_portfolio_workbooks, synthetic_reference_portfolios) are an open owner
+    decision under ICS-1 (TESTS-Q-003), not allowlisted here."""
     found = {
-        p: workbook_writers((REPO / p).read_text())
-        for p in tracked("src", "apps")
-        if p.endswith(".py")
+        p: workbook_writers((root / p).read_text())
+        for p in tracked("*.py", cwd=root)
+        if not p.startswith(("tests/", "tools/"))
     }
-    assert {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED} == {}
+    return {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED}
 
 
 _IMPORTLIB_WRITERS = {
