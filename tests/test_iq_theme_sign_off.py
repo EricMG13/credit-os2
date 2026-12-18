@@ -97,7 +97,8 @@ def seen_draft(  # noqa: PLR0913 - test helper with keyword overrides
     """A draft whose request names the digest of its own state; `signing_pins`, when given,
     are the pins the sign-off sees."""
     seen = seen_digest(rows, names, record, pins, resolver_rows)
-    return draft(rows, names, record, signed=seen, recorded=seen, pins=signing_pins or pins)
+    at_signing = pins if signing_pins is None else signing_pins
+    return draft(rows, names, record, signed=seen, recorded=seen, pins=at_signing)
 
 
 def test_r44_unapproved_is_slice_twos_result_and_resolver_untouched():
@@ -264,7 +265,7 @@ C20 = tc(
     claims.Sourced("c20", PIN_P, "p-rev", "Example P", "revenue", "FY2025", "USD millions", "900"),
     "id:p",
 )
-SHEET_CHANGED = claims.Refused((("sheet_changed", ""),), ())
+REFUSED_SHEET_CHANGED = claims.Refused((("sheet_changed", ""),), ())
 OTHER_Q_RUN = claims.PinnedRun("run-q2", "e" * 64)
 
 
@@ -275,14 +276,37 @@ def _sheet_of(rows, resolver_rows, pins=PINS):
     )
 
 
-def test_t13c_1_claim_behind_unranked_reason_changes_status_synthetic_regression():
+def test_t13c_1_claim_behind_unranked_reason_changes_status_synthetic_regression(caplog):
     rows = (C01, C11_JUNE)
     seen = _sheet_of(rows, ROWS)
     assert [u.reasons[0].code for u in seen.unranked] == ["period_not_in_quarter"]
     changed = _sheet_of(rows, NO_Q_LEV)
     assert [u.reasons[0].code for u in changed.unranked] == ["unresolved"]
-    result, _ = sign(seen_draft(rows, record=SEEN_RECORD), Resolver(NO_Q_LEV))
-    assert result == SHEET_CHANGED
+    request = seen_draft(rows, record=SEEN_RECORD)
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    result, _ = sign(request, Resolver(NO_Q_LEV))
+    assert result == REFUSED_SHEET_CHANGED
+    assert caplog.records == []  # nothing is logged at any level on this path
+
+
+class _AlwaysEqual(str):
+    def __eq__(self, other):
+        return True
+
+    def __ne__(self, other):
+        return other == ""  # True only for step 1a's non-empty test; otherwise "equal"
+
+    __hash__ = str.__hash__
+
+
+def test_t13c_1_permissive_str_subclass_cannot_pass_step_6a_synthetic_regression():
+    rows = (C01, C11_JUNE)
+    seen = seen_digest(rows, record=SEEN_RECORD)
+    forged = _AlwaysEqual(seen)
+    request = draft(rows, record=SEEN_RECORD, signed=forged, recorded=forged)
+    result, _ = sign(request, Resolver(NO_Q_LEV))
+    assert result == REFUSED_SHEET_CHANGED
 
 
 def test_t13c_2_claim_of_unnamed_metric_changes_status_synthetic_regression():
@@ -294,14 +318,20 @@ def test_t13c_2_claim_of_unnamed_metric_changes_status_synthetic_regression():
         changed.inventory,
     )
     result, _ = sign(seen_draft(rows, record=SEEN_RECORD, resolver_rows=ROWS_REV), Resolver(ROWS))
-    assert result == SHEET_CHANGED
+    assert result == REFUSED_SHEET_CHANGED
 
 
 @pytest.mark.parametrize("pins_at_signing", [{**PINS, "id:q": OTHER_Q_RUN}, {"id:p": PIN_P}])
 def test_t13c_3_unranked_issuer_is_repinned_synthetic_regression(pins_at_signing):
     rows = (C01,)
+    seen, at_signing = _sheet_of(rows, ROWS), _sheet_of(rows, ROWS, pins_at_signing)
+    assert (seen.ranked, seen.unranked, seen.inventory) == (
+        at_signing.ranked,
+        at_signing.unranked,
+        at_signing.inventory,
+    )
     result, _ = sign(seen_draft(rows, record=SEEN_RECORD, signing_pins=pins_at_signing))
-    assert result == SHEET_CHANGED
+    assert result == REFUSED_SHEET_CHANGED
 
 
 def test_t13c_4_nothing_changes_between_draft_and_sign_off_synthetic_regression():
@@ -319,6 +349,12 @@ def test_t13c_4_nothing_changes_between_draft_and_sign_off_synthetic_regression(
         )
         assert isinstance(result, ThemeReady)
         assert result.content_digest == named
+        seen = _sheet_of(rows, resolver_rows)
+        assert (result.sheet.ranked, result.sheet.unranked, result.sheet.inventory) == (
+            seen.ranked,
+            seen.unranked,
+            seen.inventory,
+        )
 
 
 def test_r67_earlier_steps_still_come_first_synthetic_regression():
@@ -335,13 +371,17 @@ def test_r67_earlier_steps_still_come_first_synthetic_regression():
     assert drawn.reasons == (("row_not_found", "c01"),)
     revenue = theme_sheet.Criterion("revenue", "USD millions", "FY", "higher_first")
     no_claim = DrawnRecord(criteria=(LEV, revenue), order=())
-    again = seen_digest(rows, record=no_claim)
-    missing, _ = sign(draft(rows, record=no_claim, signed=again, recorded=again))
+    other_state = seen_digest(rows, record=no_claim, resolver_rows=NO_Q_LEV)
+    assert other_state != seen_digest(rows, record=no_claim)
+    missing, _ = sign(  # a digest that differs from the one at signing: step 5 must come first
+        draft(rows, record=no_claim, signed=other_state, recorded=other_state)
+    )
     assert isinstance(missing, claims.Refused)
     assert missing.reasons == (("criterion_without_claim", "1"),)
     unranked = DrawnRecord(criteria=(LEV,), order=("id:p", "id:q"))
-    with pytest.raises(theme_sheet.Refused):
+    with pytest.raises(theme_sheet.Refused) as caught:
         sign(draft((C01,), record=unranked, signed=named, recorded=named))
+    assert caught.value.code == "order_has_unranked"
 
 
 def test_r68_sheet_changed_result_is_exact_and_calls_stop_at_the_digest_synthetic_regression():
@@ -373,7 +413,7 @@ def test_r68_sheet_changed_result_is_exact_and_calls_stop_at_the_digest_syntheti
         ),
     ):
         result = check_theme_sign_off(request, POLICY, SIGNER, resolver)
-    assert result == SHEET_CHANGED
+    assert result == REFUSED_SHEET_CHANGED
     for name in ("evaluate", "build", "digest"):
         assert calls.count(name) == 1
     assert calls.index("evaluate") < calls.index("build") < calls.index("digest")
@@ -384,10 +424,10 @@ def test_r68_sheet_changed_result_is_exact_and_calls_stop_at_the_digest_syntheti
 def test_r69_unpinned_issuer_and_changed_signer_are_refused_synthetic_regression():
     rows = (C01, C11_JUNE)
     unpinned, _ = sign(seen_draft(rows, record=SEEN_RECORD, signing_pins={"id:p": PIN_P}))
-    assert unpinned == SHEET_CHANGED
+    assert unpinned == REFUSED_SHEET_CHANGED
     accepted_rows = (C01, accepted("k", "id:q", "net leverage"))
     request = seen_draft(accepted_rows, record=SEEN_RECORD)
     other_signer = check_theme_sign_off(request, POLICY, SIGNER + 1, Resolver())
-    assert other_signer == SHEET_CHANGED
+    assert other_signer == REFUSED_SHEET_CHANGED
     same_signer = check_theme_sign_off(request, POLICY, SIGNER, Resolver())
     assert isinstance(same_signer, ThemeReady)

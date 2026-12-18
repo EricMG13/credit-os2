@@ -308,6 +308,8 @@ def check_theme_sign_off(
     if missing:
         return claims.Refused(missing, combined)
     digest = theme_content_digest(sheet, draft.order, evaluated)
-    if digest != draft.signed:  # PD-27, step 6a: sign the digest the analyst saw, or nothing
+    # PD-27, step 6a: sign the digest the analyst saw, or nothing. Fix-1 item 4: only an exact
+    # `str` compared by `str.__eq__` counts, so a text type with its own `__eq__` cannot pass.
+    if not (type(draft.signed) is str and str.__eq__(digest, draft.signed) is True):
         return claims.Refused(((SHEET_CHANGED, ""),), ())
     return ThemeReady(digest, sheet, evaluated)
