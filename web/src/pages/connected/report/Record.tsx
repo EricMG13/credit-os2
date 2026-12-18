@@ -267,7 +267,7 @@ export function ReportRecord({
   mode: Mode;
 }) {
   const load = useCallback((signal: AbortSignal) => getRun(run.folder, signal), [run.folder]);
-  const { value, error } = useResource(load);
+  const { value, error, retry } = useResource(load);
   const groups = [...moduleGroups(run, entries)].filter(([id]) => !module || id === module);
   const synthetic = value?.execution
     ? value.execution === "synthetic"
@@ -278,7 +278,7 @@ export function ReportRecord({
   const approvedLimits = recorded?.approved_summary_limits;
   return (
     <div className="grid min-w-0 gap-5">
-      <RunRecordSummary run={run} value={value} error={error} mode={mode} />
+      <RunRecordSummary run={run} value={value} error={error} retry={retry} mode={mode} />
       <ApprovedSummaryLimits
         value={value}
         error={error}
@@ -295,11 +295,13 @@ function RunRecordSummary({
   run,
   value,
   error,
+  retry,
   mode,
 }: {
   run: PublishedRun;
   value?: Run;
   error?: string;
+  retry: () => void;
   mode: Mode;
 }) {
   const admission =
@@ -332,9 +334,14 @@ function RunRecordSummary({
       )}
       <RunTotals value={value} mode={mode} pending={!value && !error} />
       {error && (
-        <p role="alert" className="text-sm text-text-secondary">
-          {error}
-        </p>
+        <div className="grid justify-items-start gap-3">
+          <p role="alert" className="text-sm text-text-secondary">
+            {error}
+          </p>
+          <Button color="secondary" size="sm" onClick={retry}>
+            Try again
+          </Button>
+        </div>
       )}
       <p className="text-sm text-text-secondary">{admission}</p>
       <ResponseProvenance value={value} pathway={run.pathway} />

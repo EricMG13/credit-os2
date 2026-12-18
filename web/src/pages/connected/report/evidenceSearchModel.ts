@@ -33,10 +33,39 @@ const cleanText = (text: string, pathway?: string | null) =>
 /** The Sources address that lands on one file's row: its place across the three groups, in order. */
 const sourceRowHref = (index: number) => `#evidence/sources/-/file-${String(index)}`;
 
+/**
+ * Where a lowercase word sits in the text, ignoring case, as offsets into the text itself. A
+ * letter such as "İ" lowercases to two code units, so offsets found in `text.toLowerCase()` would
+ * drift from the original; each lowercased unit is mapped back to the character it came from.
+ */
+export function wordSpans(text: string, word: string): [number, number][] {
+  if (!word) return [];
+  let lower = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let index = 0;
+  for (const char of text) {
+    const folded = char.toLowerCase();
+    for (let unit = 0; unit < folded.length; unit += 1) {
+      starts.push(index);
+      ends.push(index + char.length);
+    }
+    lower += folded;
+    index += char.length;
+  }
+  const spans: [number, number][] = [];
+  for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length)) {
+    const start = starts[at];
+    const end = ends[at + word.length - 1];
+    if (start !== undefined && end !== undefined) spans.push([start, end]);
+  }
+  return spans;
+}
+
 /** A hit's own words around the first typed word, so the reader sees why it matched. */
 function snippet(text: string, words: string[]) {
   const plain = text;
-  const at = Math.max(0, plain.toLowerCase().indexOf(words[0] ?? ""));
+  const at = wordSpans(plain, words[0] ?? "")[0]?.[0] ?? 0;
   const from = Math.max(0, at - 60);
   return `${from > 0 ? "…" : ""}${plain.slice(from, from + 200)}${plain.length > from + 200 ? "…" : ""}`;
 }

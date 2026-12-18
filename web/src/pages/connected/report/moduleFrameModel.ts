@@ -1,6 +1,7 @@
 import {
   classifySections,
   containsReference,
+  methodNote,
   missingPassages,
   passages,
   readParagraph,
@@ -12,7 +13,7 @@ import {
 } from "../publishedReport";
 import { drawingLines, findingBlocks, readFinding } from "../ReportContent";
 import { unitLabel } from "../moneyUnits";
-import { namedTable } from "../reportView";
+import { namedTable, sameLimitation } from "../reportView";
 import { typedModuleTable } from "./ModuleTable";
 import { heldInEvidence, readableTitle } from "./moduleRecordsModel";
 import type { LeadKind } from "./leads/types";
@@ -326,15 +327,16 @@ export function writtenLimitations(
 ): WrittenLimitations {
   const blocks = textBlocks(frame.limitations);
   const authored = frame.summaryLimitation ? [...blocks, frame.summaryLimitation] : blocks;
-  const items = new Set<string>();
+  const items = new Map<string, string>();
   const basis = new Set<string>();
   let firstLine: number | undefined;
   for (const { text, line } of authored) {
     const finding = readFinding(text);
-    if (!finding.body) continue;
+    if (!finding.body || methodNote(text)) continue;
     firstLine ??= line;
-    items.add(finding.body);
+    const key = sameLimitation(finding.body);
+    if (!items.has(key)) items.set(key, finding.body);
     if (finding.basis?.trim()) basis.add(finding.basis);
   }
-  return { items: [...items], basis: [...basis], firstLine };
+  return { items: [...items.values()], basis: [...basis], firstLine };
 }

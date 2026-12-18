@@ -70,7 +70,7 @@ const GATE_SHAPES = [
   },
 ] as const;
 const OVERALL_STATE =
-  /^\s*`?(READY[\s_-]+WITH[\s_-]+LIMITATIONS?|NOT[\s_-]+READY|CONDITIONAL|BLOCKED|READY)`?(?:\s+|(?=[:–—])|$)(.*)$/i;
+  /^\s*`?(READY[\s_-]+WITH[\s_-]+LIMITATIONS?|NOT[\s_-]+READY|CONDITIONAL|BLOCKED|READY)`?(?:\s+|(?=[:–—.,;])|$)(.*)$/i;
 
 /** The objective-level verdict in CP-0's gate; other readiness tables retain their own scope. */
 export function overallReadiness(entry: OutputEntry) {
@@ -96,9 +96,10 @@ export function overallReadiness(entry: OutputEntry) {
   if (!match) return null;
   const state = readinessWord(status);
   const context = safeText(explanation);
-  const writtenSeparator = /^([:–—]|-(?=\s|$))\s*/.exec(context);
+  const writtenSeparator = /^([:–—]|-(?=\s|$)|[.,;])\s*/.exec(context);
   const words = context.slice(writtenSeparator?.[0].length ?? 0);
-  const separator = writtenSeparator?.[1] ?? "—";
+  const written = writtenSeparator?.[1];
+  const separator = written && !/[.,;]/.test(written) ? written : "—";
   const boundaryText = words
     ? `${state.word}${separator === ":" ? ": " : ` ${separator} `}${words}`
     : state.word;
