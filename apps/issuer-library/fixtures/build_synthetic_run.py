@@ -151,7 +151,8 @@ def write_calls(run_dir: Path, run: dict[str, Any], modules: tuple[str, ...]) ->
             "error_class": None,
             "error": None,
         }
-        CallRecord.model_validate_json(json.dumps(record))  # the schema the reader validates against
+        # The schema the reader validates against.
+        CallRecord.model_validate_json(json.dumps(record))
         calls.append(record)
     put(run_dir / "live/calls.jsonl", "".join(json.dumps(c) + "\n" for c in calls).encode())
     put(run_dir / "live/loop.json", json.dumps({"config": "synthetic-fixture"}).encode())
