@@ -11,6 +11,7 @@ import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 const NOTHING_WAITS = "No analyst input is waiting to be matched";
 const STALE = "This changed elsewhere and has been reloaded";
 const MATCHED = "This topic already belongs to a current issuer. Nothing was moved";
+const NO_COMMENT = "No analyst has commented yet";
 const NOT_THIS_BUILD =
   "The analyst inputs store was not made by this build. Analyst inputs are off";
 
@@ -70,6 +71,9 @@ async function expectNotes(context, endpoint, folder, shown, hidden, artifacts, 
     for (const text of shown) {
       await block.getByText(text, { exact: true }).waitFor();
     }
+    // With nothing shown to wait for, wait for the loaded empty block: while it still reads
+    // "Loading analyst views", every absence check below would pass.
+    if (shown.length === 0) await block.getByText(NO_COMMENT, { exact: true }).waitFor();
     for (const text of hidden) {
       assert.equal(await block.getByText(text, { exact: true }).count(), 0, `${folder}: ${text}`);
     }
@@ -190,6 +194,8 @@ async function s0_17(resources, browser, artifacts) {
       await rowOf(region, key).waitFor({ state: "detached" });
       if (index < topics.length - 1) {
         await rowOf(region, topics[index + 1][1]).waitFor();
+        // The reloaded list is drawn now, not the loading skeleton: the moved topic is not in it.
+        assert.equal(await rowOf(region, key).count(), 0, `${key} is no longer listed`);
         await capture(artifacts, page, `s0-17-moved-${String(index + 1)}`);
       }
     }
@@ -243,10 +249,14 @@ async function s0_23(resources, browser, artifacts) {
     await move(region, "id:xm", "Issuer id confirmed");
     await alertWith(region, MATCHED).waitFor();
     assert.equal(await alertWith(page, STALE).count(), 0);
-    // Nothing moved: the topic is still listed with its note, and the list was not reloaded.
+    // The list was not reloaded: the topic is still listed with its note, where a reload would
+    // drop it, its key being a current issuer's again.
     await rowOf(region, "id:xm").getByText("Note n1", { exact: true }).waitFor();
     await capture(artifacts, page, "s0-23-source-matched");
     await page.close();
+    // Nothing moved on the server: the note is still its own issuer's, and the picked one has none.
+    await expectNotes(ctx.a, endpoint, "M1", ["Note n1"], [], artifacts, "s0-23-m1-after");
+    await expectNotes(ctx.a, endpoint, "P2", [], ["Note n1"], artifacts, "s0-23-p2-after");
   });
 }
 
@@ -305,9 +315,23 @@ async function s0_32(resources, browser, artifacts) {
     await admin.close();
 
     const overviewPage = await ctx.a.newPage();
+    // The Analyst view block waits for the service's context, which says whether analyst inputs
+    // are on: its absence proves nothing until that reply has come and been drawn.
+    const context = overviewPage.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/connected/context",
+    );
     await overviewPage.goto(new URL("/report/P2", endpoint).href);
     await park(overviewPage);
+    assert.equal(
+      (await (await context).json()).iq_inputs,
+      false,
+      "The service says inputs are off",
+    );
     await overviewPage.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    // Let the page draw from that reply: a frame, then the tasks queued behind it.
+    await overviewPage.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))),
+    );
     assert.equal(
       await overviewPage.getByRole("region", { name: "Analyst view", exact: true }).count(),
       0,

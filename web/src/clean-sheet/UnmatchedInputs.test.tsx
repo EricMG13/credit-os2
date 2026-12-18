@@ -239,13 +239,15 @@ describe("UnmatchedInputs Move", () => {
     render(<UnmatchedInputs />);
     await pick("name:Example P", "P2");
     fireEvent.click(moveButton("name:Example P"));
+    // Wait for the reload's request, then for the reloaded table: the loading skeleton between
+    // the two lists draws no topic, so an absence seen there proves nothing.
     await waitFor(() => {
-      expect(screen.queryByText("name:Example P")).toBeNull();
+      expect(unmatchedCalls(fetchMock)).toHaveLength(2);
     });
-    expect(await screen.findByText("name:Example G")).toBeVisible();
-    expect(
-      fetchMock.mock.calls.filter(([path]) => path === "/connected/iq/unmatched"),
-    ).toHaveLength(2);
+    const table = await screen.findByRole("table", { name: "Unmatched analyst inputs" });
+    expect(within(table).getByText("name:Example G")).toBeVisible();
+    expect(within(table).queryByText("name:Example P")).toBeNull();
+    expect(unmatchedCalls(fetchMock)).toHaveLength(2);
   });
 });
 
