@@ -127,6 +127,7 @@ _ZONE_HOURS = {
     "HKT": 8, "SGT": 8, "JST": 9, "KST": 9, "AEST": 10, "AEDT": 11, "NZST": 12, "NZDT": 13,
 }  # fmt: skip
 _ZONE_NAME = re.compile(r"(?<![A-Za-z])([A-Za-z]{2,5})\s*$")
+_ZONE_NAME_OFFSET = re.compile(r"[A-Za-z]\s*[+-]\s*\d{1,2}(?::?\d{2})?\s*$")  # "UTC+2", "GMT-0500"
 _CLOCK_12 = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?(?![A-Za-z])")
 _FCA_MONTHS = {
     "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
@@ -193,6 +194,8 @@ def _rss_date(text: str) -> datetime | None:
         moment = parsedate_to_datetime(clock)
         if moment.tzinfo is None:
             # No zone from the parser: none was written (read as UTC), or a name it does not know.
+            if _ZONE_NAME_OFFSET.search(clock) is not None:
+                return None  # a name with an offset is no zone the parser knows: undated
             name = _ZONE_NAME.search(clock)
             if name is not None:
                 hours = _ZONE_HOURS.get(name.group(1).upper())
