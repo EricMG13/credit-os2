@@ -28,10 +28,14 @@ def _ratio(a: str, b: str) -> float:
 
 
 def test_quality_gate_weekly_markers_are_not_the_fast_markers() -> None:
-    # .github/workflows/weekly-tests.yml uses `not live and not browser` over `tests`.
+    # .github/workflows/weekly-tests.yml uses `not live and not browser` over `tests` and
+    # `proof/test_launcher.py`.
     text = _read("docs", "QUALITY-GATE.md")
     assert "with the same markers and deselections" not in text
-    assert "the markers `not live and not browser` (so the slow tests run) over `tests`" in text
+    assert (
+        "the markers `not live and not browser` (so the slow tests run) over `tests` and "
+        "`proof/test_launcher.py`"
+    ) in text
 
 
 def test_templates_readme_names_no_missing_generator_or_form() -> None:
