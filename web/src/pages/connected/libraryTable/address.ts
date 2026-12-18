@@ -18,7 +18,7 @@ const chosen = (value: string | null) =>
   value === null || value === "" || value === "all" ? null : value;
 
 /** Only the two choices are read; any other value in the address reads as none. */
-const analystChoice = (value: string | null): LibraryFilters["analystView"] =>
+export const analystChoice = (value: string | null): LibraryFilters["analystView"] =>
   value === "has" || value === "needs" ? value : null;
 
 export function filtersFromAddress(search: string = window.location.search): LibraryFilters {

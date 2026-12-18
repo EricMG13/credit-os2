@@ -76,13 +76,26 @@ async function inChoice(page, name, view, yes) {
   await listed(page, name, true, "All");
 }
 
-async function look(context, service, artifacts, step, check) {
+/** The x of the first number column's header: it must not move when a mark is drawn. */
+async function numberColumnX(page) {
+  const box = await page.getByRole("columnheader", { name: /Total lev/u }).boundingBox();
+  assert.ok(box, "the Total lev header is drawn");
+  return box.x;
+}
+
+async function look(context, service, artifacts, step, check, expanded = []) {
   const page = await context.newPage();
   try {
     await page.goto(new URL("/", service.endpoint).href);
+    // Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open.
+    await page.mouse.move(800, 400);
     await page.getByRole("button", { name: FIELD }).waitFor();
     await page.getByRole("rowheader").first().waitFor();
     await check(page);
+    for (const name of expanded) {
+      await page.getByRole("button", { name: `Show runs of ${name}`, exact: true }).click();
+    }
+    await page.mouse.move(800, 400);
     await artifacts.capture(page, step);
   } catch (error) {
     throw new Error(`${step} failed.\n${await page.locator("body").innerText()}`, {
@@ -98,30 +111,39 @@ async function scenario(browser, artifacts, name, steps) {
   const service = await startIqService(resources, { scenario: name });
   const people = { a: await service.context(browser, "a"), b: await service.context(browser, "b") };
   const guards = await Promise.all(Object.values(people).map((held) => installOfflineGuard(held)));
-  const see = (context, step, check) =>
-    look(context, service, artifacts, `${name}-${step}`, check);
+  const see = (context, step, check, expanded) =>
+    look(context, service, artifacts, `${name}-${step}`, check, expanded);
   await steps({ ...people, look: see, endpoint: service.endpoint });
   for (const guard of guards) guard.assertOffline();
 }
 
 async function base(browser, artifacts) {
   await scenario(browser, artifacts, "base", async ({ a, b, look, endpoint }) => {
+    let columnX = null;
     await look(a, "s0-1-nothing-written", async (page) => {
+      columnX = await numberColumnX(page);
       await expectRow(page, "Example P", null);
       await expectLine(page, "Example P", SEPTEMBER, null);
       await inChoice(page, "Example P", "Needs analyst view", true);
       await inChoice(page, "Example P", "Has analyst view", false);
     });
     await write(a, endpoint, reviewed("P2"), 201);
-    await look(a, "s0-2-reviewed-on-latest", async (page) => {
-      await expectRow(page, "Example P", mark("AA", "solid", false));
-      await expectLine(page, "Example P", SEPTEMBER, mark("AA", "solid", false));
-      await expectLine(page, "Example P", JUNE, null);
-      await inChoice(page, "Example P", "Needs analyst view", false);
-      await inChoice(page, "Example P", "Has analyst view", false);
-    });
+    await look(
+      a,
+      "s0-2-reviewed-on-latest",
+      async (page) => {
+        assert.equal(await numberColumnX(page), columnX, "a drawn mark moves no number column");
+        await expectRow(page, "Example P", mark("AA", "solid", false));
+        await expectLine(page, "Example P", SEPTEMBER, mark("AA", "solid", false));
+        await expectLine(page, "Example P", JUNE, null);
+        await inChoice(page, "Example P", "Needs analyst view", false);
+        await inChoice(page, "Example P", "Has analyst view", false);
+      },
+      ["Example P"],
+    );
     await write(b, endpoint, note("P1", "Spoke to management"), 201);
     await look(a, "s0-4-note-on-older-run", async (page) => {
+      assert.equal(await numberColumnX(page), columnX, "the widest mark moves no number column");
       await expectRow(page, "Example P", mark("AB+1", "dashed", true));
       await expectLine(page, "Example P", JUNE, mark("AB", "solid", true));
       await expectLine(page, "Example P", SEPTEMBER, mark("AB+1", "dashed", true));
@@ -129,12 +151,17 @@ async function base(browser, artifacts) {
       await inChoice(page, "Example P", "Needs analyst view", false);
     });
     await write(a, endpoint, reviewed("Q1"), 201);
-    await look(a, "s0-8-private-reviewed", async (page) => {
-      await expectRow(page, "Example Q", null);
-      await expectLine(page, "Example Q", SEPTEMBER, mark("AA", "solid", false));
-      await inChoice(page, "Example Q", "Needs analyst view", true);
-      await inChoice(page, "Example Q", "Has analyst view", false);
-    });
+    await look(
+      a,
+      "s0-8-private-reviewed",
+      async (page) => {
+        await expectRow(page, "Example Q", null);
+        await expectLine(page, "Example Q", SEPTEMBER, mark("AA", "solid", false));
+        await inChoice(page, "Example Q", "Needs analyst view", true);
+        await inChoice(page, "Example Q", "Has analyst view", false);
+      },
+      ["Example Q"],
+    );
     await write(a, endpoint, note("Q1", "Not allowed"), 409);
     await write(a, endpoint, note("U1", "Not allowed"), 409);
     await write(a, endpoint, note("N1", "Checked with the desk"), 201);

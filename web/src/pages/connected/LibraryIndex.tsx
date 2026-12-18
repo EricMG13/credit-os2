@@ -10,7 +10,7 @@ import { useCanStart } from "./startAction";
 import { getLibraryIndex } from "./publishedReport";
 import { isUnreachable } from "./useResource";
 import { groupIssuers, libraryChoices } from "./libraryRows/group";
-import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
+import { analystChoice, filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
 import { IssuerPinButton, type LibraryCellRender } from "./libraryTable/columns";
 import { EvidenceHubTab } from "./libraryTable/EvidenceHubTab";
@@ -335,7 +335,10 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
         filters={effectiveFilters}
         searchRef={search}
         onChange={(change) => {
-          setFilters((previous) => ({ ...previous, ...change }));
+          setFilters((previous) => {
+            const next = { ...previous, ...change };
+            return { ...next, analystView: analystChoice(next.analystView) };
+          });
         }}
         onClear={hasFilters ? clear : undefined}
       />

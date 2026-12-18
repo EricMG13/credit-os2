@@ -161,7 +161,11 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             </span>
           )}
           {render.pin?.(display.row)}
-          {render.drawnFolder ? render.mark?.(render.drawnFolder(display.row), "issuer") : null}
+          {render.drawnFolder && render.mark ? (
+            <span data-mark-slot className="inline-flex w-20 shrink-0 justify-start">
+              {render.mark(render.drawnFolder(display.row), "issuer")}
+            </span>
+          ) : null}
         </span>
       )),
     },

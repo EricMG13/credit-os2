@@ -386,7 +386,7 @@ describe("the Analyst view field", () => {
   });
   it("names the choice by its label in the empty state, not by its raw value", async () => {
     await open(BASE, SPECS, "?analyst=has");
-    const empty = screen.getByText("No issuers match these filters.").closest('[role="status"]');
+    const empty = screen.getByRole("region", { name: "No issuers match these filters." });
     expect(empty).toHaveTextContent("Active filters (Has analyst view) returned 0 of");
     expect(empty).not.toHaveTextContent("analyst view has");
   });
