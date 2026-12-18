@@ -7,7 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from hashlib import sha256
 from pathlib import Path
-from typing import TypeVar
 
 import pytest
 
@@ -16,7 +15,6 @@ from deploy_workflow import method_scripts
 LOAN_ID = "leveraged-loans/loan-terms"
 LOAN_METHOD = "cp-4-legal-covenant-interpreter"
 MARKER = "private-fixture-marker"
-VerificationT = TypeVar("VerificationT")
 
 
 @dataclass(frozen=True)
@@ -75,12 +73,12 @@ def _approve_text(folder: Path, raw: bytes, approval: str) -> dict[str, tuple[st
     return {approval: (text_hash, notice_hash)}
 
 
-def _verification(
-    verification_type: Callable[..., VerificationT],
+def _verification[T](
+    verification_type: Callable[..., T],
     reproduction_type: Callable[..., object],
     skill: str,
     pair: object,
-) -> VerificationT:
+) -> T:
     key_hash = "ab" * 32
     return verification_type(
         skill=skill,
@@ -130,9 +128,10 @@ def test_ll1_shipped_leveraged_loans_is_unavailable_with_four_no_text() -> None:
 def test_ll1_states_on_fixtures(paths: FixturePaths) -> None:
     import deploy_workflow.iq.plugins
 
+    plugins = deploy_workflow.iq.plugins
+
     import deploy_workflow.iq.method_skills
 
-    plugins = deploy_workflow.iq.plugins
     ms = deploy_workflow.iq.method_skills
     plugin = plugins.LEVERAGED_LOANS
     sources = plugins.Sources(paths.root, paths.skills, paths.texts, {})
@@ -211,9 +210,10 @@ def test_ll1_a_text_absent_from_the_register_withholds_the_skill(paths: FixtureP
 def test_ll1_a_reapproved_text_unverifies_the_skill(paths: FixturePaths) -> None:
     import deploy_workflow.iq.plugins
 
+    plugins = deploy_workflow.iq.plugins
+
     import deploy_workflow.iq.method_skills
 
-    plugins = deploy_workflow.iq.plugins
     ms = deploy_workflow.iq.method_skills
     skill_id = "example/text"
     _write_skill(paths.skills, skill_id)
@@ -287,9 +287,10 @@ def test_refused_evidence_is_not_verified_and_logged(
 ) -> None:
     import deploy_workflow.iq.plugins
 
+    plugins = deploy_workflow.iq.plugins
+
     import deploy_workflow.iq.method_skills
 
-    plugins = deploy_workflow.iq.plugins
     ms = deploy_workflow.iq.method_skills
     skill_id = "example/plain"
     _write_skill(paths.skills, skill_id, MARKER.encode("utf-8"))
@@ -363,9 +364,10 @@ def test_a_plugin_with_no_skill_is_unavailable_no_content(paths: FixturePaths) -
 def test_the_shipped_methods_of_the_manifest_have_digests() -> None:
     import deploy_workflow.iq.plugins
 
+    plugins = deploy_workflow.iq.plugins
+
     import deploy_workflow.iq.method_skills
 
-    plugins = deploy_workflow.iq.plugins
     ms = deploy_workflow.iq.method_skills
     skills = plugins.LEVERAGED_LOANS.skills
     assert tuple((skill.name, skill.method) for skill in skills) == (

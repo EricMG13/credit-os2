@@ -609,6 +609,77 @@ def test_duplicate_outcome_on_current_attempt_changes_no_state(first: str, secon
     assert after.earlier[-1].late is True and after.earlier[-1].attempt == before.attempt
 
 
+def _trial_is_ready(grid: Any, model: Any) -> bool:
+    return (
+        model.phase == "trial"
+        and len(model.rows) >= 3
+        and all(
+            grid.cell(model, trial_row, trial_column.n).state in ("answered", "stale", "failed")
+            for trial_row in (1, 2, 3)
+            for trial_column in model.columns
+        )
+    )
+
+
+def _apply_edit_step(grid: Any, model: Any, action: str, target: tuple[int, int, bool]) -> Any:
+    row, column, flag = target
+    if action == "replace":
+        sha256 = ORIGINAL_SHA if flag else REPLACEMENT_SHA
+        return grid.replace_file(model, row, grid.File(AMENDMENT, sha256, "public"))
+    if action == "edit":
+        return grid.edit_question(model, column, model.columns[column - 1].rev, REVISED)
+    if action == "queue":
+        return grid.queue(model, [(row, column)], covered=int(flag))
+    if action == "add_file":
+        file = grid.File(AMENDMENT, REPLACEMENT_SHA, "private" if flag else "public")
+        return grid.add_file(model, file, confirmed=flag)
+    if action == "add_question":
+        return grid.add_question(model, REVISED)
+    return grid.raise_label(model)
+
+
+def _apply_attempt_step(grid: Any, model: Any, action: str, target: tuple[int, int, int]) -> Any:
+    row, column, issued = target
+    if action == "answer":
+        reading = grid.Reading(*READING)
+        return grid.answer(model, row, column, attempt=issued, reading=reading)
+    if action == "refuse":
+        return grid.refuse(model, row, column, attempt=issued, code="label")
+    return grid.fail(model, row, column, attempt=issued)
+
+
+def _apply_step(grid: Any, model: Any, step: tuple[str, int, int, bool]) -> Any:
+    action, row_seed, column_seed, flag = step
+    row_count = len(model.rows)
+    if action == "queue" and model.phase == "trial":
+        row_count = min(row_count, 3)
+    row = (row_seed - 1) % row_count + 1
+    column = (column_seed - 1) % len(model.columns) + 1
+    attempt = grid.cell(model, row, column).attempt
+    if action in ("replace", "edit", "queue", "add_file", "add_question", "raise_label"):
+        return _apply_edit_step(grid, model, action, (row, column, flag))
+    if action == "continue_trial":
+        if not _trial_is_ready(grid, model):
+            return model
+        model = grid.continue_trial(model)
+        assert model.phase == "open"
+        return model
+    if attempt is None:
+        return model
+    return _apply_attempt_step(grid, model, action, (row, column, attempt.n if flag else 1))
+
+
+def _assert_answered_cells_match(grid: Any, model: Any) -> None:
+    for current_row in model.rows:
+        for current_column in model.columns:
+            cell = grid.cell(model, current_row.n, current_column.n)
+            if cell.state == "answered":
+                assert cell.attempt is not None
+                assert cell.attempt.row_rev == current_row.rev
+                assert cell.attempt.file_sha256 == current_row.file.sha256
+                assert cell.attempt.column_rev == current_column.rev
+
+
 @given(
     steps=st.lists(
         st.tuples(
@@ -655,58 +726,9 @@ def test_an_answered_cell_always_matches_its_row_and_column(
 
     grid = deploy_workflow.iq.grid
     model = _model(grid, 2, (QUESTION, REVISED))
-    for action, row_seed, column_seed, flag in steps:
-        row_count = len(model.rows)
-        if action == "queue" and model.phase == "trial":
-            row_count = min(row_count, 3)
-        row = (row_seed - 1) % row_count + 1
-        column = (column_seed - 1) % len(model.columns) + 1
-        attempt = grid.cell(model, row, column).attempt
-        if action == "replace":
-            sha256 = ORIGINAL_SHA if flag else REPLACEMENT_SHA
-            model = grid.replace_file(model, row, grid.File(AMENDMENT, sha256, "public"))
-        elif action == "edit":
-            model = grid.edit_question(model, column, model.columns[column - 1].rev, REVISED)
-        elif action == "queue":
-            model = grid.queue(model, [(row, column)], covered=int(flag))
-        elif action == "add_file":
-            file = grid.File(AMENDMENT, REPLACEMENT_SHA, "private" if flag else "public")
-            model = grid.add_file(model, file, confirmed=flag)
-        elif action == "add_question":
-            model = grid.add_question(model, REVISED)
-        elif action == "raise_label":
-            model = grid.raise_label(model)
-        elif action == "continue_trial":
-            if (
-                model.phase == "trial"
-                and len(model.rows) >= 3
-                and all(
-                    grid.cell(model, trial_row, trial_column.n).state
-                    in ("answered", "stale", "failed")
-                    for trial_row in (1, 2, 3)
-                    for trial_column in model.columns
-                )
-            ):
-                model = grid.continue_trial(model)
-                assert model.phase == "open"
-        elif attempt is not None:
-            issued = attempt.n if flag else 1
-            if action == "answer":
-                reading = grid.Reading(*READING)
-                model = grid.answer(model, row, column, attempt=issued, reading=reading)
-            elif action == "refuse":
-                model = grid.refuse(model, row, column, attempt=issued, code="label")
-            else:
-                model = grid.fail(model, row, column, attempt=issued)
-
-        for current_row in model.rows:
-            for current_column in model.columns:
-                cell = grid.cell(model, current_row.n, current_column.n)
-                if cell.state == "answered":
-                    assert cell.attempt is not None
-                    assert cell.attempt.row_rev == current_row.rev
-                    assert cell.attempt.file_sha256 == current_row.file.sha256
-                    assert cell.attempt.column_rev == current_column.rev
+    for step in steps:
+        model = _apply_step(grid, model, step)
+        _assert_answered_cells_match(grid, model)
 
 
 @given(
