@@ -107,23 +107,32 @@ _IMPLIED_END: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }
 
 
-class _Lines(html.parser.HTMLParser):
+class _OpenElements:
+    """The open-element stack with HTML's implied-end rules, each operation linear overall.
+
+    ``html_text`` and ``research.webfetch`` share it, so the two scans cannot drift apart."""
+
     def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
         self.stack: list[tuple[str, bool]] = []
         self.open_names: Counter[str] = Counter()  # open tag name -> count, keeps end tags linear
         self.positions: defaultdict[str, list[int]] = defaultdict(list)  # name -> stack indices
         self.hidden: list[tuple[int, str]] = []  # (stack index, name) of open hidden elements
-        self.skipping = 0
+        self.hidden_depth = 0
 
-    def _break(self, tag: str) -> None:
-        if tag in LINE_TAGS:
-            self.parts.append("\n")
-        elif tag in BLOCK:
-            self.parts.append(" ")
+    def push(self, tag: str, hidden: bool) -> None:
+        self.stack.append((tag, hidden))
+        self.open_names[tag] += 1
+        self.positions[tag].append(len(self.stack) - 1)
+        if hidden:
+            self.hidden.append((len(self.stack) - 1, tag))
+        self.hidden_depth += hidden
 
-    def _close_implied(self, tag: str) -> None:
+    def end(self, tag: str) -> None:
+        """Pop to the nearest open ``tag``; an end tag with no open element is ignored."""
+        if self.open_names[tag]:
+            self._pop_to(tag)
+
+    def close_implied(self, tag: str) -> None:
         """Pop the open elements this start tag ends by HTML's implied-end rules."""
         closes, stops = _IMPLIED_END[tag]
         floor = -1  # stack index of the nearest element the search must not cross
@@ -153,25 +162,33 @@ class _Lines(html.parser.HTMLParser):
             self.positions[name].pop()
             if hidden:
                 self.hidden.pop()
-            self.skipping -= hidden
+            self.hidden_depth -= hidden
             if name == tag:
                 return
 
+
+class _Lines(html.parser.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.open = _OpenElements()
+
+    def _break(self, tag: str) -> None:
+        if tag in LINE_TAGS:
+            self.parts.append("\n")
+        elif tag in BLOCK:
+            self.parts.append(" ")
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _IMPLIED_END:
-            self._close_implied(tag)
+            self.open.close_implied(tag)
         if tag == "body":
             self.handle_endtag("head")  # an unclosed head ends at body
         self._break(tag)
         if tag in VOID:
             return
         hidden = tag in SKIP or any(k == "style" and HIDDEN.search(v or "") for k, v in attrs)
-        self.stack.append((tag, hidden))
-        self.open_names[tag] += 1
-        self.positions[tag].append(len(self.stack) - 1)
-        if hidden:
-            self.hidden.append((len(self.stack) - 1, tag))
-        self.skipping += hidden
+        self.open.push(tag, hidden)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._break(tag)
@@ -180,12 +197,10 @@ class _Lines(html.parser.HTMLParser):
         self._break(tag)
         if tag in VOID:
             return
-        if not self.open_names[tag]:
-            return
-        self._pop_to(tag)
+        self.open.end(tag)
 
     def handle_data(self, data: str) -> None:
-        if not self.skipping:
+        if not self.open.hidden_depth:
             # Newlines inside text are plain whitespace, never a line break.
             self.parts.append(re.sub(r"\s+", " ", data))
 

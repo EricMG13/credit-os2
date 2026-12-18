@@ -3,6 +3,8 @@
 import time
 from datetime import date
 
+import pytest
+
 from deploy_workflow.research import webfetch
 
 HTML = {"Content-Type": "text/html"}
@@ -69,3 +71,17 @@ def test_punycode_charset_is_not_used_and_decodes_in_linear_time() -> None:
 def test_accepted_charset_is_still_honoured() -> None:
     headers = {"Content-Type": "text/plain; charset=windows-1252"}
     assert webfetch._page_text(headers, b"caf\xe9") == "caf\u00e9"
+
+
+@pytest.mark.parametrize(
+    ("opener", "item"),
+    [(b"<span>", b"<p>x"), (b"<div>", b"<li>x"), (b"<div>", b"<td>x")],
+)
+def test_deep_open_stack_then_implied_end_is_linear(opener: bytes, item: bytes) -> None:
+    body = b"<html><body>" + opener * 16_000 + item * 16_000 + b"<p>\nPublished: 2027-01-05\n"
+    started = time.perf_counter()
+    found = webfetch.locate_published(HTML, body)
+    elapsed = time.perf_counter() - started
+    assert found == (date(2027, 1, 5), webfetch.SOURCE_BODY)
+    assert elapsed < 2.0, f"{elapsed:.2f}s"
+

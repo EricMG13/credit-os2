@@ -16,7 +16,6 @@ import ipaddress
 import re
 import socket
 import ssl
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -26,7 +25,7 @@ from typing import Any, Protocol, cast
 from urllib.parse import SplitResult, urljoin, urlsplit
 
 from deploy_workflow.html_text import _ACCEPTED as _ACCEPTED_CODECS
-from deploy_workflow.html_text import _IMPLIED_END
+from deploy_workflow.html_text import _IMPLIED_END, _OpenElements
 from deploy_workflow.research.contracts import ResearchError
 
 MAX_REDIRECTS = 3
@@ -431,30 +430,7 @@ class _VisibleText(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
-        self._open: list[tuple[str, bool]] = []  # (tag, hides what it holds)
-        self._open_names: Counter[str] = Counter()  # keeps unmatched end tags linear
-        self._hidden_depth = 0  # open elements that hide what they hold
-
-    def _pop_to(self, tag: str) -> None:
-        while True:
-            name, hides = self._open.pop()
-            self._open_names[name] -= 1
-            self._hidden_depth -= hides
-            if name == tag:
-                return
-
-    def _close_implied(self, tag: str) -> None:
-        """Pop the open elements this start tag ends by HTML's implied-end rules (the table
-        ``html_text`` uses), never through a hidden element that is not the target."""
-        closes, stops = _IMPLIED_END[tag]
-        outermost = ""
-        for name, hides in reversed(self._open):
-            if name in stops or (hides and name not in closes):
-                break
-            if name in closes:
-                outermost = name
-        if outermost:
-            self._pop_to(outermost)
+        self._open = _OpenElements()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _VOID_TAGS:
@@ -462,7 +438,7 @@ class _VisibleText(HTMLParser):
                 self.parts.append("\n")
             return
         if tag in _IMPLIED_END:
-            self._close_implied(tag)
+            self._open.close_implied(tag)
         named = {key.lower(): value or "" for key, value in attrs}
         hides = (
             tag in _INERT_TAGS
@@ -470,9 +446,7 @@ class _VisibleText(HTMLParser):
             or named.get("aria-hidden", "").lower() == "true"
             or bool(_HIDDEN_STYLE.search(named.get("style", "")))
         )
-        self._open.append((tag, hides))
-        self._open_names[tag] += 1
-        self._hidden_depth += hides
+        self._open.push(tag, hides)
         if tag not in _INLINE_TAGS:
             self.parts.append("\n")
 
@@ -481,13 +455,12 @@ class _VisibleText(HTMLParser):
             self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
-        if self._open_names[tag]:
-            self._pop_to(tag)
+        self._open.end(tag)
         if tag not in _INLINE_TAGS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if not self._hidden_depth:
+        if not self._open.hidden_depth:
             self.parts.append(data)
 
 
