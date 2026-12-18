@@ -136,3 +136,22 @@ def test_states_2_stop_rows_draw_no_amounts() -> None:
     row = _row(text, '| "the cap" (capped), `stopped`')
     assert "past its limit" in row
     assert "Capped" in _row(text, "| Run states set |")
+
+
+def test_module_briefs_do_not_list_chartwithtable() -> None:
+    for name in (
+        "module-credit-a.md",
+        "module-credit-b.md",
+        "module-financials.md",
+        "module-structure.md",
+    ):
+        assert "`ChartWithTable`" not in _layout(name)
+    assert "`DumbbellChart`, `WaterfallChart` and `RangeStripChart`" in _layout(
+        "module-financials.md"
+    )
+    assert "web/src/pages/connected/visuals/charts.tsx" in _layout("module-financials.md")
+    assert "web/src/pages/connected/visuals/charts.tsx" in _layout("module-structure.md")
+    (readme,) = [p for p in LAYOUT.iterdir() if p.name.lower() == "readme.md"]
+    text = readme.read_text(encoding="utf-8")
+    assert "module pages do not import `ChartWithTable` directly" in text
+    assert "`visuals/LimitsVisual.tsx`" in text
