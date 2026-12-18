@@ -69,7 +69,7 @@ _DATE_LABELS = (
 )
 _DATE_LBL_RE = _rc(
     rf"(?i)\b({_DATE_LABELS})\b\s*[:\-]\s*([^\n;)]+?)"
-    rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
+    rf"(?=\b{_DATE_LABELS}\b\s*[:\-]|[;)]|$)"
 )
 _ISSUER_WORD = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
 _BBG_DEAL = (
