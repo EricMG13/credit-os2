@@ -315,8 +315,8 @@ def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
     (docs/rulings/2026-11-25-session-orchestration.md). R2's own scope is `src/` and
     `apps/` only; scanning every other production module follows ICS-1
     (docs/rulings/2026-12-14-interactive-html-credit-snapshot.md: zero generated
-    workbooks). The tests sweep widened the scope (TESTS-Q-003); the owner may restore
-    R2's narrower scope."""
+    workbooks). The owner decided on 2026-12-18 to keep the wider scope (every tracked
+    production module, per ICS-1), with R2's `tools/synthetic_*.py` exemption kept."""
     found = {
         p: workbook_writers((root / p).read_text())
         for p in tracked("*.py", cwd=root)
