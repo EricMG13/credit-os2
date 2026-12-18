@@ -32,31 +32,39 @@ export function SectorRvBanner({
   liveRun: boolean;
   caseKind: string;
 }) {
-  return readiness?.workbooks.map((book) => {
-    const status = workbookStatus(
+  if (!readiness?.workbooks.length) return null;
+  const rows = readiness.workbooks.map((book) => ({
+    book,
+    status: workbookStatus(
       book.classification === "replay_fixture",
       readiness.refresh_configured,
       liveRun && caseKind !== "synthetic",
       liveRun,
-    );
-    return (
-      <Alert key={book.source_name} tone={status.tone} title="Sector relative value">
-        <p>{status.text}</p>
-        <p className="mt-1 wrap-anywhere">{book.source_name}</p>
-        <p className="mt-1 tabular-nums">
-          Observation dates:{" "}
-          {book.observation_dates.length
-            ? book.observation_dates.map((date, index) => (
-                <Fragment key={date}>
-                  {index > 0 && ", "}
-                  <time dateTime={date} className="whitespace-nowrap">
-                    {date}
-                  </time>
-                </Fragment>
-              ))
-            : "Not stated in the workbook."}
-        </p>
-      </Alert>
-    );
-  });
+    ),
+  }));
+  // One banner for all workbooks; it takes the most urgent tone any of them needs.
+  const tone = rows.some((row) => row.status.tone === "warning") ? "warning" : "info";
+  return (
+    <Alert tone={tone} title="Sector relative value">
+      {rows.map(({ book, status }, index) => (
+        <div key={book.source_name} className={index > 0 ? "mt-3" : undefined}>
+          <p>{status.text}</p>
+          <p className="mt-1 wrap-anywhere">{book.source_name}</p>
+          <p className="mt-1 tabular-nums">
+            Observation dates:{" "}
+            {book.observation_dates.length
+              ? book.observation_dates.map((date, dateIndex) => (
+                  <Fragment key={date}>
+                    {dateIndex > 0 && ", "}
+                    <time dateTime={date} className="whitespace-nowrap">
+                      {date}
+                    </time>
+                  </Fragment>
+                ))
+              : "Not stated in the workbook."}
+          </p>
+        </div>
+      ))}
+    </Alert>
+  );
 }

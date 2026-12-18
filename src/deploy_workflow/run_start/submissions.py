@@ -26,7 +26,7 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
+from typing import Any, BinaryIO, Literal, NotRequired, Self, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import (
@@ -93,8 +93,10 @@ from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
     NO_PRIOR,
+    LaunchCostRefused,
     LaunchRefused,
     Prepared,
+    SourceReadRefused,
     _lookup_lines,
     checker,
     prepare,
@@ -171,6 +173,21 @@ class CostRefused(Refused):
     def __init__(self, message: str, public: str = "") -> None:
         super().__init__(message)
         self.public = public
+
+
+class PreparationError(str):
+    """Path-sanitized error with its cost classification retained until the UI projection.
+
+    ``cost_check`` is the source parser's detail alone, or None for a known provider limit.
+    The string value keeps the existing summary and resume error contract.
+    """
+
+    cost_check: str | None
+
+    def __new__(cls, message: str, *, cost_check: str | None = None) -> Self:
+        error = super().__new__(cls, message)
+        error.cost_check = cost_check
+        return error
 
 
 class CapChanged(Refused):
@@ -859,17 +876,23 @@ def _check_carry(root: Path, sid: str, wanted: dict[str, int]) -> tuple[list[str
     return names, kept
 
 
-def _roll_back(layout: Layout, sid: str, made: list[tuple[str, int]]) -> None:
-    """Remove the files this carry created, each only while it still has the size it wrote."""
+def _identity(path: Path) -> tuple[int, int, int, int]:
+    """Device, inode, size and modification time of the regular file at ``path``, as it is now."""
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _roll_back(layout: Layout, sid: str, made: list[tuple[str, tuple[int, int, int, int]]]) -> None:
+    """Remove the files this carry created, each only while it is still the very file it wrote."""
     try:
         root = files_folder(layout, sid)
     except Refused as error:
         log.warning("carry %s: the files could not be rolled back (%s)", sid, error)
         return
-    for stored, size in made:
+    for stored, written in made:
         path = root.joinpath(*stored.split("/"))
         try:
-            if path.is_symlink() or not path.is_file() or path.lstat().st_size != size:
+            if path.is_symlink() or not path.is_file() or _identity(path) != written:
                 continue  # replaced since: no longer this call's file
             remove_file(layout, sid, stored)
         except (Refused, OSError) as error:  # logged; the caller sees the original failure
@@ -965,17 +988,15 @@ def carry(
     # re-checks the limits, and a failure removes only what this call created. A seal landing
     # between two copies leaves the earlier ones in the sealed folder with their records
     # (``before_copy`` wrote them first).
-    made: list[tuple[str, int]] = []
+    made: list[tuple[str, tuple[int, int, int, int]]] = []
     try:
         for name in names:
             _refuse_links(source, name.split("/"))
             with open_regular(source / name, wanted[name]) as handle:
                 try:
+                    stored = add_file(layout, sid, name, handle, wanted[name])
                     made.append(
-                        (
-                            add_file(layout, sid, name, handle, wanted[name]),
-                            wanted[name],
-                        )
+                        (stored, _identity(files_folder(layout, sid).joinpath(*stored.split("/"))))
                     )
                 except _Taken:
                     kept.append("/".join(_parts(name)))
@@ -1042,6 +1063,17 @@ def _without_path(text: str, root: Path) -> str:
     for shown in sorted({str(root), str(root.resolve())}, key=len, reverse=True):
         text = text.replace(shown, _DOCUMENTS)
     return text
+
+
+def _preparation_error(refusal: Exception, files: Path, work: Path) -> str:
+    """Keep the launcher's classification alongside the same path-safe refusal message."""
+    message = _without_path(_without_path(str(refusal), files), work)
+    if isinstance(refusal, LaunchCostRefused):
+        return PreparationError(message)
+    if isinstance(refusal, SourceReadRefused):
+        detail = _without_path(_without_path(refusal.detail, files), work)
+        return PreparationError(message, cost_check=detail)
+    return message
 
 
 def context_bytes(answers: Answers) -> bytes:
@@ -1751,7 +1783,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _without_path(_without_path(str(refusal), files), work)}
+                return {"error": _preparation_error(refusal, files, work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(approval_source_digest, chosen)
             web_lookup_on = (
@@ -2938,8 +2970,7 @@ def _prepare_resume_candidate(
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
-        shown = _without_path(str(err), layout.runs / old_record.id)
-        raise Refused(_without_path(shown, drop)) from err
+        raise Refused(_preparation_error(err, layout.runs / old_record.id, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 
@@ -3195,8 +3226,8 @@ def resume_preview(
         "effort": rec.effort,
         "status": rec.status,
         "reason": rec.reason,
-        "accepted_modules": [h.module_id for h in plan.accepted],
-        "remaining_modules": list(plan.remaining),
+        "accepted_modules": [h.module_id for h in plan.accepted if not is_audit_id(h.module_id)],
+        "remaining_modules": [m for m in plan.remaining if not is_audit_id(m)],
         "ordered_modules": list(plan.ordered),
         "cap": str(plan.cap),
         "cap_ceiling": str(plan.cap_ceiling),

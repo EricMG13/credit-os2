@@ -45,7 +45,10 @@ dd { margin: 0; font-size: .91rem; font-variant-numeric: tabular-nums; overflow-
 .group ul { list-style: none; padding: 0; margin: 0; }
 .group li { border-top: 1px solid var(--line); }
 .decision { display: grid; grid-template-columns: minmax(3.75rem, auto) 1fr auto; gap: 12px; align-items: start; padding: 13px 15px; color: inherit; text-decoration: none; overflow-wrap: anywhere; font-size: .91rem; line-height: 1.35; }
-.decision:hover, .decision[aria-current="true"] { background: var(--pale); }
+.decision:hover { background: var(--pale); }
+.decision[aria-current="true"] { background: white; box-shadow: inset 4px 0 0 var(--blue); font-weight: 600; }
+.queue-note { color: var(--muted); font-size: .8rem; margin: 0 0 8px; }
+.lane-heading b.lane-timed-out { color: #8a3b00; }
 .group li:last-child .decision { border-radius: 0 0 11px 11px; }
 .decision-id { color: var(--blue); font-variant-numeric: tabular-nums; font-weight: 650; }
 .arrow { color: var(--blue); }

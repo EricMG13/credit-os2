@@ -185,3 +185,36 @@ describe("Credit Gauges period-kind routing and interim 9M isolation (C-06)", ()
     expect(foundationGaugeReading(qOnly, "cash").latest?.period).toBe("9M-26");
   });
 });
+
+it("U15-03 gives one collected gauge the row and keeps zero distinct across period kinds", () => {
+  const sparse = entry(
+    "CP-1",
+    [],
+    [
+      sec("Coverage data", 10, "Field|Period|Value|Unit|Basis", [
+        "cash|FY2024 / 2024-09-30|0|US$m|Reported basis",
+        "net leverage|FY2024 / 2024-09-30|Not supplied: cash unavailable.|x|Reported basis",
+        "cash|9M-26|497|US$m|BS",
+      ]),
+    ],
+  );
+  renderModulePage("CP-1", "Financial foundation", sparse);
+  const gauges = () => within(screen.getByRole("region", { name: "Credit gauges" }));
+  const fy = screen.getByRole("radio", { name: "FY" });
+  const quarter = screen.getByRole("radio", { name: "Quarter" });
+  expect(fy).toHaveAttribute("aria-checked", "true");
+  expect(gauges().getByText("$0m", { exact: true })).toBeVisible();
+  expect(gauges().getByText("FY24 · Reported", { exact: true })).toBeVisible();
+  expect(gauges().queryByText("Net leverage", { exact: true })).toBeNull();
+  expect(gauges().queryByText("$497m", { exact: true })).toBeNull();
+  const cash = tileOf("Cash");
+  expect
+    .soft(cash.parentElement, "the sole Cash tile must not occupy one of four tracks")
+    .not.toHaveClass("grid-cols-4");
+
+  fireEvent.click(quarter);
+  expect(quarter).toHaveAttribute("aria-checked", "true");
+  expect(gauges().getByText("$497m", { exact: true })).toBeVisible();
+  expect(gauges().getByText("9M-26", { exact: true })).toBeVisible();
+  expect(gauges().queryByText("$0m", { exact: true })).toBeNull();
+});

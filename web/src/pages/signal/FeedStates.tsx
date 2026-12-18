@@ -102,6 +102,8 @@ export type EmptyContext = {
   /** True when the slice holds no followed topic and no followed issuer (the For you wording). */
   noneFollowed: boolean;
   topics: { id: string; name: string; on: boolean }[];
+  /** The slice's issuers with the page of each; the way into a For you that no topic can fill. */
+  issuers: { id: string; name: string; href: string }[];
   onFollow: (id: string) => void;
 };
 
@@ -111,6 +113,14 @@ type Words = { title: string; hint: string | null };
 function wordsFor(context: EmptyContext): Words {
   if (!context.approved)
     return { title: "No approved sources yet", hint: "Stories appear once a source is approved." };
+  if (context.view === "for-you" && context.noneFollowed && context.topics.length === 0)
+    return {
+      title: "No stories yet",
+      hint:
+        context.issuers.length > 0
+          ? "No topic is listed. Open an issuer below and follow it to fill this view."
+          : "No topic or issuer is listed to follow yet.",
+    };
   if (context.view === "for-you" && context.noneFollowed)
     return {
       title: "Follow a topic to fill this view",
@@ -153,7 +163,17 @@ export function EmptyNote({
 
 export function FeedEmpty({ context }: { context: EmptyContext }) {
   const { title, hint } = wordsFor(context);
-  const follow = context.approved && context.view === "for-you" && context.noneFollowed;
+  const follow =
+    context.approved &&
+    context.view === "for-you" &&
+    context.noneFollowed &&
+    context.topics.length > 0;
+  const browse =
+    context.approved &&
+    context.view === "for-you" &&
+    context.noneFollowed &&
+    context.topics.length === 0 &&
+    context.issuers.length > 0;
   return (
     <EmptyNote title={title} hint={hint}>
       {!context.approved && context.propose !== null ? (
@@ -178,6 +198,15 @@ export function FeedEmpty({ context }: { context: EmptyContext }) {
               }}
             >
               {topic.name}
+            </Button>
+          ))}
+        </EmptyState.Footer>
+      ) : null}
+      {browse ? (
+        <EmptyState.Footer className="flex-wrap justify-center">
+          {context.issuers.map((issuer) => (
+            <Button key={issuer.id} color="secondary" size="md" href={issuer.href}>
+              {issuer.name}
             </Button>
           ))}
         </EmptyState.Footer>

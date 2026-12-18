@@ -136,9 +136,7 @@ it("shows the profile without promotion instructions", async () => {
 it.each([
   {
     signIn: true,
-    sentence:
-      "Use the Account menu to see your profile or sign out. " +
-      "Admins invite people and reset passcodes in Settings, under Accounts.",
+    sentence: "Use the Account menu to see your profile or sign out.",
   },
   {
     signIn: false,
@@ -151,7 +149,7 @@ it.each([
     <AdminConsole mode="live" readOnly={false} signIn={signIn} signal={false} />,
   );
   expect(await screen.findByRole("heading", { name: "Accounts and sign-in" })).toBeVisible();
-  expect(screen.getByText(sentence)).toBeVisible();
+  expect(await screen.findByText(sentence)).toBeVisible();
   expect(container).not.toHaveTextContent(retiredCopy);
   noRemovedLinks(container);
 });

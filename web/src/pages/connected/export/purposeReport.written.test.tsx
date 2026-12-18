@@ -352,3 +352,15 @@ it("states a retained exposure passage as not shown under the hold and keeps its
   expect(screen.getByText(PASSAGES_NOT_SHOWN)).toBeVisible();
   expect(screen.getByRole("cell", { name: "US04010LBB80" })).toBeInTheDocument();
 });
+
+it("U18-07 names the missing holdings exhibit in reader language", () => {
+  const snapshot = portfolio();
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(screen.getByText("Committee action requires more work.")).toBeVisible();
+  expect(screen.getByText("The challenge is that exit depth is untested.")).toBeVisible();
+  expect(container.textContent).not.toContain("Add to the position.");
+  expect(
+    screen.getByText("No reported held positions table is shown in this report."),
+  ).toBeVisible();
+  expect(container.textContent).not.toContain("held-positions");
+});

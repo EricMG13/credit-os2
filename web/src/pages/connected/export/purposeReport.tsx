@@ -1049,7 +1049,7 @@ export function portfolioDecision(
     overview: data.overview,
     charts,
     gap: charts.length ? undefined : "No portfolio limits chart is shown in this report.",
-    missing: data.stop?.whole ? [] : missingTables([["held-positions", holdings]]),
+    missing: data.stop?.whole ? [] : missingTables([["reported held positions", holdings]]),
     exhibits: holdings,
     passages: [
       passageSection("Committee challenge", data.committee, ["Committee challenge"], safe),

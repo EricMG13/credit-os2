@@ -164,7 +164,9 @@ async function awaitFontsReady(page) {
 
 function assertStill(sample, label, reduced) {
   assert.ok(sample.settled && !sample.overflow && sample.frames >= 30, `${label}: bounded sample`);
-  const { changed, membership, styleMutations, svgMutations } = reduced ? sample.afterFirst : sample;
+  const { changed, membership, styleMutations, svgMutations } = reduced
+    ? sample.afterFirst
+    : sample;
   const evidence = { changed, membership, styleMutations, svgMutations };
   assert.equal(
     reduced ? reducedState(sample) : motionState(sample),

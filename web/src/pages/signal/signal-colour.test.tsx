@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { KindDot } from "./parts/KindDot";
-import { show } from "./test-helpers";
+import { chooseFeedOption, show } from "./test-helpers";
 
 const key = () => screen.queryByRole("group", { name: "Key" });
 const swatches = (group: HTMLElement) =>
@@ -126,9 +126,9 @@ describe("the key above a list", () => {
     );
   });
 
-  it("leaves one entry when a kind tab is chosen", () => {
+  it("leaves one entry when a kind is chosen", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "News" }));
+    chooseFeedOption("Kind of story", "News");
     expect(swatches(key() as HTMLElement)).toEqual([["News", "fill-category-4"]]);
   });
 

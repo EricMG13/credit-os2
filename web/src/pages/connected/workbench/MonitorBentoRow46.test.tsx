@@ -124,11 +124,19 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   go(rat, "tab", "Transitions", "Portfolio-weighted rating: SD/RD → D", "No prior");
   non(rat, /computed/i);
   exp(rat, "Ratings & index");
-  expect(rat.getByRole("img", { name: "Composite rating trend" })).toBeVisible();
+  const trend = rat.getByRole("img", { name: "Composite rating trend" });
+  expect(trend).toBeVisible();
+  expect(rat.getByText("Median", { selector: "li" })).toBeVisible();
+  expect(rat.getByText("Portfolio-weighted", { selector: "li" })).toBeVisible();
+  const lines = trend.querySelectorAll("path");
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).not.toHaveAttribute("stroke-dasharray");
+  expect(lines[1]).toHaveAttribute("stroke-dasharray", "4 3");
+  expect(trend).toHaveTextContent(/2026-10-01.*2026-12-01/);
   go(rat, "button", "1M");
   expect(rat.queryByRole("img", { name: "Composite rating trend" })).toBeNull();
   qb(rat, /Expand/);
-  goTab("Rating Averages");
+  goTab("Rating medians");
   rr(/CCC and below/, "6.00x");
   rr(/^B\b/, "B2–––––");
   rr(/^BB\b/, "BB3–––––");
@@ -155,10 +163,10 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   expect(onIssuer).toHaveBeenCalledWith("t2", expect.anything());
   rerender(lens(rows.slice(0, 3), { ratingTransitions: tr() }));
   qb(sec, /Market Δ1M/);
-  vis(sec, /RV Book not loaded — grouped by run sector/);
+  vis(sec, /Grouped by run sector/);
   tc(li("TechRun"), "4.00x");
   goTab("Transitions", "No RV snapshot");
-  go(rat, "tab", "Index Statistics", "RV Book not loaded");
+  go(rat, "tab", "Index Statistics", /Index quotes unavailable/);
   go(mov, "button", /Stored Spread/, "Stored RV history is unavailable");
   rerender(lens([{ key: "empty", taxonomy: { l1: "Tech" }, composite: "B" }], { rvLoaded: true }));
   expect(screen.queryByRole("region", { name: "Sector fundamentals" })).toBeNull();
@@ -171,7 +179,8 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   rerender(lens([...bR, ...kR], { rvLoaded: true }, null, fp));
   go(reg("Sector fundamentals"), "button", /Net Leverage/);
   tc(li(T1), /^Technology–n = 2 \(< 3\)$/);
-  goTab("Rating Averages");
+  go(rat, "tab", "Index Statistics", "No Index Statistics supplied in the loaded RV Book");
+  goTab("Rating medians");
   rr(/^B\b/, "B3–––––");
   non(rat, /350/);
 });
@@ -211,4 +220,138 @@ it("keeps retention availability separate and changes the comparison with the wi
   rerender(lens(rows, { rvLoaded: true, ratingTransitions: history }));
   vis(ratings, /3 downgrades/, "Median composite rating: B2 → B3");
   go(ratings, "button", "1M", /3 unchanged/, "Median composite rating: B3 → B3");
+});
+
+it("uses a median for three comparable B issuers and withholds thin or mixed cohorts", () => {
+  // U13-R01 synthetic fixture. The desk answer is 3.00x (the mean would be 5.00x).
+  const lens = mkLens(vi.fn());
+  const comparable = ["2", "3", "10"].map((value, i) => mr(`b${String(i)}|T||B|15|${value}`));
+  const { rerender } = render(lens(comparable));
+  const ratings = reg("Ratings & index");
+  go(ratings, "tab", "Rating medians");
+  const bucketRow = () => {
+    const table = ratings.getByRole("table", { name: "Rating medians" });
+    return within(table).getByRole("row", { name: /^B\b/ });
+  };
+  tc(bucketRow(), "B33.00x");
+  rerender(lens(comparable.slice(0, 2)));
+  tc(bucketRow(), "B2–––––");
+  const mixed = ["2", "3", "10"].map((value, i) => ({
+    ...comparable[i],
+    cp1: {
+      ratio: { net_debt_to_ebitda: cv(value, "x", grain("multiple", `202${String(i + 3)}-Q4`)) },
+    },
+  }));
+  rerender(lens(mixed));
+  tc(bucketRow(), "B3–––––");
+});
+
+it("centers a flat rating chart and breaks its line across a missing period", () => {
+  // U13-R02 synthetic fixture, with three BB- observations in the 3M window.
+  const lens = mkLens(vi.fn());
+  const points = ["09-30", "10-31", "11-30"].map((date) => ({
+    date: `2026-${date}`,
+    medianRank: 13,
+  }));
+  const flat = { ...tr(), hasComparison: true, window: "3M", trendPoints: points };
+  const { rerender } = render(lens(rows, { ratingTransitions: flat }));
+  const ratings = reg("Ratings & index");
+  go(ratings, "tab", "Transitions");
+  fireEvent.click(ratings.getByRole("button", { name: "Expand Ratings & index" }));
+  const chart = ratings.getByRole("img", { name: "Composite rating trend" });
+  expect(within(chart).getAllByText("BB-")).toHaveLength(1);
+  expect(chart.querySelector("path")).toHaveAttribute("d", "M42.0,53.0 L182.3,53.0 L318.0,53.0");
+  const trendPoints = points.map((point, i) => ({ ...point, medianRank: i === 1 ? null : 13 }));
+  const window = { ...flat, trendPoints };
+  const ratingTransitions = { historyRetained: true, windows: { "3M": window } };
+  rerender(lens(rows, { ratingTransitions }));
+  const broken = ratings.getByRole("img", { name: "Composite rating trend" }).querySelector("path");
+  expect(broken).toHaveAttribute(
+    "d",
+    expect.stringMatching(/^M42\.0,53\.0[^L]* M318\.0,53\.0[^L]*$/),
+  );
+});
+
+it("identifies index quotes and units and distinguishes both empty states", () => {
+  const lens = mkLens(vi.fn());
+  const indexStatistics = [
+    { indexName: "US HY", currency: "USD", avgPrice: "98.5", ytm: "7.2", dm3y: "350" },
+  ];
+  const { rerender } = render(lens(rows, { rvLoaded: true, indexStatistics }));
+  const ratings = reg("Ratings & index");
+  go(ratings, "tab", "Index Statistics");
+  tc(ratings.getByRole("table", { name: "Index statistics" }), /US HY.*USD.*98\.5.*7\.2%.*350bps/);
+  const indexCaption = ratings.getByText(/Index quotes/);
+  expect(indexCaption).toHaveTextContent(/percent|%/);
+  expect(indexCaption).toHaveTextContent(/basis points|bps/);
+  expect(ratings.getByRole("tabpanel", { name: "Index Statistics" })).not.toHaveTextContent(
+    /composite|median/i,
+  );
+  expect(ratings.queryByText(/Composite scale/)).toBeNull();
+  rerender(lens(rows, { rvLoaded: true }));
+  vis(ratings, "No Index Statistics supplied in the loaded RV Book");
+  rerender(lens(rows));
+  expect(ratings.getByText(/Index quotes unavailable/)).toBeVisible();
+});
+
+it("draws signed sector medians proportionally from a shared zero", () => {
+  // U13-M03 synthetic USD cohorts; all three observations per sector match on basis.
+  const sectors = [
+    ["Positive", "+4", "50%", "50%"],
+    ["Negative", "-2", "25%", "25%"],
+    ["Small", "+0.05", "50%", "0.625%"],
+    ["Zero", "0", "", "0%"],
+  ] as const;
+  const marketRows = sectors.flatMap(([sector, value]) =>
+    m3(sector, () => ({
+      runState: "Delivered",
+      taxonomy: { l1: sector },
+      currency: "USD",
+      rv: { Δ1M: value },
+      cp1: cp("4", "20"),
+    })),
+  );
+  const lens = mkLens(vi.fn());
+  render(lens(marketRows, { rvLoaded: true }));
+  const panel = reg("Sector fundamentals");
+  go(panel, "button", /Market Δ1M/);
+  for (const [sector, , left, width] of sectors) {
+    const track = panel.getByText(sector).parentElement?.querySelector("[aria-hidden=true]");
+    const fill = track?.querySelector<HTMLElement>("span[style*='width']");
+    expect(fill?.style.width).toBe(width);
+    if (left) expect(fill?.style.left).toBe(left);
+  }
+  expect(panel.getByText("Zero", { selector: "li > span:first-child" })).toBeVisible();
+  expect(panel.getByText("Zero baseline")).toBeVisible();
+  go(panel, "button", /EBITDA/);
+  expect(panel.getAllByText(/EBITDA Margin/i)).toHaveLength(1);
+});
+
+it("ranks largest absolute price and spread changes and names the published DM basis", () => {
+  const lens = mkLens(vi.fn());
+  render(lens(rows, { rvLoaded: true }));
+  const movers = reg("Biggest movers");
+  const price = within(movers.getByRole("table", { name: "Workbook Price Movers" }));
+  for (const name of ["Δ1W (pts)", "Δ1M (pts)", "ΔYTD (pts)"]) {
+    expect(price.getByRole("columnheader", { name })).toBeVisible();
+  }
+  const [first] = price.getAllByRole("row").slice(1);
+  expect(first).toHaveTextContent(/Tech Two.*\(2\.5 pts\).*\(3\.0 pts\)/);
+  expect(price.getByText("I t1").closest("tr")).toHaveTextContent("1.5 pts");
+
+  go(movers, "button", "Stored Spread Movers");
+  const spread = within(movers.getByRole("table", { name: "Stored Spread Movers" }));
+  for (const name of ["Δ DM 1W (bps)", "Δ DM 1M (bps)", "Δ OAS 1M (bps)"]) {
+    expect(spread.getByRole("columnheader", { name })).toBeVisible();
+  }
+  const [topSpread, nextSpread] = spread.getAllByRole("row").slice(1);
+  expect(topSpread).toHaveTextContent(/SmallFirst.*\(40bps\)/);
+  expect(nextSpread).toHaveTextContent(/BP.*\(25bps\)/);
+  non(spread, "YtdOnly", "Bad");
+
+  go(movers, "button", "Published Run Changes");
+  vis(movers, "18bps (2026-11-15)", "No RV (2026-11-10)");
+  expect(
+    movers.getByRole("columnheader", { name: "DM change since run date (bps)" }),
+  ).toBeVisible();
 });

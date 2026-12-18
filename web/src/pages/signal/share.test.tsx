@@ -50,7 +50,9 @@ describe("Share to group", () => {
     show(FEED);
     fireEvent.click(shareButton(CORVANE));
     fireEvent.click(within(dialog()).getByRole("button", { name: /Group/ }));
-    const names = screen.getAllByRole("option").map((o) => o.textContent);
+    const names = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
     expect(names).toEqual(["Leveraged credit", "Shipping desk"]);
   });
 

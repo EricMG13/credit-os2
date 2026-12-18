@@ -37,6 +37,19 @@ const PALETTE_GROUPS: readonly PaletteGroup[] = [
   "Evidence",
 ];
 
+const SEARCH_TYPES: Record<PaletteGroup, string> = {
+  Destinations: "destinations",
+  Actions: "destinations",
+  Issuers: "issuers",
+  Watchlists: "watchlists",
+  "Saved Views": "saved views",
+  Coverage: "Coverage tools",
+  Channels: "Signal channels",
+  Signal: "Signal headlines",
+  Evidence: "destinations",
+};
+const SEARCH_LIST = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
 /** Platform modifier key label, detected once: `⌘` on Apple platforms, `Ctrl` elsewhere. */
 const detectModKey = (): string => {
   if (typeof navigator === "undefined") return "Ctrl";
@@ -104,6 +117,7 @@ type Props = {
 export function CommandPalette({ open, onClose, items, notice, onSelect, triggerRef }: Props) {
   const headingId = useId();
   const listId = useId();
+  const searchDescriptionId = `${listId}-search-description`;
   const highlightId = useId();
   const reduceMotion = useReducedMotionConfig();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -125,30 +139,20 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
     const found = items.filter((item) => matches(item, query));
     return PALETTE_GROUPS.flatMap((group) => found.filter((item) => item.group === group));
   }, [items, query]);
-  const hasIssuers = useMemo(() => items.some((item) => item.group === "Issuers"), [items]);
-  const hasExtended = useMemo(
-    () =>
-      items.some(
-        (item) =>
-          item.group === "Watchlists" ||
-          item.group === "Coverage" ||
-          item.group === "Signal" ||
-          item.group === "Evidence",
-      ),
-    [items],
-  );
-  const destinationLabels = useMemo(
-    () =>
-      items
-        .filter((item) => item.group === "Destinations")
-        .slice(0, 3)
-        .map((item) => item.label),
-    [items],
-  );
-  const placeholder =
-    destinationLabels.length > 0
-      ? `Jump to ${destinationLabels.join(", ")}${hasIssuers ? ", or issuer" : ""}...`
-      : "Jump to a destination...";
+  const searchTypes = useMemo(() => {
+    const groups = new Set(items.map((item) => item.group));
+    const types = PALETTE_GROUPS.filter((group) => groups.has(group)).map(
+      (group) => SEARCH_TYPES[group],
+    );
+    return [...new Set(types)];
+  }, [items]);
+  const additionalTypes = searchTypes.slice(3);
+  const visibleTypes =
+    additionalTypes.length > 0 ? [...searchTypes.slice(0, 3), "more"] : searchTypes;
+  const searchLabel = visibleTypes.length ? `Search ${SEARCH_LIST.format(visibleTypes)}` : "Search";
+  const searchDescription = additionalTypes.length
+    ? `Also search ${SEARCH_LIST.format(additionalTypes)}.`
+    : undefined;
   const hasResults = open && filtered.length > 0;
   const clampedIndex = hasResults ? Math.min(activeIndex, filtered.length - 1) : -1;
   const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
@@ -232,6 +236,11 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
         <h2 id={headingId} className="sr-only">
           Command palette
         </h2>
+        {searchDescription && (
+          <span id={searchDescriptionId} hidden>
+            {searchDescription}
+          </span>
+        )}
         <div className="cs-palette-search flex items-center gap-2.5 border-b border-[var(--cs-border)] px-3.5 py-3">
           <SearchLg aria-hidden className="size-4 shrink-0 text-[var(--cs-ink-muted)]" />
           <input
@@ -241,14 +250,9 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
             aria-expanded={hasResults}
             aria-controls={hasResults ? listId : undefined}
             aria-activedescendant={clampedIndex >= 0 ? optionId(clampedIndex) : undefined}
-            aria-label={
-              hasExtended
-                ? "Search issuers, watchlists, metrics, or destinations"
-                : hasIssuers
-                  ? "Search destinations and issuers"
-                  : "Search destinations"
-            }
-            placeholder={placeholder}
+            aria-label={searchLabel}
+            aria-describedby={searchDescription ? searchDescriptionId : undefined}
+            placeholder={searchLabel}
             value={query}
             onChange={(event) => {
               setQuery(event.currentTarget.value);

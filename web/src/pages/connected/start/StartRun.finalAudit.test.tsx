@@ -720,13 +720,13 @@ describe("a refused repeat of a Submit whose reply was lost", () => {
     await filledDocuments();
     await purpose();
     await reviewAndApprove();
-    const send = async () => {
+    const send = async (action: string) => {
       fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
+      fireEvent.click(await screen.findByRole("button", { name: action }));
     };
-    await send();
+    await send("Start no-cost test");
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot tell whether the run");
-    await send();
+    await send("Retry no-cost test");
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent.toLowerCase()).toContain(error.toLowerCase());
     });

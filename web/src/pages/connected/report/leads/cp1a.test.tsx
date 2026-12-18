@@ -287,59 +287,59 @@ function businessWithMix(rows: string[][]) {
   return made;
 }
 
+const RECONCILED_MIX = [
+  [
+    "Power & Control",
+    "USD 3,941 million; prior USD 3,316 million",
+    "FY2024; FY2023",
+    "Documentary Fact",
+    "Includes acquisitions",
+    "Filing p.164",
+  ],
+  [
+    "Airframe",
+    "USD 3,809 million; prior USD 3,094 million",
+    "FY2024; FY2023",
+    "Documentary Fact",
+    "Includes acquisitions",
+    "Filing p.164",
+  ],
+  [
+    "Non-aviation",
+    "USD 190 million; prior USD 175 million",
+    "FY2024; FY2023",
+    "Documentary Fact",
+    "",
+    "Filing p.164",
+  ],
+  [
+    "Consolidated",
+    "USD 7,940 million; prior USD 6,585 million",
+    "FY2024; FY2023",
+    "Documentary Fact",
+    "",
+    "Filing p.164",
+  ],
+  [
+    "Commercial aftermarket / OEM / defense / non-aerospace",
+    "Approximately 31% / 27% / 40% / 2%",
+    "FY2024",
+    "Management estimates",
+    "",
+    "Filing p.9",
+  ],
+  [
+    "Proprietary / total aftermarket",
+    "Approximately 55% / 45%",
+    "FY2024",
+    "Management estimates",
+    "Overlapping lenses",
+    "Filing p.4",
+  ],
+];
+
 it("shows reconciled segment and end-market rings, calculations and source addresses from the latest year", () => {
-  const show = leadProps(
-    businessWithMix([
-      [
-        "Power & Control",
-        "USD 3,941 million; prior USD 3,316 million",
-        "FY2024; FY2023",
-        "Documentary Fact",
-        "Includes acquisitions",
-        "Filing p.164",
-      ],
-      [
-        "Airframe",
-        "USD 3,809 million; prior USD 3,094 million",
-        "FY2024; FY2023",
-        "Documentary Fact",
-        "Includes acquisitions",
-        "Filing p.164",
-      ],
-      [
-        "Non-aviation",
-        "USD 190 million; prior USD 175 million",
-        "FY2024; FY2023",
-        "Documentary Fact",
-        "",
-        "Filing p.164",
-      ],
-      [
-        "Consolidated",
-        "USD 7,940 million; prior USD 6,585 million",
-        "FY2024; FY2023",
-        "Documentary Fact",
-        "",
-        "Filing p.164",
-      ],
-      [
-        "Commercial aftermarket / OEM / defense / non-aerospace",
-        "Approximately 31% / 27% / 40% / 2%",
-        "FY2024",
-        "Management estimates",
-        "",
-        "Filing p.9",
-      ],
-      [
-        "Proprietary / total aftermarket",
-        "Approximately 55% / 45%",
-        "FY2024",
-        "Management estimates",
-        "Overlapping lenses",
-        "Filing p.4",
-      ],
-    ]),
-  );
+  const show = leadProps(businessWithMix(RECONCILED_MIX));
   render(<BusinessFixture {...show} />);
   const tile = within(regionNamed("Revenue mix")); // G-6
   expect(tile.getByText("$7,940m")).toBeVisible();
@@ -389,6 +389,35 @@ it("keeps cross-currency parts and incomplete buckets out of the rings", () => {
   expect(mix.querySelectorAll("circle")).toHaveLength(0);
   expect(mix).not.toHaveTextContent("YoY");
   expect(within(mix).getByText("$100m")).toBeVisible();
+});
+
+it("U15-04 renders the reconciled segment growth on one labelled comparison chart", () => {
+  const input = businessWithMix(RECONCILED_MIX);
+  const digest = "a".repeat(64);
+  input.output.sha256 = digest;
+  render(modulePage(input, "CP-1A", "Business & governance"));
+  const mix = within(regionNamed("Revenue mix"));
+  expect(mix.getByText("$7,940m")).toBeVisible();
+  expect(mix.getByText("+20.6% YoY")).toBeVisible();
+  const growth = within(mix.getByRole("region", { name: "Segment revenue growth" }));
+  for (const [name, written, line] of [
+    ["Power & Control", "+18.8% YoY", 72],
+    ["Airframe", "+23.1% YoY", 73],
+    ["Non-aviation", "+8.6% YoY", 74],
+  ] as const) {
+    expect(growth.getByText(written, { exact: true })).toBeVisible();
+    expect(growth.getByRole("link", { name: `Source for ${name} revenue growth` })).toHaveAttribute(
+      "href",
+      `/report/run#evidence/run%2FCP-1A~${digest}-${String(line)}`,
+    );
+  }
+  const name = /segment revenue growth.*(?:percent|%)/iu;
+  const charts = [
+    ...growth.queryAllByRole("img", { name }),
+    ...growth.queryAllByRole("figure", { name }),
+  ];
+  expect(charts).toHaveLength(1);
+  expect(charts[0]).toBeVisible();
 });
 
 it("keeps fiscal end dates comparable and qualifiers visible, while refusing a second whole", () => {

@@ -24,3 +24,15 @@ it("failed read renders progress gap with no 'Spend is not known'", async () => 
   await screen.findByText("Progress is not known while this run cannot be read.");
   expect(container.textContent).not.toContain("Spend is not known");
 });
+
+it("U20-07 reports an unreadable first response without mounting empty progress tiles", async () => {
+  failing();
+  render(<RunProgress id="r1" mode="live" />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The run could not be loaded");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(screen.queryByRole("status", { name: /^Run progress unknown$/u })).toBeNull();
+  expect(screen.queryByLabelText("Pipeline, loading")).toBeNull();
+  expect(screen.queryByLabelText("Activity, loading")).toBeNull();
+  expect(screen.queryByText("Spend is not known.")).toBeNull();
+});

@@ -775,6 +775,7 @@ const deltaSlots: readonly ModuleSlot[] = [
         const items = bridges(lead.entry);
         if (!items.length) return null;
         const reconciled = items.filter((item) => item.kind === "bridge");
+        const showReasons = reconciled.length > 0 || items.length === 1;
         return {
           sectionLines: slotSections(
             lead.entry,
@@ -783,6 +784,11 @@ const deltaSlots: readonly ModuleSlot[] = [
           indicator: reconciled.length ? undefined : "gap",
           content: (
             <div className="grid gap-6">
+              {!showReasons && (
+                <p className="text-small text-text-secondary">
+                  No reconciled variance bridge is available.
+                </p>
+              )}
               {items.map((bridge) =>
                 bridge.kind === "bridge" ? (
                   <div key={bridge.line} data-trace-item className="grid min-w-0 gap-2">
@@ -803,7 +809,12 @@ const deltaSlots: readonly ModuleSlot[] = [
                     key={bridge.line}
                     className="flex items-start justify-between gap-2"
                   >
-                    <span>–</span>
+                    <div className="min-w-0">
+                      <h4 className="text-small font-medium">{bridge.title}</h4>
+                      {showReasons && (
+                        <p className="text-small text-text-secondary">{bridge.message}</p>
+                      )}
+                    </div>
                     <PublishedSource
                       href={evidencePath(lead.run.folder, lead.entry, bridge.line)}
                       name={bridge.title}

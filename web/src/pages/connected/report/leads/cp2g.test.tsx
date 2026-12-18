@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
+import { EvidenceGaps } from "../EvidenceGaps";
 import { Modules } from "../Modules";
 import { PublishedTraceProvider } from "../PublishedTrace";
 import { ForwardLead, leadPath } from "./cp2g";
@@ -203,6 +204,50 @@ it("shows a saved output's assumptions and exact source when it has no linked mo
   );
 });
 
+function forwardWithoutInputs() {
+  return markdownHandoff("CP-2G", "## Findings\n### Bottom line\nNeutral.", {
+    id: "run/b.md",
+    href: "downloads/run/b/CP-2G.md",
+    sha256: "b".repeat(64),
+  });
+}
+
+it("U15-12 replaces wholly uncollected forecast cards with a route to Forecast", () => {
+  const selected = forwardWithoutInputs();
+  open([selected], []);
+  expect(screen.getByText("Neutral.", { exact: true })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open full Forecast tab" })).toHaveAttribute(
+    "href",
+    "#forecast",
+  );
+  expect(
+    screen.queryAllByRole("region", {
+      name: /^(Assumptions by case|Forecast grid|Sources and uses|What breaks, and when)$/,
+    }),
+  ).toHaveLength(0);
+});
+
+it("U15-12 accounts for the uncollected model once in Evidence", () => {
+  const selected = forwardWithoutInputs();
+  const gaps = (models: Model[]) => (
+    <EvidenceGaps
+      run={run}
+      entries={[selected]}
+      module="CP-2G"
+      snapshot={snapshot}
+      view={view([selected], models)}
+    />
+  );
+  const { rerender } = render(gaps([model(selected)]));
+  expect(screen.queryByRole("rowheader", { name: "Model: not in this run" })).toBeNull();
+
+  rerender(gaps([]));
+  const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  const row = ledger.getByRole("row", { name: /Model: not in this run/ });
+  expect(within(row).getByRole("rowheader", { name: "Model: not in this run" })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "Forward credit model" })).toBeVisible();
+});
+
 it("keeps the statement and assumptions unchanged when the unavailable upside chip is pressed", () => {
   const selected = output("a", undefined, true);
   open([selected], [model(selected, "100", false)]);
@@ -368,4 +413,10 @@ it("D-03: renders Net leverage by case parity, canonical Forecast cross-link, ke
   const assumptionsRegion = screen.getByRole("region", { name: "Assumptions by case table" });
   expect(assumptionsRegion).toHaveAttribute("tabindex", "0");
   expect(assumptionsRegion.className).toContain("overflow-x-auto");
+});
+
+it("accounts for the forward model in a handoff-only Evidence view", () => {
+  render(<EvidenceGaps run={run} entries={[forwardWithoutInputs()]} module="CP-2G" />);
+  const ledger = within(screen.getByRole("table", { name: "Recorded gaps" }));
+  expect(ledger.getAllByRole("rowheader", { name: "Model: not in this run" })).toHaveLength(1);
 });

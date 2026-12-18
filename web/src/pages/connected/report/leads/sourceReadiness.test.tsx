@@ -588,3 +588,79 @@ describe("SourceReadinessLead", () => {
     expect(card).toHaveClass("col-span-12");
   });
 });
+
+it("U15-01 keeps the readiness matrix ahead of its supporting Evidence", () => {
+  const trace = section(
+    "T6 evidence trace",
+    40,
+    table(
+      41,
+      ["Claim", "Material conclusion and lineage", "Exact evidence or located content", "Source"],
+      [
+        [
+          "C6",
+          "Principal amounts conflict. Conflicting.",
+          "Filed amount 1,699; sheet amount 3,544.",
+          "Filing p.59",
+        ],
+      ],
+    ),
+  );
+  lead(
+    readiness([...FIVE, ["Segments", "Mostly ready", "Thin."]], HEADERS, [
+      section(
+        "T1 Input gate",
+        20,
+        table(
+          21,
+          ["Gate field", "Resolved input", "Readiness boundary", "Source"],
+          [
+            [
+              "Objective and profile",
+              "Public deep credit assessment",
+              "`READY_WITH_LIMITATIONS` for the objective overall.",
+              "annual report, page 1",
+            ],
+          ],
+        ),
+      ),
+      trace,
+    ]),
+  );
+  const [overall, byArea, evidence] = ["overall", "readiness", "source-evidence"].map((id) =>
+    document.getElementById(`module-slot-${id}`)?.closest("[data-bento-card]"),
+  );
+  if (!overall || !byArea || !(evidence instanceof HTMLElement))
+    throw new Error("Missing a populated readiness slot");
+  expect(overall.compareDocumentPosition(byArea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(byArea.compareDocumentPosition(evidence) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    within(regionNamed("Overall source readiness")).getByText("Ready with limitations"),
+  ).toBeVisible();
+  for (const [area, state] of [
+    ["Earnings delta", "Ready with limitations"],
+    ["Peer benchmark", "Conditional"],
+    ["Acquisition financing", "Blocked"],
+    ["Committee decision", "Not ready"],
+    ["Segments", "Mostly ready"],
+  ] as const) {
+    expect(within(rowOf(area)).getByText(state, { exact: true })).toBeVisible();
+  }
+  expect(
+    within(rowOf("Peer benchmark")).getByRole("link", { name: "Source for Peer benchmark" }),
+  ).toHaveAttribute("href", "/report/run#evidence/run%2FCP-0~hash-CP-0-13");
+  expect(within(evidence).getByText("Filed amount 1,699; sheet amount 3,544.")).toBeVisible();
+  expect(within(evidence).queryByText("Filing p.59")).toBeNull();
+  // With dense packing a six-column Evidence tile can fit beside a four- or three-column
+  // Overall tile in row one, above the intervening full-row matrix. JSDOM does not lay out CSS.
+  const grid = byArea.parentElement;
+  const canBackfill =
+    grid === overall.parentElement &&
+    grid === evidence.parentElement &&
+    grid?.classList.contains("[grid-auto-flow:row_dense]") &&
+    (overall.classList.contains("col-span-4") ||
+      overall.classList.contains("min-[1280px]:col-span-3")) &&
+    byArea.classList.contains("col-span-12") &&
+    evidence.classList.contains("lg:col-span-6");
+  expect(canBackfill, "Evidence can backfill the row above the readiness matrix").toBe(false);
+});

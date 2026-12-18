@@ -1,7 +1,7 @@
-// Whole-branch findings L4 and I1: the feed's kind tabs and Settings' section tabs each have a tab
-// panel the selected tab's aria-controls names, and an issue's data id is not a DOM id.
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { show } from "./test-helpers";
+// Whole-branch findings L4 and I1: each feed kind control and Settings tab identifies its
+// results region, and an issue's data id is not a DOM id.
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { chooseFeedOption, show } from "./test-helpers";
 
 const selected = () => {
   const tab = screen.getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true");
@@ -18,36 +18,39 @@ function panelOf(tab: HTMLElement): HTMLElement {
   return panel;
 }
 
-describe("the feed's kind tabs have a panel", () => {
-  it("holds the filtered list in the panel the selected tab names", () => {
+const kind = () => screen.getByRole("combobox", { name: "Kind of story" });
+const results = () => {
+  const region = screen.getByRole("region", { name: "Feed results" });
+  expect(region.id).not.toBe("");
+  expect(kind()).toHaveAttribute("aria-controls", region.id);
+  return within(region);
+};
+
+describe("the feed kind control names its results region", () => {
+  it("holds the filtered stories in the region the control identifies", () => {
     show("/signal/main/feed/for-you");
-    const panel = within(panelOf(selected()));
-    expect(panel.getAllByRole("article").length).toBeGreaterThan(0);
+    expect(results().getAllByRole("article").length).toBeGreaterThan(0);
   });
 
-  it("follows the selection: the Regulatory cases panel holds only regulator stories, and is the one named", () => {
+  it("shows only regulator stories in that region after choosing Regulatory cases", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
-    const tab = selected();
-    expect(tab).toHaveTextContent("Regulatory cases");
-    const panel = within(panelOf(tab));
+    chooseFeedOption("Kind of story", "Regulatory cases");
+    expect(kind()).toHaveDisplayValue("Regulatory cases");
+    const panel = results();
     expect(panel.getByRole("heading", { level: 2, name: /Tessaly Telecom/ })).toBeInTheDocument();
     expect(panel.queryByRole("heading", { level: 2, name: /Corvane/ })).toBeNull();
   });
 
-  it("holds the no-match and empty states too, so every state sits in the named panel", () => {
+  it("holds the no-match and empty states in the same named region", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "Research" }));
-    expect(
-      within(panelOf(selected())).getByRole("heading", { name: "No stories of this kind here" }),
-    ).toBeInTheDocument();
+    chooseFeedOption("Kind of story", "Research");
+    expect(results().getByRole("heading", { name: "No stories of this kind here" })).toBeVisible();
   });
 
-  it("leaves the search field and the tab list outside the panel", () => {
+  it("leaves the search and kind controls outside the results region", () => {
     show("/signal/main/feed/for-you");
-    const panel = panelOf(selected());
-    expect(within(panel).queryByRole("textbox", { name: "Search stories" })).toBeNull();
-    expect(within(panel).queryByRole("tablist")).toBeNull();
+    expect(results().queryByRole("textbox", { name: "Search stories" })).toBeNull();
+    expect(results().queryByRole("combobox", { name: "Kind of story" })).toBeNull();
   });
 });
 

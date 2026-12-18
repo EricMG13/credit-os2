@@ -1,5 +1,6 @@
 import { displayColumns } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
+import { entryOf } from "../overview/read";
 import { leadTests } from "./bullet";
 import { covenantBaskets } from "./covenantBaskets";
 import { CovenantLadder, reportedMark } from "./covenantLadder";
@@ -9,9 +10,9 @@ import { chartGapTile } from "./kit/chartGap";
 import { datedSlot, slotPassages } from "./kit/slotContent";
 import { tableUnder } from "./kit/tables";
 import { LeadFigure, Trace } from "./parts";
-import { chartOf, drawsNothing, leadHref, sectionParagraphs } from "./read";
+import { chartOf, drawsNothing, leadHref, mapOf, sectionParagraphs } from "./read";
 import { entityChain, type EntityLink, type SkippedLink } from "./structureCardData";
-import { saidText, type Said } from "./validationData";
+import { saidText, SUPPORT_MAP, type Said } from "./validationData";
 import { Button } from "@/components/base/buttons/button";
 import { MissingMark, MissingValue } from "@/components/gap/MissingValue";
 import { StatusChip } from "@/components/kit/StatusChip";
@@ -179,6 +180,14 @@ function EntityChain({
 }
 
 const LINK = "min-h-8 max-[480px]:min-h-11 self-start";
+const SUPPORT_HEADING = `Map: ${SUPPORT_MAP}`;
+
+function hasSupportMap(view: LeadProps["view"]) {
+  const validation = entryOf(view, "CP-5");
+  if (!validation || drawsNothing(validation)) return false;
+  const map = mapOf(validation, SUPPORT_MAP);
+  return map.state === "ready" && tableUnder(validation, SUPPORT_HEADING)?.line === map.line;
+}
 
 /**
  * The one Structure card (G-13): the entity chain from both maps, this module's own Capital
@@ -229,9 +238,16 @@ function structure(lead: LeadProps): ModuleSlotContent | null {
           <Button href="#modules/CP-1" color="link-gray" size="sm" className={LINK}>
             Capital structure ladder on Financial foundation
           </Button>
-          <Button href="#modules/CP-5" color="link-gray" size="sm" className={LINK}>
-            Map: support and contradiction
-          </Button>
+          {hasSupportMap(lead.view) && (
+            <Button
+              href="#modules/CP-5/section/support-map"
+              color="link-gray"
+              size="sm"
+              className={LINK}
+            >
+              {SUPPORT_HEADING}
+            </Button>
+          )}
         </div>
       </div>
     ),

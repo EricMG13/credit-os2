@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell01, CheckDone01, PlayCircle, Signal01 } from "@untitledui/icons";
+import { Bell01, CheckDone01, PlayCircle } from "@untitledui/icons";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -13,6 +13,7 @@ import {
 } from "../pages/connected/api";
 import { readCompletedReports, type CompletedReport } from "../pages/connected/runActivityParts";
 import { stamp } from "../pages/connected/runFigures";
+import { TextLink } from "../pages/run/TextLink";
 import { CleanEmptyState, CleanErrorState } from "./Limitations";
 import {
   getScreenNotifications,
@@ -519,19 +520,6 @@ export function NotificationsBell({
             </SlideoutMenu.Header>
 
             <SlideoutMenu.Content className="py-4">
-              {signal && (
-                <a
-                  href="/signal"
-                  className="cs-ops-card-accent flex items-center justify-between gap-3 no-underline"
-                >
-                  <span className="flex items-center gap-2.5 text-small font-semibold text-[var(--cs-accent)]">
-                    <Signal01 aria-hidden className="size-4 shrink-0" />
-                    <span>Open Signal unread feed</span>
-                  </span>
-                  <span className="text-caption text-[var(--cs-ink-secondary)]">Market feed</span>
-                </a>
-              )}
-
               {error && (
                 <CleanErrorState
                   title="Could not load run notifications"
@@ -556,6 +544,7 @@ export function NotificationsBell({
               <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
+                !loading &&
                 screensError === null &&
                 screensRead === "done" &&
                 activity &&
@@ -566,7 +555,6 @@ export function NotificationsBell({
                     icon={PlayCircle}
                     title="All caught up"
                     description="No saved-screen alerts, and no active or recently ended runs, are listed right now."
-                    action={{ label: "Open Run activity", href: "/runs" }}
                   />
                 )}
 
@@ -599,13 +587,17 @@ export function NotificationsBell({
               />
             </SlideoutMenu.Content>
 
-            <SlideoutMenu.Footer className="flex items-center justify-between gap-3">
-              <a
-                href="/runs"
-                className="text-small font-semibold text-[var(--cs-accent)] no-underline hover:underline"
-              >
-                Open Run activity
-              </a>
+            <SlideoutMenu.Footer className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <TextLink href="/runs" className="min-h-8">
+                  Open Run activity
+                </TextLink>
+                {signal && (
+                  <TextLink href="/signal" className="min-h-8">
+                    Open Signal
+                  </TextLink>
+                )}
+              </div>
               <Button size="sm" color="secondary" onPress={close}>
                 Close
               </Button>

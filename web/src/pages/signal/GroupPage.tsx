@@ -61,7 +61,11 @@ function ThreadForm({
     <FormDialog
       open={kind !== null}
       title={kind === "story" ? "Attach a story" : "New thread"}
-      intro={`It starts a thread in ${group.name}, or joins the thread the story already has there.`}
+      intro={
+        kind === "story"
+          ? `It starts a thread in ${group.name}, or joins the thread the story already has there.`
+          : `Your note starts a new thread in ${group.name}.`
+      }
       fields={kind === "story" ? [story, note] : [note]}
       action={kind === "story" ? "Attach story" : "Start thread"}
       onSend={({ text }) => {
