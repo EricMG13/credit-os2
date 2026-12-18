@@ -389,7 +389,11 @@ def test_the_writability_check_changes_nothing(live):
 
     chat_backup._verify(backup, live, expected)
     with closing(chat_backup._read_write(backup)) as db:
-        assert db.execute("SELECT count(*) FROM main.sqlite_master").fetchone()[0] > 0
+        picked = db.execute(
+            "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchone()
+        quoted = chat_backup._identifier(picked[0])
+        assert db.execute("SELECT count(*) FROM main." + quoted).fetchone()[0] > 0
         chat_backup._require_writable(db)
         assert db.total_changes == 0
 
