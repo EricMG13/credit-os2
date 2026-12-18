@@ -261,12 +261,12 @@ def _check_form(name: str, version: int, ddl: tuple[str, ...]) -> None:
 
 def _stored_as_written(db: sqlite3.Connection, statement: str) -> bool:
     # SQLite stores a table's text from its name on, a query-made one's as a made-up list. A
-    # trailing comment after the closing parenthesis is refused: SQLite drops it from that text.
+    # trailing comment after the `)` is refused (SQLite drops it), but not after a table option.
     (stored,) = db.execute(
         "SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'"
         " ORDER BY rowid DESC LIMIT 1"
     ).fetchone()
-    tail = stored.removeprefix("CREATE TABLE ")
+    tail = stored.removeprefix("CREATE TABLE ").rstrip(" \t\r\n")
     text = statement.rstrip(" \t\r\n;")
     return text.endswith(tail) and bool(_TABLE_HEAD.fullmatch(text[: len(text) - len(tail)]))
 
