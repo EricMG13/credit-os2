@@ -401,7 +401,7 @@ def _page_text(headers: Mapping[str, str], body: bytes) -> str:
     unknown or non-text codec name is skipped for the next declaration."""
     names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
     content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
-    if (header := _CHARSET.search(content_type)):
+    if header := _CHARSET.search(content_type):
         names.append(header.group(1))
     for name in names:
         try:

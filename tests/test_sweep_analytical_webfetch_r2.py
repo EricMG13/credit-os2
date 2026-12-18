@@ -22,3 +22,18 @@ def test_deep_inline_stack_with_stray_end_tags_is_linear() -> None:
     started = time.perf_counter()
     webfetch.locate_published(HTML, body)
     assert time.perf_counter() - started < 3.0
+
+
+def test_unclosed_hidden_paragraph_does_not_hide_the_next_visible_date() -> None:
+    body = b"<body>\n<p hidden>a\n<p>\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
+
+
+def test_unclosed_hidden_item_does_not_hide_the_next_visible_date() -> None:
+    body = b"<ul>\n<li style=display:none>a\n<li>\nPublished: 2027-01-05\n</ul>"
+    assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
+
+
+def test_hidden_paragraph_still_hides_its_own_date() -> None:
+    body = b"<body><p hidden>a\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published(HTML, body) == (None, None)
