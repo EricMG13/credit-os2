@@ -339,9 +339,17 @@ const library = (extras: Partial<LibraryReply> = {}) => {
           {
             folder: id,
             issuerKey: key,
-            pathway: "full_credit_assessment",
+            pathway: "credit_snapshot",
             publicationVerified: true,
+            assessmentScope: "standard",
             publishedAt: "2026-12-01T09:00:00Z",
+            lead: {
+              module: "CP-2",
+              output: `${id}/CP-2.md`,
+              sha256: "a".repeat(64),
+              line: 1,
+              text: "Leverage is stable and liquidity is adequate.",
+            },
           },
         ]),
       ),

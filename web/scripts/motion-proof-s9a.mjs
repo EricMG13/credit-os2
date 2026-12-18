@@ -325,7 +325,7 @@ async function checkReadability(page, table, media, capture) {
     }
     const table = row.closest('[role="table"]');
     const heading = table.querySelector('[role="columnheader"] button');
-    const issuer = row.querySelector('[role="cell"] a');
+    const issuer = row.querySelector('[role="rowheader"] a');
     const text = [heading, issuer].map((node) => {
       const fill = background(node);
       return contrast(over(rgba(getComputedStyle(node).color), fill), fill);
