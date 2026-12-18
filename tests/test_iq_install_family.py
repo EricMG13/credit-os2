@@ -116,6 +116,7 @@ def _plant(live, first, statements):
 
 _A = "CREATE TABLE probe_a (x)"
 _PT = "CREATE TRIGGER {}probe_t AFTER INSERT ON {} BEGIN SELECT 1; END"
+_PAD = "CREATE TABLE probe_y AS SELECT" + " " * 12 + "CAST(1 AS TEXT), CAST(2 AS TEXT)"
 _ABS = ("CREATE TABLE abs(x)", "CREATE TABLE sqlitex AS SELECT x FROM abs WHERE abs(x)")
 _UNBUILDABLE = [
     pytest.param(name, version, ddl, id=case)
@@ -147,6 +148,7 @@ _UNBUILDABLE = [
             ("CREATE TABLE probe_t AS SELECT 1 AS x -- probe_t(x)",),
         ),
         ("ctas-after-abs-table", "probe", 1, _ABS),
+        ("ctas-same-length-tail", "probe", 1, (_PAD,)),
         ("slice-0-table-name", "probe", 1, ("CREATE TABLE inputs (x)",)),
         ("slice-0-index-name", "probe", 1, (_A, "CREATE INDEX one_review ON probe_a(x)")),
     )
@@ -179,6 +181,9 @@ _BUILDS = {
     "if-not-exists": lambda: ("CREATE TABLE IF NOT EXISTS probe_a (x)",),
     "main-schema": lambda: ("CREATE TABLE main.probe_a (x)",),
     "double-space": lambda: ("CREATE TABLE  probe_a (x)",),
+    "strict-newline": lambda: ("CREATE TABLE probe_a (\n    x INTEGER\n) STRICT\n",),
+    "without-rowid-newline": lambda: ("CREATE TABLE probe_a (x PRIMARY KEY) WITHOUT ROWID\n",),
+    "head-spelling": lambda: ('CREATE TABLE if not exists "main" . probe_a (x)',),
     "leading-space": lambda: ("\n    CREATE TABLE probe_a (x)",),
     "comment-text": lambda: ("CREATE TABLE probe_t (x TEXT -- stored AS VALUES\n)",),
 }
@@ -199,7 +204,6 @@ def test_real_and_wordy_statements_build(install, case):
 
 def test_the_probe_familys_names(install):
     family = probe()
-
     assert family.tables == PROBE_TABLES
     assert family.names == PROBE_NAMES
     assert ("table", "sqlite_sequence") not in family.schema
@@ -215,7 +219,6 @@ def test_the_probe_familys_names(install):
 def test_the_chat_ddl_builds_with_the_literal_hash(install):
     chat_schema = importlib.import_module("deploy_workflow.iq.chat_schema")
     family = install.Family(name="chat", version=1, ddl=chat_schema.DDL)
-
     assert family.sha256 == CHAT_SHA256
     assert family.backup == "iq.db.before-chat-1"
 
@@ -237,7 +240,6 @@ def test_a_family_installed_by_hand_is_accepted(install, live):
         # Slice 0's inputs table is AUTOINCREMENT, so the file had sqlite_sequence already.
         assert db.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone()
     hand_install_probe(live)
-
     assert _check(install, live, probe()) is True
 
 
@@ -311,7 +313,6 @@ def test_unknown_extras_never_refuse(install, live, tmp_path_factory):
 def test_another_family_beside_the_probe_is_out_of_scope(install, live):
     hand_install_probe(live)
     hand_install_other(live)
-
     assert _check(install, live, probe()) is True
     assert _check(install, live, other()) is True
 
@@ -369,7 +370,6 @@ def _check_writes_nothing(install, live, wal, expected):
 def test_the_check_writes_nothing(install, live, case, wal):
     first, statements, reason = case
     _plant(live, first, statements)
-
     _check_writes_nothing(install, live, wal, reason)
 
 
