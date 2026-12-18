@@ -18,7 +18,7 @@ from typing import Any
 from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
 from deploy_workflow.intel import sanitize as _san
 from deploy_workflow.intel.grounding import IssuerEntity, match_entities
-from deploy_workflow.intel.leak_guard import contains_portal_host
+from deploy_workflow.intel.leak_guard import _nfkc, contains_portal_host
 from deploy_workflow.intel.windows import DateWindow, in_window, resolve_window
 
 log = logging.getLogger(__name__)
@@ -58,11 +58,25 @@ _COMMON_TLDS = (
     "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
     "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
 )
+_LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
+_A_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+_HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
+_BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"
 _ANY_URL_RE = re.compile(
     rf"(?i)(?:https?:[\\/]{{2}}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}:[\\/]{{2}}|www\."
-    rf"|(?<![\w@.:/\\-])//(?=[a-z0-9-]+\.)"
-    rf"|(?<![\w@.:/\\-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?-i:{_COMMON_TLDS})(?=/[^\s/]))"
+    rf"|(?<![\w@.:/\\-])//(?=[a-z0-9-]+\.))"
     rf"{_URL_TAIL}"
+)
+_BARE_HOST_RE = re.compile(
+    rf"(?<![A-Za-z0-9@.:/\\-])(?:"
+    # IPv4 host followed by a port or a path
+    rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[^\s]*[A-Za-z_~%])"
+    # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
+    rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
+    rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
+    # any-case 2-letter TLD only with a port (RIC suffixes are upper-case)
+    rf"|(?:{_A_LABEL}\.)+(?i:[a-z]{{2}})\.?(?=:\d{{2,5}}(?!\d))"
+    rf"){_BARE_TAIL}"
 )
 _PORTAL_HOSTS = "|".join(
     re.escape(h) for h in sorted(_san.APPROVED_PORTAL_HOSTS, key=len, reverse=True)
@@ -217,6 +231,29 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
     return str(row[0]).strip() or None if row and row[0] is not None else None
 
 
+def _drop_bare_hosts(text: str) -> str:
+    """Remove scheme-less hosts (any TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
+
+    Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
+    character at a time so spans stay aligned with the original text. Labels and tails are
+    ASCII only, so CJK or Cyrillic prose around a dot or slash is never taken for a host. A
+    native-script IDN host with no scheme and no ``www.`` (e.g. ``пример.рф/путь``) cannot be
+    told from such prose and is not scrubbed; punycode ``xn--``, fullwidth dots, and scheme or
+    ``www.`` URLs still are.
+    """
+    view = "".join(c if c.isascii() or len(n := _nfkc(c)) != 1 else n for c in text)
+    parts: list[str] = []
+    last = 0
+    for m in _BARE_HOST_RE.finditer(view):
+        end = m.end()
+        while end > m.start() and not text[end - 1].isascii() and not view[end - 1].isalnum():
+            end -= 1
+        parts.append(text[last : m.start()])
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 def _scrub_urls(text: str, extra_urls: Iterable[str] = ()) -> str:
     out = text
     for raw_u in extra_urls:
@@ -225,6 +262,7 @@ def _scrub_urls(text: str, extra_urls: Iterable[str] = ()) -> str:
             if clean := _san.unwrap_and_validate_portal_url(u):
                 out = out.replace(clean, "")
     out = _PORTAL_HOST_RE.sub("", _ANY_URL_RE.sub("", out))
+    out = _drop_bare_hosts(out)
     return "" if contains_portal_host(out) else re.sub(r"[ \t]{2,}", " ", out).strip()
 
 
