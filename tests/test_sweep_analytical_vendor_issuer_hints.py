@@ -37,6 +37,15 @@ def _hints(dom: str, subject: str) -> tuple[str, ...]:
             "Foo Group Holdings",
         ),
         ("fitchratings.com", "Fitch Upgrades Foo S.A.'s IDR to 'BB'", "Foo S.A."),
+        (
+            "moodys.com",
+            "Moody's affirms Telefonica's Baa3 ratings; outlook stable",
+            "Telefonica",
+        ),
+        ("moodys.com", "Moody's affirms Banco Santander's A2 ratings", "Banco Santander"),
+        ("moodys.com", "Moody's downgrades Foo's B3 CFR", "Foo"),
+        ("moodys.com", "Moody's downgrades Foo Holdings' Caa1 CFR", "Foo Holdings"),
+        ("fitchratings.com", "Fitch Affirms Foo's BBB+ IDR", "Foo"),
     ],
 )
 def test_issuer_hint_is_the_issuer(dom: str, subject: str, issuer: str) -> None:

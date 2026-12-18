@@ -84,7 +84,8 @@ _BBG_SECTIONS = {
 }
 # A possessive closes the issuer name only when a rating term follows ("Foo's CFR",
 # "Foo' new loan"), not when the name continues ("McDonald's Corporation").
-_POSSESSIVE_END = r"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{2,6}\b))"
+_RATING_SYMBOL = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]?|Ca|C)(?!\w)"
+_POSSESSIVE_END = rf"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{{2,6}}\b|{_RATING_SYMBOL}))"
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
     r"(?:assigns\s+\S+\s+to\s+|places\s+on\s+review\s+|(?P<verb>[A-Za-z-]+)\s+)"
