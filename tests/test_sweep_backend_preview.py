@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 from test_react_preview import _retained_run
@@ -31,3 +33,28 @@ def test_stage_copies_run_root_pinned_handoff_and_restore_succeeds(tmp_path: Pat
     stage(engine, snapshot_file, "case", dest)
     assert (dest / "_engine/runs/case/CP-0.md").read_bytes() == raw
     _restore_snapshot_downloads(dest, snapshot)
+
+
+@pytest.mark.parametrize("module", ["../secret", ".hidden", "a/b", "/abs/secret"])
+def test_stage_refuses_tampered_root_handoff_pin_without_writing_outside(
+    tmp_path: Path, module: str
+) -> None:
+    engine = tmp_path / "orig"
+    (engine / "library").mkdir(parents=True)
+    (engine / "library" / "data.js").write_text("x", encoding="utf-8")
+    run, outputs = _retained_run(engine, "case", "case", "CP-0", b"ok\n")
+    (engine / "runs/case/inputs").mkdir()
+    (engine / "runs/case/deliveries").mkdir()
+    (engine / "runs" / "secret.md").write_text("SECRET", encoding="utf-8")
+    outputs["bad"] = {"id": "case/x.md", "module": module, "source": f"{module}.md"}
+    snapshot = {
+        "preview": {"reason": "r"},
+        "workspace": {"runs": {"case": run}, "outputs": outputs},
+    }
+    snapshot_file = tmp_path / "s.json"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    dest = tmp_path / "prev"
+    with pytest.raises(ValueError, match="retained handoff"):
+        stage(engine, snapshot_file, "case", dest)
+    assert not list(dest.rglob("secret*"))
+    assert not (dest / "_engine/runs/secret.md").exists()
