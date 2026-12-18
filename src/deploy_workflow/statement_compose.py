@@ -319,7 +319,7 @@ def _currency_matches(book_currency: str, text: str) -> bool:
             ("NOK", r"\bNOK\b"),
             ("DKK", r"\b(?i:DKK)\b"),
             ("NZD", r"\b(?i:NZD)\b|\bNZ\$"),
-            ("SGD", r"\b(?i:SGD)\b|\bS\$"),
+            ("SGD", r"\b(?i:SGD)\b|(?<![\w.])S\$"),
             ("BRL", r"\b(?i:BRL)\b|\bR\$"),
             ("INR", r"\b(?i:INR)\b|₹"),
             ("CNY", r"\b(?i:CNY|RMB)\b"),
