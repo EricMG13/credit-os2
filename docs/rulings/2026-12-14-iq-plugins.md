@@ -19,8 +19,8 @@ Line references written `:n` are to the plan file named below.
   row "4" (`docs/superpowers/specs/2026-12-14-iq.md:987`).
 - The frozen cases LL-1, V-1 to V-7, T-1 to T-10, T-all and G-1 to G-10, as the plan states them (`:109-141`).
   LL-2 is in the plan as an outline only, "not built or run in this slice" (`:112`); its full key is open (below).
-- The plan file still reads "unapproved" and heads its cases "the answer key, draft" (`:4`, `:105`). Both were true
-  when revision 4 was written. This record records the approval; the plan is not edited.
+- The plan's status line (`:4`) read "unapproved" when this record was cut and is set to approved by D1480; its cases
+  heading still reads "the answer key, draft" (`:105`). This record does not edit the plan.
 - Built under the approved plan, for context only: 4-g1, 4-1a, 4-1b and the integration fix `iq-int-s4` are in
   `iq/all` (merges `5897da255`, `9a642ec2d`, `111295b26`, `ee917739f`).
 
