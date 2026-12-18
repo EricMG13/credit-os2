@@ -5,6 +5,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { gridOf, type Grid } from "../visuals/legacyForecastGrid";
 import { fiscalYear, isForecastPeriod } from "../visuals/scenarioPeriods";
+import { lenderMoney } from "../visuals/forecastLenderRows";
 import { useForecastWidth } from "../visuals/useForecastWidth";
 import { record, word } from "../visuals/visualData";
 import { unitLabel } from "../moneyUnits";
@@ -86,13 +87,18 @@ function cashReconciles(readings: CashReading[]) {
   return closing === walk.reduce((sum, value) => sum + value, 0n);
 }
 
+/** A thousands model draws as millions, as the Forecast grid does: one notation per figure. */
+function drawnMoney(exact: string, units: string) {
+  return lenderMoney(exact, units) ?? { exact, unit: units };
+}
+
 function waterfallRows(readings: CashReading[], units: string) {
   const reconciles = cashReconciles(readings);
   return readings.flatMap(({ line, amount }): WaterfallRow[] => {
     const { label, kind } = line;
     const of = kind === "step" ? "step" : "level";
     if (!amount) return [{ kind: "gap", label, reason: "–", of }];
-    const number = decimalText(amount.n, amount.places);
+    const { exact: number, unit } = drawnMoney(decimalText(amount.n, amount.places), units);
     const value = Number(number);
     if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER)
       return [{ kind: "gap", label, reason: "See table", of }];
@@ -100,7 +106,7 @@ function waterfallRows(readings: CashReading[], units: string) {
       kind,
       label,
       value,
-      text: displayNumber(number, units, kind === "step" ? "table" : "inline"),
+      text: displayNumber(number, unit, kind === "step" ? "table" : "inline"),
     };
     if (kind === "closing" && reconciles === false)
       return [
@@ -121,12 +127,17 @@ function CashChart({ readings, units }: { readings: CashReading[]; units: string
     <div ref={ref} className="min-w-0">
       <Waterfall
         rows={waterfallRows(readings, units)}
-        unit={unitLabel(units)}
+        unit={unitLabel(drawnMoney("0", units).unit)}
         width={width}
         legend={{ level: "Opening cash", closing: "Closing cash", gap: "Gap" }}
       />
     </div>
   );
+}
+
+function drawnCell(exact: string, units: string) {
+  const money = drawnMoney(exact, units);
+  return displayNumber(money.exact, money.unit, "table");
 }
 
 function CashTable({
@@ -168,16 +179,10 @@ function CashTable({
               <td
                 className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap"
                 title={gap || exact || undefined}
-                aria-label={
-                  gap ? `${exact ? displayNumber(exact, units, "table") : "–"} ${gap}` : undefined
-                }
+                aria-label={gap ? `${exact ? drawnCell(exact, units) : "–"} ${gap}` : undefined}
               >
                 {exact
-                  ? displayNumber(
-                      amount ? decimalText(amount.n, amount.places) : exact,
-                      units,
-                      "table",
-                    )
+                  ? drawnCell(amount ? decimalText(amount.n, amount.places) : exact, units)
                   : "–"}
               </td>
               {source && <td>{source(line.label, { ...selection, row: line.label })}</td>}
@@ -238,7 +243,11 @@ export function SourcesAndUses({
       span={5}
       label={TITLE}
       title={TITLE}
-      kicker={[heading, "Calculated model", unitLabel(reportingUnit) || "Units not recorded"]
+      kicker={[
+        heading,
+        "Calculated model",
+        unitLabel(drawnMoney("0", reportingUnit).unit) || "Units not recorded",
+      ]
         .filter(Boolean)
         .join(" · ")}
       trace={trace}

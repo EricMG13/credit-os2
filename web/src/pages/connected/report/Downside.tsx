@@ -656,6 +656,19 @@ function formatMeasure(measure: string, cell: string, context: "table" | "inline
   return displayNumber(readDecimal(written) ? written : String(value), unit, context);
 }
 
+const NULL_WORD = /^(?:not meaningful\b|n\.m\.?$)/iu;
+
+/** A dash; when the module wrote a null word with its reason, those words stay beside it. */
+function MissingNote({ written }: { written: string }) {
+  const note = NULL_WORD.test(written.trim()) ? readerCell(written) : "";
+  return (
+    <>
+      <MissingMark />
+      {note && <span className="ml-2 text-caption text-text-secondary">{note}</span>}
+    </>
+  );
+}
+
 /** Measures share their own axis. Missing cases leave a dash and never produce a bar. */
 function casePanels(matrix: Table, cases: readonly Case[]) {
   const columns = cases.map(({ id }) => matrix.headers.indexOf(id));
@@ -740,7 +753,7 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
           const cell = row?.cells[at] ?? "";
           const mark = proFormaMark(measure, cell);
           const value = formatMeasure(measure, cell, "table");
-          if (value === "–") return <MissingMark />;
+          if (value === "–") return <MissingNote written={cell} />;
           return (
             <>
               <span
