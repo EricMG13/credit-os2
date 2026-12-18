@@ -333,19 +333,29 @@ def _check_settlement(hold_id: int, percent: Decimal, actor_id: int, reason: str
         raise ValueError("A reason is required to settle a hold.")
     if not percent.is_finite() or percent <= 0:
         raise ValueError("The percent must be above zero.")
-    if (Fraction(percent) * 100).denominator != 1:
+    exponent = percent.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -2:
         raise ValueError("The percent takes at most two decimal places.")
+    # A technical bound, not a business limit: it keeps stored money text short.
+    if percent.adjusted() > 5:
+        raise ValueError("The percent is too large.")
 
 
 def _percent_text(hundredths: int) -> str:
     return f"{hundredths // 100}.{hundredths % 100:02d}"
 
 
+_CENTS = Decimal("0.01")
+
+
 def _exact_share(usd: Decimal, percent: Decimal) -> Decimal:
     """Return usd x percent / 100 with no rounding."""
     digits = len(usd.as_tuple().digits) + len(percent.as_tuple().digits) + 2
     context = decimal.Context(prec=digits, traps=[decimal.Inexact, decimal.Rounded])
-    return context.scaleb(context.multiply(usd, percent), -2)
+    exact = context.scaleb(context.multiply(usd, percent), -2).normalize()
+    # Written with as many places as it needs and never fewer than two.
+    cents = exact.quantize(_CENTS)
+    return cents if cents == exact else exact
 
 
 def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> sqlite3.Row | None:
