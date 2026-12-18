@@ -242,7 +242,8 @@ def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
             db, args.name, args.kind, args.url, issuers.writer_name(args.by, "who proposes it")
         )
     elif args.action == "add-vendor-email":
-        sid = create_vendor_email_source(db, args.name, args.domain, args.by)
+        by = issuers.writer_name(args.by, "who adds the source")
+        sid = create_vendor_email_source(db, args.name, args.domain, by)
         print(f"{sid}  {args.name.strip()}  vendor-email://{args.domain.strip().lower()}")
     elif args.action == "set-policy":
         if args.shared_excerpt is None and args.ai is None:
