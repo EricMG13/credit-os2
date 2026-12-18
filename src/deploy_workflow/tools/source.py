@@ -7,7 +7,12 @@ from typing import Any
 
 from deploy_vii.live.tools import EXTRACT, READ, SEARCH, PackTools, ToolError
 from deploy_vii.preparation import PreparedPack
-from deploy_workflow.prompts.fence import FenceError, UntrustedItem, untrusted_evidence_block
+from deploy_workflow.prompts.fence import (
+    FenceError,
+    UntrustedItem,
+    _refuse_markers,
+    untrusted_evidence_block,
+)
 from deploy_workflow.statement_lines import LineTools
 
 # A SOURCE block as PackTools writes it (`block("SOURCE", id, sha256, "locator=<loc> ... ")`). A
@@ -19,6 +24,10 @@ _RESEARCH_BLOCK = re.compile(
     re.DOTALL,
 )
 _RESEARCH_HEADER = "<<<SOURCE id=ev-"
+# Any SOURCE block as PackTools writes it; the non-research ones are checked for reserved markers.
+_SOURCE_BLOCK = re.compile(
+    r"<<<SOURCE id=(\S+) sha256=[0-9a-f]{64}>>>\n(.*?)\n<<<END>>>", re.DOTALL
+)
 
 
 class SourceError(ValueError):
@@ -92,8 +101,13 @@ class SourceTools:
         Fails closed: an `ev-*` source with no recorded retrieval time refuses the whole call
         (`unavailable`; the host refuses such a session at construction, O7-R8), and a span the
         fence cannot hold raises its `FenceError` (a `PromptError`, which the host receipts as
-        `render_refused`); nothing is staged, truncated or rewritten.
+        `render_refused`); nothing is staged, truncated or rewritten. A pack SOURCE body holding a
+        reserved marker (an evidence opener, `<<<END`, any `<<<`) is refused the same way.
         """
+
+        for found in _SOURCE_BLOCK.finditer(body):
+            if not found.group(1).startswith("ev-"):  # the ev-* bodies are checked by the fence
+                _refuse_markers(f"source {found.group(1)}", found.group(2))
 
         def fence(found: re.Match[str]) -> str:
             source_id = found.group(1)

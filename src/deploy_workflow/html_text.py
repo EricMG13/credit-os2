@@ -93,6 +93,19 @@ def _normalise(text: str) -> str:
     return re.sub(r"\s+", " ", text.translate(_ZERO_WIDTH)).strip()
 
 
+# HTML implied end tags: start tag -> (open tags it closes, tags the search must not cross).
+_IMPLIED_END: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "p": (
+        frozenset({"p"}),
+        frozenset({"div", "td", "th", "li", "ul", "ol", "table", "blockquote", "body", "html"}),
+    ),
+    "li": (frozenset({"li"}), frozenset({"ul", "ol", "table"})),
+    "td": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
+    "th": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
+    "tr": (frozenset({"td", "th", "tr"}), frozenset({"table"})),
+}
+
+
 class _Lines(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -107,7 +120,29 @@ class _Lines(html.parser.HTMLParser):
         elif tag in BLOCK:
             self.parts.append(" ")
 
+    def _close_implied(self, tag: str) -> None:
+        """Pop the open elements this start tag ends by HTML's implied-end rules."""
+        closes, stops = _IMPLIED_END[tag]
+        outermost = ""
+        for name, hidden in reversed(self.stack):
+            if name in stops or (hidden and name not in closes):
+                break  # never pop through a hidden element that is not the target
+            if name in closes:
+                outermost = name
+        if outermost:
+            self._pop_to(outermost)
+
+    def _pop_to(self, tag: str) -> None:
+        while True:
+            name, hidden = self.stack.pop()
+            self.open_names[name] -= 1
+            self.skipping -= hidden
+            if name == tag:
+                return
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _IMPLIED_END:
+            self._close_implied(tag)
         if tag == "body":
             self.handle_endtag("head")  # an unclosed head ends at body
         self._break(tag)
@@ -127,12 +162,7 @@ class _Lines(html.parser.HTMLParser):
             return
         if not self.open_names[tag]:
             return
-        while True:
-            name, hidden = self.stack.pop()
-            self.open_names[name] -= 1
-            self.skipping -= hidden
-            if name == tag:
-                return
+        self._pop_to(tag)
 
     def handle_data(self, data: str) -> None:
         if not self.skipping:

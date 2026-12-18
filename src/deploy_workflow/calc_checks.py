@@ -384,6 +384,25 @@ def _unit_flags(stated: _StatedResult, unit_text: str) -> tuple[bool, bool]:
     return is_pct, is_bps
 
 
+def _explicit_scale(parsed: _ParsedExpr, factor: Decimal) -> bool:
+    """True when the formula itself multiplies by ``factor`` or divides by ``1 / factor``."""
+    for node in ast.walk(parsed.tree):
+        if not isinstance(node, ast.BinOp):
+            continue
+        operands: tuple[ast.expr, ...]
+        if isinstance(node.op, ast.Mult):
+            operands = (node.left, node.right)
+            want = factor
+        elif isinstance(node.op, ast.Div):
+            operands = (node.right,)
+            want = Decimal(1) / factor
+        else:
+            continue
+        if any(isinstance(op, ast.Name) and parsed.env.get(op.id) == want for op in operands):
+            return True
+    return False
+
+
 def _quantize_matches(candidate: Decimal, stated: _StatedResult, prec: int) -> bool:
     if stated.value == 0:
         return candidate == 0
@@ -474,6 +493,9 @@ def _evaluate_and_compare(
 ) -> str | None:
     prec = min(_MAX_PREC, max(_MIN_PREC, parsed.total_digits + stated.places + 12))
     is_pct, is_bps = _unit_flags(stated, unit_text)
+    # A formula that already scales by 100 / 10000 is never also rescaled by the checker.
+    rescale_pct = is_pct and not _explicit_scale(parsed, Decimal(100))
+    rescale_bps = is_bps and not _explicit_scale(parsed, Decimal(10000))
     try:
         with localcontext(Context(prec=prec, Emax=_EXP_BOUND, Emin=-_EXP_BOUND)):
             computed = _eval_ast(parsed.tree, parsed.env)
@@ -486,7 +508,7 @@ def _evaluate_and_compare(
         # Fail-open on overflow/InvalidOperation beyond Emax=1000 (div-by-zero caught above).
         return None
     try:
-        if _matches_stated(computed, stated, is_pct, is_bps, prec):
+        if _matches_stated(computed, stated, rescale_pct, rescale_bps, prec):
             return None
         computed_str = _format_computed(computed, stated, is_pct, is_bps, prec)
     except DecimalException:

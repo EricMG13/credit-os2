@@ -8,6 +8,7 @@ import email.policy
 import ipaddress
 import json
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,6 +77,22 @@ _UNICODE_SPACE_RE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 _STUB_BODY_CHARS = 40
 _STUB_BODY_RATIO = 4
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
+
+
+def _fold_for_screen(text: str) -> str:
+    """NFKC-fold and drop control, format and combining marks (screen view only).
+
+    Mirrors leak_guard._strip_invisible; not imported because leak_guard imports this module.
+    """
+    nfkd = unicodedata.normalize("NFKD", text)
+    kept = "".join(
+        ch
+        for ch in nfkd
+        if (cat := unicodedata.category(ch))[0] != "M" and (cat[0] != "C" or ch in "\t\n\r")
+    )
+    return unicodedata.normalize("NFKC", kept)
+
+
 _BOIL_RE = re.compile(
     r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
     r"real time alert set for [^\n]+|"
@@ -106,9 +123,13 @@ _ROSTER_PHONE_RE = re.compile(
     r"(?i)(?<!\d)(?:\+\d{1,3}[\s.-])?(?:\(\d{2,4}\)[\s.-]?|"
     r"\d{2,4}[\s.-])[\d\s().-]{6,}(?!\d)"
 )
+# An address may use a fullwidth at-sign, a Unicode (IDN) domain or TLD, soft hyphens inside the
+# domain, or an IP-literal domain; each is removed like the ASCII form (ANALYTICAL-Q-015).
 _EMAIL_RE = re.compile(
-    r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
-    r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
+    r"(?<![^\s@＠<>])[^\s@＠<>]+[@＠]"
+    r"(?:(?:(?:[^\W_]|[-\u00ad])+\.)+"
+    r"(?:(?:[^\W\d_]|\u00ad){2,}|xn--[A-Za-z0-9-]{2,})(?![^\W_]|[-\u00ad])"
+    r"|\[[0-9A-Fa-f:.]+\])"
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
@@ -517,7 +538,7 @@ def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
     spaced = _UNICODE_SPACE_RE.sub(" ", raw_text)
-    cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", spaced)))
+    cleaned = _URL_RE.sub("", _BOIL_RE.sub("", _ZW_RE.sub("", spaced)))
     for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
         if in_footer:
             continue
@@ -641,14 +662,19 @@ def sanitize_eml_bytes(
     raw_subj = str(msg.get("Subject") or "")
     subject = _clean_subject(raw_subj)
     raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
-    views = (_NORM_WS_RE.sub(" ", raw_screen), _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)))
+    views = (
+        _NORM_WS_RE.sub(" ", raw_screen),
+        _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)),
+        _NORM_WS_RE.sub(" ", _fold_for_screen(raw_screen)),
+    )
     if any(_PRIV_RE.search(v) for v in views):
         raise QuarantineError("QUARANTINE_PRIVATE_MARKER")
     if not run_local:
         forward_screen = "\n".join(x for x in (raw_subj, plain_t, html_forward_t) if x)
         _check_inline_fwd(sender, raw_subj, forward_screen)
     body = _choose_body(plain_t, html_t)
-    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
+    visible_text = _ZW_RE.sub("", f"{plain_t}\n{html_t}")
+    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(visible_text)]
     cands = links + text_urls
     urls = tuple(dict.fromkeys(u for u in map(unwrap_and_validate_portal_url, cands) if u))
     date_utc = ""

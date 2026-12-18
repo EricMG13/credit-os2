@@ -44,6 +44,18 @@ _OPEN_PAREN = re.compile(rf"[$€£]?\((?:{_NUMBER})")
 # A value cell the extractor cannot read: a split parenthesis `(250 )`, a Unicode minus `−45` or
 # an ASCII hyphen-minus before a number `-45`.
 _UNREADABLE = re.compile(r"\(\S+ \)|−|(?<!\w)-\d")
+# Further value forms the extractor reads as no value (it lists the line in `omitted`, which is
+# never rendered): a currency sign inside the parenthesis `(£1,234)`, a space after the opening
+# parenthesis `( 50)`, a trailing minus `1,234-` and European separators `1.234,5` / `12,5`.
+_UNREADABLE_FORMS = re.compile(
+    r"\(\s*[$€£]\s*\d"
+    r"|\(\s+\d"
+    r"|\d-(?!\S)"
+    r"|(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d+(?![\d,.])"
+    r"|(?<![\d.,])\d+,\d{1,2}(?![\d,.])"
+)
+# A token that can sit in a line's trailing run of value cells.
+_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _DAY = r"\d\d?"
 _WORD = re.compile(r"[A-Za-z]+")
@@ -126,8 +138,15 @@ def _split(tokens: list[str]) -> tuple[int, list[str]]:
 def _unreadable_cells(line: str) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
     order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value."""
-    _, values = _split(line.split(" "))
-    return [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
+    tokens = line.split(" ")
+    _, values = _split(tokens)
+    found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
+    start = len(tokens)
+    while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
+        start -= 1
+    run = " ".join(tokens[start:])
+    found += [m.group() for m in _UNREADABLE_FORMS.finditer(run) if m.group() not in found]
+    return found
 
 
 def respace(line: str) -> str:
@@ -178,11 +197,13 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
             cells = ", ".join(repr(cell) for cell in unreadable)
             raise ToolError(
                 f"line:{number} of {source_id} holds value cells Python cannot read ({cells}: "
-                "a split parenthesis or a Unicode minus); the range is refused rather than "
-                "extracted without the line"
+                "a split parenthesis, a Unicode minus, a currency sign inside parentheses, a space "
+                "after the opening parenthesis, a trailing minus or European separators); the "
+                "range is refused rather than extracted without the line"
             )
         texts.append(respace(span.text))
     table = extract_statement_lines("\n".join(texts), item, source_id=source_id)
+    omitted = tuple(replace(line, line_no=first + line.line_no - 1) for line in table.omitted)
     rows = []
     for line in table.lines:
         own = texts[line.line_no - 1].split(_CELL_GAP)[0].strip()
@@ -210,7 +231,7 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     source_lines = tuple(
         replace(line, line_no=first + line.line_no - 1) for line in table.source_lines
     )
-    return replace(table, lines=tuple(rows), source_lines=source_lines)
+    return replace(table, lines=tuple(rows), omitted=omitted, source_lines=source_lines)
 
 
 class LineTools(PackTools):

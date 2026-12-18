@@ -145,6 +145,13 @@ def _spelt(name: str) -> list[set[str]]:
     return [{p, f"{p} {tail}", f"{head} {p}"} for p in pieces if not ROUTING_COLUMN.search(p)]
 
 
+def _routing_only(name: str) -> bool:
+    """A declared column every part of which names a routing record: never required. A joined
+    name with one routing part is still required for its other parts (`_spelt` leaves it out)."""
+    pieces = [p for p in re.split(r"/| and | or ", _norm(name)) if p.strip()]
+    return all(ROUTING_COLUMN.search(p) for p in pieces)
+
+
 def _holds(cells: set[str], forms: set[str], shadow: frozenset[str] = frozenset()) -> bool:
     """A header form is one of ``forms``, or starts or ends with one as whole words (`Principal
     amount`, `Cash interest`); a ``shadow`` form is another declared column's, so it is held only
@@ -288,7 +295,7 @@ def _columns(
     missing = [
         c
         for c in fixed
-        if not ROUTING_COLUMN.search(c) and not _present(c, header, [o for o in fixed if o != c])
+        if not _routing_only(c) and not _present(c, header, [o for o in fixed if o != c])
     ]
     if not missing:
         templated = len(fixed) < len(spec["columns"]) and len(read[0][0]) <= len(fixed)
