@@ -137,3 +137,30 @@ def test_empty_rows_do_not_hide_a_real_disagreement(extra: list[tuple[str, str, 
 def test_a_row_with_an_amount_still_counts_as_other() -> None:
     out = _ending(_bridge([("Interest income", "3", "USD m")]))
     assert out.status == "not checked"
+
+
+# --- Q-039 ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cell", "status"),
+    [
+        ("0", "disagreed"),
+        ("1", "disagreed"),
+        ("0.3", "agreed"),
+        ("0.30", "agreed"),
+        ("30%", "agreed"),
+    ],
+)
+def test_decimal_share_tolerance(cell: str, status: str) -> None:
+    tables = ms._loaded(ms.LIQUIDITY_BRIDGE).tables
+    where = ms._Where("CP-2E", "rate_fx_sensitivity.py", "Unhedged debt percentage", "T2F.4")
+    # hand: 300 / 1000 = 0.30 = 30%
+    out = ms.share(ms._Claim(where, cell, 0.30, 1e-6, "", "f"), tables)
+    assert out.status == status, out
+
+
+def test_decimal_share_two_places_keeps_its_unit_tolerance() -> None:
+    tables = ms._loaded(ms.LIQUIDITY_BRIDGE).tables
+    where = ms._Where("CP-2E", "rate_fx_sensitivity.py", "Unhedged debt percentage", "T2F.4")
+    assert ms.share(ms._Claim(where, "0.30", 0.304, 1e-6, "", "f"), tables).status == "agreed"
