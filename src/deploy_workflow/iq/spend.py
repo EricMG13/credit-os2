@@ -212,14 +212,11 @@ def _sum_money(amounts: Iterable[Decimal]) -> Decimal:
     return reduce(_add_money, amounts, Decimal(0))
 
 
-_LATEST_ADMIN_USD = """(SELECT a.usd FROM admin_settlements AS a
-                        WHERE a.hold_id = {hold} ORDER BY a.rowid DESC LIMIT 1)"""
-
-
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
-        f"""SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd,
-                  {_LATEST_ADMIN_USD.format(hold="h.id")} AS admin_usd
+        """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd,
+                  (SELECT a.usd FROM admin_settlements AS a
+                        WHERE a.hold_id = h.id ORDER BY a.rowid DESC LIMIT 1) AS admin_usd
            FROM holds AS h
            LEFT JOIN charges AS c ON c.hold_id = h.id
                AND h.state IN ('held', 'unknown') AND c.late = 0 AND c.usd IS NOT NULL
@@ -549,7 +546,8 @@ class Spend:
     def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
         """Read the hold's charge total, including its late postings."""
         row = db.execute(
-            f"""SELECT settled_usd, {_LATEST_ADMIN_USD.format(hold="holds.id")} AS admin_usd
+            """SELECT settled_usd, (SELECT a.usd FROM admin_settlements AS a
+                        WHERE a.hold_id = holds.id ORDER BY a.rowid DESC LIMIT 1) AS admin_usd
                 FROM holds WHERE id = ?""",
             (hold_id,),
         ).fetchone()
