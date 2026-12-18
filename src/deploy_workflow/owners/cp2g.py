@@ -125,8 +125,8 @@ def fy_span_period(basis: PeriodBasis) -> str:
 
 
 # --- the submission schema (lease "Submission schema"; every field required) -----------------
-GROWTH_PATTERN = r"^-?(0|1|0\.\d{1,4}|1\.0{1,4})$"
-FRACTION_PATTERN = r"^(0|1|0\.\d{1,4}|1\.0{1,4})$"
+GROWTH_PATTERN = r"^-?(0|1|0\.[0-9]{1,4}|1\.0{1,4})$"
+FRACTION_PATTERN = r"^(0|1|0\.[0-9]{1,4}|1\.0{1,4})$"
 AMOUNT_PATTERN = r"^[0-9]{1,6}(\.[0-9]{1,4})?$"
 NOT_ASSESSED = "not assessed"
 LIQUIDITY_PATTERN = r"^([0-9]{1,6}(\.[0-9]{1,4})?|not assessed)$"
