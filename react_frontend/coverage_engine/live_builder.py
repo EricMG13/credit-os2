@@ -574,7 +574,15 @@ def _financials(data: statements.StatementExtraction, trace_meta: Row | None = N
     }
     gaps: list[Row] = []
     labels: dict[str, list[str]] = {}
-    for period in sorted(data.periods.values(), key=lambda item: item.period_end):
+    # The Coverage axis order: oldest end quarter first, the longer duration first within one.
+    ordered = sorted(
+        data.periods.values(),
+        key=lambda item: (
+            chronological(f"{item.period_kind}:{item.calendar_quarter}"),
+            item.period_end,
+        ),
+    )
+    for period in ordered:
         if period.period_kind in NOT_GROUPED or _PRO_FORMA.search(period.label):
             kind = period.period_kind if period.period_kind in NOT_GROUPED else "Pro forma"
             gaps.append({"period": period.label, "reason": f"{kind} periods are not grouped"})
