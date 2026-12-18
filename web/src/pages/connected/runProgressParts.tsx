@@ -20,7 +20,7 @@ import {
 import { field, label as fieldLabel } from "./layout";
 import { Figure, Well } from "./report/overview/Tile";
 import { byStage } from "./report/stages";
-import { asOfDate } from "./runFigures";
+import { asOfDate, isAuditTask } from "./runFigures";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
 import { comparisonHistoryLine } from "./start/plain";
 import { errorText } from "./useResource";
@@ -121,7 +121,7 @@ export function ResumedNotice({
   /** Carried-over modules are named once, on the pipeline, so the notice needs no pathway. */
   pathway?: string;
 }) {
-  const count = retainedModules.length;
+  const count = retainedModules.filter((code) => !isAuditTask(code)).length;
   return (
     <Well className="flex flex-col gap-2 border border-border-hairline px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">

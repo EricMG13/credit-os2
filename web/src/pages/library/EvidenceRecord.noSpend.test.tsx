@@ -1,0 +1,93 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import type { LibraryData } from "@/data";
+import { SourceContext } from "../source";
+import { libraryRoutes as routes } from "./routes";
+
+type Json = Record<string, unknown>;
+type Slice = { issuers: { id: string; runs: { id: string; evidence: { record: Json } }[] }[] };
+
+const fixture = JSON.parse(
+  readFileSync(
+    path.resolve(import.meta.dirname, "..", "..", "..", "fixtures", "library.json"),
+    "utf8",
+  ),
+) as { issuers: LibraryData["issuers"]; slice: Slice };
+
+const RECORD = "/library/:issuer/:run/evidence/record";
+// Ruling 2026-12-16-coverage-and-start-run-design-grill, F-5: no prices, spending-cap figures or
+// spending-cap bars appear anywhere in the UI, Evidence > Record included.
+const FORBIDDEN = [/USD \d/, /Spend against the cap/, /\bcap(ped)?\b/i, /Cost, USD/, /\bcost\b/i];
+
+function renderRecord(issuer: string, run: string, library: unknown = fixture.slice) {
+  const data: LibraryData = {
+    schema: "credit-os-data/1",
+    issuers: fixture.issuers,
+    library,
+  };
+  const found = routes.find((r) => r.path === RECORD);
+  if (found === undefined) throw new Error("no record route");
+  return render(
+    <SourceContext.Provider value={data}>{found.render({ issuer, run })}</SourceContext.Provider>,
+  );
+}
+
+const visits = fixture.slice.issuers
+  .filter((i) => fixture.issuers.some((x) => x.id === i.id))
+  .flatMap((i) => i.runs.map((r) => [i.id, r.id] as const));
+
+/** The text a cell draws: the visually hidden words are left out. */
+const drawn = (cell: Element) => {
+  const copy = cell.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll(".sr-only")) hidden.remove();
+  return copy.textContent;
+};
+
+afterEach(cleanup);
+
+describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
+  it("visits every fixture run that carries a spend", () => {
+    expect(visits.length).toBeGreaterThan(8);
+  });
+
+  it.each(visits)("%s %s: no bar, no price, cap or cost text", (issuer, run) => {
+    const { container } = renderRecord(issuer, run);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    const text = container.textContent;
+    for (const pattern of FORBIDDEN) expect(text, String(pattern)).not.toMatch(pattern);
+  });
+
+  it("keeps the model calls register with its other columns, values and order as delivered", () => {
+    renderRecord("halden-aerostructures", "2026-09-30");
+    const calls = screen.getByRole("table", { name: "Model calls" });
+    expect(
+      within(calls)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Module", "Calls", "Retries", "Tokens in", "Tokens out"]);
+    const body = within(calls)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => [...row.querySelectorAll("th,td")].map(drawn));
+    expect(body).toEqual([
+      ["Business profile", "3", "0", "182,400", "9,150"],
+      ["Capital structure", "5", "1", "264,900", "14,720"],
+      ["Recovery", "2", "1", "58,300", "1,040"],
+      ["Peer comparison", "4", "0", "n.a.", "n.a."],
+      ["Total", "41", "6", "n.a.", "n.a."],
+    ]);
+    expect(screen.getByRole("heading", { name: "Model calls 41" })).toBeVisible();
+  });
+
+  it("still renders a data file that has no spend", () => {
+    const slice = structuredClone(fixture.slice);
+    const record = slice.issuers[0]?.runs[0]?.evidence.record;
+    if (record === undefined) throw new Error("no record");
+    Reflect.deleteProperty(record, "spend");
+    renderRecord("halden-aerostructures", "2026-09-30", slice);
+    expect(screen.getByRole("table", { name: "Model calls" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "Module timings" })).toBeVisible();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});

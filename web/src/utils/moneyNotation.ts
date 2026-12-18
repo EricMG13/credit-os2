@@ -1,6 +1,11 @@
 const MONEY_UNIT = /^(USD|US\$|[A-Z]{3})(?: millions?|m)$/;
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
 
-export const moneyCode = (unit?: string | null) => (unit ? MONEY_UNIT.exec(unit)?.[1] : undefined);
+/** The code of a money unit: `US$` or an ISO 4217 currency, so "BTU millions" is no currency. */
+export function moneyCode(unit?: string | null) {
+  const code = unit ? MONEY_UNIT.exec(unit)?.[1] : undefined;
+  return code === "US$" || (code && ISO_CURRENCIES.has(code)) ? code : undefined;
+}
 
 export const currencySymbol = (code: string) =>
   new Intl.NumberFormat("en-US", {
