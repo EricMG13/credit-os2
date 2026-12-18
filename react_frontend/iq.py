@@ -89,7 +89,7 @@ class _View:
 
 
 def is_iq_path(path: str) -> bool:
-    return path == PREFIX or path.startswith(PREFIX + "/")
+    return path.startswith(PREFIX + "/")
 
 
 def _now() -> datetime:

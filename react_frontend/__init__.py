@@ -926,7 +926,7 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
 
 
 def _iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if url.path.startswith(iq_routes.PREFIX):
+    if url.path.startswith(iq_routes.PREFIX + "/"):
         reply = iq_routes.reply(handler, url, routes.iq, handler.account)
         if reply is not None:
             raise reply

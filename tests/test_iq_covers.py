@@ -181,3 +181,23 @@ def test_issuer_topic_values_are_validated_before_any_refusal(covers):
         with pytest.raises(InvalidValue) as malformed:
             covers.check_cover(new, **people)
         assert malformed.value.field == "issuer_topics"
+
+
+def test_can_cover_is_enabled_and_not_a_reader(covers):
+    from deploy_workflow.iq.values import InvalidValue
+
+    assert covers.COVER_ROLES == ("analyst", "admin")
+    assert covers.can_cover(person(covers, 2, "analyst")) is True
+    assert covers.can_cover(person(covers, 2, "admin")) is True
+    assert covers.can_cover(person(covers, 2, "reader")) is False
+    assert covers.can_cover(person(covers, 2, "analyst", disabled=True)) is False
+    assert covers.can_cover(person(covers, 2, "admin", disabled=True)) is False
+    for malformed in (
+        object(),
+        None,
+        person(covers, 2, "owner"),
+        covers.Person(True, "analyst", False),
+    ):
+        with pytest.raises(InvalidValue) as refused:
+            covers.can_cover(malformed)
+        assert refused.value.field == "people"
