@@ -1,7 +1,8 @@
 """The verification table: DDL and its unit-test creator (PD-16 a to c, D1521).
 
-The table is the contract. Part 2 adds the three functions that use it. Until the shared
-installer exists no production path makes the table; `create_tables` is for unit tests.
+The table is the contract. Part 2 adds the three functions that use it. No production path
+makes the table until 4-1c-4 adopts it into the shared installer (`iq/install.py`);
+`create_tables` is for unit tests.
 """
 
 import sqlite3
@@ -31,7 +32,8 @@ DDL: tuple[str, ...] = (
     withdrawn_at TEXT,
     withdrawn_reason TEXT,
     PRIMARY KEY (skill, n),
-    CHECK (typeof(skill) = 'text' AND skill GLOB '[a-z0-9]*/[a-z0-9]*'
+    CHECK (typeof(skill) = 'text' AND instr(skill, char(0)) = 0
+        AND skill GLOB '[a-z0-9]*/[a-z0-9]*'
         AND skill NOT GLOB '*[^a-z0-9/-]*' AND skill NOT GLOB '*/*/*'),
     CHECK (typeof(n) = 'integer' AND n >= 1),
     CHECK (typeof(skill_author) = 'integer' AND skill_author >= 1),
@@ -39,19 +41,26 @@ DDL: tuple[str, ...] = (
     CHECK (typeof(approved_by) = 'integer' AND approved_by >= 1),
     CHECK (approved_by <> skill_author AND approved_by <> key_author),
     CHECK (typeof(skill_digest) = 'text' AND length(skill_digest) = 64
+        AND instr(skill_digest, char(0)) = 0
         AND skill_digest NOT GLOB '*[^0-9a-f]*'),
     CHECK (typeof(key_sha256) = 'text' AND length(key_sha256) = 64
+        AND instr(key_sha256, char(0)) = 0
         AND key_sha256 NOT GLOB '*[^0-9a-f]*'),
     CHECK (typeof(reproduced_skill_digest) = 'text' AND length(reproduced_skill_digest) = 64
+        AND instr(reproduced_skill_digest, char(0)) = 0
         AND reproduced_skill_digest NOT GLOB '*[^0-9a-f]*'),
     CHECK (typeof(reproduced_key_sha256) = 'text' AND length(reproduced_key_sha256) = 64
+        AND instr(reproduced_key_sha256, char(0)) = 0
         AND reproduced_key_sha256 NOT GLOB '*[^0-9a-f]*'),
     CHECK (typeof(output_sha256) = 'text' AND length(output_sha256) = 64
+        AND instr(output_sha256, char(0)) = 0
         AND output_sha256 NOT GLOB '*[^0-9a-f]*'),
     CHECK (method_digest IS NULL OR (typeof(method_digest) = 'text'
-        AND length(method_digest) = 64 AND method_digest NOT GLOB '*[^0-9a-f]*')),
+        AND length(method_digest) = 64 AND instr(method_digest, char(0)) = 0
+        AND method_digest NOT GLOB '*[^0-9a-f]*')),
     CHECK (reproduced_method_digest IS NULL OR (typeof(reproduced_method_digest) = 'text'
         AND length(reproduced_method_digest) = 64
+        AND instr(reproduced_method_digest, char(0)) = 0
         AND reproduced_method_digest NOT GLOB '*[^0-9a-f]*')),
     CHECK (typeof(passed) = 'integer' AND passed IN (0, 1)),
     CHECK (typeof(reason) = 'text' AND length(trim(reason, ' ' || char(9, 10, 13))) > 0),

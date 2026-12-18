@@ -420,7 +420,6 @@ def test_vs11_create_tables_is_the_callers_transaction_and_slice_0_still_opens_t
     tmp_path: Path,
 ) -> None:
     import deploy_workflow.iq.skill_verifications
-
     import deploy_workflow.iq.store
 
     sv = deploy_workflow.iq.skill_verifications
