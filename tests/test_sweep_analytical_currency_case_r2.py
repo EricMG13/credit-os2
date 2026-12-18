@@ -29,3 +29,18 @@ def test_currency_matching_is_case_insensitive_on_word_boundaries(
     book: str, text: str, expected: bool
 ) -> None:
     assert sc._currency_matches(book, text) is expected
+
+
+@pytest.mark.parametrize(
+    ("book", "text", "expected"),
+    [
+        ("USD", "USD millions, FY2023 Aud", True),
+        ("USD", "Yen MM", False),
+        ("USD", "Yen Mln", False),
+        ("USD", "Yen Tn", False),
+        ("USD", "Yen Trillions", False),
+        ("USD", "AUD millions", False),
+    ],
+)
+def test_aud_uppercase_only_and_yen_scale_words(book: str, text: str, expected: bool) -> None:
+    assert sc._currency_matches(book, text) is expected

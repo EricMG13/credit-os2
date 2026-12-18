@@ -286,11 +286,12 @@ def _shares_excepted(context: str) -> bool | None:
 _BARE_DOLLAR = re.compile(r"(?<![A-Za-z$])\$")
 # Currency names and ISO codes match in any case on word boundaries ("in usd millions"). Symbol
 # prefixes ("US$", "C$") stay case-sensitive. Codes that are also ordinary words stay uppercase
-# only: CAD ("cad"), NOK and SEK ("nok", "sek"). A capitalised "Yen" is a currency unless another
-# capitalised word follows it (a surname, "Yen Nguyen"), or the follower is a scale word.
+# only: CAD ("cad"), AUD ("Aud"), NOK and SEK ("nok", "sek"). A capitalised "Yen" is a currency
+# unless another capitalised word follows it (a surname, "Yen Nguyen"), or the follower is a scale
+# word.
 _YEN = (
     r"\b(?i:JPY)\b|\byen\b|\bYEN\b"
-    r"|\bYen\b(?!\s+(?!(?:Millions?|Billions?|Thousands?|Mn|Bn|M)\b)[A-Z])"
+    r"|\bYen\b(?!\s+(?!(?:Millions?|Billions?|Thousands?|Trillions?|Mn|Mln|MM|Bn|Tn|M)\b)[A-Z])"
 )
 
 
@@ -308,7 +309,7 @@ def _currency_matches(book_currency: str, text: str) -> bool:
                 r"\b(?i:USD|U\.?S\.?\s+dollars?|United\s+States\s+dollars?)\b|\bU\.?S\.?\s?\$",
             ),
             ("CAD", r"\bCAD\b|\b(?i:Canadian\s+dollars?)\b|\bC(?:A)?\$"),
-            ("AUD", r"\b(?i:AUD|Australian\s+dollars?)\b|\bA\$"),
+            ("AUD", r"\bAUD\b|\b(?i:Australian\s+dollars?)\b|\bA\$"),
             # Currencies outside the five above still state a currency (ANALYTICAL-Q-013): a
             # header in one of them is never a book's own unless the book is that currency.
             ("CHF", r"\b(?i:CHF|Swiss\s+francs?)\b"),
