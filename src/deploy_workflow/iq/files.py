@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from deploy_workflow import platform_io
+from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat
 from deploy_workflow.iq.chat import Label
 from deploy_workflow.iq.chat_store import ChatStore
@@ -61,6 +62,13 @@ class StoredFile:
     mark: Label
     replaces: int | None
     state: str
+
+
+@dataclass(frozen=True)
+class _Request:
+    rev: int
+    row: tuple[str, str, int, Label, int | None]
+    accept_private: bool
 
 
 def _stored(row: sqlite3.Row) -> StoredFile:
@@ -187,9 +195,7 @@ def _store_bytes(folder: Path, session_id: str, data: bytes, sha256: str) -> Non
         raise OSError(error.errno, _NOT_STORED) from None
 
 
-def _check_replacement(
-    db: sqlite3.Connection, session_id: str, replaces: int, mark: Label
-) -> None:
+def _check_replacement(db: sqlite3.Connection, session_id: str, replaces: int, mark: Label) -> None:
     row = db.execute(
         "SELECT session_id, mark, state FROM files WHERE id = ?", (replaces,)
     ).fetchone()
@@ -213,24 +219,17 @@ def _flag_answers(db: sqlite3.Connection, session_id: str, replaced: int, at: da
             db.execute("UPDATE messages SET flags = ? WHERE id = ?", (json.dumps(flags), row["id"]))
         flagged = True
     if flagged:
-        chat._append_event(
-            db, session_id, (None, "notice", REPLACED_NOTICE), chat.utc_text(at)
-        )
+        chat._append_event(db, session_id, (None, "notice", REPLACED_NOTICE), utc_text(at))
 
 
 def _record(
-    db: sqlite3.Connection,
-    session_id: str,
-    *,
-    rev: int,
-    row: tuple[str, str, int, Label, int | None],
-    accept_private: bool,
-    now: datetime,
+    db: sqlite3.Connection, session_id: str, request: _Request, now: datetime
 ) -> StoredFile:
     current = chat.session(db, session_id)
-    if current.rev != rev:
+    if current.rev != request.rev:
         raise chat.RevConflict(current.rev)
-    name, sha256, size, mark, replaces = row
+    name, sha256, size, mark, replaces = request.row
+    accept_private = request.accept_private
     if replaces is not None:
         _check_replacement(db, session_id, replaces, mark)
     if mark == "private" and current.label == "public":
@@ -268,14 +267,8 @@ def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
     sha256 = hashlib.sha256(data).hexdigest()
     _store_bytes(folder, session_id, data, sha256)
     with store.write() as db:
-        return _record(
-            db,
-            session_id,
-            rev=rev,
-            row=(name, sha256, len(data), checked, replaces),
-            accept_private=accept_private,
-            now=now,
-        )
+        request = _Request(rev, (name, sha256, len(data), checked, replaces), accept_private)
+        return _record(db, session_id, request, now)
 
 
 def files_of(db: sqlite3.Connection, session_id: str) -> tuple[StoredFile, ...]:
