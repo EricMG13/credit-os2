@@ -847,7 +847,9 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
         manifest=manifest,
     )
     if record.resumed_from:
-        resume_fields["retained_modules"] = list(record.retained_modules)
+        resume_fields["retained_modules"] = [
+            module for module in record.retained_modules if not is_audit_id(module)
+        ]
     return http_base.Reply(
         200,
         {
