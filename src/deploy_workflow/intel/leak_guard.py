@@ -32,7 +32,7 @@ BLOCKED_PORTAL_HOST = "blocked_portal_host"
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
 _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
-_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
+_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.(?:[^\W_]|-){2,}")
 _DOT_VARIANTS = str.maketrans({"\u3002": ".", "\uff61": ".", "\u2024": "."})
 _PRIV_RE = re.compile(
     r"(?<![A-Za-z0-9])"
