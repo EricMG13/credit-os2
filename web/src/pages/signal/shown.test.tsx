@@ -3,7 +3,7 @@
 // fixture's main For you (kinds: corvane news, tessaly regulator, halvorsen ratings, brightwell
 // news; older: lenmark news, karsten regulator).
 import { fireEvent, screen, within } from "@testing-library/react";
-import { show, withMain, type Json } from "./test-helpers";
+import { chooseFeedOption, show, withMain, type Json } from "./test-helpers";
 
 const CORVANE = "Corvane Packaging to close two plants as volumes fall";
 const TESSALY = "Competition authority opens in-depth review of Tessaly Telecom's tower sale";
@@ -36,7 +36,7 @@ const order = (name: string) => {
   fireEvent.click(screen.getByRole("radio", { name }));
 };
 const kind = (name: string) => {
-  fireEvent.click(screen.getByRole("tab", { name }));
+  chooseFeedOption("Kind of story", name);
 };
 const search = (value: string) => {
   fireEvent.change(screen.getByRole("textbox", { name: "Search stories" }), { target: { value } });

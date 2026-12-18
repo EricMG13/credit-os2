@@ -1,6 +1,8 @@
 // Repairs to the dot field's life cycle, each from a reproduced failure.
-import { describe, expect, it } from "vitest";
+import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import * as double from "./canvasDouble";
+import { DotField } from "./DotField";
 import { mount } from "./mount";
 
 double.installDoubles();
@@ -70,6 +72,28 @@ describe("a sweep that gets no frames", () => {
     double.settle(5000);
     expect(onSwept).not.toHaveBeenCalled();
   });
+});
+
+it("stops frame requests while paused, resumes once, and skips a paused sign-in sweep", () => {
+  const onSwept = vi.fn();
+  const field = (paused: boolean, sweeping = false) => (
+    <DotField paused={paused} sweeping={sweeping} onSwept={onSwept} />
+  );
+  const { rerender } = render(field(false));
+  expect(double.pendingNow()).toBe(1);
+
+  rerender(field(true));
+  const requested = double.requestedNow();
+  double.run(2200);
+  expect([double.pendingNow(), double.requestedNow()]).toEqual([0, requested]);
+
+  rerender(field(false));
+  double.step(16);
+  expect(double.pendingNow()).toBe(1);
+
+  rerender(field(true, true));
+  expect(double.pendingNow()).toBe(0);
+  expect(onSwept).toHaveBeenCalledTimes(1);
 });
 
 describe("the canvas size", () => {

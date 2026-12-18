@@ -114,7 +114,7 @@ def _seed(accounts: Path) -> tuple[dict[str, str], list[str]]:
         tokens = {
             "good": sessions.mint_session(db, first.id, now=now),
             "other": sessions.mint_session(db, first.id, now=now),
-            "expired": sessions.mint_session(db, first.id, now=now - timedelta(hours=13)),
+            "expired": sessions.mint_session(db, first.id, now=now - timedelta(days=30, seconds=1)),
             "ended": sessions.mint_session(db, first.id, now=now),
             "disabled": sessions.mint_session(db, second.id, now=now),
         }

@@ -6,7 +6,6 @@ Signal only through ``harness`` would run unguarded. ``harness`` is therefore ad
 here, which guards more modules and none fewer.
 """
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ import signal_guard
 from signal_app import PAGE
 
 signal_guard.GUARDED = (*signal_guard.GUARDED, "harness")
-PUBLIC = Path(__file__).resolve().parents[2] / "web" / "public"
 
 
 @pytest.fixture
@@ -24,6 +22,5 @@ def web(tmp_path: Path) -> Path:
     folder = tmp_path / "web"
     folder.mkdir()
     (folder / "index.html").write_text(PAGE, encoding="utf-8")
-    # The application's own sign-in page, which the build copies from here unchanged.
-    shutil.copyfile(PUBLIC / "sign-in.html", folder / "sign-in.html")
+    (folder / "front.html").write_text("<html>Sign in</html>", encoding="utf-8")
     return folder

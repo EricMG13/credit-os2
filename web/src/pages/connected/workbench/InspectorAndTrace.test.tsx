@@ -14,6 +14,7 @@ const operands = [
   { module: "CP-1", output: "CP-1.md", sha256: hash },
   { exactNumerator: "13", exactDenominator: "4", issuerKey: "name:Acme (ACME US)" },
   { metric: m, period: "FY2024", value: "4.88", unit_kind: "multiple", unit_raw: "US$m" },
+  { metric: m, period: "FY2024", value: "3.2549", unit: "x", source: "FY2024 credit metrics" },
   { written_heading: "Net sales", raw_text: "7940", unit_kind: "money", unit_raw: "USD millions" },
   { raw_text: "0.59", written_heading: "Gross margin fraction", unit: "" },
   { raw_text: "Not supplied: no margin", unit: "%", gap_reason: "Not supplied: no margin" },
@@ -21,7 +22,7 @@ const operands = [
   { issuerKey: "id:tdg", issuerName: "id:tdg", value: "3.10" },
   { issuerKey: "id:tdg / BL4793859", value: "2.10" },
   { issuerKey: "a", issuerName: "CP-10-linked borrowing", value: "1.50" },
-  ...Array.from({ length: 44 }, (_, value) => ({ issuerKey: String(value), value })),
+  ...Array.from({ length: 43 }, (_, value) => ({ issuerKey: String(value), value })),
 ];
 const z: string[] = [];
 const l = { runSectors: z, runStates: z, portfolios: z, watchlists: z, periods: z, totalCount: 2 };
@@ -30,7 +31,7 @@ const meta = {
   taxonomy: { l1: z, l2: ["Industrials"], deskGroup: z },
   recReferences: [{ kind: "standing", key: "clo", label: "CLO" }],
 };
-const cp1 = { ratio: { [m]: { value: "3.25", unit: "x", origin: "computed" } } };
+const cp1 = { ratio: { [m]: { value: "3.2549", unit: "x", origin: "computed" } } };
 const ratings = [{ agency: "S&P", symbol: "B+", date: "2024-09-30", watch: "*-" }];
 const rec = { status: "proposed", finalRecommendation: "Modest OW", cp1, ratings };
 const iss = {
@@ -105,11 +106,14 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(f.mock.lastCall?.[0]).toBe(`${url}?snapshotRevision=rev&${qs}`);
   expect(d.getAllByText("B+")).toHaveLength(2);
   expect(d.getByTitle("on watch *-")).toBeVisible();
-  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
+  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating"]);
+  expect(d.queryByText("3.2549x")).toBeNull();
+  expect(d.queryByRole("link", { name: "Open full report →" })).toBeNull();
   expect(d.getAllByText("–")).toHaveLength(9);
   const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
   expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
-  const trigger = btn("Trace", d);
+  const trigger = btn("Trace for Key credit ratios", d);
+  expect(trigger).toHaveClass("min-h-8", "min-w-8");
   const [tf, rf] = [vi.spyOn(trigger, "focus"), vi.spyOn(row, "focus")];
   press(trigger);
   const trace = await screen.findByRole("dialog", { name: "Trace" });
@@ -117,6 +121,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(await td.findByText("1–50 of 54")).toBeVisible();
   shown(td, ["Research questions-derived measure", "CP-10-linked borrowing", "Acme", /^0\.59$/]);
   shown(td, [hash, "CP-1 · CP-1.md", "Exact fraction 13 / 4", /4\.88x/, /7940 USD millions/]);
+  shown(td, ["FY2024 · 3.2549x", "FY2024 credit metrics"]);
   expect(td.getAllByText("tdg")).toHaveLength(2);
   expect(trace).not.toHaveTextContent(/US\$m|ACME US|id:tdg|BL4793859|CP-DR|CP-L10|0\.59%|margin%/);
   expect(trace).toHaveTextContent(/2\.50.*Estimated.*net interest.*Short credit snapshot-derived/);
@@ -235,6 +240,29 @@ it.each([
   expect(await screen.findByText(expected)).toBeVisible();
 });
 
+it.each([0, 1, 3, 50])("does not paginate a trace with %i operands", async (totalOperands) => {
+  const operands = Array.from({ length: totalOperands }, (_, i) => ({
+    metric: "Published leverage",
+    value: i === 0 ? "3.2549" : String(i),
+  }));
+  render(
+    <TraceDrawer
+      traceId="short-trace"
+      snapshotRevision="rev"
+      peers={[]}
+      localTrace={{ formula: "Original sources", operands }}
+      onClose={vi.fn()}
+    />,
+  );
+  const trace = within(await screen.findByRole("dialog", { name: "Trace" }));
+  expect(
+    await trace.findByText(totalOperands === 0 ? "No operands on this page." : "3.2549"),
+  ).toBeVisible();
+  expect(trace.queryByRole("button", { name: "Previous" })).toBeNull();
+  expect(trace.queryByRole("button", { name: "Next" })).toBeNull();
+  expect(trace.queryByText(/^\d+–\d+ of \d+$/)).toBeNull();
+});
+
 it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {
   const f = mount("name:Example A/S");
   press(await screen.findByRole("button", { name: "Try again" }, { timeout: 5000 }));
@@ -332,4 +360,41 @@ it("updates workbench TraceDrawer in place on mid-exit switch, resets offset, an
   });
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   await waitFor(() => expect(dmBtn).toHaveFocus());
+});
+
+it("U13-A2-RV01 live range survives deferred offset 50", async () => {
+  let releaseLast!: (response: Response) => void;
+  const lastPage = new Promise<Response>((resolve) => {
+    releaseLast = resolve;
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>((input) => {
+    const address = typeof input === "string" ? input : "url" in input ? input.url : input.href;
+    const { pathname, searchParams } = new URL(address, location.origin);
+    expect(pathname).toBe(`${t}/issuer-acme`);
+    expect(searchParams.get("snapshotRevision")).toBe("rev");
+    expect(searchParams.get("limit")).toBe("50");
+    return searchParams.get("offset") === "50" ? lastPage : Promise.resolve(reply(address));
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<TraceDrawer traceId="issuer-acme" snapshotRevision="rev" peers={[]} onClose={vi.fn()} />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Trace" }));
+  const liveSelector = '[aria-live="polite"], [role="status"]';
+  const start = (await dialog.findByText("1–50 of 54")).closest(liveSelector);
+  expect(start).not.toBeNull();
+  const next = btn("Next", dialog);
+  press(next);
+  const nextUrl = `${t}/issuer-acme?snapshotRevision=rev&offset=50&limit=50`;
+  await waitFor(() => {
+    expect(fetch.mock.lastCall?.[0]).toBe(nextUrl);
+  });
+  const stayedMounted = start?.isConnected;
+  const stayedFocused = document.activeElement === next;
+  const disabledWhilePending = next.getAttribute("aria-disabled");
+  releaseLast(reply(nextUrl));
+  const end = (await dialog.findByText("51–54 of 54")).closest(liveSelector);
+  expect(stayedMounted).toBe(true);
+  expect(end).toBe(start);
+  expect(stayedFocused).toBe(true);
+  expect(disabledWhilePending).toBe("true");
+  expect(next).toHaveFocus();
 });

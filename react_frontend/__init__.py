@@ -20,6 +20,7 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.live.schema import too_deep
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -30,24 +31,17 @@ from deploy_workflow import (
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.cost_visibility import may_see_costs, without_costs
-from deploy_workflow.accounts.entra import (
+from deploy_workflow.accounts.office import (
     ACCOUNTS_DIR_ENV,
-    CLIENT_ENV,
-    HTTPS_REQUIRED,
-    PAIR_REQUIRED,
     PUBLIC_ORIGIN_ENV,
-    TENANT_ENV,
-    EntraIds,
-    EntraProviderFactory,
-    EntraRuntimeConfig,
     configured_https_origin,
-    microsoft_provider,
 )
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.run_start import (
     public_sources,
     reference_portfolio,
@@ -77,6 +71,7 @@ from . import (
     signal_host,
     sources,
 )
+from . import iq as iq_routes
 from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
 from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
 from .coverage_engine.live_builder import run_owner_lookup
@@ -88,13 +83,7 @@ from .library_cards import (
     lead_summary,
     not_assessable_modules,
 )
-from .passcode_routes import (
-    PasscodeRoutes,
-    check_switch,
-    front_assets,
-    read_front_page,
-    with_renewal,
-)
+from .passcode_routes import front_assets, read_front_page, with_renewal
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -149,23 +138,32 @@ def _sanitized_rows(rows: Any) -> list[dict[str, Any]]:
     return [row for row in map(_sanitize_activity_row, rows) if row is not None]
 
 
-def _strip_call_costs(calls: Any) -> None:
-    if not isinstance(calls, list):
-        return
-    for call in calls:
-        if isinstance(call, dict):
-            call.pop("settled_usd", None)
+def _calls_without_costs(calls: list[Any]) -> list[Any]:
+    return [
+        {key: value for key, value in call.items() if key != "settled_usd"}
+        if isinstance(call, dict)
+        else call
+        for call in calls
+    ]
 
 
 def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
+    """Replace the shared execution record in each enriched evidence mapping."""
     for record in runs.values():
         if not isinstance(record, dict):
             continue
         evidence = record.get("evidence")
-        run_record = evidence.get("record") if isinstance(evidence, dict) else None
-        if isinstance(run_record, dict):
-            run_record.pop("cap", None)
-            _strip_call_costs(run_record.get("calls"))
+        if not isinstance(evidence, dict):
+            continue
+        run_record = evidence.get("record")
+        if not isinstance(run_record, dict):
+            continue
+        visible = dict(run_record)
+        visible.pop("cap", None)
+        calls = visible.get("calls")
+        if isinstance(calls, list):
+            visible["calls"] = _calls_without_costs(calls)
+        evidence["record"] = visible
 
 
 def _strip_activity_js_payload(raw: bytes) -> bytes | None:
@@ -174,7 +172,7 @@ def _strip_activity_js_payload(raw: bytes) -> bytes | None:
     except UnicodeDecodeError as error:
         logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
         return None
-    if not text.startswith(_RUN_ACTIVITY_JS):
+    if not text.startswith(_RUN_ACTIVITY_JS) or too_deep(text):
         return None
     try:
         payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
@@ -680,6 +678,8 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
         (PROJECT / "cases/context/research-minimal.json").read_bytes()
     )
     template["identity"].update(issuer_name="", issuer_id="")
+    # Neither asked nor defaulted: docs/rulings/2026-11-16-reporting-currency-from-sources.md
+    template["run"].pop("reporting_currency", None)
     if synthetic:
         template["run"]["case_kind"] = "synthetic"
         # The canned handoffs carry April 2025 periods; the form must open on a date a Full
@@ -696,8 +696,7 @@ class _SignalReplies(service.Handler):
     raw_requestline: bytes  # set by http.server before any reply; its stubs do not list it
     accounts: Path | None = None  # the resolved account store folder where sign-in is on
     account: account_store.Account | None = None  # who the gate found (None without a session)
-    auth_config: EntraRuntimeConfig | None = None
-    auth_routes: auth_routes.AuthRoutes | PasscodeRoutes | None = None
+    auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
 
@@ -727,26 +726,15 @@ class _SignalReplies(service.Handler):
                 raise http_base.Reply(401, {"error": "sign in first", "mode": "local"})
             self.account = account
             return
-        if self.accounts is not None:
-            front = self.auth_routes if isinstance(self.auth_routes, PasscodeRoutes) else None
-            self.account = auth_gate.check(
+        router = self.auth_routes
+        if router is not None:
+            self.account, token = auth_gate.check(
                 self,
-                self.accounts,
-                lambda path: _app_page(
-                    path, signal=self.hosted is not None, sign_in=self.accounts is not None
-                ),
-                configured=self.auth_config is not None,
-                is_open=None if front is None else front.is_open,
+                router.accounts,
+                lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
+                is_open=router.is_open,
             )
-            if front is not None:
-                self.renewed = auth_gate.renew(self, self.accounts, self.account)
-            if (
-                self.auth_config is not None
-                and self.command == "POST"
-                and urlsplit(self.path).path == "/auth/passcode"
-                and self.account is None
-            ):
-                raise http_base.refuse(401, "sign in first")
+            self.renewed = auth_gate.renew(self, router.accounts, token)
 
     def end_headers(self) -> None:
         # Here, as the base's own: every reply passes, those http.server writes itself included.
@@ -771,14 +759,17 @@ class _SignalReplies(service.Handler):
 
 def _auth_me(
     accounts: Path | None,
-    path: str,
+    url: SplitResult,
     account: account_store.Account | None,
     *,
     local: bool = False,
 ) -> None:
     """Where sign-in is on, answer ``GET /auth/me``: the signed-in account, or none."""
-    if accounts is None or path != "/auth/me":
+    if accounts is None or url.path != "/auth/me":
         return
+    headers = {} if local else {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    if not local and (url.query or url.fragment):
+        raise http_base.Reply(400, {"error": "invalid account request"}, headers)
     shown: dict[str, Any] | None = None
     if account is not None:
         shown = {
@@ -788,7 +779,7 @@ def _auth_me(
         }
         if local:
             shown["local"] = True
-    raise http_base.Reply(200, {"account": shown})
+    raise http_base.Reply(200, {"account": shown}, headers)
 
 
 def _only_get(accounts: Path | None, path: str) -> None:
@@ -851,6 +842,7 @@ class _AppRoutes(NamedTuple):
     preview: bool = False
     coverage_gate: http_base.AdmissionGate | None = None
     signal_reader: SignalProjectionReader | None = None
+    iq: iq_routes.Deps | iq_routes.Off | None = None
 
 
 def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
@@ -931,6 +923,13 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
     reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
     if reply is not None:
         raise reply
+
+
+def _iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.path.startswith(iq_routes.PREFIX):
+        reply = iq_routes.reply(handler, url, routes.iq, handler.account)
+        if reply is not None:
+            raise reply
 
 
 def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -1029,10 +1028,12 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """Run the gate for watchlist and market requests before their method checks."""
+    """Run the gate before the connected routes check the method."""
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif iq_routes.is_iq_path(path):
+        handler.serve_request(lambda url: _iq_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
@@ -1055,6 +1056,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
+    _iq_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
     _library_request(handler, url, routes)
     _market_request(handler, url, routes)
@@ -1069,7 +1071,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
         raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
-    _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
+    _auth_me(handler.accounts, url, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
     reply = _connected_reply(
         handler._layout,
@@ -1151,6 +1153,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _watchlists_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1164,6 +1167,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1199,7 +1203,7 @@ class Server(service._Server):
     signal: signal_host.SignalHost | None = None
     market_desk: market.Desk | None = None
     coverage_v2: CoverageService | None = None
-    auth_config: EntraRuntimeConfig | None = None
+    accounts: Path | None = None
     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
 
 
@@ -1229,18 +1233,10 @@ def _same_file(path: Path, root: Path) -> bool:
         return False
 
 
-def _accounts_folder(
-    root: Path, *, sign_in: bool, accounts_dir: Path | None, preview: bool
-) -> Path | None:
-    """The resolved account store folder where sign-in is on, else None (``accounts_dir`` is then
-    ignored). The folder is opened once here, so a bad one fails at start-up with the store's own
-    ``StoreError``."""
-    if not sign_in:
-        return None
-    if preview:
-        raise ValueError("sign-in is for the live application only")
+def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
+    """Resolve and open the selected account store, preserving its startup refusals."""
     if accounts_dir is None:
-        raise ValueError("sign-in needs the account store's folder")
+        return None
     if not accounts_dir.is_absolute():  # before resolving: the store's own refusal, first
         raise account_store.StoreError(account_store.RELATIVE_FOLDER)
     if not root.exists():  # so the identity check below always has a root to compare with
@@ -1264,45 +1260,39 @@ def _offline_resolve(host: str) -> Iterator[str]:
     raise signal_fetch.FetchRefused("a synthetic run fetches nothing")
 
 
-def _entra_settings(
+def _server_settings(
     environment: Mapping[str, str],
-    provider_factory: EntraProviderFactory | None,
+    accounts_dir: Path | None,
+    local_user: str | None,
     *,
-    preview: bool,
-    passcode: bool,
-) -> tuple[EntraIds | None, str | None, EntraProviderFactory | None]:
-    """The Entra IDs, the HTTPS origin and the provider factory a start uses. With the front page
-    switch there are no Entra IDs, and ``CREDIT_OS_HTTPS_ORIGIN`` needs none."""
-    ids = None if preview or passcode else EntraIds.from_environment(environment)
-    origin = (
-        None if preview else configured_https_origin(environment, ids, ids_required=not passcode)
-    )
-    if origin is not None and provider_factory is None and not passcode:
-        provider_factory = microsoft_provider
-    if provider_factory is not None and ids is None:
-        raise ValueError(PAIR_REQUIRED)
-    if ids is not None and provider_factory is None:
-        raise ValueError(HTTPS_REQUIRED)
-    return ids, origin, provider_factory
+    preview: bool = False,
+    sign_in: bool = False,
+) -> tuple[Path | None, str | None]:
+    """Validate live settings and select the store before opening it."""
+    if not preview and any(
+        key in environment for key in ("CREDIT_OS_ENTRA_TENANT", "CREDIT_OS_ENTRA_CLIENT")
+    ):
+        raise ValueError(
+            "CREDIT_OS_ENTRA_TENANT and CREDIT_OS_ENTRA_CLIENT are no longer used: "
+            "Credit OS signs people in with invite codes and passcodes. "
+            "Remove them and start again."
+        )
+    _check_local_user(local_user, environment, preview=preview, sign_in=sign_in)
+    if preview:
+        if sign_in:
+            raise ValueError("sign-in is for the live application only")
+        return None, None
 
-
-def _entra_runtime_config(
-    entra_ids: EntraIds | None,
-    provider_factory: EntraProviderFactory | None,
-    accounts: Path | None,
-    https_origin: str | None,
-) -> EntraRuntimeConfig | None:
-    if entra_ids is None or provider_factory is None or accounts is None:
-        return None
-    tenant_id = entra_ids.tenant_id.lower() if https_origin is not None else entra_ids.tenant_id
-    client_id = entra_ids.client_id.lower() if https_origin is not None else entra_ids.client_id
-    return EntraRuntimeConfig(
-        tenant_id=tenant_id,
-        client_id=client_id,
-        accounts_dir=accounts,
-        provider_factory=provider_factory,
-        https_origin=https_origin,
-    )
+    env_dir = environment.get(ACCOUNTS_DIR_ENV)
+    folder = accounts_dir if accounts_dir is not None else (Path(env_dir) if env_dir else None)
+    if folder is None and PUBLIC_ORIGIN_ENV in environment:
+        raise ValueError(
+            "the office address needs the account store's folder (--accounts-dir or "
+            "CREDIT_OS_ACCOUNTS_DIR)"
+        )
+    if folder is None and (sign_in or local_user is not None):
+        raise ValueError("sign-in needs the account store's folder")
+    return folder, configured_https_origin(environment)
 
 
 def _apply_https_origin(server: Server, https_origin: str | None) -> None:
@@ -1324,7 +1314,6 @@ def _is_loopback_peer(peer: object) -> bool:
 def _check_local_user(
     local_user: str | None,
     environment: Mapping[str, str],
-    provider_factory: EntraProviderFactory | None,
     *,
     preview: bool,
     sign_in: bool,
@@ -1335,10 +1324,8 @@ def _check_local_user(
         raise ValueError("local-user mode is for the live application only")
     if sign_in:
         raise ValueError("local-user mode cannot be combined with sign-in mode")
-    if provider_factory is not None or any(
-        key in environment for key in (TENANT_ENV, CLIENT_ENV, PUBLIC_ORIGIN_ENV)
-    ):
-        raise ValueError("local-user mode cannot be combined with Entra sign-in or HTTPS origin")
+    if PUBLIC_ORIGIN_ENV in environment:
+        raise ValueError("local-user mode cannot be combined with the HTTPS origin")
     account_store.validate_local_name(local_user)
 
 
@@ -1575,6 +1562,16 @@ def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
         logging.getLogger(__name__).exception("Could not bootstrap the library publication")
 
 
+def _open_iq(accounts: Path | None, layout: Layout) -> iq_routes.Deps | iq_routes.Off | None:
+    if accounts is None:
+        return None
+    try:
+        return iq_routes.Deps(iq_store.Store(accounts), layout, accounts)
+    except iq_store.StoreRefused as error:
+        logging.getLogger(__name__).error("IQ store refused: %s", error)
+        return iq_routes.Off(error.reason)
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1588,9 +1585,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     environ: Mapping[str, str] | None = None,
     sign_in: bool = False,
     accounts_dir: Path | None = None,
-    provider_factory: EntraProviderFactory | None = None,
     local_user: str | None = None,
-    passcode_routes: bool = False,
+    _front_build: tuple[bytes, dict[str, Path]] | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1604,44 +1600,21 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         raise ValueError("--port must be from 0 to 65535")
     environment = os.environ if environ is None else environ
     preview = read_only or synthetic
-    _check_local_user(local_user, environment, provider_factory, preview=preview, sign_in=sign_in)
-    if preview and provider_factory is not None:
-        raise ValueError("sign-in is for the live application only")
-    if passcode_routes:
-        check_switch(local_user, provider_factory)
-    entra_ids, https_origin, provider_factory = _entra_settings(
-        environment, provider_factory, preview=preview, passcode=passcode_routes
+    selected_accounts_dir, https_origin = _server_settings(
+        environment, accounts_dir, local_user, preview=preview, sign_in=sign_in
     )
-    sign_in_enabled = (
-        sign_in
-        or passcode_routes
-        or (local_user is not None)
-        or (entra_ids is not None and provider_factory is not None)
-    )
-    selected_accounts_dir = accounts_dir
-    if sign_in_enabled and selected_accounts_dir is None:
-        configured_folder = environment.get(ACCOUNTS_DIR_ENV)
-        if configured_folder:
-            selected_accounts_dir = Path(configured_folder)
-    accounts = _accounts_folder(
-        root,
-        sign_in=sign_in_enabled,
-        accounts_dir=selected_accounts_dir,
-        preview=preview,
-    )
+    dist = (web or PROJECT / "web" / "dist").resolve()
+    accounts = _accounts_folder(root, selected_accounts_dir)
     local_account = (
         _ensure_local_account(accounts, local_user)
         if local_user is not None and accounts is not None
         else None
     )
-    auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
-    dist = (web or PROJECT / "web" / "dist").resolve()
     context = _form_template(synthetic=synthetic)
-    front = (
-        PasscodeRoutes(accounts, read_front_page(dist), front_assets(dist))
-        if passcode_routes and accounts is not None
-        else None
-    )  # read once, before the scheduler is made
+    auth = None
+    if accounts is not None and local_account is None:
+        front_page, assets = _front_build or (read_front_page(dist), front_assets(dist))
+        auth = auth_routes.AuthRoutes(accounts, front_page, assets)
     scheduler = _connected_scheduler(root, launcher, copilot_models)
     screen_db = (
         _screen_store(accounts, scheduler.layout, local_account, preview=preview)
@@ -1653,6 +1626,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
+        iq_deps = _open_iq(accounts, scheduler.layout)
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None
@@ -1672,7 +1646,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             _AppRoutes(
                 dist,
                 page,
-                dict(context, copilot_models=scheduler.model_choices),
+                dict(
+                    context,
+                    copilot_models=scheduler.model_choices,
+                    iq_inputs=isinstance(iq_deps, iq_routes.Deps),
+                ),
                 {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
                 hosted,
                 None if preview else sector_rv_refresh.is_refresh_configured(environment),
@@ -1683,18 +1661,16 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 preview,
                 gate,
                 signal_reader,
+                iq_deps,
             ),
             read_only=read_only,
         )
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
-        handler.auth_config = auth_config
-        handler.auth_routes = (
-            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else front
-        )
+        handler.auth_routes = auth
         with Server(("127.0.0.1", port), handler) as server:
             _apply_https_origin(server, https_origin)
-            server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
+            server.scheduler, server.signal, server.accounts = scheduler, hosted, accounts
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
@@ -1731,40 +1707,46 @@ def serve(  # noqa: PLR0913 - match the server options
     its loop (started once the server is bound, stopped and joined on the way out). OSError
     when Signal's store cannot be opened."""
     environment = os.environ if environ is None else environ
-    _check_local_user(local_user, environment, None, preview=synthetic, sign_in=sign_in)
-    if not synthetic:
-        entra_ids = EntraIds.from_environment(environment)
-        if entra_ids is not None and configured_https_origin(environment, entra_ids) is None:
-            raise ValueError(HTTPS_REQUIRED)
-    with make_server(
-        root,
-        web=web,
-        port=port,
-        launcher=launcher,
-        synthetic=synthetic,
-        copilot_models=copilot_models,
-        environ=environment,
-        sign_in=sign_in,
-        accounts_dir=accounts_dir,
-        local_user=local_user,
-    ) as server:
-        if sign_in and server.auth_config is None:
-            raise ValueError("sign-in requires configured Entra IDs and HTTPS origin")
-        with signal_host.running(server.signal):
-            if not synthetic and not sign_in and local_user is None and server.auth_config is None:
-                print("sign-in is off", file=sys.stderr, flush=True)
-            if server.unnamed_local_user is not None:
-                print(
-                    f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
-                    "be prepared. Use a first and last name.",
-                    file=sys.stderr,
-                    flush=True,
-                )
-            worker = threading.Thread(target=server.serve_forever)
-            worker.start()
-            try:
-                print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
-                service._loop(server.scheduler)
-            finally:
-                server.shutdown()
-                worker.join()
+    folder, _ = _server_settings(
+        environment, accounts_dir, local_user, preview=synthetic, sign_in=sign_in
+    )
+    front_build = None
+    if folder is not None and local_user is None:
+        dist = (web or PROJECT / "web" / "dist").resolve()
+        front_page, assets = read_front_page(dist), front_assets(dist)
+        if front_page is None or not assets:
+            raise ValueError("the front page is not built: run npm --prefix web run build")
+        front_build = (front_page, assets)
+    with (
+        make_server(
+            root,
+            web=web,
+            port=port,
+            launcher=launcher,
+            synthetic=synthetic,
+            copilot_models=copilot_models,
+            environ=environment,
+            sign_in=sign_in,
+            accounts_dir=accounts_dir,
+            local_user=local_user,
+            _front_build=front_build,
+        ) as server,
+        signal_host.running(server.signal),
+    ):
+        if not synthetic and server.accounts is None:
+            print("sign-in is off", file=sys.stderr, flush=True)
+        if server.unnamed_local_user is not None:
+            print(
+                f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
+                "be prepared. Use a first and last name.",
+                file=sys.stderr,
+                flush=True,
+            )
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
+            service._loop(server.scheduler)
+        finally:
+            server.shutdown()
+            worker.join()

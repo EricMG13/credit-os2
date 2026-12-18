@@ -1,12 +1,11 @@
 import { Badge } from "@/components/base/badges/badges";
 import { SubmitConfirmation } from "../../run/start/Start";
 import { drawnModules, pathwayName } from "../api";
-import { Figure } from "../report/overview/Tile";
 import { ErrorNotice, heading } from "../layout";
 import { decided, groupLimits } from "./limits";
 import { moduleNames } from "./limitWords";
 import { ReviewSheet } from "./ReviewSheet";
-import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
+import { type IntakeEditTarget, SYNTHETIC_LIMITS, type Review } from "./intake";
 import { HEADING_FOCUS, focusStep } from "./fields";
 
 /** Beside the unverified-pair sentence, the review-only line is its action alone (the reason is said once). */
@@ -65,14 +64,9 @@ function ReviewNotes({ synthetic, idNote }: { synthetic: boolean; idNote: string
 
 /**
  * What is being started, restated where it is confirmed. Every row is a fact the review already
- * shows: the reviewed answers, the summary's documents, modules and limits, and the cost or cap.
+ * shows: the reviewed answers, the summary's documents, modules and limits.
  */
-function confirmationFacts(
-  review: Review,
-  synthetic: boolean,
-  capText: string | null,
-  showCosts: boolean,
-): readonly (readonly [string, string])[] {
+function confirmationFacts(review: Review): readonly (readonly [string, string])[] {
   const { run, identity } = review.answers.context;
   const { groups } = groupLimits(review.summary.items);
   const refusing = moduleNames(
@@ -87,44 +81,7 @@ function confirmationFacts(
     ["Limits accepted", groups.length ? String(groups.length) : "No limits found"],
     ...(refusing.length ? ([["Will refuse", refusing.join(", ")]] as const) : []),
     ["Submitted by", review.answers.submitted_by],
-    ...(synthetic
-      ? ([["Cost", "USD 0.00 · No-cost test"]] as const)
-      : showCosts
-        ? ([["Cap", capText ?? "Unavailable"]] as const)
-        : []),
   ];
-}
-
-/** The cap as the tile's largest figure, in mono, with what it caps. */
-function CostLead({
-  synthetic,
-  capText,
-  pathway,
-}: {
-  synthetic: boolean;
-  capText: string | null;
-  pathway: string;
-}) {
-  const figure = synthetic
-    ? {
-        caption: "What it will cost",
-        amount: "USD 0.00",
-        note: capText ? `A paid run is capped at ${capText}` : undefined,
-      }
-    : {
-        caption: "Per-run spending cap",
-        amount: capText ?? "Unavailable",
-        note: pathwayName(pathway),
-      };
-  return (
-    <>
-      <p className="text-caption text-text-tertiary">{figure.caption}</p>
-      <Figure className={capText || synthetic ? "text-metric font-medium" : "text-h4"}>
-        {figure.amount}
-      </Figure>
-      {figure.note && <p className="text-small text-text-secondary">{figure.note}</p>}
-    </>
-  );
 }
 
 /** Whether Submit spends: the mode, said once at the top of the decision. */
@@ -144,11 +101,9 @@ function ReviewSubmit({
   checksComplete,
   approved,
   busy,
-  capText,
-  capAvailable,
-  showCosts = true,
   ready,
   error,
+  submitUncertain,
   onSubmit,
   facts,
 }: Pick<
@@ -159,20 +114,15 @@ function ReviewSubmit({
   | "checksComplete"
   | "approved"
   | "busy"
-  | "capText"
-  | "capAvailable"
-  | "showCosts"
   | "ready"
   | "error"
+  | "submitUncertain"
   | "onSubmit"
 > & { blocker: string; facts: readonly (readonly [string, string])[] }) {
-  const submitLabel = submitLabelFor({ busy, synthetic, capText, showCosts });
-  const confirmation = confirmationFor(synthetic, capText, showCosts);
+  const submitLabel = busy === "submit" ? "Submitting…" : "Submit run";
+  const confirmation = confirmationFor(synthetic, submitUncertain);
   const submitDisabled =
-    !checksComplete ||
-    !approved ||
-    busy !== undefined ||
-    (!synthetic && (!capAvailable || !modelVerified));
+    !checksComplete || !approved || busy !== undefined || (!synthetic && !modelVerified);
   return (
     <>
       <p className="text-caption text-text-tertiary tabular-nums xl:hidden">{ready}</p>
@@ -181,8 +131,6 @@ function ReviewSubmit({
         <p id="run-submit-cost" className="min-w-48 flex-1 text-small text-text-secondary">
           <SubmissionCost
             synthetic={synthetic}
-            capText={capText}
-            showCosts={showCosts}
             disabled={submitDisabled}
             modelVerified={modelVerified}
           />
@@ -219,9 +167,6 @@ export function ReviewConfirmation({
   busy,
   error,
   submitUncertain,
-  capText,
-  capAvailable,
-  showCosts = true,
   synthetic,
   ready,
   idNote,
@@ -241,15 +186,11 @@ export function ReviewConfirmation({
   busy?: "review" | "submit" | "documents" | "copy";
   error: string;
   submitUncertain: boolean;
-  capText: string | null;
-  capAvailable: boolean;
-  /** False for an account that may not see costs: no cap is drawn, said or sent. */
-  showCosts?: boolean;
   synthetic: boolean;
   ready: string;
   onAccept: (ids: readonly string[], checked: boolean) => void;
   onApprove: (approved: boolean) => void;
-  onEdit: (step: FormStep) => void;
+  onEdit: (step: IntakeEditTarget) => void;
   onModules: (modules: string[]) => void;
   onSubmit: () => void;
 }) {
@@ -279,14 +220,6 @@ export function ReviewConfirmation({
             </h2>
           ),
           mode: <ModeChip synthetic={synthetic} />,
-          cost:
-            showCosts || synthetic ? (
-              <CostLead
-                synthetic={synthetic}
-                capText={capText}
-                pathway={review.answers.context.run.pathway}
-              />
-            ) : null,
           notes: <ReviewNotes synthetic={synthetic} idNote={idNote} />,
           submit: (
             <div className="grid gap-3">
@@ -305,11 +238,9 @@ export function ReviewConfirmation({
                 approved={approved}
                 busy={busy}
                 error={error}
-                capText={capText}
-                capAvailable={capAvailable}
-                showCosts={showCosts}
+                submitUncertain={submitUncertain}
                 ready={ready}
-                facts={confirmationFacts(review, synthetic, capText, showCosts)}
+                facts={confirmationFacts(review)}
                 onSubmit={onSubmit}
               />
             </div>
@@ -326,82 +257,54 @@ function submitBlocker(undecided: number, approved: boolean) {
   return approved ? "" : "Approve the summary before submitting.";
 }
 
+const PAID_RUN_LIMIT = "If the run reaches its limit, the service stops it.";
+
 /**
- * The cost sentence follows Submit: while Submit is disabled it never promises a confirmation, and
- * for an unverified model and effort it says that is why (E-ST-05).
+ * The sentence beside Submit: while Submit is disabled it never promises a confirmation, and for
+ * an unverified model and effort it says that is why (E-ST-05).
  */
 function SubmissionCost({
   synthetic,
-  capText,
-  showCosts,
   disabled,
   modelVerified,
 }: {
   synthetic: boolean;
-  capText: string | null;
-  showCosts: boolean;
   disabled: boolean;
   modelVerified: boolean;
 }) {
   const opens = disabled ? "" : "Submit opens a confirmation. ";
   if (synthetic)
     return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
-  const unverified =
-    "Submit is unavailable: this model and effort are not verified for this service.";
-  if (!showCosts)
-    return modelVerified ? (
-      <>{opens}Once confirmed, this run starts and stops at its run limit.</>
-    ) : (
-      <>{unverified}</>
-    );
-  if (capText === null)
-    return (
-      <>
-        The spending cap is unavailable. Reopen the form to load it before submitting.
-        {!modelVerified && ` ${unverified}`}
-      </>
-    );
-  if (!modelVerified) return <>{unverified}</>;
-  return (
+  return modelVerified ? (
     <>
-      {opens}Once confirmed, this run can spend up to{" "}
-      <strong className="tabular-nums">{capText}</strong>.
+      {opens}
+      {PAID_RUN_LIMIT}
     </>
+  ) : (
+    <>Submit is unavailable: this model and effort are not verified for this service.</>
   );
 }
 
-function submitLabelFor({
-  busy,
-  synthetic,
-  capText,
-  showCosts,
-}: {
-  busy?: "review" | "submit" | "documents" | "copy";
-  synthetic: boolean;
-  capText: string | null;
-  showCosts: boolean;
-}) {
-  if (busy === "submit") return "Submitting…";
-  if (synthetic || !showCosts) return "Submit run";
-  return `Submit, spend up to ${capText ?? "the cap"}`;
-}
-
-function confirmationFor(synthetic: boolean, capText: string | null, showCosts: boolean) {
+function confirmationFor(synthetic: boolean, submitUncertain: boolean) {
+  if (submitUncertain) {
+    const mode = synthetic
+      ? "This test makes no paid provider calls."
+      : "This is a paid run and the run limit still applies.";
+    return {
+      title: synthetic ? "Retry the no-cost test?" : "Retry the paid submission?",
+      text: `Your first submission may have started the run. Confirm to send the same approved draft again. If a run already exists, the service returns it. ${mode}`,
+      action: synthetic ? "Retry no-cost test" : "Retry paid submission",
+    };
+  }
   if (synthetic)
     return {
       title: "Start a no-cost test?",
-      text: "This test runs the workflow with the supplied documents and spends USD 0.00.",
+      text: "This test runs the workflow with the supplied documents and makes no paid provider calls.",
       action: "Start no-cost test",
-    };
-  if (!showCosts)
-    return {
-      title: "Start a paid run?",
-      text: "This run stops when it reaches its run limit. Once it starts, what it has spent cannot be taken back.",
-      action: "Start run",
     };
   return {
     title: "Start a paid run?",
-    text: `This run can spend up to ${capText ?? "the configured cap"} and stops when it reaches that cap. Once it starts, what it has spent cannot be taken back.`,
-    action: `Start run, up to ${capText ?? "the cap"}`,
+    text: `${PAID_RUN_LIMIT} Once it starts, what it has spent cannot be taken back.`,
+    action: "Start run",
   };
 }

@@ -43,7 +43,7 @@ async function scatter() {
   return screen.findByRole("tabpanel", { name: "Scatter & Curves" });
 }
 
-it("offers Expand only on paired half-width charts and hides it on the Rating table tabs", async () => {
+it("offers Expand on paired half-width charts and on detail-revealing cards, and hides it on the Rating table tabs", async () => {
   mountWorkbench([issuer]);
   await screen.findByRole("table", { name: "Monitor Summary Table" });
   expect(within(region("Scope summary")).queryAllByRole("button", expand)).toHaveLength(0);
@@ -55,7 +55,7 @@ it("offers Expand only on paired half-width charts and hides it on the Rating ta
     expect(region(name)).toHaveClass("col-span-6");
     expect(within(region(name)).getByRole("button", { name: `Expand ${name}` })).toBeVisible();
   }
-  for (const name of ["Rating Averages", "Index Statistics"]) {
+  for (const name of ["Rating medians", "Index Statistics"]) {
     tab(name);
     expect(within(region("Ratings & index")).queryAllByRole("button", expand)).toHaveLength(0);
   }
@@ -76,7 +76,7 @@ it("offers Expand only on paired half-width charts and hides it on the Rating ta
   expect(region("Maturity & liquidity wall")).toHaveClass("col-span-12");
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
   click("Qualitative");
-  expect(region("Structured research grid")).toBeVisible();
+  expect(region("Research passages")).toBeVisible();
   expect(region("Catalyst and decision timeline")).toBeVisible();
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
 });
@@ -97,7 +97,7 @@ it.each([
   await screen.findByRole("table", { name: "Monitor Summary Table" });
   const plot = within(await scatter());
   change("X axis", "rec.credit_score");
-  const toggle = plot.getByRole("checkbox", { name: "Show OLS fit (computed)" });
+  const toggle = plot.getByRole("checkbox", { name: "Show OLS fit" });
   expect(toggle).not.toBeChecked();
   expect(plot.queryByLabelText("OLS fitted line")).toBeNull();
   fireEvent.click(toggle);
@@ -171,20 +171,19 @@ it("breaks the trend across a missing quarter and preserves or excludes zero by 
   change("Period kind", "FQ");
   const path = await screen.findByTestId("series-path");
   expect(path.getAttribute("d")).toMatch(/^M [^ML]+ M [^ML]+ L [^ML]+$/);
-  expect(screen.getByText("2024-Q2")).toBeVisible();
+  expect(screen.getByText("Q2-24")).toBeVisible();
   change("Transform", "indexed_100");
-  expect(await screen.findByText("Anchor period 2024-Q3")).toBeVisible();
-  click("Data Table");
+  expect(await screen.findByText("Base: Q3-24 = 100")).toBeVisible();
+  click("Table");
   const series = within(screen.getByRole("row", { name: /^Acme / }));
   expect(series.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-    "Net leverage",
-    "0.0 · Index · computed",
+    "0.0 Index",
     "–",
-    "100.0 · Index · computed",
-    "200.0 · Index · computed",
+    "100.0 Index",
+    "200.0 Index",
     "",
   ]);
-  click("Chart");
+  click("Figure");
   change("Anchor period", zero);
   expect(
     await screen.findByText("Acme · Net leverage · Excluded at anchor: explicit zero"),

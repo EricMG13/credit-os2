@@ -34,3 +34,19 @@ it("uses singular grammar when carrying over 1 accepted module and plural otherw
     ),
   ).toBeVisible();
 });
+
+it("U20-07 states the carried-over count once and leaves the named modules to the pipeline", () => {
+  render(
+    <ResumedNotice
+      resumedFrom="run-0"
+      retainedModules={["CP-0", "CP-1"]}
+      pathway="credit_snapshot"
+    />,
+  );
+  expect(screen.getByText(/carrying over 2 accepted modules/u)).toBeVisible();
+  expect(screen.getByRole("link", { name: "View earlier stopped run" })).toHaveAttribute(
+    "href",
+    "/run/run-0",
+  );
+  expect(screen.queryByRole("list", { name: "Carried-over modules" })).toBeNull();
+});

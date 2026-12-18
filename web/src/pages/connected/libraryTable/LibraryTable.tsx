@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,20 +11,19 @@ import {
 import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { Segmented } from "@/components/kit/Segmented";
 import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
-import { TextLink, textLinkClass } from "@/pages/run/TextLink";
 import { asOfDate } from "../runFigures";
 import { reportPath } from "../publishedReport";
 import type { IssuerGroup } from "../libraryRows/group";
 import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
-import { libraryColumns, type LibraryCellRender } from "./columns";
+import { inView, libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
 import { CompletenessChips } from "./CompletenessChips";
 import type { CompletenessRecord } from "./adapter";
 import { FigureTrace } from "./FigureTrace";
 import { qualifierSentences } from "./qualifiers";
-import { openName } from "./openName";
 import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
 import {
@@ -64,8 +64,6 @@ const FIGURE_NAMES: Readonly<Record<string, string>> = {
 /** The column a gap's `field` is drawn in. */
 const GAP_FIELDS: Readonly<Record<string, string>> = {
   securedLev: "Secured lev",
-  sectorL1: "Sector L1",
-  sectorL2: "Sector L2",
   rating: "Rating",
 };
 
@@ -81,8 +79,6 @@ const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
 
 const SORT_COLUMNS: readonly LibrarySortColumn[] = [
   "issuer",
-  "sectorL1",
-  "sectorL2",
   "report",
   "totalLev",
   "securedLev",
@@ -140,37 +136,24 @@ function groupFor(context: RenderContext, row: LibraryTableRow): IssuerGroup {
   return group;
 }
 
-function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup }) {
-  const linked = group.linked;
-  return (
-    <span className="inline-flex items-center gap-3">
-      {linked && (
-        <a
-          href={reportPath(linked.id)}
-          aria-label={openName(row.issuer, group)}
-          className={textLinkClass()}
-        >
-          <span data-text>Open</span>
-        </a>
-      )}
-      {row.coverageKey && (
-        <TextLink href={`/coverage?issuer=${encodeURIComponent(row.coverageKey)}`}>
-          View in Coverage
-        </TextLink>
-      )}
-    </span>
-  );
-}
-
 function cellRender(
   context: RenderContext,
   load: ReturnType<typeof useScopedSnapshots>,
 ): LibraryCellRender {
   return {
     delta: (figure) => <Delta figure={figure} />,
-    state: (row) =>
-      row.state === "Delivered" ? null : (
-        <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>
+    state: ({ state }, compact) =>
+      state === "Delivered" ? null : (
+        <StatusChip
+          role={STATE_ROLE[state] ?? null}
+          className={
+            compact
+              ? "h-4 gap-1 px-1 text-caption leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+              : "max-2xl:h-auto max-2xl:gap-1 max-2xl:px-1 max-2xl:text-caption max-2xl:leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+          }
+        >
+          {state}
+        </StatusChip>
       ),
     ...(context.completeness
       ? {
@@ -197,7 +180,6 @@ function cellRender(
     ),
     reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
     pin: context.pin,
-    open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
     gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
@@ -209,10 +191,12 @@ function cellRender(
     qualified: (row, sentences) => (
       <NoteMark state="note" label={`Date qualified, ${row.issuer}`} text={sentences} />
     ),
-    nextSource: (row) =>
-      row.nextEvent?.href === undefined ? null : (
+    nextSource: (row) => {
+      const catalogue = groupFor(context, row).latest?.catalogue;
+      if (!catalogue || row.nextEvent?.href === undefined) return null;
+      return (
         <FigureTrace
-          catalogue={groupFor(context, row).newest}
+          catalogue={catalogue}
           load={load}
           metricKey="next_event"
           name="next event"
@@ -220,7 +204,8 @@ function cellRender(
           label={`Show source for the next event, ${row.issuer}`}
           direct={{ href: row.nextEvent.href }}
         />
-      ),
+      );
+    },
     unreadable: (row) => (
       <NoteMark
         state="note"
@@ -271,16 +256,22 @@ function fullRowOf(
     );
   }
   if (display.kind === "runs") {
+    const group = groupFor(context, display.row);
+    const latest = group.latest?.catalogue;
+    const sentences = qualifierSentences(display.row.nextEvent);
     return (
       <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
-          runs={runsOf(display.row, groupFor(context, display.row))}
+          runs={runsOf(display.row, group)}
+          {...(display.row.coverageKey
+            ? { coverageHref: `/coverage?issuer=${encodeURIComponent(display.row.coverageKey)}` }
+            : {})}
           {...(display.row.runSector === undefined ? {} : { runSector: display.row.runSector })}
-          {...(qualifierSentences(display.row.nextEvent).length > 0
+          {...(latest && sentences.length > 0
             ? {
                 qualifiers: {
-                  sentences: qualifierSentences(display.row.nextEvent),
-                  calendarHref: `${reportPath(groupFor(context, display.row).newest.id)}#calendar`,
+                  sentences,
+                  calendarHref: `${reportPath(latest.id)}#calendar`,
                 },
               }
             : {})}
@@ -313,35 +304,59 @@ const STAGE_LEGEND = [
   ["S", "Signal", "Recent issuer news signal updates"],
 ] as const;
 
-const readScrollEdges = (el: HTMLElement | null) =>
-  el
-    ? { left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 }
-    : { left: false, right: false };
-
 function StageBadgeLegend() {
+  const legendId = useId();
+  // One tab stop for the five triggers (roving): the grid stays within a few Tab presses of the view control.
+  const [stop, setStop] = useState(0);
+  const group = useRef<HTMLDivElement | null>(null);
+  /** Moves the one tab stop for a roving key; false where the key is not one of them. */
+  const step = (key: string) => {
+    const move =
+      key === "ArrowRight" || key === "ArrowDown"
+        ? 1
+        : key === "ArrowLeft" || key === "ArrowUp"
+          ? -1
+          : 0;
+    const edge = key === "Home" ? 0 : key === "End" ? STAGE_LEGEND.length - 1 : null;
+    if (move === 0 && edge === null) return false;
+    const next = edge ?? Math.min(STAGE_LEGEND.length - 1, Math.max(0, stop + move));
+    setStop(next);
+    group.current?.querySelectorAll<HTMLElement>("button")[next]?.focus();
+    return true;
+  };
   return (
     <div
+      ref={group}
       role="group"
       aria-label="Stage badge legend"
+      aria-describedby={`${legendId}-keys`}
       className="flex flex-wrap items-center gap-3 text-caption text-text-small-strong"
     >
-      {STAGE_LEGEND.map(([letter, meaning, detail]) => (
+      <span id={`${legendId}-keys`} className="sr-only">
+        5 stages. Use the arrow keys to move between them.
+      </span>
+      {STAGE_LEGEND.map(([letter, meaning, detail], index) => (
         <Tooltip key={letter} title={`${letter} · ${meaning}`} description={detail} placement="top">
           <TooltipTrigger
-            aria-label={`${letter}: ${meaning} — ${detail}`}
+            excludeFromTabOrder={index !== stop}
+            onKeyDown={(event) => {
+              if (step(event.key)) event.preventDefault();
+              else event.continuePropagation();
+            }}
+            onFocus={() => {
+              setStop(index);
+            }}
+            aria-describedby={`${legendId}-${letter}`}
             className="inline-flex min-h-8 cursor-default items-center gap-1 rounded-ds-xs px-1.5 py-0.5 text-caption text-text-small-strong outline-focus-ring focus-visible:outline-2 focus-visible:outline-solid"
           >
-            <span
-              title={`${letter}: ${meaning} — ${detail}`}
-              className="inline-flex items-center gap-1"
-            >
-              <span
-                aria-hidden="true"
-                className="inline-flex min-w-5 items-center justify-center rounded-ds-xs border border-border-hairline bg-surface-subtle px-1 text-caption font-semibold text-text-primary"
-              >
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-flex min-w-5 items-center justify-center rounded-ds-xs border border-border-hairline bg-surface-subtle px-1 text-caption font-semibold text-text-primary">
                 {letter}
-              </span>
+              </span>{" "}
               <span>{meaning}</span>
+            </span>
+            <span id={`${legendId}-${letter}`} hidden>
+              {detail}
             </span>
           </TooltipTrigger>
         </Tooltip>
@@ -367,25 +382,19 @@ export function LibraryTable({
   signalState?: "ok" | "empty" | "unavailable";
   pin?: LibraryCellRender["pin"];
 }): ReactElement {
+  const [view, setView] = useState<LibraryView>("metrics");
   const [sort, setSort] = useState<LibrarySort | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
   const [runsHeights, setRunsHeights] = useState<Record<string, number>>({});
   const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
-  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const load = useScopedSnapshots();
   const hasSignal = useHasSignal();
 
   const fullDisplay = useMemo(
     () =>
-      libraryDisplayRows(
-        groupLibraryRows(
-          sortLibraryRows(rows, sort),
-          sort?.column === "sectorL1" ? sort.direction : "ascending",
-        ),
-        { collapsed, expanded },
-      ),
+      libraryDisplayRows(groupLibraryRows(sortLibraryRows(rows, sort)), { collapsed, expanded }),
     [rows, sort, collapsed, expanded],
   );
   // The window refuses more than MAX_WINDOW_ROWS (deliberate); the page draws the first rows and says so.
@@ -403,13 +412,14 @@ export function LibraryTable({
           runsHeights[shown.id] ??
           measured.runsPad +
             (shown.runs.length +
+              (shown.row.coverageKey !== undefined || hasSignal ? 1 : 0) +
               qualifierSentences(shown.row.nextEvent).length +
               (shown.row.runSector === undefined ? 0 : 1)) *
               RUN_LINE_HEIGHT
         );
       return ISSUER_ROW_HEIGHT;
     },
-    [display, measured, runsHeights],
+    [display, measured, runsHeights, hasSignal],
   );
   const rowWindow = useRowWindow({ count: display.length, heightOf, offset: measured.header });
   const box = useRef<HTMLDivElement | null>(null);
@@ -442,11 +452,6 @@ export function LibraryTable({
     }
   }, [measured, runsHeights, expanded.size, display, rowWindow.start, rowWindow.end, capped]);
 
-  const syncScrollEdges = useCallback(() => {
-    const next = readScrollEdges(box.current);
-    setScrollEdges((held) => (held.left === next.left && held.right === next.right ? held : next));
-  }, []);
-
   // The box follows window resizes and height changes of bars above it (the initial fit ran above).
   useLayoutEffect(() => {
     const fit = () => {
@@ -454,16 +459,13 @@ export function LibraryTable({
       if (!element) return;
       const next = readBoxHeight(element, BOTTOM_GAP, MIN_BOX_HEIGHT);
       setBoxHeight((held) => (held === next ? held : next));
-      syncScrollEdges();
     };
-    syncScrollEdges();
     window.addEventListener("resize", fit);
     // Anything drawn above the wrapper (legend, notice, filter bar as it wraps) moves its top.
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     if (box.current) resizes?.observe(box.current);
-    if (box.current?.firstElementChild?.nextElementSibling) {
-      resizes?.observe(box.current.firstElementChild.nextElementSibling);
-    }
+    const table = box.current?.querySelector("table");
+    if (table) resizes?.observe(table);
     for (
       let above = box.current?.parentElement?.previousElementSibling;
       above;
@@ -474,15 +476,7 @@ export function LibraryTable({
       window.removeEventListener("resize", fit);
       resizes?.disconnect();
     };
-  }, [capped, completeness, display.length, syncScrollEdges]); // track layout, filter bar, and scroll width changes
-
-  const scrollColumns = (delta: number) => {
-    const element = box.current;
-    if (!element) return;
-    const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth);
-    element.scrollLeft = Math.max(0, Math.min(maxScroll, element.scrollLeft + delta));
-    syncScrollEdges();
-  };
+  }, [capped, completeness, display.length, view]); // track layout, filter bar, and view changes
 
   useEffect(() => {
     const element = box.current;
@@ -526,7 +520,10 @@ export function LibraryTable({
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));
   };
-  const columns = useMemo(() => libraryColumns(cellRender(context, load)), [context, load]);
+  const columns = useMemo(
+    () => libraryColumns(cellRender(context, load), view),
+    [context, load, view],
+  );
   const slice = display.slice(rowWindow.start, rowWindow.end);
   /** `aria-rowindex`: 1 is the header, so the first display row is 2. */
   const indexOf = useMemo(() => new Map(display.map((shown, i) => [shown.id, i + 2])), [display]);
@@ -540,10 +537,9 @@ export function LibraryTable({
     box,
     count: display.length,
     scrollToIndex: rowWindow.scrollToIndex,
-    drawn: `${String(rowWindow.start)}:${String(rowWindow.end)}`,
+    start: rowWindow.start,
+    end: rowWindow.end,
   });
-
-  const hasOverflow = scrollEdges.left || scrollEdges.right;
 
   return (
     <>
@@ -554,51 +550,30 @@ export function LibraryTable({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          {completeness ? <StageBadgeLegend /> : null}
+        <Segmented
+          label="Library table view"
+          current={view}
+          onSelect={(next) => {
+            if (next !== "metrics" && next !== "status") return;
+            setView(next);
+            if (sort && !inView(next, sort.column)) setSort(null);
+          }}
+          segments={[
+            { key: "metrics", label: "Credit metrics" },
+            { key: "status", label: "Status & schedule" },
+          ]}
+        />
+        {view === "metrics" ? (
           <p className="m-0 text-caption text-text-small-strong">Metric changes are YoY</p>
-        </div>
-        {hasOverflow ? (
-          <div
-            className="flex items-center gap-1.5"
-            role="group"
-            aria-label="Horizontal columns scroll"
-          >
-            <button
-              type="button"
-              aria-label="Scroll columns left"
-              disabled={!scrollEdges.left}
-              onClick={() => {
-                scrollColumns(-320);
-              }}
-              className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              ← Left
-            </button>
-            <button
-              type="button"
-              aria-label="Scroll columns right"
-              disabled={!scrollEdges.right}
-              onClick={() => {
-                scrollColumns(320);
-              }}
-              className="inline-flex min-h-8 cursor-pointer items-center rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-primary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              More columns →
-            </button>
-          </div>
+        ) : completeness ? (
+          <StageBadgeLegend />
         ) : null}
       </div>
-      <div
-        data-scroll-left={String(scrollEdges.left)}
-        data-scroll-right={String(scrollEdges.right)}
-        className="relative min-w-0"
-      >
+      <div className="relative min-w-0">
         <div
           ref={setBox}
           role="region"
           aria-label="Library"
-          onScroll={syncScrollEdges}
           // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
           style={{
             height: boxHeight,
@@ -608,36 +583,27 @@ export function LibraryTable({
           className='min-w-0 overflow-auto outline-focus-ring [overflow-anchor:none] [&_tbody_tr:has([role="rowheader"]_button[aria-expanded])]:cursor-pointer [&_tbody_tr:has([role="rowheader"]_button[aria-expanded]):hover]:bg-surface-subtle/50 [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring'
           {...keys}
         >
-          <div aria-hidden="true" style={{ height: rowWindow.before }} />
-          <DataTable
-            label="Library"
-            columns={columns}
-            rows={slice}
-            rowId={(shown) => shown.id}
-            sort={sort}
-            onSortChange={(next) => {
-              setSort(toLibrarySort(next));
-            }}
-            rowHeight={36}
-            stickyHeader
-            fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
-            rowCount={display.length + 1}
-            rowIndex={ariaIndex}
-          />
-          <div aria-hidden="true" style={{ height: rowWindow.after }} />
+          {/* Keep the scroll range while the spacers and React Aria's rows commit separately. */}
+          <div style={{ minHeight: rowWindow.contentHeight }}>
+            <div aria-hidden="true" style={{ height: rowWindow.before }} />
+            <DataTable
+              label="Library"
+              columns={columns}
+              rows={slice}
+              rowId={(shown) => shown.id}
+              sort={sort}
+              onSortChange={(next) => {
+                setSort(toLibrarySort(next));
+              }}
+              rowHeight={36}
+              stickyHeader
+              fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+              rowCount={display.length + 1}
+              rowIndex={ariaIndex}
+            />
+            <div aria-hidden="true" style={{ height: rowWindow.after }} />
+          </div>
         </div>
-        {scrollEdges.left ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-[var(--cs-surface)] to-transparent"
-          />
-        ) : null}
-        {scrollEdges.right ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--cs-surface)] to-transparent"
-          />
-        ) : null}
       </div>
     </>
   );

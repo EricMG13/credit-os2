@@ -96,7 +96,7 @@ describe("Run activity, long text from the fixture", () => {
     ).toBeVisible();
     expect(
       feed.getByText(
-        "Stopped to wait for the model service, then carried on once it answered. The module that was waiting kept every figure it had already read, so nothing was read twice, and the time spent waiting counts in the elapsed time shown above, not in the spend. The run did not need to start the module again.",
+        "Stopped to wait for the model service, then carried on once it answered. The module that was waiting kept every figure it had already read, so nothing was read twice, and the time spent waiting counts in the elapsed time shown above. The run did not need to start the module again.",
       ),
     ).toBeVisible();
   });
@@ -148,11 +148,7 @@ describe("Run activity, cannot be read", () => {
   it("the alert has the record's title, text and two links", () => {
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("Run activity cannot be read")).toBeTruthy();
-    expect(
-      within(alert).getByText(
-        "The run record could not be opened. This does not stop the run or change what it spends; the cap still applies.",
-      ),
-    ).toBeTruthy();
+    expect(alert).toHaveTextContent(/could not be opened\. This does not stop the run\./);
     expect(within(alert).getByRole("link", { name: "Try again" }).getAttribute("href")).toBe(
       "#/run/activity/unreadable",
     );
@@ -182,9 +178,16 @@ describe("Run activity, the group's home address", () => {
     expect(fixture.slice.current).toBe("running");
     showFixture("/run/activity");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("TransDigm Group");
-    expect(screen.getByText("USD 7.40")).toBeTruthy();
+    expect(screen.queryByText("USD 7.40")).toBeNull();
     expect(screen.getByText("5 of 13")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
+  });
+
+  it("keeps the first saved module's timing and hides its spend", () => {
+    showFixture("/run/activity");
+    const firstStep = steps()[0];
+    expect(firstStep).toHaveTextContent("Finished in 3 min 02 s");
+    expect(firstStep).not.toHaveTextContent("USD");
   });
 
   it("current null draws No run to watch", () => {

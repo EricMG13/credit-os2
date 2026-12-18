@@ -1,5 +1,5 @@
 import { StatusBadge } from "@/components/status/StatusBadge";
-import type { StartDraft } from "../slice";
+import { type StartDraft, withoutRunPricing } from "../slice";
 import { DetailsList } from "./DetailsList";
 
 type Groups = Extract<StartDraft, { step: "confirm" }>["groups"];
@@ -12,7 +12,7 @@ export function Confirm({ groups }: { groups: Groups }) {
         <div className="flex flex-col gap-1">
           <h2 className="font-display text-h3 text-text-primary">Confirm what was read</h2>
           <p className="reading-copy text-body text-text-secondary">
-            This is what the documents say and what will run. Approving it costs nothing.
+            This is what the documents say and what will run.
           </p>
         </div>
         <StatusBadge set="Approval" state="Awaiting your approval" />
@@ -21,7 +21,7 @@ export function Confirm({ groups }: { groups: Groups }) {
         {groups.map((group) => (
           <section key={group.name} className="flex flex-col gap-2">
             <h3 className="text-caption text-text-tertiary">{group.name}</h3>
-            <DetailsList rows={group.rows} />
+            <DetailsList rows={group.rows.filter(({ label }) => withoutRunPricing(label) !== "")} />
           </section>
         ))}
       </div>

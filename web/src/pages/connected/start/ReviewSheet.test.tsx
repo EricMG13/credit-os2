@@ -97,7 +97,7 @@ describe("ReviewSheet", () => {
     renderSheet();
     const decision = screen.getByRole("region", { name: "Review and start" });
     const limits = within(decision).getByRole("region", { name: "Limits to decide" });
-    expect(within(decision).getByRole("region", { name: "What it will cost" })).toBeInTheDocument();
+    expect(within(decision).queryByRole("region", { name: "What it will cost" })).toBeNull();
     expect(
       within(decision).getByRole("region", { name: "What leaves the building" }),
     ).toBeInTheDocument();
@@ -136,7 +136,7 @@ describe("ReviewSheet", () => {
     const context = within(inputs).getByRole("group", { name: "Context" });
     expect(within(context).getAllByText("Not given").length).toBeGreaterThan(0);
     expect(within(inputs).getByText("Documents read")).toBeInTheDocument();
-    expect(within(inputs).getAllByRole("button", { name: /^Edit / })).toHaveLength(5);
+    expect(within(inputs).getAllByRole("button", { name: /^Edit / })).toHaveLength(6);
     expect(
       within(screen.getByRole("region", { name: "Limits to decide" })).getByRole("checkbox", {
         name: "I accept this limit",
@@ -173,7 +173,9 @@ describe("ReviewSheet", () => {
       const group = within(inputs).getByRole("group", { name });
       const title = within(group).getByRole("heading", { level: 4, name });
       expect(title.parentElement).toHaveClass("flex", "flex-wrap");
-      const edit = within(group).getByRole("button", { name: `Edit ${name.toLowerCase()}` });
+      const edit = within(group).getByRole("button", {
+        name: name === "Purpose and modules" ? "Edit purpose" : `Edit ${name.toLowerCase()}`,
+      });
       expect(edit.parentElement).toBe(title.parentElement);
     }
   });
@@ -270,4 +272,25 @@ describe("ReviewSheet comparison history", () => {
     renderSheet({ answers, summary: { ...summary, prior: EARLIER, ...fields } });
     expect(screen.queryByText(/earlier runs?\b.*|Earlier runs compared/)).toBeNull();
   });
+});
+
+it("U20-04 opens the counted disclosure directly on the existing groups and Edit controls", () => {
+  renderSheet();
+  const trigger = screen.getByRole("button", {
+    name: /^Everything Submit sends.*groups of inputs/u,
+    expanded: false,
+  });
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("region", { name: "What will run" }));
+  const issuer = panel.getByRole("group", { name: "Issuer and documents" });
+  const purpose = panel.getByRole("group", { name: "Purpose and modules" });
+  const context = panel.getByRole("group", { name: "Context" });
+  expect(followsInDocument(issuer, purpose)).toBe(true);
+  expect(followsInDocument(purpose, context)).toBe(true);
+  expect(within(issuer).getByText(LONG_FILE, { exact: false })).toBeVisible();
+  expect(within(issuer).getByRole("button", { name: "Edit issuer and documents" })).toBeEnabled();
+  expect(within(purpose).getByRole("button", { name: "Edit purpose" })).toBeEnabled();
+  expect(panel.getAllByRole("button", { name: /^Edit /u })).toHaveLength(6);
+  expect(panel.queryByText("Every input Submit sends", { exact: true })).toBeNull();
+  expect(panel.queryByRole("heading", { name: "What will run" })).toBeNull();
 });

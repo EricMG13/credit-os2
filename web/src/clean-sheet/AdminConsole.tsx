@@ -11,13 +11,10 @@ import { readAccount } from "../pages/connected/account";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
-import { formatCapUsd } from "./opsData";
 
-type ContextSnapshot = {
-  caps: Record<string, string>;
-  copilotModels?: Record<string, string[]>;
-  runAccess?: RunAccess;
-};
+type RuntimeContext =
+  | { status: "loading" | "retrying" | "unavailable" }
+  | { status: "ready"; models: Record<string, string[]>; runAccess?: RunAccess };
 
 type Shortcut = {
   title: string;
@@ -31,51 +28,60 @@ function runtimeModeLabel(mode: Mode, readOnly: boolean): string {
   return mode === "live" ? "Live service" : "Synthetic (no-cost test)";
 }
 
-function MarketFileShortcut() {
-  const { value } = useResource(readAccount);
-  if (value?.profile_type !== "admin") return null;
-  return (
-    <a
-      href="/settings#market-file"
-      className="inline-flex min-h-8 items-center rounded-ds-sm text-small font-semibold text-text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-    >
-      RV book settings
-    </a>
-  );
-}
-
-/**
- * The Account-menu line. Where the service runs locally (the account read says `local`) there is
- * no passcode and no sign-in, so it names who sets the profile; until that read says so, and when
- * it fails, the Entra sentence stands.
- */
-function AccountSentence({ signIn }: { signIn: boolean }) {
-  return signIn ? <SignedInSentence /> : <Sentence text={OFF_SENTENCE} />;
-}
-
 const OFF_SENTENCE =
-  "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
+  "Sign-in is off in this local session. Accounts and invites are managed when sign-in is on.";
 
 function Sentence({ text }: { text: string }) {
   return <p className="text-body text-[var(--cs-ink-secondary)]">{text}</p>;
 }
 
-function SignedInSentence() {
-  const { value } = useResource(readAccount);
+function SignedInAccountTools({ signal }: { signal: boolean }) {
+  const { value, error, retry } = useResource(readAccount);
+  if (error || value === null)
+    return <CleanErrorState title="Your account could not be loaded." onRetry={retry} />;
+  if (value === undefined) return <p role="status">Loading account…</p>;
   return (
-    <Sentence
-      text={
-        value?.local === true
-          ? "This device's profile is set by whoever starts the service."
-          : "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
-      }
-    />
+    <>
+      <Sentence
+        text={
+          value.local
+            ? "This device's profile is set by whoever starts the service."
+            : "Use the Account menu to see your profile or sign out."
+        }
+      />
+      {value.profile_type === "admin" && (
+        <ul className="mt-2 flex flex-wrap gap-x-4">
+          {signal && !value.local && (
+            <li>
+              <TextLink href="/signal#/signal/main/settings/accounts" className="min-h-8">
+                Manage accounts
+              </TextLink>
+            </li>
+          )}
+          <li>
+            <TextLink href="/settings#market-file" className="min-h-8 text-text-link">
+              Market file settings
+            </TextLink>
+          </li>
+        </ul>
+      )}
+    </>
   );
+}
+
+function preparationStatus(context: RuntimeContext, signIn: boolean, readOnly: boolean): string {
+  if (readOnly) return "Read-only";
+  if (!signIn) return "Open (local mode)";
+  if (context.status === "loading" || context.status === "retrying") return "Checking…";
+  if (context.status !== "ready" || !context.runAccess) return "Status unavailable";
+  if (!context.runAccess.can_prepare) return "Cannot prepare runs";
+  const name = context.runAccess.analyst_name;
+  return name ? `Allowed (${name})` : "Analyst name required";
 }
 
 /**
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
- * runtime metadata, pathway USD caps, model configuration, and session permissions.
+ * runtime metadata, configured pathways, model configuration, and session permissions.
  */
 export function AdminConsole({
   mode,
@@ -88,14 +94,11 @@ export function AdminConsole({
   signIn: boolean;
   signal: boolean;
 }) {
-  const [data, setData] = useState<ContextSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [context, setContext] = useState<RuntimeContext>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
   const reload = useCallback(() => {
-    setLoading(true);
-    setError(false);
+    setContext({ status: "retrying" });
     setAttempt((n) => n + 1);
   }, []);
 
@@ -104,25 +107,31 @@ export function AdminConsole({
     getContext(controller.signal, signIn)
       .then((result) => {
         if (controller.signal.aborted) return;
-        setData({
-          caps: result.caps,
-          copilotModels: result.copilotModels,
-          runAccess: result.runAccess,
-        });
-        setLoading(false);
+        const models = result.copilotModels;
+        if (
+          !models ||
+          typeof models !== "object" ||
+          Array.isArray(models) ||
+          !Object.values(models).every(
+            (efforts) =>
+              Array.isArray(efforts) && efforts.every((effort) => typeof effort === "string"),
+          )
+        )
+          throw new Error("Configured models could not be read.");
+        setContext({ status: "ready", models, runAccess: result.runAccess });
       })
       .catch((failure: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("AdminConsole failed to read /connected/context", failure);
-        setError(true);
-        setLoading(false);
+        setContext({ status: "unavailable" });
       });
     return () => {
       controller.abort();
     };
   }, [signIn, attempt]);
 
-  const modelEntries = Object.entries(data?.copilotModels ?? {});
+  const loading = context.status === "loading" || context.status === "retrying";
+  const modelEntries = context.status === "ready" ? Object.entries(context.models) : [];
   const shortcuts: readonly Shortcut[] = [
     {
       title: "Run activity",
@@ -132,7 +141,7 @@ export function AdminConsole({
     },
     {
       title: "Start a run",
-      description: "Inspect or submit governed analysis runs against configured pathway caps.",
+      description: "Inspect or submit governed analysis runs on configured pathways.",
       href: "/start",
       visible: !readOnly,
     },
@@ -143,8 +152,8 @@ export function AdminConsole({
       visible: signIn && mode === "live" && !readOnly,
     },
     {
-      title: "Signal settings & desk",
-      description: "Manage credit news feeds and watchlist coverage on the Signal desk.",
+      title: "Signal desk",
+      description: "Open the credit news and watchlist desk.",
       href: "/signal",
       visible: signal && !readOnly,
     },
@@ -157,20 +166,19 @@ export function AdminConsole({
         <div className="flex flex-col gap-1.5">
           <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Admin console</h1>
           <p className="reading-copy text-small text-text-small-strong">
-            Review run access, pathway spending caps, and model routing.
+            Review run access, configured pathways, and model routing.
           </p>
         </div>
-        {signIn && mode === "live" && !readOnly && <MarketFileShortcut />}
       </header>
 
       {readOnly && (
         <InlineLimitation tone="warning" label="Read-only preview">
-          This preview serves static reports without a writable run-start engine. Run submission and
-          profile elevation are disabled.
+          This preview serves static reports without a writable run-start engine. Run submission is
+          disabled.
         </InlineLimitation>
       )}
 
-      {error && (
+      {(context.status === "unavailable" || context.status === "retrying") && (
         <CleanErrorState
           title="Runtime context could not be loaded"
           description="Check that the Credit OS service is reachable, then try again."
@@ -179,70 +187,53 @@ export function AdminConsole({
         />
       )}
 
-      <section aria-label="Runtime posture" className="cs-ops-card">
-        <h2 className="mb-3 text-h4 font-semibold text-[var(--cs-ink)]">Runtime posture</h2>
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Execution mode</dt>
-            <dd className="text-body font-semibold text-[var(--cs-ink)]">
-              {runtimeModeLabel(mode, readOnly)}
-            </dd>
+      <section aria-labelledby="run-access-title" className="cs-ops-card">
+        <h2 id="run-access-title" className="mb-1 text-h4 font-semibold text-text-primary">
+          Run preparation access
+        </h2>
+        <p className="text-body font-semibold text-text-primary" role="status">
+          {preparationStatus(context, signIn, readOnly)}
+        </p>
+        <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 border-t border-border-hairline pt-3">
+          <div>
+            <dt className="text-caption text-text-small-strong">Service mode</dt>
+            <dd className="text-small text-text-primary">{runtimeModeLabel(mode, readOnly)}</dd>
           </div>
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Sign-in enforcement</dt>
-            <dd className="text-body font-semibold text-[var(--cs-ink)]">
-              {signIn ? "Session & role gate active" : "Local open workspace"}
-            </dd>
+          <div>
+            <dt className="text-caption text-text-small-strong">Sign-in</dt>
+            <dd className="text-small text-text-primary">{signIn ? "Required" : "Off"}</dd>
           </div>
-          <div className="cs-ops-kpi">
+          <div>
             <dt className="text-caption text-text-small-strong">Signal desk</dt>
-            <dd className="text-body font-semibold text-[var(--cs-ink)]">
-              {signal && !readOnly ? "Hosted" : "Disabled"}
-            </dd>
-          </div>
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Run preparation access</dt>
-            <dd className="text-body font-semibold text-[var(--cs-ink)]">
-              {readOnly
-                ? "Read-only"
-                : !signIn
-                  ? "Open (local mode)"
-                  : loading
-                    ? "Checking…"
-                    : error && !data
-                      ? "Status unavailable"
-                      : data?.runAccess?.can_prepare
-                        ? `Allowed (${data.runAccess.analyst_name ?? "Analyst"})`
-                        : "Reader only"}
+            <dd className="text-small text-text-primary">
+              {signal && !readOnly ? "Available" : "Unavailable"}
             </dd>
           </div>
         </dl>
       </section>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <section aria-label="Pathway spending caps" className="cs-ops-card lg:col-span-7">
-          <h2 id="pathway-caps-title" className="mb-3 text-h4 font-semibold text-text-primary">
-            Pathway USD caps
+        <section aria-labelledby="pathways-title" className="cs-ops-card lg:col-span-7">
+          <h2 id="pathways-title" className="mb-3 text-h4 font-semibold text-text-primary">
+            Configured pathways
           </h2>
-          {loading && !data ? (
+          {loading ? (
             <Skeleton lines={5} />
           ) : (
             <div className="overflow-x-auto">
               <table
-                aria-labelledby="pathway-caps-title"
+                aria-labelledby="pathways-title"
                 className="w-full border-collapse text-left text-small"
               >
                 <thead>
                   <tr className="border-b border-[var(--cs-border)] text-caption text-text-small-strong">
                     <th className="py-2 pr-3 font-medium">Pathway</th>
                     <th className="px-3 py-2 text-right font-medium">Base modules</th>
-                    <th className="py-2 pl-3 text-right font-medium">Spending cap</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--cs-border)]">
                   {Object.entries(PATHWAYS).map(([id, pathway]) => {
                     const moduleCount = drawnModules(pathway.modules).length;
-                    const capText = formatCapUsd(data?.caps[id]);
                     return (
                       <tr key={id}>
                         <td className="py-2.5 pr-3 font-medium text-text-primary">
@@ -250,9 +241,6 @@ export function AdminConsole({
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-text-primary">
                           {id === "custom" ? "Analyst selection" : String(moduleCount)}
-                        </td>
-                        <td className="py-2.5 pl-3 text-right font-semibold tabular-nums whitespace-nowrap text-text-primary">
-                          {id === "custom" && capText !== "Unavailable" ? `≤ ${capText}` : capText}
                         </td>
                       </tr>
                     );
@@ -264,11 +252,13 @@ export function AdminConsole({
         </section>
 
         <div className="flex flex-col gap-4 lg:col-span-5">
-          <section aria-label="Configured providers and models" className="cs-ops-card">
-            <h2 className="mb-2 text-h4 font-semibold text-[var(--cs-ink)]">Configured models</h2>
-            {loading && !data ? (
+          <section aria-labelledby="models-title" className="cs-ops-card">
+            <h2 id="models-title" className="mb-2 text-h4 font-semibold text-text-primary">
+              Configured models
+            </h2>
+            {loading ? (
               <Skeleton lines={3} />
-            ) : error && !data ? (
+            ) : context.status === "unavailable" ? (
               <p className="text-small text-text-small-strong">Status unavailable</p>
             ) : modelEntries.length > 0 ? (
               <ul className="flex flex-col divide-y divide-[var(--cs-border)]">
@@ -288,16 +278,22 @@ export function AdminConsole({
             )}
           </section>
 
-          <section aria-label="Account and governance access" className="cs-ops-card-soft">
-            <h2 className="mb-2 text-h4 font-semibold text-text-primary">
-              Account &amp; passcode elevation
+          <section aria-labelledby="account-tools-title" className="cs-ops-card-soft">
+            <h2 id="account-tools-title" className="mb-2 text-h4 font-semibold text-text-primary">
+              Accounts and sign-in
             </h2>
-            <AccountSentence signIn={signIn} />
+            {signIn && mode === "live" && !readOnly ? (
+              <SignedInAccountTools signal={signal} />
+            ) : (
+              <Sentence text={OFF_SENTENCE} />
+            )}
           </section>
 
           {visibleShortcuts.length > 0 && (
-            <section aria-label="Governance shortcuts" className="cs-ops-card">
-              <h2 className="mb-2 text-h4 font-semibold text-text-primary">Operations shortcuts</h2>
+            <section aria-labelledby="ops-shortcuts-title" className="cs-ops-card">
+              <h2 id="ops-shortcuts-title" className="mb-2 text-h4 font-semibold text-text-primary">
+                Operations shortcuts
+              </h2>
               <ul className="divide-y divide-border-hairline">
                 {visibleShortcuts.map(({ href, title, description }) => (
                   <li key={href} className="py-2 first:pt-0 last:pb-0">

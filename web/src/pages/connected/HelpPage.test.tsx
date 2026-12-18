@@ -19,7 +19,13 @@ it("takes a colleague from Help to the Library, run setup and hosted Signal", ()
   const activityLink = run.getByRole("link", { name: "Run activity" });
   expect(activityLink).toHaveAttribute("href", "/runs");
   expect(activityLink).toHaveClass("min-h-8");
-  expect(run.getByText(/Approve the summary, select Submit and confirm/)).toBeVisible();
+  expect(run.getByText(/Check the summary and any limits that need a decision\./)).toBeVisible();
+  expect(
+    run.getByText(
+      /Approve the summary, select Submit and confirm\. A live run calls the configured model provider\. A no-cost test makes no paid provider calls\./,
+    ),
+  ).toBeVisible();
+  expect(run.queryByText(/spending cap|reviewed cap/i)).toBeNull();
   const signalLink = screen.getByRole("link", { name: "Signal" });
   expect(signalLink).toHaveAttribute("href", "/signal");
   expect(signalLink).toHaveClass("min-h-8");
@@ -74,7 +80,76 @@ it("provides a search filter box, Credit OS glossary, and clear local auto-sign-
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
   expect(screen.getByRole("region", { name: "Read an issuer report" })).toBeVisible();
 
+  fireEvent.change(search, { target: { value: "spending cap" } });
+  expect(screen.getByText(/No help topics match/i)).toBeVisible();
   fireEvent.change(search, { target: { value: "RV book" } });
   expect(screen.getByRole("region", { name: "Glossary" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Follow an issuer in Signal" })).toBeNull();
+});
+
+it.each(["passcode", "invite", "invite code"])(
+  "finds current hosted access guidance for %s",
+  (query) => {
+    render(<HelpPage signal readOnly={false} />);
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: query } });
+    const access = within(screen.getByRole("region", { name: "Sign-in & local work-PC mode" }));
+    expect(
+      access.getByText(
+        "Use your work email and personal passcode to sign in. An Admin sends your one-time invite and can reset your access.",
+      ),
+    ).toBeVisible();
+    expect(access.getByText(/automatically using the local profile/)).toBeVisible();
+    expect(access.queryByText(/Microsoft/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Read an issuer report" })).toBeNull();
+  },
+);
+
+it("returns only relevant glossary entries for a particular term", () => {
+  render(<HelpPage signal readOnly={false} />);
+
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Clearance" } });
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  expect(glossary.getByText("Clearance")).toBeVisible();
+  expect(glossary.getAllByRole("term")).toHaveLength(1);
+});
+
+it("describes the Library pills and how the market file is configured", () => {
+  render(<HelpPage signal readOnly={false} />);
+
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  const legend = glossary.getByText(/Readiness indicators on Library rows/);
+  expect(legend).toHaveTextContent(/partial/i);
+  expect(legend).toHaveTextContent(/withheld/i);
+  expect(legend).toHaveTextContent(/unavailable/i);
+  expect(legend).toHaveTextContent(/7 days/);
+  expect(
+    glossary.getByText(/An Admin sets its file path in Settings under Market file/),
+  ).toBeVisible();
+});
+
+it("U10 review names the Market file role and subject of saved Watchlists accurately", () => {
+  render(<HelpPage signal readOnly />);
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  const workbook = glossary.getByText("RV book").nextElementSibling;
+  expect.soft(workbook).toHaveTextContent(/\b(?:an Admin|Admins)\b/i);
+  expect.soft(workbook).toHaveTextContent(/Settings.*Market file/i);
+  const watchlist = glossary.getByText("Watchlist").nextElementSibling;
+  expect.soft(watchlist).toHaveTextContent(/\bissuers?\b/i);
+  expect.soft(watchlist).toHaveTextContent(/\binstruments?\b/i);
+  expect.soft(watchlist).toHaveTextContent(/Coverage/i);
+  expect.soft(watchlist).toHaveTextContent(/Signal/i);
+});
+
+it("U10 review matches individual glossary entries for partial title queries", () => {
+  render(<HelpPage signal readOnly={false} />);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "loss" } });
+  expect(screen.queryByText("RV book")).toBeNull();
+  expect(screen.queryByText("Watchlist")).toBeNull();
+
+  fireEvent.change(search, { target: { value: "glossary" } });
+  const glossary = within(screen.getByRole("region", { name: "Glossary" }));
+  expect(glossary.getByText("RV book")).toBeVisible();
+  expect(glossary.getByText("Watchlist")).toBeVisible();
 });

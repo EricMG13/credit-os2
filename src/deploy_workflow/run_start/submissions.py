@@ -26,16 +26,15 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
+from typing import Any, BinaryIO, Literal, NotRequired, Self, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import (
-    audit_id,
-    audited,
     dependencies,
     hybrid_dependencies,
     hybrid_order,
     is_audit_id,
+    is_layer_audit_id,
 )
 from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import changes, method_scripts, public_origin
@@ -89,13 +88,15 @@ from deploy_workflow.model.handoff import (
     web_search_offered,
     web_source_issues,
 )
-from deploy_workflow.owners import cpos, cpos_custom, cpos_history, cpos_launch
+from deploy_workflow.owners import cpos, cpos_cp5_plan, cpos_custom, cpos_history, cpos_launch
 from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
     NO_PRIOR,
+    LaunchCostRefused,
     LaunchRefused,
     Prepared,
+    SourceReadRefused,
     _lookup_lines,
     checker,
     prepare,
@@ -172,6 +173,21 @@ class CostRefused(Refused):
     def __init__(self, message: str, public: str = "") -> None:
         super().__init__(message)
         self.public = public
+
+
+class PreparationError(str):
+    """Path-sanitized error with its cost classification retained until the UI projection.
+
+    ``cost_check`` is the source parser's detail alone, or None for a known provider limit.
+    The string value keeps the existing summary and resume error contract.
+    """
+
+    cost_check: str | None
+
+    def __new__(cls, message: str, *, cost_check: str | None = None) -> Self:
+        error = super().__new__(cls, message)
+        error.cost_check = cost_check
+        return error
 
 
 class CapChanged(Refused):
@@ -860,17 +876,23 @@ def _check_carry(root: Path, sid: str, wanted: dict[str, int]) -> tuple[list[str
     return names, kept
 
 
-def _roll_back(layout: Layout, sid: str, made: list[tuple[str, int]]) -> None:
-    """Remove the files this carry created, each only while it still has the size it wrote."""
+def _identity(path: Path) -> tuple[int, int, int, int]:
+    """Device, inode, size and modification time of the regular file at ``path``, as it is now."""
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _roll_back(layout: Layout, sid: str, made: list[tuple[str, tuple[int, int, int, int]]]) -> None:
+    """Remove the files this carry created, each only while it is still the very file it wrote."""
     try:
         root = files_folder(layout, sid)
     except Refused as error:
         log.warning("carry %s: the files could not be rolled back (%s)", sid, error)
         return
-    for stored, size in made:
+    for stored, written in made:
         path = root.joinpath(*stored.split("/"))
         try:
-            if path.is_symlink() or not path.is_file() or path.lstat().st_size != size:
+            if path.is_symlink() or not path.is_file() or _identity(path) != written:
                 continue  # replaced since: no longer this call's file
             remove_file(layout, sid, stored)
         except (Refused, OSError) as error:  # logged; the caller sees the original failure
@@ -966,17 +988,15 @@ def carry(
     # re-checks the limits, and a failure removes only what this call created. A seal landing
     # between two copies leaves the earlier ones in the sealed folder with their records
     # (``before_copy`` wrote them first).
-    made: list[tuple[str, int]] = []
+    made: list[tuple[str, tuple[int, int, int, int]]] = []
     try:
         for name in names:
             _refuse_links(source, name.split("/"))
             with open_regular(source / name, wanted[name]) as handle:
                 try:
+                    stored = add_file(layout, sid, name, handle, wanted[name])
                     made.append(
-                        (
-                            add_file(layout, sid, name, handle, wanted[name]),
-                            wanted[name],
-                        )
+                        (stored, _identity(files_folder(layout, sid).joinpath(*stored.split("/"))))
                     )
                 except _Taken:
                     kept.append("/".join(_parts(name)))
@@ -1043,6 +1063,17 @@ def _without_path(text: str, root: Path) -> str:
     for shown in sorted({str(root), str(root.resolve())}, key=len, reverse=True):
         text = text.replace(shown, _DOCUMENTS)
     return text
+
+
+def _preparation_error(refusal: Exception, files: Path, work: Path) -> str:
+    """Keep the launcher's classification alongside the same path-safe refusal message."""
+    message = _without_path(_without_path(str(refusal), files), work)
+    if isinstance(refusal, LaunchCostRefused):
+        return PreparationError(message)
+    if isinstance(refusal, SourceReadRefused):
+        detail = _without_path(_without_path(refusal.detail, files), work)
+        return PreparationError(message, cost_check=detail)
+    return message
 
 
 def context_bytes(answers: Answers) -> bytes:
@@ -1711,7 +1742,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         modules=answers["modules"] or None,
                         # What the launch will send at high effort: the launcher's own set
                         # (--balanced), so the summary and the launch compute one cap.
-                        high_modules=_high_modules(answers) if custom else (),
+                        high_modules=_high_modules(answers),
                         web_search=web_search_run(config, STANDING_RULING),
                         # The summary prepares in a temporary folder, so it names where the
                         # earlier runs are: the launcher's own `_engine` folder.
@@ -1752,7 +1783,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _without_path(_without_path(str(refusal), files), work)}
+                return {"error": _preparation_error(refusal, files, work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(approval_source_digest, chosen)
             web_lookup_on = (
@@ -1920,6 +1951,7 @@ class ResumePlan:
     prior_history: tuple[dict[str, str], ...] = ()
     overflow_count: int = 0
     prior_handoffs: tuple[tuple[str, str], ...] = ()
+    resume_hybrid: cpos_launch.ResumeHybridPin | None = None
 
 
 def _fp_dir_accepted_fast(fp_dir: Path, *, require_sealed: bool = False) -> bool:
@@ -2110,6 +2142,7 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
         prepared.plan.run == old_plan.run
         and prepared.plan.publish_forecast == old_plan.publish_forecast
         and prepared.plan.cp5_hybrid == old_plan.cp5_hybrid
+        and prepared.plan.cp5_hybrid_mode == old_plan.cp5_hybrid_mode
         and prepared.plan.selection == old_plan.selection
         and prepared.plan.prior == old_plan.prior
         and prepared.plan.prior_runs == old_plan.prior_runs
@@ -2473,9 +2506,10 @@ def _module_task_sources(
 
 def _task_plan(prepared: Prepared) -> tuple[tuple[str, ...], dict[str, set[str]]]:
     producers = dependencies(prepared.ordered)
-    if not prepared.plan.cp5_hybrid:
+    mode = cpos.effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    if mode is None:
         return prepared.ordered, producers
-    return hybrid_order(prepared.ordered), hybrid_dependencies(producers)
+    return hybrid_order(prepared.ordered, mode=mode), hybrid_dependencies(producers, mode=mode)
 
 
 def _module_task_inputs_with_signal(
@@ -2487,7 +2521,7 @@ def _module_task_inputs_with_signal(
 ) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
     sources, instructions = pinned
     accepted_bytes, producers = deps
-    task_order = hybrid_order(prepared.ordered) if prepared.plan.cp5_hybrid else prepared.ordered
+    task_order, _ = _task_plan(prepared)
     supplied = {m: accepted_bytes[m] for m in task_order if m in producers[module_id]}
     task_sources = _module_task_sources(prepared, module_id, sources, supplied, signal_root)
     if task_sources is None:
@@ -2680,13 +2714,13 @@ def _collect_reusable_accepted(
 
 def _module_estimate_usd(
     module_id: str,
-    audit_targets: Mapping[str, str],
+    audits: set[str],
     high_set: set[str],
     fan_in: Mapping[str, set[str]],
 ) -> Decimal:
-    if target := audit_targets.get(module_id):
+    if module_id in audits:
         figures = MODULE_ESTIMATE_USD["CP-5"]
-        figure = figures.high if target in high_set else figures.medium
+        figure = figures.high if module_id in high_set else figures.medium
     else:
         figures = MODULE_ESTIMATE_USD[module_id]
         figure = figures.high if module_id in high_set else figures.medium
@@ -2699,13 +2733,15 @@ def _module_estimate_usd(
 
 def _estimate_remaining(
     old_record: runs.Record,
-    ordered: tuple[str, ...],
+    prepared: Prepared,
     remaining: tuple[str, ...],
     balanced: bool,
 ) -> Decimal | None:
-    audit_targets = {audit_id(m): m for m in audited(ordered)}
+    ordered = prepared.ordered
+    mode = cpos.effective_hybrid_mode(prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
+    audits = {aid for aid, _ in cpos_cp5_plan.audit_targets(ordered, mode)} if mode else set()
     if old_record.model != DEFAULT_MODEL or not all(
-        m in MODULE_ESTIMATE_USD or m in audit_targets for m in remaining
+        m in MODULE_ESTIMATE_USD or m in audits for m in remaining
     ):
         return None
     if not remaining:
@@ -2715,9 +2751,11 @@ def _estimate_remaining(
         if old_record.effort == "high"
         else (set(BALANCED_HIGH_MODULES) if balanced else set())
     )
+    if mode is not None:
+        high_set.update(cpos_cp5_plan.high_audits(ordered, high_set, mode))
     fan_in = dependencies(ordered)
     return sum(
-        (_module_estimate_usd(m, audit_targets, high_set, fan_in) for m in remaining),
+        (_module_estimate_usd(m, audits, high_set, fan_in) for m in remaining),
         Decimal("0.00"),
     )
 
@@ -2729,7 +2767,7 @@ def _compute_resume_budget(
     balanced: bool,
     cap_ceiling: Decimal,
 ) -> tuple[Decimal | None, Decimal, str]:
-    estimated_remaining = _estimate_remaining(old_record, prepared.ordered, remaining, balanced)
+    estimated_remaining = _estimate_remaining(old_record, prepared, remaining, balanced)
     if old_record.pathway == CUSTOM:
         if prepared.estimate is None:
             raise Refused("the launcher gave no estimate for this custom selection")
@@ -2793,6 +2831,7 @@ class _ResumeDigestInput:
     reference_portfolio_files: tuple[tuple[str, str], ...]
     prior_handoffs: tuple[tuple[str, str], ...] = ()
     preset_modules: tuple[str, ...] | None = None
+    resume_hybrid: cpos_launch.ResumeHybridPin | None = None
 
 
 def _resume_digest(data: _ResumeDigestInput) -> str:
@@ -2827,6 +2866,8 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         payload["newest_document_date"] = data.newest_document_date
     if data.preset_modules is not None:
         payload["preset_modules"] = list(data.preset_modules)
+    if data.resume_hybrid is not None:
+        payload["cp5_hybrid"] = data.resume_hybrid
     text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return _sha256_bytes(text.encode("ascii"))
 
@@ -2864,7 +2905,7 @@ def _read_old_plan(old_run_dir: Path) -> cpos.HandoffPlan:
     if workflow_path.is_symlink():
         raise Refused("The earlier run's workflow.json is a symbolic link.")
     try:
-        old_plan = cpos.HandoffPlan.model_validate_json(_read_regular_bytes(workflow_path))
+        old_plan = cpos.HandoffPlan.validate_historical_json(_read_regular_bytes(workflow_path))
     except (ValueError, Refused) as err:
         raise Refused("The earlier run's workflow.json could not be read.") from err
     if (
@@ -2920,16 +2961,16 @@ def _prepare_resume_candidate(
             cap=None if custom else cap_ceiling,
             modules=old_record.modules or None,
             approved_preset_modules=old_record.preset_modules,
-            high_modules=high_modules if custom else (),
+            high_modules=high_modules,
             web_search=web_search_run(config, STANDING_RULING),
             workspace=layout.engine,
             approved_history=prior_arg,
             refresh_rv=False,
             signal_root=layout.root,
+            resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
-        shown = _without_path(str(err), layout.runs / old_record.id)
-        raise Refused(_without_path(shown, drop)) from err
+        raise Refused(_preparation_error(err, layout.runs / old_record.id, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 
@@ -3017,6 +3058,7 @@ def _build_resume_plan(
             "pathway": prepared.prior.pathway,
         }
     )
+    resume_hybrid = (prepared.plan.cp5_hybrid, prepared.plan.cp5_hybrid_mode)
     digest_value = _resume_digest(
         _ResumeDigestInput(
             resumed_from=old_record.id,
@@ -3035,6 +3077,7 @@ def _build_resume_plan(
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=old_record.preset_modules,
+            resume_hybrid=resume_hybrid,
         )
     )
     return ResumePlan(
@@ -3067,6 +3110,7 @@ def _build_resume_plan(
         web_search=exp_search,
         digest=digest_value,
         prior_handoffs=prior_handoffs,
+        resume_hybrid=resume_hybrid,
     )
 
 
@@ -3182,8 +3226,8 @@ def resume_preview(
         "effort": rec.effort,
         "status": rec.status,
         "reason": rec.reason,
-        "accepted_modules": [h.module_id for h in plan.accepted],
-        "remaining_modules": list(plan.remaining),
+        "accepted_modules": [h.module_id for h in plan.accepted if not is_audit_id(h.module_id)],
+        "remaining_modules": [m for m in plan.remaining if not is_audit_id(m)],
         "ordered_modules": list(plan.ordered),
         "cap": str(plan.cap),
         "cap_ceiling": str(plan.cap_ceiling),
@@ -3308,6 +3352,10 @@ def _copy_resume_trees(
     _require_plain_dir(old_run, "earlier run folder")
     _require_plain_dir(old_run / "requests", "earlier requests folder")
     targets.run_stage.mkdir(parents=True)
+    if plan.resume_hybrid is not None:
+        (targets.run_stage / cpos_launch.RESUME_HYBRID_PIN).write_text(
+            json.dumps(plan.resume_hybrid), encoding="utf-8"
+        )
     _stage_accepted_handoffs(targets.run_stage, plan.accepted)
     if plan.live_web_files:
         old_live = old_run / "live"
@@ -3463,6 +3511,7 @@ def _read_staged_live_web(run_dir: Path) -> tuple[tuple[str, str], ...]:
 
 def _validate_staged_run_children(run_dir: Path) -> None:
     run_children = {entry.name: entry for entry in run_dir.iterdir()}
+    run_children.pop(cpos_launch.RESUME_HYBRID_PIN, None)  # verified by read_resume_hybrid
     if not run_children.keys() <= {"requests", "live"} or "requests" not in run_children:
         raise Refused("unexpected entry in staged run folder")
     if any(entry.is_symlink() or not entry.is_dir() for entry in run_children.values()):
@@ -3524,6 +3573,7 @@ def _staged_prior_handoffs(
 class StagedResumeApproval:
     digest: str
     legacy_signal_origins: dict[str, LegacySignalOrigin]
+    resume_hybrid: cpos_launch.ResumeHybridPin | None
 
 
 def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
@@ -3549,6 +3599,26 @@ def _staged_signal_origins(
             review_sha256=handoff.review_sha256,
         )
     return origins
+
+
+def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.ResumeHybridPin:
+    """Recover the older approval only from agreeing parent records and staged audit receipts."""
+    parent = layout.runs / record.resumed_from
+    _require_plain_dir(parent, "earlier run folder")
+    plan = _read_old_plan(parent)
+    hybrid, mode = plan.cp5_hybrid, plan.cp5_hybrid_mode
+    identity = json.loads(_read_regular_bytes(parent / "identity.json"))
+    if not isinstance(identity, dict) or (
+        identity.get("cp5_hybrid", False) is not hybrid
+        or identity.get("cp5_hybrid_mode") != mode
+        or mode == "layer"
+        or any(
+            is_layer_audit_id(module) or (not hybrid and is_audit_id(module))
+            for module in record.retained_modules
+        )
+    ):
+        raise Refused("The earlier run's CP-5 contract does not match its approved audit records.")
+    return hybrid, mode
 
 
 def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
@@ -3595,6 +3665,7 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     live_web_files = _read_staged_live_web(run_dir)
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
+    resume_hybrid = cpos_launch.read_resume_hybrid(run_dir)
     digest = _resume_digest(
         _ResumeDigestInput(
             resumed_from=record.resumed_from,
@@ -3613,9 +3684,12 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=record.preset_modules,
+            resume_hybrid=resume_hybrid,
         )
     )
-    return StagedResumeApproval(digest, origins)
+    if resume_hybrid is None and digest == record.digest:
+        resume_hybrid = _predecessor_resume_pin(layout, record)
+    return StagedResumeApproval(digest, origins, resume_hybrid)
 
 
 _MAX_RUN_LOCAL_COUNT = 50

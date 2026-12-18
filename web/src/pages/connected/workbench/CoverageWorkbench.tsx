@@ -38,6 +38,7 @@ import {
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
   listViews,
+  monitorQuerySpec,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
 import type {
@@ -129,6 +130,16 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           )}
         </div>
       </div>
+      {!collapsed && stats && stats.count >= 3 && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong">
+          <span>Net leverage vs cohort median</span>
+          <ul aria-label="Position vs cohort median" className="flex flex-wrap gap-x-3">
+            <li>△ Above</li>
+            <li>○ At</li>
+            <li>▽ Below</li>
+          </ul>
+        </div>
+      )}
       <div
         className="cs-cov-table-wrap"
         {...scrollRegion(true, "Scope summary table")}
@@ -239,16 +250,14 @@ function buildQuerySpec(
   queryMode: "issuers" | "instruments",
   activeSort: ViewState["screener"]["sort"] | undefined,
 ) {
-  return {
-    snapshotRevision,
+  return monitorQuerySpec(snapshotRevision, {
     scope: selection.scope.selector,
     recommendationReference: selection.reference.selector,
     periodKey,
-    ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
-    ...(activeSort ? { sort: activeSort } : {}),
-    cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
+    mode: queryMode === "instruments" ? queryMode : undefined,
+    sort: activeSort,
     filter: filterAst({ ...selection.filters, heatmap: undefined }),
-  };
+  });
 }
 
 function derivePendingFlags(
@@ -564,7 +573,11 @@ function MonitorBanners({
       {updating && (
         <Alert tone="info" title={viewPending ? "Updating view…" : "Updating issuer filter…"} />
       )}
-      {preview && <Alert tone="info" title="Test preview" />}
+      {preview && (
+        <p role="note" className="text-small text-text-small-strong">
+          Test preview uses retained test data. Run actions are unavailable.
+        </p>
+      )}
       {refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {warnings.map((warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />

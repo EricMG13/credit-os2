@@ -37,7 +37,6 @@ from deploy_workflow.accounts.analyst_names import (
 )
 from deploy_workflow.context import load_context
 from deploy_workflow.credit_os_catalogue import summary_fields
-from deploy_workflow.handoff_contract import LegacySignalOrigin
 from deploy_workflow.inbox import activity, filing, layout, runs, startup
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.startup import StartupRefused
@@ -149,6 +148,9 @@ class Scheduler:
         self._lock: IO[str] | None = startup.take_lock(self.layout)
         self._logger = startup.open_log(self.layout, __name__)  # only the lock holder logs
         self.lock = threading.Lock()  # held by step() and submit(): a submit never splits a poll
+        # One resume of a run at a time: a second request for the same digest waits for the first
+        # and then replays its run, rather than meeting the run lock the first holds.
+        self._resume_serial: dict[str, threading.Lock] = {}
         readable, self._unreadable = runs.load_readable(self.layout)
         # A readable record carrying the run ID of an unreadable file (a backup copy made before a
         # hand edit) is not tracked: saving or starting it would overwrite or double the run of the
@@ -607,6 +609,21 @@ class Scheduler:
             is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
             if is_replay:
                 return existing
+        with self._resume_serial.setdefault(run_id, threading.Lock()):
+            return self._resume_once(run_id, approved_digest, actor, approver, account_id)
+
+    def _resume_once(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None,
+        approver: str,
+        account_id: int | None,
+    ) -> Record:
+        with self.lock:  # a resume that held the run-serial lock first may have accepted it
+            is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
+            if is_replay:
+                return existing
         plan = submissions.inspect_resume(
             self.layout,
             run_id,
@@ -1048,20 +1065,20 @@ class Scheduler:
 
     def _verify_drop_approval(
         self, record: Record, drop: Path, context: Path
-    ) -> tuple[str, dict[str, LegacySignalOrigin]]:
+    ) -> tuple[str, submissions.StagedResumeApproval | None]:
         if context.is_symlink() or not context.is_file():
-            return _NO_CONTEXT.format(record.id), {}
+            return _NO_CONTEXT.format(record.id), None
         if record.resumed_from:
             try:
                 approved = submissions.staged_resume_approval(self.layout, record, drop)
             except (OSError, ValueError, TypeError):
-                return _CHANGED, {}
+                return _CHANGED, None
             if approved.digest == record.digest:
-                return "", approved.legacy_signal_origins
-            return _CHANGED, {}
+                return "", approved
+            return _CHANGED, None
         if record.config and self._submission_approval_digest(record, drop) != record.digest:
-            return _CHANGED, {}
-        return "", {}
+            return _CHANGED, None
+        return "", None
 
     def _launch(self, record: Record) -> bool:
         """Start one run. True once it is recorded as started (and so counted for the day)."""
@@ -1072,7 +1089,7 @@ class Scheduler:
         if not os.path.lexists(drop) and record.submission and self._sealed(record).is_dir():
             return False  # its move is not finished yet (a failed rename): _finish_moves retries
         context = drop / "context.json"
-        refusal, legacy_origins = self._verify_drop_approval(record, drop, context)
+        refusal, approved_resume = self._verify_drop_approval(record, drop, context)
         if refusal:
             self._fail(record, refusal)
             return False
@@ -1100,7 +1117,10 @@ class Scheduler:
                 self.layout,
                 running,
                 command,
-                legacy_signal_origins=legacy_origins,
+                legacy_signal_origins=(
+                    approved_resume.legacy_signal_origins if approved_resume else None
+                ),
+                resume_hybrid=approved_resume.resume_hybrid if approved_resume else None,
             )
         except (OSError, ValueError, TypeError) as error:
             # Documented fail-open: one record that cannot be turned into a command or started (a

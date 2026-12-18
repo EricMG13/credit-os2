@@ -90,7 +90,7 @@ it.each([true, false])("splits forecast paths with shared start = %s", async (sh
   const request = openTrends((request) => ({
     data: request.includeForecast ? { periods, series } : actual,
   }));
-  await screen.findByTestId("paired-delta-card");
+  await screen.findAllByTestId("series-path");
   expect(request().includeForecast).toBeUndefined();
   const toggle = button("Show forecast");
   fireEvent.click(toggle);
@@ -195,7 +195,7 @@ it("plots UTC elapsed days, breaks missing days, and shows exact RV values and w
   ).toBeVisible();
   expect(request().rvOverlay).toBe("Mid 3Y DM");
   const chart = screen.getByRole("region", { name: "Stored RV history" });
-  expect(within(chart).getByText("Cohort snapshot · elapsed-day daily RV history")).toBeVisible();
+  expect(within(chart).getByText("2026-11-01 to 2026-12-02")).toBeVisible();
   expect(within(chart).getByText("Date inferred from read time")).toBeVisible();
   expect(chart).not.toHaveTextContent("BBG000BLNNH6");
   expect(chart.querySelector('[aria-label*="BBG000BLNNH6"]')).toBeNull();
@@ -207,13 +207,13 @@ it("plots UTC elapsed days, breaks missing days, and shows exact RV values and w
   fireEvent.change(select, { target: { value: "Bid" } });
   expect(await screen.findByRole("alert")).toHaveTextContent(warning);
   expect(request().rvOverlay).toBe("Bid");
-  fireEvent.click(button("Data Table"));
+  fireEvent.click(button("Table"));
   const table = screen.getByRole("region", { name: "RV history table" });
   expect(table).toHaveAttribute("tabindex", "0");
   expect(table).toHaveClass("tabular-nums");
   expect(table).not.toHaveTextContent("BBG000BLNNH6");
   expect(within(table).getByRole("table")).toHaveAccessibleName(
-    /Stored RV history\s*Cohort snapshot · elapsed-day daily RV history/,
+    /Stored RV history\s*2026-11-01 to 2026-12-02/,
   );
   expect(
     within(table).getByRole("row", {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useState, type ChangeEvent } from "react";
 import { Button as AriaButton, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
@@ -22,6 +22,7 @@ const SIZE_ERROR = "Watchlist request exceeds the 65,536-byte limit. Remove some
 const tooLarge = (body: string) => new TextEncoder().encode(body).length > 65_536;
 
 export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watchlist[]) => void }) {
+  const itemsId = useId();
   const { value, error } = useResource(watchlistsApi.list);
   const [updated, setUpdated] = useState<Watchlist[] | null>();
   const items = updated === undefined ? value : updated;
@@ -176,16 +177,25 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
               <option value="issuers">Issuers</option>
               <option value="instruments">Instruments</option>
             </select>
-            <textarea
-              aria-label="Watchlist items"
-              aria-invalid={itemError ? true : undefined}
-              aria-describedby={itemError ? "watchlist-item-error" : undefined}
-              placeholder="Keys (one per line)"
-              rows={3}
-              {...input("text")}
-            />
+            <div className="grid gap-1.5">
+              <label htmlFor={itemsId} className="text-small font-medium">
+                Watchlist items
+              </label>
+              <p id={`${itemsId}-hint`} className="text-caption text-text-small-strong">
+                {kind === "issuers"
+                  ? "Enter issuer keys, one per line."
+                  : "Enter tranche keys, FIGIs or Bloomberg identifiers, one per line. An issuer key includes all its tranches."}
+              </p>
+              <textarea
+                id={itemsId}
+                aria-invalid={itemError ? true : undefined}
+                aria-describedby={`${itemsId}-hint${itemError ? ` ${itemsId}-error` : ""}`}
+                rows={3}
+                {...input("text")}
+              />
+            </div>
             {itemError && (
-              <p id="watchlist-item-error" role="alert" className="text-error-text">
+              <p id={`${itemsId}-error`} role="alert" className="text-error-text">
                 {itemError}
               </p>
             )}

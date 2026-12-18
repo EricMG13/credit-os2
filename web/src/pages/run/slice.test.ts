@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { readSlice } from "./slice";
+import { readSlice, withoutRunPricing } from "./slice";
 
 type Node = Record<string | number, unknown>;
 const fixture = JSON.parse(
@@ -29,6 +29,12 @@ const reason = (source: unknown): string => {
   const r = readSlice(source);
   return r.kind === "invalid" ? r.reason : `not invalid: ${r.kind}`;
 };
+
+it("keeps issuer evidence in saved prose and removes provider pricing and spend", () => {
+  const explanation = "The filing did not list bond prices.";
+  const saved = `The model price was unavailable. ${explanation} USD 3.10 spent.`;
+  expect(withoutRunPricing(saved)).toBe(explanation);
+});
 
 describe("committed fixture", () => {
   it("reads as ok with its seven drafts in order", () => {
@@ -95,7 +101,7 @@ describe("committed fixture", () => {
     const start = by("start");
     if (start?.step !== "start") throw new Error("step");
     expect(start.nextLabel).toBe("Submit, spend up to USD 25.00");
-    expect(start.paid.amount).toBe("USD 25.00");
+    expect(start.paid?.amount).toBe("USD 25.00");
     expect(start.confirm.action).toBe("Start run, up to USD 25.00");
     expect(start.confirm.started).toBe("started");
     expect(start.readiness.line).toBe("Everything the run needs is in place.");
@@ -113,7 +119,18 @@ describe("committed fixture", () => {
     const confirm = r.data.drafts.find((d) => d.id === "confirm");
     if (confirm?.step !== "confirm") throw new Error("step");
     expect(confirm.groups[0]?.rows[4]?.value).toBeNull();
-    expect(confirm.readiness.cap.value).toBe(0);
+    expect(confirm.readiness.cap?.value).toBe(0);
+  });
+
+  it("accepts drafts where optional cap and paid fields are omitted", () => {
+    const copy = structuredClone(fixture.slice) as { drafts: Record<string, unknown>[] };
+    for (const d of copy.drafts) {
+      const readiness = d["readiness"] as Record<string, unknown>;
+      Reflect.deleteProperty(readiness, "cap");
+      if (d["step"] === "start") Reflect.deleteProperty(d, "paid");
+      if (d["step"] === "started") Reflect.deleteProperty(d, "cap");
+    }
+    expect(readSlice(copy).kind).toBe("ok");
   });
 });
 

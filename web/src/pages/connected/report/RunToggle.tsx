@@ -9,6 +9,7 @@ export type RunChoice = {
   pathway: string;
   date: string;
   state: string;
+  identity: string;
 };
 
 const INLINE_LIMIT = 4;
@@ -34,10 +35,19 @@ export function RunToggle({
     <Segmented
       label="Runs of this issuer"
       current={current}
-      segments={choices.map(({ folder, href, label, accessibleLabel }) => ({
+      segments={choices.map(({ folder, href, label, identity, accessibleLabel }) => ({
         key: folder,
         href,
-        label,
+        label: identity ? (
+          <span className="grid min-w-0 gap-0.5 py-1 whitespace-normal wrap-anywhere">
+            <span>{label}</span>
+            <span className="text-caption font-normal text-text-secondary tabular-nums">
+              {identity}
+            </span>
+          </span>
+        ) : (
+          label
+        ),
         accessibleLabel,
       }))}
     />

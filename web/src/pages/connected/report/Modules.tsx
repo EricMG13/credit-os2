@@ -433,7 +433,7 @@ function ModulePage({
               />
             )}
             <LeadEvidence.Provider value={evidencePath(run.folder, entry)}>
-              <div className="min-w-0 empty:hidden lg:col-span-12">
+              <div className="col-span-12 min-w-0 empty:hidden lg:col-span-12">
                 <BentoGrid density="module">
                   {fixed.map(({ slot, filled }) => (
                     <FixedSlot key={slot.id} slot={slot} filled={filled} />
@@ -607,6 +607,15 @@ function UnavailableHandoff({
               ? "Choose this module again under Modules in this run."
               : "No output was saved for this module."}
         </GapNote>
+        <Button
+          href="#modules"
+          color="link-gray"
+          size="sm"
+          iconTrailing={ArrowRight}
+          className="w-fit min-h-8 max-[480px]:min-h-11"
+        >
+          Open Modules
+        </Button>
       </Tile>
       {slots && (
         <Tile
@@ -690,7 +699,7 @@ export function Modules({
         hrefFor={moduleHref}
         sections={sections}
         className={fixedRail(fixed)}
-        trackSections={fixed}
+        trackSections
       />
       <div className="flex min-w-0 flex-col gap-4">
         <SavedOutputs current={current} entry={entry} />

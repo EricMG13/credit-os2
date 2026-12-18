@@ -1,8 +1,7 @@
-// The loading fallback hides "Spend, loading" and a failed read hides "Spend is not known" without an Admin.
+// The loading fallback omits "Spend, loading" and a failed read omits "Spend is not known".
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunProgress } from "./RunProgress";
-import { AdminCosts } from "./costVisibility.testWrapper";
 
 afterEach(() => {
   cleanup();
@@ -12,25 +11,28 @@ const pending = () => vi.stubGlobal("fetch", () => new Promise<Response>(() => u
 const failing = () =>
   vi.stubGlobal("fetch", () => Promise.resolve(new Response("x", { status: 500 })));
 
-it("non-admin loading: no spend section", async () => {
+it("loading fallback renders pipeline loading with no spend section", async () => {
   pending();
   render(<RunProgress id="r1" mode="live" />);
   await screen.findByLabelText("Pipeline, loading");
   expect(screen.queryByLabelText("Spend, loading")).toBeNull();
 });
-it("admin loading: spend section", async () => {
-  pending();
-  render(
-    <AdminCosts>
-      <RunProgress id="r1" mode="live" />
-    </AdminCosts>,
-  );
-  expect(await screen.findByLabelText("Spend, loading")).toBeTruthy();
-});
-it("non-admin failed read: no 'Spend is not known'", async () => {
+it("failed read renders progress gap with no 'Spend is not known'", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   failing();
   const { container } = render(<RunProgress id="r1" mode="live" />);
-  await new Promise((r) => setTimeout(r, 200));
+  await screen.findByText("Progress is not known while this run cannot be read.");
   expect(container.textContent).not.toContain("Spend is not known");
+});
+
+it("U20-07 reports an unreadable first response without mounting empty progress tiles", async () => {
+  failing();
+  render(<RunProgress id="r1" mode="live" />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The run could not be loaded");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(screen.queryByRole("status", { name: /^Run progress unknown$/u })).toBeNull();
+  expect(screen.queryByLabelText("Pipeline, loading")).toBeNull();
+  expect(screen.queryByLabelText("Activity, loading")).toBeNull();
+  expect(screen.queryByText("Spend is not known.")).toBeNull();
 });

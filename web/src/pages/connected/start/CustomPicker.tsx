@@ -1,48 +1,26 @@
 import { useId } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { moduleName } from "../api";
-import { Figure } from "../report/overview/Tile";
-import { EstimateFigures, nameSentence } from "./CustomEstimate";
-import {
-  ESTIMATE_LABEL,
-  OFFERED,
-  PRESETS,
-  complete,
-  customEffort,
-  estimate,
-  PHASES,
-  phaseScopeNote,
-  togglePhase,
-  usd,
-} from "./customSelection";
-import { pageEstimate, type IntakeView } from "./intake";
+import { OFFERED, PRESETS, complete, PHASES, phaseScopeNote, togglePhase } from "./customSelection";
+import type { IntakeView } from "./intake";
 
 const NAME = "custom";
 const CHECK = "flex items-center gap-2 text-small font-medium text-text-primary";
-const CAPTION =
-  "The summary adds the comparison with an earlier run, and its cost, when one is listed.";
+
+/** "A, B and C": module names run together as a sentence. */
+function nameSentence(names: readonly string[]) {
+  const last = names.at(-1) ?? "";
+  return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+}
 
 /**
  * The modules of a custom selection: every module the analyst may choose, by reader name, with what
- * it answers, what it needs first and what it is estimated to cost at the chosen effort. The rules
- * add what a chosen module needs, say why, and hold the two every run opens with. Three presets set
- * the choice; the sum, the hold and the cap follow it.
+ * it answers and what it needs first. The rules add what a chosen module needs, say why, and hold
+ * the two every run opens with. Three presets set the choice.
  */
 export function CustomPicker({ view }: { view: IntakeView }) {
   const prefix = useId();
   const done = complete(view.modules);
-  const effort = customEffort(view.effort);
-  const ceiling = Number(view.caps[NAME]);
-  const total = pageEstimate(view.modules, view.effort, view.caps);
-  const chosenRows = new Map(total?.rows.map((row) => [row.module, row]));
-  /** A module's figure as it counts in this selection, or as it would if it were added to it. */
-  const figureOf = (id: string) =>
-    chosenRows.get(id) ??
-    estimate(complete([...view.modules, id]), {
-      compared: false,
-      effort,
-      ceiling: Number.isFinite(ceiling) ? ceiling : Infinity,
-    }).rows.find((row) => row.module === id);
   return (
     <fieldset className="grid min-w-0 gap-3 lg:col-span-2">
       <legend className="mb-2 text-small font-medium text-text-primary">
@@ -63,24 +41,9 @@ export function CustomPicker({ view }: { view: IntakeView }) {
           </Button>
         ))}
       </div>
-      {view.showCosts === false ? null : total ? (
-        <EstimateFigures
-          sum={total.sumCents / 100}
-          hold={total.holdCents / 100}
-          cap={total.cap}
-          ceiling={ceiling}
-        >
-          <p className="mt-2 text-caption text-text-secondary">{CAPTION}</p>
-        </EstimateFigures>
-      ) : (
-        <p className="text-small text-text-secondary">
-          {`${ESTIMATE_LABEL}: the cap for a custom selection is unavailable. Reload the form. ${CAPTION}`}
-        </p>
-      )}
       <ul className="grid items-start gap-2 lg:grid-cols-2">
         {OFFERED.map((module, at) => {
           const reason = done.reasons[module.id];
-          const row = figureOf(module.id);
           const chosen = done.modules.includes(module.id);
           const phases = PHASES[module.id] ?? [];
           const hasSelectedPhase = phases.some(({ id }) => view.modules.includes(id));
@@ -112,13 +75,6 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                   />
                   {moduleName(module.id, NAME)}
                 </label>
-                {view.showCosts !== false &&
-                  row &&
-                  (chosen ? (
-                    <Figure className="text-small">{usd(row.cents)}</Figure>
-                  ) : (
-                    <Figure className="text-small text-text-tertiary">{`+ ${usd(row.cents)}`}</Figure>
-                  ))}
               </div>
               <p id={ids[0]} className="text-small text-text-secondary">
                 {module.answers}
@@ -126,10 +82,6 @@ export function CustomPicker({ view }: { view: IntakeView }) {
               <p id={ids[1]} className="text-caption text-text-tertiary">
                 {needs.length ? `Needs first: ${nameSentence(needs)}` : "Needs nothing first"}
                 {module.modulesPageOnly && " · No report section of its own"}
-                {view.showCosts !== false &&
-                  row &&
-                  !row.measured &&
-                  " · Not measured: the mean of the measured modules"}
               </p>
               {reason !== undefined && (
                 <p id={ids[2]} className="text-caption text-text-secondary">
@@ -163,7 +115,6 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                       >
                         <span>{phase.answers}</span>
                         <span>Needs first: {phase.upstream}</span>
-                        <span>{scopeNote}</span>
                         {phase.related && <span>{phase.related}</span>}
                         <span
                           id={`${prefix}-${String(at)}-phase-${String(phaseAt)}`}
@@ -175,11 +126,9 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                       </li>
                     ))}
                   </ul>
+                  <p className="text-caption text-text-secondary">{scopeNote}</p>
                   <p className="text-caption text-text-tertiary">
-                    {view.showCosts !== false
-                      ? "This uses the full module estimate because phase-only costs have not been measured. "
-                      : "This runs the whole module. "}
-                    Selecting a phase does not add a model call.
+                    This runs the whole module. Selecting a phase does not add a model call.
                   </p>
                 </fieldset>
               )}

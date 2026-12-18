@@ -47,6 +47,7 @@ const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
   "account_id",
   "accountId",
   "copilot_models",
+  "iq_inputs",
   "profile_id",
   "profile_type",
   "profileType",
@@ -108,27 +109,6 @@ export type ReadinessItem = {
   counted?: boolean;
   inherited_from?: string[];
 };
-/**
- * A custom run's estimate as the service computes it (`run_start.submissions._custom_estimate`):
- * each module's figure to the cent, the sum, the hold and the cap the run launches at.
- */
-export type CustomEstimate = {
-  rows: {
-    module: string;
-    name: string;
-    usd: string;
-    measured: boolean;
-    /** Why the launcher added the module; null for one the analyst chose. */
-    added: string | null;
-    modules_page_only: boolean;
-    /** Selected phases, in the method order the launcher will send. */
-    phases?: { name: string; added: string | null }[];
-  }[];
-  sum: string;
-  hold: string;
-  cap: string;
-  label: string;
-};
 export type HostSearchSummary = {
   provider: "brave" | "tavily" | null;
   provider_label: string | null;
@@ -139,11 +119,9 @@ export type HostSearchSummary = {
 };
 export type Summary = Reading & {
   digest: string;
-  /** A preset's table cap; a custom run's is the launcher's own, equal to `estimate.cap`. Absent
-   * for an account that may not see costs. */
+  /** A preset's table cap; a custom run's is the launcher's own. Absent for an account that may
+   * not see costs. */
   cap?: string;
-  /** Present for a custom run only, and never for an account that may not see costs. */
-  estimate?: CustomEstimate;
   modules: string[];
   items: ReadinessItem[];
   omitted: string[];
@@ -278,6 +256,8 @@ export type ConnectedRun = {
   held_reason?: string;
   /** The recorded cause of the engine's last stop; absent from an older service. */
   stopped_by?: string;
+  /** The recorded analytical cause, or null for an authoritative stop without one. */
+  stopped_module?: string | null;
   /** Exact non-ready items in the approved summary; null/absent for historical records. */
   approved_summary_limits?: ReadinessItem[] | null;
   /** Existing accepted-response records, not a claim about paid calls or analytical completion. */
@@ -507,6 +487,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     copilot_models: copilotModels,
     run_access: access,
     bics,
+    iq_inputs: iqInputs,
     ...receivedTemplate
   } = await request<
     Context & {
@@ -514,6 +495,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
       copilot_models?: Record<string, string[]>;
       run_access?: unknown;
       bics?: BicsList;
+      iq_inputs?: unknown;
     }
   >("/connected/context", { signal });
   const template = Object.fromEntries(
@@ -526,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     showCosts: false,
     profiles: readProfiles(profiles),
     bics,
+    iqInputs: iqInputs === true,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
   };
 }

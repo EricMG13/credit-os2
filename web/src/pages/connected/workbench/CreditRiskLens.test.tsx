@@ -97,9 +97,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const MAT_ALL =
-  "USD millions · Unstacked annual bars|EUR millions · Unstacked annual bars|computed|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
+  "USD millions|EUR millions|$800m|Partial · 1 missing|€200m|100 USD|€675m|24M liquidity withheld";
 
-it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppression, and recovery", async () => {
+it("U14-R01 reports empty eligibility once without listing missing Risk inputs", () => {
+  const excluded = [
+    { ...north, runState: "Test preview" },
+    ...rows.filter((row) => row.runState === "Unverified"),
+  ];
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={excluded} />,
+  );
+
+  const workspace = reg("Credit risk workspace");
+  const risk = within(workspace);
+  expect(risk.getByText(/\b(?:no eligible issuers|no issuers are eligible)\b/iu)).toBeVisible();
+  expect(workspace).not.toHaveTextContent(/\b0\s*(?:of|\/)\s*0\b/u);
+  expect(risk.queryByRole("button", { name: /what.s missing/iu })).toBeNull();
+  expect(workspace).not.toHaveTextContent(
+    /(?:maturity & liquidity|covenants & headroom|downside stress|recovery by scenario) not supplied/iu,
+  );
+  expect(workspace).not.toHaveTextContent(/Northbridge Group|Unverified Co/u);
+});
+
+it("renders X-axis maturities, partial badges, covenants, G-5 suppression, and recovery", async () => {
   const q = { rows, totalCount: 3, excludedCounts: { unverified: 1, preview: 0, missing: 0 } };
   const ok = (data: unknown) =>
     Response.json({ schemaVersion: 2, snapshotRevision: "rev", warnings: z, data });
@@ -114,6 +134,7 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
   const li = chart.querySelectorAll("li");
   expect(`${li[0]?.textContent ?? ""}${li[1]?.textContent ?? ""}`).toMatch(/FY2026.*FY2027/);
   hasAll(matCard, MAT_ALL);
+  expect(within(matCard).queryByText("computed")).toBeNull();
   expect(within(matCard).getByText(/Financial foundation schedule ends/)).toBeVisible();
   expect(within(matCard).queryByText("100 USD millions")).toBeNull();
   const covCard = reg("Covenants & headroom");
@@ -122,13 +143,14 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
   expect(screen.queryByRole("region", { name: "Base → Downside" })).toBeNull();
   expect(screen.getByText("Downside stress not supplied (0 of 2 issuers)")).toBeVisible();
   const rec = reg("Recovery by scenario");
-  expect(within(rec).queryByRole("button", { name: "Expand Recovery by scenario" })).toBeNull();
   hasAll(rec, `Fulcrum: ${SUN}|100.0%|37.5%|Claim not stated`);
   expect(within(rec).getByText(/Fulcrum: Senior u/)).toHaveClass("bg-utility-yellow-50");
   fireEvent.click(btn(rec, "Downside"));
   hasAll(rec, `Fulcrum: ${SSTL}|75.0%|0.0%`);
   fireEvent.click(btn(rec, "Severe"));
   expect(within(rec).getByText("Not supplied for Severe")).toBeVisible();
+  fireEvent.click(btn(rec, "Expand Recovery by scenario"));
+  expect(within(rec).getByRole("table", { name: "Recovery scenario breakdown" })).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-\d+[A-Z]?\b/);
   fireEvent.click(btn(matCard, "Open details for Northbridge Group"));
   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
@@ -179,6 +201,48 @@ it("renders Base → Downside dumbbells, null domain math, chart negatives, Trac
   expect(within(card).getByText("$12m → –$5m")).toBeVisible();
   fireEvent.click(btn(card, "Trace Northbridge Group"));
   expect(onTrace).toHaveBeenCalledWith("issuer-north", "rev", expect.any(Element));
+});
+
+it("U14-R03 identifies the single Downside metric before opening its breakdown", () => {
+  const onTrace = vi.fn();
+  const peer = {
+    key: "peer",
+    name: "Peer Co",
+    runState: "Delivered",
+    traceId: "issuer-peer",
+    downside: {
+      scenarios: [
+        { scenario_id: "s00", name: "Base", ebitda_decline: "", interest_increase: "" },
+        { scenario_id: "s02", name: "Stress", ebitda_decline: "", interest_increase: "" },
+      ],
+      dumbbells: [db("Net leverage (×)", "4.10", "5.10")],
+    },
+  };
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={onTrace} rows={[peer]} />,
+  );
+
+  const card = screen.getByRole("region", { name: /Base → Downside/u });
+  const scenario = within(card);
+  const breakdown = { name: "Downside scenario breakdown" };
+  expect(scenario.queryByRole("table", breakdown)).toBeNull();
+  expect(scenario.queryByRole("group", { name: "Downside metric" })).toBeNull();
+  expect(scenario.getByText(/\bNet leverage\b/iu)).toBeVisible();
+  hasAll(card, "Peer Co|Base → Stress|4.10x → 5.10x");
+
+  const trace = btn(card, "Trace Peer Co");
+  fireEvent.click(trace);
+  expect(onTrace).toHaveBeenCalledExactlyOnceWith("issuer-peer", "rev", trace);
+
+  const expand = /^Expand Base → Downside/u;
+  fireEvent.click(btn(card, expand));
+  const table = within(scenario.getByRole("table", breakdown));
+  for (const name of ["Net leverage (×)", "Base → Stress", "4.10x", "5.10x"]) {
+    expect(table.getByRole("cell", { name })).toBeVisible();
+  }
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(scenario.queryByRole("table", breakdown)).toBeNull();
+  expect(btn(card, expand)).toHaveFocus();
 });
 
 it("formats raw covenant gap_reason snake_case tokens into human-readable prose inside a compact popover while binding stated numeric headroom", () => {
@@ -322,4 +386,41 @@ it("formats comma-formatted covenant headroom with a unit suffix", () => {
   const covCard = reg("Covenants & headroom");
   expect(within(covCard).getByText("1,200bps")).toBeVisible();
   expect(within(covCard).getByText("(1,200bps)")).toBeVisible();
+});
+
+it("U14-R02 names the annual-bar convention once, not on every unit group", () => {
+  render(
+    <CreditRiskLens
+      snapshotRevision="rev"
+      onIssuer={vi.fn()}
+      onTrace={vi.fn()}
+      rows={rows.slice(0, 2)}
+    />,
+  );
+  const card = reg("Maturity & liquidity wall");
+  for (const unit of ["USD millions", "EUR millions"])
+    expect(within(card).getAllByText(new RegExp(unit))[0]).toBeVisible();
+  const repeats = within(card).queryAllByText(/Unstacked annual bars/);
+  expect(repeats.length).toBeLessThanOrEqual(1);
+});
+
+it("U14-R02 draws no positive fill for a current 0x against a 5.0x limit, and keeps the limit marker", () => {
+  const zero: QueryRow = {
+    key: "zero",
+    name: "Zero Current Co",
+    runState: "Delivered",
+    covenants: {
+      tests: [cov("Net leverage", "x", "5.0", { current: "0", threshold: "5.0" })],
+    },
+  };
+  render(
+    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={[zero]} />,
+  );
+  const covCard = reg("Covenants & headroom");
+  const track = covCard.querySelector('[aria-hidden="true"].relative');
+  expect(track).not.toBeNull();
+  expect(track?.querySelector(".border-l-2")).not.toBeNull();
+  const fill = track?.querySelector<HTMLElement>(".bg-chart-1");
+  const drawn = fill ? parseFloat(fill.style.width) > 0 || fill.style.minWidth !== "" : false;
+  expect(drawn).toBe(false);
 });

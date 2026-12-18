@@ -28,7 +28,13 @@ const run = {
 function serve(body: unknown, status = 200) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(Response.json(body, { status }))),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url, "http://localhost").pathname === "/connected/reports") {
+        return Promise.resolve(Response.json({ reports: [] }));
+      }
+      return Promise.resolve(Response.json(body, { status }));
+    }),
   );
 }
 
@@ -134,7 +140,9 @@ describe("Run progress layout", () => {
     expect(screen.queryByRole("region", { name: "Spend" })).toBeNull();
     const heading = within(pipeline).getByRole("heading", { level: 2 });
     expect(heading).toHaveTextContent("Module pipeline");
-    expect(heading.parentElement?.parentElement).toHaveClass("lg:col-start-1", "lg:row-start-1");
+    expect(heading.parentElement?.parentElement?.className ?? "").not.toMatch(
+      /lg:grid-cols-|lg:col-start-/,
+    );
     expect(within(pipeline).getByRole("list", { name: "Modules in this run" })).toBeVisible();
   });
 
@@ -179,9 +187,10 @@ describe("Run progress layout", () => {
     ended_at: "2026-11-24T21:03:30Z",
   };
 
-  it("names the module whose drafts the record says were rejected, not an earlier one still in flight", async () => {
+  it("names the recorded cause and reports its rejected drafts", async () => {
     serve({
       ...stopped,
+      stopped_module: "CP-2A",
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -200,7 +209,6 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    // Fundamental credit is earlier in plan order and still open, but the record rejected Downside's drafts.
     expect(
       within(alert).getByText(
         "Where it stopped: Downside. The run stopped here after the checks rejected its draft 2 times.",
@@ -209,9 +217,10 @@ describe("Run progress layout", () => {
     expect(alert).not.toHaveTextContent("Fundamental credit");
   });
 
-  it("names the earliest module in plan order when the record names none it rejected", async () => {
+  it.each([undefined, null])("keeps the alert at run level for cause %s", async (cause) => {
     serve({
       ...stopped,
+      stopped_module: cause,
       modules: [
         ["CP-0", "done"],
         ["CP-2", "stopped"],
@@ -226,7 +235,9 @@ describe("Run progress layout", () => {
     });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
     const alert = await screen.findByRole("alert");
-    expect(within(alert).getByText(/Where it stopped: Fundamental credit\./)).toBeVisible();
+    expect(within(alert).getByText("Where it stopped: the run record does not say.")).toBeVisible();
+    expect(alert).not.toHaveTextContent("Fundamental credit");
+    expect(alert).not.toHaveTextContent("Downside");
   });
 
   it("draws the stop notice, with its action inside, when the record gives no reason", async () => {
@@ -316,9 +327,11 @@ describe("Run progress layout", () => {
     const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
     // The action is not inside a sentence, and its note sits beside it.
     expect(again.closest("p")).toBeNull();
-    expect(again.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+    expect(again.parentElement).toHaveTextContent(
+      "Review the inputs in a new draft before starting a fresh run.",
+    );
     expect(again).toHaveAccessibleDescription(
-      "Review the inputs in a new draft. The new run has its own spending cap.",
+      "Review the inputs in a new draft before starting a fresh run.",
     );
   });
 
@@ -571,14 +584,30 @@ describe("Run activity layout", () => {
       expect(screen.getByRole("region", { name: label ?? "" }).className).toBe(classes);
   });
 
-  it("draws nothing as a run when the service cannot be reached, only a gap that says so", async () => {
+  it("shows one recovery alert and no runs when the service cannot be reached", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
     render(<ConnectedApp path="/runs" mode="live" />);
-    expect(await screen.findByText("Run activity could not be read")).toBeVisible();
-    expect(screen.getByText(/is not known\./)).toBeVisible();
+    const alert = await screen.findByRole("alert");
+    const recovery = within(alert);
+    expect(recovery.getByText("Run activity could not be read")).toBeVisible();
+    expect(
+      recovery.getByText(
+        "Run status is unknown. This page retries every few seconds. Finished reports are in the library.",
+      ),
+    ).toBeVisible();
+    expect(recovery.getByRole("link", { name: "Open the library" })).toHaveAttribute("href", "/");
+
+    const runs = within(screen.getByRole("region", { name: "Runs" }));
+    expect(runs.queryByRole("term")).toBeNull();
+    expect(
+      runs.queryByRole("region", {
+        name: /^(?:Running|Ended without a report|Completed|Waiting|Runs unknown)$/u,
+      }),
+    ).toBeNull();
+    expect(runs.queryByText("No run in progress")).toBeNull();
   });
 
   it("explains a read-only preview of either run screen as a gap with a way back", () => {
@@ -592,6 +621,25 @@ describe("Run activity layout", () => {
       expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
       cleanup();
     }
+  });
+});
+
+describe("U12-R02 read-only run screens", () => {
+  it("U12-R02 gives each read-only run screen its own one-time explanation and one Back to Library", () => {
+    const explanations = new Map<string, string>();
+    for (const path of ["/start", "/runs", "/run/20261117-000000-01"]) {
+      render(<ConnectedApp path={path} mode="synthetic" readOnly />);
+      const main = screen.getByRole("main");
+      expect(within(main).getAllByRole("link", { name: "Back to Library" })).toHaveLength(1);
+      // The disabled action is explained once: "read-only preview" is not said twice.
+      expect(within(main).queryAllByText(/read-only preview/i).length).toBeLessThanOrEqual(1);
+      explanations.set(
+        path,
+        [...main.querySelectorAll("p")].map((paragraph) => paragraph.textContent).join("|"),
+      );
+      cleanup();
+    }
+    expect(new Set(explanations.values()).size).toBe(3);
   });
 });
 
@@ -642,6 +690,7 @@ describe("Run progress: a live run reads as live, and an ended one says where it
       ...run,
       status: "failed",
       stopped_by: "checker",
+      stopped_module: "CP-2",
       reason: "The checks rejected a draft.",
       ended_at: "2026-11-24T21:03:30Z",
       modules: [

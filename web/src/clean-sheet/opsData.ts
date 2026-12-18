@@ -1,14 +1,5 @@
-import { useEffect, useState } from "react";
 import { isActivity, type Activity } from "../pages/connected/api";
-
-export type WorkspaceStats = {
-  loaded: boolean;
-  publishedCount: number | null;
-  activeRuns: number | null;
-  waitingRuns: number | null;
-  endedRuns: number | null;
-  updated: string | null;
-};
+import { useResource } from "../pages/connected/useResource";
 
 type LibrarySummary = { catalogue: { real: unknown[] } };
 
@@ -54,55 +45,37 @@ async function fetchJsonSafe<T>(
   }
 }
 
-export function useWorkspaceStats(includeActivity = true): WorkspaceStats {
-  const [stats, setStats] = useState<WorkspaceStats>({
-    loaded: false,
-    publishedCount: null,
-    activeRuns: null,
-    waitingRuns: null,
-    endedRuns: null,
-    updated: null,
-  });
+const readLibrary = (signal: AbortSignal) =>
+  fetchJsonSafe("/connected/library", signal, isLibrarySummary);
+const readActivity = (signal: AbortSignal) =>
+  fetchJsonSafe("/connected/activity", signal, isActivityPayload);
+const skipActivity = () => Promise.resolve(undefined);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const read = async () => {
-      const [library, activity] = await Promise.all([
-        fetchJsonSafe("/connected/library", controller.signal, isLibrarySummary),
-        includeActivity
-          ? fetchJsonSafe("/connected/activity", controller.signal, isActivityPayload)
-          : Promise.resolve(null),
-      ]);
-      if (controller.signal.aborted) return;
-      const running = activity
-        ? activity.runs.filter((run) => run.status === "running").length
-        : null;
-      const waiting = activity
-        ? activity.runs.filter((run) => run.status === "queued").length
-        : null;
-      const ended = activity
-        ? Math.max(activity.ended_total ?? 0, activity.ended?.length ?? 0)
-        : null;
-      setStats({
-        loaded: true,
-        publishedCount: library ? library.catalogue.real.length : null,
-        activeRuns: running,
-        waitingRuns: waiting,
-        endedRuns: ended,
-        updated: activity?.updated ?? null,
-      });
-    };
-    void read();
-    return () => {
-      controller.abort();
-    };
-  }, [includeActivity]);
-
-  return stats;
+function endedRunCount(activity: Activity | null | undefined) {
+  if (activity == null) return activity;
+  const total = activity.ended_total;
+  // The ended array is capped. Only the service's total can support a full count.
+  return typeof total === "number" &&
+    Number.isSafeInteger(total) &&
+    total >= (activity.ended?.length ?? 0)
+    ? total
+    : null;
 }
 
-export function formatCapUsd(raw: string | undefined): string {
-  if (!raw || !/^\d+(?:\.\d+)?$/.test(raw.trim())) return "Unavailable";
-  const value = Number(raw);
-  return Number.isFinite(value) ? `USD ${value.toFixed(2)}` : "Unavailable";
+export function useWorkspaceStats(includeActivity = true) {
+  const { value: library } = useResource(readLibrary);
+  const { value: activity } = useResource<Activity | null | undefined>(
+    includeActivity ? readActivity : skipActivity,
+  );
+  const updated = activity?.updated;
+
+  // Each read settles independently. Undefined is pending and null is unavailable.
+  return {
+    publishedCount: library && library.catalogue.real.length,
+    activeRuns: activity && activity.runs.filter((run) => run.status === "running").length,
+    waitingRuns: activity && activity.runs.filter((run) => run.status === "queued").length,
+    endedRuns: endedRunCount(activity),
+    activityUnavailable: activity === null,
+    updated: updated && Number.isFinite(Date.parse(updated)) ? updated : null,
+  };
 }

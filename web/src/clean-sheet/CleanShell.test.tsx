@@ -264,6 +264,29 @@ describe("CleanShell", () => {
     }
   });
 
+  it("cycles Tab between search and Close while results remain clickable", () => {
+    const onSelect = vi.fn();
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} onSelect={onSelect} />);
+    const input = screen.getByRole("combobox");
+    const close = screen.getByRole("button", { name: "Close command palette" });
+    const options = screen.getAllByRole("option");
+    expect(input).toHaveFocus();
+    expect(fireEvent.keyDown(input, { key: "Tab", ctrlKey: true })).toBe(true);
+    expect(input).toHaveFocus();
+    for (const shiftKey of [false, true]) {
+      fireEvent.keyDown(input, { key: "Tab", shiftKey });
+      expect.soft(close).toHaveFocus();
+      fireEvent.keyDown(close, { key: "Tab", shiftKey });
+      expect.soft(input).toHaveFocus();
+    }
+    for (const option of options) expect.soft(option.tabIndex).toBe(-1);
+    const library = screen.getByRole("option", { name: /Library/ });
+    expect.soft(fireEvent.mouseDown(library, { ctrlKey: true })).toBe(false);
+    expect(input).toHaveFocus();
+    fireEvent.click(library);
+    expect(onSelect).toHaveBeenCalledWith(PALETTE_ITEMS[0]);
+  });
+
   it("fades the list's bottom edge so a clipped row does not end mid-text (T0.5 L4)", () => {
     render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
     expect(screen.getByRole("listbox", { name: "Destinations" }).className).toContain("mask-image");
@@ -355,7 +378,8 @@ describe("CleanShell", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
-    expect(combobox).toHaveAttribute("placeholder", "Jump to Coverage, Library, or issuer...");
+    expect(combobox).toHaveAttribute("placeholder", "Search destinations and issuers");
+    expect(combobox).toHaveAccessibleName("Search destinations and issuers");
     fireEvent.change(combobox, { target: { value: "Atlas" } });
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
@@ -463,12 +487,10 @@ describe("CleanShell", () => {
     expect(options[0]).toHaveAttribute("aria-selected", "false");
   });
 
-  it("omits 'or issuer...' from CommandPalette placeholder when no Issuers items are present", () => {
+  it("names destination search when there are no issuer results", () => {
     render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
-    expect(screen.getByRole("combobox")).toHaveAttribute(
-      "placeholder",
-      "Jump to Library, Coverage...",
-    );
+    const input = screen.getByRole("combobox", { name: "Search destinations" });
+    expect(input).toHaveAttribute("placeholder", "Search destinations");
   });
 
   it("registers and cleans up child quickItems via useRegisterQuickItems", () => {

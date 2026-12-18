@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { useBentoExpanded } from "@/components/kit/Bento";
 import { Segmented } from "@/components/kit/Segmented";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { TraceMetadata } from "@/pages/library/parts/TraceCitations";
@@ -64,6 +65,7 @@ export function GapTile({
   kicker,
   className,
   children,
+  action,
   sourcePane,
 }: {
   span: ComponentProps<typeof Tile>["span"];
@@ -74,6 +76,8 @@ export function GapTile({
   kicker: string;
   className?: string;
   children: ReactNode;
+  /** A way on that stays in the tile beside the gap note, whether or not the note moves into the source drawer. */
+  action?: ReactNode;
   sourcePane?: boolean;
 }) {
   const evidence = useContext(LeadEvidence);
@@ -92,10 +96,14 @@ export function GapTile({
       className={cx("cs-mod-card self-start", className)}
     >
       {sourcePane || published ? (
-        <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
+        <>
+          <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
+          {action}
+        </>
       ) : (
         <>
           <GapNote>{children}</GapNote>
+          {action}
           <GapWayOn />
         </>
       )}
@@ -119,6 +127,8 @@ export type TableViewData = {
   caption: string;
   headers: string[];
   rows: string[][];
+  /** One source control per row, drawn in the row's first cell so the table keeps its published columns. */
+  rowSources?: readonly ReactNode[];
 };
 
 /** The open state of one table disclosure and the id its button controls. */
@@ -161,7 +171,7 @@ function TableButton({ disclosure, caption }: { disclosure: Disclosure; caption:
   );
 }
 
-function Table({ caption, headers, rows }: TableViewData) {
+function Table({ caption, headers, rows, rowSources }: TableViewData) {
   return (
     <table className="w-full min-w-max border-collapse text-caption">
       <caption className="sr-only">{caption}</caption>
@@ -189,7 +199,14 @@ function Table({ caption, headers, rows }: TableViewData) {
                   NUMERIC.test(cell) ? "text-right font-mono tabular-nums" : "text-left",
                 )}
               >
-                {cell}
+                {column === 0 && rowSources?.[at] ? (
+                  <span className="flex items-center justify-between gap-2">
+                    <span>{cell}</span>
+                    {rowSources[at]}
+                  </span>
+                ) : (
+                  cell
+                )}
               </td>
             ))}
           </tr>
@@ -327,6 +344,9 @@ export function FigureTile({
     });
   }, []);
   const showing = table && view === "table" ? "table" : "figure";
+  const expanded = useBentoExpanded();
+  const showFigure = expanded || showing === "figure";
+  const showTable = expanded || showing === "table";
   // The module's name over a figure on the module's own page says nothing: the header names it.
   const basis = kicker === moduleName(props.entry.output.module, props.run.pathway) ? "" : kicker;
   if (children == null && !table) return null;
@@ -351,7 +371,7 @@ export function FigureTile({
           )}
         </div>
         <div className="ml-auto flex flex-none items-center gap-2">
-          {table && (
+          {table && !expanded && (
             <Segmented
               label={`${label}: figure or table`}
               segments={[
@@ -390,12 +410,11 @@ export function FigureTile({
           )}
         </div>
       </div>
-      {/* Both views stay mounted, one of them hidden: a figure keeps its measured size, and the
-          switch never moves focus or scroll. */}
+      {/* Keep both views mounted so switching preserves measurements and focus. */}
       <div
         data-view="figure"
-        hidden={showing !== "figure"}
-        className={showing === "figure" ? "flex min-w-0 flex-col gap-4" : "hidden"}
+        hidden={!showFigure}
+        className={showFigure ? "flex min-w-0 flex-col gap-4" : "hidden"}
       >
         <FigureGaps.Provider value={inPane ? registerGap : null}>
           <FigureBody legend={legend}>{children}</FigureBody>
@@ -404,11 +423,8 @@ export function FigureTile({
       {table && (
         <div
           data-view="table"
-          hidden={showing !== "table"}
-          className={cx(
-            "w-full min-w-0 text-small text-text-secondary",
-            showing !== "table" && "hidden",
-          )}
+          hidden={!showTable}
+          className={cx("w-full min-w-0 text-small text-text-secondary", !showTable && "hidden")}
         >
           {wrapTable ? wrapTable(tableView) : tableView}
         </div>

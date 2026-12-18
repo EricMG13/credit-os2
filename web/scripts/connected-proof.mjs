@@ -19,11 +19,14 @@ import { checkMotionS2 } from "./motion-proof-s2.mjs";
 import { checkMotionS7a } from "./motion-proof-s7a.mjs";
 import { checkS3aMotion } from "./motion-proof-s3a.mjs";
 import { checkMotionS6 } from "./motion-proof-s6.mjs";
+import { checkDesignGrillS6a } from "./design-grill-proof-s6a.mjs";
+import { checkDesignGrillS1 } from "./design-grill-proof-s1.mjs";
 import { checkDesignGrillS5 } from "./design-grill-proof-s5.mjs";
 import { checkMotionS9a } from "./motion-proof-s9a.mjs";
 import { checkMotionS3b } from "./motion-proof-s3b.mjs";
 import { checkMotionS5a } from "./motion-proof-s5a.mjs";
 import { checkMotionS4 } from "./motion-proof-s4.mjs";
+import { checkDesignGrillS6b } from "./design-grill-proof-s6b.mjs";
 import { checkMotionS5b } from "./motion-proof-s5b.mjs";
 import { checkMotionS7b } from "./motion-proof-s7b.mjs";
 import { checkNoReview, checkS7Review } from "./proof-s7-review.mjs";
@@ -32,8 +35,20 @@ import { checkMotionS13 } from "./motion-proof-s13.mjs";
 import { checkDesignGrillS2 } from "./design-grill-proof-s2.mjs";
 import { checkQaS8b, writeS8bVariant } from "./qa-proof-s8b.mjs";
 import { checkQaS8c } from "./qa-proof-s8c.mjs";
+import {
+  checkDesignGrillCustomPicker,
+  checkDesignGrillS3a1a,
+} from "./design-grill-proof-s3a1a.mjs";
 import { checkDesignGrillS3b } from "./design-grill-proof-s3b.mjs";
-import { PARALLEL_RUN_ID, removeParallelRun, writeParallelRun } from "./parallel-run-fixture.mjs";
+import { checkDesignGrillS4, checkLibraryNames } from "./design-grill-proof-s4.mjs";
+import { checkDesignGrillS3a1b } from "./design-grill-proof-s3a1b.mjs";
+import { checkDesignGrillS3a2 } from "./design-grill-proof-s3a2.mjs";
+import {
+  PARALLEL_RUN_ID,
+  removeParallelRun,
+  writeParallelOutcome,
+  writeParallelRun,
+} from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
 import {
@@ -380,10 +395,11 @@ export function openContextSection(page, name) {
   return page.getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") }).click();
 }
 
-async function approveRunInputs(page) {
+async function approveRunInputs(page, walkthrough) {
   const current = page
     .getByRole("list", { name: "Steps in this run" })
     .locator('[aria-current="step"]');
+  await walkthrough?.captureStep("documents-inspected");
   await page.getByRole("button", { name: "Continue to purpose", exact: true }).click();
   await page.getByRole("heading", { name: "Purpose", exact: true }).waitFor();
   assert.match(await current.innerText(), /Purpose/u);
@@ -395,6 +411,12 @@ async function approveRunInputs(page) {
   await page.getByRole("radio", { name: "Deep credit assessment", exact: true }).waitFor();
   await page.getByText("21 base modules", { exact: true }).waitFor();
   await page.getByRole("radio", { name: "Full credit assessment", exact: true }).waitFor();
+  if (walkthrough)
+    await page
+      .getByRole("group", { name: "Run form level", exact: true })
+      .getByRole("button", { name: "Advanced", exact: true })
+      .click();
+  await walkthrough?.captureStep("purpose");
   await page.getByRole("button", { name: "Continue to context", exact: true }).click();
   assert.match(await current.innerText(), /More context/u);
   // More context is an accordion of closed sections, one open at a time: open each before its fields.
@@ -422,13 +444,23 @@ async function approveRunInputs(page) {
   await ratings.getByLabel("Rating", { exact: true }).fill("B1");
   await ratings.getByLabel("Outlook", { exact: true }).selectOption("Negative");
   await ratings.getByLabel("As-of", { exact: true }).fill("2025-02-28");
+  await walkthrough?.captureStep("context");
   await page.getByRole("button", { name: "Review run", exact: true }).click();
   const submitButton = page.getByRole("button", { name: "Submit run", exact: true });
   await submitButton.waitFor();
   assert.match(await current.innerText(), /Review and start/u);
+  await acceptRunLimits(page);
+  if (walkthrough) {
+    await checkAdvancedEdit(page, walkthrough);
+    await acceptRunLimits(page);
+  }
+  await walkthrough?.captureStep("review");
+  return submitButton;
+}
+
+async function acceptRunLimits(page) {
   const limits = page.getByRole("region", { name: "Limits to decide" });
   for (const checkbox of await limits.getByRole("checkbox").all()) await checkbox.check();
-  return submitButton;
 }
 
 async function checkRunConfirmation(page, channel, paidPreview, consent, submitButton) {
@@ -439,7 +471,11 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   });
   await dialog.waitFor();
   if (paidPreview) {
-    await dialog.getByText(/stops when it reaches its run limit/u).waitFor();
+    await dialog
+      .getByText(
+        /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+      )
+      .waitFor();
     await dialog.getByRole("button", { name: "Start run", exact: true }).waitFor();
     assert.doesNotMatch(await dialog.innerText(), /USD/);
     await page.screenshot({
@@ -447,6 +483,7 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
       animations: "disabled",
     });
   } else {
+    assert.doesNotMatch(await dialog.innerText(), /USD/);
     await page.screenshot({
       path: path.join(artifacts, `${channel}-run-confirmation.png`),
       animations: "disabled",
@@ -462,7 +499,7 @@ async function checkRunConfirmation(page, channel, paidPreview, consent, submitB
   return dialog;
 }
 
-async function submit(page, channel, paidPreview = false) {
+async function submit(page, channel, paidPreview = false, walkthrough) {
   const shownCaps = [];
   page.on("request", (request) => {
     if (/\/api\/submissions\/[^/]+\/(?:summary|submit)$/u.test(new URL(request.url()).pathname))
@@ -472,7 +509,7 @@ async function submit(page, channel, paidPreview = false) {
   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
   if (!paidPreview) await checkStandingNoFetch(page);
   await uploadRunDocuments(page);
-  const submitButton = await approveRunInputs(page);
+  const submitButton = await approveRunInputs(page, walkthrough);
   const consent = page.getByRole("checkbox", {
     name: "Approve: I have read this summary and want this run started",
     exact: true,
@@ -495,10 +532,13 @@ async function submit(page, channel, paidPreview = false) {
   const activity = page.waitForURL(/\/run\/\d{8}-\d{6}-\d{2}$/u);
   await submitButton.click();
   await dialog.getByRole("button", { name: "Start no-cost test", exact: true }).click();
-  assert.equal((await submitted).status(), 200);
+  const accepted = await submitted;
+  assert.equal(accepted.status(), 200);
+  if (walkthrough)
+    assert.equal(accepted.request().postDataJSON().answers.max_turns, walkthrough.maxTurns);
   await activity;
   assert.equal(submitRequests, 1);
-  assert.equal(shownCaps.length, 2);
+  assert.equal(shownCaps.length, walkthrough ? 3 : 2);
   assert.ok(shownCaps.every((value) => value === undefined));
   return new URL(page.url()).pathname.split("/").at(-1);
 }
@@ -690,10 +730,91 @@ async function checkParallelRun(context, endpoint, workspace, channel) {
     assert.equal(await pipeline.locator("[data-node]").count(), 11);
     assert.equal(await pipeline.locator('li[aria-current="step"]').count(), 4);
     await page.screenshot({ path: path.join(artifacts, `${channel}-run-parallel.png`) });
+    await checkParallelOutcomes(page, endpoint, workspace, channel, pipeline);
   } finally {
     await page.close();
     await removeParallelRun(workspace);
   }
+}
+
+async function checkParallelOutcomes(page, endpoint, workspace, channel, pipeline) {
+  const hashes = await writeParallelOutcome(workspace, "hybrid");
+  const activity = async () => {
+    const response = page.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === `/connected/activity/${PARALLEL_RUN_ID}`,
+    );
+    await page.goto(new URL(`/run/${PARALLEL_RUN_ID}`, endpoint).href);
+    const reply = await response;
+    assert.equal(reply.status(), 200);
+    return reply.json();
+  };
+  const { module_outputs: outputs } = await activity();
+  assert.deepEqual(
+    outputs,
+    ["CP-0", "CP-1", "CP-1A", "CP-2", "CP-5"].map((module) => ({
+      module,
+      assessment: "readable",
+      provenance: "new-response",
+      response_sha256: hashes[module],
+    })),
+  );
+  const row = (name) =>
+    pipeline.locator("[data-node]").filter({ has: page.getByText(name, { exact: true }) });
+  const producers = ["Source readiness", "Financial foundation", "Business & governance"];
+  for (const name of [...producers, "Fundamental credit", "Evidence validation"]) {
+    await row(name).getByText("Delivered", { exact: true }).waitFor({ state: "attached" });
+  }
+  assert.equal(await pipeline.locator("[data-node]").count(), 6);
+  await page.getByText("Assessments: 5 delivered.", { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-hybrid-accepted.png`) });
+  await writeParallelOutcome(workspace, "hybrid", "CP-5QL2");
+  assert.deepEqual((await activity()).module_outputs, [
+    ...outputs.slice(0, -1),
+    { module: "CP-5", assessment: null, provenance: null, response_sha256: null },
+  ]);
+  await page.getByText("No assessment status is recorded for Evidence validation.").waitFor();
+
+  await writeParallelOutcome(workspace, "stopped");
+  const stopped = await activity();
+  assert.equal(stopped.stopped_module, "CP-1");
+  const drafts = stopped.events.filter(({ kind }) => kind === "draft_rejected");
+  const rejectedModules = drafts.map((event) => event.module);
+  assert.deepEqual(rejectedModules, ["CP-1A", "CP-1A"]);
+  const cause = row("Financial foundation");
+  const bystander = row("Business & governance");
+  await cause.getByText("The run stopped here.", { exact: true }).waitFor({ state: "attached" });
+  await bystander.getByText("Interrupted", { exact: true }).waitFor({ state: "attached" });
+  assert.equal(await bystander.getByText(/The run stopped here/u).count(), 0);
+  await cause.and(page.locator(".border-error-mark.bg-error-fill")).waitFor();
+  await bystander.and(page.locator('[data-node="failed"].border-warning-mark')).waitFor();
+  const alert = page.getByRole("alert");
+  await alert.getByText("Where it stopped: Financial foundation. The run stopped here.").waitFor();
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-causal-stop.png`) });
+  await writeParallelOutcome(workspace, "legacy-cutoff");
+  const legacy = await activity();
+  assert.equal(Object.hasOwn(legacy, "stopped_module"), false);
+  assert.equal(legacy.events.length, 80);
+  const starts = legacy.events.filter(({ kind }) => kind === "module_started");
+  const startedModules = starts.map((event) => event.module);
+  assert.deepEqual(startedModules, ["CP-1A"]);
+  await alert.getByText("Where it stopped: the run record does not say.").waitFor();
+  assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
+
+  await writeParallelOutcome(workspace, "legacy-open-audit");
+  const legacyWithAudit = await activity();
+  assert.ok(
+    legacyWithAudit.modules.some(([code, state]) => code === "CP-2" && state === "stopped"),
+  );
+  assert.ok(legacyWithAudit.events.every(({ module }) => module !== "CP-5QL1"));
+  assert.equal(
+    legacyWithAudit.stopped_module,
+    null,
+    "an open audit makes the older stop ambiguous",
+  );
+  await alert.getByText("Where it stopped: the run record does not say.").waitFor();
+  await row("Fundamental credit").getByText("Interrupted", { exact: true }).waitFor();
+  assert.equal(await pipeline.locator(".bg-error-fill").count(), 0);
+  await page.screenshot({ path: path.join(artifacts, `${channel}-run-legacy-open-audit.png`) });
 }
 
 async function checkChangesTrace(context, endpoint, id) {
@@ -2022,19 +2143,16 @@ async function checkLibrarySearch(context, endpoint) {
   library.setDefaultTimeout(15000);
   try {
     await library.goto(endpoint);
-    // G-19: the Library is a table; the search box is named "Search the library" and each row's link "Open <issuer>".
     const search = library.getByRole("searchbox", { name: "Search the library" });
     await search.fill("zz no match");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("Northbridge");
-    await library.getByRole("link", { name: /^Open Northbridge/ }).waitFor();
+    const grid = library.getByRole("grid", { name: "Library" });
+    await grid.getByRole("link", { name: /^Northbridge/ }).waitFor();
     await search.fill("zz again");
     await library.getByText(/No issuers match these filters/).waitFor();
     await search.fill("");
-    await library
-      .getByRole("link", { name: /^Open / })
-      .first()
-      .waitFor();
+    await grid.getByRole("rowheader").first().waitFor();
   } finally {
     await library.close();
   }
@@ -2286,6 +2404,9 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "run-confirmation",
       "run-activity",
       "run-parallel",
+      "run-hybrid-accepted",
+      "run-causal-stop",
+      "run-legacy-open-audit",
       "finished-report",
       "calendar",
       "debt-maturities",
@@ -2309,9 +2430,11 @@ function browserProofRecord({ channel, brand, browserVersion, run }) {
       "four-step intake, document drop zone and responsive readiness panel",
       "approved submission",
       "paid confirmation without USD figures and cancel without submission",
-      "synthetic confirmation and exactly one submission",
+      "synthetic confirmation without USD figures and exactly one submission",
       "run activity without spend figures, module count, elapsed time and delivery feed",
       "run with no module limit shows four modules running, two finished, the rest waiting",
+      "AK-8 hybrid responses show five analytical outputs and exact CP-5 response provenance",
+      "AK-9 concurrent checker stop marks CP-1 and leaves CP-1A interrupted",
       "finished publication and retired library pages unavailable",
       "compact library index, repeated issuer searches and report-scoped browser requests",
       "Run loads only connected route bundles without the report reader or offline app",
@@ -2408,7 +2531,16 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
     path: path.join(artifacts, `${channel}-evidence.png`),
     fullPage: true,
   });
+  const beforeCoverage = publicationRequests.length;
   const coverage = await checkCoveragePage(page, service.endpoint, channel);
+  const initialReads = publicationRequests
+    .slice(beforeCoverage)
+    .filter((url) => url === "/connected/coverage/meta" || url === "/connected/coverage/query");
+  assert.deepEqual(
+    initialReads,
+    ["/connected/coverage/meta", "/connected/coverage/query"],
+    "The cold Coverage route reads metadata once and sends one initial query",
+  );
   const coverageMotion = await checkMotionProof(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(
@@ -2418,9 +2550,132 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   );
   return {
     ...browserProofRecord({ channel, brand, browserVersion: context.browser().version(), run }),
-    coverage,
+    coverage: { ...coverage, initial_reads: initialReads },
     motion: { start: startMotion, report: reportMotion, coverage: coverageMotion },
   };
+}
+
+async function checkStartRunRepairs(page, endpoint, run, channel) {
+  const shot = (name) =>
+    page.screenshot({ path: path.join(artifacts, `${channel}-start-${name}.png`) });
+  let reportsUnavailable = true;
+  await page.route(new URL("/connected/reports", endpoint).href, (route) =>
+    reportsUnavailable ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  await page.goto(new URL("/runs", endpoint).href);
+  const warning = page.getByRole("alert").filter({ hasText: "Completed runs could not be loaded" });
+  await warning.waitFor();
+  assert.equal(await page.getByText("No run in progress", { exact: true }).count(), 0);
+  await shot("listing-unavailable");
+  reportsUnavailable = false;
+  const completed = page.getByRole("region", { name: "Completed", exact: true });
+  const details = completed.getByRole("link", { name: "Run details", exact: true });
+  await details.waitFor();
+  assert.equal(await details.getAttribute("href"), `/run/${run}`);
+  await warning.waitFor({ state: "hidden" });
+  await shot("listing-recovered");
+  await details.click();
+  await page.getByRole("link", { name: "Use this run's inputs", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/start" && url.searchParams.get("from") === run);
+  const date = page.getByLabel("As-of date", { exact: true });
+  await date.waitFor();
+  assert.equal(await date.inputValue(), "");
+  const issuerName = page.getByLabel("Issuer name", { exact: true });
+  await issuerName.waitFor();
+  await shot("reused-inputs");
+  const issuerBeforeReset = await issuerName.inputValue();
+  assert.ok(issuerBeforeReset);
+  const carriedFile = page.getByRole("button", {
+    name: "Remove northbridge-filing.txt",
+    exact: true,
+  });
+  const differentIssuer = page.getByRole("button", {
+    name: "This is a different issuer",
+    exact: true,
+  });
+  await carriedFile.waitFor();
+  const editedIssuer = `${issuerBeforeReset} plc`;
+  await issuerName.fill(editedIssuer);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.equal(await issuerName.inputValue(), editedIssuer);
+  assert.equal(await carriedFile.count(), 1);
+  await shot("issuer-name-reset-cancelled");
+
+  await page.reload();
+  await carriedFile.click();
+  await carriedFile.waitFor({ state: "hidden" });
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.equal(await issuerName.inputValue(), issuerBeforeReset);
+  assert.equal(await carriedFile.count(), 0);
+  await shot("carried-exclusion-reset-cancelled");
+
+  await page.goto(new URL("/start", endpoint).href);
+  await uploadRunDocuments(page);
+  await date.fill("2025-06-30");
+  const replace = page.getByRole("button", { name: "Use inputs from latest run", exact: true });
+  await answerDraftConfirmation(page, replace, /Replace the current run inputs/u, false);
+  assert.equal(await date.inputValue(), "2025-06-30");
+  const documents = page.getByRole("list", { name: "Documents added", exact: true });
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await shot("replacement-cancelled");
+  await answerDraftConfirmation(page, replace, /Replace the current run inputs/u, true);
+  await differentIssuer.waitFor();
+  assert.equal(await date.inputValue(), "");
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    false,
+  );
+  assert.match(await documents.innerText(), /northbridge-filing.txt/u);
+  await answerDraftConfirmation(
+    page,
+    differentIssuer,
+    /Start a draft for a different issuer/u,
+    true,
+  );
+  await replace.waitFor();
+  assert.equal(await documents.count(), 0);
+  await shot("issuer-reset");
+}
+
+async function checkAdvancedEdit(page, { captureStep, maxTurns }) {
+  const review = page.getByRole("button", { name: "Review run", exact: true });
+  const approval = page.getByRole("checkbox", { name: /^Approve: I have read this summary/u });
+  await approval.check();
+  const inputs = page.getByRole("button", { name: /^Everything Submit sends\b/u });
+  await inputs.click();
+  await page.getByRole("button", { name: "Edit model and modules", exact: true }).click();
+  const turns = page.getByRole("spinbutton", { name: "Turns per module", exact: true });
+  await turns.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-field") === "turns");
+  await captureStep("advanced-edit");
+  await turns.fill(String(maxTurns));
+  const summary = response(page, /\/api\/submissions\/[^/]+\/summary$/u, "POST");
+  await review.click();
+  assert.equal((await summary).request().postDataJSON().max_turns, maxTurns);
+  await approval.waitFor();
+  assert.equal(await approval.isChecked(), false);
+}
+
+async function answerDraftConfirmation(page, button, expected, accept) {
+  const answered = page.waitForEvent("dialog", { timeout: 10000 }).then(async (dialog) => {
+    const message = dialog.message();
+    await (accept ? dialog.accept() : dialog.dismiss());
+    assert.match(message, expected);
+  });
+  await Promise.all([button.click(), answered]);
 }
 
 export async function checkCoverageWorkbench(page, workbench) {
@@ -2453,8 +2708,13 @@ async function checkCoveragePage(page, endpoint, channel) {
   const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
   assert.equal(metaResult.status(), 200, "Coverage metadata responds successfully");
   assert.equal(queryResult.status(), 200, "Coverage query responds successfully");
-  const { data: meta } = await metaResult.json();
+  const { data: meta, snapshotRevision } = await metaResult.json();
   const { data } = await queryResult.json();
+  assert.equal(
+    queryResult.request().postDataJSON().snapshotRevision,
+    snapshotRevision,
+    "The initial query uses the revision returned by Coverage metadata",
+  );
   const manifestResponse = await page.request.get(
     new URL("/connected-assets/source-provenance.json", endpoint).href,
   );
@@ -3288,8 +3548,10 @@ for (const [channel, brand, envName] of browserCases) {
       await context.addInitScript(`(${installProbe})(${animationCounts}, ${motionState});`);
       const guard = await installOfflineGuard(context);
       const s6 = await checkMotionS6(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS6a(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS5(context, { endpoint: service.endpoint, artifacts, channel });
       await checkDesignGrillS3b(context, { endpoint: service.endpoint, artifacts, channel });
+      await checkDesignGrillS4({ context, endpoint: service.endpoint, artifacts, channel });
       guard.assertOffline();
       await writeFile(
         path.join(artifacts, `${channel}-s6.json`),
@@ -3300,6 +3562,125 @@ for (const [channel, brand, envName] of browserCases) {
       await resources.disposeAsync();
     }
   });
+  for (const surface of ["issuers", "evidence"]) {
+    test(`${brand} U12 Library ${surface} names`, { timeout: 180000 }, async () => {
+      await using resources = new AsyncDisposableStack();
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "u12-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      await checkLibraryNames({ context, endpoint: service.endpoint, artifacts, channel, surface });
+      guard.assertOffline();
+    });
+  }
+
+  test(`${brand} Start Run repair walkthrough`, { timeout: 180000 }, async () => {
+    await using resources = new AsyncDisposableStack();
+    const workspace = await mkdtemp(
+      path.join(process.platform === "win32" ? artifacts : "/tmp", "sr-"),
+    );
+    resources.defer(() => rm(workspace, { recursive: true, force: true }));
+    const service = await startService(workspace);
+    resources.defer(() => service.stop());
+    const proxy = await createOfflineProxy();
+    resources.defer(() => proxy.close());
+    const browser = await launchBrowser(channel, envName, proxy.settings);
+    resources.defer(() => browser.close());
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      viewport: { width: 1440, height: 950 },
+    });
+    resources.defer(() => context.close());
+    const guard = await installOfflineGuard(context);
+    await context.addInitScript(() => localStorage.setItem("credit-os:theme", "light"));
+    const page = await context.newPage();
+    const captureStep = (name) =>
+      page.screenshot({ path: path.join(artifacts, `${channel}-start-${name}.png`) });
+    await page.goto(service.endpoint);
+    await page.locator('html[data-theme="light"]').waitFor();
+    await page
+      .locator("main footer")
+      .getByRole("link", { name: "Start run", exact: true })
+      .waitFor();
+    await captureStep("fresh-library");
+    const run = await submit(page, channel, false, { captureStep, maxTurns: 23 });
+    const open = await waitForFinishedRun(page, service.endpoint, workspace, channel, run);
+    const reportUrl = await open.getAttribute("href");
+    assert.equal(reportUrl, `/report/${run}`);
+    await open.click();
+    await page.waitForURL(new URL(reportUrl, service.endpoint).href);
+    await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    await captureStep("finished-report");
+    await checkStartRunRepairs(await context.newPage(), service.endpoint, run, channel);
+    guard.assertOffline();
+    await writeFile(
+      path.join(artifacts, `${channel}-start-run-walkthrough.json`),
+      JSON.stringify({ ...provenance, version: browser.version(), run, offline: true }, null, 2) +
+        "\n",
+    );
+  });
+  test(`${brand} design-grill S6b provenance and expand proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s6b", checkDesignGrillS6b),
+  );
+  test(`${brand} DG S3a-1a Start run no-prices proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const workspace = await mkdtemp(
+        path.join(process.platform === "win32" ? artifacts : "/tmp", "coc-"),
+      );
+      resources.defer(() => rm(workspace, { recursive: true, force: true }));
+      const service = await startService(workspace);
+      resources.defer(() => service.stop());
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      resources.defer(() => context.close());
+      const guard = await installOfflineGuard(context);
+      const dgS3a1a = await checkDesignGrillS3a1a({
+        context,
+        endpoint: service.endpoint,
+        artifacts,
+        channel,
+      });
+      const customPicker = await checkDesignGrillCustomPicker({
+        context,
+        endpoint: service.endpoint,
+        artifacts,
+        channel,
+      });
+      guard.assertOffline();
+      await writeFile(
+        path.join(artifacts, `${channel}-dg-s3a1a.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), dgS3a1a, customPicker },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} DG S3a-1b Run progress and Record no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a1b", checkDesignGrillS3a1b),
+  );
+  test(`${brand} DG-S1 trends proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s1", checkDesignGrillS1),
+  );
+  test(`${brand} DG S3a-2 Purpose cards and ops no-prices proof`, { timeout: 300000 }, () =>
+    checkMotionWithFinishedRun(channel, envName, "dg-s3a2", checkDesignGrillS3a2),
+  );
 }
 
 async function checkMotionWithFinishedRun(channel, envName, slice, check) {

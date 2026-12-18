@@ -12,8 +12,9 @@ it("starts off, saves retention, and purges only after confirmation", async () =
   const replies = [status(), status({ rv_history: enabled }), status({ rv_history: purged })];
   const calls = stubFetch((_, i) => ({ body: replies[i] }));
   render(<MarketFileSettings />);
-  press(await screen.findByRole("button", { name: "Retain RV history: Off" }));
-  await screen.findByRole("button", { name: "Retain RV history: On" });
+  const off = await screen.findByRole("checkbox", { name: "Retain RV history", checked: false });
+  press(off);
+  await screen.findByRole("checkbox", { name: "Retain RV history", checked: true });
   expect(screen.getByText("2 stored snapshots · 2026-11-28 to 2026-12-05")).toBeInTheDocument();
   const purge = screen.getByRole("button", { name: "Purge stored RV history" });
   press(purge);
@@ -31,6 +32,42 @@ it("starts off, saves retention, and purges only after confirmation", async () =
   expect(calls.slice(1)).toEqual([
     { method: "POST", body: { action: "retain_history", enabled: true } },
     { method: "POST", body: { action: "purge_history" } },
+  ]);
+});
+
+it("U11-M02 keeps the retention label stable and sends an immediate write beside a staged read edit", async () => {
+  const retained = {
+    retain: true,
+    revision: 0,
+    snapshot_count: 2,
+    earliest_date: "2026-11-28",
+    latest_date: "2026-12-05",
+  };
+  const calls = stubFetch((call) => {
+    if (call.method === "GET") return { body: status() };
+    expect(call).toEqual({ method: "POST", body: { action: "retain_history", enabled: true } });
+    return { body: status({ rv_history: retained }) };
+  });
+  render(<MarketFileSettings />);
+
+  const scheduled = await screen.findByRole("checkbox", { name: "Enable scheduled reads" });
+  const history = within(screen.getByRole("region", { name: "RV history" }));
+  const retention = (checked: boolean) => {
+    const options = { name: "Retain RV history", checked };
+    return history.queryByRole("switch", options) ?? history.getByRole("checkbox", options);
+  };
+  expect(scheduled).toBeChecked();
+  press(scheduled);
+  expect(scheduled).not.toBeChecked();
+  expect(calls).toEqual([{ method: "GET", body: undefined }]);
+
+  press(retention(false));
+  expect(await history.findByText("2 stored snapshots · 2026-11-28 to 2026-12-05")).toBeVisible();
+  expect(retention(true)).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Enable scheduled reads" })).not.toBeChecked();
+  expect(calls).toEqual([
+    { method: "GET", body: undefined },
+    { method: "POST", body: { action: "retain_history", enabled: true } },
   ]);
 });
 

@@ -560,7 +560,9 @@ describe("the new kinds on the live page", () => {
     serve(format2With());
     showLive("#/signal/main/feed/latest");
     await title("Latest");
-    fireEvent.click(content().getByRole("tab", { name: "Filings" }));
+    fireEvent.change(content().getByRole("combobox", { name: "Kind of story" }), {
+      target: { value: "filing" },
+    });
     expect(headlines()).toEqual([FILING, QUARTERLY, HOLDINGS]);
     const first = within(
       content().getByRole("heading", { level: 2, name: FILING }).closest("article") as HTMLElement,

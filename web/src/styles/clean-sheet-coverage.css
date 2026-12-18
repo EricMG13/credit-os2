@@ -132,11 +132,11 @@
     @apply bg-[var(--cs-surface-muted)];
   }
 
-  .cs-cov-div-grid-body :is([role="row"], [role="cell"], [role="gridcell"]) {
+  .cs-cov-div-grid-body :is([role="row"], [role="cell"], [role="rowheader"], [role="gridcell"]) {
     scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-row-h));
   }
 
-  .cs-cov-div-grid-body :is([role="cell"], [role="gridcell"]) {
+  .cs-cov-div-grid-body :is([role="cell"], [role="rowheader"], [role="gridcell"]) {
     @apply px-3 py-1.5 whitespace-nowrap;
     align-content: center;
     font-variant-numeric: tabular-nums lining-nums;

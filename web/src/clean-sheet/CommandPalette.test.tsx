@@ -45,3 +45,21 @@ it("shares the palette stacking context and keeps its highlight border distinct"
   expect.soft(highlight).toContain("forced-colors:border-[Highlight]");
   expect.soft(highlight).toContain("print:z-0");
 });
+
+it("U12-S02 names searchable types without listing destination names in the input", () => {
+  render(
+    <CommandPalette
+      open
+      onClose={vi.fn()}
+      items={[
+        { id: "library", label: "Library", href: "/", group: "Destinations" },
+        { id: "coverage", label: "Coverage", href: "/coverage", group: "Destinations" },
+      ]}
+    />,
+  );
+  const input = screen.getByRole("combobox", { name: /search destinations/i });
+  expect(input).toHaveAttribute("placeholder", expect.stringMatching(/destinations/i));
+  expect(input).not.toHaveAttribute("placeholder", expect.stringMatching(/Library|Coverage/i));
+  expect(screen.getByRole("option", { name: "Library, Destinations" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "Coverage, Destinations" })).toBeVisible();
+});

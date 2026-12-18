@@ -1,15 +1,24 @@
+import glob
 import hashlib
 import json
+import os
+from collections import Counter
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import _REBUILD_FAILED
 from deploy_workflow.model.budget import Budget
-from react_frontend.run_activity import _cap, _usage, listing, reply
+from deploy_workflow.run_events import EVENTS, append_event
+from react_frontend import admission
+from react_frontend import run_activity as ra
+from react_frontend.run_activity import _FEED_LIMIT, _cap, _usage, listing, reply
 
 
 def test_usage_separates_settled_charges_and_unknown_or_open_holds(tmp_path):
@@ -196,6 +205,64 @@ def test_the_run_page_is_told_what_kind_of_stop_ended_a_run(tmp_path, stored, ki
     _save_ended(layout, "failed", stored)
 
     assert reply(layout, "ended").body["stopped_by"] == kind
+
+
+@pytest.mark.parametrize("module", ["CP-1", "CP-5QL1", "CP-INVALID", "Report", None, 42])
+def test_ak9_activity_projects_the_authoritative_stop_before_truncating_feed(tmp_path, module):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    directory = layout.runs / "ended"
+    fields = {} if module is None else {"module": module}
+    append_event(directory, "stopped", reason="checker", **fields)
+    draft = {"at": "2026-11-17T08:03:00Z", "event": "draft_rejected", "module": "CP-1"}
+    with (directory / EVENTS).open("a") as stream:
+        stream.write((json.dumps(draft) + "\n") * _FEED_LIMIT)
+    body = reply(layout, "ended").body
+    assert body["stopped_module"] == ("CP-1" if module == "CP-1" else None)
+    assert len(body["events"]) == _FEED_LIMIT
+    assert all(event["kind"] == "draft_rejected" for event in body["events"])
+
+
+def test_activity_omits_the_causal_module_for_a_legacy_stop(tmp_path):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    (layout.runs / "ended" / EVENTS).write_text('{"event":"stopped","reason":"checker"}\n')
+    assert "stopped_module" not in reply(layout, "ended").body
+
+
+@pytest.mark.parametrize("audit_accepted", [False, True])
+def test_legacy_checker_stop_preserves_ambiguity_from_a_hidden_audit(tmp_path, audit_accepted):
+    layout = Layout(tmp_path)
+    _save_ended(layout, "failed", "stopped: checker")
+    directory = layout.runs / "ended"
+    audit = "CP-5QL1"
+    events = [
+        {"event": "launch_started"},
+        {"event": "module_started", "module": "CP-0"},
+        {"event": "module_accepted", "module": "CP-0"},
+        {"event": "module_started", "module": "CP-1"},
+        {"event": "module_accepted", "module": "CP-1"},
+        {"event": "module_started", "module": audit},
+        {"event": "module_started", "module": "CP-2"},
+    ]
+    if audit_accepted:
+        events.append({"event": "module_accepted", "module": audit})
+    # A pre-attribution launcher omitted the field. The current event writer would add it.
+    events.append({"event": "stopped", "reason": "checker"})
+    raw = "".join(
+        json.dumps({"at": f"2026-11-17T08:02:{second:02d}Z", **event}) + "\n"
+        for second, event in enumerate(events)
+    )
+    (directory / EVENTS).write_text(raw, encoding="utf-8")
+
+    body = reply(layout, "ended").body
+    assert ["CP-2", "stopped"] in body["modules"]
+    assert all(code != audit for code, _ in body["modules"])
+    assert all(event.get("module") != audit for event in body["events"])
+    if audit_accepted:
+        assert "stopped_module" not in body
+    else:
+        assert body["stopped_module"] is None
 
 
 @pytest.mark.parametrize("code", [2, 3221225786, -9, -1073741510])
@@ -871,3 +938,541 @@ def test_news_pack_and_retained_run_emits_no_spurious_unknown_warnings(
     monkeypatch.setattr(ra, "module_outputs", spy_module_outputs)
     reply(std_layout, "case-np")
     assert standard_calls == 1
+
+
+def test_standard_module_outputs_delegates_and_matches_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import Any
+
+    from deploy_workflow.run_events import append_event
+    from react_frontend import run_activity as ra
+    from react_frontend import run_metadata
+
+    def sha(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()
+
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    record = runs.Record(
+        id="std-case",
+        folder="std-case",
+        pathway="credit_snapshot",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        issuer_id="iss",
+        issuer_name="Issuer",
+        as_of="2026-12-08",
+    )
+    runs.save(layout, record)
+    directory = layout.runs / "std-case"
+    directory.mkdir(parents=True)
+    instr = "Recorded instructions."
+    raw = b"# CP-0\n\n## Findings\n\n### Bottom line\nClean source set.\n"
+    run_meta: dict[str, Any] = {
+        "run_id": f"iss-2026-12-08-credit_snapshot-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "iss",
+        "issuer_name": "Issuer",
+        "as_of": "2026-12-08",
+        "pathway": "credit_snapshot",
+        "requested_modules": ["CP-0"],
+    }
+    workflow: dict[str, Any] = {
+        "run": run_meta,
+        "instructions": {"CP-0": {"path": "instructions/CP-0.md", "sha256": sha(instr.encode())}},
+        "sources": {"filing.txt": {"path": "inputs/filing.txt", "sha256": "a" * 64}},
+        "retained_handoffs": {},
+    }
+    (directory / "workflow.json").write_text(json.dumps(workflow), encoding="utf-8")
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+    inputs: dict[str, Any] = {
+        "run": run_meta,
+        "module_id": "CP-0",
+        "instructions": instr,
+        "sources": {"filing.txt": "a" * 64},
+        "handoffs": {},
+        "retained_response_sha256": None,
+    }
+    fp = sha(json.dumps(inputs, sort_keys=True).encode())
+    mod_dir = directory / "requests" / "CP-0" / fp
+    mod_dir.mkdir(parents=True)
+    (mod_dir / "1.request.json").write_text(
+        json.dumps({**inputs, "attempt": 1, "feedback": []}), encoding="utf-8"
+    )
+    (mod_dir / "1.response.md").write_bytes(raw)
+    (mod_dir / "1.review.json").write_text(
+        json.dumps({"response_sha256": sha(raw), "issues": []}), encoding="utf-8"
+    )
+    append_event(directory, "module_started", module="CP-0")
+    append_event(directory, "module_accepted", module="CP-0")
+
+    policy = Mock(wraps=run_metadata._module_outputs_with_policy)
+    monkeypatch.setattr(run_metadata, "_module_outputs_with_policy", policy)
+    activity_outputs = ra._module_outputs(directory, record)
+    resolve_standard = run_metadata._resolve_module_outputs
+    standard_calls = sum(c.args[2] is resolve_standard for c in policy.call_args_list)
+    assert standard_calls == 1
+    assert activity_outputs == [
+        {
+            "module": "CP-0",
+            "assessment": "readable",
+            "provenance": "new-response",
+            "response_sha256": sha(raw),
+        }
+    ]
+    assert activity_outputs == run_metadata.module_outputs(directory, record)
+
+
+def test_module_outputs_invokes_spy_when_both_activity_and_metadata_patched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.run_events import EVENTS
+    from react_frontend import run_activity as ra
+    from react_frontend import run_metadata
+
+    record = runs.Record(
+        id="spy-case",
+        folder="spy-case",
+        pathway="credit_snapshot",
+        status="finished",
+        claimed_at="2026-12-08T00:00:00Z",
+        issuer_id="iss",
+        issuer_name="Issuer",
+        as_of="2026-12-08",
+    )
+    directory = tmp_path / "spy-case"
+    directory.mkdir()
+    run_meta = {
+        "run_id": f"iss-2026-12-08-credit_snapshot-{runs.config_for(record.model, record.effort)}",
+        "issuer_id": "iss",
+        "issuer_name": "Issuer",
+        "as_of": "2026-12-08",
+        "pathway": "credit_snapshot",
+    }
+    (directory / "workflow.json").write_text(
+        json.dumps({"run": run_meta, "instructions": {}}), encoding="utf-8"
+    )
+    (directory / "identity.json").write_text(json.dumps({"run": run_meta}), encoding="utf-8")
+    (directory / EVENTS).write_text("", encoding="utf-8")
+
+    calls = 0
+    real_module_outputs = ra.module_outputs
+
+    def spy(dir_path: Path, rec: runs.Record) -> list[dict[str, str | None]] | None:
+        nonlocal calls
+        calls += 1
+        return real_module_outputs(dir_path, rec)
+
+    monkeypatch.setattr(ra, "module_outputs", spy)
+    monkeypatch.setattr(run_metadata, "module_outputs", spy)
+    assert ra._module_outputs(directory, record) == []
+    assert calls == 1
+
+
+def _count_opens(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    read_text = Path.read_text
+    open_record = admission.regular_open
+
+    def counted(self: Path, *a: object, **k: object) -> str:
+        if self.parent.name == "state" and self.suffix == ".json":
+            counts[self.name] += 1
+        return read_text(self, *a, **k)
+
+    def counted_descriptor(path: Path, options: int) -> int:
+        if path.parent.name == "state":
+            counts[path.name] += 1
+        return open_record(path, options)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    monkeypatch.setattr(admission, "regular_open", counted_descriptor)
+    return counts
+
+
+def _take(opens: dict[str, int]) -> dict[str, int]:
+    snap = dict(opens)
+    opens.clear()
+    return snap
+
+
+def _rec(rid: str, *, status: runs.Status = "failed", issuer: str = "Co") -> runs.Record:
+    return runs.Record(
+        rid, "credit_snapshot", rid, status, "2026-12-08T00:00:00Z", issuer_name=issuer
+    )
+
+
+def _ws(root: Path, *records: runs.Record) -> Layout:
+    ra.clear_record_cache()
+    lay = Layout(root.resolve())
+    lay.state.mkdir(parents=True, exist_ok=True)
+    for rec in records:
+        runs.save(lay, rec)
+        (lay.runs / rec.id).mkdir(parents=True, exist_ok=True)
+    return lay
+
+
+def _ended(lay: Layout) -> dict[str, str]:
+    return {r["id"]: r["issuer_name"] for r in listing(lay).body["ended"]}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_warm_listing_and_reply_open_zero_state_files(tmp_path, monkeypatch):
+    recs = [_rec(f"run-{i:02d}", status="running" if i == 0 else "failed") for i in range(150)]
+    layout = _ws(tmp_path, *recs)
+    opens = _count_opens(monkeypatch)
+    cold = listing(layout).body
+    assert sum(_take(opens).values()) == 150
+    warm = [listing(layout).body for _ in range(6)]
+    assert sum(opens.values()) == 0 and all({**b, "updated": cold["updated"]} == cold for b in warm)
+    assert reply(layout, "run-01").body["id"] == "run-01" and sum(opens.values()) == 0
+    ra.clear_record_cache()
+    assert listing(layout).body["ended_total"] == 149 and sum(opens.values()) == 150
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_record_cache_tracks_edits_additions_deletions_and_corrupt_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ws(tmp_path, _rec("a", issuer="Ia"), _rec("b", issuer="Ib"))
+    opens = _count_opens(monkeypatch)
+    assert _ended(layout) == {"a": "Ia", "b": "Ib"} and _take(opens) == {"a.json": 1, "b.json": 1}
+    pa = layout.state / "a.json"
+    st = pa.stat()
+    pa.write_bytes(pa.read_bytes().replace(b"Ia", b"Ea"))
+    os.utime(pa, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    assert _ended(layout)["a"] == "Ea" and _take(opens) == {"a.json": 1}
+    runs.save(layout, _rec("a", issuer="Sa"))
+    runs.save(layout, _rec("c", issuer="Ac"))
+    (layout.runs / "c").mkdir()
+    (layout.state / "b.json").unlink()
+    assert _ended(layout) == {"a": "Sa", "c": "Ac"} and _take(opens) == {"a.json": 1, "c.json": 1}
+    assert "b.json" not in next(iter(ra._RECORD_CACHE.values())).records
+    (layout.state / "c.json").write_text("{bad", encoding="utf-8")
+    assert listing(layout).body["unreadable"] == 1
+    assert "c.json" not in next(iter(ra._RECORD_CACHE.values())).records
+    bad_id = {**json.loads((layout.state / "a.json").read_text(encoding="utf-8")), "id": 99}
+    (layout.state / "c.json").write_text(json.dumps(bad_id), encoding="utf-8")
+    assert listing(layout).body["unreadable"] == 1
+    runs.save(layout, _rec("c", issuer="Fc"))
+    opens.clear()
+    assert listing(layout).body["unreadable"] == 0 and _take(opens) == {"c.json": 1}
+    assert listing(layout).body["unreadable"] == 0 and opens == {}
+
+
+def test_windows_activity_reads_equal_length_edits_with_restored_mtime(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a"))
+    path = layout.state / "a.json"
+    original = path.stat()
+    # Model a Windows token whose creation time stays fixed through an in-place edit.
+    monkeypatch.setattr(ra, "_stat_token", lambda st: (st.st_ino, st.st_size, st.st_mtime_ns))
+    assert ra._load_readable_cached(layout)[0][0].status == "failed"
+    path.write_bytes(path.read_bytes().replace(b'"failed"', b'"queued"'))
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    with monkeypatch.context() as mp:
+        mp.setattr(ra.os, "name", "nt")
+        actual, expected = ra._load_readable_cached(layout), runs.load_readable(layout)
+    assert actual == expected and actual[0][0].status == "queued"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_symlinks_and_nonregular_entries_are_never_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ws(tmp_path / "ws", _rec("reg"))
+    outside = tmp_path / "outside.json"
+    outside.write_text((layout.state / "reg.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (layout.state / "linked.json").symlink_to(outside)
+    (layout.state / "dir_entry.json").mkdir()
+    opens = _count_opens(monkeypatch)
+    assert [listing(layout).body["unreadable"] for _ in (1, 2)] == [1, 1]
+    assert _take(opens) == {"reg.json": 1, "linked.json": 2, "dir_entry.json": 2}
+    assert "linked.json" not in next(iter(ra._RECORD_CACHE.values())).records
+    (layout.state / "reg.json").unlink()
+    (layout.state / "reg.json").symlink_to(outside)
+    assert listing(layout).body["unreadable"] == 1
+    assert _take(opens) == {"reg.json": 1, "linked.json": 1, "dir_entry.json": 1}
+    assert not ra._RECORD_CACHE
+    target = tmp_path / "target_state"
+    layout.state.rename(target)
+    layout.state.symlink_to(target, target_is_directory=True)
+    assert [listing(layout).body["unreadable"] for _ in (1, 2)] == [1, 1] and opens["reg.json"] == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+@pytest.mark.parametrize("refusal", [None, PermissionError("busy")])
+def test_transient_open_error_is_never_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: PermissionError | None
+) -> None:
+    ws = _ws(tmp_path / "err", _rec("t"))
+    real_read_text = Path.read_text
+
+    def fail_t(self: Path, *a: object, **k: object) -> str:
+        if self.name == "t.json":
+            raise PermissionError("busy")
+        return real_read_text(self, *a, **k)
+
+    def refuse_open(_path: Path) -> None:
+        if refusal is not None:
+            raise refusal
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_text", fail_t)
+        mp.setattr(ra, "_open_record_file", refuse_open)
+        assert listing(ws).body["unreadable"] == 1
+        with pytest.raises(http_base.Reply) as refused:
+            reply(ws, "t")
+        assert refused.value.status == 500
+    opens = _count_opens(monkeypatch)
+    assert listing(ws).body["unreadable"] == 0 and _take(opens) == {"t.json": 1}
+    assert listing(ws).body["unreadable"] == 0 and opens == {}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="renames a directory with an open file")
+def test_record_open_checks_the_descriptor_after_directory_swap(tmp_path, monkeypatch):
+    layout = _ws(tmp_path / "a", _rec("run", issuer="Alpha"))
+    other = _ws(tmp_path / "b", _rec("run", issuer="Beta"))
+    held, target = tmp_path / "held", layout.state / "run.json"
+    open_fd, open_path = os.open, Path.open
+    swapped = False
+
+    @contextmanager
+    def swap(path):
+        nonlocal swapped
+        if path != target or swapped:
+            yield
+            return
+        swapped = True
+        layout.state.rename(held)
+        other.state.rename(layout.state)
+        try:
+            yield
+        finally:
+            layout.state.rename(other.state)
+            held.rename(layout.state)
+
+    def descriptor(path, *args, **kwargs):
+        with swap(path):
+            return open_fd(path, *args, **kwargs)
+
+    def pathname(path, *args, **kwargs):
+        with swap(path):
+            return open_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", descriptor)
+    monkeypatch.setattr(Path, "open", pathname)
+    assert _ended(layout) == {"run": "Alpha"} and swapped
+    assert not ra._RECORD_CACHE
+    assert _ended(layout) == {"run": "Alpha"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_directory_identity_is_checked_again_before_cache_commit(tmp_path, monkeypatch):
+    layout = _ws(tmp_path / "a", _rec("run", issuer="Alpha"))
+    other = _ws(tmp_path / "b", _rec("run", issuer="Beta"))
+    load = ra._load_record_miss
+
+    def replace_state(*args):
+        result = load(*args)
+        layout.state.rename(tmp_path / "held")
+        other.state.rename(layout.state)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "_load_record_miss", replace_state)
+        assert _ended(layout) == {"run": "Beta"}
+    assert not ra._RECORD_CACHE
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_descriptor_modified_during_read_is_not_cached(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a", issuer="First"))
+    path = layout.state / "a.json"
+    fstat, checks = os.fstat, iter((False, False, True))
+
+    def change_before_post_read_check(fd):
+        if next(checks, False):
+            path.write_bytes(path.read_bytes().replace(b"First", b"Updated"))
+        return fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", change_before_post_read_check)
+    assert _ended(layout) == {"a": "Updated"} and not ra._RECORD_CACHE
+
+
+def test_duplicate_ids_keep_loader_order_after_a_cache_miss(tmp_path):
+    layout = _ws(tmp_path, _rec("shared", issuer="First"))
+    a, b = (layout.state / name for name in ("a.json", "b.json"))
+    a.write_bytes((layout.state / "shared.json").read_bytes())
+    (layout.state / "shared.json").rename(b)
+    b.write_bytes(b.read_bytes().replace(b"First", b"Second"))
+    assert ra._load_readable_cached(layout) == runs.load_readable(layout)
+    first = next(iter(runs._record_files(layout)))
+    data = first.read_bytes().replace(b"First", b"Edited first").replace(b"Second", b"Edited first")
+    first.write_bytes(data)
+    assert ra._load_readable_cached(layout) == runs.load_readable(layout)
+    assert reply(layout, "shared").body["issuer_name"] == "Edited first"
+
+
+def test_file_removed_after_enumeration_is_unreadable(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a"))
+    scandir = os.scandir
+
+    @contextmanager
+    def remove_after_enumeration(path):
+        with scandir(path) as entries:
+            snapshot = list(entries)
+            if Path(path) == layout.state:
+                (layout.state / "a.json").unlink()
+            yield iter(snapshot)
+
+    monkeypatch.setattr(os, "scandir", remove_after_enumeration)
+    monkeypatch.setattr(glob._StringGlobber, "scandir", staticmethod(remove_after_enumeration))
+    expected = runs.load_readable(layout)
+    runs.save(layout, _rec("a"))
+    assert ra._load_readable_cached(layout) == expected == ([], ["a.json"])
+    layout.state.rmdir()
+    assert ra._load_readable_cached(layout) == ([], [])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_stale_scan_does_not_prune_records_committed_during_enumeration(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a"))
+    assert _ended(layout) == {"a": "Co"}
+    scan = ra._scan_state_entries
+
+    def scan_then_add(state):
+        snapshot = scan(state)
+        mp.setattr(ra, "_scan_state_entries", scan)
+        runs.save(layout, _rec("b"))
+        assert len(ra._load_readable_cached(layout)[0]) == 2
+        return snapshot
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "_scan_state_entries", scan_then_add)
+        assert _ended(layout) == {"a": "Co"}
+    opens = _count_opens(monkeypatch)
+    assert ra._load_readable_cached(layout)[0][1].id == "b" and not opens
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_stale_load_does_not_overwrite_recreated_cache_entry(tmp_path, monkeypatch):
+    layout = _ws(tmp_path / "a", _rec("a", issuer="Original"))
+    other = _ws(tmp_path / "b", _rec("b"))
+    monkeypatch.setattr(ra, "_MAX_STATE_DIRS", 1)
+    assert _ended(layout) == {"a": "Original"}
+    runs.save(layout, _rec("a", issuer="Edited"))
+    load = ra._load_record_miss
+
+    def load_then_evict(*args):
+        result = load(*args)
+        mp.setattr(ra, "_load_record_miss", load)
+        assert _ended(other) == {"b": "Co"}
+        runs.save(layout, _rec("a", issuer="Newest"))
+        assert _ended(layout) == {"a": "Newest"}
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "_load_record_miss", load_then_evict)
+        assert _ended(layout) == {"a": "Edited"}
+    opens = _count_opens(monkeypatch)
+    assert _ended(layout) == {"a": "Newest"} and not opens
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_cold_scan_cannot_resurrect_removed_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ws(tmp_path / "a", _rec("a", issuer="Original"))
+    workspace_ids = [f"r-{i}" for i in range(4)]
+    others = [_ws(tmp_path / run_id, _rec(run_id)) for run_id in workspace_ids]
+    monkeypatch.setattr(ra, "_MAX_STATE_DIRS", len(others))
+    load = ra._load_record_miss
+
+    def load_then_remove(path: Path, info: os.stat_result | None):
+        result = load(path, info)
+        mp.setattr(ra, "_load_record_miss", load)
+        runs.save(layout, _rec("a", issuer="Newest"))
+        assert _ended(layout) == {"a": "Newest"}
+        assert {key[0] for key in ra._RECORD_CACHE} == {str(layout.state)}
+        path.unlink()
+        assert _ended(layout) == {} and not ra._RECORD_CACHE
+        for other, run_id in zip(others, workspace_ids, strict=True):
+            assert _ended(other) == {run_id: "Co"}
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "_load_record_miss", load_then_remove)
+        assert _ended(layout) == {"a": "Original"}
+
+    assert {key[0] for key in ra._RECORD_CACHE} == {str(other.state) for other in others}
+    opens = _count_opens(monkeypatch)
+    assert _ended(others[0]) == {"r-0": "Co"} and not opens
+
+
+def test_symlink_above_workspace_root_disables_caching(tmp_path, monkeypatch):
+    layout = _ws(tmp_path / "real" / "workspace", _rec("a"))
+    alias = tmp_path / "alias"
+    alias.symlink_to(layout.root.parent, target_is_directory=True)
+    linked = Layout(alias / "workspace")
+    expected = runs.load_readable(linked)
+    opens = _count_opens(monkeypatch)
+    assert ra._load_readable_cached(linked) == ra._load_readable_cached(linked) == expected
+    assert opens == {"a.json": 2} and not ra._RECORD_CACHE
+
+
+def test_deep_summary_limits_stay_readable_without_caching(tmp_path, monkeypatch):
+    layout = _ws(tmp_path, _rec("a"))
+    path = layout.state / "a.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    lim = {"id": "l1", "scope": "CP-1", "outcome": "gap", "reason": "orig", "fix": "fix"}
+    data["approved_summary_limits"] = [{**lim, "extra": "nested"}]
+    nested = "[" * 520 + "0" + "]" * 520
+    path.write_text(json.dumps(data).replace('"nested"', nested), encoding="utf-8")
+    expected, unreadable = runs.load_readable(layout)
+    opens = _count_opens(monkeypatch)
+    assert _ended(layout) == {"a": "Co"} and not unreadable
+    assert reply(layout, "a").body["approved_summary_limits"] == expected[0].approved_summary_limits
+    assert opens == {"a.json": 2} and not ra._RECORD_CACHE
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stat-validated activity cache is POSIX-only")
+def test_mutation_isolation_monkeypatch_and_bounded_lru(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    la = _ws(tmp_path / "a", _rec("shared", issuer="Alpha"))
+    lb = _ws(tmp_path / "b", _rec("shared", issuer="Beta"))
+    lim = {"id": "l1", "scope": "CP-1", "outcome": "gap", "reason": "orig", "fix": "fix"}
+    raw = json.loads((la.state / "shared.json").read_text(encoding="utf-8"))
+    raw["approved_summary_limits"] = [{**lim, "inherited_from": ["base"]}]
+    (la.state / "shared.json").write_text(json.dumps(raw), encoding="utf-8")
+    assert reply(la, "shared").body["issuer_name"] == "Alpha"
+    assert reply(lb, "shared").body["issuer_name"] == "Beta"
+    first = reply(la, "shared").body
+    first["approved_summary_limits"][0]["reason"] = "poison"
+    first["approved_summary_limits"][0]["inherited_from"].append("poison")
+    first["approved_summary_limits"].append({"id": "extra"})
+    expected = [{**lim, "inherited_from": ["base"]}]
+    assert reply(la, "shared").body["approved_summary_limits"] == expected
+    with monkeypatch.context() as mp:
+        mp.setattr(runs, "_load", lambda _p: _rec("patched", issuer="Patched"))
+        assert _ended(la) == {"patched": "Patched"}
+    with monkeypatch.context() as mp:
+        mp.setattr(runs, "load_readable", lambda _l: ([], []))
+        assert _ended(la) == {}
+
+    opens = _count_opens(monkeypatch)
+    wss = [_ws(tmp_path / f"lru-{i}", _rec(f"r-{i}")) for i in range(ra._MAX_STATE_DIRS + 1)]
+    for ws in [*wss[:-1], wss[0], wss[-1]]:
+        listing(ws)
+    opens.clear()
+    listing(wss[0])
+    listing(wss[1])
+    assert opens.get("r-0.json", 0) == 0 and opens.get("r-1.json", 0) == 1
+
+    monkeypatch.setattr(ra, "_MAX_RECORDS_PER_DIR", 1)
+    layout = _ws(tmp_path / "records", _rec("a"), _rec("b"))
+    last = runs._record_files(layout)[-1].name
+    assert len(_ended(layout)) == 2
+    assert list(next(iter(ra._RECORD_CACHE.values())).records) == [last]
+    opens.clear()
+    assert len(_ended(layout)) == 2
+    assert opens == {"b.json" if last == "a.json" else "a.json": 1}

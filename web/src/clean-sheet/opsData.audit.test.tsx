@@ -29,7 +29,7 @@ it.each([
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const { result } = renderHook(() => useWorkspaceStats(true));
   await waitFor(() => {
-    expect(result.current.loaded).toBe(true);
+    expect(result.current.activityUnavailable).toBe(true);
   });
   expect(result.current.activeRuns).toBeNull();
 });

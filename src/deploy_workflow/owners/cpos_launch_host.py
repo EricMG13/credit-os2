@@ -1,10 +1,10 @@
 """Host mode of the launcher (``--config host``): the session that launched it writes each
 module's answer, so no provider is called and nothing is charged.
 
-One launch does one step. CP-OS retains a module's request and the host writes the answer at the
-printed path; the next launch rechecks every earlier answer, then asks for the next one or
-delivers. Exit 3 means an answer is needed (the request block is printed), 0 a delivery, 1 a
-stopped run. The same checker that judges a live answer judges a host answer.
+One launch does one step. CP-OS retains requests and the host writes answers at the printed paths.
+The next launch rechecks earlier answers, then asks for the next answers or delivers. Exit 3
+prints the waiting request blocks, 0 means delivery, and 1 means the run stopped. The same
+checker that judges a live answer judges a host answer.
 
 This module holds what is specific to host mode. It imports nothing from ``cpos_launch``, which
 imports it and re-exports its names; the launcher passes in the checker and the library refresh.
@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path, PureWindowsPath
 
@@ -42,8 +42,10 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.handoff import HOST_SEARCH_TOOLS, LOOKUP_TOOLS, READ_HANDOFF_TOOL, TOOLS
 from deploy_workflow.owners import cpos_history
 from deploy_workflow.owners.cpos import (
+    AnswerPending,
     HandoffPlan,
     HandoffTask,
+    ModulesParked,
     run_handoffs,
     with_notes,
 )
@@ -135,7 +137,7 @@ HOST_USING = "a host session, with no provider call,"  # the run's scope sentenc
 CLOSING = "Automated checks only: review the handoffs against the sources before relying on this."
 
 
-class HostAnswerNeeded(Exception):
+class HostAnswerNeeded(AnswerPending):
     """CP-OS retained a module request that the host must answer. Not a ValueError, so it is not
     reported as a stopped run."""
 
@@ -475,6 +477,36 @@ def _print_request(plan: HandoffPlan, manifest: Path, directory: Path) -> int:
     return ANSWER_NEEDED
 
 
+def _print_parked_requests(
+    plan: HandoffPlan, manifest: Path, directory: Path, modules: tuple[str, ...], width: int
+) -> int:
+    """Print the complete waiting set in plan order after every block has been built."""
+    try:
+        waiting = _unanswered(directory)
+        by_module = {path.parent.parent.name: path for path in waiting}
+        if (
+            not 1 <= len(waiting) <= width
+            or len(waiting) != len(by_module)
+            or by_module.keys() != set(modules)
+        ):
+            return _stopped(
+                f"cpos_host_state: {len(waiting)} unanswered requests at width {width}; "
+                f"expected one per parked module ({', '.join(modules)})",
+                directory,
+            )
+        blocks = []
+        for module in modules:
+            path = by_module[module]
+            block = host_request(plan, directory, manifest, path)
+            if not block.startswith(f"Answer needed: {module}, "):
+                raise ValueError(f"{path} does not name its parked module {module}")
+            blocks.append(block)
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as error:
+        return _stopped(f"cpos_host_state: requests cannot be printed: {error!r}", directory)
+    print("\n\n".join(blocks))
+    return ANSWER_NEEDED
+
+
 def _stopped(reason: object, directory: Path) -> int:
     print(f"Stopped: {reason}\nRetained work is in {directory}", file=sys.stderr)
     return 1
@@ -501,10 +533,21 @@ def run_host(
     *,
     check: Callable[[HandoffTask, bytes], tuple[str, ...]],
     refresh_library: Callable[[Path], None] | None,
+    width: int = 1,
 ) -> int:
-    """Continue CP-OS until a module needs the host's answer, or publish the report. Each launch
+    """Continue CP-OS until it needs the host's answers, or publish the report. Each launch
     lets CP-OS recheck every earlier answer first, so a changed answer stops the run. A delivered
     run returns its delivery only under ``cpos._host_delivered``. Returns the exit status."""
+
+    def waiting_modules() -> Iterator[str]:
+        for path in _unanswered(directory):
+            yield path.parent.parent.name
+
+    def answered_modules() -> Iterator[str]:
+        for path in sorted(directory.glob("requests/*/*/*.request.json")):
+            if _answer_of(path).exists():
+                yield path.parent.parent.name
+
     try:
         plan = HandoffPlan.model_validate_json(_read_regular_bytes(manifest))
         if plan.execution != "host-session":
@@ -518,10 +561,14 @@ def run_host(
             execute=_ask_host,
             check=check,
             on_handoff=lambda task, _: print(f"Accepted: {task.module_id}", flush=True),
-            width=1,
+            width=width,
+            host_waiting=waiting_modules() if width > 1 else (),
+            host_answered=answered_modules() if width > 1 else (),
         )
     except HostAnswerNeeded:
         return _print_request(plan, manifest, directory)
+    except ModulesParked as parked:
+        return _print_parked_requests(plan, manifest, directory, parked.modules, width)
     except (ValueError, RuntimeError, OSError) as error:
         # The relaunch of a request that has no answer yet: CP-OS refuses it as interrupted.
         if str(error).startswith("cpos_interrupted:"):

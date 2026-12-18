@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { reducedState } from "./motion-probe.mjs";
+import { reducedState, withTransformPrint } from "./motion-probe.mjs";
 
 const { PNG } = createRequire(import.meta.resolve("playwright"))("playwright-core/lib/utilsBundle");
 const navSelector = 'nav[aria-label="Coverage lenses"]';
 const marker = '[aria-current="page"] [data-motion]';
 const springMs = 500; // D819 and D886, plus two measured frame intervals below.
 const envelopeMs = 200;
-const period = "Q4 2025 · FY";
+const period = "FY25";
 const sector = "Sector · Telecoms";
 const button = (root, name) => root.getByRole("button", { name, exact: true });
 const chip = (name) => `[aria-label="Remove ${name}"]`;
@@ -352,7 +352,7 @@ async function scopeChips(page, reduced) {
   await (await option(page, "Period", period)).click();
   const group = card.locator('[role="group"][aria-label="Active filters"]');
   const existing = chip(`filter ${period}`);
-  const added = chip(`filter ${sector}`);
+  const added = chip(`filter Scope · ${sector}`);
   const initial = await group.evaluate((node) => window.__motionProbe.sample(node));
   assert.ok(initial.settled);
   assert.deepEqual(initial.atRest, []);
@@ -549,21 +549,7 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
   const results = {};
   for (const medium of ["forced-colours", "print"]) {
     const printing = medium === "print";
-    let flight = null;
-    try {
-      if (printing && !reduced) {
-        await monitor.click();
-        flight = await page.waitForFunction(
-          (selector) => {
-            const node = document.querySelector(selector);
-            const value = node && getComputedStyle(node).transform;
-            return value && value !== "none" && !new DOMMatrixReadOnly(value).isIdentity;
-          },
-          `${navSelector} ${marker}`,
-          { timeout: 1500 },
-        );
-      }
-      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+    const readMedia = async () => {
       const selected = current.locator("[data-motion]");
       const neighbour = printing && !reduced ? button(nav, "Screener") : monitor;
       if (printing) {
@@ -600,9 +586,16 @@ async function mediaProof(page, nav, name, artifacts, reduced) {
         `${name} ${medium}: selected lens contrast ${ratio.toFixed(2)}:1 < 3:1`,
       );
       results[medium] = { ratio, capture, midAnimation: printing && !reduced };
+    };
+    if (printing && !reduced) {
+      await withTransformPrint(monitor, { selector: marker, springMs }, readMedia);
+      continue;
+    }
+    try {
+      await page.emulateMedia(printing ? { media: "print" } : { forcedColors: "active" });
+      await readMedia();
     } finally {
       await page.emulateMedia({ media: "screen", forcedColors: "none" });
-      if (flight) await flight.dispose();
     }
   }
   return results;

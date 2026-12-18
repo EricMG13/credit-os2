@@ -223,11 +223,15 @@ export const foundationGaugeCount = (entry: OutputEntry) =>
  */
 export const foundationGaugeCollected = (entry: OutputEntry) => foundationGaugeCount(entry) > 0;
 
+const GAUGE_COLUMNS = ["grid-cols-1", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4"];
+
 export function foundationGauges(lead: LeadProps) {
   const selected = FIELDS.map((field) => {
     const { latest, prior } = gaugePair(lead.entry, field);
-    return { field, latest, prior };
+    return { field, latest, prior, ...gaugePlace(field, latest) };
   });
+  const count = selected.filter(({ place }) => place !== null).length;
+  const columns = GAUGE_COLUMNS[count] ?? "grid-cols-1";
   const sectionLines = lead.entry.sections.flatMap((section) =>
     section.blocks.some((block) => selected.some(({ latest }) => latest?.tableLine === block.line))
       ? [section.line]
@@ -236,11 +240,10 @@ export function foundationGauges(lead: LeadProps) {
   return {
     sectionLines,
     content: (
-      <div className="grid grid-cols-4 gap-(--bento-gap)">
-        {selected.map(({ field, latest, prior }) => {
+      <div className={`grid ${columns} gap-(--bento-gap)`}>
+        {selected.map(({ field, latest, prior, ratio, place }) => {
           const { label, temperature } = field;
           const href = evidencePath(lead.run.folder, lead.entry, latest?.line);
-          const { ratio, place } = gaugePlace(field, latest);
           return (
             <MetricTile
               key={label}

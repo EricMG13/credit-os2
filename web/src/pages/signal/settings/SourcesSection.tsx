@@ -72,10 +72,10 @@ function Small({ children }: { children: string }) {
 /** Called, not drawn as an element: a null result is the cell's missing health (n.a.). */
 function health(source: SignalSource) {
   if (source.health === null) return null;
-  // Keyed by slot, not by text: the reason and the note may be the same sentence.
+  // Keyed by slot, not by text. When the note repeats the reason, the sentence is drawn once.
   const notes = [
     ["reason", source.reason],
-    ["note", source.healthNote],
+    ["note", source.healthNote === source.reason ? null : source.healthNote],
   ] as const;
   return (
     <>

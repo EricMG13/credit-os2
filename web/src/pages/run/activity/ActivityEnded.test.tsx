@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { showFixture } from "../test-helpers";
+import { fixture, show, showFixture } from "../test-helpers";
 
 const LIVE = ".status-halo, .queued-shimmer, .animate-spin, .feed-rise";
 const steps = () =>
@@ -33,8 +33,8 @@ const CASES: Case[] = [
     id: "capped",
     word: "Capped",
     role: "status",
-    title: "The run reached its USD 25.00 cap",
-    text: "Nine modules finished and are in the library. Recovery was stopped part-way and three modules did not run. A new run has its own cap.",
+    title: "Run stopped early",
+    text: "Nine modules finished and are in the library. Recovery was stopped part-way and three modules did not run.",
     action: ["Open what finished", "#/library/transdigm/activity-capped/overview"],
     alt: ["Start a new run", "#/run/start/no-documents"],
     shape: "triangle",
@@ -44,7 +44,7 @@ const CASES: Case[] = [
     word: "Rejected",
     role: "status",
     title: "The run was rejected before it started",
-    text: "One document changed after the summary was approved, so the approval no longer matches what would be read. Nothing was spent.",
+    text: "One document changed after the summary was approved, so the approval no longer matches what would be read.",
     action: ["Back to Documents", "#/run/start/documents"],
     alt: null,
     shape: "cross",
@@ -96,6 +96,23 @@ describe.each(CASES)("Run activity, $id", (c) => {
   });
 });
 
+it("keeps a saved failure explanation about bond prices and its recovery action", () => {
+  const saved = structuredClone(fixture.slice) as {
+    runs: Array<{ id: string; alert: { text: string } }>;
+  };
+  const failed = saved.runs.find((run) => run.id === "failed");
+  if (!failed) throw new Error("The saved failed run is missing from the fixture.");
+  const explanation = "Recovery stopped because the filing lists no bond prices.";
+  failed.alert.text = explanation;
+  show("/run/activity/failed", saved);
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText(explanation)).toBeVisible();
+  expect(alert.getByRole("link", { name: "Open what finished" })).toHaveAttribute(
+    "href",
+    "#/library/transdigm/activity-failed/overview",
+  );
+});
+
 describe("Run activity, ended modules", () => {
   it("failed: 1 Not assessable and 10 Not run, each Not run saying it did not run", () => {
     showFixture("/run/activity/failed");
@@ -104,13 +121,13 @@ describe("Run activity, ended modules", () => {
     expect(steps().getAllByText("Did not run.")).toHaveLength(10);
   });
 
-  it("capped: 1 Not assessable, 3 Not run and a full spend bar", () => {
+  it("capped: 1 Not assessable, 3 Not run and a single module progress bar", () => {
     showFixture("/run/activity/capped");
     expect(count("Not assessable")).toBe(1);
     expect(count("Not run")).toBe(3);
-    const spend = screen.getAllByRole("progressbar")[0] as HTMLElement;
-    expect(spend.getAttribute("aria-valuenow")).toBe("25");
-    expect(spend.getAttribute("aria-valuemax")).toBe("25");
+    const progress = screen.getByRole("progressbar");
+    expect(progress).toHaveAttribute("aria-valuenow", "9");
+    expect(progress).toHaveAttribute("aria-valuemax", "13");
   });
 
   it("interrupted: 7 Not run and 1 Interrupted", () => {
@@ -123,9 +140,7 @@ describe("Run activity, ended modules", () => {
     showFixture("/run/activity/rejected");
     expect(screen.getByRole("heading", { name: "No module ran", level: 3 })).toBeTruthy();
     expect(
-      screen.getByText(
-        "The run was rejected before it started, so there is nothing to show and nothing was spent.",
-      ),
+      screen.getByText("The run was rejected before it started, so there is nothing to show."),
     ).toBeTruthy();
     const elapsed = screen.getByText("Elapsed").parentElement as HTMLElement;
     expect(within(elapsed).getByText("n.a.")).toBeTruthy();
@@ -136,7 +151,7 @@ describe("Run activity, ended modules", () => {
 describe("Run activity, the sentence of a module that did not finish", () => {
   it.each([
     ["failed", "Stopped after three attempts: the model service returned no usable answer."],
-    ["capped", "Stopped part-way when the run reached its cap."],
+    ["capped", "Stopped part-way."],
     ["interrupted", "Was running when the run stopped; its work so far is not kept."],
   ])("%s", (id, sentence) => {
     showFixture(`/run/activity/${id}`);
@@ -166,7 +181,7 @@ describe("Run activity, finished", () => {
 describe("Run activity, figures and trail", () => {
   it("draws the summary figures in the body face, not the display face", () => {
     showFixture("/run/activity/running");
-    const figure = screen.getByText("USD 7.40");
+    const figure = screen.getByText("5 of 13");
     expect(figure.className).toContain("text-metric");
     expect(figure.className).toContain("tabular-nums");
     expect(figure.className).not.toContain("font-display");

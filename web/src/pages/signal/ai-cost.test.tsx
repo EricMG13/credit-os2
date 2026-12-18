@@ -163,3 +163,15 @@ describe("AI settings for a reader", () => {
     expect(page().queryByRole("progressbar")).toBeNull();
   });
 });
+
+describe("U21-15 AI settings at its cap", () => {
+  it("U21-15 says on the Digests part itself that digests are paused", () => {
+    show("/signal/ai-capped/settings/ai");
+    const digests = page().getByRole("switch", { name: "Digests" });
+    expect(digests).toBeDisabled();
+    const part = digests.closest("li");
+    if (part === null) throw new Error("the Digests switch sits in its part's list item");
+    // The fixture's own notice: "digests are paused until 1 December". The switch alone still reads on.
+    expect(part).toHaveTextContent("paused until 1 December");
+  });
+});

@@ -157,7 +157,7 @@ export function CleanShell(props: Props) {
             onClick={() => {
               setPaletteOpen(true);
             }}
-            title="Search issuers, watchlists, or metrics"
+            title="Open command palette"
             aria-keyshortcuts="Meta+K Control+K"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}

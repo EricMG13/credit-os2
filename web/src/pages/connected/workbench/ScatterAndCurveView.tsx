@@ -39,14 +39,25 @@ const measures: (Choice & { unit: string; index?: string })[] = [
 ];
 const indexSeries = { transform: "raw", periodKind: "FY", rvOverlay: "Index Statistics" } as const;
 const legsOf = (r: QueryRow) => r.tranches ?? [r];
+const loanName = (leg: QueryRow) =>
+  ["rv.Loan Name", "rv.Loan Type"]
+    .map((id) => String(grid.readScreenerField(leg, id, null) ?? "").trim())
+    .find((name) => name && !/^[-–—]$/.test(name));
 function resolvedUnit(unit = "") {
   const text = unit.trim().toLowerCase().replace(/\s+/g, " ");
   if (/^(bp|basis points)$/.test(text)) return "bps";
   if (/^(×|multiples?)$/.test(text)) return "x";
   if (/^(pct|percent)$/.test(text)) return "%";
-  if (/^(x|%|bps|pts|score points)$/.test(text)) return text;
+  if (/^(x|%|pp|bps|pts|score points)$/.test(text)) return text;
 }
-const axisLabel = (label: string, unit?: string) => (unit ? `${label} (${unit})` : label);
+// Percentage points keep a percentage's one-decimal table precision, under their own unit ("12.3 pp").
+const tableFigure = (value: string, unit: string) =>
+  unit === "pp"
+    ? displayNumber(value, "%", "table").replace("%", " pp")
+    : displayNumber(value, unit, "table");
+// A label that already names its unit, such as "(pp)", is not given a second one.
+const axisLabel = (label: string, unit?: string) =>
+  unit && !/\([^)]*\)$/.test(label) ? `${label} (${unit})` : label;
 function numeric(value: string | number | null | undefined) {
   const text = String(value ?? "").trim();
   const [mantissa = "", exponent = "0"] = text.split(/e/i);
@@ -82,6 +93,7 @@ type PlotProps = {
   fitState?: { comparable: boolean; show: boolean; unit?: string };
   index?: { label: string; value: string; unit?: string };
   onIssuer: Props["onIssuer"];
+  empty?: string;
 };
 const fraction = (text: string) => {
   const [n, d = "1"] = text.split("/");
@@ -90,13 +102,13 @@ const fraction = (text: string) => {
 function scale(values: number[], start: number, end: number) {
   const [lo, hi] = [Math.min(...values), Math.max(...values)];
   const at = (v: number) => start + (end - start) * (hi === lo ? 0.5 : (v - lo) / (hi - lo));
-  return { lo, hi, at, ticks: [...new Set([lo, hi])] };
+  return { lo, hi, at, ticks: [...new Set([lo, (lo + hi) / 2, hi])] };
 }
-function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
+function Plot({ points, labels, curve, fitState, index, onIssuer, empty }: PlotProps) {
   const [table, setTable] = useState(false);
   const [ref, width] = useWidth<HTMLDivElement>(620);
   const clip = useId();
-  if (!points.length) return <p>No observations for this selection.</p>;
+  if (!points.length) return <p>{empty ?? "No observations for this selection."}</p>;
   const [xLabel, yLabel] = labels;
   const title = `${yLabel} by ${xLabel}`;
   const [left, right] = [64, Math.max(524, width - 50)];
@@ -108,15 +120,16 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
   );
   const y = scale(points.map((p) => Number(p.y)).concat(indexY ?? []), 240, 20);
   const formatX = (p: Point) =>
-    curve ? dateText(Number(p.x)) : p.units?.[0] ? displayNumber(p.x, p.units[0], "table") : p.x;
+    curve ? dateText(Number(p.x)) : p.units?.[0] ? tableFigure(p.x, p.units[0]) : p.x;
   const formatY = (p: Point) => {
     const unitForY = p.units?.[1] ?? fitState?.unit;
-    return unitForY ? displayNumber(p.y, unitForY, "table") : p.y;
+    return unitForY ? tableFigure(p.y, unitForY) : p.y;
   };
   const tick = (v: number) => Number(v.toPrecision(5)).toLocaleString("en-US");
   const distinct = [...new Map(points.map((p) => [p.issuer, p])).values()];
   const unit = fitState?.unit;
-  const mode = unit === "%" ? "percent" : "bps";
+  const percent = unit === "%" || unit === "pp";
+  const mode = percent ? "percent" : "bps";
   const fit = fitState?.show && fitState.comparable && fitLine(distinct, mode, true);
   const fitted = (v: number) =>
     fit ? y.at(fraction(fit.slopeExact) * v + fraction(fit.interceptExact)) : 0;
@@ -174,7 +187,7 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
   const gap = fitState?.comparable ? hint : "matching currencies and resolved units";
   const items = (fit ? fit.distances : []).map(({ key, exact }, i) => {
     const direction = exact?.startsWith("-") ? "below" : "above";
-    const residualUnit = unit === "%" ? "bps" : unit;
+    const residualUnit = percent ? "bps" : unit;
     const distance =
       exact && exact !== "0"
         ? [exact.replace(/^-/, ""), residualUnit, direction, "line"].join(" ")
@@ -185,8 +198,7 @@ function Plot({ points, labels, curve, fitState, index, onIssuer }: PlotProps) {
     <Expanding
       summary={
         <>
-          <span className="cs-cov-computed">computed</span>
-          {` ${fitCaption(fit)} · `}
+          {`${fitCaption(fit)} · `}
           <span>OLS fit Trace</span>
         </>
       }
@@ -243,9 +255,10 @@ function Scatter({ rows, periodKey, onIssuer, marketOnly = 0 }: Props) {
   };
   const input = <input type="checkbox" checked={showFit} onChange={onChange} />;
   const attrs = { className: "flex min-h-8 items-center gap-2" };
-  const toggle = h("label", attrs, input, "Show OLS fit (computed)");
+  const toggle = h("label", attrs, input, "Show OLS fit");
   const gap = excluded > 0 && <p>Excluded {excluded} market-only peers</p>;
-  const plot = <Plot {...{ points, fitState, onIssuer, labels }} />;
+  const empty = `No issuer has both ${x.label} (X axis) and ${y.label} (Y axis) in this selection. Choose other axes.`;
+  const plot = <Plot {...{ points, fitState, onIssuer, labels, empty }} />;
   const chart = mixed ? <p>Mixed units for this axis selection.</p> : plot;
   const xAxis = picker("X axis", xKey, choices, setX);
   const yAxis = picker("Y axis", yKey, choices, setY);
@@ -274,7 +287,7 @@ function CreditCurve({ rows, selectedKeys, onIssuer, reloadRevision, ...props }:
           {
             key: leg.key,
             issuer,
-            label,
+            label: [label, loanName(leg)].filter(Boolean).join(" · "),
             x,
             y,
             units: [undefined, measure.unit] as [string?, string?],

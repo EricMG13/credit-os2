@@ -72,7 +72,7 @@ const cols: DataTableColumn<Tranche>[] = [
     header: "Maturity",
     cell: (r) => <span className="whitespace-nowrap">{w(r.maturity?.text)}</span>,
   },
-  { key: "rating", header: "Rating · computed", cell: (r) => rtg(r.composite) },
+  { key: "rating", header: "Rating", cell: (r) => rtg(r.composite) },
   { key: "dm", header: "3Y DM (bps)", numeric: true, cell: (r) => figure(r.rv?.mid_3y_dm, "bps") },
   { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => figure(r.rv?.mid_ytm, "%") },
 ];
@@ -156,7 +156,7 @@ function Drawer(p: DP) {
       dialogRef={dialog}
       className="max-w-[580px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
-      dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums"
+      dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums [&:focus-visible]:outline-2 [&:focus-visible]:outline-solid [&:focus-visible]:outline-focus-ring [&:focus-visible]:-outline-offset-2"
     >
       <Header className="shrink-0 border-b border-border-hairline pb-4">
         <h2 className="mr-8 text-h4 font-semibold wrap-anywhere text-text-primary">
@@ -261,12 +261,14 @@ export function TraceDrawer({
 }: TP) {
   const traceKey = `${snapshotRevision}:${traceId}`;
   const [prevKey, setPrevKey] = useState(traceKey);
-  const [rawOffset, setOffset] = useState(0);
+  // Once a paging control is used, retain the footer even on a deferred return to offset zero.
+  const [rawOffset, setOffset] = useState<number | null>(null);
   if (prevKey !== traceKey) {
     setPrevKey(traceKey);
-    setOffset(0);
+    setOffset(null);
   }
-  const offset = prevKey !== traceKey ? 0 : rawOffset;
+  const requestedOffset = prevKey === traceKey ? rawOffset : null;
+  const offset = requestedOffset ?? 0;
   const load = useCallback(
     (sig: AbortSignal) => {
       if (!localTrace) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
@@ -285,13 +287,19 @@ export function TraceDrawer({
   const ops = page?.operands ?? [];
   const hashes = ops.filter((e) => "sha256" in e);
   const n = ops.length;
-  const span = page && `${s(n && offset + 1)}–${s(offset + n)} of ${s(page.totalOperands)}`;
-  const pg = (l: string, x: number, d: boolean) => (
-    <Button size="sm" isDisabled={d} onPress={setOffset.bind(null, x)}>
+  const span = page && n > 0 && `${s(offset + 1)}–${s(offset + n)} of ${s(page.totalOperands)}`;
+  const pg = (l: string, x: number, disabled: boolean) => (
+    <Button
+      size="sm"
+      aria-disabled={disabled || undefined}
+      className="aria-disabled:cursor-default aria-disabled:opacity-50"
+      onPress={disabled ? undefined : setOffset.bind(null, x)}
+    >
       {l}
     </Button>
   );
-  const footer = (
+  const showFooter = page ? page.totalOperands > 50 : requestedOffset !== null;
+  const footer = showFooter && (
     <>
       <span aria-live="polite" className="mr-auto text-small text-text-small-strong">
         {span}
@@ -401,12 +409,19 @@ export function IssuerInspector(p: Props) {
         if (!onRetry()) retry();
       }}
       onDismissed={clear}
+      footer={
+        href && (
+          <Button {...link} href={href}>
+            Open full report →
+          </Button>
+        )
+      }
       {...drawer}
     >
       {d && (
         <>
           <dl className="grid grid-cols-2 gap-2 text-small">
-            <dt className={hCls}>Composite rating (computed)</dt>
+            <dt className={hCls}>Composite rating</dt>
             <dd>{rtg(d.composite)}</dd>
             {d.ratings?.map((r, i) => (
               <Fragment key={i}>
@@ -424,22 +439,17 @@ export function IssuerInspector(p: Props) {
             <div className="flex items-center justify-between border-b border-border-hairline pb-2">
               <h3 className={hCls}>Key credit ratios</h3>
               {d.traceId && (
-                <Button size="sm" color="tertiary" onPress={onTrace.bind(null, d.traceId)}>
-                  Trace
-                </Button>
+                <MonitorTrace id={d.traceId} label="Key credit ratios" onTrace={onTrace} />
               )}
             </div>
             <dl className="divide-y divide-border-hairline text-small">
               {RATIOS.map(([m, label, alt]) => {
                 const c = ratios?.[m] ?? (alt ? ratios?.[alt] : undefined);
-                const val = w(c?.value && `${c.value}${c.unit ?? ""}`);
-                const comp = c?.origin === "computed" && <Badge size="sm">computed</Badge>;
+                const val = serviceText(displayNumber(c?.value, c?.unit, "grid"));
                 return (
                   <div key={m} className="flex justify-between gap-3 py-2">
                     <dt>{label}</dt>
-                    <dd className="font-medium">
-                      {val} {comp}
-                    </dd>
+                    <dd className="font-medium">{val}</dd>
                   </div>
                 );
               })}
@@ -470,11 +480,6 @@ export function IssuerInspector(p: Props) {
                 ))}
               </div>
             </section>
-          )}
-          {href && (
-            <Button {...link} href={href}>
-              Open full report →
-            </Button>
           )}
         </>
       )}

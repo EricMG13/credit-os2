@@ -1,12 +1,9 @@
-// The feed's controls: kind tabs, story toolbar and optional filters.
-// All state lives in FeedPage; these draw it and report changes.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { SearchLg } from "@untitledui/icons";
+// The feed toolbar draws filters controlled by FeedPage and owns the market disclosure.
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, SearchLg } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
 import { Input } from "@/components/base/input/input";
-import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
-import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { FOCUS, TARGET } from "./parts/classes";
 
@@ -42,7 +39,7 @@ function laneLabel(lane: string): string {
 }
 
 export type FeedOrder = "top" | "latest";
-/** A market post is one a day and has no tab of its own: it is under All. */
+/** A market post is one a day and has no kind filter of its own: it is under All. */
 export type FeedKind = "all" | "regulator" | "news" | "ratings" | "research" | "filing";
 
 const ORDERS: [FeedOrder, string][] = [
@@ -61,17 +58,67 @@ const KINDS: [FeedKind, string][] = [
   ["filing", "Filings"],
 ];
 
-/** The kind tabs without All, in tab order: the one source of the kinds' words. */
+/** The kinds without All, in display order: the one source of the kinds' words. */
 export const KIND_TABS = KINDS.flatMap(([id, label]) =>
   id === "all" ? [] : [[id, label] as const],
 );
 
 /** A key the kit's controls report must be one of ours; anything else is a wiring fault. */
-function pick<T extends string>(options: [T, string][], key: unknown): T {
+function pick<T extends string>(options: readonly (readonly [T, string])[], key: unknown): T {
   const found = options.find(([id]) => id === key);
   if (found === undefined)
     throw new Error(`the control reported an unknown choice "${String(key)}"`);
   return found[0];
+}
+
+const WINDOWS = [
+  ["all", "All"],
+  ...SIGNAL_WINDOWS.map((value) => [value, value] as const),
+] as const;
+
+function FeedChoice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+  controls,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  controls?: string;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <label htmlFor={id} className="text-caption font-medium text-text-secondary">
+        {label}
+      </label>
+      <select
+        id={id}
+        value={value}
+        aria-controls={controls}
+        disabled={disabled}
+        onChange={(event) => {
+          onChange(pick(options, event.currentTarget.value));
+        }}
+        className={cx(
+          TARGET,
+          FOCUS,
+          "min-h-9 min-w-8 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-2 text-small font-medium text-text-primary disabled:cursor-not-allowed disabled:opacity-50",
+        )}
+      >
+        {options.map(([key, name]) => (
+          <option key={key} value={key}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 }
 
 export function OrderToggle({
@@ -126,7 +173,6 @@ export function FeedControls({
   onMarketFilter,
   filterMeta = null,
   filterLoading = false,
-  collapseEmptyFilters = false,
   filtersDisabled = false,
   leading,
   trailing,
@@ -143,17 +189,18 @@ export function FeedControls({
   onMarketFilter?: (market: SignalMarketName | null) => void;
   filterMeta?: FeedFilterMeta | null;
   filterLoading?: boolean;
-  collapseEmptyFilters?: boolean;
   filtersDisabled?: boolean;
   leading?: ReactNode;
   trailing?: ReactNode;
   /** Drawn between the controls and the panel (the new-stories pill, the alert and the status line). */
   above: ReactNode;
-  /** The list for the chosen kind: it sits in the panel the selected tab names. */
+  /** The feed results for the current filters. */
   children: ReactNode;
 }) {
-  const [showEmptyFilters, setShowEmptyFilters] = useState(false);
-  const showFilterGroups = !collapseEmptyFilters || showEmptyFilters;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
+  const resultsId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {
@@ -166,27 +213,22 @@ export function FeedControls({
       document.removeEventListener("keydown", listen);
     };
   }, []);
-  return (
-    <Tabs
-      selectedKey={kind}
-      onSelectionChange={(key) => {
-        onKind(pick(KINDS, key));
+  const windowChoice = onWindowFilter ? (
+    <FeedChoice
+      label="Time window"
+      value={windowFilter ?? "all"}
+      options={WINDOWS}
+      onChange={(value) => {
+        onWindowFilter(value === "all" ? null : value);
       }}
-    >
-      <TabList aria-label="Kind of story" size="sm" className="mt-4 w-full flex-wrap gap-y-2">
-        {KINDS.map(([id, label]) => (
-          <Tab
-            key={id}
-            id={id}
-            className={({ isSelected }) =>
-              cx("min-h-8 min-w-8", !isSelected && "text-text-small-strong")
-            }
-          >
-            {label}
-          </Tab>
-        ))}
-      </TabList>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      disabled={filtersDisabled}
+      controls={resultsId}
+    />
+  ) : null;
+  const canShowFilters = onMarketFilter !== undefined || (filtersDisabled && windowChoice !== null);
+  return (
+    <>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         {leading}
         <div className="min-w-44 flex-1 sm:max-w-70">
           <Input
@@ -204,106 +246,62 @@ export function FeedControls({
             }}
           />
         </div>
-        {trailing}
-        {collapseEmptyFilters && (onWindowFilter || onMarketFilter) ? (
+        <FeedChoice
+          label="Kind of story"
+          value={kind}
+          options={KINDS}
+          onChange={onKind}
+          controls={resultsId}
+        />
+        {filtersDisabled ? null : windowChoice}
+        {canShowFilters ? (
           <>
-            {windowFilter && onWindowFilter ? (
-              <button
-                type="button"
-                aria-pressed
-                onClick={() => {
-                  onWindowFilter(null);
-                }}
-                className={cx(
-                  TARGET,
-                  FOCUS,
-                  "min-h-9 cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium",
-                  ACTIVE_FILTER_PILL,
-                )}
-              >
-                {windowFilter} ×
-              </button>
-            ) : null}
-            {marketFilter && onMarketFilter ? (
-              <button
-                type="button"
-                aria-pressed
-                onClick={() => {
-                  onMarketFilter(null);
-                }}
-                className={cx(
-                  TARGET,
-                  FOCUS,
-                  "min-h-9 cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium",
-                  ACTIVE_FILTER_PILL,
-                )}
-              >
-                {marketFilter} ×
-              </button>
-            ) : null}
             <button
+              ref={toggle}
               type="button"
-              aria-expanded={showEmptyFilters}
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? filtersId : undefined}
               onClick={() => {
-                setShowEmptyFilters((was) => !was);
+                setFiltersOpen((was) => !was);
               }}
               className={cx(
                 TARGET,
                 FOCUS,
-                "min-h-9 cursor-pointer rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-small-strong hover:bg-surface-subtle",
+                "inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-control bg-surface-card px-2.5 text-caption font-medium text-text-small-strong hover:bg-surface-subtle",
               )}
             >
-              {showEmptyFilters ? "Hide empty filters" : "Show empty filters"}
+              Filters
+              <ChevronDown
+                aria-hidden="true"
+                className={cx("size-4", filtersOpen && "rotate-180")}
+              />
             </button>
+            {!filtersOpen && marketFilter && onMarketFilter ? (
+              <button
+                type="button"
+                aria-label={`Clear market filter: ${marketFilter}`}
+                onClick={() => {
+                  onMarketFilter(null);
+                  toggle.current?.focus();
+                }}
+                className={cx(
+                  TARGET,
+                  FOCUS,
+                  "min-h-9 cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium",
+                  ACTIVE_FILTER_PILL,
+                )}
+              >
+                {marketFilter} <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
           </>
         ) : null}
+        {trailing}
       </div>
-      {(showFilterGroups || filterMeta || filterLoading) && (onWindowFilter || onMarketFilter) ? (
-        <div className="mt-3 flex flex-col gap-2">
-          {showFilterGroups && onWindowFilter ? (
-            filtersDisabled ? (
-              <div
-                role="group"
-                aria-label="Time window"
-                className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1"
-              >
-                {(["all", ...SIGNAL_WINDOWS] as const).map((key) => {
-                  const label = key === "all" ? "All" : key;
-                  const active = (windowFilter ?? "all") === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      disabled
-                      aria-pressed={active}
-                      className={cx(
-                        "flex min-h-8 items-center rounded-ds-sm border px-3 text-small font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 max-[480px]:min-h-11",
-                        active
-                          ? "border-border-hairline bg-surface-card text-text-primary"
-                          : "border-transparent text-text-secondary",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <Segmented
-                label="Time window"
-                className="border-border-control [&>button[aria-pressed=false]]:text-text-small-strong not-forced-colors:[&_[data-motion]]:border-pastel-blue-ink"
-                current={windowFilter ?? "all"}
-                onSelect={(selected) => {
-                  onWindowFilter(selected === "all" ? null : (selected as SignalWindow));
-                }}
-                segments={[
-                  { key: "all", label: "All" },
-                  ...SIGNAL_WINDOWS.map((item) => ({ key: item, label: item })),
-                ]}
-              />
-            )
-          ) : null}
-          {showFilterGroups && onMarketFilter ? (
+      {canShowFilters && filtersOpen ? (
+        <div id={filtersId} className="mt-3 flex flex-col gap-2">
+          {filtersDisabled ? windowChoice : null}
+          {onMarketFilter ? (
             <div
               role="group"
               aria-label="Market filter"
@@ -337,44 +335,44 @@ export function FeedControls({
               })}
             </div>
           ) : null}
-          {filterMeta || filterLoading ? (
-            <div
-              role="status"
-              className={cx(
-                "flex flex-wrap items-center gap-2 text-caption text-text-small-strong",
-                // An empty row reserves the small badge's line height plus vertical padding.
-                filterLoading && "min-h-5.5",
+        </div>
+      ) : null}
+      {filterMeta || filterLoading ? (
+        <div
+          role="status"
+          className={cx(
+            "mt-3 flex flex-wrap items-center gap-2 text-caption text-text-small-strong",
+            // An empty row reserves the small badge's line height plus vertical padding.
+            filterLoading && "min-h-5.5",
+          )}
+        >
+          {filterMeta && (
+            <>
+              {filterMeta.totalMatching === null ? (
+                filterMeta.truncated && <span>More results available to search</span>
+              ) : (
+                <span className="font-mono tabular-nums">
+                  {String(filterMeta.totalMatching)} matching
+                  {filterMeta.truncated ? " (more results available)" : ""}
+                </span>
               )}
-            >
-              {filterMeta && (
-                <>
-                  {filterMeta.totalMatching === null ? (
-                    filterMeta.truncated && <span>More results available to search</span>
-                  ) : (
-                    <span className="font-mono tabular-nums">
-                      {String(filterMeta.totalMatching)} matching
-                      {filterMeta.truncated ? " (more results available)" : ""}
-                    </span>
-                  )}
-                  {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
-                    <Badge
-                      key={lane}
-                      size="sm"
-                      color={status === "active" || status === "searched" ? "brand" : "gray"}
-                    >
-                      {laneLabel(lane)}: {status}
-                    </Badge>
-                  ))}
-                </>
-              )}
-            </div>
-          ) : null}
+              {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
+                <Badge
+                  key={lane}
+                  size="sm"
+                  color={status === "active" || status === "searched" ? "brand" : "gray"}
+                >
+                  {laneLabel(lane)}: {status}
+                </Badge>
+              ))}
+            </>
+          )}
         </div>
       ) : null}
       {above}
-      <TabPanel key={kind} id={kind}>
+      <section key={kind} id={resultsId} aria-label="Feed results">
         {children}
-      </TabPanel>
-    </Tabs>
+      </section>
+    </>
   );
 }

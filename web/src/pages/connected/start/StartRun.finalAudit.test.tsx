@@ -107,6 +107,7 @@ describe("final audit: connected intake", () => {
           "discards your browser draft",
         );
       await purpose();
+      expect(screen.getByText("The purpose decides which modules run.")).toBeVisible();
       if (advanced) chooseControl("Run form level", "advanced");
       fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -466,13 +467,40 @@ describe("final audit: connected intake", () => {
     await purpose();
     await reviewAndApprove();
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit purpose" }));
     chooseControl("Market view", "secondary");
     expect(
       screen.getByText(
         "You changed the market view, so the approval and your decisions were cleared. Decide again.",
       ),
     ).toBeVisible();
+  });
+
+  it("opens the editable Advanced settings from Review and clears approval after editing", async () => {
+    const fetchMock = setup();
+    await filledDocuments();
+    await purpose();
+    chooseControl("Run form level", "advanced");
+    await reviewAndApprove();
+    fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends\b/u }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit model and modules" }));
+
+    expect(await screen.findByRole("heading", { name: "More context" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Model and modules\b/u })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const turns = screen.getByRole("spinbutton", { name: "Turns per module" });
+    expect(turns).toBeVisible();
+    fireEvent.change(turns, { target: { value: "23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+    const approval = await screen.findByRole("checkbox", { name: /^Approve:/ });
+    expect(approval).not.toBeChecked();
+    const body = fetchMock.mock.calls
+      .filter(([path]) => path.endsWith("/summary"))
+      .at(-1)?.[1]?.body;
+    if (typeof body !== "string") throw new Error("Missing reviewed answers");
+    expect(JSON.parse(body)).toMatchObject({ max_turns: 23 });
   });
 
   it("J1-006 names the chosen portfolio workbook without changing its sent boolean", async () => {
@@ -530,13 +558,16 @@ describe("final audit: connected intake", () => {
     expect(
       screen.getByRole("radio", { name: "Lite credit assessment" }).closest("[data-rac]"),
     ).toHaveTextContent("Explore only · Review available");
-    expect(
-      screen.getByRole("radio", { name: "Full credit assessment" }).closest("[data-rac]"),
-    ).toHaveTextContent("Full walkthrough · USD 0.00");
+    const full = screen
+      .getByRole("radio", { name: "Full credit assessment" })
+      .closest("[data-rac]");
+    expect(full).toHaveTextContent("Full walkthrough");
+    expect(full).not.toHaveTextContent(/USD/);
+    expect(full).toHaveTextContent("Not yet timed");
     expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     expect(
       screen.getByRole("radio", { name: "Full credit assessment" }),
-    ).toHaveAccessibleDescription(/Full walkthrough · USD 0.00/);
+    ).toHaveAccessibleDescription(/Full walkthrough/);
     const limits = screen.getByText(/^A no-cost test can complete/);
     expect(limits).toBeVisible();
     expect(limits).toHaveTextContent("a first Full credit assessment with northbridge-filing.txt");
@@ -689,13 +720,13 @@ describe("a refused repeat of a Submit whose reply was lost", () => {
     await filledDocuments();
     await purpose();
     await reviewAndApprove();
-    const send = async () => {
+    const send = async (action: string) => {
       fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
+      fireEvent.click(await screen.findByRole("button", { name: action }));
     };
-    await send();
+    await send("Start no-cost test");
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot tell whether the run");
-    await send();
+    await send("Retry no-cost test");
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent.toLowerCase()).toContain(error.toLowerCase());
     });

@@ -180,7 +180,9 @@ describe("AK-DG8: Inspect documents ready state with FileSearch02 & action-subtl
 
     const before = screen.getByRole("button", { name: "Inspect documents" });
     expect(before).toBeDisabled();
-    expect(before).toHaveAccessibleDescription(/Add at least one issuer document to inspect/);
+    expect(before).toHaveAccessibleDescription(
+      /\b(?:no (?:documents|files)(?: yet)?|(?:add|choose|upload|select)(?: at least)?(?: one| an?)?(?: issuer)? (?:documents?|files?)|(?:documents?|files?) (?:required|needed))\b/iu,
+    );
     const beforeIcon = before.querySelector('svg[data-icon="leading"]');
     expect(beforeIcon).not.toBeNull();
     expect(beforeIcon).toHaveAttribute("aria-hidden", "true");

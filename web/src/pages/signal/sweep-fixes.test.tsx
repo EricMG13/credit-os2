@@ -72,7 +72,7 @@ describe("S5: a repeated sentence is announced again", () => {
 });
 
 describe("S8: lines with one text are keyed by slot", () => {
-  it("a failing source whose health note repeats its reason draws both lines, with no duplicate key", () => {
+  it("a failing source whose health note repeats its reason draws the sentence once, with no duplicate key", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const slice = structuredClone(fixture.slice);
     const failing = slice.scenes[0]?.snapshot.settings.sources.find((o) => o.health === "Failing");
@@ -80,11 +80,11 @@ describe("S8: lines with one text are keyed by slot", () => {
     Object.assign(failing, { healthNote: failing.reason });
     expect(readSlice(slice).kind).toBe("ok");
     show("/signal/main/settings/sources", slice);
-    expect(screen.getAllByText(failing.reason)).toHaveLength(2);
+    expect(screen.getAllByText(failing.reason)).toHaveLength(1);
     expect(keyErrors(spy)).toEqual([]);
   });
 
-  it("an earlier issue whose summary repeats its nothing line draws both lines, with no duplicate key", () => {
+  it("an earlier issue whose summary repeats its nothing line draws the sentence once, with no duplicate key", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const slice = structuredClone(fixture.slice);
     const issue = slice.scenes[0]?.snapshot.digests.find((d) => d.id === "weekly-brief")?.issues[0];
@@ -92,7 +92,7 @@ describe("S8: lines with one text are keyed by slot", () => {
     Object.assign(issue, { ai: false, points: [], nothing: issue.summary });
     expect(readSlice(slice).kind).toBe("ok");
     show("/signal/main/digest/weekly-brief", slice);
-    expect(screen.getAllByText(issue.summary)).toHaveLength(2);
+    expect(screen.getAllByText(issue.summary)).toHaveLength(1);
     expect(keyErrors(spy)).toEqual([]);
   });
 });
