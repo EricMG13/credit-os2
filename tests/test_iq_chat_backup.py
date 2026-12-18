@@ -380,3 +380,76 @@ def test_the_live_file_is_only_opened_read_only(live, monkeypatch, existing):
     read_write = [target for target in opened if target.endswith("?mode=rw")]
     assert read_write
     assert all(BACKUP in target.rpartition("/")[2] for target in read_write)
+
+
+def test_the_writability_check_changes_nothing(live):
+    backup = verified_copy(live)
+    expected = _digests(live)
+    before = (backup.read_bytes(), backup.stat().st_mtime_ns)
+
+    chat_backup._verify(backup, live, expected)
+    with closing(chat_backup._read_write(backup)) as db:
+        assert db.execute("SELECT count(*) FROM main.sqlite_master").fetchone()[0] > 0
+        chat_backup._require_writable(db)
+        assert db.total_changes == 0
+
+    assert (backup.read_bytes(), backup.stat().st_mtime_ns) == before
+    assert not list(live.parent.glob(f"{BACKUP}-*"))
+
+
+class _DeleteRaises:
+    """A connection whose reads work and whose DELETE raises the given error."""
+
+    def __init__(self, db, error):
+        self._db = db
+        self._error = error
+
+    def execute(self, sql, *args):
+        if sql.startswith("DELETE"):
+            raise self._error
+        return self._db.execute(sql, *args)
+
+    def rollback(self):
+        self._db.rollback()
+
+
+def _operational(code):
+    error = sqlite3.OperationalError("raised by the test")
+    error.sqlite_errorcode = code
+    return error
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        sqlite3.SQLITE_READONLY,
+        sqlite3.SQLITE_READONLY | (4 << 8),  # SQLITE_READONLY_DBMOVED
+        sqlite3.SQLITE_READONLY | (5 << 8),  # SQLITE_READONLY_CANTINIT
+    ],
+)
+def test_any_read_only_result_code_is_refused(live, code):
+    backup = verified_copy(live)
+    with closing(chat_backup._read_write(backup)) as db, pytest.raises(CopyFailed) as refused:
+        chat_backup._require_writable(_DeleteRaises(db, _operational(code)))
+    assert refused.value.__cause__ is None
+
+
+def test_another_sqlite_error_passes_through_unchanged(live):
+    backup = verified_copy(live)
+    error = _operational(sqlite3.SQLITE_ERROR)
+    with (
+        closing(chat_backup._read_write(backup)) as db,
+        pytest.raises(sqlite3.OperationalError) as raised,
+    ):
+        chat_backup._require_writable(_DeleteRaises(db, error))
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("statement", [None, "CREATE VIEW only_view AS SELECT 1"])
+def test_a_copy_holding_no_table_is_refused(tmp_path, statement):
+    path = tmp_path / "empty.db"
+    with closing(sqlite3.connect(path)) as db:
+        if statement:
+            db.execute(statement)
+        with pytest.raises(CopyFailed, match="no table"):
+            chat_backup._require_writable(db)
