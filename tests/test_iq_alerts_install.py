@@ -1,0 +1,413 @@
+"""Slice 5's tables as an installer family (plan 2026-12-14-iq-slice-5, Task 10, rows B1 to B10).
+
+Expected values are typed from the plan's answer key; none is taken from `install`, and B9's dump
+is the test's own. B5 (chat beside slice 5) waits for slice 1a's task 50 and is not here.
+"""
+
+import hashlib
+import os
+import sqlite3
+import stat
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+import pytest
+from iq_install_fixtures import make_slice_0, sql
+
+from deploy_workflow.iq.store import FILE, StoreRefused
+
+_SHA = "c50776b4f0b2f7db2d263360f4d0ea6fde719e94000bf94850a4dbe91581f451"
+_TABLES = (
+    "monitors",
+    "monitor_state",
+    "observations",
+    "alerts",
+    "receipts",
+    "covers",
+    "cover_access",
+)
+_GUARDS = (
+    *(f"{t}_keep_rows" for t in _TABLES),
+    *(f"{t}_new_key" for t in _TABLES),
+    "monitors_end_once",
+    "monitor_state_advance",
+    "observations_immutable",
+    "alerts_immutable",
+    "receipts_advance",
+    "covers_end_once",
+    "cover_access_immutable",
+)
+_INDEX = "alerts_one_no_data_per_gap"
+_BACKUP = "iq.db.before-alerts-1"
+_NTB, _UV = "not_this_build", "unknown_version"
+_WRITERS = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER")
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    return make_slice_0(tmp_path)
+
+
+def _cut(schema: str) -> tuple[str, ...]:
+    """The test's own cut of the schema into statements, each as cut."""
+    cut, statement = [], ""
+    for line in schema.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            cut.append(statement)
+            statement = ""
+    return tuple(cut)
+
+
+def _scratch_rows(schema: str) -> set[tuple[str, str, str, str | None]]:
+    with closing(sqlite3.connect(":memory:")) as db:
+        for statement in _cut(schema):
+            db.execute(statement)
+        return set(db.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
+
+
+def _master(path: Path) -> set[tuple[str, str, str, str | None]]:
+    with closing(sqlite3.connect(path)) as db:
+        return set(db.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
+
+
+def _meta(path: Path) -> list[tuple[str, str]]:
+    with closing(sqlite3.connect(path)) as db:
+        return sorted(db.execute("SELECT key, value FROM meta"))
+
+
+def _dump(path: Path, *, skip: tuple[str, ...] = ()) -> dict[str, object]:
+    """sqlite_master and, for each table, its rows in sorted order."""
+    with closing(sqlite3.connect(path)) as db:
+        out: dict[str, object] = {"master": sorted(db.execute("SELECT * FROM sqlite_master"))}
+        names = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        for name in sorted(set(names) - set(skip)):
+            out[name] = sorted(db.execute(f'SELECT * FROM "{name}"'), key=repr)
+        return out
+
+
+def _file(path: Path) -> tuple[int, bytes] | None:
+    if not path.exists():
+        return None
+    return path.stat().st_ino, path.read_bytes()
+
+
+def _zero_timeout_lock(path: Path) -> None:
+    with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("ROLLBACK")
+
+
+def _slice_5_objects(path: Path) -> list[str]:
+    from deploy_workflow.iq import alerts_schema
+
+    return sorted(
+        name
+        for _, name, _, _ in _master(path)
+        if name in alerts_schema.ALERTS.names or name in _TABLES
+    )
+
+
+@contextmanager
+def _traced(install, monkeypatch):
+    """Every statement of every connection `ensure` opens, taken through `install.connect`."""
+    seen: list[str] = []
+    real = install.connect
+
+    @contextmanager
+    def connect(*args, **kwargs):
+        with real(*args, **kwargs) as db:
+            db.set_trace_callback(seen.append)
+            yield db
+
+    monkeypatch.setattr(install, "connect", connect)
+    yield seen
+
+
+def _assert_writes_nothing(seen: list[str]) -> None:
+    statements = [s.strip() for s in seen if s.strip()]
+    assert statements
+    assert not [s for s in statements if s.upper().startswith(_WRITERS)]
+    assert not [s for s in statements if s.upper().startswith("BEGIN IMMEDIATE")]
+
+
+def test_b1_the_family_is_the_schema_cut_into_29_statements():
+    from deploy_workflow.iq import alerts_schema
+
+    ddl, family = alerts_schema.DDL, alerts_schema.ALERTS
+    own = _cut(alerts_schema.SCHEMA)
+    assert len(ddl) == 29
+    assert "".join(ddl) == alerts_schema.SCHEMA
+    heads = [s.lstrip() for s in ddl]
+    assert sum(s.startswith("CREATE TABLE ") for s in heads) == 7
+    assert sum(s.startswith("CREATE UNIQUE INDEX ") for s in heads) == 1
+    assert sum(s.startswith("CREATE TRIGGER ") for s in heads) == 21
+    assert family.name == "alerts"
+    assert family.version == 1
+    assert type(family.version) is int
+    assert family.ddl == ddl
+    assert family.backup == _BACKUP
+    assert (family.version_key, family.hash_key) == (
+        "alerts_schema_version",
+        "alerts_schema_sha256",
+    )
+    assert family.sha256 == _SHA
+    assert family.sha256 == hashlib.sha256("\n".join(own).encode()).hexdigest()
+    assert family.tables == frozenset(_TABLES)
+    assert family.names == frozenset({*_TABLES, *_GUARDS, _INDEX, "sqlite_autoindex_receipts_1"})
+    assert len(family.names) == 30
+    assert not any(name == "sqlite_sequence" for _, name in family.schema)
+
+
+def test_b2_create_tables_runs_the_family_statements():
+    from deploy_workflow.iq import alerts_schema
+
+    seen: list[str] = []
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.set_trace_callback(seen.append)
+        alerts_schema.create_tables(db)
+        in_transaction = db.in_transaction
+        db.set_trace_callback(None)
+        rows = set(db.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
+    traced = [s.strip() for s in seen if s.strip().startswith("CREATE ")]
+    assert traced == [s.strip() for s in alerts_schema.DDL]
+    assert len(traced) == 29
+    assert in_transaction
+    assert rows == _scratch_rows(alerts_schema.SCHEMA)
+
+
+def test_b3_a_fresh_store_gets_the_tables_and_a_named_backup(live):
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    folder = live.parent
+    before_names = set(os.listdir(folder))
+    before_dump = _dump(live)
+    before_slice_0 = _dump(live, skip=("meta",))
+    before_meta = _meta(live)
+    install.ensure(folder, family)
+    expected = _scratch_rows(alerts_schema.SCHEMA)
+    names = {name for _, name, _, _ in expected}
+    assert {row for row in _master(live) if row[1] in names} == expected
+    assert len(names) == 30 + 1  # the thirty family names and sqlite_sequence
+    assert _meta(live) == sorted(
+        [
+            *before_meta,
+            ("alerts_schema_version", "1"),
+            ("alerts_schema_sha256", _SHA),
+        ]
+    )
+    after = _dump(live, skip=("meta",))
+    for table in _TABLES:
+        assert after[table] == []
+    assert {k: v for k, v in after.items() if k not in _TABLES and k != "master"} == {
+        k: v for k, v in before_slice_0.items() if k != "master"
+    }
+    # B9: the backup
+    backup = folder / _BACKUP
+    gained = {n for n in os.listdir(folder) if not n.startswith("iq.db-")} - before_names
+    assert gained == {_BACKUP}
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert not [n for n in os.listdir(folder) if n.startswith(f"{_BACKUP}-")]
+    assert not [n for n in os.listdir(folder) if n.startswith(f".{_BACKUP}-")]
+    assert not [n for n in os.listdir(folder) if n.startswith("iq.db.before-chat")]
+    held = _dump(backup)
+    assert not [t for t in held if t in _TABLES]
+    assert not [row for row in _meta(backup) if row[0].startswith("alerts_")]
+    assert held == before_dump
+
+
+def test_b4_a_second_open_writes_nothing(live, monkeypatch):
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    folder = live.parent
+    install.ensure(folder, family)
+    backup = folder / _BACKUP
+    wal = Path(f"{live}-wal")
+
+    def state():
+        return _file(live), _file(wal), _file(backup)
+
+    before = state()
+    with _traced(install, monkeypatch) as seen:
+        install.ensure(folder, family)
+    _assert_writes_nothing(seen)
+    assert state() == before
+    backup.unlink()
+    before_iq = (_file(live), _file(wal))
+    with _traced(install, monkeypatch) as seen:
+        install.ensure(folder, family)
+    _assert_writes_nothing(seen)
+    assert (_file(live), _file(wal)) == before_iq
+    assert not backup.exists()
+
+
+def _guard_missing(name: str):
+    return lambda live: sql(live, f"DROP TRIGGER {name}")
+
+
+_B6 = [pytest.param(_guard_missing(g), _NTB, id=f"drop-{g}") for g in _GUARDS] + [
+    pytest.param(lambda live: sql(live, f"DROP INDEX {_INDEX}"), _NTB, id=f"drop-{_INDEX}")
+]
+_B7 = [
+    pytest.param(
+        lambda live: sql(
+            live,
+            "DROP TRIGGER monitors_keep_rows",
+            "CREATE TRIGGER monitors_keep_rows BEFORE DELETE ON monitors WHEN 0"
+            " BEGIN SELECT RAISE(ABORT, 'rows are kept'); END",
+        ),
+        _NTB,
+        id="a-guard-made-again-with-when",
+    ),
+    pytest.param(
+        lambda live: sql(
+            live,
+            "DROP TRIGGER alerts_immutable",
+            "CREATE TRIGGER alerts_immutable AFTER UPDATE ON alerts BEGIN SELECT 1; END",
+        ),
+        _NTB,
+        id="b-guard-made-again-after-update",
+    ),
+    pytest.param(
+        lambda live: sql(
+            live, "CREATE TRIGGER alerts_extra AFTER INSERT ON alerts BEGIN SELECT 1; END"
+        ),
+        _NTB,
+        id="c-extra-trigger",
+    ),
+    pytest.param(
+        lambda live: sql(live, "CREATE INDEX receipts_extra ON receipts(state)"),
+        _NTB,
+        id="d-extra-index",
+    ),
+    pytest.param(
+        lambda live: sql(
+            live, f"UPDATE meta SET value = '{'0' * 64}' WHERE key = 'alerts_schema_sha256'"
+        ),
+        _NTB,
+        id="e-other-hash",
+    ),
+    pytest.param(
+        lambda live: sql(live, "UPDATE meta SET value = '2' WHERE key = 'alerts_schema_version'"),
+        _UV,
+        id="f-other-version",
+    ),
+    pytest.param(
+        lambda live: sql(
+            live, "CREATE TRIGGER meta_extra AFTER INSERT ON meta BEGIN SELECT 1; END"
+        ),
+        _NTB,
+        id="g-trigger-on-meta",
+    ),
+]
+
+
+def _never_installed(live: Path) -> None:
+    from deploy_workflow.iq import alerts_schema
+
+    with closing(sqlite3.connect(live)) as db:
+        alerts_schema.create_tables(db)
+        db.commit()
+
+
+_H = pytest.param(_never_installed, _NTB, id="h-tables-and-no-key")
+
+
+def _prepared(live: Path, tamper) -> bool:
+    """Install (unless the case is B7 h), then tamper; True where a backup was made."""
+    from deploy_workflow.iq import alerts_schema, install
+
+    if tamper is _never_installed:
+        tamper(live)
+        return False
+    install.ensure(live.parent, alerts_schema.ALERTS)
+    tamper(live)
+    return True
+
+
+@pytest.mark.parametrize(("tamper", "reason"), _B6)
+def test_b6_a_missing_guard_is_refused(live, tamper, reason):
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    _prepared(live, tamper)
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, family)
+    assert caught.value.reason == reason
+
+
+@pytest.mark.parametrize(("tamper", "reason"), [*_B7, _H])
+def test_b7_a_changed_or_added_guard_is_refused(live, tamper, reason):
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    _prepared(live, tamper)
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, family)
+    assert caught.value.reason == reason
+
+
+@pytest.mark.parametrize(("tamper", "reason"), [*_B6, *_B7, _H])
+def test_b8_a_refusal_writes_nothing_and_makes_no_backup(live, tamper, reason):
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    folder = live.parent
+    had_backup = _prepared(live, tamper)
+    wal, backup = Path(f"{live}-wal"), folder / _BACKUP
+    master, meta, dump = _master(live), _meta(live), _dump(live)
+    live_before, wal_before, backup_before = _file(live), _file(wal), _file(backup)
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(folder, family)
+    assert caught.value.reason == reason
+    wal_after = _file(wal)
+    if wal_before is None:
+        assert wal_after is not None
+        assert wal_after[1] == b""
+        assert Path(f"{live}-shm").exists()
+    else:
+        assert wal_after == wal_before
+    assert _file(live) == live_before
+    if had_backup:
+        assert _file(backup) == backup_before
+    else:
+        assert not [
+            n
+            for n in os.listdir(folder)
+            if n.startswith(("iq.db.before-alerts", ".iq.db.before-alerts"))
+        ]
+    assert _master(live) == master
+    assert _meta(live) == meta
+    assert _dump(live) == dump
+    _zero_timeout_lock(live)
+
+
+def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
+    import shutil
+
+    from deploy_workflow.iq import alerts_schema, install
+
+    family = alerts_schema.ALERTS
+    folder = live.parent
+    backup = folder / _BACKUP
+    shutil.copy2(live, backup)
+    with closing(sqlite3.connect(backup)) as db, db:
+        db.execute(
+            "UPDATE meta SET value = value || 'x' WHERE rowid = (SELECT min(rowid) FROM meta)"
+        )
+    live_before, backup_before = _file(live), _file(backup)
+    with pytest.raises(install.CopyFailed) as caught:
+        install.ensure(folder, family)
+    assert not isinstance(caught.value, StoreRefused)
+    assert (_file(live), _file(backup)) == (live_before, backup_before)
+    assert _slice_5_objects(live) == []
+    assert not [row for row in _meta(live) if row[0].startswith("alerts_")]
+    _zero_timeout_lock(live)
+    assert FILE == live.name
