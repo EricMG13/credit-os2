@@ -64,8 +64,9 @@ def test_chat_accepts_a_file_holding_another_familys_triggers(
 ):
     """INK-14: another family's trigger no longer makes chat refuse (D1481)."""
     chat_store.ChatStore(folder)
-    install.ensure(folder, probe())
-    for call in (lambda: chat_store.ChatStore(folder), lambda: install.ensure(folder, probe())):
+    family = probe()
+    install.ensure(folder, family)
+    for call in (lambda: chat_store.ChatStore(folder), lambda: install.ensure(folder, family)):
         with monkeypatch.context() as patch:
             seen = _trace(patch)
             call()
