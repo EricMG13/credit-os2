@@ -54,3 +54,18 @@ def test_the_later_of_raw_and_visible_dates_is_returned() -> None:
     assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
     body = b"<body><script>\nPublished: 2025-09-01\n</script><p>\nPublished: 2027-01-05\n"
     assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
+
+
+def test_punycode_charset_is_not_used_and_decodes_in_linear_time() -> None:
+    body = b"Published: 2025-09-01\n" + b"a" * 320_000
+    headers = {"Content-Type": "text/plain; charset=punycode"}
+    started = time.perf_counter()
+    text = webfetch._page_text(headers, body)
+    elapsed = time.perf_counter() - started
+    assert text == body.decode("utf-8")
+    assert elapsed < 0.5, f"{elapsed:.2f}s"
+
+
+def test_accepted_charset_is_still_honoured() -> None:
+    headers = {"Content-Type": "text/plain; charset=windows-1252"}
+    assert webfetch._page_text(headers, b"caf\xe9") == "caf\u00e9"

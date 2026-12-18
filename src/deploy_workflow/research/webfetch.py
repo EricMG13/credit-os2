@@ -25,6 +25,7 @@ from html.parser import HTMLParser
 from typing import Any, Protocol, cast
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+from deploy_workflow.html_text import _ACCEPTED as _ACCEPTED_CODECS
 from deploy_workflow.html_text import _IMPLIED_END
 from deploy_workflow.research.contracts import ResearchError
 
@@ -395,13 +396,25 @@ _BOMS = (
 _CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
 
 
+_WIDE_CODECS = frozenset({"utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"})
+
+
+def _accepted_codec(name: str) -> bool:
+    """Whether a declared charset is one ``html_text.decode_html`` accepts, or a UTF-16/32 form.
+    Any other codec (``punycode`` decodes in quadratic time) is skipped like an unknown name."""
+    try:
+        return codecs.lookup(name).name in _ACCEPTED_CODECS.keys() | _WIDE_CODECS
+    except LookupError:
+        return False
+
+
 def _page_text(headers: Mapping[str, str], body: bytes) -> str:
     """The body as text: by its byte-order mark, else the Content-Type charset, else UTF-8 (the
     order ``weblookup._decode`` reads a page in; it cannot be imported here without a cycle). An
     unknown or non-text codec name is skipped for the next declaration."""
     names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
     content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
-    if header := _CHARSET.search(content_type):
+    if (header := _CHARSET.search(content_type)) and _accepted_codec(header.group(1)):
         names.append(header.group(1))
     for name in names:
         try:
