@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import iq_db, sid
 
 from deploy_workflow.iq import rv_tools, signal_carry, signal_tools
 from deploy_workflow.signal import ai_ledger, ai_pass, store
@@ -245,7 +245,7 @@ def test_a_revocation_between_retrieval_and_release_withholds(tmp_path: Path) ->
         source = _source(db, "approved")
         _story(db, source, "Example P covenant", NOW)
         result = signal_tools.handle_search(tmp_path, {"query": "Example covenant"}, now=NOW)
-        session = signal_carry.Holder("session", 1)
+        session = signal_carry.Holder("session", sid(1))
         signal_carry.carry(iq, session, result.sources, now=NOW)
         iq.commit()
         retained = signal_carry.carried(iq, (session,))
