@@ -500,11 +500,8 @@ def _unit(cell: str) -> str | None:
     return f"{currency} {scale}" if currency and scale else None
 
 
-def _tolerance(places: int, script_step: float, cap: float | None = None) -> float:
-    """One unit in the last displayed place, or the script's own step if coarser; with ``cap``, no
-    more than that (but never below the script's step)."""
-    unit = max(10.0**-places, script_step)
-    return unit if cap is None else max(min(unit, cap), script_step)
+def _tolerance(places: int, script_step: float) -> float:
+    return max(10.0**-places, script_step)
 
 
 def half(places: int) -> float:
@@ -518,18 +515,14 @@ def quotient_slack(n: float, hn: float, d: float, hd: float) -> float:
 
 
 def compare(
-    stated: tuple[float, int],
-    recomputed: float,
-    script_step: float,
-    slack: float = 0.0,
-    cap: float | None = None,
+    stated: tuple[float, int], recomputed: float, script_step: float, slack: float = 0.0
 ) -> tuple[bool, float]:
     """Whether the stated figure agrees with the script's, and the tolerance applied: one unit in
     the stated figure's last displayed place (or the script's own rounding step if coarser), plus
     ``slack``, the bound the half-last-place rounding of the displayed inputs puts on the
     recomputed figure. A figure computed from unrounded inputs may differ from one recomputed
     from their displayed values by that much and still be right."""
-    tolerance = _tolerance(stated[1], script_step, cap) + slack
+    tolerance = _tolerance(stated[1], script_step) + slack
     close = abs(stated[0] - recomputed) <= tolerance + 1e-9 * max(1.0, abs(recomputed))
     return close, tolerance
 
@@ -562,7 +555,6 @@ class _Claim:
     suffix: str = ""  # a unit word the cell may end with
     others: tuple[str, ...] = ()  # rows outside the formula, which may explain a difference
     slack: float = 0.0  # the bound the inputs' displayed rounding puts on ``recomputed``
-    cap: float | None = None  # the most one displayed place may allow (a figure shown to no places)
 
 
 def _judged(claim: _Claim, tables: types.ModuleType) -> Outcome:
@@ -570,7 +562,7 @@ def _judged(claim: _Claim, tables: types.ModuleType) -> Outcome:
     read = figure(claim.stated, tables, claim.suffix)
     if isinstance(read, str):
         return where("not checked", stated=claim.stated, reason=read)
-    close, tolerance = compare(read, claim.recomputed, claim.step, claim.slack, claim.cap)
+    close, tolerance = compare(read, claim.recomputed, claim.step, claim.slack)
     values = {"stated": claim.stated, "recomputed": claim.recomputed, "tolerance": tolerance}
     values |= {"unit": claim.unit}
     if close:
@@ -645,7 +637,6 @@ def bare(cell: str) -> str:
 
 
 DECIMAL_STEP = 1e-6  # the scripts round a share or a recovery, a decimal, to six places
-SHARE_PLACE_CAP = 0.1  # a decimal share shown as `0` or `1` is not within a whole unit of anything
 
 
 def share(claim: _Claim, tables: types.ModuleType) -> Outcome:
@@ -663,7 +654,6 @@ def share(claim: _Claim, tables: types.ModuleType) -> Outcome:
     stated = text.replace("%", "").strip()
     scaled = (claim.recomputed * scale, DECIMAL_STEP * scale, claim.slack * scale)
     shown = replace(claim, stated=stated, recomputed=scaled[0], step=scaled[1], unit=unit)
-    shown = shown if percent else replace(shown, cap=SHARE_PLACE_CAP)
     return _judged(replace(shown, slack=scaled[2]), tables)
 
 
