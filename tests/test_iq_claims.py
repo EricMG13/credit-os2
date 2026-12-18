@@ -238,6 +238,7 @@ def test_sourced_field_mismatches():
         ("unit", "times"),
         ("value", "6.20"),
         ("value", " 6.2"),
+        ("value", "\u0666.\u0662"),
     ):
         _claim(replace(C1, **{field: value}), "unresolved", f"{field}_mismatch")
 
@@ -284,6 +285,15 @@ def test_operand_checks():
         sheet = _sheet(C1, a9, replace(P1, operands=operands))
         reasons = (("value_mismatch", "c1"), ("operand_unresolved", "p1"))
         _check(sheet, resolver=_wrong_row(value="6.1"), reasons=reasons)
+    other_digits = "\u0666.\u0662"
+    inventory = _claim(
+        replace(P1, operands=("c1",)),
+        "unresolved",
+        "not_numeric",
+        others=(replace(C1, value=other_digits),),
+        resolver=_wrong_row(value=other_digits),
+    )
+    assert inventory[0] == Evaluated(replace(C1, value=other_digits), "sourced", None)
 
 
 def test_operation_with_no_output_rule():
@@ -333,20 +343,12 @@ def test_result_must_read_as_a_number():
         "6.2\n",
         "1234567890123456",
         "6.2000000000000",
+        "\u0666.\u0662",
+        "\uff16.\uff12",
+        "\u09ea",
+        "6.\u0662",
     ):
         _claim(replace(P1, result=result), "unresolved", "not_numeric", others=(C1,))
-
-
-def test_result_with_non_ascii_digits_reads_as_its_ascii_form():
-    for ascii_result, non_ascii_result in (("6.2", "٦.٢"), ("6.2", "６.２"), ("4", "৪")):
-        operand = replace(C1, value=ascii_result)
-        resolver = _wrong_row(value=ascii_result)
-        ascii_sheet = _sheet(operand, replace(P1, result=ascii_result))
-        non_ascii_sheet = _sheet(operand, replace(P1, result=non_ascii_result))
-        expected = evaluate(ascii_sheet, TEST_POLICY, SIGNER, resolver)[-1]
-        actual = evaluate(non_ascii_sheet, TEST_POLICY, SIGNER, resolver)[-1]
-        assert (actual.status, actual.reason) == (expected.status, expected.reason)
-        assert (actual.status, actual.reason) != ("unresolved", "not_numeric")
 
 
 def _q(operands, periods, result):
