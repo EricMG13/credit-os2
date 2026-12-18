@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import time
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -519,3 +520,96 @@ def test_a_float_percent_is_a_type_error(store, spend):
             spend.admin_settle(db, hold_id, 10.0, actor_id=9, reason=REASON, now=JAN10)
         assert _admin_rows(db) == []
         assert _hold_row(db, hold_id)[0] == "unknown"
+
+
+def _unknown_with_charge(db, usd, now=START):
+    """A typed unknown hold of 16.00 with one non-late readable charge of `usd`, if given."""
+    session = chat.new_session(db, 1, MODEL, context_bytes=0, now=START).id
+    hold_id, _ = _ended(db, session, "unknown", now=now)
+    if usd is not None:
+        _typed_charge(db, session, hold_id, "typed", usd)
+    return hold_id
+
+
+def _too_many(percent):
+    return (
+        {"percent": Decimal(percent)},
+        ValueError,
+        r"The percent takes at most two decimal places\.",
+    )
+
+
+REFUSED = [
+    _too_many("10.000"),
+    _too_many("100.0000"),
+    _too_many("6.255"),
+    ({"percent": Decimal("1E+6")}, ValueError, r"The percent is too large\."),
+    ({"percent": Decimal("1E+4400")}, ValueError, r"The percent is too large\."),
+    ({"percent": Decimal("1E+1000000")}, ValueError, r"The percent is too large\."),
+    ({"reason": "a\x00b"}, ValueError, r"A reason is required to settle a hold\."),
+    ({"reason": " "}, ValueError, r"A reason is required to settle a hold\."),
+    ({"hold_id": "1"}, TypeError, r"The hold and actor ids must be integers\."),
+    ({"actor_id": 1.0}, TypeError, r"The hold and actor ids must be integers\."),
+    ({"percent": 10.0}, TypeError, r"The percent must be a Decimal\."),
+    ({"percent": Decimal(0)}, ValueError, r"The percent must be above zero\."),
+    ({"hold_id": 9999}, chat.Missing, r"Hold not found\."),
+    (
+        {"percent": Decimal("6.25"), "charge": "1.0001"},
+        ValueError,
+        r"The percent is below the charges seen\.",
+    ),
+]
+
+
+@pytest.mark.parametrize(("over", "error", "text"), REFUSED)
+def test_a_refused_settlement_writes_nothing(store, spend, over, error, text):
+    with store.write() as db:
+        hold_id = _unknown_with_charge(db, over.get("charge", "1.00"))
+        given = {"hold_id": hold_id, "percent": Decimal(10), "actor_id": 9, "reason": REASON}
+        given |= {key: value for key, value in over.items() if key != "charge"}
+        started = time.perf_counter()
+        with pytest.raises(error, match=rf"^{text}$"):
+            spend.admin_settle(db, given.pop("hold_id"), given.pop("percent"), now=JAN10, **given)
+        if over.get("percent") == Decimal("1E+1000000"):
+            assert time.perf_counter() - started < 1
+        assert _admin_rows(db) == []
+        assert _hold_row(db, hold_id) == ("unknown", None, None)
+
+
+@pytest.mark.parametrize(
+    ("charge", "percent", "text"),
+    [
+        (None, "1", "0.16"),
+        (None, "0.50", "0.08"),
+        ("1.00", "1E+2", "16.00"),
+        ("1.00", "999999.99", "159999.9984"),
+        ("1.0001", "6.26", "1.0016"),
+        ("1.00", "10", "1.60"),
+    ],
+)
+def test_a_settled_amount_is_exact_with_two_places_at_least(store, spend, charge, percent, text):
+    with store.write() as db:
+        hold_id = _unknown_with_charge(db, charge)
+        assert _settle(spend, db, hold_id, percent).settled_usd == Decimal(text)
+        (held,) = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        (written,) = db.execute("SELECT usd FROM admin_settlements").fetchone()
+        assert (held, written) == (text, text)
+
+
+def test_unknown_hold_at_is_the_message_time(store, spend):
+    with store.write() as db:
+        hold_id = _unknown_with_charge(db, "1.00", now=JAN20)
+        (unknown,) = spend.unknown_holds(db)
+        (created,) = db.execute(
+            "SELECT created_at FROM messages WHERE hold_id = ?", (hold_id,)
+        ).fetchone()
+        assert unknown.at == created == "2026-01-20T09:00:00+00:00"
+
+
+def test_the_fallbacks_of_cumulative_and_a_small_hold(store, spend):
+    cheap = Spend(call=lambda _model: Decimal("0.10"))
+    with store.write() as db:
+        assert spend.cumulative(db, _unknown_with_charge(db, "0.50")) == Decimal("0.50")
+        cheap.set_settings(db, 2, 1, actor_id=7, now=START)
+        _reserve(db, cheap)
+        assert cheap.month_total(db, 1, JAN) == Decimal("16.20")
