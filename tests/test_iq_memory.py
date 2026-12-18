@@ -399,3 +399,26 @@ def test_invalid_ids_and_revisions_cannot_alias_valid_rows(db: sqlite3.Connectio
         _check_conflict(stale.value, row.id, 1, "active")
         assert not db.in_transaction
     assert memory.listing(db, 1) == (row,)
+
+
+def test_sql_constants_keep_their_wording() -> None:
+    assert memory._CURRENT_ROW == (
+        "SELECT memory_id, owner_id, label, text, state, rev, written_in_session, created_at, "
+        "changed_at FROM memory_revs WHERE memory_id = ? AND owner_id = ? ORDER BY rev DESC "
+        "LIMIT 1"
+    )
+    assert memory._LIST_ROWS == (
+        "\nWITH latest AS (\n    SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE "
+        "owner_id = ? GROUP BY memory_id\n), active AS (\n    SELECT memory_revs.* FROM "
+        "memory_revs JOIN latest USING (memory_id, rev)\n    WHERE memory_revs.state = "
+        "'active'\n)\nSELECT memory_id, owner_id, label, text, state, rev, "
+        "written_in_session, created_at, changed_at FROM active WHERE (? OR label = 'public') "
+        "ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = "
+        "1)"
+    )
+    assert memory._PRIVATE_PART == (
+        "\nWITH latest AS (\n    SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE "
+        "owner_id = ? GROUP BY memory_id\n), active AS (\n    SELECT memory_revs.* FROM "
+        "memory_revs JOIN latest USING (memory_id, rev)\n    WHERE memory_revs.state = "
+        "'active'\n)\nSELECT 1 FROM active WHERE label = 'private' LIMIT 1"
+    )

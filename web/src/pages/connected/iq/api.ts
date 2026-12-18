@@ -58,8 +58,7 @@ export type MarksReply = {
 
 type TopicRevision = { id: number; rev: number };
 type AdminInput = { kind: InputKind } & (
-  | (PublishedInput & { state: "published" })
-  | (WithdrawnInput & { state: "withdrawn" })
+  (PublishedInput & { state: "published" }) | (WithdrawnInput & { state: "withdrawn" })
 );
 export type UnmatchedReply = {
   topics: (TopicRevision & { key: string; inputs: AdminInput[] })[];
@@ -194,8 +193,7 @@ type WithdrawBody = { rev: number; reason?: string; run?: string };
 
 export async function withdrawInput(
   ...[id, body]:
-    | [id: number, body: WithdrawBody]
-    | [id: InputId, body: WithdrawBody & { run: string }]
+    [id: number, body: WithdrawBody] | [id: InputId, body: WithdrawBody & { run: string }]
 ) {
   if (typeof id === "string" && !body.run) {
     throw new Error("A run is required to withdraw a private Reviewed mark.");

@@ -24,7 +24,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot
 
-from . import admission
+from . import admission, market
 
 PREFIX = "/connected/iq"
 MAX_BODY = 16 * 1024
@@ -61,6 +61,7 @@ class Deps:
     store: iq_store.Store
     layout: Layout
     accounts: Path
+    desk: market.Desk | None
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ class _View:
 
 
 def is_iq_path(path: str) -> bool:
-    return path == PREFIX or path.startswith(PREFIX + "/")
+    return path.startswith(PREFIX + "/")
 
 
 def _now() -> datetime:
