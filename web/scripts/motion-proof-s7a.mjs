@@ -254,8 +254,10 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  const cdp = rate === 1 ? null : await page.context().newCDPSession(page);
+  let cdp = null;
+  let bodyFailed = false;
   try {
+    if (rate !== 1) cdp = await page.context().newCDPSession(page);
     if (cdp) {
       await cdp.send("Animation.enable");
       await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
@@ -294,12 +296,25 @@ async function closeDrawer({
       path: reading.frames,
       diagnostics: await diagnostics(page),
     };
+  } catch (error) {
+    bodyFailed = true;
+    throw error;
   } finally {
+    let restoreError = null;
     try {
       if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
-    } finally {
+    } catch (error) {
+      restoreError = error;
+    }
+    try {
       if (cdp) await cdp.detach();
+    } finally {
       await original.dispose();
+    }
+    if (restoreError) {
+      // A restore failure must not replace the assertion that is already failing.
+      if (!bodyFailed) throw restoreError;
+      console.error("S7a playback-rate restore failed after a failure:", restoreError);
     }
   }
 }
