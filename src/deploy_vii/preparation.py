@@ -484,6 +484,8 @@ def pdf_content(raw: bytes) -> Extraction:
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
         pages = list(reader.pages)
+        if len(pages) > pdf_text.MAX_PDF_PAGES:
+            raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
     except (AttributeError, DependencyError, NotImplementedError) as error:
@@ -550,9 +552,18 @@ def _ocr_page_result(
     return f"{text}\n\n[{note}]\n{md}", None, len(md)
 
 
+def _within_text_limit(total_chars: int, text: str) -> int:
+    """The running extracted character count with `text` added; refused past the shared limit."""
+    total_chars += len(text)
+    if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+        raise ValueError("extracted PDF text exceeds limit")
+    return total_chars
+
+
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
     spans: list[Span] = []
     coverage: list[Coverage] = []
+    total_chars = 0
     for index, page in enumerate(pages, 1):
         locator = f"page:{index}"
         try:
@@ -596,6 +607,7 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
                 text = f"{text}\n\n{OCR_ADDED_HEADER}\n{added}"
             note = limitation if note is None else f"{limitation}; {note}"
         if text.strip():
+            total_chars = _within_text_limit(total_chars, text)
             spans.append(Span(locator=locator, text=text))
             coverage.append(Coverage(locator=locator, status="retained", limitation=note))
             continue
@@ -604,6 +616,7 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             spans.append(Span(locator=locator, text=text))
             coverage.append(Coverage(locator=locator, status="empty", limitation=limitation))
         else:
+            total_chars = _within_text_limit(total_chars, kept)
             spans.append(Span(locator=locator, text=kept))
             coverage.append(Coverage(locator=locator, status="retained", limitation=limitation))
     notices = []
