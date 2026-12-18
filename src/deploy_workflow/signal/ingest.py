@@ -74,11 +74,11 @@ class _Plan:
 
 
 def _is_due(db: sqlite3.Connection, source_id: int, now: datetime) -> bool:
-    previous = last_check(db, source_id)
+    # checks dated ahead of now are a wrong clock's: ignored, so a source with only those is due
+    previous = last_check(db, source_id, as_of=now)
     if previous is None:
         return True
-    last = datetime.fromisoformat(previous["at"])
-    return last > now or last <= now - MIN_INTERVAL  # a check dated ahead of now is a wrong clock
+    return datetime.fromisoformat(previous["at"]) <= now - MIN_INTERVAL
 
 
 def _match_new(db: sqlite3.Connection, source_id: int, link: str) -> None:
@@ -115,7 +115,7 @@ def _store_entries(
 
 
 def _check_source(db: sqlite3.Connection, source: sqlite3.Row, now: datetime, plan: _Plan) -> Check:
-    previous = last_check(db, source["id"])
+    previous = last_check(db, source["id"], as_of=now)
     # the pair fetch will really send decides "unconditional", the 304 fallback and the error Check
     etag, modified = fetch.sendable(
         previous["etag"] if previous else None, previous["modified"] if previous else None
@@ -188,7 +188,7 @@ def import_feed_bytes(
         )
         logos.note_declared(db, source_id, parsed.image)
         new, folded, rest = _store_entries(db, source_id, entries, now)
-        previous = last_check(db, source_id)
+        previous = last_check(db, source_id, as_of=now)
         etag = previous["etag"] if previous else None
         modified = previous["modified"] if previous else None
         reason = (
@@ -274,7 +274,7 @@ def run_due(
             check = _check_source(db, source, now, plan)
         except Exception as error:
             log.exception("unexpected error checking source %s", source["id"])
-            previous = last_check(db, source["id"])
+            previous = last_check(db, source["id"], as_of=now)
             check = Check(
                 now,
                 False,
