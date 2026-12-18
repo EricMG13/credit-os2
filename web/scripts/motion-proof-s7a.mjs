@@ -87,12 +87,15 @@ async function backdropPress(page, dialog) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function armExit(dialog) {
-  await dialog.evaluate((node) => {
+// The slowdown is done in the page: CDP Animation.setPlaybackRate did not reach these CSS
+// animations in headless Chromium (measured: getAnimations() kept playbackRate 1 and real time).
+async function armExit(dialog, rate = 1) {
+  await dialog.evaluate((node, rate) => {
     const modal = node.parentElement;
     const overlay = modal.parentElement;
     const start = node.getBoundingClientRect().x;
     const frames = [];
+    let slowed = false;
     const committed = () =>
       !node.isConnected ||
       overlay.hasAttribute("data-exiting") ||
@@ -107,6 +110,20 @@ async function armExit(dialog) {
               if (performance.now() - began < 2500) requestAnimationFrame(capture);
               return;
             }
+            if (!slowed) {
+              slowed = true;
+              // Only animations running at the first committed frame are slowed; none are
+              // expected to start later in the same exit.
+              if (rate !== 1) {
+                for (const animation of document.getAnimations()) {
+                  const target = animation.effect?.target;
+                  if (!target || (target !== overlay && !overlay.contains(target))) continue;
+                  if (animation.playState !== "running") continue;
+                  if (animation.updatePlaybackRate) animation.updatePlaybackRate(rate);
+                  else animation.playbackRate = rate;
+                }
+              }
+            }
             overlay.dataset.sceneState = "closed";
             const connected = node.isConnected;
             frames.push({
@@ -114,6 +131,13 @@ async function armExit(dialog) {
               x: connected ? node.getBoundingClientRect().x : null,
               cssSlide: connected && modal.classList.contains("animate-out"),
               framed: document.documentElement.dataset.csDrawer === "true",
+              rate:
+                document
+                  .getAnimations()
+                  .find(
+                    (animation) =>
+                      animation.playState === "running" && animation.effect?.target === modal,
+                  )?.playbackRate ?? null,
             });
             if (connected && frames.length < 90 && performance.now() - began < 2500)
               requestAnimationFrame(capture);
@@ -125,7 +149,7 @@ async function armExit(dialog) {
         (probe) => ({ probe, frames, start }),
         (error) => ({ error: String(error) }),
       );
-  });
+  }, rate);
 }
 
 function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
@@ -171,6 +195,10 @@ function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
     assert.ok(
       travel.every(({ cssSlide }) => cssSlide),
       name + " slowed exit must be the CSS slide",
+    );
+    assert.ok(
+      frames.some(({ rate: applied }) => applied === rate),
+      name + " exit was not slowed",
     );
   }
   const limit =
@@ -254,15 +282,8 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  let cdp = null;
-  let bodyFailed = false;
+  await armExit(dialog, rate);
   try {
-    if (rate !== 1) cdp = await page.context().newCDPSession(page);
-    if (cdp) {
-      await cdp.send("Animation.enable");
-      await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
-    }
-    await armExit(dialog);
     if (outside) await backdropPress(page, dialog);
     else await page.keyboard.press("Escape");
     if (report) {
@@ -296,26 +317,8 @@ async function closeDrawer({
       path: reading.frames,
       diagnostics: await diagnostics(page),
     };
-  } catch (error) {
-    bodyFailed = true;
-    throw error;
   } finally {
-    let restoreError = null;
-    try {
-      if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
-    } catch (error) {
-      restoreError = error;
-    }
-    try {
-      if (cdp) await cdp.detach();
-    } finally {
-      await original.dispose();
-    }
-    if (restoreError) {
-      // A restore failure must not replace the assertion that is already failing.
-      if (!bodyFailed) throw restoreError;
-      console.error("S7a playback-rate restore failed after a failure:", restoreError);
-    }
+    await original.dispose();
   }
 }
 
