@@ -65,6 +65,7 @@ from deploy_workflow.library_index import (
     Library,
     Refused,
     read_pinned,
+    without_reader_lead,
 )
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.run_events import read_events
@@ -491,11 +492,6 @@ def cp8_verdicts(
     return verdicts, None
 
 
-def _without_reader_lead(text: str) -> str:
-    lead, _, body = text.partition("\n")
-    return body.lstrip() if lead.startswith("Lead: ") and body.strip() else text
-
-
 def _usable(store: dict[str, Any], run: dict[str, Any], code: str) -> bool:
     """Whether the module's designated output can lead, as the Overview's lead selector
     judges it (`web/src/pages/connected/reportView.ts`): it has a `### Bottom line` under
@@ -521,7 +517,7 @@ def _usable(store: dict[str, Any], run: dict[str, Any], code: str) -> bool:
     if h3[0] is not bottom:
         return output.get("state", {}).get("established") is not False
     text = next((b for b in bottom["blocks"] if b["type"] == "text"), None)
-    return text is None or not _without_reader_lead(text["text"]).startswith("Not assessable:")
+    return text is None or not without_reader_lead(text["text"]).startswith("Not assessable:")
 
 
 def changes_data(workspace: Path, store: dict[str, Any], library: Library) -> None:
@@ -1303,7 +1299,10 @@ def _blocked_output(output: dict[str, Any], sections: list[dict[str, Any]]) -> b
         if section["level"] == 3 and section["blocks"]:
             if parent == "Findings" and section["heading"] == "Bottom line":
                 paragraph = next((b for b in section["blocks"] if b["type"] == "text"), None)
-                return bool(paragraph and paragraph["text"].startswith("Not assessable:"))
+                return bool(
+                    paragraph
+                    and without_reader_lead(paragraph["text"]).startswith("Not assessable:")
+                )
             break
     return False
 
