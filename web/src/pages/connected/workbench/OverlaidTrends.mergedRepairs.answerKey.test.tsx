@@ -112,8 +112,9 @@ const cellUnder = (table: HTMLElement, row: HTMLElement, header: string) => {
     .map((h) => h.textContent);
   const col = headers.indexOf(header);
   expect(col).toBeGreaterThan(0);
-  // The row header is the first column; every other column is a cell.
-  const found = within(row).getAllByRole("cell")[col - 1];
+  // The row headers (Issuer, Metric) are the leading columns; every other column is a cell.
+  const rowHeaders = within(row).getAllByRole("rowheader").length;
+  const found = within(row).getAllByRole("cell")[col - rowHeaders];
   expect(found).toBeDefined();
   return found as HTMLElement;
 };
@@ -180,7 +181,10 @@ it("W1/PR-12 empty selection: USD and EUR cohorts are refused on one raw axis, t
   });
   const region = await chartRegion();
   const chart = within(region);
-  expect(await chart.findByText(/Mixed units\. See Table\./)).toBeVisible();
+  // With no issuer selected the figure draws nothing (it asks for issuers), so no USD/EUR cohort
+  // can reach one raw axis; the Table below keeps each unit.
+  expect(await chart.findByText("Choose issuers to plot.")).toBeVisible();
+  expect(region).not.toHaveTextContent("€");
   expect(chart.queryByRole("img", { name: /Revenue.*chart$/ })).toBeNull();
   expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
   await expectCohortsKeepTheirOwnUnitAndPeriod();
@@ -197,8 +201,10 @@ it("W1/PR-12 combined revenue-and-margin template, empty selection: refused on o
     expect(reqs.at(-1)?.entities).toEqual([]);
     expect(reqs.at(-1)?.metrics).toEqual(["revenue", "ebitda_margin"]);
   });
-  const chart = within(await chartRegion());
-  expect(await chart.findByText(/Mixed units\. See Table\./)).toBeVisible();
+  const region = await chartRegion();
+  const chart = within(region);
+  expect(await chart.findByText("Choose issuers to plot.")).toBeVisible();
+  expect(region).not.toHaveTextContent("€");
   expect(chart.queryAllByTestId("cohort-iqr-band")).toHaveLength(0);
   await expectCohortsKeepTheirOwnUnitAndPeriod();
 }, 15_000);
