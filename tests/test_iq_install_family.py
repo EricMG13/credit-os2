@@ -8,7 +8,6 @@ from contextlib import closing
 import pytest
 from iq_install_fixtures import (
     CHAT_SHA256,
-    OTHER_DDL,
     PROBE_BACKUP,
     PROBE_DDL,
     PROBE_HASH_KEY,
@@ -19,6 +18,7 @@ from iq_install_fixtures import (
     hand_install_other,
     hand_install_probe,
     make_slice_0,
+    other,
     probe,
     sql,
 )
@@ -344,7 +344,7 @@ def test_another_family_beside_the_probe_is_out_of_scope(install, live):
     hand_install_other(live)
 
     assert _check(install, live, probe()) is True
-    assert _check(install, live, install.Family(name="other", version=1, ddl=OTHER_DDL)) is True
+    assert _check(install, live, other()) is True
 
 
 @pytest.mark.parametrize(

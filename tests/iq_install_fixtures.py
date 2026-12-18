@@ -71,7 +71,7 @@ def make_slice_0(folder: Path) -> Path:
 
 
 def sql(live: Path, *statements: str) -> None:
-    """Raw SQL on the file, committed, never checkpointing a WAL it did not make."""
+    """Raw SQL on the file, committed; as the last closer it checkpoints a WAL and removes it."""
     with closing(sqlite3.connect(live)) as db, db:
         for statement in statements:
             db.execute(statement)
