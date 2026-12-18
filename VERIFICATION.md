@@ -222,6 +222,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - task=BACKEND-P-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
 - task=BACKEND-FIX1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
 - **Not verified:** the full suite (weekly run); Codex and Gemini review seats; Impeccable (not installed; DESIGN.md critiques instead); Edge and branded Chrome for several proof-script changes; the #1022 backend ledger lines (not returned); `market.due` with a future-dated check (end batch).
+## 2026-12-18 — Main checks green on hosted runners (#1019, head `9c93809d2`, base `911851027`, D1497/D1503/D1506)
+
+- **Scope:** test-only repairs of seven stale checks on `main` (class check reads `front-assets`; Review Edit count 6; E-RN-01 reports stub; D1020 key fixture runs are Delivered (D1503); proof expects U-15 designations and the U-14 screener row header (D1506); audit-time msal manifest). No production code.
+- **Evidence:** on `0943fefa` (GitHub-hosted) web shards 1-2, static checks, ruff/mypy gate, gitleaks and audits passed. On `9c93809d` the `gcp-ci` runners failed browser installs (no passwordless sudo) and timed out web shard 1; not a code failure. Locally (Claude cloud) the three web files (35/35), `classes.test.mjs` (23/23) and the msal fixture test passed.
+- task=mcg-1-3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=n/a
+- task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
 
 ## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
 
