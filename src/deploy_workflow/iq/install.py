@@ -309,8 +309,6 @@ class Family:
         _check_form(self.name, self.version, self.ddl)
         schema = _schema_of(self.ddl)
         _check_names(schema)
-        if not any(kind == "table" for kind, _ in schema):
-            raise ValueError("A family needs at least one table.")
         derived = {
             "backup": f"{store.FILE}.before-{self.name}-{self.version}",
             "version_key": f"{self.name}_schema_version",
