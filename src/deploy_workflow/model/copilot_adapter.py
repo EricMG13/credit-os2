@@ -230,6 +230,10 @@ class _SdkClient:
         return [m.to_dict() for m in await self._client.list_models()]
 
     async def create_session(self, **options: Any) -> SessionLike:
+        session: SessionLike = await self._client.create_session(**self._session_options(options))
+        return session
+
+    def _session_options(self, options: dict[str, Any]) -> dict[str, Any]:
         options["tools"] = [self._sdk_tool(t) for t in options["tools"]]
         decide = options["on_permission_request"]
 
@@ -241,8 +245,7 @@ class _SdkClient:
             return self._reject(feedback="this session offers no permission-gated tool")
 
         options["on_permission_request"] = permission
-        session: SessionLike = await self._client.create_session(**options)
-        return session
+        return options
 
     async def context_tier(self, session: Any, /) -> str | None:
         """The context tier the runtime reports for ``session`` ("default", "long_context") or
