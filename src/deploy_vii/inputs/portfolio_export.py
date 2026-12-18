@@ -2036,7 +2036,13 @@ def _named_largest(
             findings.add(file, issuer.where, issuer.cell, f"the summary {problem}", "share")
     sector = claims.get("largest_sector")
     ranked = _sectors_ranked(found)
-    if sector is not None and sector.name and ranked and folded(ranked[0]) != folded(sector.name):
+    if (
+        sector is not None
+        and sector.name
+        and found.value  # unpriced: no sector has a share to be the largest
+        and ranked
+        and folded(ranked[0]) != folded(sector.name)
+    ):
         top = ranked[0]
         problem = (
             f"the summary names {sector.name} as the largest sector; in the holdings it is "
