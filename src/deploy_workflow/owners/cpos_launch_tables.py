@@ -2225,6 +2225,77 @@ def _coverage_period_issues(
     return issues
 
 
+def _fiscal_year_end_issues(
+    periods: dict[str, str], values: dict[str, dict[str, str]]
+) -> list[str]:
+    """A fiscal year's `fiscal year end` is the Period table's End for it; a gap is allowed. A
+    period whose `period end date` already disagrees is reported by `_coverage_period_issues`."""
+    return [
+        f"`{period}` fiscal year end must equal the Period table's `{end}`"
+        for period, end in periods.items()
+        if values.get(period, {}).get("period kind") == "FY"
+        and values[period].get("period end date") == end
+        and _iso_date(stated := values[period].get("fiscal year end", ""))
+        and stated != end
+    ]
+
+
+# Coverage amount field -> (table heading, its row or column label, whether the label is a row
+# of period columns). Only amounts with exactly one counterpart; ratios, signed flows (capex,
+# working capital) and adjusted measures are not tied.
+_COVERAGE_TIES = {
+    "revenue": ("Chart data: revenue and EBITDA", "Revenue", False),
+    "EBITDA reported": ("T4.4 Income statement", "EBITDA (Reported)", True),
+    "FCF": (BRIDGE_TABLE, "Free Cash Flow", True),
+    "total debt": ("T4.6 Balance sheet", "Total Debt", True),
+    "cash": ("T4.6 Balance sheet", "Cash & Equivalents", True),
+    "net debt": (NET_DEBT_HEADING, "Net debt", False),
+}
+
+
+def _tied_cell(text: str, tie: tuple[str, str, bool], period: str) -> tuple[str, str] | None:
+    """The one (figure, unit) the handoff's own table writes for the period, else None."""
+    heading, label, by_line = tie
+    table = heading_table(text, heading)
+    if isinstance(table, str):
+        return None
+    header, rows = table
+    unit_at = next((at for at, name in enumerate(header) if name.endswith("nit")), None)
+    if unit_at is None or header.count(period if by_line else label) != 1:
+        return None
+    column = header.index(period if by_line else label)
+    key = label if by_line else period
+    found = [r for r in rows if len(r) == len(header) and r[0] == key]
+    return (found[0][column], found[0][unit_at]) if len(found) == 1 else None
+
+
+def _coverage_tie_issues(text: str, rows: list[list[str]]) -> list[str]:
+    """A Coverage amount that differs from the same handoff's own table for the same period, in
+    the same currency and scale (US$m = USD millions; thousands rescaled). Gaps and cells in
+    another currency, a mixed or unreadable unit, or a repeated row are not compared."""
+    seen = Counter((row[0], row[1]) for row in rows)
+    issues = []
+    for field, period, value, unit, _ in rows:
+        tie = _COVERAGE_TIES.get(field)
+        if tie is None or seen[field, period] != 1:
+            continue
+        written = _bridge_number(value)
+        cell = _tied_cell(text, tie, period)
+        if written is None or cell is None:
+            continue
+        scale = 1 if cell[1] == unit else _bridge_scale([cell[1]], unit)
+        table_figure = _bridge_number(cell[0])
+        if scale is None or table_figure is None:
+            continue
+        expected = table_figure.scaleb(-3) if scale == 1000 else table_figure
+        if written != expected:
+            issues.append(
+                f"`{field}` {period} is `{value}` but the handoff's `{tie[0]}` writes "
+                f"`{cell[0]}` {cell[1]}; make them equal, or state a gap"
+            )
+    return issues
+
+
 def _coverage_findings(text: str) -> list[str]:
     in_comment = False
     visible = []
@@ -3075,6 +3146,8 @@ def _coverage_details(
     by_period, issues = _coverage_rows(rows, fields, money)
     if module == "CP-1":
         issues += _coverage_period_issues(periods, by_period)
+        issues += _fiscal_year_end_issues(periods, by_period)
+        issues += _coverage_tie_issues(text, rows)
     if module == "CP-2G":
         period_issues = _forecast_coverage_period_issues(text, by_period)
         issues += period_issues or _forecast_coverage_ratio_issues(text, rows)
