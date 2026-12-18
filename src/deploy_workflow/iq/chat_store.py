@@ -22,10 +22,8 @@ class ChatStore:
         self._path = folder / store.FILE
         install.ensure(folder, CHAT, copy=chat_backup.verified_copy)
 
-    def _db(
-        self, mode: Literal["ro", "rw"] = "rw", *, preserve_wal: bool = False
-    ) -> AbstractContextManager[sqlite3.Connection]:
-        return install.connect(self._path, mode, preserve_wal=preserve_wal)
+    def _db(self, mode: Literal["ro", "rw"] = "rw") -> AbstractContextManager[sqlite3.Connection]:
+        return install.connect(self._path, mode)
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
