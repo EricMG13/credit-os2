@@ -1609,13 +1609,20 @@ def record_check(db: sqlite3.Connection, source_id: int, check: Check) -> None:
                 ),
             )
     except sqlite3.IntegrityError as exc:
-        raise Missing(f"no source with id {source_id}") from exc
+        if db.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone() is None:
+            raise Missing(f"no source with id {source_id}") from exc
+        raise  # the source is there: this is a real constraint failure, not a removal
 
 
-def last_check(db: sqlite3.Connection, source_id: int) -> sqlite3.Row | None:
+def last_check(
+    db: sqlite3.Connection, source_id: int, *, as_of: datetime | None = None
+) -> sqlite3.Row | None:
+    """The source's newest check; with `as_of`, the newest made at or before it (a check dated
+    ahead of a corrected clock is not the last one)."""
     row: sqlite3.Row | None = db.execute(
-        "SELECT * FROM source_checks WHERE source_id=? ORDER BY at DESC, id DESC LIMIT 1",
-        (source_id,),
+        "SELECT * FROM source_checks WHERE source_id=:id AND (:as_of IS NULL OR at <= :as_of)"
+        " ORDER BY at DESC, id DESC LIMIT 1",
+        {"id": source_id, "as_of": None if as_of is None else _utc_text(as_of)},
     ).fetchone()
     return row
 

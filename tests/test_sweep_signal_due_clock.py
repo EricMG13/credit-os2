@@ -22,4 +22,5 @@ def test_a_source_checked_under_a_clock_that_ran_ahead_is_due_again(tmp_path: Pa
 
     run_due(db, datetime(2027, 6, 1, tzinfo=UTC), fetch)  # the clock ran ahead
     run_due(db, datetime(2026, 12, 19, tzinfo=UTC), fetch)  # and was corrected a day later
-    assert len(calls) == 2
+    run_due(db, datetime(2026, 12, 19, 0, 1, tzinfo=UTC), fetch)
+    assert len(calls) == 2  # MIN_INTERVAL honoured; candidate gives 3

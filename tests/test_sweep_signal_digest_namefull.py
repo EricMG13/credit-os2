@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 import signal_ai_fakes as fakes
 from signal_app import Live
 from test_signal_settings import COOKIES, cookie, rows, seed_story
@@ -14,10 +15,15 @@ from test_signal_settings import COOKIES, cookie, rows, seed_story
 from deploy_workflow.signal import ai_ledger, ai_run, api_settings, store
 from deploy_workflow.signal.service import Loop
 
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)  # mid-day: the quota day cannot roll over mid-test
 
-def test_name_quota_spent_answers_the_tomorrow_sentence(tmp_path: Path) -> None:
+
+def test_name_quota_spent_answers_the_tomorrow_sentence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_settings, "_now", lambda: NOW)  # the endpoint clock
     db = store.open_db(tmp_path)
-    now = datetime.now(UTC)
+    now = NOW
     ai_ledger.set_cap(db, Decimal(15), now)
     ai_ledger.set_digests_per_name(db, 1, now)
     db.close()
@@ -33,7 +39,7 @@ def test_name_quota_spent_answers_the_tomorrow_sentence(tmp_path: Path) -> None:
         lines = text.splitlines()[2:-1]
         return fakes.ok(fakes.labels_reply([fakes.label(int(json.loads(x)["id"])) for x in lines]))
 
-    setup = fakes.setup(tmp_path / "s", fakes.FakeModel(answer=answer))
+    setup = fakes.setup(tmp_path / "s", fakes.FakeModel(answer=answer), clock=NOW)
     loop = Loop(tmp_path, ai=setup)
     with Live(tmp_path, loop=loop, signed_in=True) as svc:
         COOKIES.clear()
@@ -51,7 +57,7 @@ def test_name_quota_spent_answers_the_tomorrow_sentence(tmp_path: Path) -> None:
         first = svc.call("POST", "/api/digests/1/run", cookie=cookie("Mara L"))[2]
         assert first["message"] == api_settings.QUEUED
         pass_db = store.open_db(tmp_path)  # the digest pass alone: no feed is fetched
-        ai_run.digest_pass(pass_db, datetime.now(UTC), setup)
+        ai_run.digest_pass(pass_db, NOW, setup)
         pass_db.close()
         assert rows(tmp_path, "select count(*) from digest_runs where outcome='written'")[0][0] == 1
         status, _, second = svc.call("POST", "/api/digests/2/run", cookie=cookie("Mara L"))
