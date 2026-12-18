@@ -227,17 +227,27 @@ def _gross(floating: Value, floor_bp: Decimal | None, shock_bp: Decimal) -> Valu
     return _known(floating.amount * shock_bp / 10000)
 
 
-def _rate_shock(  # noqa: PLR0913 -- the shock and the seven sensitivity operands it reads
-    shock_bp: Decimal,
-    *,
-    floating: Value,
-    floor_bp: Decimal | None,
-    hedge: Value,
-    interest: Value,
-    ebitda: Value,
-    fcf: Value,
-    cov_base: Value,
-) -> RateShock:
+@dataclass(frozen=True)
+class _RateOperands:
+    """The sensitivity operands every rate shock reads."""
+
+    floating: Value
+    floor_bp: Decimal | None
+    hedge: Value
+    interest: Value
+    ebitda: Value
+    fcf: Value
+    cov_base: Value
+
+
+def _rate_shock(shock_bp: Decimal, operands: _RateOperands) -> RateShock:
+    floating, floor_bp, hedge = operands.floating, operands.floor_bp, operands.hedge
+    interest, ebitda, fcf, cov_base = (
+        operands.interest,
+        operands.ebitda,
+        operands.fcf,
+        operands.cov_base,
+    )
     gross = _gross(floating, floor_bp, shock_bp)
     interest_after = _combine(gross, interest, lambda g, i: i + g)
     cov_after = _ratio(ebitda, interest_after, "interest after the shock")
@@ -305,19 +315,16 @@ def derive_sensitivity(
             foreign_debt = _missing(_NO_BALANCE)
         else:
             foreign_debt = _known(balance if op.debt_foreign else Decimal(0))
-        rate = tuple(
-            _rate_shock(
-                k,
-                floating=floating,
-                floor_bp=op.floor_bp,
-                hedge=hedge,
-                interest=interest,
-                ebitda=ebitda,
-                fcf=fcf,
-                cov_base=cov_base,
-            )
-            for k in rate_shocks_bp
+        rate_operands = _RateOperands(
+            floating=floating,
+            floor_bp=op.floor_bp,
+            hedge=hedge,
+            interest=interest,
+            ebitda=ebitda,
+            fcf=fcf,
+            cov_base=cov_base,
         )
+        rate = tuple(_rate_shock(k, rate_operands) for k in rate_shocks_bp)
         fx = tuple(
             _fx_shock(
                 m,
