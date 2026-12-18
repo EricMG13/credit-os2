@@ -564,7 +564,7 @@ def test_the_recheck_accepts_a_family_another_opener_installed(install, live, mo
     assert len(copies) == 1
     assert _snap(live, backup) == after[0]
     later = seen[seen.index("BEGIN IMMEDIATE") :]
-    assert not [s for s in later if s.lstrip().upper().startswith(("CREATE", "INSERT"))]
+    assert not [s for s in later if s.lstrip().upper().startswith(("CREATE", "INSERT", "DELETE"))]
 
 
 _RECHECK = [
@@ -680,12 +680,13 @@ def test_a_stale_backup_beside_a_wal_leaves_the_wal_alone(install, live):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege on Windows")
-def test_a_symlink_is_not_the_backup(install, live):
+@pytest.mark.parametrize("kind", ["symlink", "hardlink"])
+def test_a_symlink_is_not_the_backup(install, live, kind):
     target = install.verified_copy(live, "iq.db.before-elsewhere-1")
     backup = live.with_name(PROBE_BACKUP)
 
     def link(path):
-        backup.symlink_to(target)
+        backup.symlink_to(target) if kind == "symlink" else os.link(live, backup)
         return backup
 
     with pytest.raises(StoreError) as caught:
