@@ -16,6 +16,7 @@ import ipaddress
 import re
 import socket
 import ssl
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -24,6 +25,7 @@ from html.parser import HTMLParser
 from typing import Any, Protocol, cast
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+from deploy_workflow.html_text import _IMPLIED_END
 from deploy_workflow.research.contracts import ResearchError
 
 MAX_REDIRECTS = 3
@@ -399,7 +401,7 @@ def _page_text(headers: Mapping[str, str], body: bytes) -> str:
     unknown or non-text codec name is skipped for the next declaration."""
     names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
     content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
-    if header := _CHARSET.search(content_type):
+    if (header := _CHARSET.search(content_type)):
         names.append(header.group(1))
     for name in names:
         try:
@@ -417,15 +419,37 @@ class _VisibleText(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._open: list[tuple[str, bool]] = []  # (tag, hides what it holds)
+        self._open_names: Counter[str] = Counter()  # keeps unmatched end tags linear
+        self._hidden_depth = 0  # open elements that hide what they hold
 
-    def _hidden(self) -> bool:
-        return any(hides for _tag, hides in self._open)
+    def _pop_to(self, tag: str) -> None:
+        while True:
+            name, hides = self._open.pop()
+            self._open_names[name] -= 1
+            self._hidden_depth -= hides
+            if name == tag:
+                return
+
+    def _close_implied(self, tag: str) -> None:
+        """Pop the open elements this start tag ends by HTML's implied-end rules (the table
+        ``html_text`` uses), never through a hidden element that is not the target."""
+        closes, stops = _IMPLIED_END[tag]
+        outermost = ""
+        for name, hides in reversed(self._open):
+            if name in stops or (hides and name not in closes):
+                break
+            if name in closes:
+                outermost = name
+        if outermost:
+            self._pop_to(outermost)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _VOID_TAGS:
             if tag == "br":
                 self.parts.append("\n")
             return
+        if tag in _IMPLIED_END:
+            self._close_implied(tag)
         named = {key.lower(): value or "" for key, value in attrs}
         hides = (
             tag in _INERT_TAGS
@@ -434,6 +458,8 @@ class _VisibleText(HTMLParser):
             or bool(_HIDDEN_STYLE.search(named.get("style", "")))
         )
         self._open.append((tag, hides))
+        self._open_names[tag] += 1
+        self._hidden_depth += hides
         if tag not in _INLINE_TAGS:
             self.parts.append("\n")
 
@@ -442,15 +468,13 @@ class _VisibleText(HTMLParser):
             self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
-        for index in range(len(self._open) - 1, -1, -1):
-            if self._open[index][0] == tag:
-                del self._open[index:]
-                break
+        if self._open_names[tag]:
+            self._pop_to(tag)
         if tag not in _INLINE_TAGS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if not self._hidden():
+        if not self._hidden_depth:
             self.parts.append(data)
 
 
