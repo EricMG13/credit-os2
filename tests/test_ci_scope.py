@@ -416,7 +416,8 @@ def test_list_tests_prints_one_path_per_line(capsys):
 # Files that name a documentation path without reading the repository's copy.
 NAMES_ONLY = frozenset(
     {
-        "src/deploy_workflow/model/adapter.py",  # reads docs/rulings at run time; tests/model/test_gate.py (listed) covers every ruling
+        # reads docs/rulings at run time; tests/model/test_gate.py (listed) covers every ruling
+        "src/deploy_workflow/model/adapter.py",
         "apps/issuer-library/packaging/build.py",  # its own README.md
         "tests/test_dev_done_gate.py",  # a fixture repository's
         "tests/test_dev_ledger.py",  # a fixture repository's, and git history
@@ -438,7 +439,8 @@ def _strings(nodes):
 
 def _named_paths(node):
     """Strings a node names as a path: a constant; a call joining two or more string
-    arguments (`_read("docs", "x.md")`); or a `/` chain's string operands (`ROOT / "docs" / "x")`."""
+    arguments (`_read("docs", "x.md")`); or a `/` chain's string operands
+    (`ROOT / "docs" / "x")`."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, ast.Call):
