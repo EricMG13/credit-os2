@@ -9,7 +9,7 @@ import re
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -405,3 +405,62 @@ def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
     ):
         raise store.StoreRefused("not_this_build", not_this_build)
     return True
+
+
+def _log_failure(family: Family, error: sqlite3.Error) -> None:
+    # Only the family, the error's type and SQLite's error name: no path, SQL or message text.
+    _LOG.warning(
+        "IQ %s install failed (%s, %s)",
+        family.name,
+        type(error).__name__,
+        getattr(error, "sqlite_errorname", None),
+    )
+
+
+def _accepted(live: Path, family: Family) -> bool:
+    # Inspect beside an existing journal without replaying it on a refused open.
+    journal = any(Path(f"{live}{end}").exists() for end in ("-wal", "-shm", "-journal"))
+    try:
+        with connect(live, "ro" if journal else "rw", preserve_wal=True) as db, db:
+            db.execute("BEGIN")
+            return installed(db, live, family)
+    except sqlite3.Error as error:
+        if (getattr(error, "sqlite_errorcode", 0) & 0xFF) in store._OPEN_ERRORS:
+            raise store.StoreRefused("cannot_open", _CANNOT_OPEN) from None
+        _log_failure(family, error)
+        raise StoreError("The IQ store could not be inspected.") from None
+
+
+def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
+    try:
+        with connect(live, preserve_wal=True) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if installed(db, live, family):
+                return
+            # SQLite opens a file it cannot write as read-only, silently. A no-op write on the
+            # live connection is refused with SQLITE_READONLY before any backup is made.
+            db.execute("DELETE FROM main.meta WHERE 0")
+            # The backup reads committed rows while this transaction excludes writers.
+            backup = copy(live) if copy else verified_copy(live, family.backup)
+            if (
+                backup != live.with_name(family.backup)
+                or not backup.is_file(follow_symlinks=False)
+                or backup.samefile(live)
+            ):
+                raise CopyFailed("The IQ backup is not the family's backup.")
+            for statement in family.ddl:
+                db.execute(statement)
+            db.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                ((family.version_key, str(family.version)), (family.hash_key, family.sha256)),
+            )
+    except sqlite3.Error as error:
+        _log_failure(family, error)
+        raise StoreError(f"The IQ {family.name} schema could not be installed.") from None
+
+
+def ensure(folder: Path, family: Family, *, copy: Callable[[Path], Path] | None = None) -> None:
+    """Install the family in the folder's IQ store, or accept it as installed (IN-2)."""
+    live = folder / store.FILE
+    if not _accepted(live, family):
+        _install(live, family, copy)
