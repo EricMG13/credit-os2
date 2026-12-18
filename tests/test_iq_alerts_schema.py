@@ -447,14 +447,34 @@ def test_update_or_replace_cannot_collide(recorded_db: sqlite3.Connection) -> No
         _refused(db, sql, params)
 
 
+# The slice 5 modules, in the File map of docs/superpowers/plans/2026-12-14-iq-slice-5.md;
+# its Global constraints bar the six statements from these modules only.
+SLICE_5_MODULES = (
+    "src/deploy_workflow/iq/values.py",
+    "src/deploy_workflow/iq/feeds.py",
+    "src/deploy_workflow/iq/monitors.py",
+    "src/deploy_workflow/iq/offers.py",
+    "src/deploy_workflow/iq/alerts_schema.py",
+    "src/deploy_workflow/iq/alerts.py",
+    "src/deploy_workflow/iq/covers.py",
+    "src/deploy_workflow/iq/cover_store.py",
+    "src/deploy_workflow/iq/morning.py",
+    "react_frontend/iq_feeds.py",
+)
+# PR 5-7 is not yet merged: these two may be absent until it lands.
+HELD_MODULES = frozenset(
+    {"src/deploy_workflow/iq/covers.py", "src/deploy_workflow/iq/cover_store.py"}
+)
+
+
 @pytest.mark.usefixtures("recorded_db")
 def test_modules_hold_no_delete_replace_or_drop() -> None:
     root = Path(__file__).resolve().parents[1]
-    modules = sorted((root / "src" / "deploy_workflow" / "iq").rglob("*.py"))
+    listed = [root / name for name in SLICE_5_MODULES]
+    modules = [path for path in listed if path.is_file()]
     assert modules
-    adapter = root / "react_frontend" / "iq_feeds.py"
-    if adapter.is_file():
-        modules.append(adapter)
+    missing = {path.relative_to(root).as_posix() for path in listed if not path.is_file()}
+    assert missing <= HELD_MODULES, missing - HELD_MODULES
     prohibited = re.compile(
         r"""
         \b(?:DELETE\s+FROM|INSERT\s+OR\s+REPLACE|REPLACE\s+INTO|

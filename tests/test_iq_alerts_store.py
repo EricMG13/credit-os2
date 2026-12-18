@@ -17,8 +17,8 @@ from deploy_workflow.iq import monitors, values
 from deploy_workflow.iq.alerts_schema import create_tables
 from deploy_workflow.iq.feeds import (
     Feed,
-    Observation,
     Obligation,
+    Observation,
     ReadFailed,
     ReadOk,
     SeriesId,
@@ -35,6 +35,8 @@ def at(day, hour=0, minute=0, second=0):
     return datetime(2026, 12, day, hour, minute, second, tzinfo=UTC)
 
 
+COVER_STARTS = at(14)
+COVER_ENDS = at(21)
 T0 = at(14, 8)
 D1, D2, D3, D4, D5 = (at(day).date() for day in range(14, 19))
 
@@ -167,7 +169,7 @@ def snapshot(db):
     )
 
 
-def cover_row(db, *, recipient=2, starts=at(14), ends=at(21), scope='["id:p"]'):
+def cover_row(db, *, recipient=2, starts=COVER_STARTS, ends=COVER_ENDS, scope='["id:p"]'):
     return db.execute(
         """
         INSERT INTO covers (owner_id, cover_id, topic_ids, issuer_keys, starts, ends,
