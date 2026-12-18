@@ -284,6 +284,14 @@ def _shares_excepted(context: str) -> bool | None:
 # A bare "$" names no currency. Only a USD book reads it as its own: on any other book, a dollar
 # sign that does not say which dollar could be a US dollar amount (S11-A06).
 _BARE_DOLLAR = re.compile(r"(?<![A-Za-z$])\$")
+# Currency names and ISO codes match in any case on word boundaries ("in usd millions"). Symbol
+# prefixes ("US$", "C$") stay case-sensitive. Codes that are also ordinary words stay uppercase
+# only: CAD ("cad"), NOK and SEK ("nok", "sek"). A capitalised "Yen" is a currency unless another
+# capitalised word follows it (a surname, "Yen Nguyen"), or the follower is a scale word.
+_YEN = (
+    r"\b(?i:JPY)\b|\byen\b|\bYEN\b"
+    r"|\bYen\b(?!\s+(?!(?:Millions?|Billions?|Thousands?|Mn|Bn|M)\b)[A-Z])"
+)
 
 
 def _currency_matches(book_currency: str, text: str) -> bool:
@@ -293,29 +301,29 @@ def _currency_matches(book_currency: str, text: str) -> bool:
     declared = {
         code
         for code, pattern in (
-            ("EUR", r"€|\b(?i:euros?)\b|\bEUR\b"),
-            ("GBP", r"£|\b(?i:pounds?)\b|\bGBP\b"),
+            ("EUR", r"€|\b(?i:euros?|EUR)\b"),
+            ("GBP", r"£|\b(?i:pounds?|GBP)\b"),
             (
                 "USD",
-                r"\bUSD\b|\b(?i:U\.?S\.?\s+dollars?|United\s+States\s+dollars?)\b|\bU\.?S\.?\s?\$",
+                r"\b(?i:USD|U\.?S\.?\s+dollars?|United\s+States\s+dollars?)\b|\bU\.?S\.?\s?\$",
             ),
             ("CAD", r"\bCAD\b|\b(?i:Canadian\s+dollars?)\b|\bC(?:A)?\$"),
-            ("AUD", r"\bAUD\b|\b(?i:Australian\s+dollars?)\b|\bA\$"),
+            ("AUD", r"\b(?i:AUD|Australian\s+dollars?)\b|\bA\$"),
             # Currencies outside the five above still state a currency (ANALYTICAL-Q-013): a
             # header in one of them is never a book's own unless the book is that currency.
-            ("CHF", r"\bCHF\b|\b(?i:Swiss\s+francs?)\b"),
-            ("JPY", r"\bJPY\b|\byen\b"),
-            ("HKD", r"\bHKD\b|\bHK\$"),
+            ("CHF", r"\b(?i:CHF|Swiss\s+francs?)\b"),
+            ("JPY", _YEN),
+            ("HKD", r"\b(?i:HKD)\b|\bHK\$"),
             ("SEK", r"\bSEK\b"),
             ("NOK", r"\bNOK\b"),
-            ("DKK", r"\bDKK\b"),
-            ("NZD", r"\bNZD\b|\bNZ\$"),
-            ("SGD", r"\bSGD\b|\bS\$"),
-            ("BRL", r"\bBRL\b|\bR\$"),
-            ("INR", r"\bINR\b|₹"),
-            ("CNY", r"\bCNY\b|\bRMB\b"),
+            ("DKK", r"\b(?i:DKK)\b"),
+            ("NZD", r"\b(?i:NZD)\b|\bNZ\$"),
+            ("SGD", r"\b(?i:SGD)\b|\bS\$"),
+            ("BRL", r"\b(?i:BRL)\b|\bR\$"),
+            ("INR", r"\b(?i:INR)\b|₹"),
+            ("CNY", r"\b(?i:CNY|RMB)\b"),
         )
-        if re.search(pattern, text)  # case-sensitive: "Yen Nguyen" or "sek" is not a currency
+        if re.search(pattern, text)
     }
     if "¥" in text:  # the yen and the yuan share one sign: it states either book's own currency
         declared.add(book_currency if book_currency in ("JPY", "CNY") else "JPY")
