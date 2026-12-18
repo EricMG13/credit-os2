@@ -1,6 +1,6 @@
 # Issuer report layout build
 
-This folder documents the reviewed layout proposal. Production implementation requires formal owner approval of the private mockups and this de-identified contract. It covers fifteen screens: the issuer Library; report Overview, Changes, Modules, Forecast, Evidence, Calendar and Deliverables; Run start; Run activity; and Signal. Coverage is specified by its own workstream and is outside this pass.
+This folder documents the reviewed layout proposal. Production implementation requires formal owner approval of the private mockups and this de-identified contract. It covers fifteen screens: the issuer Library; report Overview, Changes, Modules, Forecast, Evidence, Calendar and Deliverables; Run start; Run activity; and Signal. Coverage is specified by its own workstream and is outside this pass. The report's tabs run Overview, Changes, News, Modules, Forecast, Evidence, Deliverables, Calendar (`tabs` in `web/src/pages/connected/ReportLibrary.tsx`); News has no screen specification in this folder.
 
 ## Screen specifications
 
@@ -58,7 +58,7 @@ These are pointers to committed synthetic fixtures/tests, not answer keys for a 
 ## Shared layout contract
 
 - Desktop only: support widths from 1024 px; prove 1024, 1280 and 1440 px with no page-level horizontal scroll. Each screen spec names its reflow changes.
-- Use the established 12-column grid with 16 px gutters. Large tiles use the 20 px radius; nested cards use 12 px; wells and controls use 8 px; chips use 6 px. Cards have no shadow.
+- Use the established 12-column grid with 16 px gutters. Large tiles use the 20 px radius; nested cards use 12 px; wells and controls use 8 px; chips use 6 px. Cards use the theme's card depth: a soft shadow in Light, none in Dark and Dim (raised cards use surface-raised).
 - Preserve the white hero and module judgement surfaces and the Credit OS brand. Blue is the selected-state chrome. Do not apply a selection tint to a judgement surface.
 - Keep the shell, report header, report tabs, module frame, status and gap primitives, source trace drawer, chart/table conventions and existing accessible controls. Add screen-specific composition only where named by the screen spec.
 - Keep the module navigator in the ordered stages `Sources`, `Financials`, `Credit`, `Structure and market`, `Validation and decision`. Changes since the earlier run belongs to `Validation and decision`.

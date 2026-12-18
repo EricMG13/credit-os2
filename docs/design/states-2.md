@@ -6,7 +6,7 @@
 
 A design-stage document: the factual base for drawing three back-end states no merged page shows
 today. Nothing is decided. The inventory (Topics 1 to 3, read 2026-11-14) is followed by the
-Proposal (questions in the draft record [0013](../decisions/0013-states-2.md)), the Build outline
+Proposal (questions in the draft record 0013 (no longer in the repository)), the Build outline
 and [the mocks](mocks/states-2.md); no reader has seen the mocks.
 
 Status words. **main (merged in #312)**: in code on `main`; the `confidence.py` lines were read at

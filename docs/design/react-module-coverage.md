@@ -21,17 +21,18 @@ requires the CP-6 portfolio posture. Retained cases keep their delivered coverag
 The reader is a credit analyst, portfolio manager, or committee member who needs the
 decision, the evidence against it, and a way to check the underlying work. Use the
 React slim application rail, page header, and underlined tabs. The issuer, case date,
-pathway, and delivery state stay visible. Use the violet canvas, white cards, Navy
-bottom-line band, Ultramarine action colour, Schibsted Grotesk headings, and Geist
+pathway, and delivery state stay visible. Use the `#FAFAFA` canvas, white cards, the near-black
+bottom-line band, the blue action colour (`#1D4ED8`), and Geist for headings,
 body and tabular figures. Geist Mono stays with evidence identifiers. Space and
 component density follow the React system.
 
 | Destination | Reader sees first | React components and behaviour |
 | --- | --- | --- |
-| Library | Issuer and latest published view | Search and filter bar (N5), issuer cards (R10), Cards or List (N6), explicit delivery state (S1). Retained dates and adjusted earnings bases remain visible. |
+| Library | Issuer and latest published view | Search and filter bar (N5), one dense issuer table with a right-side preview (G-19 LibraryTable), explicit delivery state (S1). Retained dates and adjusted earnings bases remain visible. |
 | Report | Timeline of an issuer's runs | Run history feed (R11), pathway and date (N4), link to Changes and existing issuer intake. Distinguish accepted analytical work from an admitted report. |
 | Overview | Decision and its key limitation | Bottom-line band (P1), metric tiles (F1), findings (P2), contrary evidence (P3), change-of-view callout (P4), limitations (P5), selected watch events (R4). Module tiles can summarise delivery. The module and section navigators belong on Modules. |
 | Changes | Material change since the earlier eligible run | Change cards (F3), comparable numeric pair (C11), a table form and module state items (R7). Keep cause, consequence, and qualification together. A first run has a specific empty state (S2). |
+| News | Issuer news the CP-NEWS module published for the run | Built in `web/src/pages/connected/report/News.tsx` from the CP-NEWS handoff: catalysts, a dated event timeline, coverage lanes and gaps, each with its trace control. No news outside the module's handoff is drawn; article links resolve only in the trace drawer and Evidence (`docs/rulings/2026-12-05-cpnews-issuer-news-module.md`). |
 | Modules | Selected module's bottom line | Run-scoped module list and section index (N3). On wide screens the module navigator stays in view. At narrow widths use a labelled picker and section menu. Keep Bottom line, Key findings, Contrary evidence and what would change the view in order; put figures after those passages and before Limitations, then the remaining typed records (R10, OQ-02). |
 | Forecast | Forecast cases, basis, and usable outputs | Case cards (R9), scenario paths (C3), trend (C2), statements (R1), comparison (C5), debt and cash views (C1/C4/C10). Use a shared case choice where supported. Run figures have their own frames. Event lanes and relationship maps stay with the owning module. |
 | Evidence | What can be verified and how | Five tabs from the React design, Summary, Trace, Sources, Gaps, Record. Calculations expand in Trace (R12). Module-written tables and registers remain unchanged and exact; they may appear in the inspector, Trace or Record. Run internals (calls, timings and instructions) live under Record (R13/R16/R17). Handoff downloads remain available there. One module filter applies to all five. |

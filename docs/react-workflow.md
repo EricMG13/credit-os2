@@ -4,8 +4,8 @@ Credit OS 2 is based on RBOT-HTML `be953752`. It keeps that revision's Python pi
 `pyproject.toml`, `uv.lock`, scheduler and calculation engine. Live runs use GitHub
 Copilot CLI and publish data and checked downloads for the connected library. The browser uses the Credit OS design system and React 19.3.0. Run intake,
 activity, library and report navigation live at one local address.
-The rail's Run item opens Run activity (`/runs`): the runs that are running and waiting, each
-linked to its own page (`/run/<id>`). Start a run is a button there and on Library.
+The rail's Runs item opens Run activity (`/runs`): the runs that are running and waiting, each
+linked to its own page (`/run/<id>`). Start run is the top bar's action.
 
 ## Set up
 
@@ -77,7 +77,7 @@ npm --prefix web run proof:connected
 
 Playwright launches the installed branded browsers. Set `CHROME_PATH` or `EDGE_PATH`
 to the corresponding executable if it is installed in a nonstandard location.
-Success is two passing tests and exit code 0. Each browser uses a separate temporary
+Success is every test passing for both Chrome and Microsoft Edge, and exit code 0. Each browser uses a separate temporary
 workspace and uploads the same synthetic Northbridge filing, portfolio workbook and
 credit agreement.
 It checks the four-step Run page, drop zone and Readiness panel, inspects the three
@@ -113,8 +113,7 @@ the manual synthetic proof. On the Documents step enter `Northbridge Synthetic G
 the issuer name, `2025-03-31` as the as-of date and your name under Your name (the run
 cannot start without it). Upload `proof/northbridge-filing.txt`,
 `proof/northbridge-portfolio.xlsx` and `proof/northbridge-credit-agreement.txt`, then
-select Continue to purpose, choose Full credit assessment (RBOT's Credit Snapshot
-pathway) and select Continue to context. In More context, select
+select Continue to purpose, choose Full credit assessment (pathway id `credit_snapshot`) and select Continue to context. In More context, select
 `northbridge-portfolio.xlsx` under Portfolio workbook, set Legal documents to Executed
 agreement and select `northbridge-credit-agreement.txt` under The agreement. Select
 Review run. On the review sheet, tick each item under Limits to decide, tick the checkbox

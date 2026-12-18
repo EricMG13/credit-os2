@@ -4,13 +4,13 @@ The [connected React report design](react-module-coverage.md) applies this kit t
 each RBOT module. Its [visualisation map](react-visualisation-map.md) records the
 component, input contract, and fallback for every catalogue entry.
 
-Step D0b of the [design track](../superpowers/plans/2026-11-13-design-track.md), written
+Step D0b of the design track (no longer in the repository), written
 2026-11-13 and revised twice the same day: after the owner's first review, and after an
 audit of the merged map. It maps every screen,
 section, record shape, chart kind and state in the [screen inventory](screen-inventory.md) to
 one component. Nothing here is built.
 
-[Decision 0003](../decisions/0003-design-track.md), "Rulings at review 1", governs. The design
+Decision 0003 (no longer in the repository), "Rulings at review 1", governs. The design
 system (`docs/design/design-system.md`) owns tokens, status shapes, the appearance of gap,
 withheld and blocked states, and motion. This map owns which component presents which kind of
 information.
@@ -405,7 +405,7 @@ state distinct within the set; the design system fixes them before the D1a mocks
 ## 6. Questions put to the owner, and the rulings
 
 Thirteen questions (Q1 to Q13) were put at review 1. The owner accepted the recommended
-defaults; the outcomes are recorded in [decision 0003](../decisions/0003-design-track.md),
+defaults; the outcomes are recorded in decision 0003 (no longer in the repository),
 which governs. The Q numbers below are this map's and are not the decision's ruling numbers;
 the last column says where the decision records each.
 
