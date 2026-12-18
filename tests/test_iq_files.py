@@ -326,7 +326,8 @@ def test_sweep_removes_temporary_files(store, folder):
 @pytest.mark.parametrize(
     "name",
     ["../x", "a/b", "a\x00b", "a\nb", "a\x1fb", "..", "", "a\x85b.txt", "a\u2028b.txt"]
-    + ["a\u202eb.txt", "a .txt", "a.", " x", "a.txt "],
+    + ["a\u202eb.txt", "a .txt", "a.", " x", "a.txt ", "a\u2067b.txt", "a\u200fb.txt"]
+    + ["a\u061cb.txt"],
 )
 def test_a_file_name_cannot_leave_the_folder(store, folder, name):
     s = _session(store)
