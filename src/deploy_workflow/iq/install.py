@@ -437,9 +437,16 @@ def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) ->
             db.execute("BEGIN IMMEDIATE")
             if installed(db, live, family):
                 return
+            # SQLite opens a file it cannot write as read-only, silently. A no-op write on the
+            # live connection is refused with SQLITE_READONLY before any backup is made.
+            db.execute("DELETE FROM main.meta WHERE 0")
             # The backup reads committed rows while this transaction excludes writers.
             backup = copy(live) if copy else verified_copy(live, family.backup)
-            if backup != live.with_name(family.backup) or not backup.is_file():
+            if (
+                backup != live.with_name(family.backup)
+                or not backup.exists(follow_symlinks=False)
+                or not stat.S_ISREG(backup.lstat().st_mode)
+            ):
                 raise CopyFailed("The IQ backup is not the family's backup.")
             for statement in family.ddl:
                 db.execute(statement)
