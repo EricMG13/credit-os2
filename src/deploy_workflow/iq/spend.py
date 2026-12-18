@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import decimal
 import logging
+import math
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
+from fractions import Fraction
 from functools import reduce
 from itertools import chain, groupby
 from typing import Any, Literal
@@ -147,6 +149,18 @@ class Stop:
     state: str
     cleared_by: int | None
     reason: str | None
+
+
+@dataclass(frozen=True)
+class BudgetState:
+    percent: int | None
+    state: Literal["OK", "Warning", "Stopped"]
+    cause: str | None
+    since: str | None
+    remedy: Literal["clear", "raise"] | None
+
+
+_WARNING_PERCENT = 80
 
 
 def month_of(now: datetime) -> str:
@@ -576,6 +590,60 @@ class Spend:
             (account_id, ABOVE_HOLD, BUDGET, month),
         ).fetchone()
         return None if row is None else _stop(row)
+
+    def clear_stop(
+        self, db: sqlite3.Connection, stop_id: int, *, actor_id: int, reason: str, now: datetime
+    ) -> Stop:
+        """Clear one open stop, keeping its row with who, why and when."""
+        for number in (stop_id, actor_id):
+            if isinstance(number, bool) or not isinstance(number, int):
+                raise TypeError("The stop and actor ids must be integers.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason is required to clear a stop.")
+        if "\x00" in reason:
+            raise ValueError("The reason may not contain a NUL character.")
+        row = db.execute(
+            """UPDATE stops SET state = 'cleared', cleared_by = ?, cleared_at = ?, reason = ?
+               WHERE id = ? AND state = 'open' RETURNING *""",
+            (actor_id, utc_text(now), reason, stop_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("No open stop with that id.")
+        return _stop(row)
+
+    def state(self, db: sqlite3.Connection, account_id: int, *, now: datetime) -> BudgetState:
+        """Show the month's budget state for one analyst (PD-1a-39, PD-1a-31)."""
+        month = month_of(now)
+        budget = self.budget(db, account_id, month)
+        percent = None
+        if budget is not None:
+            total = self.month_total(db, account_id, month)
+            percent = int(Fraction(total) * 100 // Fraction(budget[0]))
+        stop = self.blocking(db, account_id, month)
+        if stop is not None:
+            return BudgetState(percent, "Stopped", stop.cause, stop.opened_at, "clear")
+        if budget is None:
+            return BudgetState(None, "Stopped", BUDGET, None, "raise")
+        settings = self.settings(db)
+        try:
+            one_hold = holds.hold(budget[1], settings.cap, settings.allowance, call=self._call)
+        except holds.ModelUnavailable:
+            # The budget's model is no longer an IQ hold model: no hold can be reserved.
+            return BudgetState(percent, "Stopped", BUDGET, None, "raise")
+        if self._budget_refusal(db, account_id, month, one_hold) is not None:
+            return BudgetState(percent, "Stopped", BUDGET, None, "raise")
+        if percent is not None and percent >= _WARNING_PERCENT:
+            return BudgetState(percent, "Warning", None, None, None)
+        return BudgetState(percent, "OK", None, None, None)
+
+    def highest_ratio(self, db: sqlite3.Connection) -> str | None:
+        """Return the largest cumulative charge over its hold, rounded up to two decimals."""
+        rows = db.execute("SELECT id, usd FROM holds WHERE state IN ('settled', 'unknown')")
+        ratios = [Fraction(self.cumulative(db, row["id"])) / Fraction(row["usd"]) for row in rows]
+        if not ratios:
+            return None
+        hundredths = math.ceil(max(ratios) * 100)
+        return f"{hundredths // 100}.{hundredths % 100:02d}"
 
     def _budget_refusal(
         self, db: sqlite3.Connection, account_id: int, month: str, amount: Decimal
