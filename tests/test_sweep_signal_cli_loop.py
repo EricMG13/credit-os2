@@ -26,7 +26,7 @@ def test_loop_goes_on_after_a_pass_fails(
 
     def run_due(_db: sqlite3.Connection, _now: datetime) -> list[tuple[int, bool, str]]:
         passes.append(1)
-        if len(passes) == 1:
+        if len(passes) == 2:
             raise sqlite3.OperationalError("database is locked")
         return []
 

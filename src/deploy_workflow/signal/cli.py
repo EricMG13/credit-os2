@@ -203,12 +203,10 @@ def _guarded_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | 
 def _ingest(db: sqlite3.Connection, loop: bool, drop_dir: Path | None = None) -> None:
     watcher = email_watch.DropDirWatcher(drop_dir) if drop_dir is not None else None
     try:
-        if loop:
+        _ingest_pass(db, watcher)  # the first pass is not guarded: a usage error ends the run (2)
+        while loop:
+            time.sleep(LOOP_SECONDS)
             _guarded_pass(db, watcher)
-            while True:
-                time.sleep(LOOP_SECONDS)
-                _guarded_pass(db, watcher)
-        _ingest_pass(db, watcher)
     except KeyboardInterrupt:
         print("stopped")
     finally:
