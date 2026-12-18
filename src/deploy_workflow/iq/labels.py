@@ -45,13 +45,18 @@ def release(
 ) -> Released | Held:
     """Release a labelled tool result into the chat, or hold it and write nothing."""
     with chat._savepoint(db):
-        owner = db.execute("SELECT session_id FROM messages WHERE id = ?", (message_id,)).fetchone()
+        owner = db.execute(
+            "SELECT session_id, hold_id FROM messages WHERE id = ?", (message_id,)
+        ).fetchone()
         if owner is None or owner["session_id"] != session_id:
             raise chat.Missing("The message does not belong to the chat.")
+        if owner["hold_id"] != hold.id or hold.message_id != message_id:
+            raise chat.Missing("The hold does not belong to the message.")
         if not _files_are_current(db, session_id, result.cites):
             result = Labelled(FILE_REPLACED, "public")
         current = chat.session(db, session_id)
-        if result.label == "private" and current.label == "public":
+        # a label that is present and not recognised is private (D1197, D1198)
+        if result.label != "public" and current.label == "public":
             return Held(LABEL_CAUSE)
         size = len(result.text.encode("utf-8"))
         if not holds.fits(hold.model, current.context_bytes + size, hold.context_tokens):

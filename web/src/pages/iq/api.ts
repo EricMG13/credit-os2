@@ -1,0 +1,334 @@
+import { useEffect, useRef } from "react";
+
+export type Failure = {
+  status: number;
+  error: string;
+  message: string;
+  cause?: string;
+  reason?: string;
+  current?: SessionReply;
+};
+
+type Label = "public" | "private";
+type SessionSummary = { id: string; label: Label; state: string; rev: number; createdAt: string };
+export type SessionReply = {
+  id: string;
+  label: Label;
+  state: string;
+  rev: number;
+  lastSeq: number;
+  messages: MessageReply[];
+  files: { id: number; name: string; mark: string; state: string }[];
+  budget: BudgetReply;
+  adminReads: { name: string; at: string; reason: string }[];
+};
+type MessageReply = {
+  id: number;
+  seq: number;
+  role: string;
+  kind: string;
+  body: string;
+  state: string;
+  cause: string | null;
+  draft: boolean;
+  cites: { source: string; run: string | null; asOf: string | null; fileId: number | null }[];
+  pins: { key: string; run: string; digest: string; label: Label }[];
+  flags: string[];
+};
+type BudgetReply = {
+  percent: number | null;
+  state: "OK" | "Warning" | "Stopped";
+  cause: string | null;
+  since: string | null;
+  remedy: "clear" | "raise" | null;
+};
+type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
+type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
+type ContinueReply =
+  { messageId: number; rev: number; lastSeq: number } | { id: string; label: Label; rev: number };
+
+class IqApiError extends Error implements Failure {
+  declare readonly status: number;
+  declare readonly error: string;
+  // ES2022 types Error.cause as unknown; Failure.cause is the 402 text. declare emits no field.
+  declare readonly cause?: string;
+
+  constructor(failure: Failure) {
+    super();
+    // Keep Error semantics and expose only the fields in the IQ failure contract.
+    Reflect.deleteProperty(this, "stack");
+    Object.assign(this, failure);
+  }
+}
+
+const REQUEST_FAILED = "The service could not complete this request.";
+
+function failureFor(status: number, body: unknown): IqApiError {
+  const reply = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const error = typeof reply.error === "string" ? reply.error : "request_failed";
+  const failure: Failure = {
+    status,
+    error,
+    message: typeof reply.message === "string" ? reply.message : REQUEST_FAILED,
+  };
+  if (status === 402 && typeof reply.cause === "string") failure.cause = reply.cause;
+  if (status === 409 && error === "iq_unavailable" && typeof reply.reason === "string") {
+    failure.reason = reply.reason;
+  }
+  if (status === 409 && error === "revision_conflict" && reply.current !== undefined) {
+    failure.current = reply.current as SessionReply;
+  }
+  return new IqApiError(failure);
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { cache: "no-store", ...init });
+  } catch {
+    throw new IqApiError({
+      status: 0,
+      error: "network",
+      message: "The connection to the server failed.",
+    });
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok || body === null) {
+    throw failureFor(response.status, body);
+  }
+  return body as T;
+}
+
+function json(method: string, value?: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    ...(value === undefined ? {} : { body: JSON.stringify(value) }),
+  };
+}
+
+export function createSession(): Promise<{ id: string; label: Label; rev: number }> {
+  return call("/connected/iq/sessions", json("POST"));
+}
+export function listSessions(): Promise<{ sessions: SessionSummary[] }> {
+  return call("/connected/iq/sessions");
+}
+export function getSession(id: string): Promise<SessionReply> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}`);
+}
+export function readSession(id: string, reason: string): Promise<Omit<SessionReply, "adminReads">> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/read`, json("POST", { reason }));
+}
+export function sendMessage(
+  id: string,
+  message: { rev: number; text: string; topicIds?: string[]; acceptPrivate?: boolean },
+): Promise<{ rev: number; messageId: number; lastSeq: number }> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/messages`, json("POST", message));
+}
+export function stopAnswer(id: string): Promise<{ stopped: boolean }> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/stop`, json("POST"));
+}
+export async function attachFile(
+  id: string,
+  file: Blob,
+  name: string,
+  mark: Label | "",
+  rev: number,
+  replaces?: number,
+  acceptPrivate = false,
+): Promise<{ id: number; name: string; mark: string; state: string; rev: number }> {
+  if (mark !== "public" && mark !== "private") {
+    throw new IqApiError({
+      status: 400,
+      error: "unmarked",
+      message: "Choose whether this file is public or private.",
+    });
+  }
+  const headers = new Headers({
+    "Content-Type": file.type || "application/octet-stream",
+    "X-IQ-File-Name": encodeURIComponent(name),
+    "X-IQ-File-Mark": mark,
+    "X-IQ-Rev": String(rev),
+  });
+  if (replaces !== undefined) headers.set("X-IQ-Replaces", String(replaces));
+  if (acceptPrivate) headers.set("X-IQ-Accept-Private", "true");
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/files`, {
+    method: "POST",
+    headers,
+    body: file,
+  });
+}
+export function getEvents(
+  id: string,
+  after: number,
+  wait = 25,
+  signal?: AbortSignal,
+): Promise<EventBatch> {
+  const query = new URLSearchParams({ after: String(after), wait: String(wait) }).toString();
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/events?${query}`, { signal });
+}
+export function searchIssuers(
+  query: string,
+): Promise<{ issuers: { key: string; name: string; asOf: string }[] }> {
+  return call(`/connected/iq/picker?q=${encodeURIComponent(query)}`);
+}
+export function getBudget(): Promise<BudgetReply> {
+  return call("/connected/iq/budget");
+}
+type AdminStopsReply = {
+  stops: {
+    id: number;
+    account: { id: number; name: string };
+    cause: string;
+    month: string | null;
+    at: string;
+    action: "clear";
+  }[];
+  unknown: {
+    holdId: number;
+    account: { id: number; name: string };
+    at: string;
+    seenPercent: string;
+  }[];
+  unattributed: number;
+  analysts: {
+    account: { id: number; name: string };
+    percent: number | null;
+    state: string;
+    cause: string | null;
+    model: string;
+  }[];
+  settings: { cap: number; allowance: number };
+  highestRatio: string | null;
+};
+export function getStops(): Promise<AdminStopsReply> {
+  return call("/connected/iq/admin/stops");
+}
+export function clearStop(id: number, reason: string): Promise<unknown> {
+  return call(`/connected/iq/admin/stops/${String(id)}/clear`, json("POST", { reason }));
+}
+export function putBudget(account: number, limitUsd: string, model?: string): Promise<unknown> {
+  return call(
+    `/connected/iq/admin/budgets/${String(account)}`,
+    json("PUT", { limitUsd, ...(model === undefined ? {} : { model }) }),
+  );
+}
+export function putSettings(cap: number, allowance: number): Promise<unknown> {
+  return call("/connected/iq/admin/settings", json("PUT", { cap, allowance }));
+}
+export function settleHold(
+  id: number,
+  reason: string,
+  percent: string,
+): Promise<{ holdId: number; state: string }> {
+  return call(`/connected/iq/admin/holds/${String(id)}/settle`, json("POST", { reason, percent }));
+}
+export function continueChat(id: string, rev: number): Promise<ContinueReply> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/continue`, json("POST", { rev }));
+}
+
+type EventCallbacks = {
+  onEvent?: (event: EventReply) => void;
+  onReload?: () => void;
+  onError?: (failure: Failure) => void;
+};
+type EventPoller = { stop: () => void };
+
+const TERMINAL_STATES = new Set([
+  "complete",
+  "stopped",
+  "capped",
+  "failed",
+  "interrupted",
+  "refused",
+]);
+
+function isTerminal(event: EventReply): boolean {
+  if (event.kind !== "state") return false;
+  const { state } = JSON.parse(event.body) as { state: string };
+  return TERMINAL_STATES.has(state);
+}
+
+export function useEvents(
+  sessionId: string,
+  lastSeq: number,
+  callbacks: EventCallbacks = {},
+): EventPoller {
+  const callbacksRef = useRef(callbacks);
+  const cursorRef = useRef({ sessionId, highest: lastSeq });
+  const stopRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    callbacksRef.current = callbacks;
+  }, [callbacks]);
+  useEffect(() => {
+    const cursor = cursorRef.current;
+    if (cursor.sessionId === sessionId) {
+      cursor.highest = Math.max(cursor.highest, lastSeq);
+    } else {
+      cursorRef.current = { sessionId, highest: lastSeq };
+    }
+  }, [sessionId, lastSeq]);
+  useEffect(() => {
+    const cursor = cursorRef.current;
+    const controller = new AbortController();
+    const active = () => !controller.signal.aborted;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let retryMs = 500;
+
+    function stop() {
+      controller.abort();
+      clearTimeout(timer);
+    }
+
+    function deliver(batch: EventBatch) {
+      retryMs = 500;
+      let reload = false;
+      for (const event of batch.events) {
+        if (!active()) return;
+        if (event.seq <= cursor.highest) continue;
+        const gap = event.seq > cursor.highest + 1;
+        const terminal = isTerminal(event);
+        callbacksRef.current.onEvent?.(event);
+        cursor.highest = Math.max(cursor.highest, event.seq);
+        reload ||= gap || terminal;
+      }
+      if (active() && reload) callbacksRef.current.onReload?.();
+      if (!active()) return;
+      if (batch.more) poll();
+      else timer = setTimeout(poll, 0);
+    }
+
+    function failed(error: unknown) {
+      if (!active()) return;
+      if (!(error instanceof IqApiError)) throw error;
+      if (error.status === 0 || error.status >= 500) {
+        timer = setTimeout(poll, retryMs);
+        retryMs = Math.min(retryMs * 2, 8000);
+        return;
+      }
+      stop();
+      callbacksRef.current.onError?.(error);
+    }
+
+    function poll() {
+      if (!active()) return;
+      // Request failures feed the retry path; a callback exception stops polling, reported once.
+      void getEvents(sessionId, cursor.highest, 25, controller.signal)
+        .then(deliver, failed)
+        .catch((error: unknown) => {
+          if (!active()) throw error;
+          stop();
+          callbacksRef.current.onError?.({
+            status: 0,
+            error: "event_failed",
+            message: "Could not process IQ events.",
+          });
+        });
+    }
+
+    stopRef.current = stop;
+    poll();
+    return stop;
+  }, [sessionId]);
+  return { stop: () => stopRef.current?.() };
+}
