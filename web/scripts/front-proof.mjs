@@ -291,7 +291,9 @@ export function summarizeRecords(entries) {
 }
 
 export function softwareRenderer(renderer) {
-  return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render/iu.test(renderer);
+  return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render/iu.test(
+    renderer,
+  );
 }
 
 export function judgeFrames(
