@@ -28,7 +28,6 @@ CASES = [
         "| EBITDA reported | FY2023 | 401 |",
         "EBITDA reported",
     ),
-    ("cash", "| cash | FY2023 | 300 |", "| cash | FY2023 | 30 |", "cash"),
     ("net debt", "| net debt | FY2023 | 1200 |", "| net debt | FY2023 | 1100 |", "net debt"),
     (
         "total debt",
@@ -70,7 +69,65 @@ def test_ratio_and_sign_are_not_tied() -> None:
     for before, after in [
         ("| gross leverage | FY2023 | 3.75 |", "| gross leverage | FY2023 | 3.76 |"),
         ("| capex | FY2023 | 80 |", "| capex | FY2023 | -80 |"),
+        ("| cash | FY2023 | 300 |", "| cash | FY2023 | 30 |"),
     ]:
         edited = TEXT.replace(before, after, 1)
         new = [i for i in coverage_issues("CP-1", edited, money="US$m") if i not in BASE_COVERAGE]
-        assert not [i for i in new if "must equal" in i], new
+        assert not [i for i in new if "must equal" in i or "make them equal" in i], new
+
+
+def _tie_issues(text: str) -> list[str]:
+    new = [i for i in coverage_issues("CP-1", text, money="US$m") if i not in BASE_COVERAGE]
+    return [i for i in new if "make them equal" in i]
+
+
+THOUSANDS = TEXT.replace(
+    "| EBITDA (Reported) | 400 | 500 | USD millions |",
+    "| EBITDA (Reported) | 400100 | 500000 | USD thousands |",
+    1,
+)
+
+
+@pytest.mark.parametrize(
+    ("written", "refused"),
+    [("400", False), ("401", True), ("400.1", False), ("400.2", True)],
+)
+def test_thousands_row_is_compared_at_the_coverage_figures_own_precision(
+    written: str, refused: bool
+) -> None:
+    assert THOUSANDS != TEXT
+    edited = THOUSANDS.replace(
+        "| EBITDA reported | FY2023 | 400 |", f"| EBITDA reported | FY2023 | {written} |", 1
+    )
+    assert bool(_tie_issues(edited)) is refused
+
+
+def test_a_same_scale_figure_stays_exact() -> None:
+    edited = TEXT.replace(
+        "| EBITDA reported | FY2023 | 400 |", "| EBITDA reported | FY2023 | 400.1 |", 1
+    )
+    assert _tie_issues(edited)
+
+
+DATED = [
+    ("| FY2023 | 1500 | 300 | 1200 |", "| FY2023 / 2023-09-30 | 1500 | 300 | 1200 |"),
+    ("| FY2023 | 2,100 | 410 |", "| FY2023 / 2023-09-30 | 2,100 | 410 |"),
+]
+
+
+@pytest.mark.parametrize(
+    ("field", "good", "bad"),
+    [
+        ("revenue", "| revenue | FY2023 | 2100 |", "| revenue | FY2023 | 2000 |"),
+        ("net debt", "| net debt | FY2023 | 1200 |", "| net debt | FY2023 | 1100 |"),
+    ],
+)
+def test_dated_period_keys_are_matched_on_the_period_before_the_slash(
+    field: str, good: str, bad: str
+) -> None:
+    dated = TEXT
+    for before, after in DATED:
+        assert before in dated
+        dated = dated.replace(before, after, 1)
+    assert not _tie_issues(dated)
+    assert any(f"`{field}`" in i for i in _tie_issues(dated.replace(good, bad, 1)))
