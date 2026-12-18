@@ -221,6 +221,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - task=DOCS-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
 - task=BACKEND-P-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
 - task=BACKEND-FIX1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- **Stack #1088** (merged `d1140f4c` on the owner's word, CI not awaited; D1551): ANALYTICAL-Q-006 root-cause fix (Opus re-review PASS) and webapp S4 Lows.
+- task=ANALYTICAL-Q-006-R3-RC agent=mx-autonomous route=claude-cloud/opus/high/default fix-rounds=0 gates-first-pass=n/a
+- task=ANALYTICAL-Q-006-R3 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-006-R3-B105 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-PREMERGE-S4-LOWS agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- **Merges:** #1086 merged `52816cc9` at `28094fbd` on the owner's word with its CI skipped; at the earlier head `dcc18297` every failing job also failed on main (D1542).
 - **Not verified:** the full suite (weekly run); Codex and Gemini review seats; Impeccable (not installed; DESIGN.md critiques instead); Edge and branded Chrome for several proof-script changes; the #1022 backend ledger lines (not returned); `market.due` with a future-dated check (end batch).
 ## 2026-12-18 — Main checks green on hosted runners (#1019, head `9c93809d2`, base `911851027`, D1497/D1503/D1506)
 
