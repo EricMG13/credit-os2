@@ -44,7 +44,12 @@ it("reads no figure from a comma decimal or a mis-grouped number (REPORTS-Q-001)
     ],
     "USD millions",
   );
-  const got = Object.fromEntries([...out.entries()].map(([k, v]) => [k.split("\0")[0], v.exact]));
+  const got: Record<string, string | undefined> = Object.fromEntries(
+    [...out.entries()].map(([k, v]): [string, string | undefined] => [
+      String(k.split("\0")[0]),
+      v.exact,
+    ]),
+  );
   expect(got.FY2026E).toBeUndefined();
   expect(got.FY2027E).toBeUndefined();
   expect(got.FY2028E).toBeUndefined();
