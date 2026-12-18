@@ -60,7 +60,7 @@ def handle(
             return ToolResult("public", websearch.format_search_frame(outcome), (), "host")
         if not isinstance(outcome, weblookup.Refused):
             raise TypeError("unexpected search outcome")
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 -- fail closed: may hold query, logged
         # An engine or framing failure can contain the query or request URL.
         safelog.error_frames(_LOG, "web search", error)
         code = "engine_failed"
