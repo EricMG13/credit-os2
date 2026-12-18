@@ -9,10 +9,10 @@ before it inserts the row, so a committed row never points at a missing file.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
-import errno
 import re
 import sqlite3
 import stat
@@ -35,9 +35,7 @@ REPLACED_NOTICE = "A file this chat cited was replaced."
 
 _TEMP_SUFFIX = ".part"
 _MAX_NAME = 255
-_BAD_NAME_CHAR = re.compile(
-    r"[/\\:\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\ud800-\udfff]"
-)
+_BAD_NAME_CHAR = re.compile(r"[/\\:\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\ud800-\udfff]")
 _RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE | re.ASCII)
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
