@@ -51,7 +51,7 @@ def _rows(
 
 
 def channels(db: sqlite3.Connection, user: User | None, condition: str | None = None) -> list[Json]:
-    """``channels.issuers`` for `user` (None: no authenticated account); `condition` as ``_rows``."""
+    """``channels.issuers`` for `user` (None: no account); `condition` as ``_rows``."""
     named = user is not None
     return [
         {
