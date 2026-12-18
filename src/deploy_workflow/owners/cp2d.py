@@ -1667,10 +1667,16 @@ def _claims(o: Operands, b: Bridge, tables: tuple[Table, ...]) -> tuple[ClaimTex
     if b.minimum_cash is None:
         out.append(c.claim("CP-2D-GAP-01", GAP_NOT_ASSESSED, ()))
     elif not isinstance(b.funding_gap, Gap) and b.funding_gap == 0:
-        template = (
-            f"Resources at the horizon end exceed the assumed minimum cash by "
-            f"{c.slot('T2E.5.r06')}; no funding gap arises."
-        )
+        if not isinstance(b.headroom, Gap) and b.headroom == 0:
+            template = (
+                "Resources at the horizon end equal the assumed minimum cash; "
+                "no funding gap arises."
+            )
+        else:
+            template = (
+                f"Resources at the horizon end exceed the assumed minimum cash by "
+                f"{c.slot('T2E.5.r06')}; no funding gap arises."
+            )
         out.append(c.claim("CP-2D-GAP-01", template, gap_cites))
     elif not isinstance(b.funding_gap, Gap):
         gap = c.slot("T2E.5.r07")
