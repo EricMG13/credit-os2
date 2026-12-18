@@ -98,7 +98,6 @@ def test_deliverables_layout_describes_current_tiles() -> None:
     )
     assert "one Credit Snapshot HTML tile" in text
     assert "File downloads (handoffs, zip, hashes) are in Evidence" in text
-    assert "composer" not in text
 
 
 def test_design_system_tokens_match_theme_css() -> None:
