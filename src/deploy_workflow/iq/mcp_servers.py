@@ -23,6 +23,10 @@ class Forbidden(PermissionError):
     """The actor is not an enabled Admin."""
 
 
+class InvalidRequestTypeError(TypeError, ValueError):
+    """A TypeError for a wrong-typed write argument that stays a ValueError for existing callers."""
+
+
 class Missing(LookupError):
     """No server is visible for that id."""
 
@@ -129,7 +133,7 @@ def approve(db: sqlite3.Connection, admin: Account, new: NewServer, *, now: date
     """Record a new approval, keeping the name reserved for the life of the record."""
     _require_admin(admin)
     if not isinstance(new, NewServer):
-        raise ValueError("invalid approval")
+        raise InvalidRequestTypeError("invalid approval")
     at = _write_at(db, now)
     if not _canonical_text(new.name):
         raise Refused("bad_name")
@@ -169,7 +173,7 @@ def remove(
     """Withdraw approval once and retain the audit fields with the original record."""
     _require_admin(admin)
     if not isinstance(change, Removal):
-        raise ValueError("invalid removal")
+        raise InvalidRequestTypeError("invalid removal")
     at = _write_at(db, now)
     with write_transaction(db):
         server = _find(db, server_id)

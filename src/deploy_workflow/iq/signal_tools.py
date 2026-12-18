@@ -32,7 +32,7 @@ SELECT s.id FROM stories s JOIN sources src ON src.id = s.source_id
 WHERE src.state = 'approved' AND src.kind NOT IN ('filing', 'market')
   AND src.ai_permitted = 1 AND replace(s.published_at, 'Z', '+00:00') <= ?
 """
-_MATCH_TOKEN = """
+_MATCH_TERM = """
   AND (s.title LIKE ? OR (
       (src.kind != 'vendor_email' OR src.shared_excerpt_permitted = 1) AND s.summary LIKE ?
   ))
@@ -114,7 +114,7 @@ def search(root: Path, query: str, *, limit: int, now: datetime) -> tuple[Item, 
     if not tokens:
         raise ToolRefused("bad_ask")
     matches = tuple(f"%{token}%" for token in tokens for _ in range(2))
-    return _read(root, _MATCH_TOKEN * len(tokens) + _SEARCH_ORDER, (cutoff, *matches, limit))
+    return _read(root, _MATCH_TERM * len(tokens) + _SEARCH_ORDER, (cutoff, *matches, limit))
 
 
 def item(root: Path, story_id: int, *, now: datetime) -> Item:

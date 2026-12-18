@@ -344,7 +344,7 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
         if db.total_changes == changes_before:
             raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
     else:
@@ -466,10 +466,10 @@ def hook_decision(
         _authorise(db, turn, query, context, write_on_allow=False)
     except OutboundRefused:
         return "deny"
-    except BaseException as error:
+    except BaseException as error:  # noqa: BLE001 -- fail closed: PD-8, error is deny
         try:
             safelog.error_frames(_LOG, "hook_decision", error)
-        except BaseException:
+        except BaseException:  # noqa: BLE001, S110 -- fail closed: log failure unloggable
             # PD-8 fails closed: the SDK treats a raising hook as no answer,
             # and a failure to log cannot itself be logged.
             pass
