@@ -724,7 +724,9 @@ def _version_number(value: object) -> int:
     try:
         return int(str(value))
     except ValueError as error:
-        raise StoreError(f"the store's recorded schema version {value!r} is not a number") from error
+        raise StoreError(
+            f"the store's recorded schema version {value!r} is not a number"
+        ) from error
 
 
 @contextmanager

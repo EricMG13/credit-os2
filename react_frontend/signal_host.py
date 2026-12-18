@@ -13,7 +13,8 @@ runs them before any route). What is decided here:
   ``/signal/api/`` is 404, and PUT, PATCH, HEAD and OPTIONS keep the ``http.server`` 501.
 * The path is Signal's with the ``/signal`` prefix dropped. Which paths and methods exist is the
   route table's: 404 for any other path, 405 with ``Allow`` for a listed path and another method.
-* The query string goes with a GET only, printable ASCII and at most ``MAX_QUERY`` characters once percent-decoded, and
+* The query string goes with a GET only, printable ASCII and at most ``MAX_QUERY`` characters
+  once percent-decoded, and
   ``MAX_RAW_QUERY`` as sent (400): the feed view reads 100 characters of search text, which
   percent-encode to up to 1,200 bytes.
 * A body is read on a POST only, needs ``Content-Length`` where the route requires one (411), is

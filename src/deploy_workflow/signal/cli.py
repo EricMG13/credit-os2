@@ -1,7 +1,7 @@
 """Command line for Signal sources, ingest passes and stories, the owner's moderation and
 clean-up of groups, threads and comments (also open to an Admin through ``api_admin``'s routes),
-of sources and digests (``cli_clean``, command line only), the owner's AI commands (``cli_ai``), the issuers, filings and market post
-(``cli_issuers``) and the sources' logos (``cli_logos``)."""
+of sources and digests (``cli_clean``, command line only), the owner's AI commands (``cli_ai``),
+the issuers, filings and market post (``cli_issuers``) and the sources' logos (``cli_logos``)."""
 
 from __future__ import annotations
 
@@ -176,7 +176,9 @@ def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | N
         try:
             out = watcher.poll_once(db, datetime.now(UTC))
         except OSError as error:  # the drop folder, not the store: name it
-            raise StoreError(f"the drop directory {watcher.drop_dir} cannot be used: {error}") from error
+            raise StoreError(
+                f"the drop directory {watcher.drop_dir} cannot be used: {error}"
+            ) from error
         if not out.locked:
             print(f"drop_dir {watcher.drop_dir}: locked by another watcher")
         else:

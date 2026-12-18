@@ -17,7 +17,12 @@ def test_the_longest_search_the_feed_view_reads_is_not_refused(tmp_path: Path) -
         cookie = f"credit_os_session={token}"
         for text in ("\u00e9", "\U0001f600", "&"):  # 2-byte, 4-byte and a reserved character
             query = urllib.parse.urlencode(
-                {"view": "foryou", "window": "1Y", "market": "Distressed & LME", "q": text * feedview.MAX_QUERY}
+                {
+                    "view": "foryou",
+                    "window": "1Y",
+                    "market": "Distressed & LME",
+                    "q": text * feedview.MAX_QUERY,
+                }
             )
             status, _, body = live.call("GET", "/api/feed?" + query, cookie=cookie)
             assert status == 200, (text, body)
