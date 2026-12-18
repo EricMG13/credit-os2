@@ -21,7 +21,10 @@ def test_stage_copies_run_root_pinned_handoff_and_restore_succeeds(tmp_path: Pat
     run, outputs = _retained_run(engine, "case", "case", "CP-0", raw)
     (engine / "runs/case/inputs").mkdir()
     (engine / "runs/case/deliveries").mkdir()
-    snapshot = {"preview": {"reason": "r"}, "workspace": {"runs": {"case": run}, "outputs": outputs}}
+    snapshot = {
+        "preview": {"reason": "r"},
+        "workspace": {"runs": {"case": run}, "outputs": outputs},
+    }
     snapshot_file = tmp_path / "s.json"
     snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
     dest = tmp_path / "prev"
