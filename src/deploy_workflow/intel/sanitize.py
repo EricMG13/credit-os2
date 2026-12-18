@@ -8,6 +8,7 @@ import email.policy
 import ipaddress
 import json
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,6 +77,21 @@ _UNICODE_SPACE_RE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 _STUB_BODY_CHARS = 40
 _STUB_BODY_RATIO = 4
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
+
+
+def _fold_for_screen(text: str) -> str:
+    """NFKC-fold and drop control, format and combining marks (screen view only).
+
+    Mirrors leak_guard._strip_invisible; not imported because leak_guard imports this module.
+    """
+    nfkd = unicodedata.normalize("NFKD", text)
+    kept = "".join(
+        ch
+        for ch in nfkd
+        if (cat := unicodedata.category(ch))[0] != "M" and (cat[0] != "C" or ch in "\t\n\r")
+    )
+    return unicodedata.normalize("NFKC", kept)
+
 _BOIL_RE = re.compile(
     r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
     r"real time alert set for [^\n]+|"
@@ -641,7 +657,11 @@ def sanitize_eml_bytes(
     raw_subj = str(msg.get("Subject") or "")
     subject = _clean_subject(raw_subj)
     raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
-    views = (_NORM_WS_RE.sub(" ", raw_screen), _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)))
+    views = (
+        _NORM_WS_RE.sub(" ", raw_screen),
+        _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)),
+        _NORM_WS_RE.sub(" ", _fold_for_screen(raw_screen)),
+    )
     if any(_PRIV_RE.search(v) for v in views):
         raise QuarantineError("QUARANTINE_PRIVATE_MARKER")
     if not run_local:
