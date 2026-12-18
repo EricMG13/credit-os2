@@ -339,8 +339,12 @@ def _atom_category(entry: ET.Element) -> str | None:
 def _atom_entry(entry: ET.Element) -> Entry | None:
     stamp = _text(entry, f"{_ATOM}published") or _text(entry, f"{_ATOM}updated")
     date = _iso_date(stamp) if stamp else None
+    title_node = entry.find(f"{_ATOM}title")
+    title = _text(entry, f"{_ATOM}title")
+    if title_node is not None and title_node.get("type") == "html":
+        title = plain_html(title)  # type="html" is escaped markup: read it as text
     return _make(
-        " ".join(_text(entry, f"{_ATOM}title").split()),
+        " ".join(title.split()),
         _atom_link(entry),
         date,
         _text(entry, f"{_ATOM}summary"),
