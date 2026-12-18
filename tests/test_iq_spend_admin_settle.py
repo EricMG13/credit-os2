@@ -69,8 +69,12 @@ def _reserve(db, spend, *, prior=False, budget="100.00", begin=True):
     return sent.answer
 
 
-def _ended(db, session_id, state, settled=None, *, account=1, now=START):
+def _ended(db, session_id, state, settled=None, **options):
     """A typed ended hold of 16.00; `settled` is its settled dollars."""
+    if options.keys() - {"account", "now"}:
+        raise TypeError("unexpected hold option")
+    account = options.get("account", 1)
+    now = options.get("now", START)
     generation = chat.session(db, session_id).generation + 1
     at = now.isoformat()
     db.execute("UPDATE sessions SET generation = ? WHERE id = ?", (generation, session_id))
