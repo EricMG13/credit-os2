@@ -179,6 +179,27 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   },
 ];
 
+/**
+ * The deliverable a Resources rail link named. The link records it on the Overview entry, but
+ * its `#deliverables` navigation opens a new entry whose state does not carry it, so it is read
+ * here, after the link's own handler and before the navigation, and used once by the new tab.
+ */
+let railFocusId: string | null = null;
+
+function entryFocusId(): string | null {
+  const state: unknown = window.history.state;
+  return typeof state === "object" &&
+    state !== null &&
+    "reportDeliverableFocusId" in state &&
+    typeof state.reportDeliverableFocusId === "string"
+    ? state.reportDeliverableFocusId
+    : null;
+}
+
+function noteRailFocus() {
+  railFocusId = entryFocusId();
+}
+
 function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
   const state =
@@ -449,6 +470,17 @@ function Overview({
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
   const { review } = useRecommendationReview(run.folder, workbook);
+  const rail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // On the document, so it runs after the rail link's own handler has recorded its target.
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && rail.current?.contains(event.target)) noteRailFocus();
+    };
+    document.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("click", onClick);
+    };
+  }, []);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -459,6 +491,7 @@ function Overview({
           <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
+          ref={rail}
           aria-label="Resources and Signal"
           className="grid min-w-0 gap-4 xl:sticky xl:top-[calc(var(--cs-topbar-h)+1rem)]"
         >
@@ -544,16 +577,11 @@ const ReportPage = memo(function ReportPage({
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
   useEffect(() => {
     if (tab !== "deliverables") return;
-    const state: unknown = window.history.state;
-    if (
-      typeof state !== "object" ||
-      state === null ||
-      !("reportDeliverableFocusId" in state) ||
-      typeof state.reportDeliverableFocusId !== "string"
-    )
-      return;
+    const id = entryFocusId() ?? railFocusId;
+    railFocusId = null;
+    if (id === null) return;
     [...document.querySelectorAll<HTMLElement>("[data-deliverable-id]")]
-      .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
+      .find((element) => element.dataset.deliverableId === id)
       ?.focus();
   }, [tab]);
   const labels = useMemo(() => runLabels(view.entries, run), [view, run]);
