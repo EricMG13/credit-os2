@@ -1609,7 +1609,9 @@ def record_check(db: sqlite3.Connection, source_id: int, check: Check) -> None:
                 ),
             )
     except sqlite3.IntegrityError as exc:
-        raise Missing(f"no source with id {source_id}") from exc
+        if db.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone() is None:
+            raise Missing(f"no source with id {source_id}") from exc
+        raise  # the source is there: this is a real constraint failure, not a removal
 
 
 def last_check(
