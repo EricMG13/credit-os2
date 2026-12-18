@@ -13,7 +13,7 @@ from typing import Literal
 from unicodedata import category
 
 from deploy_workflow.iq import signal_carry
-from deploy_workflow.iq.outbound import Label
+from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
 
@@ -55,7 +55,7 @@ class MemoryRow:
     text: str
     state: _State
     rev: int
-    written_in_session: int | None
+    written_in_session: str | None
     created_at: str
     changed_at: str
 
@@ -68,7 +68,7 @@ class PageWriter:
 @dataclass(frozen=True)
 class SessionWriter:
     owner_id: int
-    session_id: int
+    session_id: str
 
 
 Writer = PageWriter | SessionWriter
@@ -90,7 +90,7 @@ class Loaded:
 @dataclass(frozen=True)
 class _Scope:
     owner_id: int
-    session_id: int | None
+    session_id: str | None
     session_label: Label | None
 
     def raise_label(self, label: Label) -> Label:
@@ -142,8 +142,8 @@ def _timestamp(now: datetime) -> str:
     return now.isoformat()
 
 
-def _session_scope(db: sqlite3.Connection, owner_id: int, session_id: int) -> _Scope:
-    if not _sqlite_int(owner_id) or not _sqlite_int(session_id):
+def _session_scope(db: sqlite3.Connection, owner_id: int, session_id: object) -> _Scope:
+    if not _sqlite_int(owner_id) or not is_session_id(session_id):
         raise Missing()
     row = db.execute(
         "SELECT owner_id, id, label FROM sessions WHERE id = ? AND owner_id = ?",
