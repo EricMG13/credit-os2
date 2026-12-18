@@ -35,7 +35,9 @@ def test_quality_gate_weekly_markers_are_not_the_fast_markers() -> None:
 
 
 def test_templates_readme_names_no_missing_generator_or_form() -> None:
-    text = _read("docs", "templates", "README.md")
+    templates = ROOT / "docs" / "templates"
+    (readme,) = [p for p in templates.iterdir() if p.name.lower() == "readme.md"]
+    text = readme.read_text(encoding="utf-8")
     for stale in (
         "`scripts/build_templates.py` generates",
         "tests/product/test_inputs_portfolio.py` fails",
