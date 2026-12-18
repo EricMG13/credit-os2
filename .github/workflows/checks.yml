@@ -94,13 +94,6 @@ jobs:
         # PRs prove Chrome only; Edge runs in the merge queue and on manual dispatch.
         browser: ${{ fromJSON(github.event_name == 'pull_request' && '["chrome"]' || '["chrome","msedge"]') }}
         shard: [1, 2, 3, 4]
-        include:
-          - browser: chrome
-            brand: Chrome
-            command: google-chrome
-          - browser: msedge
-            brand: Edge
-            command: microsoft-edge
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -144,24 +137,24 @@ jobs:
         if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
         run: |
           uv sync --frozen --group dev
-          if ! command -v ${{ matrix.command }}; then
+          if ! command -v ${{ matrix.browser == 'chrome' && 'google-chrome' || 'microsoft-edge' }}; then
             (cd web && node_modules/.bin/playwright install --with-deps ${{ matrix.browser }})
           fi
-      - name: run the connected workflow in live ${{ matrix.brand }}
+      - name: run the connected workflow in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: steps.browser.outputs.connected == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
           CREDIT_OS_PROOF_SHARD: ${{ matrix.shard }}/4
         run: npm --prefix web run proof:connected
-      - name: run the signed-out front page in live ${{ matrix.brand }}
+      - name: run the signed-out front page in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: matrix.shard == 1 && steps.browser.outputs.connected == 'true'
         run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
-      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
+      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: matrix.shard == 1 && steps.browser.outputs.connected == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
         run: npm --prefix web run proof:snapshot -- --out ../proof-artifacts/snapshot
-      - name: run the development dashboard in live ${{ matrix.brand }}
+      - name: run the development dashboard in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: matrix.shard == 1 && steps.browser.outputs.dashboard == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
