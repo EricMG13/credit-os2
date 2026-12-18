@@ -143,6 +143,7 @@ class ImportOutcome:
     new: int
     folded: int
     total: int
+    rest: int = 0  # older entries this import left out (a later import takes them)
 
 
 def _validate_import_source(
@@ -194,7 +195,7 @@ def import_feed_bytes(
         )
         check = Check(now, True, reason, etag, modified, new)
         record_check(db, source_id, check)
-    return ImportOutcome(check, new, folded, len(entries))
+    return ImportOutcome(check, new, folded, len(entries), rest)
 
 
 def _newest_first(entries: list[Entry]) -> list[Entry]:

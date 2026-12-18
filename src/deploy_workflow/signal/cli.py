@@ -269,6 +269,11 @@ def _import_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     row = db.execute("SELECT name FROM sources WHERE id=?", (args.source,)).fetchone()
     name = str(row["name"]) if row is not None else str(args.source)
     print(f"{name}: imported {outcome.new} new ({outcome.folded} folded)")
+    if outcome.rest:
+        print(
+            f"{name}: {plural(outcome.rest, 'older entry', 'older entries')} skipped;"
+            " run it again to take the next ones"
+        )
 
 
 def _import_email_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
