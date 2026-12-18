@@ -3,8 +3,7 @@
 The bytes reach their content address before the row's transaction commits, so a reader of
 a committed row always finds them. A refusal or a failed commit leaves the content file in
 place for the sweep, which is the only thing that removes one. The sweep and the row's
-transaction both hold the store's write lock, and the transaction re-checks the content file
-before it inserts the row, so a committed row never points at a missing file.
+transaction both hold the write lock, and the transaction re-checks the file first.
 """
 
 from __future__ import annotations
@@ -237,7 +236,7 @@ def _flag_answers(db: sqlite3.Connection, session_id: str, replaced: int, at: da
 
 
 def _require_stored(folder: Path, session_id: str, sha256: str) -> None:
-    """Inside the row's transaction: the content file is still there and is a regular file."""
+    """Inside the row's transaction: the content file is still a regular file."""
     try:
         mode = os.lstat(_session_folder(folder, session_id) / sha256).st_mode
     except OSError as error:
@@ -313,13 +312,6 @@ def stored_bytes(folder: Path, f: StoredFile) -> bytes:
         raise OSError(error.errno, _DAMAGED) from None
 
 
-def _named_by_a_row(db: sqlite3.Connection) -> set[tuple[str, str]]:
-    return {
-        (row["session_id"], row["sha256"])
-        for row in db.execute("SELECT session_id, sha256 FROM files")
-    }
-
-
 def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> int:
     removed = 0
     with os.scandir(place) as entries:
@@ -333,9 +325,7 @@ def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> 
             try:
                 os.unlink(entry.path)
             except FileNotFoundError:
-                # Another sweep removed it first: that is the outcome wanted, so it is not
-                # counted here and is not an error.
-                continue
+                continue  # a concurrent sweep removed it: wanted, so not counted, not an error
             removed += 1
     if removed:
         platform_io.fsync_directory(place)
@@ -366,16 +356,14 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
 
 
 def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
-    """Remove temporary files and content files no row names, under the write lock.
-
-    Holding the lock keeps the sweep from running between an attach's check and its commit.
-    """
+    """Remove temporary files and content files no row names, under the write lock."""
     root = folder / FILES
     if not root.is_dir() or root.is_symlink():
         return 0
     try:
         with store.write() as db:
-            return _sweep_root(root, _named_by_a_row(db))
+            rows = db.execute("SELECT session_id, sha256 FROM files")
+            return _sweep_root(root, {(row[0], row[1]) for row in rows})
     except OSError as error:
         # The system's message names the path; callers get fixed text and the errno.
         raise OSError(error.errno, _NOT_SWEPT) from None

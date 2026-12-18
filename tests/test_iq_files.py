@@ -51,7 +51,7 @@ def _rev(store, session_id):
 
 def _attach(store, folder, session_id, data=b"Example P", **changes):
     arguments = {
-        "rev": _rev(store, session_id),
+        "rev": changes["rev"] if "rev" in changes else _rev(store, session_id),
         "name": "Example P.txt",
         "data": data,
         "mark": "public",
@@ -325,22 +325,8 @@ def test_sweep_removes_temporary_files(store, folder):
 
 @pytest.mark.parametrize(
     "name",
-    [
-        "../x",
-        "a/b",
-        "a\x00b",
-        "a\nb",
-        "a\x1fb",
-        "..",
-        "",
-        "a\x85b.txt",
-        "a\u2028b.txt",
-        "a\u202eb.txt",
-        "a .txt",
-        "a.",
-        " x",
-        "a.txt ",
-    ],
+    ["../x", "a/b", "a\x00b", "a\nb", "a\x1fb", "..", "", "a\x85b.txt", "a\u2028b.txt"]
+    + ["a\u202eb.txt", "a .txt", "a.", " x", "a.txt "],
 )
 def test_a_file_name_cannot_leave_the_folder(store, folder, name):
     s = _session(store)
@@ -359,20 +345,19 @@ def test_a_file_over_the_limit_is_refused(store, folder):
     assert _attach(store, folder, s.id, b"x" * files.MAX_BYTES).size == files.MAX_BYTES
 
 
-def _spoil_sweep(monkeypatch, error):
-    def refuse(*_):
-        raise error
-
-    monkeypatch.setattr(os, "unlink", refuse)
-
-
-def test_the_sweeps_errors_carry_no_path(store, folder, monkeypatch):
+def _orphan(store, folder):
     s = _session(store)
     sha = hashlib.sha256(b"Example P").hexdigest()
     (folder / "iq-files" / s.id).mkdir(parents=True)
     (folder / "iq-files" / s.id / sha).write_bytes(b"Example P")
+    return s, sha
+
+
+def test_the_sweeps_errors_carry_no_path(store, folder, monkeypatch):
+    s, sha = _orphan(store, folder)
     where = str(folder / "iq-files" / s.id / sha)
-    _spoil_sweep(monkeypatch, PermissionError(13, "Example U", where))
+    error = PermissionError(13, "Example U", where)
+    monkeypatch.setattr(os, "unlink", lambda *_: (_ for _ in ()).throw(error))
     with pytest.raises(OSError) as raised:
         files.sweep_unreferenced(store, folder)
     text = str(raised.value) + repr(raised.value.args)
@@ -382,11 +367,9 @@ def test_the_sweeps_errors_carry_no_path(store, folder, monkeypatch):
 
 
 def test_a_file_already_gone_is_not_counted_or_raised(store, folder, monkeypatch):
-    s = _session(store)
-    sha = hashlib.sha256(b"Example P").hexdigest()
-    (folder / "iq-files" / s.id).mkdir(parents=True)
-    (folder / "iq-files" / s.id / sha).write_bytes(b"Example P")
-    _spoil_sweep(monkeypatch, FileNotFoundError(2, "Example U", "x"))
+    _orphan(store, folder)
+    error = FileNotFoundError(2, "Example U", "x")
+    monkeypatch.setattr(os, "unlink", lambda *_: (_ for _ in ()).throw(error))
     assert files.sweep_unreferenced(store, folder) == 0
 
 
@@ -405,7 +388,7 @@ def test_a_sweep_between_the_rename_and_the_row_stores_no_row(store, folder, mon
     assert _on_disk(folder) == []
 
 
-def test_the_sweep_holds_the_write_lock(store, folder):
+def test_the_sweep_holds_the_write_lock(store, folder, monkeypatch):
     s = _session(store)
     _attach(store, folder, s.id, b"Example P")
     held = []
@@ -417,11 +400,8 @@ def test_the_sweep_holds_the_write_lock(store, folder):
         with real() as db:
             yield db
 
-    store.write = write
-    try:
-        files.sweep_unreferenced(store, folder)
-    finally:
-        del store.write
+    monkeypatch.setattr(store, "write", write)
+    files.sweep_unreferenced(store, folder)
     assert held == [True]
 
 
@@ -438,18 +418,7 @@ def test_a_wrong_type_stores_nothing(store, folder, changes):
 
 def test_the_sweep_removes_an_empty_session_folder(store, folder):
     with pytest.raises(chat.Missing):
-        files.attach(
-            store,
-            folder,
-            "unknown-session",
-            rev=1,
-            name="Example P.txt",
-            data=b"Example P",
-            mark="public",
-            replaces=None,
-            accept_private=False,
-            now=NOW,
-        )
+        _attach(store, folder, "unknown-session", rev=1)
     assert len(_on_disk(folder)) == 1
     assert files.sweep_unreferenced(store, folder) == 1
     assert _on_disk(folder) == []
