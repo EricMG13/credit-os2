@@ -90,12 +90,14 @@ _NEGATED = re.compile(r"\b(?:no|not|without)\s+(?:\w+\s+)?$", re.IGNORECASE)
 _LOW_RISK = re.compile(r"^breach risk:?\s+(?:is\s+)?(?:low|remote|minimal|negligible|none)\b")
 _RANGE = re.compile(r"(?<=[\d%x×])\s*[-–—]\s*(?=\d)")
 _YEAR = re.compile(r"(?<![\d,.])(?:FY|CY|LTM|H[12]|Q[1-4]\s*)?(?:19|20)\d{2}[A-Z]?(?![\d,.])")
-# A comma-free amount (`USD 2000m`, `2000 bps`) is a figure: a currency before it or a unit after.
-_AMOUNT_BEFORE = re.compile(
-    r"(?:\b(?:USD|EUR|GBP|CHF|JPY|CAD|AUD|NZD|HKD|SGD|SEK|NOK|DKK|CNY|RMB|INR|BRL)|[$£€¥])\s*$"
-)
+# A comma-free amount (`$2000m`, `2000 bps`) is a figure: a currency sign before it or a unit after.
+# A currency code before a bare year (`USD 2028 notes`) is a year beside a code, so a code marks an
+# amount only through a unit after it (`USD 2028m`).
+_AMOUNT_BEFORE = re.compile(r"[$£€¥]\s*$")
 # a unit is a whole word: `2026 months` or `2025 market` is a year beside a word
-_AMOUNT_AFTER = re.compile(r"\s*(?:(?:m|k|bn|bps|x)(?![A-Za-z])|[%×])", re.IGNORECASE)
+_AMOUNT_AFTER = re.compile(
+    r"\s*(?:(?:m|k|bn|bps|x|mn|million|billion|thousand)(?![A-Za-z])|[%×])", re.IGNORECASE
+)
 
 
 def _strip_years(text: str) -> str:
