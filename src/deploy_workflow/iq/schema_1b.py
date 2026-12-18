@@ -1,7 +1,9 @@
-"""IQ slice 1b tables, created inside the caller's migration transaction."""
+"""IQ slice 1b tables: the DDL, and the family the shared installer installs."""
 
 import sqlite3
 from collections.abc import Mapping
+
+from deploy_workflow.iq import install
 
 
 def _table(
@@ -322,8 +324,13 @@ TABLES: Mapping[str, str] = {
 }
 
 
+DDL: tuple[str, ...] = tuple(
+    statement for statements in _STATEMENTS.values() for statement in statements
+)
+FAMILY = install.Family(name="iq1b", version=1, ddl=DDL)
+
+
 def create_all(db: sqlite3.Connection) -> None:
-    """Install each schema statement without taking ownership of the transaction."""
-    for statements in _STATEMENTS.values():
-        for statement in statements:
-            db.execute(statement)
+    """Run each schema statement in the caller's transaction; production installs `FAMILY`."""
+    for statement in DDL:
+        db.execute(statement)
