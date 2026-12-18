@@ -51,13 +51,23 @@ class Query:
     malformed: bool = False
 
 
+_SESSION_ID = re.compile("[0-9a-f]{32}")
+
+
+def is_session_id(value: object) -> TypeGuard[str]:
+    """True only for a str of exactly 32 lower-case hex digits (what `uuid4().hex` makes)."""
+    return type(value) is str and _SESSION_ID.fullmatch(value) is not None
+
+
 @dataclass(frozen=True)
 class Turn:
-    session_id: int
+    session_id: str
     message_id: int | None
     call_key: str
 
     def __post_init__(self) -> None:
+        if not is_session_id(self.session_id):
+            raise ValueError("session_id is invalid")
         if not self.call_key:
             raise ValueError("call_key is required")
 

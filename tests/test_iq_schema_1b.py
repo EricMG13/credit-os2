@@ -9,15 +9,17 @@ from contextlib import closing, redirect_stderr
 from typing import NoReturn
 
 import pytest
-from iq_1b_fixtures import iq_db
+from iq_1b_fixtures import iq_db, sid
 
 from deploy_workflow.iq import safelog, schema_1b
 
+SESSION = sid(10)
+OTHER = sid(11)
 _NOW = "2026-12-17T09:00:00+00:00"
 _ROWS: dict[str, dict[str, str | int | None]] = {
     "outbound_log": {
         "id": 1,
-        "session_id": 10,
+        "session_id": SESSION,
         "message_id": 12,
         "call_key": "call-1",
         "tool": "web_search",
@@ -33,13 +35,13 @@ _ROWS: dict[str, dict[str, str | int | None]] = {
     "outbound_notice": {
         "id": 1,
         "outbound_log_id": 1,
-        "session_id": 10,
+        "session_id": SESSION,
         "sentence": "Web search: Example P covenant",
         "at": _NOW,
     },
     "signal_carry": {
         "holder_kind": "session",
-        "holder_id": 10,
+        "holder_id": SESSION,
         "source_id": 1,
         "source_kind": "public_web",
         "source_url": "https://news.example.test/one",
@@ -49,7 +51,7 @@ _ROWS: dict[str, dict[str, str | int | None]] = {
         "store_id": "0123456789abcdef",
         "at": _NOW,
     },
-    "signal_closed": {"session_id": 10, "message_id": 12, "at": _NOW},
+    "signal_closed": {"session_id": SESSION, "message_id": 12, "at": _NOW},
     "memory_revs": {
         "memory_id": 1,
         "rev": 1,
@@ -57,11 +59,11 @@ _ROWS: dict[str, dict[str, str | int | None]] = {
         "label": "public",
         "text": "Example P covenant",
         "state": "active",
-        "written_in_session": 10,
+        "written_in_session": SESSION,
         "created_at": _NOW,
         "changed_at": _NOW,
     },
-    "sec_files": {"id": 1, "session_id": 10, "origin": '{"name":"example-10k.htm"}'},
+    "sec_files": {"id": 1, "session_id": SESSION, "origin": '{"name":"example-10k.htm"}'},
     "mcp_servers": {
         "id": 1,
         "name": "Example tools",
@@ -78,10 +80,10 @@ _ROWS: dict[str, dict[str, str | int | None]] = {
     },
     "drafts": {
         "id": 1,
-        "session_id": 10,
+        "session_id": SESSION,
         "name": "example.txt",
         "sha256": "0" * 64,
-        "stored_in": 10,
+        "stored_in": SESSION,
         "label": "public",
         "origin": "model",
         "replaces": None,
@@ -204,9 +206,9 @@ def test_sec_files_origin_is_json_and_unique_by_name(db: sqlite3.Connection) -> 
     other = {**first, "id": 2, "origin": '{"name":"example-10k.htm","form":"10-K"}'}
     with pytest.raises(sqlite3.IntegrityError):
         _insert(db, "sec_files", other)
-    _insert(db, "sec_files", {**other, "session_id": 11})
+    _insert(db, "sec_files", {**other, "session_id": OTHER})
     rows = db.execute("SELECT id, session_id FROM sec_files ORDER BY id")
-    assert [tuple(row) for row in rows] == [(1, 10), (2, 11)]
+    assert [tuple(row) for row in rows] == [(1, SESSION), (2, OTHER)]
 
 
 @pytest.mark.parametrize(
