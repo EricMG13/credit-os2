@@ -395,3 +395,113 @@ def test_highest_ratio_counts_an_unknown_hold(store, spend):
             (session, hold, JANUARY.isoformat()),
         )
         assert spend.highest_ratio(db) == "1.25"
+
+
+JAN_OPENED = "2026-01-20T09:00:00+00:00"
+
+
+def test_the_state_with_both_causes_open_names_the_stop_and_its_time(store, spend):
+    with store.write() as db:
+        _budget(spend, db)
+        _spent(spend, db, 1_750_000_000_000, JANUARY, prior="84.00")
+        assert _stops(spend, db) == [(ABOVE, None), (BUDGET, JAN)]
+        state = spend.state(db, 1, now=JANUARY_END)
+        assert state == BudgetState(101, "Stopped", ABOVE, JAN_OPENED, "clear")
+
+
+def test_the_state_with_no_budget_and_no_stop(store, spend):
+    with store.write() as db:
+        assert spend.open_stops(db, 1) == ()
+        state = spend.state(db, 1, now=JANUARY)
+        assert state == BudgetState(None, "Stopped", BUDGET, None, "raise")
+
+
+def test_highest_ratio_ignores_held_holds(store, spend):
+    with store.write() as db:
+        _ended(db, _session(db), state="settled", settled="17.50")
+        _ended(db, _session(db), state="settled", settled="0.75")
+        session = _session(db)
+        hold, _ = _ended(db, session, state="unknown")
+        db.execute("UPDATE holds SET state = 'held' WHERE id = ?", (hold,))
+        db.execute(
+            """INSERT INTO charges (session_id, hold_id, request_id, nano_aiu, usd,
+                                   reported_at, late, month)
+               VALUES (?, ?, 'held-charge', '4000000000000', '40.00', ?, 0, '2026-01')""",
+            (session, hold, JANUARY.isoformat()),
+        )
+        assert spend.highest_ratio(db) == "1.10"
+
+
+def test_january_stays_stopped_after_february_opens_its_own_stop(store, spend):
+    with store.write() as db:
+        _january_exhausted(spend, db)
+        _february_exhausted(spend, db)
+        state = spend.state(db, 1, now=JANUARY_END)
+        assert state == BudgetState(100, "Stopped", BUDGET, JAN_OPENED, "clear")
+
+
+def test_the_state_uses_the_settings_in_force(store, spend):
+    with store.write() as db:
+        _budget(spend, db)
+        _ended(db, _session(db), state="settled", settled="70.00")
+        # Default hold: cap 8 * allowance 2 * price 1.00 = 16.00; 70.00 + 16.00 = 86.00 fits 100.00.
+        assert spend.state(db, 1, now=JANUARY_END) == BudgetState(70, "OK", None, None, None)
+        spend.set_settings(db, 16, 2, actor_id=7, now=JANUARY)
+        # Cap 16 * allowance 2 * price 1.00 = 32.00; 70.00 + 32.00 = 102.00 exceeds 100.00.
+        state = spend.state(db, 1, now=JANUARY_END)
+        assert state == BudgetState(70, "Stopped", BUDGET, None, "raise")
+
+
+def test_highest_ratio_of_exactly_two(store, spend):
+    with store.write() as db:
+        _ended(db, _session(db), state="settled", settled="32.00")
+        assert spend.highest_ratio(db) == "2.00"
+
+
+def test_clear_stop_messages(store, spend):
+    with store.write() as db:
+        _january_exhausted(spend, db)
+        stop = _open(spend, db, BUDGET, JAN)
+        with pytest.raises(ValueError, match="A reason is required to clear a stop."):
+            spend.clear_stop(db, stop.id, actor_id=9, reason=" ", now=JANUARY_END)
+        with pytest.raises(ValueError, match=r"No open stop with that id\."):
+            spend.clear_stop(db, stop.id + 100, actor_id=9, reason="Example", now=JANUARY_END)
+
+
+def test_a_budget_for_a_model_no_longer_held_stays_stopped(store, spend):
+    with store.write() as db:
+        _ended(db, _session(db), state="settled", settled="30.00")
+        db.execute(
+            """INSERT INTO budgets (account_id, month, limit_usd, model, actor_id, at)
+               VALUES (1, ?, '100.00', 'copilot-terra-high', 7, ?)""",
+            (JAN, JANUARY.isoformat()),
+        )
+        assert spend.open_stops(db, 1) == ()
+        state = spend.state(db, 1, now=JANUARY_END)
+        assert state == BudgetState(30, "Stopped", BUDGET, None, "raise")
+
+
+@pytest.mark.parametrize("reason", ["\x00", "\x00Example", "a\x00b"])
+def test_a_reason_with_a_nul_is_refused_and_writes_nothing(store, spend, reason):
+    with store.write() as db:
+        _january_exhausted(spend, db)
+        stop = _open(spend, db, BUDGET, JAN)
+        before = db.total_changes
+        with pytest.raises(ValueError, match=r"."):
+            spend.clear_stop(db, stop.id, actor_id=9, reason=reason, now=JANUARY_END)
+        assert db.total_changes == before
+        assert spend.open_stops(db, 1) == (stop,)
+
+
+@pytest.mark.parametrize(
+    ("stop_id", "actor_id"), [(True, 9), ("1", 9), (None, 9), (1, "nobody"), (1, True)]
+)
+def test_clear_stop_refuses_wrong_argument_types(store, spend, stop_id, actor_id):
+    with store.write() as db:
+        _january_exhausted(spend, db)
+        stop = _open(spend, db, BUDGET, JAN)
+        before = db.total_changes
+        with pytest.raises(TypeError, match=r"."):
+            spend.clear_stop(db, stop_id, actor_id=actor_id, reason="Example", now=JANUARY_END)
+        assert db.total_changes == before
+        assert spend.open_stops(db, 1) == (stop,)
