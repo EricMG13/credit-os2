@@ -399,8 +399,9 @@ def _check_writes_nothing(install, live, wal, expected):
 
 
 @pytest.mark.parametrize("wal", [False, True], ids=["no-wal", "wal"])
-@pytest.mark.parametrize(("first", "statements", "reason"), _REFUSALS)
-def test_the_check_writes_nothing(install, live, first, statements, reason, wal):
+@pytest.mark.parametrize("case", [pytest.param(p.values, id=p.id) for p in _REFUSALS])
+def test_the_check_writes_nothing(install, live, case, wal):
+    first, statements, reason = case
     _plant(live, first, statements)
 
     _check_writes_nothing(install, live, wal, reason)
