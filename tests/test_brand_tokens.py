@@ -156,3 +156,21 @@ def test_no_rule_gives_a_swatch_a_shadow_edge_other_than_its_own_line():
 
 def test_hex_followed_by_important_is_caught():
     assert re.search(HEX, "a{color:#fff!important}")
+
+
+def test_model_reading_labels_are_at_least_twelve_pixels():
+    # U18-08: labels must remain legible at normal zoom in the Model shell.
+    value = declarations()["rb-fs-micro"]
+    assert re.fullmatch(r"\d+(?:\.\d+)?px", value)
+    assert float(value.removesuffix("px")) >= 12
+
+
+def test_model_section_titles_do_not_use_tracked_uppercase():
+    # U18-08: section titles are reading headings in the Model, not compact badges.
+    bodies = [
+        body
+        for selector, body in rules()
+        if any(s.strip() in (".block-head h2", ".block-head h3") for s in selector.split(","))
+    ]
+    assert bodies
+    assert all("text-transform:uppercase" not in body.replace(" ", "") for body in bodies)

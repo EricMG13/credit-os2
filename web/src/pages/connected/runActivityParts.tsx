@@ -130,7 +130,7 @@ export function RunGroup({
 }
 
 /** Every module the run is on now, as its record states it; the report's own row is its delivery. */
-function nowRunning(run: LiveRun) {
+export function nowRunning(run: Pick<LiveRun, "modules" | "pathway">) {
   const names = run.modules
     .filter(([, state]: [string, ConnectedModuleState]) => state === "running")
     .map(([code]) => (code === "Report" ? "Report delivery" : moduleName(code, run.pathway)));
@@ -158,9 +158,9 @@ export function RunningRow({ run }: { run: LiveRunWithResume }) {
         {line && <p className="text-caption text-text-tertiary tabular-nums">{line}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge set="Run states" state="Running" live />
         <Badge color="gray">{pathwayName(run.pathway)}</Badge>
         {run.resumed_from && <Badge color="brand">Resumed</Badge>}
-        <StatusBadge set="Run states" state="Running" live />
         {run.stalled && (
           <Badge color="warning" className="gap-1.5 pl-2" icon={<StatusShape shape="triangle" />}>
             No activity in the last hour

@@ -54,7 +54,7 @@
 }
 
 .report-export-masthead h1 {
-  font: 700 clamp(1.5rem, 3vw, 2rem) / 1.15 var(--font-display);
+  font: 600 clamp(1.5rem, 3vw, 2rem) / 1.15 var(--font-display);
   overflow-wrap: anywhere;
 }
 
@@ -63,7 +63,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  font: 700 0.9rem / 1.25 var(--font-display);
+  font: 600 0.9rem / 1.25 var(--font-display);
 }
 
 .report-export-brand span {
@@ -227,6 +227,10 @@
   .report-export-paper h4 {
     font: 600 12pt / 1.2 var(--font-display);
     break-after: avoid;
+  }
+
+  .report-export-paper h2 {
+    font-size: 14pt;
   }
 
   .report-export-paper .issuer-front-page {

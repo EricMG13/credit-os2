@@ -287,7 +287,7 @@ export function ConnectedApp({
       label: "Platform overview",
       href: "/landing",
       group: "Destinations",
-      detail: "Workspace readiness & modules",
+      detail: readOnly ? "Published reports and Coverage" : "Published reports and run counts",
     },
     ...(signedIn
       ? [
@@ -296,7 +296,7 @@ export function ConnectedApp({
             label: "Workspace",
             href: "/workspace",
             group: "Destinations" as const,
-            detail: "Executive desk home",
+            detail: "Desk status and destinations",
           },
         ]
       : []),
@@ -319,7 +319,10 @@ export function ConnectedApp({
       account={signedIn ? <AccountControl key={accountRestores} /> : undefined}
       // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
       action={
-        route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
+        route.kind === "start" ||
+        route.kind === "workspace" ||
+        (signedIn && sessionEnded) ||
+        !canStartRun(readOnly, preview)
           ? undefined
           : START_ACTION
       }

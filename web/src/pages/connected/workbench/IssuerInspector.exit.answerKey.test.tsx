@@ -68,7 +68,7 @@ async function open(issuer: string) {
 it("closes the nested trace independently and restores focus inside the inspector", async () => {
   mount();
   const { inspector } = await open("Acme");
-  const trigger = within(inspector).getByRole("button", { name: "Trace" });
+  const trigger = within(inspector).getByRole("button", { name: "Trace for Key credit ratios" });
   press(trigger);
   const trace = screen.getByRole("dialog", { name: "Trace" });
   await within(trace).findByText("Reported interest cover");
@@ -96,4 +96,30 @@ it("keeps the inspector through exit and captures the new opener on reopening", 
     await waitFor(() => expect(opener).toHaveFocus());
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   }
+});
+
+it("keeps the full report available ahead of the many-peer scroller", async () => {
+  // Synthetic long list for desk example U13-I01.
+  const others = Array.from({ length: 29 }, (_, i) => ({
+    key: `peer-${String(i)}`,
+    name: `Peer ${String(i)} Holdings International Limited`,
+  }));
+  const withReport = { ...acme, runFolder: "acme-report" };
+  mountWorkbench([withReport, peer, ...others], {
+    reply(path) {
+      if (path === "/connected/coverage/issuer/acme") return envelope(withReport);
+      if (path === "/connected/coverage/issuer/peer") return envelope(peer);
+      throw new Error("Unexpected Coverage request: " + path);
+    },
+  });
+  const { inspector } = await open("Acme");
+  const drawer = within(inspector);
+  const report = drawer.getByRole("link", { name: "Open full report →" });
+  expect(report).toHaveAttribute("href", "/report/acme-report");
+  expect(report.closest("footer")).toBeVisible();
+  // The workbench retains 15 issuers, including the issuer displayed in the inspector.
+  expect(drawer.getAllByRole("button", { name: /Peer/ })).toHaveLength(14);
+  press(drawer.getByRole("button", { name: "Peer" }));
+  expect(await drawer.findByRole("heading", { name: /^Peer$/ })).toBeVisible();
+  expect(drawer.queryByRole("link", { name: "Open full report →" })).toBeNull();
 });

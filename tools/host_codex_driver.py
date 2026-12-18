@@ -1796,6 +1796,18 @@ def call_codex(
     return answer
 
 
+def _kill_group(child: subprocess.Popen[bytes]) -> None:
+    """Kill Codex's descendants too: it leads its own session, so its group is its tree."""
+    pid = getattr(child, "pid", None)
+    if isinstance(pid, int) and pid > 1:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # the group is already gone: nothing left to kill
+        except PermissionError as error:  # e.g. a zombie group: the caller still kills the child
+            print(f"host Codex driver: group kill refused: {error}", file=sys.stderr)
+
+
 @dataclass
 class Driver:
     route: CodexRoute
@@ -1947,7 +1959,12 @@ class Driver:
             started_at = time.monotonic()
             # A descendant can inherit these log files without delaying our wait for Codex.
             child = subprocess.Popen(
-                argv, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, env=env
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=stdout,
+                stderr=stderr,
+                env=env,
+                start_new_session=True,  # its own group, so a kill reaches its descendants
             )
             self._children.add(child)
             started.set()
@@ -1958,6 +1975,10 @@ class Driver:
                 finally:
                     with self._lock:
                         if child.returncode is None:
+                            # A timeout or failure kills the whole tree. An interrupt (signal
+                            # handler) keeps to the child itself, as its tests pin.
+                            if not self._interrupted:
+                                _kill_group(child)
                             child.kill()
                         # The context's final wait may now reap without a competing kill.
                         self._children.remove(child)

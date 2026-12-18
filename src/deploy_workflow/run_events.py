@@ -214,10 +214,21 @@ def append_event(directory: Path, event: str, **fields: str | int | list[str] | 
 def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
     """Read at most ``limit`` bytes; drop only an unparsable last line (a write in flight).
 
+    A log larger than ``limit`` yields its newest events (the last ``limit`` bytes, the cut
+    line dropped) with a warning, so the final stop state is never the part lost.
     An unparsable earlier line raises ValueError naming its line number.
     """
     with path.open("rb") as handle:
-        raw = handle.read(limit)
+        size = handle.seek(0, io.SEEK_END)
+        if size > limit:
+            handle.seek(size - limit - 1)
+            raw = handle.read()
+            cut = raw.find(b"\n")
+            raw = raw[cut + 1 :] if cut >= 0 else b""
+            _LOG.warning("%s exceeds %d bytes; older events omitted", path, limit)
+        else:
+            handle.seek(0)
+            raw = handle.read(limit)
     lines = raw.decode("utf-8", errors="replace").splitlines()
     events: list[dict[str, Any]] = []
     for number, line in enumerate(lines, start=1):

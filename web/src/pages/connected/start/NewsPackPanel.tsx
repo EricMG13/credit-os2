@@ -252,10 +252,7 @@ export function NewsPackPanel({ controller }: { controller: NewsPackView }) {
           <Callout title="Signal archive unavailable">
             <p>
               {state.signal_db_warning ??
-                "The shared Signal news archive database is not available on this host."}
-            </p>
-            <p className="mt-1 text-small">
-              Check that signal/signal.db is present and readable in the workflow workspace.
+                "The shared Signal news archive is not available for this run."}
             </p>
             <p className="mt-1 text-small">
               Private .eml/.json uploads and public web/SEC search still work.

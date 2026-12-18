@@ -134,7 +134,7 @@ describe("E-SH-06 landing", () => {
       });
       render(<ConnectedApp path="/landing" mode="live" signIn signal />);
       expect(
-        await screen.findByRole("heading", { level: 1, name: /Governed credit/ }),
+        await screen.findByRole("heading", { level: 1, name: "Platform overview" }),
       ).toBeVisible();
       await waitFor(() => {
         expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
@@ -160,8 +160,10 @@ describe("E-SH-09 profile text", () => {
 });
 
 describe("E-SH-10 Admin console copy", () => {
-  it("names the Account menu and account administration", async () => {
+  it("names the Account menu and links to account administration when Signal is available", async () => {
     stub({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
       "/connected/context": () =>
         Response.json({
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
@@ -171,16 +173,22 @@ describe("E-SH-10 Admin console copy", () => {
           run_access: { can_prepare: true, analyst_name: "Ada" },
         }),
     });
-    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
+    render(<AdminConsole mode="live" readOnly={false} signIn signal />);
     expect(
-      await screen.findByText(
-        "Use the Account menu to see your profile or sign out. Admins invite people and reset passcodes in Settings, under Accounts.",
-      ),
+      await screen.findByText("Use the Account menu to see your profile or sign out."),
     ).toBeVisible();
+    expect(screen.getByRole("link", { name: "Manage accounts" })).toHaveAttribute(
+      "href",
+      "/signal#/signal/main/settings/accounts",
+    );
   });
 
   it("draws the sentence in secondary-ink small text (T0.5 L3)", async () => {
-    stub({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    stub({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+      "/connected/context": () => new Response("{}", { status: 500 }),
+    });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
     const line = await screen.findByText(/Use the Account menu to see your profile/);

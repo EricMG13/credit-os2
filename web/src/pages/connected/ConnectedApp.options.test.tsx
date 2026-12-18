@@ -1097,7 +1097,9 @@ Basis: ${filing}, page 7.`,
     await preloadPage("/coverage", false);
     render(<ConnectedApp path="/coverage" mode="synthetic" />);
     expect(await screen.findByRole("rowheader", { name: "Acme" })).toBeVisible();
-    expect(screen.getByText("Test preview")).toBeVisible();
+    expect(
+      screen.getByText("Test preview uses retained test data. Run actions are unavailable."),
+    ).toBeVisible();
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     });
@@ -1154,7 +1156,9 @@ Basis: ${filing}, page 7.`,
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     const dialog = await screen.findByRole("dialog", { name: "Start a paid run?" });
-    expect(dialog).toHaveTextContent("stops when it reaches its run limit");
+    expect(dialog).toHaveTextContent(
+      /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+    );
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -164,6 +164,16 @@ describe("invite messages from their real triggers", () => {
     },
   );
 
+  it("returns focus to the invite code after a refused code", async () => {
+    stubFetch(() => reply(401, { error: "invite not recognised" }));
+    openInvite();
+    fillInvite();
+    press(copy.invite.button);
+
+    await expectMessage(copy.messages.invite401);
+    expect(field(INVITE_CODE)).toHaveFocus();
+  });
+
   it("unreachable: a 502 reply with an HTML body shows its words", async () => {
     const calls = stubFetch(
       () =>

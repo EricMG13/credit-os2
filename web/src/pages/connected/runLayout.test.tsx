@@ -28,7 +28,13 @@ const run = {
 function serve(body: unknown, status = 200) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve(Response.json(body, { status }))),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url, "http://localhost").pathname === "/connected/reports") {
+        return Promise.resolve(Response.json({ reports: [] }));
+      }
+      return Promise.resolve(Response.json(body, { status }));
+    }),
   );
 }
 
@@ -578,14 +584,30 @@ describe("Run activity layout", () => {
       expect(screen.getByRole("region", { name: label ?? "" }).className).toBe(classes);
   });
 
-  it("draws nothing as a run when the service cannot be reached, only a gap that says so", async () => {
+  it("shows one recovery alert and no runs when the service cannot be reached", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
     render(<ConnectedApp path="/runs" mode="live" />);
-    expect(await screen.findByText("Run activity could not be read")).toBeVisible();
-    expect(screen.getByText(/is not known\./)).toBeVisible();
+    const alert = await screen.findByRole("alert");
+    const recovery = within(alert);
+    expect(recovery.getByText("Run activity could not be read")).toBeVisible();
+    expect(
+      recovery.getByText(
+        "Run status is unknown. This page retries every few seconds. Finished reports are in the library.",
+      ),
+    ).toBeVisible();
+    expect(recovery.getByRole("link", { name: "Open the library" })).toHaveAttribute("href", "/");
+
+    const runs = within(screen.getByRole("region", { name: "Runs" }));
+    expect(runs.queryByRole("term")).toBeNull();
+    expect(
+      runs.queryByRole("region", {
+        name: /^(?:Running|Ended without a report|Completed|Waiting|Runs unknown)$/u,
+      }),
+    ).toBeNull();
+    expect(runs.queryByText("No run in progress")).toBeNull();
   });
 
   it("explains a read-only preview of either run screen as a gap with a way back", () => {
@@ -599,6 +621,25 @@ describe("Run activity layout", () => {
       expect(screen.getByRole("link", { name: "Back to Library" })).toHaveAttribute("href", "/");
       cleanup();
     }
+  });
+});
+
+describe("U12-R02 read-only run screens", () => {
+  it("U12-R02 gives each read-only run screen its own one-time explanation and one Back to Library", () => {
+    const explanations = new Map<string, string>();
+    for (const path of ["/start", "/runs", "/run/20261117-000000-01"]) {
+      render(<ConnectedApp path={path} mode="synthetic" readOnly />);
+      const main = screen.getByRole("main");
+      expect(within(main).getAllByRole("link", { name: "Back to Library" })).toHaveLength(1);
+      // The disabled action is explained once: "read-only preview" is not said twice.
+      expect(within(main).queryAllByText(/read-only preview/i).length).toBeLessThanOrEqual(1);
+      explanations.set(
+        path,
+        [...main.querySelectorAll("p")].map((paragraph) => paragraph.textContent).join("|"),
+      );
+      cleanup();
+    }
+    expect(new Set(explanations.values()).size).toBe(3);
   });
 });
 

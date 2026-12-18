@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Children,
   createElement,
   isValidElement,
+  type ComponentProps,
   type ComponentType,
   type ReactElement,
 } from "react";
@@ -17,9 +18,11 @@ import { makePayload } from "./payload.fixture";
 
 // Capture the data each chart is handed, and draw it at a fixed size (jsdom has no layout).
 type RechartsModule = typeof Recharts;
+type LineProps = ComponentProps<typeof Recharts.Line>;
 const seen = vi.hoisted(() => ({
   bar: [] as unknown[][],
   line: [] as unknown[][],
+  lineSeries: [] as Partial<LineProps>[][],
   scatter: [] as unknown[][],
   barFills: [] as string[],
   barStacks: [] as { dataKey?: unknown; stackId?: unknown }[],
@@ -31,6 +34,15 @@ vi.mock("recharts", async (orig) => {
     (key: "bar" | "line", Chart: ComponentType<{ data: unknown[] }>) =>
     (props: { data: unknown[]; children?: ReactElement }) => {
       seen[key].push(props.data);
+      if (key === "line") {
+        seen.lineSeries.push(
+          Children.toArray(props.children).flatMap((child) =>
+            isValidElement<Partial<LineProps>>(child) && child.type === real.Line
+              ? [child.props]
+              : [],
+          ),
+        );
+      }
       for (const child of Children.toArray(props.children)) {
         if (
           key === "bar" &&
@@ -161,7 +173,129 @@ const toTable = (region: string) => {
   );
 };
 
+function withLeverageGap(payload: SnapshotPayload) {
+  withLeverage(payload, "adj_ebitda");
+  payload.model.periods = [
+    period("FY25", "base"),
+    period("FY26", "base"),
+    period("FY27", "base"),
+    period("d1", "downside"),
+    period("d2", "downside"),
+    period("d3", "downside"),
+  ];
+  const row = must(payload.model.sections[0]?.rows[0]);
+  row.cells = {
+    FY25: cell("4.2"),
+    FY26: cell(null),
+    FY27: { ...cell("3.6"), traceId: "t.profile" },
+    d1: cell("5.1"),
+    d2: cell(null),
+    d3: cell("6.0"),
+  };
+}
+
 describe("LeverageChart", () => {
+  it.each(["reader", "print"] as const)(
+    "omits unwritten Downside from the historical figure in %s",
+    (view) => {
+      draw(
+        (payload) => {
+          withLeverage(payload, "adj_ebitda");
+          payload.model.periods = payload.model.periods.filter(
+            ({ group }) => group === "historic" || group === "ltm",
+          );
+        },
+        view === "reader" ? "reader" : "edit",
+      );
+      if (view === "print") {
+        act(() => {
+          window.dispatchEvent(new Event("beforeprint"));
+        });
+      }
+      const chart = within(screen.getByRole("region", { name: "Net leverage" }));
+      expect(seen.line.at(-1)).toMatchObject([
+        { periodId: "fy25", baseNetLeverage: 4.8 },
+        { periodId: "ltm", baseNetLeverage: 4.6 },
+      ]);
+      expect.soft(chart.queryByText("Downside", { exact: true })).toBeNull();
+      expect(must(seen.lineSeries.at(-1)).map(({ dataKey }) => dataKey)).toEqual([
+        "baseNetLeverage",
+      ]);
+    },
+  );
+
+  it("fills the Base marker and leaves the Downside marker hollow beside a gap", () => {
+    draw(withLeverageGap, "reader");
+    const series = must(seen.lineSeries.at(-1));
+    const base = must(series.find(({ dataKey }) => dataKey === "baseNetLeverage"));
+    const downside = must(series.find(({ dataKey }) => dataKey === "downsideNetLeverage"));
+    expect(base.stroke).toEqual(expect.any(String));
+    expect(base.dot).toMatchObject({ fill: base.stroke });
+    expect(downside.dot).toMatchObject({ fill: "none" });
+  });
+
+  it("breaks each series at the written gap while keeping its period and provenance", () => {
+    draw(withLeverageGap);
+    const chart = screen.getByRole("region", { name: "Net leverage" });
+    expect(seen.line.at(-1)).toEqual([
+      {
+        periodId: "FY25",
+        compactLabel: "FY25",
+        baseNetLeverage: 4.2,
+        downsideNetLeverage: 5.1,
+        traceId: null,
+      },
+      {
+        periodId: "FY26",
+        compactLabel: "FY26",
+        baseNetLeverage: null,
+        downsideNetLeverage: null,
+        traceId: null,
+      },
+      {
+        periodId: "FY27",
+        compactLabel: "FY27",
+        baseNetLeverage: 3.6,
+        downsideNetLeverage: 6,
+        traceId: "t.profile",
+      },
+    ]);
+    toTable("Net leverage");
+    const rows = within(within(chart).getByRole("table")).getAllByRole("row");
+    expect(rows.map((row) => Array.from(row.children, (cell) => cell.textContent))).toEqual([
+      ["Period", "Base", "Downside"],
+      ["FY25", "4.2", "5.1"],
+      ["FY26", "–", "–"],
+      ["FY27", "3.6", "6"],
+    ]);
+    fireEvent.click(within(chart).getByRole("button", { name: "Trace Net leverage (source)" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Business profile");
+
+    const series = must(seen.lineSeries.at(-1));
+    expect(series.map((line) => line.name)).toEqual(["Base", "Downside"]);
+    expect(series.map((line) => line.connectNulls ?? false)).toEqual([false, false]);
+    expect(series.map((line) => Boolean(line.strokeDasharray))).toEqual([false, true]);
+  });
+
+  it("identifies Base and Downside in the Figure shown in Reader", () => {
+    draw(withLeverageGap, "reader");
+    const chart = within(screen.getByRole("region", { name: "Net leverage" }));
+    expect(chart.getByText("Base", { exact: true })).toBeVisible();
+    expect(chart.getByText("Downside", { exact: true })).toBeVisible();
+  });
+
+  it("identifies Base and Downside in print even when Edit was showing the Table", () => {
+    draw(withLeverageGap);
+    toTable("Net leverage");
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+    });
+    const chart = within(screen.getByRole("region", { name: "Net leverage" }));
+    expect(chart.queryByRole("table")).toBeNull();
+    expect(chart.getByText("Base", { exact: true })).toBeVisible();
+    expect(chart.getByText("Downside", { exact: true })).toBeVisible();
+  });
+
   it("names the basis and lists every period in the table", () => {
     draw((p) => {
       withLeverage(p, "structuring_ebitda");

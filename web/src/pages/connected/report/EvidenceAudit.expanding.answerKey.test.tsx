@@ -54,6 +54,30 @@ function draw(target: string, view?: ReportView) {
 
 const auditTrigger = () => screen.getByRole("button", { name: "Audit records" });
 
+it.each([
+  ["audit", ""],
+  ["audit/CP-2", "/CP-2"],
+])("U17-09 offers scoped destinations before Audit details mount (%s)", (target, scope) => {
+  draw(target);
+  expect(auditTrigger()).toHaveAttribute("aria-expanded", "false");
+  for (const name of ["Script checks", "Handoffs", "Unused handoff sections"]) {
+    expect(screen.queryByRole("heading", { name })).toBeNull();
+  }
+  const index = within(screen.getByRole("navigation", { name: /\bAudit\b/iu }));
+  expect(index.getByRole("link", { name: /Script checks/iu })).toHaveAttribute(
+    "href",
+    `#evidence/checks${scope}`,
+  );
+  expect(index.getByRole("link", { name: /run record/iu })).toHaveAttribute(
+    "href",
+    `#evidence/record${scope}/run`,
+  );
+  expect(index.getByRole("link", { name: /model and calculation files/iu })).toHaveAttribute(
+    "href",
+    `#evidence/record${scope}/files`,
+  );
+});
+
 // Replaces EvidenceAudit.motionNone.test.tsx under plan §7, Superseded keys and S7.
 it("retires the native disclosure and its motion opt-out from EvidenceAudit", () => {
   const source = readFileSync(resolve(import.meta.dirname, "EvidenceAudit.tsx"), "utf8");

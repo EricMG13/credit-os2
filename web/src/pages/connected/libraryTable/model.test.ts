@@ -6,6 +6,7 @@ import {
   NO_LIBRARY_FILTERS,
   type LibraryTableRow,
 } from "./model";
+import { withSearchText } from "./searchText";
 
 const row = (id: string, over: Partial<LibraryTableRow> = {}): LibraryTableRow => ({
   id,
@@ -177,5 +178,62 @@ describe("filter and choices extras", () => {
       rating: ["B"],
       period: ["FY23", "FY24"],
     });
+  });
+});
+
+describe("selected and latest run discovery", () => {
+  const rows = withSearchText(
+    [
+      row("alder", {
+        pathway: "Full assessment",
+        period: "Q3 2025",
+        asOf: "2025-09-30",
+        latestRun: {
+          pathway: "Earnings Update",
+          period: "FY25",
+          asOf: "2025-12-31",
+          state: "Delivered",
+        },
+      }),
+      row("birch"),
+    ],
+    new Map(),
+  );
+
+  it.each([
+    "earnings",
+    "FY25",
+    "2025-12-31",
+    "31 December 2025",
+    "Full assessment",
+    "Q3 2025",
+    "2025-09-30",
+    "30 September 2025",
+  ])("finds the issuer using %s from either run", (query) => {
+    expect(ids(filterLibraryRows(rows, { ...NO_LIBRARY_FILTERS, query }))).toEqual(["alder"]);
+  });
+
+  it.each(["FY25", "Q3 2025"])("filters on period %s from either run", (period) => {
+    expect(ids(filterLibraryRows(rows, { ...NO_LIBRARY_FILTERS, period }))).toEqual(["alder"]);
+  });
+
+  it.each(["Earnings Update", "Full assessment"])("filters on pathway %s", (pathway) => {
+    expect(ids(filterLibraryRows(rows, { ...NO_LIBRARY_FILTERS, pathway }))).toEqual(["alder"]);
+  });
+
+  it("offers pathway and period choices from both runs", () => {
+    const { pathway, period } = libraryFilterChoices(rows);
+    expect(pathway).toEqual(["Earnings Update", "Full", "Full assessment"]);
+    expect(period).toEqual(["FY24", "FY25", "Q3 2025"]);
+  });
+
+  it("keeps search and filters working for a row without a separate latest run", () => {
+    const filters = {
+      ...NO_LIBRARY_FILTERS,
+      query: "31 March 2025",
+      pathway: "Full",
+      period: "FY24",
+    };
+    expect(ids(filterLibraryRows(rows, filters))).toEqual(["birch"]);
   });
 });

@@ -93,6 +93,16 @@ it("keeps the analytical scope and removes spending copy from an older saved Pur
   expect(label).not.toHaveTextContent("the most spend");
 });
 
+it("U20-08 says Not yet timed on every saved Purpose card that carries no duration", () => {
+  show("/run/start/purpose", fixture.slice);
+  const cards = within(screen.getByRole("radiogroup", { name: "Purpose" })).getAllByRole("radio");
+  expect(cards.length).toBeGreaterThan(0);
+  for (const card of cards)
+    expect(card.closest("label"), card.getAttribute("aria-label") ?? "").toHaveTextContent(
+      "Not yet timed",
+    );
+});
+
 describe("Confirm (frame 04)", () => {
   beforeEach(() => {
     show("/run/start/confirm", fixture.slice);

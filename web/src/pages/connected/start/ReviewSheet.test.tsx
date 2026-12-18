@@ -273,3 +273,24 @@ describe("ReviewSheet comparison history", () => {
     expect(screen.queryByText(/earlier runs?\b.*|Earlier runs compared/)).toBeNull();
   });
 });
+
+it("U20-04 opens the counted disclosure directly on the existing groups and Edit controls", () => {
+  renderSheet();
+  const trigger = screen.getByRole("button", {
+    name: /^Everything Submit sends.*groups of inputs/u,
+    expanded: false,
+  });
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("region", { name: "What will run" }));
+  const issuer = panel.getByRole("group", { name: "Issuer and documents" });
+  const purpose = panel.getByRole("group", { name: "Purpose and modules" });
+  const context = panel.getByRole("group", { name: "Context" });
+  expect(followsInDocument(issuer, purpose)).toBe(true);
+  expect(followsInDocument(purpose, context)).toBe(true);
+  expect(within(issuer).getByText(LONG_FILE, { exact: false })).toBeVisible();
+  expect(within(issuer).getByRole("button", { name: "Edit issuer and documents" })).toBeEnabled();
+  expect(within(purpose).getByRole("button", { name: "Edit purpose" })).toBeEnabled();
+  expect(panel.getAllByRole("button", { name: /^Edit /u })).toHaveLength(6);
+  expect(panel.queryByText("Every input Submit sends", { exact: true })).toBeNull();
+  expect(panel.queryByRole("heading", { name: "What will run" })).toBeNull();
+});

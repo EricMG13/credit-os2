@@ -75,10 +75,13 @@ describe("the Signal screens in the redesign's shape", () => {
     );
   });
 
-  it("makes each kind tab at least 32px each way", () => {
+  it("makes both compact feed choices at least 32px each way and taller on a phone", () => {
     show("/signal/main/feed/for-you");
-    for (const tab of page().getAllByRole("tab")) {
-      expect(classesOf(tab)).toEqual(expect.arrayContaining(["min-h-8", "min-w-8"]));
+    for (const name of ["Kind of story", "Time window"]) {
+      const choice = page().getByRole("combobox", { name });
+      expect(classesOf(choice)).toEqual(
+        expect.arrayContaining(["min-h-9", "min-w-8", "max-[480px]:min-h-11"]),
+      );
     }
   });
 

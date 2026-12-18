@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { marketTooltip } from "../coverage/coverageMath";
 import { measuredAt } from "../report/overview/resize.fixture";
-import { click, mountWorkbench } from "./invariantFixture";
+import { click, envelope, mountWorkbench } from "./invariantFixture";
 import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
 import { MonitorScorecardCard } from "./MonitorScorecardCard";
 import { MonitorSectorChartCard, readRatio, rowCcy } from "./MonitorSectorChartCard";
@@ -108,6 +108,7 @@ it("AK-DG19: removes computed/TemperatureDots and expands Monitor card detail", 
   const summary = await screen.findByRole("table", { name: "Monitor Summary Table" });
   expect(summary.querySelector("[data-temperature]")).toBeNull();
   expect(within(summary).getByText("Cohort median · n = 4")).toBeVisible();
+  expect(within(summary).getByText("5.00x", { selector: "tfoot td" })).toBeVisible();
   for (const [l, n] of Object.entries({ At: 1, Above: 2, Below: 1 }))
     expect(within(summary).getAllByLabelText(`${l} cohort median`)).toHaveLength(n);
   click(/Recommendation reference/);
@@ -122,7 +123,7 @@ it("AK-DG19: removes computed/TemperatureDots and expands Monitor card detail", 
   expect(rowBy("Rating bucket breakdown", /^BB\b/)).toHaveTextContent("BB2Alpha Corp, Beta Labs");
   for (const [tab, name] of [
     ["Transitions", "Rating transition points"],
-    ["Rating Averages", "Dynamic rating averages"],
+    ["Rating medians", "Rating medians"],
   ] as const) {
     fireEvent.click(screen.getByRole("tab", { name: tab }));
     expect(screen.queryByText(/\bcomputed\b/i)).toBeNull();
@@ -130,6 +131,58 @@ it("AK-DG19: removes computed/TemperatureDots and expands Monitor card detail", 
   }
   const tip = marketTooltip("62", 7, "1L", "3 to 5 years", "B");
   expect(tip).toBe("+62bps vs median of 7 (1L · 3–5y · B)");
+});
+
+it("labels summary table position against the cohort median", async () => {
+  mountWorkbench(rows, { query: { cohortStats, monitor } });
+  await screen.findByRole("table", { name: "Monitor Summary Table" });
+  const key = screen.getByRole("list", { name: /position vs cohort median/i });
+  expect(key).toHaveTextContent("△ Above");
+  expect(key).toHaveTextContent("○ At");
+  expect(key).toHaveTextContent("▽ Below");
+});
+
+it("opens the server-supplied rating median with the exact source operands", async () => {
+  // U13-R01 synthetic server records. The display must keep both the median and supplied zero.
+  const leverage = { value: "3", count: 3, traceId: "b-fy25-median" };
+  const zero = { value: "0", count: 3 };
+  const gap = { value: null, count: 0 };
+  const ratingBuckets = [
+    {
+      bucket: "B",
+      total: 3,
+      medians: { netLev: leverage, grossLev: gap, interestCover: gap, dm: gap, ytm: zero },
+    },
+  ];
+  const operands = ["2.00", "3.00", "10.00"].map((value) => ({
+    metric: "Net leverage",
+    period: "FY2025",
+    currency: "USD",
+    value,
+    unit: "x",
+  }));
+  const { fetcher } = mountWorkbench(rows, {
+    query: { monitor: { ...monitor, ratingBuckets } },
+    reply: (path) => {
+      if (path === "/connected/coverage/trace/b-fy25-median") {
+        return envelope({ formula: "Rating median", totalOperands: 3, operands });
+      }
+      throw new Error(`Unexpected fixture request: ${path}`);
+    },
+  });
+  await screen.findByRole("region", { name: "Ratings & index" });
+  fireEvent.click(screen.getByRole("tab", { name: "Rating medians" }));
+  const bucket = within(rowBy("Rating medians", /^B\b/));
+  expect(bucket.getByText("3.00x")).toBeVisible();
+  expect(bucket.getByText("0.0%")).toBeVisible();
+  fireEvent.click(bucket.getByRole("button", { name: "Trace for B Net leverage" }));
+  const trace = within(await screen.findByRole("dialog", { name: "Trace" }));
+  for (const value of ["2.00x", "3.00x", "10.00x"]) {
+    expect(await trace.findByText(`FY2025 · ${value} · USD`)).toBeVisible();
+  }
+  expect(fetcher.mock.lastCall?.[0]).toBe(
+    "/connected/coverage/trace/b-fy25-median?snapshotRevision=fixture&offset=0&limit=50",
+  );
 });
 
 it("H-1/M-2/L-1..4: handles stacked/solo expand, parity, grain, and guards", () => {

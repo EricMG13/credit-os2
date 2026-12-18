@@ -3818,7 +3818,11 @@ class HandoffExecutor:
         try:
             release(session.digest)
         except Exception as error:  # noqa: BLE001 -- advisory, see above
-            log.warning("could not release %s's session: %s", session.task.module_id, error)
+            log.warning(
+                "could not release %s's session: %s",
+                session.task.module_id,
+                self._fault_text(error),
+            )
 
     def _settle(self, task: HandoffTask) -> None:
         drain = getattr(self.adapter, "drain_compactions", None)
@@ -3827,7 +3831,11 @@ class HandoffExecutor:
             try:
                 late = drain(self._digest)
             except Exception as error:  # noqa: BLE001 -- advisory, see _finish_module
-                log.warning("could not drain %s's compaction events: %s", task.module_id, error)
+                log.warning(
+                    "could not drain %s's compaction events: %s",
+                    task.module_id,
+                    self._fault_text(error),
+                )
         for c in late:
             key = c.attempt_id or f"call-{self._last_call}"
             if c.kind == "start":

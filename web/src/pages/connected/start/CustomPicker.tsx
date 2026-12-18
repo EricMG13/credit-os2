@@ -115,7 +115,6 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                       >
                         <span>{phase.answers}</span>
                         <span>Needs first: {phase.upstream}</span>
-                        <span>{scopeNote}</span>
                         {phase.related && <span>{phase.related}</span>}
                         <span
                           id={`${prefix}-${String(at)}-phase-${String(phaseAt)}`}
@@ -127,6 +126,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                       </li>
                     ))}
                   </ul>
+                  <p className="text-caption text-text-secondary">{scopeNote}</p>
                   <p className="text-caption text-text-tertiary">
                     This runs the whole module. Selecting a phase does not add a model call.
                   </p>

@@ -5,7 +5,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { FeedPage, type FeedEntry } from "./FeedPage";
 import { readSlice } from "./slice";
-import { show } from "./test-helpers";
+import { chooseFeedOption, show } from "./test-helpers";
 
 /** A copy of the fixture slice with scene `id` changed by `change`. */
 type Changeable = {
@@ -317,6 +317,7 @@ describe("a loading feed has no list controls", () => {
         propose: null,
         noneFollowed: false,
         topics: [],
+        issuers: [],
         onFollow: () => undefined,
       },
       topic: null,
@@ -348,8 +349,37 @@ describe("focus after Show with everything revealed hidden", () => {
 
   it("moves to the page title when the kind filter hides every story Show older brings in", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "Research" }));
+    chooseFeedOption("Kind of story", "Research");
     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+});
+
+describe("U21-01 For you with nothing followed and no topic to follow", () => {
+  it("U21-01 does not ask to follow a topic that is not listed, and leaves an issuer reachable", () => {
+    const copy = structuredClone(fixture.slice);
+    const scene = copy.scenes.find((s) => s.id === "issuers");
+    if (scene === undefined) throw new Error("the fixture holds the issuers scene");
+    const { channels, feed } = scene.snapshot;
+    // No topic is listed and no issuer is followed; For you holds nothing. Issuers still exist.
+    channels.topics.length = 0;
+    // The reader requires Settings to list the channel list's topics and no others, and a group to post only listed topics.
+    scene.snapshot.settings.topics.length = 0;
+    for (const group of scene.snapshot.settings.groups) {
+      if ("topics" in group && group.topics !== null) group.topics = [];
+    }
+    for (const key of Object.keys(feed.topics)) Reflect.deleteProperty(feed.topics, key);
+    for (const issuer of channels.issuers ?? []) issuer.followed = false;
+    const forYou = feed.views["for-you"];
+    forYou.top.length = 0;
+    forYou.latest.length = 0;
+    forYou.older.length = 0;
+    show("/signal/issuers/feed/for-you", copy);
+    expect(screen.getAllByRole("heading", { level: 2 })).not.toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Follow a topic to fill this view" })).toBeNull();
+    expect(screen.queryByText("Stories on the topics you follow appear here.")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Signal" });
+    const inPage = screen.queryAllByText("Brightwell Foods").filter((one) => !nav.contains(one));
+    expect(inPage.length).toBeGreaterThan(0);
   });
 });

@@ -91,8 +91,8 @@ it("switches all four tabs and returns focus on Escape", async () => {
   const dialog = await open();
   const drawer = within(dialog);
   expect(drawer.getByRole("tabpanel", { name: "Quick & Scope" })).toBeVisible();
-  expect(drawer.getByRole("button", { name: /Taxonomy L1/ })).toBeVisible();
-  expect(drawer.getByRole("button", { name: /Taxonomy L2/ })).toBeVisible();
+  expect(drawer.getByRole("button", { name: /Sector level 1/ })).toBeVisible();
+  expect(drawer.getByRole("button", { name: /Sector level 2/ })).toBeVisible();
   for (const name of ["Financials", "Scorecard", "Market & Risk"]) {
     fireEvent.click(drawer.getByRole("tab", { name }));
     expect(drawer.getByRole("tabpanel", { name })).toBeVisible();
@@ -101,6 +101,18 @@ it("switches all four tabs and returns focus on Escape", async () => {
   fireEvent.keyDown(drawer.getByRole("tab", { name: "Market & Risk" }), { key: "Escape" });
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   await waitFor(() => expect(screen.getByRole("button", { name: "Filters" })).toHaveFocus());
+});
+
+it("groups both covenant headroom ranges under Market & Risk", async () => {
+  renderWorkbench(true);
+  const drawer = within(await open());
+  fireEvent.click(drawer.getByRole("tab", { name: "Market & Risk" }));
+  const covenants = within(drawer.getByRole("group", { name: "Covenant tests" }));
+  for (const unit of ["×", "pp"]) {
+    const bound = within(covenants.getByRole("group", { name: `Covenant headroom (${unit})` }));
+    expect(bound.getByRole("textbox", { name: /minimum/ })).toBeVisible();
+    expect(bound.getByRole("textbox", { name: /maximum/ })).toBeVisible();
+  }
 });
 
 it("uses run sector without the RV Book and commits completeness AND and OR", async () => {
@@ -160,9 +172,61 @@ it("preserves exact decimal bounds, removes a chip and clears remaining predicat
   fireEvent.click(screen.getByRole("button", { name: /Remove filter Net leverage/ }));
   await expectFilter(queries, states);
   dialog = await open();
+  expect(
+    within(dialog).getByText("Clears applied filters and draft edits immediately."),
+  ).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "Clear all" }));
   await expectFilter(queries, null);
   expect(within(dialog).queryByRole("group", { name: "Applied filters" })).not.toBeInTheDocument();
+});
+
+it("U13-C02 keeps exact draft bounds visibly labelled until Apply", async () => {
+  const queries = renderWorkbench();
+  let dialog = await open();
+  await expectFilter(queries, null);
+  const bounds = () => {
+    const drawer = within(dialog);
+    fireEvent.click(drawer.getByRole("tab", { name: "Financials" }));
+    return within(drawer.getByRole("group", { name: "Net leverage (×)" }));
+  };
+  let range = bounds();
+  const min = range.getByRole("textbox", { name: /min(?:imum)?\b/iu });
+  const max = range.getByRole("textbox", { name: /max(?:imum)?\b/iu });
+  const exact = "5." + "0".repeat(37) + "1";
+  fireEvent.change(min, { target: { value: exact } });
+  fireEvent.change(max, { target: { value: "7.50" } });
+  act(() => {
+    fireEvent.click(range.getByRole("checkbox", { name: "Include missing" }));
+  });
+  expect(min).toHaveValue(exact);
+  expect(max).toHaveValue("7.50");
+  expect(queries.at(-1)?.filter).toBeNull();
+  expect(range.getByText(/^min(?:imum)?\b/iu)).toBeVisible();
+  expect(range.getByText(/^max(?:imum)?\b/iu)).toBeVisible();
+
+  const applied = {
+    op: "between",
+    field: "cp1.ratio.net_lev",
+    min: exact,
+    max: "7.50",
+    includeMissing: true,
+  };
+  await submit(dialog);
+  await expectFilter(queries, applied);
+
+  dialog = await open();
+  range = bounds();
+  const edited = range.getByRole("textbox", { name: /min(?:imum)?\b/iu });
+  act(() => {
+    fireEvent.change(edited, { target: { value: "6.25" } });
+  });
+  expect(edited).toHaveValue("6.25");
+  expect(queries.at(-1)?.filter).toEqual(applied);
+  fireEvent.click(within(dialog).getByRole("button", { name: /^Clear all\b/iu }));
+  await expectFilter(queries, null);
+  expect(range.getByRole("textbox", { name: /min(?:imum)?\b/iu })).toHaveValue("");
+  expect(range.getByRole("textbox", { name: /max(?:imum)?\b/iu })).toHaveValue("");
+  expect(range.getByRole("checkbox", { name: "Include missing" })).not.toBeChecked();
 });
 
 async function assertRailHoldsDuringExit(

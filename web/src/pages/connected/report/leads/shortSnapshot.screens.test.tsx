@@ -176,6 +176,43 @@ describe("readScreens reader text", () => {
     expect(marks[0]).not.toHaveClass("text-warning-text");
     expect(marks[0]?.className).not.toMatch(/function|native code/);
   });
+
+  it.each([
+    { column: 3, omitted: "Evidence", present: "High", retained: "Materiality — High" },
+    { column: 2, omitted: "Materiality", present: "Partial", retained: "Evidence — Partial" },
+  ])(
+    "U16-14 omits the dot when $omitted is absent and preserves written facts",
+    ({ column, omitted, present, retained }) => {
+      const title = "Creditor-document screen";
+      const entry = withCell(title, 0, column, "");
+      renderSnapshotPage(entry, "credit_screening");
+      const tile = within(screen.getByRole("region", { name: title }));
+      const [first, second] = tile.getAllByRole("listitem");
+      if (!first || !second) throw new Error("Missing published creditor-document rows");
+      const finding = "The bond terms are available but the credit agreement is not.";
+      expect(within(first).getByText(finding, { exact: true })).toBeVisible();
+      expect(first).toHaveTextContent(new RegExp(`\\b${present}\\b`, "u"));
+      expect(second).toHaveTextContent("High · Direct");
+      expect.soft(first).not.toHaveTextContent("·");
+
+      const section = entry.sections.find(({ heading }) => heading === title);
+      const table = section?.blocks.find(({ type }) => type === "table");
+      if (!section || !table) throw new Error("Missing written creditor-document table");
+      const { statement } = traceDetails(
+        { ...props(entry).snapshot, chips: {} },
+        entry,
+        section,
+        table,
+        80,
+      );
+      expect(statement.split("\n")).toContain(retained);
+      expect(statement).not.toContain(`${omitted} —`);
+      expect(statement).toContain(finding);
+      for (const screenTitle of SCREEN_TITLES) {
+        expect(screen.getByRole("region", { name: screenTitle })).toBeVisible();
+      }
+    },
+  );
 });
 
 describe("the credit screening lead", () => {
@@ -287,5 +324,155 @@ describe("the credit screening lead", () => {
     expect(next).toHaveClass("text-text-secondary");
     expect(next.textContent).toBe("Full assessment of resilience");
     expect(within(items[1] as HTMLElement).getByText("Next step")).toBeInTheDocument();
+  });
+});
+
+it("U16-10 drops the repeated topic banner and preserves the financial-change findings", () => {
+  renderSnapshotPage(creditScreeningEntry(), "credit_screening");
+  const tile = within(screen.getByRole("region", { name: "Financial change screen" }));
+  const rows = tile.getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent(
+    "The annual report and one interim statement cover the same perimeter.",
+  );
+  expect(rows[1]).toHaveTextContent("Operating margin fell by about one point on input costs.");
+  expect(rows[2]).toHaveTextContent("Cash conversion held broadly steady against the prior year.");
+  expect(tile.queryByText("Topic by topic", { exact: true })).toBeNull();
+});
+
+// U-16-SCREENING answer key (U16-11, U16-12): the published CP-L10 fixture, cells verbatim.
+function withScreenCell(heading: string, row: number, column: number, value: string): OutputEntry {
+  const entry = creditScreeningEntry();
+  return {
+    ...entry,
+    sections: entry.sections.map((item) =>
+      item.heading === heading
+        ? {
+            ...item,
+            blocks: item.blocks.map((block) =>
+              block.type === "table"
+                ? {
+                    ...block,
+                    rows: block.rows.map((r, at) =>
+                      at === row
+                        ? { ...r, cells: r.cells.map((c, k) => (k === column ? value : c)) }
+                        : r,
+                    ),
+                  }
+                : block,
+            ),
+          }
+        : item,
+    ),
+  };
+}
+
+const rowOf = (title: string, topic: string): HTMLElement => {
+  const tile = within(screen.getByRole("region", { name: title }));
+  const row = tile
+    .getAllByRole("listitem")
+    .find((item) => within(item).queryByText(topic, { exact: true }));
+  if (!row) throw new Error(`Missing published row ${topic}`);
+  return row;
+};
+
+describe("U16-11 Credit screen: finding and materiality", () => {
+  const title = "Credit screen";
+  const rows = [
+    {
+      topic: "Business durability",
+      finding: "Demand is stable and the customer base is broad.",
+      word: "Medium",
+    },
+    {
+      topic: "Margin and free cash flow resilience",
+      finding: "Free cash flow stays positive under a modest cost shock.",
+      word: "High",
+    },
+    {
+      topic: "Governance and sponsor behaviour",
+      finding: "The owner has paid small dividends and no large distributions.",
+      word: "Low",
+    },
+  ] as const;
+
+  it("U16-11 leads each row with the written finding, not its field label", () => {
+    renderSnapshotPage(creditScreeningEntry(), "credit_screening");
+    for (const { topic, finding } of rows) {
+      const row = within(rowOf(title, topic));
+      const written = row.getByText(finding, { exact: true });
+      expect(written).toHaveClass("text-text-primary");
+      expect(row.getByText(topic, { exact: true })).not.toHaveClass("text-text-primary");
+    }
+  });
+
+  it("U16-11 names the materiality field beside every supplied word, not by colour alone", () => {
+    renderSnapshotPage(creditScreeningEntry(), "credit_screening");
+    for (const { topic, word } of rows) {
+      const row = rowOf(title, topic);
+      expect(row.textContent).toMatch(new RegExp(`Materiality[\\s:\\u2014-]*${word}\\b`, "u"));
+      expect(within(row).getByText(word, { exact: true })).toBeVisible();
+    }
+  });
+
+  it("U16-11 keeps an unlisted materiality label verbatim, neutral and ungraded (control)", () => {
+    const entry = withScreenCell(title, 0, 2, "Severe");
+    renderSnapshotPage(entry, "credit_screening");
+    const row = within(rowOf(title, "Business durability"));
+    const mark = row.getByText("Severe", { exact: true });
+    expect(mark).toBeVisible();
+    expect(mark).not.toHaveClass("text-warning-text");
+    expect(row.queryByText(/^(High|Medium|Low)$/u)).toBeNull();
+  });
+});
+
+describe("U16-12 Liquidity and forward-risk screen: finding paired with its action", () => {
+  const title = "Liquidity and forward-risk screen";
+  const topic = "Accessible liquidity and uses";
+  const finding = "Accessible cash exceeds planned uses over the next year.";
+  const action = "Full assessment of liquidity";
+
+  it("U16-12 shows the written action in the finding's own row as readable body text with its label", () => {
+    renderSnapshotPage(creditScreeningEntry(), "credit_screening");
+    const row = within(rowOf(title, topic));
+    expect(row.getByText(finding, { exact: true })).toBeVisible();
+    const label = row.getByText("Next step", { exact: true });
+    expect(label).toBeVisible();
+    const written = row.getByText(action, { exact: true });
+    expect(written).toBeVisible();
+    expect(written.closest("p")).not.toHaveClass("text-caption");
+    expect(label.closest("p")).not.toHaveClass("text-caption");
+  });
+
+  it("U16-12 keeps a long, multiline action exact and unclipped", () => {
+    const long =
+      "Full assessment of liquidity\nthen review the undrawn facility terms and the covenant headroom before the next report";
+    renderSnapshotPage(withScreenCell(title, 0, 4, long), "credit_screening");
+    const row = within(rowOf(title, topic));
+    const written = row.getByText(
+      (_, node) => node?.tagName === "SPAN" && node.textContent === long,
+    );
+    expect(written.className).toMatch(/whitespace-pre/u);
+    expect(written.closest("p")?.className ?? "").not.toMatch(/truncate|line-clamp/u);
+    expect(within(rowOf(title, topic)).getByText("Next step", { exact: true })).toBeVisible();
+  });
+
+  it("U16-12 names a module code in the action by the run's pathway (control)", () => {
+    renderSnapshotPage(withScreenCell(title, 0, 4, "Upgrade to CP-L10"), "credit_screening");
+    const row = within(rowOf(title, topic));
+    expect(row.getByText("Upgrade to Credit screening", { exact: true })).toBeVisible();
+    expect(screen.getByRole("region", { name: title }).textContent).not.toMatch(/CP-L10/u);
+  });
+
+  it("U16-12 keeps the row's own source control on the finding (line 58)", () => {
+    renderSnapshotPage(creditScreeningEntry(), "credit_screening");
+    const row = within(rowOf(title, topic));
+    const source = row.getByRole("button", { name: `Show sources for ${topic}` });
+    fireEvent.click(source);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent(finding);
+    expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/-58$/u),
+    );
   });
 });

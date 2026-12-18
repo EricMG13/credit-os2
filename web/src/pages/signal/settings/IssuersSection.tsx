@@ -180,7 +180,7 @@ function Row({
         {links === null && <ReadOnlyLibrary name={issuer.name} />}
         {issuer.aiMatch && issuer.aiMatch.checked > 0 ? (
           <p className="text-small text-text-secondary">
-            {issuer.aiMatch.doubted} of {issuer.aiMatch.checked} matched stories doubted by AI
+            AI questioned {issuer.aiMatch.doubted} of {issuer.aiMatch.checked} matches
           </p>
         ) : null}
         {issuer.source === null ? null : (

@@ -572,6 +572,21 @@ class LaunchRefused(ValueError):
     """The request cannot start; the message says what to change."""
 
 
+class LaunchCostRefused(LaunchRefused):
+    """A provider limit or reservation prevented preparation."""
+
+
+class SourceReadRefused(LaunchRefused):
+    """A named source could not be read. Only the parser detail can contain other diagnostics."""
+
+    def __init__(self, name: str, detail: str | None = None) -> None:
+        self.detail = detail or ""
+        if detail is None:
+            super().__init__(f"--sources: {name} has no extractable text (scanned image?)")
+        else:
+            super().__init__(f"--sources: cannot read {name}: {detail}")
+
+
 def refuse_deactivated(pathway: str) -> None:
     """Refuse a new run of a deactivated pathway. The one refusal every launch entry point calls
     (the command line, the run-start summary and the inbox's submit); `prepare` and the readers of
@@ -752,9 +767,9 @@ def _pin_one_issuer_file(
         readable = _html_page_rows(name, raw) if is_html else raw
         pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
     except Exception as error:  # Any parser failure refuses, naming the file.
-        raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+        raise SourceReadRefused(name, str(error)) from error
     if not any(page.strip() for page in pages):
-        raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
+        raise SourceReadRefused(name)
     return (
         key,
         (readable if is_html else raw),
@@ -1706,11 +1721,11 @@ def _provider_cap(cap: Decimal | str | None, estimate: cpos_custom.Estimate | No
     estimate, and the summary the analyst approved named this one). A preset takes the cap asked."""
     if estimate is None:
         if cap is None:
-            raise LaunchRefused("--cap: this pathway's run needs a cap")
+            raise LaunchCostRefused("--cap: this pathway's run needs a cap")
         return Decimal(cap)
     computed = Decimal(estimate.cap)
     if cap is not None and Decimal(cap) != computed:
-        raise LaunchRefused(
+        raise LaunchCostRefused(
             f"--cap {cap}: this custom selection's cap is USD {computed}; review the summary again"
         )
     return computed
@@ -2561,7 +2576,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         provider_cap_usd=provider_cap,
     )
     if request.provider_cap_usd < hold:
-        raise LaunchRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
+        raise LaunchCostRefused(f"--cap {cap}: one {config} call holds up to USD {hold:.2f}")
     estimate_hold = hold
     if not host and prior is not None and not history.runs:  # a pair: held to the run's cap
         hold = max(
@@ -4487,6 +4502,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             module_width=width,
             signal_root=args.signal_root,
             prior_workspace=prepared.prior_workspace,
+            approved_cap_usd=prepared.plan.provider_cap_usd,
         )
     except (ValueError, RuntimeError) as error:
         print(
