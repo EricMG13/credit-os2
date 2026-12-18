@@ -505,8 +505,8 @@ class MacroFxInputs:
 def _row_decimal(token: str) -> Decimal:
     """A statement-row value; parentheses mean negative."""
     if token.startswith("(") and token.endswith(")"):
-        return -Decimal(token[1:-1])
-    return Decimal(token)
+        return -Decimal(token[1:-1].replace(",", ""))
+    return Decimal(token.replace(",", ""))
 
 
 def _cite(ref: Mapping[str, Any]) -> Cite:
@@ -624,7 +624,8 @@ _ROW_LABELS = {
 }
 _SENTENCE_NUM = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,4})?")  # operand bound: at most 999.9999
 _CELLS = re.compile(r"  +")  # statement cells are separated by two or more spaces
-_ROW_NUM = re.compile(r"[0-9]+(?:\.[0-9]+)?|\([0-9]+(?:\.[0-9]+)?\)")  # parentheses balanced
+_ROW_AMOUNT = r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?"  # thousands groups of three
+_ROW_NUM = re.compile(rf"{_ROW_AMOUNT}|\({_ROW_AMOUNT}\)")  # parentheses balanced
 _HEDGE_NUM = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,2})?")
 _RATE_PHRASE = re.compile(r"\b(floating|fixed)[\s-]+rate\b", re.IGNORECASE)
 _MAX_SHOCKS = 3
