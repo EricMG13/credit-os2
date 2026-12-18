@@ -444,8 +444,8 @@ def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) ->
             backup = copy(live) if copy else verified_copy(live, family.backup)
             if (
                 backup != live.with_name(family.backup)
-                or not backup.exists(follow_symlinks=False)
-                or not stat.S_ISREG(backup.lstat().st_mode)
+                or not backup.is_file(follow_symlinks=False)
+                or backup.samefile(live)
             ):
                 raise CopyFailed("The IQ backup is not the family's backup.")
             for statement in family.ddl:
