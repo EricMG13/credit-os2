@@ -128,7 +128,7 @@ async function armExit(dialog) {
   });
 }
 
-function assertTravel({ probe, frames, start }, reduced, name) {
+function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
   assert.ok(
     probe?.settled && !probe.overflow,
     name + " frame sample did not settle within its bounds",
@@ -167,8 +167,14 @@ function assertTravel({ probe, frames, start }, reduced, name) {
   const motionStart = Math.max(0, firstMoved - 1);
   const startup = frames[motionStart].time - frames[0].time;
   assert.ok(startup <= 4 * frame, name + " exit startup took " + startup + " ms");
+  if (rate !== 1) {
+    assert.ok(
+      travel.every(({ cssSlide }) => cssSlide),
+      name + " slowed exit must be the CSS slide",
+    );
+  }
   const limit =
-    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration : SPRING.duration) * 1000;
+    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration / rate : SPRING.duration) * 1000;
   const elapsed = frames.at(-1).time - frames[motionStart].time;
   assert.ok(elapsed <= limit + 2 * frame, name + " exit took " + elapsed + " ms");
 }
@@ -237,6 +243,7 @@ async function closeDrawer({
   name,
   report,
   print,
+  rate = 1,
 }) {
   await settled(page, dialog);
   const locked = await shield(page, background);
@@ -247,8 +254,13 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  await armExit(dialog);
+  const cdp = rate === 1 ? null : await page.context().newCDPSession(page);
   try {
+    if (cdp) {
+      await cdp.send("Animation.enable");
+      await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+    }
+    await armExit(dialog);
     if (outside) await backdropPress(page, dialog);
     else await page.keyboard.press("Escape");
     if (report) {
@@ -260,7 +272,7 @@ async function closeDrawer({
     }
     const reading = await page.evaluate(() => window.s7aExit);
     assert.ok(!reading.error, reading.error);
-    assertTravel(reading, reduced, name);
+    assertTravel(reading, reduced, name, rate);
     assert.ok(!(await original.evaluate((node) => node.isConnected)), name + " must unmount");
     if (report) {
       const visible = reading.frames.filter(({ x }) => x !== null);
@@ -283,7 +295,12 @@ async function closeDrawer({
       diagnostics: await diagnostics(page),
     };
   } finally {
-    await original.dispose();
+    try {
+      if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    } finally {
+      if (cdp) await cdp.detach();
+      await original.dispose();
+    }
   }
 }
 
@@ -399,6 +416,10 @@ async function reportProof(page, endpoint, run, reduced, print) {
           reduced,
           outside,
           report: true,
+          // Software compositing with this drawer's blurred full-viewport backdrop paints too few
+          // frames for a real-time count of the 200 ms slide. The slowed exit still proves path,
+          // direction, unmount and the scaled envelope.
+          rate: reduced ? 1 : 0.25,
           name: "Report trace",
           print: outside && print,
         }),
