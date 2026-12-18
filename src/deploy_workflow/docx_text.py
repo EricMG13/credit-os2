@@ -127,7 +127,7 @@ def _collect(node: Element, parts: list[str]) -> None:
             parts.append(_BOX)
         elif child.tag == f"{W}t":
             parts.append(child.text or "")
-        elif child.tag == f"{W}tab":
+        elif child.tag in (f"{W}tab", f"{W}ptab"):  # ptab: absolute-position tab
             parts.append("\t")
         elif child.tag in _BREAKS:
             parts.append("\n")
