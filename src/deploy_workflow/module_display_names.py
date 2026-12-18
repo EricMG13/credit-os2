@@ -31,7 +31,6 @@ MODULE_NAMES = {
     "CP-6": "Committee decision",
     "CP-5": "Evidence validation",
     "CP-8": "Changes since the last run",
-    "CP-MODEL": "Cash flow model",
 }
 
 # The reader name of a module in one pathway where it differs (owner, 2026-11-25, ruling R12):

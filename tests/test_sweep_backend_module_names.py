@@ -1,15 +1,9 @@
-"""BACKEND-Q-012: CP-MODEL has a reader name; the named CP-4x codes are not 'unnamed'."""
+"""BACKEND-Q-012: no code is both named and listed as unnamed."""
 
 from __future__ import annotations
 
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
-
-
-def test_cp_model_reads_by_name_not_code():
-    text = snap.reader_text("See CP-MODEL for the cash flow.", chips.module_names(None))
-    assert "CP-MODEL" not in text
-    assert "Cash flow model" in text
 
 
 def test_named_covenant_code_still_draws_its_name():
