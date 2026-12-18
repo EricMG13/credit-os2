@@ -29,3 +29,17 @@ def test_single_dates_are_unchanged() -> None:
     assert cp1c._parse_period_end("15 Sep 2024") == date(2024, 9, 15)
     assert cp1c._parse_period_end("Sep 30, 2024") == date(2024, 9, 30)
     assert cp1c._parse_period_end("Sep 2024") == date(2024, 9, 30)
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        ("30 Sep 2024 (filed 15 Nov 2024)", date(2024, 9, 30)),
+        ("Last: 30 Jun 2025 | Next: 30 Sep 2025", date(2025, 6, 30)),
+        ("2023-10-01 through 2024-09-30", date(2024, 9, 30)),
+        ("1 Oct 2023 until 30 Sep 2024", date(2024, 9, 30)),
+        ("1 Oct 2023 \u2014 30 Sep 2024", date(2024, 9, 30)),
+    ],
+)
+def test_only_a_joined_range_is_read_at_its_end(cell: str, expected: date) -> None:
+    assert cp1c._parse_period_end(cell) == expected
