@@ -149,8 +149,8 @@ def test_module_briefs_do_not_list_chartwithtable() -> None:
     assert "`DumbbellChart`, `WaterfallChart` and `RangeStripChart`" in _layout(
         "module-financials.md"
     )
-    assert "web/src/pages/connected/visuals/charts.tsx" in _layout("module-financials.md")
-    assert "web/src/pages/connected/visuals/charts.tsx" in _layout("module-structure.md")
+    assert "`web/src/pages/connected/visuals/charts.tsx`" in _layout("module-financials.md")
+    assert "`web/src/pages/connected/visuals/charts.tsx`" in _layout("module-structure.md")
     (readme,) = [p for p in LAYOUT.iterdir() if p.name.lower() == "readme.md"]
     text = readme.read_text(encoding="utf-8")
     assert "module pages do not import `ChartWithTable` directly" in text
