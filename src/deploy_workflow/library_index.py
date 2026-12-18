@@ -101,7 +101,7 @@ def read_inside(folder: Path, relative: str) -> bytes:
         path = path / part
         try:
             mode = os.lstat(path).st_mode
-        except OSError as error:
+        except (OSError, UnicodeEncodeError) as error:  # a lone surrogate has no file name
             raise Refused(f"{relative} is missing") from error
         if stat.S_ISLNK(mode):
             raise Refused(f"{relative} is a link")
