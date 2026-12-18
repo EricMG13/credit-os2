@@ -80,7 +80,7 @@ def test_failed_cleanup_is_logged_and_the_original_error_is_raised(
     ):
         Execution.create(directory, _pack())
     records = [r for r in caplog.records if r.name == "deploy_vii.execution"]
-    assert any(r.levelno == logging.WARNING and directory.name in r.getMessage() for r in records)
+    assert any(r.levelno == logging.WARNING and str(directory) in r.getMessage() for r in records)
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="platform has no symlink support")

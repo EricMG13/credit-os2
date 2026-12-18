@@ -625,7 +625,13 @@ class Execution:
                 if parent_fd is None:
                     shutil.rmtree(directory, onexc=_log_failed_cleanup)
                 else:
-                    shutil.rmtree(directory.name, dir_fd=parent_fd, onexc=_log_failed_cleanup)
+                    shutil.rmtree(
+                        directory.name,
+                        dir_fd=parent_fd,
+                        onexc=lambda function, path, error: _log_failed_cleanup(
+                            function, str(directory.parent / path), error
+                        ),
+                    )
                 raise
         finally:
             if parent_fd is not None:
