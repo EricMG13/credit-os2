@@ -556,7 +556,7 @@ def prune_topic_posts(db: sqlite3.Connection, group_id: int, before: datetime) -
             return gone
 
 
-# The owner's moderation and clean-up, on the command line only (no browser route).
+# The owner's moderation and clean-up, on the command line and on Admin-only routes (api_admin).
 
 
 def remove_thread(db: sqlite3.Connection, thread_id: int) -> int:

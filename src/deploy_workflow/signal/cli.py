@@ -1,6 +1,6 @@
 """Command line for Signal sources, ingest passes and stories, the owner's moderation and
-clean-up of groups, threads and comments (which have no browser route), of sources and digests
-(``cli_clean``), the owner's AI commands (``cli_ai``), the issuers, filings and market post
+clean-up of groups, threads and comments (also open to an Admin through ``api_admin``'s routes),
+of sources and digests (``cli_clean``, command line only), the owner's AI commands (``cli_ai``), the issuers, filings and market post
 (``cli_issuers``) and the sources' logos (``cli_logos``)."""
 
 from __future__ import annotations
