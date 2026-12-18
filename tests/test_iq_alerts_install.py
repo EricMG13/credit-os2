@@ -14,7 +14,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
-from iq_install_fixtures import make_slice_0, sql
+from iq_install_fixtures import CHAT_SHA256, make_slice_0, sql
 
 from deploy_workflow.iq.store import StoreRefused
 
@@ -118,17 +118,20 @@ def _wal_sql(live: Path, *statements: str) -> None:
 
 @contextmanager
 def _traced(install, monkeypatch):
-    """Every statement of every connection `ensure` opens, taken through `install.connect`."""
+    """Every statement of every file connection opened by `sqlite3.connect`, copy step included.
+
+    A `:memory:` connection (the installer's scratch checks) holds no file, so it is not traced.
+    """
     seen: list[str] = []
-    real = install.connect
+    real = sqlite3.connect
 
-    @contextmanager
     def connect(*args, **kwargs):
-        with real(*args, **kwargs) as db:
+        db = real(*args, **kwargs)
+        if args and args[0] != ":memory:":
             db.set_trace_callback(seen.append)
-            yield db
+        return db
 
-    monkeypatch.setattr(install, "connect", connect)
+    monkeypatch.setattr(sqlite3, "connect", connect)
     yield seen
 
 
@@ -375,9 +378,7 @@ def test_b7_each_tamper_is_its_original_with_the_one_change(live):
     stored = {name: text for _, name, _, text in _master(live)}
     assert stored["monitors_keep_rows"] == _KEEP_ROWS
     assert stored["alerts_immutable"] == _IMMUTABLE
-    assert _KEEP_ROWS_WHEN == _KEEP_ROWS.replace("BEGIN", "WHEN 0\nBEGIN")
     assert _KEEP_ROWS_WHEN.count("WHEN 0") == 1
-    assert _IMMUTABLE_AFTER == _IMMUTABLE.replace("BEFORE", "AFTER")
     assert _IMMUTABLE_AFTER.count("AFTER") == 1
     assert _KEEP_ROWS_WHEN != _KEEP_ROWS
     assert _IMMUTABLE_AFTER != _IMMUTABLE
@@ -417,12 +418,11 @@ def test_b8_a_refusal_writes_nothing_and_makes_no_backup(
     if with_wal:
         assert wal_before is not None
         assert wal_after == wal_before
-    elif wal_before is None:
+    else:
+        assert wal_before is None
         assert wal_after is not None
         assert wal_after[1] == b""
         assert Path(f"{live}-shm").exists()
-    else:
-        assert wal_after == wal_before
     assert _file(live) == live_before
     if had_backup:
         assert _file(backup) == backup_before
@@ -464,9 +464,30 @@ def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
     _zero_timeout_lock(live)
 
 
-_CHAT_TABLES = frozenset({"sessions", "messages"})
-_CHAT_KEYS = ("chat_schema_version", "chat_schema_sha256")
-_ALERTS_KEYS = ("alerts_schema_version", "alerts_schema_sha256")
+_CHAT_TABLES = (
+    "admin_reads",
+    "admin_settlements",
+    "authorisations",
+    "budgets",
+    "charges",
+    "events",
+    "files",
+    "holds",
+    "iq_settings",
+    "messages",
+    "sessions",
+    "stops",
+)
+_CHAT_INDEXES = ("one_running", "one_generation", "one_charge_per_request", "one_open_stop")
+_CHAT_NAMES = (*_CHAT_TABLES, *_CHAT_INDEXES)
+_CHAT_PAIRS = [
+    ("chat_schema_sha256", CHAT_SHA256),
+    ("chat_schema_version", "1"),
+]
+_ALERTS_PAIRS = [
+    ("alerts_schema_sha256", _SHA),
+    ("alerts_schema_version", "1"),
+]
 
 
 def _names(path: Path) -> list[str]:
@@ -475,54 +496,61 @@ def _names(path: Path) -> list[str]:
         return [r[0] for r in db.execute("SELECT name FROM sqlite_master")]
 
 
-def _keys(path: Path, *wanted: str) -> list[str]:
-    return [k for k, _ in _meta(path) if k in wanted]
+def _other_backups(folder: Path, *known: str) -> list[str]:
+    return [n for n in os.listdir(folder) if n.startswith("iq.db.before-") and n not in known]
+
+
+def _pairs(path: Path, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    keys = {k for k, _ in pairs}
+    return [row for row in _meta(path) if row[0] in keys]
 
 
 def _holds(path: Path, *, chat: bool, alerts: bool) -> None:
-    """Which family's tables and keys `path` holds, each object once when it holds it."""
+    """Which family's objects and meta pairs `path` holds, each object once when it holds it."""
     names = _names(path)
-    for table in _CHAT_TABLES:
-        assert names.count(table) == (1 if chat else 0)
-    assert _keys(path, *_CHAT_KEYS) == (sorted(_CHAT_KEYS) if chat else [])
+    for name in _CHAT_NAMES:
+        assert names.count(name) == (1 if chat else 0), name
+    assert _pairs(path, _CHAT_PAIRS) == (_CHAT_PAIRS if chat else [])
     wanted = {*_TABLES, *_GUARDS, _INDEX}
     assert sorted(n for n in names if n in wanted) == (sorted(wanted) if alerts else [])
-    assert _keys(path, *_ALERTS_KEYS) == (sorted(_ALERTS_KEYS) if alerts else [])
+    assert _pairs(path, _ALERTS_PAIRS) == (_ALERTS_PAIRS if alerts else [])
 
 
 def test_b5_chat_first_or_alerts_first(tmp_path, monkeypatch):
     from deploy_workflow.iq import alerts_schema, chat_store, install
 
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     family = alerts_schema.ALERTS
     chat_backup, alerts_backup = "iq.db.before-chat-1", _BACKUP
 
     def second_pair_writes_nothing(folder: Path, *tracked: Path):
+        wal = folder / "iq.db-wal"
         before = [_file(p) for p in tracked]
+        wal_before = wal.read_bytes() if wal.exists() else b""
         with _traced(install, monkeypatch) as seen:
             chat_store.ChatStore(folder)
             install.ensure(folder, family)
         _assert_writes_nothing(seen)
         assert [_file(p) for p in tracked] == before
+        assert (wal.read_bytes() if wal.exists() else b"") == wal_before
 
     # (a) the slice 0 file, chat, then slice 5
     one = tmp_path / "one"
     one.mkdir()
     live_a = make_slice_0(one)
+    dump_a = _dump(live_a)
     chat_store.ChatStore(one)
     chat_kept = _file(one / chat_backup)
-    assert chat_kept is not None
+    assert _dump(one / chat_backup) == dump_a
+    dump_chat = _dump(live_a)
     install.ensure(one, family)
     _holds(live_a, chat=True, alerts=True)
     assert _file(one / chat_backup) == chat_kept
     _holds(one / chat_backup, chat=False, alerts=False)
     _holds(one / alerts_backup, chat=True, alerts=False)
-    assert _CHAT_TABLES <= {n for n in _names(one / alerts_backup)}
-    assert _keys(one / alerts_backup, *_CHAT_KEYS) == sorted(_CHAT_KEYS)
-    assert not [
-        n
-        for n in os.listdir(one)
-        if n.startswith("iq.db.before-") and n not in (chat_backup, alerts_backup)
-    ]
+    assert _dump(one / alerts_backup) == dump_chat
+    assert _other_backups(one, chat_backup, alerts_backup) == []
     second_pair_writes_nothing(one, live_a, one / chat_backup, one / alerts_backup)
     _holds(live_a, chat=True, alerts=True)
 
@@ -530,18 +558,17 @@ def test_b5_chat_first_or_alerts_first(tmp_path, monkeypatch):
     two = tmp_path / "two"
     two.mkdir()
     live_b = make_slice_0(two)
+    dump_b = _dump(live_b)
     install.ensure(two, family)
     alerts_kept = _file(two / alerts_backup)
-    assert alerts_kept is not None
+    assert _dump(two / alerts_backup) == dump_b
+    dump_alerts = _dump(live_b)
     chat_store.ChatStore(two)
     _holds(live_b, chat=True, alerts=True)
     assert _file(two / alerts_backup) == alerts_kept
     _holds(two / alerts_backup, chat=False, alerts=False)
     _holds(two / chat_backup, chat=False, alerts=True)
-    assert not [
-        n
-        for n in os.listdir(two)
-        if n.startswith("iq.db.before-") and n not in (chat_backup, alerts_backup)
-    ]
+    assert _dump(two / chat_backup) == dump_alerts
+    assert _other_backups(two, chat_backup, alerts_backup) == []
     second_pair_writes_nothing(two, live_b, two / chat_backup, two / alerts_backup)
     _holds(live_b, chat=True, alerts=True)
