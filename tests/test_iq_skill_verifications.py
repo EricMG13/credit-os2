@@ -359,7 +359,7 @@ def test_vs4_a_withdrawal_needs_a_reason_and_a_record(tmp_path: Path) -> None:
         assert sv.records(db) == (_expected(), _expected(n=2))
 
 
-def test_d1527_a_reason_with_a_nul_is_refused_before_the_table(tmp_path: Path) -> None:
+def test_d1527_record_refuses_a_reason_with_a_nul_before_the_table(tmp_path: Path) -> None:
     import deploy_workflow.iq.skill_verifications
 
     sv = deploy_workflow.iq.skill_verifications
@@ -369,6 +369,13 @@ def test_d1527_a_reason_with_a_nul_is_refused_before_the_table(tmp_path: Path) -
                 sv.record(db, ADMIN, _approval(sv, reason=bad), now=NOW)
             assert refused.value.code == "reason"
         assert _rows(db) == []
+
+
+def test_d1527_withdraw_refuses_a_reason_with_a_nul_before_the_table(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
         _live(sv, db)
         for bad in ("\x00ok", "ok\x00"):
             with pytest.raises(sv.Refused) as refused:
@@ -378,7 +385,7 @@ def test_d1527_a_reason_with_a_nul_is_refused_before_the_table(tmp_path: Path) -
         assert [row[16:] for row in _rows(db)] == [(None, None, None)]
 
 
-def test_d1527_blank_is_the_tables_trim_set_and_no_wider(tmp_path: Path) -> None:
+def test_d1527_record_blank_is_the_tables_trim_set_and_no_wider(tmp_path: Path) -> None:
     import deploy_workflow.iq.skill_verifications
 
     sv = deploy_workflow.iq.skill_verifications
@@ -390,6 +397,15 @@ def test_d1527_blank_is_the_tables_trim_set_and_no_wider(tmp_path: Path) -> None
         for text in ("\x0c", "\u00a0"):
             stored = sv.record(db, ADMIN, _approval(sv, reason=text), now=NOW)
             assert stored.reason == text
+
+
+def test_d1527_withdraw_blank_is_the_tables_trim_set_and_no_wider(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for text in ("\x0c", "\u00a0"):
+            stored = sv.record(db, ADMIN, _approval(sv, reason=text), now=NOW)
             done = sv.withdraw(db, ADMIN, sv.WithdrawalRequest(SKILL, stored.n, text), now=LATER)
             assert done.withdrawn == Withdrawal(7, LATER_AT, text)
 
