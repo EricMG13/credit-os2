@@ -495,8 +495,11 @@ def _reject_symlink(
 ) -> bool:
     """Audit a symlink as rejected, then unlink the link itself (never its target), so a rejected
     file persists nowhere and is not audited on every poll (ruling 2026-12-05, item 5). A link
-    that cannot be removed is logged and left; the next poll audits it again. True when the
-    audit row was not durable (the caller's rejected count)."""
+    that cannot be removed is logged and left; the next poll audits it again. Returns
+    True once the audit row is written (`audit_fail` returns False for a written row, which this
+    negates), so the caller counts the file as rejected; if the audit cannot be written
+    `audit_fail` raises and the error propagates from here. Removal failure never changes the
+    result."""
     failed = not audit_fail(db, sid, "REJECT_SYMLINK", now)
     try:
         if isinstance(ctx, int):

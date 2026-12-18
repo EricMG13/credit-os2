@@ -324,7 +324,8 @@ def _feed_new(req: _Req) -> _Reply:
     if not (after.isascii() and after.isdecimal() and len(after) <= MAX_AFTER_DIGITS):
         raise _refuse(400, f"invalid after {after!r}")
     try:
-        count = feedview.new_count(req.db, req.person.name, req.param("view"), int(after))
+        with feedview.read_transaction(req.db):  # the reading and the count see one state
+            count = feedview.new_count(req.db, req.person.name, req.param("view"), int(after))
     except feedview.ViewError as error:
         raise _refuse(400, str(error)) from None
     return _Reply(200, {"count": count})

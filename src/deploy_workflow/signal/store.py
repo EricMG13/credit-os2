@@ -1646,22 +1646,24 @@ def _earliest_match(
     another source, this title key within the window. A source never folds into itself by title,
     and a filing folds by its link only, in both directions: filings of one issuer from two filing
     sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings. Only
-    stories of an approved source are candidates: a story folded into a paused source's story would
-    vanish from the feed with it (on resume of that source both stories show)."""
+    stories of a paused source are excluded: the feed shows approved sources only, so a story folded
+    into a paused source's story would vanish from it (on resume both stories show). Proposed
+    sources still fold together. Known trade-off (open owner question): the Signal snapshot does
+    not hide paused news sources, so while a news source is paused its old story and the new
+    standalone copy both show in the snapshot topic and issuer views."""
     incoming = db.execute("SELECT kind FROM sources WHERE id=?", (source_id,)).fetchone()
     if incoming is not None and incoming["kind"] == VENDOR_EMAIL:
         return None
     isolated = f"(SELECT id FROM sources WHERE kind IN ('{FILING}', '{VENDOR_EMAIL}'))"
-    approved = "(SELECT id FROM sources WHERE state = 'approved')"
     rows = db.execute(
         "SELECT id, published_at, link_key = ? AS same_link FROM stories"
         " WHERE (link_key = ? OR (title_key = ? AND source_id != ?"
         f" AND source_id NOT IN {isolated}))"
-        f" AND source_id IN {approved}"
+        " AND source_id NOT IN (SELECT id FROM sources WHERE state = 'paused')"
         " UNION ALL"
         " SELECT s.id, s.published_at, 1 AS same_link FROM story_duplicates d"
         " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?"
-        f" AND s.source_id IN {approved}",
+        " AND s.source_id NOT IN (SELECT id FROM sources WHERE state = 'paused')",
         (lkey, lkey, tkey, source_id, lkey, source_id),
     ).fetchall()
     is_isolated = incoming is not None and incoming["kind"] == FILING
