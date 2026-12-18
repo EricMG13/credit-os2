@@ -285,6 +285,19 @@ def _currency_matches(book_currency: str, text: str) -> bool:
             ),
             ("CAD", r"\bCAD\b|\bCanadian\s+dollars?\b|\bC(?:A)?\$"),
             ("AUD", r"\bAUD\b|\bAustralian\s+dollars?\b|\bA\$"),
+            # Currencies outside the five above still state a currency (ANALYTICAL-Q-013): a
+            # header in one of them is never a book's own unless the book is that currency.
+            ("CHF", r"\bCHF\b|\bSwiss\s+francs?\b"),
+            ("JPY", r"\bJPY\b|\byen\b|¥"),
+            ("HKD", r"\bHKD\b|\bHK\$"),
+            ("SEK", r"\bSEK\b"),
+            ("NOK", r"\bNOK\b"),
+            ("DKK", r"\bDKK\b"),
+            ("NZD", r"\bNZD\b|\bNZ\$"),
+            ("SGD", r"\bSGD\b|\bS\$"),
+            ("BRL", r"\bBRL\b|\bR\$"),
+            ("INR", r"\bINR\b|₹"),
+            ("CNY", r"\bCNY\b|\bRMB\b"),
         )
         if re.search(pattern, text, re.IGNORECASE)
     }
