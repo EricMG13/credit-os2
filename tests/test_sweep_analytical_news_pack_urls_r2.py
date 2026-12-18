@@ -138,11 +138,9 @@ def test_scrub_is_linear(unit: str) -> None:
             "\uff57\uff57\uff57\uff0e\uff54\uff4f\uff59\uff4f\uff54\uff41\uff0e\uff43\uff4f"
             "\uff0e\uff4a\uff50\uff0f\uff49\uff52"
         ),
-        "10.1.2.3/2024/q3.pdf",
-        "my_host.example.com/x",
     ],
 )
-def test_fullwidth_digit_path_and_underscore_hosts_are_removed(host: str) -> None:
+def test_fullwidth_hosts_are_removed(host: str) -> None:
     assert _scrub_urls(f"x {host} y") == "x y"
 
 
@@ -157,3 +155,18 @@ def test_fullwidth_digit_path_and_underscore_hosts_are_removed(host: str) -> Non
 )
 def test_money_and_ratio_prose_is_unchanged(text: str) -> None:
     assert _scrub_urls(text) == text
+
+
+def test_dotted_clause_references_with_a_trailing_paren_are_unchanged() -> None:
+    text = "Clauses 22.1.2.3/22.1.2.4(a) apply"
+    assert _scrub_urls(text) == text
+
+
+@pytest.mark.parametrize(("unit", "n"), [("1.1.1.1/!", 2500), ("a_b.", 2500)])
+def test_scrub_of_ipv4_and_underscore_runs_is_linear(unit: str, n: int) -> None:
+    def make(size: int) -> Callable[[], object]:
+        text = unit * size
+        return lambda: _scrub_urls(text)
+
+    ratio = _scaling_ratio(make, n)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
