@@ -1804,6 +1804,8 @@ def _kill_group(child: subprocess.Popen[bytes]) -> None:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass  # the group is already gone: nothing left to kill
+        except PermissionError as error:  # e.g. a zombie group: the caller still kills the child
+            print(f"host Codex driver: group kill refused: {error}", file=sys.stderr)
 
 
 @dataclass
