@@ -1,7 +1,11 @@
 """SQLite schema for IQ monitors, retained alerts and cover history.
 
-The guards do not rely on recursive triggers. Dropping a trigger or editing
-the schema is outside the protections this schema can enforce.
+For deterministic key expressions, the guards work with recursive triggers off.
+SQLite can evaluate a deliberately non-deterministic key twice in a single-row
+``INSERT … VALUES``. With recursive triggers off, this can reach REPLACE's
+conflict handling. This is tampering, like dropping a trigger or editing the
+schema. ``PRAGMA ignore_check_constraints`` disables CHECK-enforced rules.
+Any connection can write to ``sqlite_sequence``.
 """
 
 import sqlite3
