@@ -423,6 +423,7 @@ def test_failures_that_are_not_refusals(
     install, live, monkeypatch, caplog, prepare, fault, copy, copy_failed
 ):
     backup = live.with_name(PROBE_BACKUP)
+    family = probe()
     if prepare:
         prepare(install, live)
     if fault:
@@ -430,7 +431,7 @@ def test_failures_that_are_not_refusals(
     before = _snap(live, backup)
 
     with pytest.raises(StoreError) as caught:
-        install.ensure(live.parent, probe(), copy=copy)
+        install.ensure(live.parent, family, copy=copy)
 
     assert not isinstance(caught.value, StoreRefused)
     assert type(caught.value) is (install.CopyFailed if copy_failed else StoreError)
@@ -446,28 +447,30 @@ def test_failures_that_are_not_refusals(
 
 
 def test_a_failed_install_is_retried_on_its_own_backup(install, live, monkeypatch):
+    family = probe()
     armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
     with pytest.raises(StoreError):
-        install.ensure(live.parent, probe())
+        install.ensure(live.parent, family)
     backup = live.with_name(PROBE_BACKUP)
     inode = backup.stat().st_ino
     armed["on"] = False
-    install.ensure(live.parent, probe())
+    install.ensure(live.parent, family)
     assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
     assert backup.stat().st_ino == inode
 
 
 def test_a_left_over_backup_blocks_after_another_family_installs(install, live, monkeypatch):
+    family, neighbour = probe(), other()
     armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
     with pytest.raises(StoreError):
-        install.ensure(live.parent, probe())
+        install.ensure(live.parent, family)
     armed["on"] = False
-    install.ensure(live.parent, other())
+    install.ensure(live.parent, neighbour)
     backup = live.with_name(PROBE_BACKUP)
     before = _snap(live, backup)
 
     with pytest.raises(StoreError) as caught:
-        install.ensure(live.parent, probe())
+        install.ensure(live.parent, family)
 
     assert type(caught.value) is install.CopyFailed
     assert _snap(live, backup) == before
