@@ -12,7 +12,7 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import NotRequired, TypedDict, Unpack
 
@@ -69,14 +69,31 @@ class Reading:
 
     kinds: tuple[str, ...] = SOURCE_KINDS
     issuers: bool = True  # For you holds followed issuers' stories and the market posts
+    # Whether a vendor-email source that is not approved exists: None until `resolve` has asked
+    # the store (the condition then keeps the exclusion, the safe side).
+    paused: bool | None = None
+
+    def resolve(self, db: sqlite3.Connection) -> Reading:
+        """This reading with `paused` read from `db` (one indexed look), so that a store with no
+        paused vendor source gets the plain kind condition and no sub-select per story."""
+        if self.paused is not None:
+            return self
+        found = db.execute(
+            "SELECT EXISTS(SELECT 1 FROM sources WHERE kind = ? AND state <> 'approved')",
+            (VENDOR_EMAIL,),
+        ).fetchone()[0]
+        return replace(self, paused=bool(found))
 
     @property
-    def condition(self) -> str:
+    def condition(self) -> str | None:
         """The SQL condition a story row `s` meets when it is delivered: of a kind the reading
-        delivers, and not of a vendor-email source that is not approved (pausing one is a
-        downward visibility change, the same rule `_filter_clauses` applies to the feed)."""
+        delivers, and (while one exists, see `resolve`) not of a vendor-email source that is not
+        approved (pausing one is a downward visibility change, the same rule `_filter_clauses`
+        applies to the feed). None when every story is delivered."""
         kinds = kind_condition(self.kinds)
-        return _both(kinds, _PAUSED_VENDOR) or _PAUSED_VENDOR
+        if self.paused is False:
+            return kinds
+        return _both(kinds, _PAUSED_VENDOR)
 
 
 EVERY = Reading()
@@ -519,6 +536,7 @@ def view_ids(
     those of the full walk (the older part of a big view: when ids follow publication order), and
     the work is at most a few times MEMBERS_READ or WINDOW. It opens no transaction: a caller
     reading several views holds one (`read_transaction`)."""
+    reading = reading.resolve(db)
     clause, params = _view_clause(db, user_name, view, reading)
     kind = view.partition(":")[0]
     sql = _members_sql(kind, reading)
@@ -691,6 +709,7 @@ def new_count(
     earlier page; counted over the view's members where it has them (each names a stored story
     once), so the count never walks the whole store."""
     floor = _after(after)
+    reading = reading.resolve(db)
     clause, params = _view_clause(db, user_name, view, reading)
     members = _members_sql(view.partition(":")[0], reading)
     condition = reading.condition
