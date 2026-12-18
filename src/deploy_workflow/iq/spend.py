@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import decimal
 import logging
+import math
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
+from fractions import Fraction
 from functools import reduce
 from itertools import chain, groupby
 from typing import Any, Literal
@@ -123,6 +125,16 @@ class Hold:
 
 
 @dataclass(frozen=True)
+class UnknownHold:
+    """An unknown hold as the Admin sees it: a percent, never an amount (R-11)."""
+
+    hold_id: int
+    account_id: int
+    at: str
+    seen_percent: str
+
+
+@dataclass(frozen=True)
 class Sent:
     analyst: chat.Message
     answer: chat.Message
@@ -147,6 +159,18 @@ class Stop:
     state: str
     cleared_by: int | None
     reason: str | None
+
+
+@dataclass(frozen=True)
+class BudgetState:
+    percent: int | None
+    state: Literal["OK", "Warning", "Stopped"]
+    cause: str | None
+    since: str | None
+    remedy: Literal["clear", "raise"] | None
+
+
+_WARNING_PERCENT = 80
 
 
 def month_of(now: datetime) -> str:
@@ -188,9 +212,14 @@ def _sum_money(amounts: Iterable[Decimal]) -> Decimal:
     return reduce(_add_money, amounts, Decimal(0))
 
 
+_LATEST_ADMIN_USD = """(SELECT a.usd FROM admin_settlements AS a
+                        WHERE a.hold_id = {hold} ORDER BY a.rowid DESC LIMIT 1)"""
+
+
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
-        """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd
+        f"""SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd,
+                  {_LATEST_ADMIN_USD.format(hold="h.id")} AS admin_usd
            FROM holds AS h
            LEFT JOIN charges AS c ON c.hold_id = h.id
                AND h.state IN ('held', 'unknown') AND c.late = 0 AND c.usd IS NOT NULL
@@ -206,7 +235,10 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
             continue
         amounts = (row["charge_usd"] for row in chain((first,), group))
         charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
-        yield max(Decimal(first["usd"]), charged)
+        # The Admin's latest figure is a floor for a held or unknown hold (X-17(f)).
+        admin = first["admin_usd"]
+        floor = Decimal(admin) if admin is not None else Decimal(0)
+        yield max(Decimal(first["usd"]), charged, floor)
 
 
 def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decimal:
@@ -289,6 +321,49 @@ def _settle_hold(
         (state, amount, at if amount is not None else None, forced, turn["id"]),
     ).fetchone()
     return updated
+
+
+def _check_settlement(hold_id: int, percent: Decimal, actor_id: int, reason: str) -> None:
+    if not isinstance(percent, Decimal):
+        raise TypeError("The percent must be a Decimal.")
+    for number in (hold_id, actor_id):
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise TypeError("The hold and actor ids must be integers.")
+    if not isinstance(reason, str) or not reason.strip() or "\x00" in reason:
+        raise ValueError("A reason is required to settle a hold.")
+    if not percent.is_finite() or percent <= 0:
+        raise ValueError("The percent must be above zero.")
+    exponent = percent.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -2:
+        raise ValueError("The percent takes at most two decimal places.")
+    # A technical bound, not a business limit: it keeps stored money text short.
+    if percent.adjusted() > 5:
+        raise ValueError("The percent is too large.")
+
+
+def _percent_text(hundredths: int) -> str:
+    return f"{hundredths // 100}.{hundredths % 100:02d}"
+
+
+_CENTS = Decimal("0.01")
+
+
+def _exact_share(usd: Decimal, percent: Decimal) -> Decimal:
+    """Return usd x percent / 100 with no rounding."""
+    digits = len(usd.as_tuple().digits) + len(percent.as_tuple().digits)
+    # Padding to two places can need more digits than the product has (a percent of 9E+5).
+    context = decimal.Context(
+        prec=max(digits, usd.adjusted() + percent.adjusted() + 2),
+        Emin=decimal.MIN_EMIN,
+        Emax=decimal.MAX_EMAX,
+        traps=[decimal.InvalidOperation, decimal.Overflow, decimal.Inexact, decimal.Rounded],
+    )
+    exact = context.normalize(context.scaleb(context.multiply(usd, percent), -2))
+    # Written with as many places as it needs and never fewer than two.
+    exponent = exact.as_tuple().exponent
+    if isinstance(exponent, int) and exponent > -2:
+        return context.quantize(exact, _CENTS)
+    return exact
 
 
 def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> sqlite3.Row | None:
@@ -473,10 +548,16 @@ class Spend:
 
     def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
         """Read the hold's charge total, including its late postings."""
-        row = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        row = db.execute(
+            f"""SELECT settled_usd, {_LATEST_ADMIN_USD.format(hold="holds.id")} AS admin_usd
+                FROM holds WHERE id = ?""",
+            (hold_id,),
+        ).fetchone()
         if row is None:
             raise chat.Missing("Hold not found.")
-        settled = Decimal(row[0]) if row[0] is not None else Decimal(0)
+        # A settled hold's own figure governs; an unknown one keeps the Admin's latest.
+        figure = row["settled_usd"] if row["settled_usd"] is not None else row["admin_usd"]
+        settled = Decimal(figure) if figure is not None else Decimal(0)
         early = _charge_amount(db, hold_id, late=False)
         return _add_money(max(settled, early), _charge_amount(db, hold_id, late=True))
 
@@ -560,6 +641,67 @@ class Spend:
             if after >= budget[0] and (before is None or after > before):
                 _open_stop(db, account_id, BUDGET, month, at)
 
+    def unknown_holds(self, db: sqlite3.Connection) -> tuple[UnknownHold, ...]:
+        """List unknown holds with the percent of each hold its readable charges show."""
+        rows = db.execute(
+            """SELECT h.id, h.account_id, m.created_at FROM holds AS h
+               JOIN messages AS m ON m.id = h.message_id
+               WHERE h.state = 'unknown' ORDER BY h.id"""
+        ).fetchall()
+        return tuple(
+            UnknownHold(
+                row["id"],
+                row["account_id"],
+                row["created_at"],
+                _percent_text(self._seen_hundredths(db, row["id"])),
+            )
+            for row in rows
+        )
+
+    def _seen_hundredths(self, db: sqlite3.Connection, hold_id: int) -> int:
+        """Round the share of the hold seen in non-late readable charges up to 0.01 percent."""
+        (usd,) = db.execute("SELECT usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        seen = Fraction(_charge_amount(db, hold_id, late=False)) / Fraction(usd)
+        return math.ceil(seen * 10000)
+
+    def admin_settle(  # noqa: PLR0913 - signature fixed by plan Task 19
+        self,
+        db: sqlite3.Connection,
+        hold_id: int,
+        percent: Decimal,
+        *,
+        actor_id: int,
+        reason: str,
+        now: datetime,
+    ) -> Hold:
+        """Settle an unknown hold at a percent of the hold, inside the caller's transaction."""
+        _check_settlement(hold_id, percent, actor_id, reason)
+        with chat._savepoint(db):
+            row = db.execute("SELECT * FROM holds WHERE id = ?", (hold_id,)).fetchone()
+            if row is None:
+                raise chat.Missing("Hold not found.")
+            if row["state"] != "unknown":
+                raise ValueError("Only an unknown hold can be settled by the Admin.")
+            if Fraction(percent) * 100 < self._seen_hundredths(db, hold_id):
+                raise ValueError("The percent is below the charges seen.")
+            at = utc_text(now)
+            amount = _exact_share(Decimal(row["usd"]), percent)
+            db.execute(
+                """INSERT INTO admin_settlements (hold_id, percent, usd, actor_id, reason, at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (hold_id, money_text(percent), money_text(amount), actor_id, reason, at),
+            )
+            updated: sqlite3.Row = db.execute(
+                """UPDATE holds
+                   SET state = 'settled', settled_usd = ?,
+                       first_settled_at = coalesce(first_settled_at, ?)
+                   WHERE id = ? RETURNING *""",
+                (money_text(amount), at, hold_id),
+            ).fetchone()
+            # A settlement checks its month afresh, as an ordinary one does (X-18(a)).
+            self._check_charge(db, updated, at, (updated["month"], None))
+            return _hold(updated)
+
     def open_stops(self, db: sqlite3.Connection, account_id: int | None = None) -> tuple[Stop, ...]:
         rows = db.execute(
             """SELECT * FROM stops WHERE state = 'open' AND (? IS NULL OR account_id = ?)
@@ -576,6 +718,60 @@ class Spend:
             (account_id, ABOVE_HOLD, BUDGET, month),
         ).fetchone()
         return None if row is None else _stop(row)
+
+    def clear_stop(
+        self, db: sqlite3.Connection, stop_id: int, *, actor_id: int, reason: str, now: datetime
+    ) -> Stop:
+        """Clear one open stop, keeping its row with who, why and when."""
+        for number in (stop_id, actor_id):
+            if isinstance(number, bool) or not isinstance(number, int):
+                raise TypeError("The stop and actor ids must be integers.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason is required to clear a stop.")
+        if "\x00" in reason:
+            raise ValueError("The reason may not contain a NUL character.")
+        row = db.execute(
+            """UPDATE stops SET state = 'cleared', cleared_by = ?, cleared_at = ?, reason = ?
+               WHERE id = ? AND state = 'open' RETURNING *""",
+            (actor_id, utc_text(now), reason, stop_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("No open stop with that id.")
+        return _stop(row)
+
+    def state(self, db: sqlite3.Connection, account_id: int, *, now: datetime) -> BudgetState:
+        """Show the month's budget state for one analyst (PD-1a-39, PD-1a-31)."""
+        month = month_of(now)
+        budget = self.budget(db, account_id, month)
+        percent = None
+        if budget is not None:
+            total = self.month_total(db, account_id, month)
+            percent = int(Fraction(total) * 100 // Fraction(budget[0]))
+        stop = self.blocking(db, account_id, month)
+        if stop is not None:
+            return BudgetState(percent, "Stopped", stop.cause, stop.opened_at, "clear")
+        if budget is None:
+            return BudgetState(None, "Stopped", BUDGET, None, "raise")
+        settings = self.settings(db)
+        try:
+            one_hold = holds.hold(budget[1], settings.cap, settings.allowance, call=self._call)
+        except holds.ModelUnavailable:
+            # The budget's model is no longer an IQ hold model: no hold can be reserved.
+            return BudgetState(percent, "Stopped", BUDGET, None, "raise")
+        if self._budget_refusal(db, account_id, month, one_hold) is not None:
+            return BudgetState(percent, "Stopped", BUDGET, None, "raise")
+        if percent is not None and percent >= _WARNING_PERCENT:
+            return BudgetState(percent, "Warning", None, None, None)
+        return BudgetState(percent, "OK", None, None, None)
+
+    def highest_ratio(self, db: sqlite3.Connection) -> str | None:
+        """Return the largest cumulative charge over its hold, rounded up to two decimals."""
+        rows = db.execute("SELECT id, usd FROM holds WHERE state IN ('settled', 'unknown')")
+        ratios = [Fraction(self.cumulative(db, row["id"])) / Fraction(row["usd"]) for row in rows]
+        if not ratios:
+            return None
+        hundredths = math.ceil(max(ratios) * 100)
+        return f"{hundredths // 100}.{hundredths % 100:02d}"
 
     def _budget_refusal(
         self, db: sqlite3.Connection, account_id: int, month: str, amount: Decimal
