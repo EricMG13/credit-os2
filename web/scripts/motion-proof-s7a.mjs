@@ -87,8 +87,8 @@ async function backdropPress(page, dialog) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function armExit(dialog) {
-  await dialog.evaluate((node) => {
+async function armExit(dialog, reduced) {
+  await dialog.evaluate((node, reduced) => {
     const modal = node.parentElement;
     const overlay = modal.parentElement;
     const start = node.getBoundingClientRect().x;
@@ -98,6 +98,9 @@ async function armExit(dialog) {
       overlay.hasAttribute("data-exiting") ||
       modal.hasAttribute("data-exiting");
     overlay.dataset.sceneState = "open";
+    // Marked-only outside reduce: the full-tree walk forces style recalcs that slow the exit
+    // it measures (rAF gaps up to 117 ms on the Report drawer). The slide itself is asserted
+    // from this proof's own rAF frames; reduce keeps the full walk for its still-check.
     window.s7aExit = window.__motionProbe
       .sample(overlay, {
         click() {
@@ -120,12 +123,12 @@ async function armExit(dialog) {
           };
           requestAnimationFrame(capture);
         },
-      })
+      }, { markedOnly: !reduced })
       .then(
         (probe) => ({ probe, frames, start }),
         (error) => ({ error: String(error) }),
       );
-  });
+  }, reduced);
 }
 
 function assertTravel({ probe, frames, start }, reduced, name) {
@@ -247,7 +250,7 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  await armExit(dialog);
+  await armExit(dialog, reduced);
   try {
     if (outside) await backdropPress(page, dialog);
     else await page.keyboard.press("Escape");
