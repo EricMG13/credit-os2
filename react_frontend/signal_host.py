@@ -13,7 +13,9 @@ runs them before any route). What is decided here:
   ``/signal/api/`` is 404, and PUT, PATCH, HEAD and OPTIONS keep the ``http.server`` 501.
 * The path is Signal's with the ``/signal`` prefix dropped. Which paths and methods exist is the
   route table's: 404 for any other path, 405 with ``Allow`` for a listed path and another method.
-* The query string goes with a GET only, printable ASCII and at most ``MAX_QUERY`` bytes (400).
+* The query string goes with a GET only, printable ASCII and at most ``MAX_QUERY`` characters once percent-decoded, and
+  ``MAX_RAW_QUERY`` as sent (400): the feed view reads 100 characters of search text, which
+  percent-encode to up to 1,200 bytes.
 * A body is read on a POST only, needs ``Content-Length`` where the route requires one (411), is
   at most ``MAX_BODY`` (413) and must be a JSON object (400); the read and the JSON rules are
   ``http_base``'s. A GET or DELETE that sends one is 400. PUT, PATCH, HEAD and OPTIONS have no
@@ -96,7 +98,8 @@ __all__ = [
 
 API_PREFIX = "/signal/api/"
 PAGE_PATHS = frozenset({"/signal", "/signal/"})
-MAX_QUERY = 512
+MAX_QUERY = 512  # decoded characters
+MAX_RAW_QUERY = 2048  # as sent; holds 100 four-byte characters percent-encoded
 MAX_BODY = 64 * 1024
 IMPORT_MAX_BODY = fetch.MAX_BYTES
 IMPORT_EMAIL_MAX_BODY = 2 * 1024 * 1024
@@ -818,7 +821,11 @@ class SignalHost:
     def answer(self, handler: http_base.Handler, url: urllib.parse.SplitResult) -> Reply:
         """The reply to one request under ``/signal/api/``; a refusal is raised as ``Reply``."""
         query = url.query if handler.command == "GET" else ""
-        if len(query) > MAX_QUERY or not _QUERY.fullmatch(query):
+        if (
+            len(query) > MAX_RAW_QUERY
+            or len(urllib.parse.unquote(query)) > MAX_QUERY
+            or not _QUERY.fullmatch(query)
+        ):
             raise refuse(400, "the query string is not valid")
         is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None
         is_email = handler.command == "POST" and _IMPORT_EMAIL_PATH.fullmatch(url.path) is not None
