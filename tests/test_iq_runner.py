@@ -23,7 +23,7 @@ NOW = datetime(2026, 12, 17, 10, tzinfo=UTC)
 MONTH = "2026-12"
 MODEL = "copilot-luna-xhigh"
 SYSTEM = "Answer from the supplied evidence."
-ONE = 1_000_000_000_000  # nano AIU of 1.00
+ONE = 100_000_000_000  # nano AIU of 1.00 (1 USD = 10**11 nano AIU)
 SECRET = "SECRET-SCRIPT-TEXT"
 WAIT = 10.0
 TERMINAL = ("complete", "stopped", "capped", "failed", "interrupted")
@@ -120,6 +120,10 @@ class Rig:
             ).fetchone()
         return tuple(row)
 
+    def settled(self, answer):
+        _, state, usd, _ = self.hold(answer)
+        return state, None if usd is None else Decimal(usd)
+
     def total(self):
         with self.store.read() as db:
             return self.spend.month_total(db, 1, MONTH)
@@ -169,14 +173,14 @@ def test_1a_1_a_plain_answer_streams(rig):
         scripted.TurnStart("t1"),
         scripted.Delta("Leverage is "),
         scripted.Delta("2.1x."),
-        scripted.Charge("r1", 1_750_000_000_000),
+        scripted.Charge("r1", 175_000_000_000),
         scripted.Idle(),
     ]
     r = rig({"Example question": script(*steps)})
     answer = r.go()
     done = r.wait(answer)
     assert (done.state, done.body, done.host_requests) == ("complete", "Leverage is 2.1x.", 1)
-    assert r.hold(answer)[1:3] == ("settled", "1.75")
+    assert r.settled(answer) == ("settled", Decimal("1.75"))
     with r.store.read() as db:
         events = chat.events_after(db, answer.session_id, 0).events
     kinds = [(e.kind, json.loads(e.body)["state"] if e.kind == "state" else e.body) for e in events]
@@ -211,8 +215,11 @@ def test_usage_is_recorded_with_its_generation(rig):
         rows = db.execute(
             "SELECT request_id, usd, hold_id FROM charges ORDER BY request_id"
         ).fetchall()
-    assert [tuple(row) for row in rows] == [("r1", "1.00", hold_id), ("r2", "0.50", hold_id)]
-    assert r.hold(answer)[1:3] == ("settled", "1.50")
+    assert [(a, Decimal(b), c) for a, b, c in rows] == [
+        ("r1", Decimal("1.00"), hold_id),
+        ("r2", Decimal("0.50"), hold_id),
+    ]
+    assert r.settled(answer) == ("settled", Decimal("1.50"))
 
 
 def test_the_sends_identity_is_recorded(rig):
@@ -246,7 +253,7 @@ def test_a_reported_error_fails_the_message(rig, monkeypatch, caplog):
     answer = r.go()
     done = r.wait(answer)
     assert (done.state, done.cause) == ("failed", "X")
-    assert r.hold(answer)[1:3] == ("settled", "1.00")
+    assert r.settled(answer) == ("settled", Decimal("1.00"))
     _no_secret(r, answer, caplog)
 
 
@@ -325,7 +332,7 @@ def test_transport_loss_during_creation_fails_unsent(rig, monkeypatch, caplog):
     done = r.wait(answer)
     assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
     assert r.hold(answer)[1] == "released"
-    assert r.total() == Decimal("0")
+    assert r.total() == Decimal(0)
     assert [s for s in r.states(answer) if s in TERMINAL] == ["failed"]
     assert sum(len(c.sessions) for c in r.clients) == 0
     _no_secret(r, answer, caplog)
@@ -344,7 +351,7 @@ def test_a_message_stopped_before_begin_send_is_not_sent(rig):
     assert (done.state, done.host_requests) == ("stopped", 0)
     assert (session.sent, session.requests, session._handlers) == ([], 0, {})
     assert r.hold(answer)[1] == "released"
-    assert r.total() == Decimal("0")
+    assert r.total() == Decimal(0)
     assert [s for s in r.states(answer) if s in TERMINAL] == ["stopped"]
     with r.store.read() as db:
         assert chat.session(db, answer.session_id).sdk_session_id is None
@@ -434,7 +441,7 @@ def _charge(r, request_id):
         row = db.execute(
             "SELECT hold_id, late, usd FROM charges WHERE request_id = ?", (request_id,)
         ).fetchone()
-    return None if row is None else tuple(row)
+    return None if row is None else (row[0], row[1], Decimal(row[2]))
 
 
 def test_a_late_charge_on_the_ended_turns_subscription(rig):
@@ -448,7 +455,7 @@ def test_a_late_charge_on_the_ended_turns_subscription(rig):
 
     # After complete, a new keyed charge on the same subscription is late on that hold.
     r.on_loop(lambda: _deliver(session, _usage_event("late-1")))
-    assert _charge(r, "late-1") == (hold_one, 1, "0.50")
+    assert _charge(r, "late-1") == (hold_one, 1, Decimal("0.50"))
 
     # The session's next send opens a new generation on the same connected session.
     old_handlers = list(session._handlers.values())
@@ -456,14 +463,14 @@ def test_a_late_charge_on_the_ended_turns_subscription(rig):
     assert r.wait(two).state == "complete"
     assert (r.clients[0].created, len(r.clients[0].sessions)) == (1, 1)
     hold_two = r.hold(two)[0]
-    assert _charge(r, "r2") == (hold_two, 0, "1.00")
+    assert _charge(r, "r2") == (hold_two, 0, Decimal("1.00"))
 
     # An event the old subscription delivers now belongs to no message.
     r.on_loop(lambda: [handler(_usage_event("old-1")) for handler in old_handlers])
-    assert _charge(r, "old-1") == (None, 0, "0.50")
+    assert _charge(r, "old-1") == (None, 0, Decimal("0.50"))
     with r.store.read() as db:
         assert r.spend.unattributed(db) == 1
 
     # One the new subscription delivers is the new message's.
     r.on_loop(lambda: _deliver(session, _usage_event("new-1")))
-    assert _charge(r, "new-1") == (hold_two, 1, "0.50")
+    assert _charge(r, "new-1") == (hold_two, 1, Decimal("0.50"))
