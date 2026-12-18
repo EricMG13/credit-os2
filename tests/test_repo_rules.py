@@ -6,6 +6,7 @@ Answer keys are literal. Every check reads what git tracks, never a disk walk.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import re
 import shutil
 import subprocess  # nosec B404
@@ -309,14 +310,17 @@ def test_only_allowed_modules_write_workbooks():
 
 def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
     """Workbook writers in every git-tracked production `*.py` under `root`, minus the
-    allowlist. `tests/` is skipped (it holds the guard's own probe strings); so is
-    `tools/`: its synthetic input-workbook generators (synthetic_portfolio_exports,
-    synthetic_portfolio_workbooks, synthetic_reference_portfolios) are an open owner
-    decision under ICS-1 (TESTS-Q-003), not allowlisted here."""
+    allowlist. `tests/` is skipped (it holds the guard's own probe strings), and
+    `tools/synthetic_*.py` is exempt per ruling R2
+    (docs/rulings/2026-11-25-session-orchestration.md). R2's own scope is `src/` and
+    `apps/` only; scanning every other production module follows ICS-1
+    (docs/rulings/2026-12-14-interactive-html-credit-snapshot.md: zero generated
+    workbooks). The tests sweep widened the scope (TESTS-Q-003); the owner may restore
+    R2's narrower scope."""
     found = {
         p: workbook_writers((root / p).read_text())
         for p in tracked("*.py", cwd=root)
-        if not p.startswith(("tests/", "tools/"))
+        if not p.startswith("tests/") and not fnmatch.fnmatchcase(p, "tools/synthetic_*.py")
     }
     return {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED}
 

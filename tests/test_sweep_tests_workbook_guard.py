@@ -33,6 +33,18 @@ def test_a_tracked_module_anywhere_outside_tests_is_scanned(tmp_path, path):
     assert unlisted_workbook_writers(root) == {path: [2]}
 
 
-def test_tests_tools_and_clean_modules_are_not_reported(tmp_path):
-    root = _repo(tmp_path, {"tests/t.py": _WRITER, "tools/t.py": _WRITER, "src/ok.py": "x = 1\n"})
+def test_tests_synthetic_tools_and_clean_modules_are_not_reported(tmp_path):
+    root = _repo(
+        tmp_path,
+        {
+            "tests/t.py": _WRITER,
+            "tools/synthetic_x.py": _WRITER,
+            "src/ok.py": "x = 1\n",
+        },
+    )
     assert unlisted_workbook_writers(root) == {}
+
+
+def test_a_non_synthetic_tools_writer_is_caught(tmp_path):
+    root = _repo(tmp_path, {"tools/other.py": _WRITER, "tools/synthetic_x.py": _WRITER})
+    assert unlisted_workbook_writers(root) == {"tools/other.py": [2]}
