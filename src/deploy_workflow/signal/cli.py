@@ -26,6 +26,7 @@ from deploy_workflow.signal import (
     email_watch,
     fetch,
     groups,
+    issuers,
     threads,
 )
 from deploy_workflow.signal import (
@@ -170,7 +171,10 @@ def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | N
     for source_id, ok, reason in run_due(db, datetime.now(UTC)):
         print(f"{names[source_id]}: {'ok' if ok else 'failed'}: {reason}")
     if watcher is not None:
-        out = watcher.poll_once(db, datetime.now(UTC))
+        try:
+            out = watcher.poll_once(db, datetime.now(UTC))
+        except OSError as error:  # the drop folder, not the store: name it
+            raise StoreError(f"the drop directory {watcher.drop_dir} cannot be used: {error}") from error
         if not out.locked:
             print(f"drop_dir {watcher.drop_dir}: locked by another watcher")
         else:
@@ -207,7 +211,8 @@ def _split(text: str) -> list[str]:
 
 def _topics(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.action == "add":
-        add_topic(db, args.name, _split(args.keywords), _split(args.kinds), args.by)
+        by = issuers.writer_name(args.by, "who adds the topic")
+        add_topic(db, args.name, _split(args.keywords), _split(args.kinds), by)
     else:
         for row in list_topics(db, ""):
             print(f"{row['id']}  {row['stories']}  {row['name']}")
@@ -217,7 +222,9 @@ def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.action == "propose":
         check_form(args.url)
         check_address(args.url)
-        propose_source(db, args.name, args.kind, args.url, args.by)
+        propose_source(
+            db, args.name, args.kind, args.url, issuers.writer_name(args.by, "who proposes it")
+        )
     elif args.action == "add-vendor-email":
         sid = create_vendor_email_source(db, args.name, args.domain, args.by)
         print(f"{sid}  {args.name.strip()}  vendor-email://{args.domain.strip().lower()}")
