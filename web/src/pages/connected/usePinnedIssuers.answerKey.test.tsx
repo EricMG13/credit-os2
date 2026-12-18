@@ -339,7 +339,7 @@ const library = (extras: Partial<LibraryReply> = {}) => {
           {
             folder: id,
             issuerKey: key,
-            pathway: "full_credit_assessment",
+            pathway: "credit_snapshot",
             publicationVerified: true,
             publishedAt: "2026-12-01T09:00:00Z",
           },
