@@ -1,6 +1,6 @@
-"""The verification store: the table, its unit-test creator and the two functions (PD-16).
+"""The verification store: the table, its unit-test creator and the three functions (PD-16).
 
-The table is the contract; `record` and `records` use it. No production path makes
+The table is the contract; `record`, `withdraw` and `records` use it. No production path makes
 the table until 4-1c-4 adopts it into the shared installer (`iq/install.py`); `create_tables`
 is for unit tests. No `sqlite3.Error` is caught here, and no refusal carries a reason or a digest.
 """
@@ -144,6 +144,17 @@ class Refused(ValueError):
         super().__init__(code)
 
 
+class Missing(LookupError):
+    """No record (skill, n)."""
+
+
+class AlreadyWithdrawn(ValueError):
+    def __init__(self, skill: str, n: int) -> None:
+        self.skill = skill
+        self.n = n
+        super().__init__(f"{skill} verification {n}: already withdrawn")
+
+
 @dataclass(frozen=True)
 class Approval:
     skill: str
@@ -152,6 +163,13 @@ class Approval:
     key_sha256: str = field(repr=False)
     key_author: int
     reproduction: Reproduction = field(repr=False)
+    reason: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class WithdrawalRequest:
+    skill: str
+    n: int
     reason: str = field(repr=False)
 
 
@@ -314,6 +332,33 @@ def record(
         evidence(made)
         _insert(db, made)
     return made
+
+
+def withdraw(
+    db: sqlite3.Connection, admin: Account, change: WithdrawalRequest, *, now: datetime
+) -> Verification:
+    """Withdraw record (skill, n) once, keeping the row and the first withdrawal."""
+    admin_id = _require_admin(admin)
+    if not isinstance(change, WithdrawalRequest):
+        raise TypeError("invalid withdrawal")
+    reason = _reason(change.reason)
+    at = _write_at(db, now)
+    if not _skill_id(change.skill) or not _positive_sqlite_int(change.n):
+        raise Missing("not_found")
+    with write_transaction(db):
+        row = db.execute(
+            f"{_SELECT} WHERE skill = ? AND n = ?", (change.skill, change.n)
+        ).fetchone()
+        if row is None:
+            raise Missing("not_found")
+        if row[16] is not None:
+            raise AlreadyWithdrawn(change.skill, change.n)
+        db.execute(
+            "UPDATE skill_verifications SET withdrawn_by = ?, withdrawn_at = ?,"
+            " withdrawn_reason = ? WHERE skill = ? AND n = ?",
+            (admin_id, at, reason, change.skill, change.n),
+        )
+    return _verification((*row[:16], admin_id, at, reason))
 
 
 def records(db: sqlite3.Connection, skill: str | None = None) -> tuple[Verification, ...]:
