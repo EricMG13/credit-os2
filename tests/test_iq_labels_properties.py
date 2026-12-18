@@ -50,7 +50,7 @@ def _send(db, message_id):
         100,
         2,
         1_050_000,
-        Decimal("16"),
+        Decimal(16),
         None,
         None,
         "held",

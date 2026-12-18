@@ -39,7 +39,7 @@ def _hold(message_id, model, hold_id):
         cap=8,
         allowance=2,
         context_tokens=CEILING,
-        usd=Decimal("16"),
+        usd=Decimal(16),
         settled_usd=None,
         first_settled_at=None,
         state="held",
