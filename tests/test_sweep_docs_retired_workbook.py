@@ -11,8 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _read(rel: str) -> str:
-    return (ROOT / rel).read_text(encoding="utf-8")
+def _read(*parts: str) -> str:
+    return ROOT.joinpath(*parts).read_text(encoding="utf-8")
 
 
 def _row(text: str, prefix: str) -> str:
@@ -29,7 +29,7 @@ def _section(text: str, heading: str) -> str:
 
 
 def test_report_r19_tests_html_credit_snapshot() -> None:
-    row = _row(_read("docs/work-pc/checklists/REPORT.md"), "| R19 |")
+    row = _row(_read("docs", "work-pc", "checklists", "REPORT.md"), "| R19 |")
     assert "native Excel" not in row
     assert "one generated workbook" not in row
     assert "Save HTML" in row
@@ -37,14 +37,14 @@ def test_report_r19_tests_html_credit_snapshot() -> None:
 
 
 def test_report_r21_marked_retired_row_kept() -> None:
-    row = _row(_read("docs/work-pc/checklists/REPORT.md"), "| R21 |")
+    row = _row(_read("docs", "work-pc", "checklists", "REPORT.md"), "| R21 |")
     assert "Parked by the owner" not in row
     assert "Retired" in row
     assert "2026-12-14" in row
 
 
 def test_methodology_marked_built() -> None:
-    text = _read("docs/methodology/portfolio-recommendation.md")
+    text = _read("docs", "methodology", "portfolio-recommendation.md")
     assert "Not built yet" not in text
     assert "src/deploy_workflow/recommendation.py" in text
     limits = _section(text, "## 10. Limitations")
@@ -52,7 +52,7 @@ def test_methodology_marked_built() -> None:
 
 
 def test_methodology_confirms_in_html_edit_mode() -> None:
-    text = _read("docs/methodology/portfolio-recommendation.md")
+    text = _read("docs", "methodology", "portfolio-recommendation.md")
     for stale in ("confirm cell", "Matrix sheet", "in the Credit Snapshot\n  workbook", "in Excel"):
         assert stale not in text
     section = _section(text, "## 9. Proposed and confirmed")

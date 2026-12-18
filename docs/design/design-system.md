@@ -499,7 +499,7 @@ slot reads "n.a." (see Gap states).
 
 One scale per meaning, never reused for another (`DESIGN.md` § "Colour as signal in charts, tables and visuals"; ruling `docs/rulings/2026-11-27-colour-signal-build.md`). These scales supersede the older magnitude and baseline scales above for every visual the colour-as-signal build touches. The diverging scale (difference from a base) is its own scale with its own tokens, although its hexes equal position-3 and worse-1. Contrast is WCAG 2.x of `text-primary` on the step, two decimals; the contrast of `scale-amount-edge`, the category colours, the marks and the cap bands is not a text ground and is recorded for reference.
 
-- C1: status never uses green, except cap band 1, told apart from a status by its form.
+- C1: status never uses green, except cap band 1, told apart from a status by its form. The cap-band tokens are kept in `theme.css`, but no spending-cap bar is drawn in the UI (F-5, `docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`).
 - C2: better and worse are one level each, a mark plus a tint, always with the up or down glyph and the word; the direction comes only from `signal.ts`.
 - C6: the category palette is the eight colours in order; slots 1, 2 and 7 are left out where better/worse, status marks or blue chrome are present; further categories share slot 8 with their own words.
 
@@ -541,6 +541,8 @@ One scale per meaning, never reused for another (`DESIGN.md` § "Colour as signa
 | cap band | 70 to under 85 | `cap-band-3` | `#D97706` | 6.21 |
 | cap band | 85 to under 100 | `cap-band-4` | `#DA4E16` | 4.79 |
 | cap band | 100 or more | `cap-band-5` | `#DC2626` | 4.10 |
+
+The cap-band rows are retained for the token set only; no spending-cap bar is drawn in the UI (F-5).
 
 ## Theme values
 
@@ -715,7 +717,7 @@ Four rules (ruling 6, amended 2026-12-11 and 2026-12-12: D598, D639, D643): only
 | One-off | Traced paragraph, row or figure | A quiet tint eases in while its sources drawer is open, and clears when it closes | 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
-is not live run state. Spend, elapsed time and every other figure change to the new value with no animation. Hover
+is not live run state. Elapsed time and every other figure change to the new value with no animation. Hover
 and focus change state at once, with two exceptions: the shell rail, whose width eases over 200ms
 (owner, 2026-12-12, D618), and a moving highlight, where one highlight may slide to the hovered or
 focused item within 200ms (screener and summary rows, command palette, shell rail items; owner,
@@ -814,9 +816,9 @@ sources are in States 2.
 | Row | Proposed change |
 | :--- | :--- |
 | Run states | "Capped" becomes "Stopped" (the store's `stopped`, whatever the reason): triangle, warning, no new shape. "Interrupted" keeps shape and tone; it narrows to a run with no end record. The set: Queued, Running, Finished, Failed, Stopped, Rejected, Interrupted: seven states, seven shapes |
-| A reason beside a run state | Never a state. One or two label badges (word only, neutral) after the state badge, and one fixed sentence where there is room. Proposed labels: "Spending cap", "Spend not known", "Cost control", "By the analyst", "Model service" |
+| A reason beside a run state | Never a state. One or two label badges (word only, neutral) after the state badge, and one fixed sentence where there is room. Proposed labels: "By the analyst", "Model service"; the spend and cost labels ("Spending cap", "Spend not known", "Cost control") are retired by F-5 because no spend or cap is drawn |
 | Gap states | Add "Confidence not scored", wording "Not scored": the text itself in `text-tertiary` where the scale would be, with one sentence saying why. Never 0, never a badge, never a blank beside scored modules |
-| Missing figure | Spend not known uses the existing row: "n.a.", a note saying why, no progress bar |
+| Missing figure | A missing figure uses the existing row: "n.a.", a note saying why, no progress bar (the spend-not-known case is retired by F-5: no spend is drawn) |
 | Module state | No state added. A module that ran with an optional producer missing keeps "Delivered" or "Delivered with gaps" and carries the label badge "Reduced inputs" and one sentence naming what it ran without. A module not run because a module it needs was not delivered reads "Not assessable" with a sentence naming that module; "Not run" keeps its rule |
 
 **Components.** One row would be added:

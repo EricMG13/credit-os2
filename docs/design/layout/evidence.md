@@ -7,7 +7,7 @@ Give a reviewer the source, trace, gap, check and run-record detail needed to ch
 ## Layout and components
 
 - Keep report shell/header/tabs. Use master-detail: a narrow source/register list on the left; selected source or trace detail on the right. A trace deep link opens with its claim and source passage selected.
-- Provide separate views for gaps, checks and record. Group gaps by severity without deriving a new severity. Checks show explicit pass/fail/not-run states. Record keeps cost/timing/model metadata together; source/file details remain here or in the trace drawer.
+- Provide separate views for gaps, checks and record. Group gaps by severity without deriving a new severity. Checks show explicit pass/fail/not-run states. Record keeps timing/model-call metadata together; source/file details remain here or in the trace drawer.
 - **Reuse:** report shell, `PageHeader`, `Tabs`, `EvidenceSources`, `EvidenceGaps`, `EvidenceHandoffs`, `ReportRecord` (`web/src/pages/connected/report/Record.tsx`), `PublishedTable` (`web/src/pages/connected/ReportContent.tsx`), `StatusBadge`, `GapPanel` and the existing `TraceDrawer` (`web/src/pages/library/parts/TraceDrawer.tsx`). Master-detail selection and the check matrix are new composition.
 - **New composition:** evidence master-detail selection, check matrix and grouped record panels. Make the evidence tools dense and searchable without reusing a reader-facing report card for every register row.
 

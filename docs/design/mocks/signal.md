@@ -1,5 +1,7 @@
 # Signal mocks
 
+> **Superseded for money, 2026-12-16 (F-5).** Any spend, cost, cap or spending-cap figure or bar drawn below is retired: no price, monetary cap or spend bar appears in the UI for any role (`docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`). The body is kept as drawn.
+
 > **Superseded for the look, 2026-11-25.** These mocks were drawn against design system 0.6 and
 > the shell of that time (a slim area rail with the channel list as its second tier, a violet
 > canvas, ultramarine accent, each component in its source's look). The built screens

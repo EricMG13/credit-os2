@@ -83,8 +83,8 @@ credit agreement.
 It checks the four-step Run page, drop zone and Readiness panel, inspects the three
 uploaded documents, selects the workbook and the executed agreement in the form,
 cancels the paid confirmation with submission blocked, and completes the synthetic
-confirmation. It checks recorded spend, elapsed time, modules and the delivery event on
-Run activity, the finished report and all five redesigned views, the issuer calendar and
+confirmation. It checks elapsed time, modules finished and the delivery event on
+Run activity (no price, cap or spend is drawn there), the finished report and all five redesigned views, the issuer calendar and
 its source row, keyboard focus after closing figure and row traces, the exact original
 handoff download, a published CP-1 chart, downside cases and break points with
 source links and a 390 px layout, rate and currency shocks, dated instrument
@@ -202,7 +202,7 @@ Open the finished report from Run activity. On Evidence, open the Legal & covena
 to read the legal entity perimeter register. Download the handoff from Evidence to see the
 exact Structural priority scope in its Request section. The covenant capacity and intercreditor
 control registers are outside this run's scope. The scheduler proof checks the approved phases
-in the retained request, the handoff in the exported report and a total charge of USD 0.
+in the retained request, the handoff in the exported report and, in the scheduler's own record (not drawn in the UI), a total charge of USD 0.
 This walkthrough covers this first run with those two fixture files. Other custom selections
 and document combinations are outside its scope.
 
@@ -212,7 +212,11 @@ The connected launcher sends selected source text to its analysis model through 
 The review separately identifies the research destinations available to the run. Paid execution
 starts when the analyst approves the review, selects Submit and confirms the run.
 
-| Pathway | Spending cap (USD) |
+The service binds, enforces and records each run's spending cap; no price, cap or spend is drawn
+in the UI for any role (`docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`, F-5).
+The caps below are the service's, not a screen.
+
+| Pathway | Spending cap (USD), service-enforced |
 | --- | ---: |
 | Lite credit assessment | 20 |
 | Full credit assessment | 30 |
@@ -228,7 +232,7 @@ The redesigned reader was checked separately against the retained Caesars
 Entertainment report as of 2 October 2026. The live test produced 12 accepted
 handoffs from 18 source files. The final continuation reused eight responses and
 completed four modules through the live provider. Across its three segments the
-test settled USD 32.16235440 under a one-time USD 50 authorization. The native
+test's operator record (not a screen) shows USD 32.16235440 settled under a one-time USD 50 authorization. The native
 library withheld listing during its retained-method check. The read-only preview
 preserved that status and the missing portfolio and legal evidence. The browser
 proof in this ZIP uses the synthetic Northbridge case and canned responses.

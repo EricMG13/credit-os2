@@ -1,5 +1,7 @@
 # States 2: confidence outcomes, run end reasons and module states
 
+> **Superseded for money, 2026-12-16 (F-5).** Any spend, cost, cap or spending-cap figure or bar drawn below is retired: no price, monetary cap or spend bar appears in the UI for any role (`docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`). The body is kept as drawn.
+
 ## 1. Purpose and status
 
 A design-stage document: the factual base for drawing three back-end states no merged page shows

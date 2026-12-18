@@ -93,7 +93,7 @@ Reading the pages overturned assumptions carried from the predecessor's map:
 | F1 | A headline figure | Metric tile, simple, in a joined strip; definition in a tooltip | UUI [Metrics](https://www.untitledui.com/react/components/metrics) (MetricsSimple) | Four to six numbers to scan before reading; no chart inside the tile |
 | F2 | A measure over two periods with its consequence | Stat with delta, consequence sentence beneath | SB [Stat](https://www.shadcnblocks.com/components/stat) (Delta), built on React Aria | The change and what it means sit together |
 | F3 | A change between two runs | Stat with a "from" value, then cause and effect | HUI [Stats](https://www.hyperui.dev/components/application/stats) (title, value, from value) | Before and after read left to right; the cause is one line away |
-| F4 | Progress toward a stated total (modules delivered of modules planned, spend against the cap) | Progress bar with its label "n of N"; never used where no total is stated | UUI [Progress indicators](https://www.untitledui.com/react/components/progress-indicators) | A cap or a count is a part of a whole, not a trend |
+| F4 | Progress toward a stated total (modules delivered of modules planned; never spend against a cap, F-5) | Progress bar with its label "n of N"; never used where no total is stated | UUI [Progress indicators](https://www.untitledui.com/react/components/progress-indicators) | A cap or a count is a part of a whole, not a trend |
 | F6 | A move from one grade to another (a rating action) | Badge group: badge, arrow, badge | UUI [Badge groups](https://www.untitledui.com/react/components/badge-groups) | From and to read in one glance, in the order they happened |
 | F7 | A strength on a short scale (signal strength; needs ruling) | Rating, read-only, three marks with a word | SB [Rating](https://www.shadcnblocks.com/components/rating), built on React Aria | Three marks sort a feed faster than a number; the word keeps it honest |
 | F5 | A small trend inside a row or tile | Sparkline, bar or line, no axes | SB [Sparkline](https://www.shadcnblocks.com/components/sparkline), its look copied, drawn with Recharts | Direction at a glance where a full chart would crowd the row |
@@ -183,7 +183,7 @@ A missing value in a chart is never drawn as zero:
 | I1 | Steps the analyst completes | Stepper, form wizard | SB [Stepper](https://www.shadcnblocks.com/components/stepper), built on React Aria | Five steps with the current one named; validation per step |
 | I2 | Files to add | Drop zone with R14 rows and a progress bar | UUI [File uploaders](https://www.untitledui.com/react/components/file-uploaders) | Upload state per file, with retry |
 | I3 | The purpose of a run | Radio cards with icon, title and description | UUI [Radio groups](https://www.untitledui.com/react/components/radio-groups) (Icon Card) | The purpose is a choice with consequences; the description states them |
-| I4 | A decision that costs money or cannot be undone (Start only) | Confirmation modal, warning style, stating the cap | UUI [Modals](https://www.untitledui.com/react/components/modals) | Submit stays an explicit act with the cost in front of it |
+| I4 | A decision that costs money or cannot be undone (Start only) | Confirmation modal, warning style, stating what will run (no cap or price is drawn, F-5) | UUI [Modals](https://www.untitledui.com/react/components/modals) | Submit stays an explicit act with the review summary in front of it |
 | I5 | Progress of a live run | Progress steps, vertical, one per module: complete, current, incomplete | UUI [Progress steps](https://www.untitledui.com/react/components/progress-steps) | Which module is running and how many are left |
 | I6 | One pick from a list of named things (a group, a schedule, a length, a visibility) | Select | UUI [Select](https://www.untitledui.com/react/components/select) | A plain setting; it needs no description card |
 | I7 | A conversation | Message list with reactions and a composer; no typing indicator | UUI [Messaging](https://www.untitledui.com/react/components/messaging) | Signal threads only; colleagues' words look like messages and nothing else does |
@@ -276,13 +276,13 @@ on Evidence).
 | Run start | Confirm: the summary to approve | R2 |
 | Run start | More context | I8 |
 | Run start | Start | I4 |
-| Run started panel | What will run and its cap | S4 (info tone) with F4 |
-| Readiness side panel | Readiness items; the cap | R6; F4 |
+| Run started panel | What will run | S4 (info tone) with F4 |
+| Readiness side panel | Readiness items | R6; F4 |
 | Run activity | Module progress; the running module; a queued module; a live run before its first module reports | I5; S1 (half-filled circle, pulsing while live); S1 (ring, with the shimmer); S7 |
-| Run activity | Activity lines; spend against the cap | R11; F4 |
+| Run activity | Activity lines; modules finished and elapsed | R11; F4 |
 | Run activity | No run, or the activity cannot be read | S2; S4 |
 
-Elapsed time and spend are the values the run data gives; the page counts nothing up and no
+Elapsed time is the value the run data gives; the page counts nothing up and no
 numeral is animated (ruling 6).
 
 ### 3.4 Signal
@@ -338,7 +338,7 @@ say which kind of information each part presents. What the redesign changed on t
 | Settings | Thread rules; notifications | I9 |
 | Settings | Topics: name, keywords, kinds | R20 |
 | Settings | Digest form: covers, schedule, length, brief | I6; I8; I11 |
-| Settings | AI spend against the cap | F4 |
+| Settings | AI state and notice; no spend or cap figure (F-5) | S4 |
 
 ## 4. Record shapes (17)
 
@@ -456,7 +456,7 @@ information; the mocks should test whether the reader can still tell them apart:
   on a time axis.
 - **P2 (numbered list)** serves key findings and a digest's points. A digest always carries
   an "AI" label badge so that it is not read as a module's finding.
-- **F4 (progress indicator)** serves counts of a total and spend against a cap.
+- **F4 (progress indicator)** serves counts of a total (modules finished of modules planned); no spend against a cap (F-5).
 - **I6 (select)** serves group, schedule, length and visibility. All are one pick from a list.
 - **UUI Modals** supplies two kit rows in two of its variants: I4 (warning confirmation, used
   for Start only) and I10 (form). They must look different, and the source's own variants do.
