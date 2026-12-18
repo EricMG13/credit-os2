@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -39,6 +40,8 @@ from deploy_vii.contracts import (
     Text,
     View,
 )
+from deploy_vii.platform_io import locks as fcntl
+from deploy_vii.platform_io import replace as replace_file
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.prose import prose_issues
 from deploy_vii.readiness import citation_issues
@@ -51,8 +54,6 @@ from deploy_vii.registry import (
     plan,
     within_attempt_repair,
 )
-from deploy_vii.platform_io import locks as fcntl
-from deploy_vii.platform_io import replace as replace_file
 
 Validator = Callable[[Module], tuple[str, ...]]
 SCHEMA = "execution/5"
@@ -593,12 +594,16 @@ class Execution:
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
         directory.mkdir(parents=True, exist_ok=False)
-        (directory / "snapshots").mkdir()
-        (directory / "blobs").mkdir()
-        store = cls(directory)
-        store._write(
-            ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
-        )
+        try:  # this call made `directory`: a failed build removes only its own half-built tree
+            (directory / "snapshots").mkdir()
+            (directory / "blobs").mkdir()
+            store = cls(directory)
+            store._write(
+                ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
+            )
+        except BaseException:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         return store
 
     @contextmanager
