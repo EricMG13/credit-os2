@@ -2577,64 +2577,64 @@ def _cp1b_unit_layouts(
     return facts, layouts, currency
 
 
-def _validate_cp1b_layout(module: ModuleView) -> None:
-    """Refuse malformed CP1B layouts before generic table/prose consumption.
+_CP1B_FIXED_HEADINGS = {
+    "delta": "Change (native unit; margin pp)",
+    "growth": "Growth (%)",
+    "assessment": "Assessment",
+}
 
-    Period headings describe supplied coordinates; dates, values, grants and
-    operand authenticity remain the producer and selected-run verifier's job.
-    """
-    # Reuses canonical Fact/ReportTable validation even for model_copy callers.
-    checked = ModuleView.model_validate(module.model_dump())
-    facts, layouts, currency = _cp1b_unit_layouts(checked)
-    fixed_headings = {
-        "delta": "Change (native unit; margin pp)",
-        "growth": "Growth (%)",
-        "assessment": "Assessment",
-    }
-    paired_headings: tuple[str, str] | None = None
-    for table, layout in zip(checked.tables, layouts, strict=True):
-        if (table.title, table.row_header, table.interface_id) != (
-            layout.title,
-            layout.row_header,
-            None,
+
+def _cp1b_table_shape(table: ReportTable, layout: "_Layout") -> None:
+    """The table's title, header, ordered fields, ordered rows and fixed column headings."""
+    if (table.title, table.row_header, table.interface_id) != (
+        layout.title,
+        layout.row_header,
+        None,
+    ):
+        raise ValueError("CP1B layout has an invalid table title, header or interface")
+    if tuple(c.field for c in table.columns) != layout.fields:
+        raise ValueError("CP1B layout has invalid ordered fields")
+    if tuple((r.row_id, r.label, r.row_kind) for r in table.rows) != tuple(
+        (row_id, label, "row") for row_id, label in layout.rows
+    ):
+        raise ValueError("CP1B layout has invalid ordered rows or labels")
+    for column in table.columns:
+        if (
+            column.field in _CP1B_FIXED_HEADINGS
+            and column.label != _CP1B_FIXED_HEADINGS[column.field]
         ):
-            raise ValueError("CP1B layout has an invalid table title, header or interface")
-        if tuple(c.field for c in table.columns) != layout.fields:
-            raise ValueError("CP1B layout has invalid ordered fields")
-        if tuple((r.row_id, r.label, r.row_kind) for r in table.rows) != tuple(
-            (row_id, label, "row") for row_id, label in layout.rows
+            raise ValueError("CP1B layout has invalid column headings")
+
+
+def _cp1b_period_headings(
+    table: ReportTable,
+    layout: "_Layout",
+    facts: "dict[str, Fact]",
+    paired_headings: tuple[str, str] | None,
+) -> tuple[str, str]:
+    """The prior and current headings of a paired table, each stating its supplied period."""
+    headings = (table.columns[0].label, table.columns[1].label)
+    if paired_headings is not None and headings != paired_headings:
+        raise ValueError("CP1B paired tables must share the same period headings")
+    for role, heading in zip(("prior", "current"), headings, strict=True):
+        period = facts[f"cp1b:{table.table_id}:{layout.rows[0][0]}:{role}"].period
+        requested = role == "prior" and heading.startswith("Requested ")
+        prefix = "Requested" if requested else "Prior" if role == "prior" else "Current"
+        start = f"{prefix} {period} ("
+        if (
+            not heading.startswith(start)
+            or not heading.endswith(")")
+            or not heading[len(start) : -1].strip()
         ):
-            raise ValueError("CP1B layout has invalid ordered rows or labels")
-        for column in table.columns:
-            if column.field in fixed_headings and column.label != fixed_headings[column.field]:
-                raise ValueError("CP1B layout has invalid column headings")
-        if table.table_id != "T1B.3":
-            headings = (table.columns[0].label, table.columns[1].label)
-            if paired_headings is not None and headings != paired_headings:
-                raise ValueError("CP1B paired tables must share the same period headings")
-            paired_headings = headings
-            for role, heading in zip(("prior", "current"), headings, strict=True):
-                period = facts[f"cp1b:{table.table_id}:{layout.rows[0][0]}:{role}"].period
-                requested = role == "prior" and heading.startswith("Requested ")
-                prefix = "Requested" if requested else "Prior" if role == "prior" else "Current"
-                start = f"{prefix} {period} ("
-                if (
-                    not heading.startswith(start)
-                    or not heading.endswith(")")
-                    or not heading[len(start) : -1].strip()
-                ):
-                    raise ValueError("CP1B layout has an invalid supplied period heading")
-                if requested and heading[len(start) : -1] != "not supplied":
-                    raise ValueError("CP1B requested period heading must disclose absence")
-        for row in table.rows:
-            identifiers = tuple(
-                f"cp1b:{table.table_id}:{row.row_id}:{field}" for field in layout.fields
-            )
-            if row.fact_ids != identifiers:
-                raise ValueError("CP1B layout cell pointers differ from canonical coordinates")
-            for fact_id in identifiers:
-                _cp1b_fact_shape(facts[fact_id], currency)
-    for row_id, _ in layouts[0].rows:
+            raise ValueError("CP1B layout has an invalid supplied period heading")
+        if requested and heading[len(start) : -1] != "not supplied":
+            raise ValueError("CP1B requested period heading must disclose absence")
+    return headings
+
+
+def _cp1b_growth_rules(layout: "_Layout", facts: "dict[str, Fact]") -> None:
+    """Growth is reasoned not_applicable off the growth rows; a zero prior leaves it missing."""
+    for row_id, _ in layout.rows:
         growth = facts[f"cp1b:T1B.1:{row_id}:growth"]
         if row_id not in {"revenue", "ebitda", "adjusted_ebitda"}:
             if growth.status != "not_applicable":
@@ -2650,6 +2650,31 @@ def _validate_cp1b_layout(module: ModuleView) -> None:
                 )
             ):
                 raise ValueError("CP1B zero prior requires missing growth/ZERO_DENOMINATOR")
+
+
+def _validate_cp1b_layout(module: ModuleView) -> None:
+    """Refuse malformed CP1B layouts before generic table/prose consumption.
+
+    Period headings describe supplied coordinates; dates, values, grants and
+    operand authenticity remain the producer and selected-run verifier's job.
+    """
+    # Reuses canonical Fact/ReportTable validation even for model_copy callers.
+    checked = ModuleView.model_validate(module.model_dump())
+    facts, layouts, currency = _cp1b_unit_layouts(checked)
+    paired_headings: tuple[str, str] | None = None
+    for table, layout in zip(checked.tables, layouts, strict=True):
+        _cp1b_table_shape(table, layout)
+        if table.table_id != "T1B.3":
+            paired_headings = _cp1b_period_headings(table, layout, facts, paired_headings)
+        for row in table.rows:
+            identifiers = tuple(
+                f"cp1b:{table.table_id}:{row.row_id}:{field}" for field in layout.fields
+            )
+            if row.fact_ids != identifiers:
+                raise ValueError("CP1B layout cell pointers differ from canonical coordinates")
+            for fact_id in identifiers:
+                _cp1b_fact_shape(facts[fact_id], currency)
+    _cp1b_growth_rules(layouts[0], facts)
 
 
 def _cp4_fact_shape(fact: Fact) -> None:
@@ -2684,6 +2709,58 @@ def _cp4_fact_shape(fact: Fact) -> None:
         raise ValueError("CP4 fact has an invalid known or nonknown value shape")
 
 
+def _cp4_cells(
+    table: ReportTable, facts: "dict[str, Fact]", *, populated_copy: bool, empty_copy: bool
+) -> None:
+    """Each cell's fact: the copy's ordered numeric source rows, else its canonical identity."""
+    fields = tuple(c.field for c in table.columns)
+    for position, row in enumerate(table.rows, 1):
+        for field, fact_id in zip(fields, row.fact_ids, strict=True):
+            fact = facts[fact_id]
+            if populated_copy:
+                if (
+                    row.row_id != f"ref{position:02d}"
+                    or fact.status != "known"
+                    or fact.amount is None
+                ):
+                    raise ValueError("CP4 referenced copies require ordered numeric source rows")
+            elif fact_id != f"{table.table_id}.{row.row_id}.{field}":
+                raise ValueError("CP4 fact identity differs from its canonical coordinate")
+            if empty_copy and (fact.status, fact.unit, fact.period) != (
+                "not_applicable",
+                None,
+                None,
+            ):
+                raise ValueError("CP4 empty reference row must remain a reasoned absence")
+            _cp4_fact_shape(fact)
+
+
+def _cp4_table(table: ReportTable, facts: "dict[str, Fact]") -> None:
+    """One table's title, columns, rows and header against its register, then its cells."""
+    # Local: cp4_legal itself imports figure_unit from this module.
+    from deploy_vii.cp4_legal import REGISTERS, UNKEYED
+
+    table_id = table.table_id
+    register = REGISTERS[table_id]
+    columns = register.columns if table_id in UNKEYED else register.columns[1:]
+    if (
+        table.title != register.title
+        or tuple((c.field, c.label) for c in table.columns) != columns
+        or table.interface_id is not None
+    ):
+        raise ValueError("CP4 table title, columns or interface differs from canonical layout")
+    if not table.rows or any(not row.label.strip() or row.row_kind != "row" for row in table.rows):
+        raise ValueError("CP4 requires nonempty labelled ordinary rows")
+    empty_copy = table_id == "T4F.2" and len(table.rows) == 1 and table.rows[0].row_id == "none"
+    populated_copy = table_id == "T4F.2" and not empty_copy
+    expected_header = None if table_id in UNKEYED else register.columns[0][1]
+    if populated_copy:
+        expected_header = "CP-1 figure"
+    if table.row_header != expected_header:
+        raise ValueError("CP4 table has an invalid row header")
+    _cp4_cells(table, facts, populated_copy=populated_copy, empty_copy=empty_copy)
+
+
 def _validate_cp4_layout(module: ModuleView) -> None:
     """Validate canonical CP4 placement before any table fallback or payload carryover."""
     from deploy_vii.bindings import SHOWN_STATUSES
@@ -2695,7 +2772,7 @@ def _validate_cp4_layout(module: ModuleView) -> None:
         return
 
     # Local: cp4_legal itself imports figure_unit from this module.
-    from deploy_vii.cp4_legal import REGISTERS, REQUIRED_TABLES, UNKEYED
+    from deploy_vii.cp4_legal import REGISTERS, REQUIRED_TABLES
 
     if tuple(t.table_id for t in checked.tables) != REQUIRED_TABLES:
         raise ValueError("CP4 requires its exact ordered 31 declared tables")
@@ -2703,48 +2780,7 @@ def _validate_cp4_layout(module: ModuleView) -> None:
         raise ValueError("CP4 facts cannot belong to undeclared tables")
     facts = {f.fact_id: f for f in checked.facts}
     for table in checked.tables:
-        table_id = table.table_id
-        register = REGISTERS[table_id]
-        columns = register.columns if table_id in UNKEYED else register.columns[1:]
-        if (
-            table.title != register.title
-            or tuple((c.field, c.label) for c in table.columns) != columns
-            or table.interface_id is not None
-        ):
-            raise ValueError("CP4 table title, columns or interface differs from canonical layout")
-        if not table.rows or any(
-            not row.label.strip() or row.row_kind != "row" for row in table.rows
-        ):
-            raise ValueError("CP4 requires nonempty labelled ordinary rows")
-        empty_copy = table_id == "T4F.2" and len(table.rows) == 1 and table.rows[0].row_id == "none"
-        populated_copy = table_id == "T4F.2" and not empty_copy
-        expected_header = None if table_id in UNKEYED else register.columns[0][1]
-        if populated_copy:
-            expected_header = "CP-1 figure"
-        if table.row_header != expected_header:
-            raise ValueError("CP4 table has an invalid row header")
-        fields = tuple(c.field for c in table.columns)
-        for position, row in enumerate(table.rows, 1):
-            for field, fact_id in zip(fields, row.fact_ids, strict=True):
-                fact = facts[fact_id]
-                if populated_copy:
-                    if (
-                        row.row_id != f"ref{position:02d}"
-                        or fact.status != "known"
-                        or fact.amount is None
-                    ):
-                        raise ValueError(
-                            "CP4 referenced copies require ordered numeric source rows"
-                        )
-                elif fact_id != f"{table_id}.{row.row_id}.{field}":
-                    raise ValueError("CP4 fact identity differs from its canonical coordinate")
-                if empty_copy and (fact.status, fact.unit, fact.period) != (
-                    "not_applicable",
-                    None,
-                    None,
-                ):
-                    raise ValueError("CP4 empty reference row must remain a reasoned absence")
-                _cp4_fact_shape(fact)
+        _cp4_table(table, facts)
 
 
 def build(view: View, pathway: Pathway, maps: Iterable["BindingMap"]) -> ReportView:
