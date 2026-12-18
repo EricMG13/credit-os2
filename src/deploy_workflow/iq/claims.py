@@ -24,6 +24,10 @@ _OUTPUT_RULE_FAILURES = frozenset(
 )
 
 
+class DestinationsTypeError(TypeError, ValueError):
+    """A TypeError for bare-string destinations that stays a ValueError for PD-16 callers."""
+
+
 @dataclass(frozen=True)
 class PinnedRun:
     run_id: str
@@ -496,7 +500,7 @@ def binding_digest(  # noqa: PLR0913 - signature fixed by plan Task 3
         raise ValueError("Signer must be a positive account id")
     readers = _binding_audience(label, audience)
     if isinstance(destinations, str):
-        raise ValueError("Destinations cannot be a single string")
+        raise DestinationsTypeError("Destinations cannot be a single string")
     names = tuple(destinations)
     if any(not isinstance(name, str) for name in names):
         raise ValueError("Destinations must be text")
