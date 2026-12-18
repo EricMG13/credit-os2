@@ -478,17 +478,25 @@ class _VisibleText(HTMLParser):
             self.parts.append(data)
 
 
-def _published_text(headers: Mapping[str, str], body: bytes) -> str:
-    """The text to search for a ``Published:`` line: an HTML page's visible text, any other body
-    as it is."""
-    text = _page_text(headers, body)
-    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+def _visible_text(text: str, content_type: str) -> str:
+    """An HTML page's visible text; any other body as it is."""
     if "html" not in content_type.lower() and not _HTML_TAG.search(text[:4096]):
         return text
     parser = _VisibleText()
     parser.feed(text)
     parser.close()
     return "".join(parser.parts)
+
+
+def _first_published(text: str) -> date | None:
+    """The date of the first ``Published:`` line, None when absent or not a calendar date."""
+    match = _PUBLISHED_LINE.search(text)
+    if match:
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            return None  # not a calendar date (2025-02-30)
+    return None
 
 
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
@@ -498,13 +506,20 @@ def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | No
     the server last changed it (a stale value hides a later publication, a dynamic page serves
     today), so it is used only when the body states no valid date. Only reported: the manifest
     row's own date decides admission (D6). An unparsable value is "not located".
+
+    The raw text and the page's visible text are both searched and the later date wins: a located
+    date can only refuse (ruling 2026-11-13, CP-DR web lookup), so markup that hides a line from
+    the visible text never lets a later date go unseen.
     """
-    match = _PUBLISHED_LINE.search(_published_text(headers, body))
-    if match:
-        try:
-            return date.fromisoformat(match.group(1)), SOURCE_BODY
-        except ValueError:
-            pass  # not a calendar date (2025-02-30): fall back to the header
+    text = _page_text(headers, body)
+    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    found = [
+        d
+        for d in (_first_published(text), _first_published(_visible_text(text, content_type)))
+        if d is not None
+    ]
+    if found:
+        return max(found), SOURCE_BODY
     for name, value in headers.items():
         if name.lower() == "last-modified":
             try:

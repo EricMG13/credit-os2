@@ -35,5 +35,22 @@ def test_unclosed_hidden_item_does_not_hide_the_next_visible_date() -> None:
 
 
 def test_hidden_paragraph_still_hides_its_own_date() -> None:
-    body = b"<body><p hidden>a\nPublished: 2027-01-05\n"
+    body = b"<body><p hidden>a\n<span>Published: 2027-01-05</span>\n"
     assert webfetch.locate_published(HTML, body) == (None, None)
+
+
+def test_unclosed_hidden_item_before_line_start_date_still_refuses() -> None:
+    body = b"<ul><li hidden>x<p>\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
+
+
+def test_script_page_line_start_date_is_returned_per_ruling() -> None:
+    body = b"<body><script>\nPublished: 2027-01-05\n</script>x"
+    assert webfetch.locate_published(HTML, body) == (date(2027, 1, 5), webfetch.SOURCE_BODY)
+
+
+def test_the_later_of_raw_and_visible_dates_is_returned() -> None:
+    body = b"<body><script>\nPublished: 2027-01-05\n</script><p>\nPublished: 2025-09-01\n"
+    assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
+    body = b"<body><script>\nPublished: 2025-09-01\n</script><p>\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published(HTML, body)[0] == date(2027, 1, 5)
