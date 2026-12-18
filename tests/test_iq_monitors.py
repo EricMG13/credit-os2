@@ -433,15 +433,15 @@ def test_r3_refusals(monitors):
     other = replace(one, series=replace(SERIES, measure="gross leverage"))
     malformed = replace(one)
     object.__setattr__(malformed, "value", "NaN")
-    inputs = dict(
-        monitor=scenario.monitor,
-        state=scenario.state,
-        known=scenario.known,
-        reading=ReadOk((one,), T0),
-        feed=scenario.feed,
-        now=T0,
-        live=LIVE,
-    )
+    inputs = {
+        "monitor": scenario.monitor,
+        "state": scenario.state,
+        "known": scenario.known,
+        "reading": ReadOk((one,), T0),
+        "feed": scenario.feed,
+        "now": T0,
+        "live": LIVE,
+    }
     for changes in (
         {"monitor": replace(scenario.monitor, state="ended")},
         {"live": frozenset()},
