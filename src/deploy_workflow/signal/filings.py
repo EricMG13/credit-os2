@@ -104,7 +104,8 @@ class Pace:
 def claim_slot(db: sqlite3.Connection, pace: Pace) -> None:
     """Wait for the next free slot: SPACING after the last one any process claimed. A stored slot
     more than REWOUND ahead of the clock was claimed before the clock was set back: it is passed
-    over, so a fetch never waits more than the spacing for it."""
+    over. One at most REWOUND ahead is a legitimate lead (another process) and is waited for, so a
+    fetch waits at most REWOUND + SPACING."""
     with _write_transaction(db):
         now = pace.clock()
         row = db.execute("SELECT value FROM meta WHERE key=?", (_SLOT_KEY,)).fetchone()
