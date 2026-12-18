@@ -20,6 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from typing import Any, Protocol, cast
 from urllib.parse import SplitResult, urljoin, urlsplit
 
@@ -38,7 +39,19 @@ SOURCE_BODY = "body:published-line"
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _CONTENT_LENGTH = re.compile(r"[0-9]{1,18}")
-_PUBLISHED_LINE = re.compile(r"^Published:[ \t]*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
+_PUBLISHED_LINE = re.compile(r"^[ \t\xa0]*Published:[ \t\xa0]*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
+_HTML_TAG = re.compile(
+    r"<\s*(?:!doctype\s+html|html|body|head|p|div|span|table|h[1-6])\b", re.IGNORECASE
+)
+_INERT_TAGS = frozenset({"script", "style", "template", "noscript"})
+_VOID_TAGS = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
+)
+_INLINE_TAGS = frozenset(
+    {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "em", "font", "i", "mark", "q", "s", "small"}
+    | {"span", "strong", "sub", "sup", "time", "u"}
+)
+_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
 # RFC 3986's URL characters; anything else (spaces, controls, `|`, `<`, non-ASCII) is not a URL here.
 _URL_CHARS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*")
 _NOT_VALID = "the url is not valid"
@@ -396,6 +409,64 @@ def _page_text(headers: Mapping[str, str], body: bytes) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+class _VisibleText(HTMLParser):
+    """The text a reader sees: no script, style, template, comment or hidden element; a block
+    tag ends the line, an inline tag does not."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._open: list[tuple[str, bool]] = []  # (tag, hides what it holds)
+
+    def _hidden(self) -> bool:
+        return any(hides for _tag, hides in self._open)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS:
+            if tag == "br":
+                self.parts.append("\n")
+            return
+        named = {key.lower(): value or "" for key, value in attrs}
+        hides = (
+            tag in _INERT_TAGS
+            or "hidden" in named
+            or named.get("aria-hidden", "").lower() == "true"
+            or bool(_HIDDEN_STYLE.search(named.get("style", "")))
+        )
+        self._open.append((tag, hides))
+        if tag not in _INLINE_TAGS:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        for index in range(len(self._open) - 1, -1, -1):
+            if self._open[index][0] == tag:
+                del self._open[index:]
+                break
+        if tag not in _INLINE_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._hidden():
+            self.parts.append(data)
+
+
+def _published_text(headers: Mapping[str, str], body: bytes) -> str:
+    """The text to search for a ``Published:`` line: an HTML page's visible text, any other body
+    as it is."""
+    text = _page_text(headers, body)
+    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    if "html" not in content_type.lower() and not _HTML_TAG.search(text[:4096]):
+        return text
+    parser = _VisibleText()
+    parser.feed(text)
+    parser.close()
+    return "".join(parser.parts)
+
+
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
     """A publication date: the body's ``Published: YYYY-MM-DD`` line, else ``Last-Modified``.
 
@@ -404,7 +475,7 @@ def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | No
     today), so it is used only when the body states no valid date. Only reported: the manifest
     row's own date decides admission (D6). An unparsable value is "not located".
     """
-    match = _PUBLISHED_LINE.search(_page_text(headers, body))
+    match = _PUBLISHED_LINE.search(_published_text(headers, body))
     if match:
         try:
             return date.fromisoformat(match.group(1)), SOURCE_BODY
