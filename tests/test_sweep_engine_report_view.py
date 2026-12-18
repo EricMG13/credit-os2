@@ -1,4 +1,4 @@
-"""ENGINE-Q-010: a collapsed summary never cuts a figure or a cell."""
+"""ENGINE-Q-010 (a summary never cuts a figure) and ENGINE-Q-011 (state note producers)."""
 
 from __future__ import annotations
 
@@ -50,3 +50,37 @@ def test_a_summary_that_fits_is_unchanged():
     line = rv.Line(runs=(rv.TextRun(text="Short line", kind="text"),))
     assert rv._summary((line,), ()) == "Short line"
     assert rv._summary((), (_row(["1", "2"]),)) == "Revenue: 1, 2"
+
+
+def _state(producers, statuses):
+    from deploy_vii.registry import dependencies  # noqa: F401
+
+    pathway = rv.pathways()[0]
+    spec = rv._Spec("T", "CP-1", "dense", producers)
+    return rv._honest_state(spec, statuses, pathway)
+
+
+def test_a_stale_note_names_only_the_stale_producer():
+    state, text = _state(("CP-2", "CP-6"), {"CP-2": "stale", "CP-6": "not_in_pathway"})
+    assert state == "not_run"
+    assert "CP-2 is stale" in text
+    assert "CP-6 is stale" not in text
+    assert "CP-2 · CP-6 is stale" not in text
+
+
+def test_a_blocked_note_names_only_the_blocked_producer():
+    state, text = _state(("CP-1", "CP-2"), {"CP-1": "blocked", "CP-2": "stale"})
+    assert state == "blocked"
+    assert "CP-1 is blocked" in text
+    assert "CP-1 · CP-2 is blocked" not in text
+
+
+def test_single_producer_notes_keep_their_wording():
+    assert _state(("CP-1",), {"CP-1": "stale"}) == (
+        "not_run",
+        "Not run: CP-1 is stale and must be rerun.",
+    )
+    assert _state(("CP-1",), {"CP-1": "blocked"}) == (
+        "blocked",
+        "Blocked: CP-1 is blocked; the reasons are listed under Limitations.",
+    )

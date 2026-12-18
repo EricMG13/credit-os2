@@ -1542,6 +1542,12 @@ def _spec_of(block_id: str) -> _Spec:
     return _Spec(block_id.replace("-", " ").capitalize(), _UNBOUND_OWNER, "prose", ())
 
 
+def _named(seen: Mapping[str, Status | None], status: Status) -> str:
+    """The producer codes in ``status``, with their verb: ``CP-1 is`` or ``CP-1 · CP-2 are``."""
+    codes = [code for code, state in seen.items() if state == status]
+    return f"{' · '.join(codes)} {'is' if len(codes) == 1 else 'are'}"
+
+
 def _honest_state(
     spec: _Spec,
     statuses: Mapping[str, Status],
@@ -1562,6 +1568,7 @@ def _honest_state(
     if any(status in {"accepted", "restricted", "candidate"} for status in seen.values()):
         return "absent", f"Absent: {codes} produced no output bound to this block."
     if any(status == "blocked" for status in seen.values()):
+        named = _named(seen, "blocked")
         why = "; ".join(
             f"{code}: {blocked_because[code]}"
             for code, status in seen.items()
@@ -1570,8 +1577,16 @@ def _honest_state(
         quoted = f" ({why})" if why else ""
         return (
             "blocked",
-            f"Blocked: {codes} is blocked{quoted}; the reasons are listed under Limitations.",
+            f"Blocked: {named} blocked{quoted}; the reasons are listed under Limitations.",
         )
+    return _unfinished_state(seen, pathway)
+
+
+def _unfinished_state(
+    seen: Mapping[str, Status | None], pathway: Pathway
+) -> tuple[BlockState, str]:
+    """State and words of a block whose producers have none of them produced or been blocked."""
+    codes = " · ".join(seen)
     outside = [code for code, status in seen.items() if status == "not_in_pathway"]
     # A module of the preset or its required producers that the run's ``requested_modules``
     # override left out is in this Pathway; it was only not requested. Only a module outside
@@ -1584,7 +1599,7 @@ def _honest_state(
     if len(not_requested) == len(seen):
         return "not_run", f"Not run: {codes} was not requested in this run."
     if any(status == "stale" for status in seen.values()):
-        return "not_run", f"Not run: {codes} is stale and must be rerun."
+        return "not_run", f"Not run: {_named(seen, 'stale')} stale and must be rerun."
     if outside:  # some producers have not run, others were not requested or are not in the Pathway
         pending = " · ".join(code for code in seen if code not in outside)
         parts = [
