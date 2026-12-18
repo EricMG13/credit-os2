@@ -6,15 +6,17 @@ is the test's own. B5 (chat beside slice 5) waits for slice 1a's task 50 and is 
 
 import hashlib
 import os
+import shutil
 import sqlite3
 import stat
+import sys
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
 from iq_install_fixtures import make_slice_0, sql
 
-from deploy_workflow.iq.store import FILE, StoreRefused
+from deploy_workflow.iq.store import StoreRefused
 
 _SHA = "c50776b4f0b2f7db2d263360f4d0ea6fde719e94000bf94850a4dbe91581f451"
 _TABLES = (
@@ -101,13 +103,17 @@ def _zero_timeout_lock(path: Path) -> None:
 
 
 def _slice_5_objects(path: Path) -> list[str]:
-    from deploy_workflow.iq import alerts_schema
+    typed = {*_TABLES, *_GUARDS, _INDEX, "sqlite_autoindex_receipts_1"}
+    return sorted(name for _, name, _, _ in _master(path) if name in typed)
 
-    return sorted(
-        name
-        for _, name, _, _ in _master(path)
-        if name in alerts_schema.ALERTS.names or name in _TABLES
-    )
+
+def _wal_sql(live: Path, *statements: str) -> None:
+    """The statements committed into `iq.db-wal`, which stays beside an untouched `iq.db`."""
+    with closing(sqlite3.connect(live)) as db:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        with db:
+            for statement in statements:
+                db.execute(statement)
 
 
 @contextmanager
@@ -140,6 +146,7 @@ def test_b1_the_family_is_the_schema_cut_into_29_statements():
     own = _cut(alerts_schema.SCHEMA)
     assert len(ddl) == 29
     assert "".join(ddl) == alerts_schema.SCHEMA
+    assert ddl == own
     heads = [s.lstrip() for s in ddl]
     assert sum(s.startswith("CREATE TABLE ") for s in heads) == 7
     assert sum(s.startswith("CREATE UNIQUE INDEX ") for s in heads) == 1
@@ -255,23 +262,30 @@ def _guard_missing(name: str):
 _B6 = [pytest.param(_guard_missing(g), _NTB, id=f"drop-{g}") for g in _GUARDS] + [
     pytest.param(lambda live: sql(live, f"DROP INDEX {_INDEX}"), _NTB, id=f"drop-{_INDEX}")
 ]
+# The two guards' original statements as the plan's answer key types them (as stored: no `;`).
+_KEEP_ROWS = (
+    "CREATE TRIGGER monitors_keep_rows BEFORE DELETE ON monitors\n"
+    "BEGIN\n"
+    "    SELECT RAISE(ABORT, 'Cannot delete monitors');\n"
+    "END"
+)
+_IMMUTABLE = (
+    "CREATE TRIGGER alerts_immutable BEFORE UPDATE ON alerts\n"
+    "BEGIN\n"
+    "    SELECT RAISE(ABORT, 'Cannot update alerts');\n"
+    "END"
+)
+# Each tamper is its original with the row's one change and nothing else.
+_KEEP_ROWS_WHEN = _KEEP_ROWS.replace("BEGIN", "WHEN 0\nBEGIN")
+_IMMUTABLE_AFTER = _IMMUTABLE.replace("BEFORE UPDATE", "AFTER UPDATE")
 _B7 = [
     pytest.param(
-        lambda live: sql(
-            live,
-            "DROP TRIGGER monitors_keep_rows",
-            "CREATE TRIGGER monitors_keep_rows BEFORE DELETE ON monitors WHEN 0"
-            " BEGIN SELECT RAISE(ABORT, 'rows are kept'); END",
-        ),
+        lambda live: sql(live, "DROP TRIGGER monitors_keep_rows", _KEEP_ROWS_WHEN),
         _NTB,
         id="a-guard-made-again-with-when",
     ),
     pytest.param(
-        lambda live: sql(
-            live,
-            "DROP TRIGGER alerts_immutable",
-            "CREATE TRIGGER alerts_immutable AFTER UPDATE ON alerts BEGIN SELECT 1; END",
-        ),
+        lambda live: sql(live, "DROP TRIGGER alerts_immutable", _IMMUTABLE_AFTER),
         _NTB,
         id="b-guard-made-again-after-update",
     ),
@@ -354,21 +368,56 @@ def test_b7_a_changed_or_added_guard_is_refused(live, tamper, reason):
     assert caught.value.reason == reason
 
 
-@pytest.mark.parametrize(("tamper", "reason"), [*_B6, *_B7, _H])
-def test_b8_a_refusal_writes_nothing_and_makes_no_backup(live, tamper, reason):
+def test_b7_each_tamper_is_its_original_with_the_one_change(live):
     from deploy_workflow.iq import alerts_schema, install
 
+    install.ensure(live.parent, alerts_schema.ALERTS)
+    stored = {name: text for _, name, _, text in _master(live)}
+    assert stored["monitors_keep_rows"] == _KEEP_ROWS
+    assert stored["alerts_immutable"] == _IMMUTABLE
+    assert _KEEP_ROWS_WHEN == _KEEP_ROWS.replace("BEGIN", "WHEN 0\nBEGIN")
+    assert _KEEP_ROWS_WHEN.count("WHEN 0") == 1
+    assert _IMMUTABLE_AFTER == _IMMUTABLE.replace("BEFORE", "AFTER")
+    assert _IMMUTABLE_AFTER.count("AFTER") == 1
+    assert _KEEP_ROWS_WHEN != _KEEP_ROWS
+    assert _IMMUTABLE_AFTER != _IMMUTABLE
+
+
+_B8 = [
+    pytest.param(*case.values, with_wal, id=f"{case.id}-{'wal' if with_wal else 'no-wal'}")
+    for with_wal in (False, True)
+    for case in [*_B6, *_B7]
+] + [pytest.param(_never_installed, _NTB, False, id="h-tables-and-no-key-no-wal")]
+
+
+@pytest.mark.parametrize(("tamper", "reason", "with_wal"), _B8)
+def test_b8_a_refusal_writes_nothing_and_makes_no_backup(
+    live, monkeypatch, tamper, reason, with_wal
+):
+    from deploy_workflow.iq import alerts_schema, install
+
+    if with_wal:
+        monkeypatch.setattr(sys.modules[__name__], "sql", _wal_sql)
     family = alerts_schema.ALERTS
     folder = live.parent
     had_backup = _prepared(live, tamper)
     wal, backup = Path(f"{live}-wal"), folder / _BACKUP
-    master, meta, dump = _master(live), _meta(live), _dump(live)
     live_before, wal_before, backup_before = _file(live), _file(wal), _file(backup)
+    # Read from a copy: the last connection to close on `iq.db` checkpoints and removes its WAL.
+    copy = live.parent / "before" / live.name
+    copy.parent.mkdir()
+    for suffix in ("", "-wal"):
+        if Path(f"{live}{suffix}").exists():
+            shutil.copy2(f"{live}{suffix}", f"{copy}{suffix}")
+    master, meta, dump = _master(copy), _meta(copy), _dump(copy)
     with pytest.raises(StoreRefused) as caught:
         install.ensure(folder, family)
     assert caught.value.reason == reason
     wal_after = _file(wal)
-    if wal_before is None:
+    if with_wal:
+        assert wal_before is not None
+        assert wal_after == wal_before
+    elif wal_before is None:
         assert wal_after is not None
         assert wal_after[1] == b""
         assert Path(f"{live}-shm").exists()
@@ -390,14 +439,16 @@ def test_b8_a_refusal_writes_nothing_and_makes_no_backup(live, tamper, reason):
 
 
 def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
-    import shutil
-
     from deploy_workflow.iq import alerts_schema, install
 
     family = alerts_schema.ALERTS
     folder = live.parent
     backup = folder / _BACKUP
     shutil.copy2(live, backup)
+    with closing(sqlite3.connect(backup)) as db:
+        # The copy of a WAL-mode file is WAL-mode: the header check would refuse it before the
+        # content comparison, so the copy is made a standalone file first.
+        assert db.execute("PRAGMA journal_mode = DELETE").fetchone()[0] == "delete"
     with closing(sqlite3.connect(backup)) as db, db:
         db.execute(
             "UPDATE meta SET value = value || 'x' WHERE rowid = (SELECT min(rowid) FROM meta)"
@@ -406,8 +457,8 @@ def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
     with pytest.raises(install.CopyFailed) as caught:
         install.ensure(folder, family)
     assert not isinstance(caught.value, StoreRefused)
+    assert "does not match the live store" in str(caught.value)
     assert (_file(live), _file(backup)) == (live_before, backup_before)
     assert _slice_5_objects(live) == []
     assert not [row for row in _meta(live) if row[0].startswith("alerts_")]
     _zero_timeout_lock(live)
-    assert FILE == live.name
