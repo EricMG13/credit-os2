@@ -113,8 +113,12 @@ def test_a_store_without_sign_in_routes_refuses_every_request(
     analyst = mint_account(accounts, "Analyst", "analyst")
     cookie = (f"Cookie: credit_os_session={analyst}",) if signed_in else ()
     headers = (ORIGIN, *cookie)
-    status, _, raw = _call(desk, path="/", accounts=accounts, routed=False, headers=headers)
-    assert (status, json.loads(raw)) == (401, {"error": "sign in first"})
+    status, response_headers, raw = _call(
+        desk, path="/", accounts=accounts, routed=False, headers=headers
+    )
+    assert status == 401, status
+    assert json.loads(raw) == {"error": "sign in first"}
+    assert response_headers.get("Referrer-Policy") == "no-referrer"
     assert _call(desk, path="/")[0] == 200
 
 
