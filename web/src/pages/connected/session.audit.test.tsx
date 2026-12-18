@@ -138,3 +138,17 @@ describe("the 401 watch (T0.4 R1, R2)", () => {
     expect(sessionEndedStore.local()).toBe(true);
   });
 });
+
+describe("U12-R01 session recovery stands alone", () => {
+  it.each([
+    ["hosted", {}],
+    ["local work-PC", { local: true }],
+  ])("%s 401 on /runs draws no Start run beside the recovery", async (_mode, answer) => {
+    serve(answer);
+    render(<ConnectedApp path="/runs" mode="live" signIn />);
+    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
+    expect(screen.queryAllByRole("link", { name: /Start run/ })).toHaveLength(0);
+    expect(document.querySelector('a[href="/start"]')).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
+  });
+});

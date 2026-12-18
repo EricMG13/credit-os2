@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { pathwayName } from "./api";
 import { ConnectedApp } from "./ConnectedApp";
 
 const live = (over: Record<string, unknown> = {}) => ({
@@ -289,4 +290,66 @@ describe("the lists of waiting and ended runs", () => {
         expect(node.className, `${name}: ${node.className}`).not.toMatch(/overflow-hidden/);
     }
   });
+});
+
+it("U20-06 uses the same order for the run counts and their displayed groups", async () => {
+  const completed = {
+    id: "20261116-000000-01",
+    issuer: "Beta",
+    asOf: "2026-11-15",
+    pathway: "credit_snapshot",
+  };
+  const activity = {
+    ...list(
+      [live(), live({ id: "20261117-000001-02", issuer_name: "Waiting credit", status: "queued" })],
+      [stopped({ id: "20261117-000002-03", issuer_name: "Ended credit" })],
+    ),
+    ended_total: 24,
+  };
+  serveLists([ok(activity)], [ok({ reports: [completed] })]);
+  await open();
+  const order = ["Running", "Ended without a report", "Completed", "Waiting"];
+  const runs = within(screen.getByRole("region", { name: /^Runs$/u }));
+  const terms = runs.getAllByRole("term");
+  expect(terms.map((term) => term.textContent)).toEqual(order);
+  expect(terms.map((term) => term.nextElementSibling?.textContent)).toEqual(["1", "24", "1", "1"]);
+  const groups = order.map((name) =>
+    runs.getByRole("region", { name: new RegExp("^" + name + "$") }),
+  );
+  for (const [index, current] of groups.entries()) {
+    const next = groups[index + 1];
+    if (next)
+      expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+  expect(
+    within(runs.getByRole("region", { name: "Completed" })).getByRole("link", {
+      name: /Run details/,
+    }),
+  ).toHaveAttribute("href", "/run/20261116-000000-01");
+});
+
+it("U20-06 uses one announcement and no duplicate unknown card on a first read refusal", async () => {
+  serve(refused);
+  await open();
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("Run activity could not be read");
+  expect(within(alert).getByRole("link", { name: "Open the library" })).toHaveAttribute(
+    "href",
+    "/",
+  );
+  expect(screen.queryByRole("region", { name: /^Runs unknown$/u })).toBeNull();
+  expect(screen.queryByText("No run in progress")).toBeNull();
+});
+
+it("U20-06 leads a running row's badges with its state, ahead of the pathway", async () => {
+  serve(ok(list([live()])));
+  await open();
+  const running = screen.getByRole("region", { name: "Running" });
+  const row = within(running).getByRole("link", { name: "Alpha" }).closest("li") as HTMLElement;
+  const text = row.textContent;
+  const pathway = text.indexOf(pathwayName("credit_snapshot"));
+  expect(pathway).toBeGreaterThan(-1);
+  const state = text.indexOf("Running");
+  expect(state).toBeGreaterThan(-1);
+  expect(state).toBeLessThan(pathway);
 });

@@ -20,7 +20,7 @@ import {
   type RunStatus,
 } from "./api";
 import { Breadcrumb } from "./layout";
-import { Bento, Figure, GapNote, Tile, Well } from "./report/overview/Tile";
+import { Bento, Figure, Tile, Well } from "./report/overview/Tile";
 import {
   ElapsedLine,
   pipelineStages,
@@ -31,6 +31,7 @@ import {
   type ResumeAccepted,
   type RunWithResume,
 } from "./runProgressParts";
+import { nowRunning } from "./runActivityParts";
 import { Meter } from "./runMeter";
 import { shortAsOfDate, elapsedFigure, feedLines, finishedFigure, moduleSteps } from "./runFigures";
 import { asSentence, isUnreachable } from "./useResource";
@@ -449,11 +450,13 @@ function RunProblemBanner({
   problem,
   runProblem,
   why,
+  hasRun,
   onRetry,
 }: {
   problem: Problem;
   runProblem: RunProblemInfo;
   why: string;
+  hasRun: boolean;
   onRetry: () => void;
 }) {
   return (
@@ -473,7 +476,13 @@ function RunProblemBanner({
           )
         }
       >
-        {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
+        <p>{problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}</p>
+        {!hasRun && problem !== "missing" && (
+          <>
+            <p>Progress is not known while this run cannot be read.</p>
+            <p>No activity is known.</p>
+          </>
+        )}
       </Alert>
     </div>
   );
@@ -587,6 +596,7 @@ function RunStatusNotices({
   onOpenResume: () => void;
   onCheckReport: () => void;
 }) {
+  const now = run.status === "running" ? nowRunning(run) : null;
   return (
     <>
       {stopped ? (
@@ -604,6 +614,7 @@ function RunStatusNotices({
           </Alert>
         )
       )}
+      {now && <p className="reading-copy text-body text-text-secondary">{`Now running: ${now}`}</p>}
       {live && run.held_reason && (
         <Alert tone="warning" title="Held by the service">
           <span className="wrap-anywhere">{serviceText(run.held_reason, run.pathway)}</span>
@@ -761,31 +772,20 @@ function RunActivityTile({
   );
 }
 
-function RunProgressFallback({ problem }: { problem?: Problem }) {
+function RunProgressLoading() {
   return (
-    <div
-      role="status"
-      aria-label={problem ? "Run progress unknown" : "Loading run progress"}
-      className="mt-4"
-    >
+    <div role="status" aria-label="Loading run progress" className="mt-4">
       <Bento>
         <Tile span={12} label="Pipeline, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
-          {/* A run that cannot be read is not loading: no skeleton beside its gaps. */}
-          {!problem && (
-            <div className="grid min-w-0 gap-2">
-              <Skeleton lines={2} />
-            </div>
-          )}
+          <div className="grid min-w-0 gap-2">
+            <Skeleton lines={2} />
+          </div>
           <Well className="border border-border-hairline p-3">
-            {problem ? (
-              <GapNote>Progress is not known while this run cannot be read.</GapNote>
-            ) : (
-              <Skeleton lines={7} />
-            )}
+            <Skeleton lines={7} />
           </Well>
         </Tile>
         <Tile span={12} label="Activity, loading" className="cs-ops-card gap-2 p-3 sm:p-4">
-          {problem ? <GapNote>No activity is known.</GapNote> : <Skeleton lines={3} />}
+          <Skeleton lines={3} />
         </Tile>
       </Bento>
     </div>
@@ -842,6 +842,7 @@ export function RunProgress({
           problem={problem}
           runProblem={view.runProblem}
           why={why}
+          hasRun={run !== undefined}
           onRetry={tryAgain}
         />
       )}
@@ -872,8 +873,8 @@ export function RunProgress({
             <RunActivityTile events={run.events} lines={view.lines} />
           </Bento>
         </section>
-      ) : problem === "missing" ? null : (
-        <RunProgressFallback problem={problem} />
+      ) : (
+        !problem && <RunProgressLoading />
       )}
       {run && (
         <ResumeApprovalModal

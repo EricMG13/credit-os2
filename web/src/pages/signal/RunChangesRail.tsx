@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { CovenantQuickFilter, CovenantQuickFilterId, RunChangeItem } from "./companions";
 import { FIGURE, LINK } from "./parts/classes";
 import { toggleClass } from "./SignalReadingPane";
@@ -32,12 +33,15 @@ export function RunChangesRail({
   selected,
   onSelect,
   status,
+  allRef,
 }: {
   items: RunChangeItem[];
   filters: CovenantQuickFilter[];
   selected: CovenantQuickFilterId | null;
   onSelect: (id: CovenantQuickFilterId | null) => void;
   status?: string;
+  /** The "All issuers" button, where focus returns when the page clears the selected filter. */
+  allRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <aside
@@ -50,6 +54,7 @@ export function RunChangesRail({
           {[{ id: null, label: "All issuers" }, ...filters].map(({ id, label }) => (
             <button
               key={id ?? "all"}
+              ref={id === null ? allRef : undefined}
               type="button"
               className={toggleClass(id === selected)}
               aria-pressed={id === selected}

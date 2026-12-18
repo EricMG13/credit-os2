@@ -19,6 +19,7 @@ const rows = [
 ].map(([key, name, runSector, v, pts, composite, creditScore, finalRecommendation]) => ({
   key,
   name,
+  runFolder: `dg-s5-${key}`,
   runState: "Delivered",
   runSector,
   composite,
@@ -55,10 +56,44 @@ const query = {
   cohortStats,
   creditBands,
 };
+const instrumentTerms = {
+  alpha: ["DG-S5 Alpha TLB", "USD", "2031-11-15"],
+  beta: ["DG-S5 Beta term loan", "GBP", "2032-01-12"],
+  gamma: ["DG-S5 Gamma term loan", "EUR", "2033-06-18"],
+};
 const instrumentQuery = {
   ...query,
-  rows: rows.map((row) => ({ ...row, issuerKey: row.key, key: `instrument:${row.key}` })),
+  rows: rows.map((row) => {
+    const [loanName, currency, maturity] = instrumentTerms[row.key];
+    return {
+      ...row,
+      issuerKey: row.key,
+      key: `instrument:${row.key}`,
+      currency,
+      rv: { ...row.rv, "Loan Name": loanName, Maturity: maturity },
+    };
+  }),
 };
+
+async function checkInstrumentIdentity(page, table) {
+  const identities = [
+    ["Alpha Corp", "DG-S5 Alpha TLB · USD · 2031-11-15", "/report/dg-s5-alpha"],
+    ["Beta Labs", "DG-S5 Beta term loan · GBP · 2032-01-12", "/report/dg-s5-beta"],
+    ["Gamma Tech", "DG-S5 Gamma term loan · EUR · 2033-06-18", "/report/dg-s5-gamma"],
+  ];
+  for (const [borrower, caption, href] of identities) {
+    const link = { name: borrower, exact: true };
+    const row = table.getByRole("row").filter({ has: page.getByRole("link", link) });
+    await row.getByText(caption, { exact: true }).waitFor();
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.getByRole("link", link).getAttribute("href"), href);
+    await row
+      .getByRole("checkbox", { name: `Select ${borrower} · ${caption}`, exact: true })
+      .waitFor();
+  }
+  assert.doesNotMatch(await table.innerText(), /instrument:(?:alpha|beta|gamma)/u);
+  assert.equal(await table.locator('[title^="instrument:"]').count(), 0);
+}
 
 async function checkToolbar(ws, tabs, mode, count, cols, disp, exp) {
   const controls = [tabs, mode, count, cols, disp, exp, ws];
@@ -128,6 +163,10 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       const ws = page.getByRole("region", { name: "Screener workspace", exact: true });
       const tbl = ws.getByRole("table", { name: "Screener table", exact: true });
       await tbl.getByRole("row", { name: /Alpha Corp/ }).waitFor();
+      assert.equal(
+        await tbl.getByRole("link", { name: "Alpha Corp", exact: true }).getAttribute("href"),
+        "/report/dg-s5-alpha",
+      );
       const tabs = ws.getByRole("tablist", { name: "Column packs" });
       const activeTab = tabs.getByRole("tab", { name: PACKS[0], exact: true });
       assert.equal(await tabs.getByRole("tab").count(), 5);
@@ -147,8 +186,7 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
         await button.click();
         assert.equal(await button.getAttribute("aria-pressed"), "true");
         const count = ws.getByText(`3 ${label.toLowerCase()}`, { exact: true });
-        if (label === "Instruments")
-          await tbl.getByText("instrument:alpha", { exact: true }).waitFor();
+        if (label === "Instruments") await checkInstrumentIdentity(page, tbl);
         for (const pack of PACKS) {
           const tab = tabs.getByRole("tab", { name: pack, exact: true });
           await tab.click();

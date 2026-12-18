@@ -93,7 +93,7 @@ describe("Wave 6 PR 6D Global Shell & CommandPalette companions", () => {
     render(<ConnectedApp path="/help" mode="live" />);
     const trigger = screen.getByRole("button", { name: TRIGGER_NAME });
     expect(trigger).toHaveTextContent(/^Search, open command palette/);
-    expect(trigger).toHaveAttribute("title", "Search issuers, watchlists, or metrics");
+    expect(trigger).toHaveAttribute("title", "Open command palette");
     expect(screen.queryByRole("button", { name: /Ask (Coverage|AI)/i })).toBeNull();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
@@ -132,6 +132,12 @@ describe("Wave 6 PR 6D Global Shell & CommandPalette companions", () => {
 
     const saved = await within(dialog).findByRole("option", { name: /Desk view/ }, LOAD_TIMEOUT);
     expect(saved).toHaveAttribute("href", "/coverage?view=v%2F2");
+    expect(combobox).toHaveAccessibleName("Search destinations, watchlists, saved views and more");
+    expect(combobox).toHaveAttribute(
+      "placeholder",
+      "Search destinations, watchlists, saved views and more",
+    );
+    expect(combobox).toHaveAccessibleDescription("Also search Coverage tools.");
 
     fireEvent.change(combobox, { target: { value: "filing" } });
     const evidence = within(dialog).getByRole("option", { name: /Search sources & filings/ });
@@ -158,6 +164,9 @@ describe("Wave 6 PR 6D Global Shell & CommandPalette companions", () => {
     const first = render(<ConnectedApp path="/" mode="live" readOnly signal />);
     await screen.findByText("No reports yet", {}, LOAD_TIMEOUT);
     fireEvent.click(screen.getByRole("button", { name: TRIGGER_NAME }));
+    expect(
+      screen.getByRole("combobox", { name: "Search destinations and Coverage tools" }),
+    ).toHaveAttribute("placeholder", "Search destinations and Coverage tools");
     expect(screen.getByRole("option", { name: /Search sources & filings/ })).toHaveAttribute(
       "href",
       "/?tab=evidence",

@@ -705,7 +705,7 @@ describe("titles and what the lead draws", () => {
   it("uses the one gap tile when the status, the issues and the actions are all absent", () => {
     render5(cp5());
     expect(screen.getByText(/This page could not read a clearance status\./)).toBeVisible();
-    expect(screen.getByText(/This page could not read the actions for the gaps\./)).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Remediation" })).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
   });
 });

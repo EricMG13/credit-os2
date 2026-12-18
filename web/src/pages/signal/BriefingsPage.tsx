@@ -7,7 +7,6 @@ import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { RequestError } from "../connected/api";
 import { useSignalActions } from "./actions";
@@ -20,7 +19,6 @@ import {
   shareBriefing,
   useBriefingErrorText,
   type BriefingDetail,
-  type BriefingMode,
   type BriefingRecord,
 } from "./briefingsApi";
 import { FOCUS, LINK } from "./parts/classes";
@@ -34,7 +32,6 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
   const live = actions !== null;
   const isAdmin = scene.snapshot.viewer.profileType === "admin";
 
-  const [mode, setMode] = useState<BriefingMode>("pulse");
   const [briefings, setBriefings] = useState<BriefingRecord[]>([]);
   const [loadingList, setLoadingList] = useState(live);
   const [listError, setListError] = useState<string | null>(null);
@@ -210,20 +207,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <PageTitle>Briefings</PageTitle>
-          <Segmented
-            label="Briefing mode"
-            current={mode}
-            onSelect={(value) => {
-              setMode(value as BriefingMode);
-            }}
-            segments={[
-              { key: "pulse", label: "Pulse" },
-              { key: "focused", label: "Focused Research" },
-            ]}
-          />
-        </div>
+        <PageTitle>Briefings</PageTitle>
         <a href={sceneHref(scene, "feed/for-you")} className={LINK}>
           View daily Market Backdrop in Feed
         </a>
@@ -249,8 +233,6 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
       ) : (
         <>
           <BriefingComposer
-            mode={mode}
-            onMode={setMode}
             onCreated={(created) => {
               refreshPendingList();
               selectBriefing(created.id);
@@ -343,7 +325,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
               ) : (
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-hairline pb-4">
-                    <div>
+                    <div className="min-w-0 flex-1 basis-64 wrap-anywhere">
                       <h2 className="font-display text-h3 text-text-primary">
                         {activeDetail.name}
                       </h2>
@@ -351,8 +333,42 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                         {activeDetail.mode === "pulse" ? "Pulse" : "Focused Research"} ·{" "}
                         {scopeLabel(activeDetail.scope_kind)}
                         {activeDetail.scope_ref ? ` (${activeDetail.scope_ref})` : ""} ·{" "}
-                        <span className="font-mono tabular-nums">{activeDetail.window_preset}</span>
+                        <span className="font-mono tabular-nums">
+                          {activeDetail.window_preset === "custom" &&
+                          activeDetail.date_from &&
+                          activeDetail.date_to ? (
+                            <>
+                              <time dateTime={activeDetail.date_from}>
+                                {activeDetail.date_from}
+                              </time>
+                              {" – "}
+                              <time dateTime={activeDetail.date_to}>{activeDetail.date_to}</time>
+                            </>
+                          ) : (
+                            activeDetail.window_preset
+                          )}
+                        </span>
                       </p>
+                      <dl className="mt-3 flex flex-col gap-1 text-small">
+                        {activeDetail.topic_query ? (
+                          <div className="flex flex-wrap gap-x-2">
+                            <dt className="text-text-secondary">Question</dt>
+                            <dd className="text-text-primary">{activeDetail.topic_query}</dd>
+                          </div>
+                        ) : null}
+                        {activeDetail.markets.length > 0 ? (
+                          <div className="flex flex-wrap gap-x-2">
+                            <dt className="text-text-secondary">Markets</dt>
+                            <dd className="text-text-primary">{activeDetail.markets.join(", ")}</dd>
+                          </div>
+                        ) : null}
+                        <div className="flex flex-wrap gap-x-2">
+                          <dt className="text-text-secondary">Public web search</dt>
+                          <dd className="text-text-primary">
+                            {activeDetail.allow_web_search ? "On" : "Off"}
+                          </dd>
+                        </div>
+                      </dl>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Button

@@ -561,6 +561,53 @@ async function checkFind(page, trigger, panel, phrase) {
   await link.evaluate((element) => element.remove());
 }
 
+async function checkCalendarRegister(panel, capture) {
+  const table = panel.getByRole("table", { name: "Published events", exact: true });
+  await table.waitFor();
+  assert.deepEqual(await table.getByRole("rowheader").allTextContents(), [
+    "Synthetic note",
+    "Synthetic call",
+    "Synthetic review",
+    "Synthetic maturity",
+  ]);
+  const row = table.getByRole("row").filter({
+    has: panel.page().getByRole("rowheader", { name: "Synthetic note", exact: true }),
+  });
+  assert.equal(await row.getByRole("cell", { name: /31 Mar 2025 day/u }).count(), 1);
+  assert.equal(
+    await row.getByRole("button", { name: "Show sources for Synthetic note" }).count(),
+    1,
+  );
+  // The register draws the written relevance "Wall" as "Maturity wall" (Calendar.tsx eventDisplay,
+  // b4cef728e, kept by Calendar.auditFollowups.test.tsx), so the cell reads the reader's wording.
+  const expected = ["Scheduled — matures", "Maturity wall"];
+  const fields = await row.getByRole("cell").evaluateAll(
+    (cells, expected) =>
+      cells.flatMap((cell) => {
+        const text = cell.textContent.trim();
+        if (!expected.includes(text)) return [];
+        const framed = [...cell.querySelectorAll("*")].some((node) => {
+          if (node.textContent.trim() !== text) return false;
+          const style = getComputedStyle(node);
+          return ["Top", "Right", "Bottom", "Left"].every(
+            (side) => Number.parseFloat(style[`border${side}Width`]) > 0,
+          );
+        });
+        return [{ text, framed }];
+      }),
+    expected,
+  );
+  assert.deepEqual(
+    fields.map(({ text }) => text),
+    expected,
+  );
+  await table.screenshot({ path: capture });
+  assert.ok(
+    fields.filter(({ framed }) => framed).length <= 1,
+    "U17-08 Calendar register repeats a bordered status frame in the same event row",
+  );
+}
+
 // Invoke from connected-proof once the Northbridge report is published and the offline guard is on.
 export async function checkS3aMotion({ context, endpoint, run, artifacts, channel }) {
   const readings = [];
@@ -614,6 +661,12 @@ export async function checkS3aMotion({ context, endpoint, run, artifacts, channe
         const panel = page.locator(`[id=${JSON.stringify(id)}]`);
         const open = Boolean(scene.initiallyOpen);
         assert.equal(await trigger.getAttribute("aria-expanded"), String(open));
+        if (section === "calendar" && !reduced) {
+          await checkCalendarRegister(
+            panel,
+            path.join(artifacts, `${channel}-s3a-${theme}-${width}-calendar-register.png`),
+          );
+        }
         if (reduced) {
           const initial = await page.evaluate(() => window.__s3aFirstPaint);
           assert.ok(

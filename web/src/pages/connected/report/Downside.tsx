@@ -1,7 +1,7 @@
 import { displayNumber, MISSING } from "@/utils/displayNumber";
 import { readDecimal } from "@/utils/decimalText";
 import { MissingMark } from "@/components/gap/MissingValue";
-import { Fragment } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import {
   blocked,
   containsReference,
@@ -17,7 +17,7 @@ import { Bento } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
 import { BarRow, caseStyle, CompactGap, LeadFigure, LeadTile, Trace } from "./leads/parts";
 import { Legend, MarkSwatch } from "./leads/kit/marks/Legend";
-import { closed, readerCell, registerCandidates } from "./leads/read";
+import { closed, readerCell, registerCandidates, uniqueColumnOf } from "./leads/read";
 import { sourceOf, writtenTable } from "./leads/written";
 import {
   referencesFor,
@@ -152,10 +152,7 @@ function hasScenarioHeaders(headers: readonly string[]) {
   );
 }
 
-/**
- * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
- * since the CP-2A designation contract) leaves every case as it was.
- */
+/** One T2DS.1 row read by header name. */
 function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
   const at = (name: string) => cells[headers.indexOf(name)] ?? "";
   const ofAny = (names: readonly string[]) => cells[firstHeaderIndex(headers, names)] ?? "";
@@ -171,6 +168,19 @@ function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
     confidence: at("Confidence"),
     scheduled: scheduledCell(headers, cells),
   };
+}
+
+/** Authored labels for display. Each case reader retains the chosen register's row order. */
+function scenarioDesignations(register: Table | undefined, cases: readonly Scenario[]) {
+  const designations = new Map<string, string>();
+  if (!register) return designations;
+  const column = uniqueColumnOf(register, "Designation");
+  if (column < 0) return designations;
+  for (const [row, { id }] of cases.entries()) {
+    const designation = register.rows[row]?.cells[column]?.trim() ?? "";
+    if (/^(Control|Sensitivity|Downside)$/iu.test(designation)) designations.set(id, designation);
+  }
+  return designations;
 }
 
 function typedScenarioCases(entry: OutputEntry, register: Table): Scenario[] {
@@ -350,11 +360,14 @@ export function downsideView(entry: OutputEntry) {
         sharePosition(interest) !== null,
     ) &&
     control.length === 1;
+  const scenarioRegister = matchedRegister ?? written ?? typedRegister;
+  const matchedCases = consistent ? cases : [];
   return {
     matrix,
-    registerLine: (matchedRegister ?? written ?? typedRegister)?.line,
+    registerLine: scenarioRegister?.line,
     control: consistent ? control[0] : undefined,
-    cases: consistent ? cases : [],
+    cases: matchedCases,
+    designations: scenarioDesignations(scenarioRegister, matchedCases),
   };
 }
 
@@ -427,6 +440,7 @@ export function scenarioShareLabel(text: string) {
 export const share = (at: number) => `${String(Number((at * 100).toFixed(6)))}%`;
 
 type CaseRole = "control" | "other";
+type ChartCase = { name: string; role: CaseRole; designation?: string };
 type MultiplePanel = { measure: string; bars: { text: string; value: number | null }[] };
 
 /** A figure and nothing else ("10.00", "-5.1250", "3.1x", "12%"): it is never broken across lines. */
@@ -439,7 +453,7 @@ function PanelRows({
 }: {
   levels: readonly DownsideReference[];
   panel: MultiplePanel;
-  cases: readonly { name: string; role: CaseRole }[];
+  cases: readonly ChartCase[];
 }) {
   const refs = referencesFor(panel.measure, levels);
   const values = [
@@ -561,9 +575,10 @@ function SmallMultiples({
 }: {
   label: string;
   levels: readonly DownsideReference[];
-  cases: readonly { name: string; role: CaseRole }[];
+  cases: readonly ChartCase[];
   panels: readonly MultiplePanel[];
 }) {
+  const descriptionId = useId();
   const reading = panels
     .map(
       (panel) =>
@@ -589,8 +604,21 @@ function SmallMultiples({
           .join(", ")}`,
     )
     .join(". ");
+  const designations = cases
+    .flatMap(({ name, designation }) => (designation ? [`${name}: ${designation}`] : []))
+    .join(". ");
   return (
-    <div role="img" aria-label={closed(`${label}. ${reading}`)} className="@container min-w-0">
+    <div
+      role="img"
+      aria-label={closed(`${label}. ${reading}`)}
+      aria-describedby={designations ? descriptionId : undefined}
+      className="@container min-w-0"
+    >
+      {designations && (
+        <span id={descriptionId} hidden>
+          {closed(designations)}
+        </span>
+      )}
       <div
         aria-hidden="true"
         className="grid grid-cols-1 gap-x-6 gap-y-5 @lg:grid-cols-2 @3xl:grid-cols-3"
@@ -654,7 +682,7 @@ const SCENARIO_METRICS: readonly [string, RegExp][] = [
 ];
 
 function ScenarioTable({ data, href }: { data: View; href: (line: number) => string }) {
-  const { matrix, cases, registerLine } = data;
+  const { matrix, cases, registerLine, designations } = data;
   const columns = cases.map(({ id }) => matrix.headers.indexOf(id));
   const rows = [
     {
@@ -752,22 +780,34 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
           <tr className="border-b border-border-control text-left">
             <th
               scope="col"
-              className="sticky left-0 z-1 w-[6.75rem] bg-surface-card px-2 py-2 text-text-secondary"
+              className="sticky left-0 z-1 w-[6.75rem] bg-surface-card px-2 py-2 align-top text-text-secondary"
             >
               Measure
             </th>
-            {cases.map((item) => (
-              <th key={item.id} scope="col" className="px-2 py-2 font-medium text-text-primary">
-                {caseName(item)
-                  .split(/(?<=\/)/u)
-                  .map((part, index) => (
-                    <Fragment key={index}>
-                      {index > 0 && <wbr />}
-                      {part}
-                    </Fragment>
-                  ))}
-              </th>
-            ))}
+            {cases.map((item) => {
+              const designation = designations.get(item.id);
+              return (
+                <th
+                  key={item.id}
+                  scope="col"
+                  className="px-2 py-2 align-top font-medium text-text-primary"
+                >
+                  {caseName(item)
+                    .split(/(?<=\/)/u)
+                    .map((part, index) => (
+                      <Fragment key={index}>
+                        {index > 0 && <wbr />}
+                        {part}
+                      </Fragment>
+                    ))}
+                  {designation && (
+                    <span className="block text-caption font-normal text-text-secondary">
+                      {designation}
+                    </span>
+                  )}
+                </th>
+              );
+            })}
             <th scope="col" className="w-11">
               <span className="sr-only">Source</span>
             </th>
@@ -819,13 +859,15 @@ export function DownsideTile({
   href,
   span,
   levels = [],
+  caseGap,
 }: {
   levels?: readonly DownsideReference[];
   data: View;
   href: (line: number) => string;
   span: 4 | 6 | 8 | 12;
+  caseGap?: ReactNode;
 }) {
-  const { matrix, control, cases } = data;
+  const { matrix, control, cases, designations } = data;
   // The chart draws display figures, so its pane keeps every result as the handoff wrote it (D-18).
   const trace = (
     <PublishedSource
@@ -846,9 +888,11 @@ export function DownsideTile({
         trace={trace}
         className="wrap-anywhere"
         figure={
-          <CompactGap>
-            This page could not read a unique control and named cases for these results.
-          </CompactGap>
+          caseGap ?? (
+            <CompactGap>
+              This page could not read a unique control and named cases for these results.
+            </CompactGap>
+          )
         }
         table={writtenTable(sourceOf(matrix), href)}
       />
@@ -856,11 +900,12 @@ export function DownsideTile({
   const placed = casePanels(matrix, cases);
   const roles = cases.map((item) => {
     const role: CaseRole = item.id === control.id ? "control" : "other";
-    return { name: caseName(item), role };
+    return { name: caseName(item), role, designation: designations.get(item.id) };
   });
-  const keyed = roles.map(({ name, role }, index) => {
+  const keyed = roles.map(({ name, role, designation }, index) => {
     const { shape, tone } = caseStyle(index);
-    const text = role === "control" && !/control/i.test(name) ? `${name} (control)` : name;
+    const series = role === "control" && !/control/i.test(name) ? `${name} (control)` : name;
+    const text = designation ? `${name} · ${designation}` : series;
     return { kind: shape, tone, text };
   });
   return (

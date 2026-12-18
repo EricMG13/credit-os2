@@ -1,10 +1,16 @@
-import { useRef, useState, type Ref } from "react";
+import { useId, useRef, useState, type Ref } from "react";
 import { FilterLines } from "@untitledui/icons";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { RemovableChips, type RemovableChipItem } from "@/components/kit/Chip";
-import { filterLabel, FilterDrawerTabs, rangeIssue, type FilterSet } from "./FilterDrawerTabs";
+import {
+  filterLabel,
+  FilterDrawerTabs,
+  rangeIssue,
+  savedPredicateLabel,
+  type FilterSet,
+} from "./FilterDrawerTabs";
 import type { MetaPayload, QuerySpec } from "./workbenchTypes";
 
 export const NO_FILTERS: FilterSet = { leaves: [], completeness: "and" };
@@ -47,7 +53,13 @@ export function appliedChipItems(filters: FilterSet, onRemove: (field: string) =
       },
     };
   });
-  if (extra?.length) items.push({ key: "saved-predicates", label: "Saved predicates" });
+  if (extra?.length) {
+    const conditions = extra.map(savedPredicateLabel);
+    items.push({
+      key: "saved-predicates",
+      label: conditions.every(Boolean) ? conditions.join(" AND ") : "Saved predicates",
+    });
+  }
   if (heatmap) {
     items.push({
       key: "heatmap",
@@ -68,6 +80,7 @@ type Props = {
 };
 
 export function FilterDrawer({ meta, filters, onApply, triggerRef }: Props) {
+  const clearHint = useId();
   const [draft, setDraft] = useState(filters);
   const [open, setOpen] = useState(false);
   const header = useRef<HTMLElement>(null);
@@ -124,6 +137,7 @@ export function FilterDrawer({ meta, filters, onApply, triggerRef }: Props) {
             <Button
               size="sm"
               color="tertiary"
+              aria-describedby={count ? clearHint : undefined}
               isDisabled={!count && !draft.leaves.length && !draft.heatmap}
               onPress={() => {
                 setDraft(NO_FILTERS);
@@ -133,6 +147,11 @@ export function FilterDrawer({ meta, filters, onApply, triggerRef }: Props) {
               Clear all
             </Button>
           </div>
+          {count > 0 && (
+            <p id={clearHint} className="mb-2 text-caption text-text-small-strong">
+              Clears applied filters and draft edits immediately.
+            </p>
+          )}
           <RemovableChips
             label="Applied filters"
             items={appliedChipItems(filters, remove)}

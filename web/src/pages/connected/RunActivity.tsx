@@ -9,7 +9,7 @@ import { StatusShape } from "@/components/status/shapes";
 import { PageHeader } from "../../shell/PageHeader";
 import { TextLink } from "../run/TextLink";
 import { getActivity, serviceText, type Activity, type Mode } from "./api";
-import { Figure, GapNote, Tile } from "./report/overview/Tile";
+import { Figure, Tile } from "./report/overview/Tile";
 import {
   CompletedRow,
   EndedRow,
@@ -217,19 +217,12 @@ export function RunActivity({ mode }: { mode?: Mode }) {
   const ended: EndedRunWithResume[] = read?.ended ?? [];
   const endedTotal = Math.max(read?.ended_total ?? 0, ended.length);
   const none = running.length + waiting.length + ended.length + completed.length === 0;
-  const kpis =
-    completed.length > 0
-      ? ([
-          ["Running", running.length],
-          ["Waiting", waiting.length],
-          ["Ended without a report", endedTotal],
-          ["Completed", completed.length],
-        ] as const)
-      : ([
-          ["Running", running.length],
-          ["Waiting", waiting.length],
-          ["Ended without a report", endedTotal],
-        ] as const);
+  const kpis = [
+    ["Running", running.length],
+    ["Ended without a report", endedTotal],
+    ...(completed.length > 0 ? [["Completed", completed.length] as const] : []),
+    ["Waiting", waiting.length],
+  ] as const;
   return (
     <div className="cs-ops-page">
       <PageHeader
@@ -291,11 +284,6 @@ export function RunActivity({ mode }: { mode?: Mode }) {
               ? `Showing the list from ${stamp(read.updated)}. This page retries every few seconds.`
               : "Run status is unknown. This page retries every few seconds. Finished reports are in the library."}
           </Alert>
-        )}
-        {failed && read === undefined && (
-          <Tile span={12} label="Runs unknown" className="cs-ops-card">
-            <GapNote>Which runs are in flight, waiting or stopped is not known.</GapNote>
-          </Tile>
         )}
         {!failed && reportsFailed && (
           <Alert tone="warning" title="Completed runs could not be loaded">
