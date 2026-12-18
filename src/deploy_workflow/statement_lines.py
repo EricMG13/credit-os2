@@ -55,7 +55,10 @@ _UNREADABLE_FORMS = re.compile(
     r"|(?<![\d.,])\d+,\d{1,2}(?![\d,.])"
 )
 # A token that can sit in a line's trailing run of value cells.
-_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]")
+_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]|\([$€£]")
+_OPEN_SIGN = re.compile(r"\([$€£]")
+# A note-reference cell (`5`, `5,6`, `12,13`) in the notes position, before the value columns.
+_NOTE_REF = re.compile(r"\d{1,2}(?:,\d{1,2})*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _DAY = r"\d\d?"
 _WORD = re.compile(r"[A-Za-z]+")
@@ -135,16 +138,55 @@ def _split(tokens: list[str]) -> tuple[int, list[str]]:
     return index, values
 
 
-def _unreadable_cells(line: str) -> list[str]:
+def _cells(tokens: list[str]) -> list[str]:
+    """`tokens` grouped into cells: a bare currency sign, `(` or `(£` joins the token to its right
+    and a bare `)` the cell to its left."""
+    cells: list[str] = []
+    pending: list[str] = []
+    for part in tokens:
+        if part in _CURRENCY or part == "(" or _OPEN_SIGN.fullmatch(part):
+            pending.append(part)
+            continue
+        if part == ")" and cells and not pending:
+            cells[-1] = f"{cells[-1]} )"
+            continue
+        cells.append(" ".join([*pending, part]))
+        pending = []
+    if pending:
+        cells.append(" ".join(pending))
+    return cells
+
+
+def _value_columns(header: str) -> int | None:
+    """The number of period columns a header line ends in (its trailing run of bare years), or
+    None when it ends in fewer than two: the table's value columns, so that cells before them
+    (a `Notes` column) are not value cells."""
+    count = 0
+    for token in reversed(header.split()):
+        if not _YEAR.fullmatch(token):
+            break
+        count += 1
+    return count if count >= 2 else None
+
+
+def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
-    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value."""
+    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
+
+    `columns` cells (not tokens) are the table's value columns, from its header. A cell before
+    them that is wholly a note reference (`_NOTE_REF`) is not checked; every other cell is checked
+    against all `_UNREADABLE_FORMS` (ANALYTICAL-Q-006-r2, r3)."""
     tokens = line.split(" ")
     _, values = _split(tokens)
     found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
     start = len(tokens)
     while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
         start -= 1
-    run = " ".join(tokens[start:])
+    cells = _cells(tokens[start:])
+    notes = len(cells) - columns if columns is not None else 0
+    run = " ".join(
+        cell for i, cell in enumerate(cells) if not (i < notes and _NOTE_REF.fullmatch(cell))
+    )
     found += [m.group() for m in _UNREADABLE_FORMS.finditer(run) if m.group() not in found]
     return found
 
@@ -185,13 +227,16 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     refused call."""
     first, last = _range_of(item)
     texts = []
+    columns: int | None = None
     for number in range(first, last + 1):
         span = spans.get(number)
         if span is None:
             raise ToolError(f"line:{number} is not a located span of {source_id}")
         if "\n" in span.text:
             raise ToolError(f"line:{number} of {source_id} holds a newline and cannot be ranged")
-        if unreadable := _unreadable_cells(span.text):
+        if _is_header(span.text):
+            columns = _value_columns(span.text) or columns
+        if unreadable := _unreadable_cells(span.text, columns):
             # Fail closed: the extractor would drop the line (or read it without these cells)
             # and a negative row such as an operating loss would vanish without a flag.
             cells = ", ".join(repr(cell) for cell in unreadable)
