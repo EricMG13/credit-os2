@@ -89,7 +89,8 @@ afterEach(() => {
 });
 
 describe("E-RN-01 empty Run activity card", () => {
-  const empty = { "/connected/activity": activity() };
+  // RunActivity also reads completed reports; an empty card needs that read to succeed empty.
+  const empty = { "/connected/activity": activity(), "/connected/reports": { reports: [] } };
   it("Reader: no Start run button, Open the library stays", async () => {
     setSignIn(true);
     stub("reader", empty);

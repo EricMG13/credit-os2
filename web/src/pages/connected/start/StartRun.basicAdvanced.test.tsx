@@ -255,7 +255,9 @@ describe("StartRun Basic-vs-Advanced 1:1 visibility and Review edit controls", (
 
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     const sheet = screen.getByRole("region", { name: "What will run" });
-    expect(within(sheet).getAllByRole("button", { name: /^Edit / })).toHaveLength(5);
+    // The sixth is Advanced choices' "Edit form level", drawn at Basic too (see ReviewSheet.test.tsx).
+    expect(within(sheet).getAllByRole("button", { name: /^Edit / })).toHaveLength(6);
+    expect(within(sheet).getByRole("button", { name: "Edit form level" })).toBeInTheDocument();
     for (const label of [
       "Edit valuation and peers",
       "Edit module options",
