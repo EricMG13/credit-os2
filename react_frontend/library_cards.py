@@ -16,6 +16,7 @@ from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
 from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
+from deploy_workflow.library_index import without_reader_lead
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.rv_book import PRICING_HEADERS
 from deploy_workflow.signal.store import StoreError
@@ -200,7 +201,8 @@ def _blocked(output: dict[str, Any], sections: list[dict[str, Any]]) -> bool:
                     (block for block in section["blocks"] if block["type"] == "text"), None
                 )
                 return bool(
-                    paragraph is not None and paragraph["text"].startswith("Not assessable:")
+                    paragraph is not None
+                    and without_reader_lead(paragraph["text"]).startswith("Not assessable:")
                 )
             break
     return False
