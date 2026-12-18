@@ -12,7 +12,12 @@ function withSpend(id: string, patch: Record<string, unknown>): unknown {
 
 describe("AI settings never draw a delivered spend", () => {
   it("draws no spend label or note beside the limit notice", () => {
-    const spend = { title: "Spend in November", label: "USD 15.00 of USD 15.00", note: "USD 15.00 spent; 7 dollars left", position: 1 };
+    const spend = {
+      title: "Spend in November",
+      label: "USD 15.00 of USD 15.00",
+      note: "USD 15.00 spent; 7 dollars left",
+      position: 1,
+    };
     const { container } = show("/signal/ai-capped/settings/ai", withSpend("ai-capped", { spend }));
     expect(container.textContent).not.toMatch(/USD|dollars|Spend in/i);
   });
