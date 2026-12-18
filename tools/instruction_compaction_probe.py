@@ -59,7 +59,6 @@ SCOPE_CUT = re.compile(
     r"Register scope in this transport: do not write (.*?)\. Any figure", re.DOTALL
 )
 HEADING = re.compile(r"(?m)^#{2,6} .+$")
-JSON_OBJECT = re.compile(r"\{.*\}", re.DOTALL)
 
 QUESTION_WRITER = (
     "Below is one passage from a credit-analysis module's method. Write ONE question that the "
@@ -123,13 +122,21 @@ def claude_cli(model: str, retries: int = 3) -> Caller:
 
 
 def parse_json(text: str) -> dict[str, Any]:
-    """The first JSON object in a reply, or {} when there is none."""
-    match = JSON_OBJECT.search(text)
-    try:
-        found = json.loads(match.group(0)) if match else {}
-    except json.JSONDecodeError:
-        return {}
-    return found if isinstance(found, dict) else {}
+    """The last complete top-level JSON object in a reply, or {} when there is none. The last one
+    wins because a model that corrects itself writes the corrected object after the first."""
+    decoder = json.JSONDecoder()
+    found: dict[str, Any] = {}
+    position = text.find("{")
+    while position != -1:
+        try:
+            value, end = decoder.raw_decode(text, position)
+        except json.JSONDecodeError:
+            position = text.find("{", position + 1)
+            continue
+        if isinstance(value, dict):
+            found = value
+        position = text.find("{", end)
+    return found
 
 
 def required_registers(module: str, text: str) -> list[str]:
@@ -180,28 +187,28 @@ def answer(
     probes: Sequence[Mapping[str, str]],
     call: Caller,
     effort: str,
-) -> tuple[dict[str, Any], int, int]:
-    """The module's answers, with how many reads it made and how many bytes they returned."""
+) -> tuple[dict[str, Any], str, int, int]:
+    """The module's parsed last reply and its raw text, with how many reads it made and how many
+    bytes they returned."""
     questions = "\n".join(f"{p['id']}: {p['question']}" for p in probes)
     protocol = COMPACT_PROTOCOL if store is not None else FULL_PROTOCOL
     convo = ASK.format(protocol=protocol, questions=questions)
     reads = read_bytes = 0
     for round_number in range(MAX_ROUNDS + 1):
         last = store is None or round_number == MAX_ROUNDS
-        reply = parse_json(
-            call(
-                convo + ("\n\nNo more reads: answer now." if last and store else ""), system, effort
-            )
+        raw = call(
+            convo + ("\n\nNo more reads: answer now." if last and store else ""), system, effort
         )
+        reply = parse_json(raw)
         if "answers" in reply or last or store is None:
-            return reply, reads, read_bytes
+            return reply, raw, reads, read_bytes
         asked = [r for r in reply.get("read", []) if isinstance(r, dict)][:MAX_READS]
         results = [read_method(store, str(r.get("section")), r.get("cursor", 0)) for r in asked]
         reads += len(results)
         read_bytes += sum(len(r.encode()) for r in results)
         convo += f"\n\n<assistant>{json.dumps({'read': asked})}</assistant>\n<read_results>\n"
         convo += "\n\n----\n\n".join(results) + "\n</read_results>"
-    return {}, reads, read_bytes
+    return {}, "", reads, read_bytes
 
 
 def grade(
@@ -251,11 +258,15 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
     def one(job: tuple[int, str]) -> dict[str, Any]:
         trial, variant = job
         system, store = variants[variant]
-        reply, reads, read_bytes = answer(system, store, probes, call, effort)
+        reply, raw, reads, read_bytes = answer(system, store, probes, call, effort)
         answers = reply.get("answers", {}) if isinstance(reply.get("answers"), dict) else {}
+        # A reply with no parsable answers is a transport failure, not a wrong answer: it is kept
+        # with its raw text and left out of the totals.
         return {
             "trial": trial,
             "variant": variant,
+            "valid": bool(answers),
+            **({} if answers else {"raw_reply": raw[:4000]}),
             "answers": answers,
             "marks": grade(probes, answers, call),
             "registers": register_check(truth, reply.get("registers")),
@@ -270,32 +281,43 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
     return result
 
 
+def _register_outcome(run: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    return tuple(run["registers"]["missed"]), tuple(run["registers"]["extra"])
+
+
 def summary(results: Sequence[Mapping[str, Any]]) -> str:
-    """Correct marks, register errors not also made with full instructions, and read volume."""
+    """Correct marks, register errors not also made with full instructions, and read volume, over
+    valid runs; runs whose reply had no parsable answers are counted separately."""
     lines = []
     for variant in ("full", *VARIANTS):
-        correct = asked = register_errors = read_bytes = runs = 0
+        correct = asked = register_errors = read_bytes = runs = invalid = 0
         for result in results:
-            full = {
-                (tuple(r["registers"]["missed"]), tuple(r["registers"]["extra"]))
-                for r in result["runs"]
-                if r["variant"] == "full"
-            }
-            for run in (r for r in result["runs"] if r["variant"] == variant):
+            valid = [r for r in result["runs"] if r.get("valid", True)]
+            invalid += sum(r["variant"] == variant for r in result["runs"]) - sum(
+                r["variant"] == variant for r in valid
+            )
+            full = {_register_outcome(r) for r in valid if r["variant"] == "full"}
+            for run in (r for r in valid if r["variant"] == variant):
                 marks = list(run["marks"].values())
                 correct, asked, runs = (
                     correct + marks.count("correct"),
                     asked + len(marks),
                     runs + 1,
                 )
-                own = (tuple(run["registers"]["missed"]), tuple(run["registers"]["extra"]))
+                own = _register_outcome(run)
                 register_errors += variant != "full" and any(own) and own not in full
                 read_bytes += run["read_bytes"]
         lines.append(
             f"{variant:4} correct {correct}/{asked}  register errors {register_errors} runs  "
-            f"read {read_bytes // max(runs, 1) // 1024} KB/run"
+            f"read {read_bytes // max(runs, 1) // 1024} KB/run  invalid {invalid} runs"
         )
     return "\n".join(lines)
+
+
+def saved_results(out: Path) -> list[dict[str, Any]]:
+    """Every module result in OUT, so a partial re-run still summarises the whole set."""
+    paths = sorted(p for p in out.glob("*.json") if not p.name.endswith(".probes.json"))
+    return [json.loads(p.read_text()) for p in paths]
 
 
 def main() -> int:
@@ -306,18 +328,15 @@ def main() -> int:
     parser.add_argument("--trials", type=int, default=2)
     parser.add_argument("--model", default="claude-sonnet-5-5")
     parser.add_argument("--effort", default="low")
+    parser.add_argument("--summary-only", action="store_true", help="summarise OUT; call nothing")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    probe = Probe(args.folder, args.out, args.trials, claude_cli(args.model), args.effort)
-    modules = [m for m in args.modules.split(",") if m]
-    with ThreadPoolExecutor(3) as runner:
-        results = list(
-            runner.map(
-                lambda m: probe_module(m, probe),
-                modules,
-            )
-        )
-    print(summary(results))
+    if not args.summary_only:
+        probe = Probe(args.folder, args.out, args.trials, claude_cli(args.model), args.effort)
+        modules = [m for m in args.modules.split(",") if m]
+        with ThreadPoolExecutor(3) as runner:
+            list(runner.map(lambda m: probe_module(m, probe), modules))
+    print(summary(saved_results(args.out)))
     return 0
 
 
