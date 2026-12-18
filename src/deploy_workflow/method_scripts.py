@@ -720,12 +720,17 @@ class _Bridge:
     halves: dict[str, float]  # each read input's half-last-place rounding
 
 
-def _bridge_rows(table: Table, item: int) -> dict[str, list[str]] | str:
+def _bridge_rows(table: Table, cols: dict[str, int]) -> dict[str, list[str]] | str:
+    item, unit = cols["Bridge Item"], cols["Currency and Scale"]
     names = {_label(n): field for field, all_names in BRIDGE_ROWS.items() for n in all_names}
     names |= {_label(ENDING): "ending"} | {_label(n): "part:" + n for n in BEGINNING_PARTS}
     rows: dict[str, list[str]] = {}
     for row in table[1]:
         key = names.get(_label(row[item]), "other:" + row[item])
+        if key.startswith("other:") and not any(
+            c for at, c in enumerate(row) if at not in (item, unit)
+        ):
+            continue  # a spacer or a section header states no amount: not a row of the bridge
         if key in rows:
             return f"T2E.5 has two `{row[item]}` rows"
         rows[key] = row
@@ -746,7 +751,7 @@ def _bridge_gap(absent: list[str], blanks: list[str]) -> str | None:
 
 def _read_bridge(table: Table, tables: types.ModuleType) -> _Bridge | str:
     cols = _columns(table, BRIDGE_COLUMNS, "T2E.5")
-    rows = cols if isinstance(cols, str) else _bridge_rows(table, cols["Bridge Item"])
+    rows = cols if isinstance(cols, str) else _bridge_rows(table, cols)
     if isinstance(cols, str) or isinstance(rows, str):
         return str(rows)
     units = {rows[k][cols["Currency and Scale"]] for k in (*BRIDGE_ROWS, "ending") if k in rows}

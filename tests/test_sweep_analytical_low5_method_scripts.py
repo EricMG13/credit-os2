@@ -24,7 +24,9 @@ def test_heading_then_own_tag_still_reads_table() -> None:
 
 # --- CP-3C ---------------------------------------------------------------------------------------
 
-_WALL_HEAD = "| Instrument | Amount | Currency | Scale | Years to Maturity |\n|---|---|---|---|---|\n"
+_WALL_HEAD = (
+    "| Instrument | Amount | Currency | Scale | Years to Maturity |\n|---|---|---|---|---|\n"
+)
 _FUND = (
     "\n## Findings\n\n### Funding gap\n\n"
     "| Line | Amount | Drawn | Years | Committed | Currency | Scale |\n"
@@ -86,11 +88,52 @@ def test_split_table_is_not_checked_never_disagreed(rows: list[str]) -> None:
     )
 
 
-
-
 def test_a_second_table_after_a_blank_line_is_not_a_continuation() -> None:
-    txt = (
-        "### T2F.4 Table\n\n| A | B |\n|---|---|\n| x | 1 |\n\n"
-        "| C | D |\n|---|---|\n| y | 2 |\n"
-    )
+    txt = "### T2F.4 Table\n\n| A | B |\n|---|---|\n| x | 1 |\n\n| C | D |\n|---|---|\n| y | 2 |\n"
     assert ms.register_table(txt, "T2F.4") == (["A", "B"], [["x", "1"]])
+
+
+# --- Q-037 ---------------------------------------------------------------------------------------
+
+_BRIDGE = [
+    ("Beginning cash", "300"),
+    ("Accessible revolver availability", "200"),
+    ("Beginning accessible liquidity", "500"),
+    ("Operating cash inflow/outflow", "100"),
+    ("Working-capital impact", "-10"),
+    ("Cash interest", "40"),
+    ("Cash taxes", "10"),
+    ("Mandatory capex", "20"),
+    ("Debt amortization/maturities", "5"),
+    ("Other cash uses", "0"),
+    ("Committed inflows", "0"),
+    ("Ending accessible liquidity", "530"),  # hand: 500+100-10-40-10-20-5 = 515, so 530 disagrees
+]
+
+
+def _bridge(extra: list[tuple[str, str, str]]) -> str:
+    t = "## T2E.5 Liquidity bridge\n\n| Bridge Item | Amount | Currency and Scale |\n|---|---|---|\n"
+    t += "".join(f"| {n} | {v} | USD m |\n" for n, v in _BRIDGE)
+    return t + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in extra)
+
+
+def _ending(text: str) -> ms.Outcome:
+    return next(o for o in ms.run("CP-2D", text) if o.figure == "Ending accessible liquidity")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [("", "", "")],
+        [("", "", ""), ("", "", "")],
+        [("**Memo items**", "", ""), ("**Memo items**", "", "")],
+    ],
+    ids=["spacer", "two-spacers", "two-headers"],
+)
+def test_empty_rows_do_not_hide_a_real_disagreement(extra: list[tuple[str, str, str]]) -> None:
+    assert _ending(_bridge(extra)).status == "disagreed"
+
+
+def test_a_row_with_an_amount_still_counts_as_other() -> None:
+    out = _ending(_bridge([("Interest income", "3", "USD m")]))
+    assert out.status == "not checked"
