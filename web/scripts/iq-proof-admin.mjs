@@ -14,6 +14,15 @@ const MATCHED = "This topic already belongs to a current issuer. Nothing was mov
 const NOT_THIS_BUILD =
   "The analyst inputs store was not made by this build. Analyst inputs are off";
 
+// Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open over the
+// table: park it clear of the rail before every click and capture.
+const park = (page) => page.mouse.move(800, 400);
+async function capture(artifacts, page, step) {
+  await park(page);
+  await artifacts.capture(page, step);
+}
+const alertWith = (scope, text) => scope.getByRole("alert").filter({ hasText: text });
+
 async function post(context, endpoint, path, body) {
   const page = await context.newPage();
   try {
@@ -48,6 +57,7 @@ async function addNote(context, endpoint, run, text) {
 async function overview(context, endpoint, folder) {
   const page = await context.newPage();
   await page.goto(new URL(`/report/${folder}`, endpoint).href);
+  await park(page);
   await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   const block = page.getByRole("region", { name: "Analyst view", exact: true });
   await block.waitFor();
@@ -63,7 +73,7 @@ async function expectNotes(context, endpoint, folder, shown, hidden, artifacts, 
     for (const text of hidden) {
       assert.equal(await block.getByText(text, { exact: true }).count(), 0, `${folder}: ${text}`);
     }
-    if (artifacts) await artifacts.capture(page, step);
+    if (artifacts) await capture(artifacts, page, step);
   } finally {
     await page.close();
   }
@@ -72,6 +82,7 @@ async function expectNotes(context, endpoint, folder, shown, hidden, artifacts, 
 async function openAdmin(context, endpoint) {
   const page = await context.newPage();
   await page.goto(new URL("/admin", endpoint).href);
+  await park(page);
   const region = page.getByRole("region", { name: "Unmatched analyst inputs", exact: true });
   await region.waitFor();
   return { page, region };
@@ -99,6 +110,7 @@ async function move(region, topic, reason) {
   assert.equal(await button.isDisabled(), true, "Move waits for a reason");
   await region.getByRole("textbox", { name: `Reason for ${topic}`, exact: true }).fill(reason);
   assert.equal(await button.isDisabled(), false);
+  await park(button.page());
   await button.click();
 }
 
@@ -127,11 +139,11 @@ async function s0_13(resources, browser, artifacts) {
     await row.getByText("Note n1", { exact: true }).waitFor();
     await pickIssuer(region, "name:Example P", "id:x1");
     await region.getByText("no analyst view yet", { exact: true }).waitFor();
-    await artifacts.capture(page, "s0-13-listed");
+    await capture(artifacts, page, "s0-13-listed");
     await expectNotes(ctx.a, endpoint, "P1", [], ["Note n1"], artifacts, "s0-13-p1-before");
     await move(region, "name:Example P", "Issuer id confirmed");
     await region.getByText(NOTHING_WAITS, { exact: true }).waitFor();
-    await artifacts.capture(page, "s0-13-moved");
+    await capture(artifacts, page, "s0-13-moved");
     await page.close();
     for (const folder of ["P0", "P1"]) {
       await expectNotes(ctx.a, endpoint, folder, ["Note n1"], [], artifacts, `s0-13-${folder}`);
@@ -147,7 +159,7 @@ async function s0_15(resources, browser, artifacts) {
     await addNote(ctx.b, endpoint, "R1", "Note n2");
     const { page, region } = await openAdmin(ctx.admin, endpoint);
     await rowOf(region, "id:x1").getByText("Note n1", { exact: true }).waitFor();
-    await artifacts.capture(page, "s0-15-listed");
+    await capture(artifacts, page, "s0-15-listed");
     await page.close();
     await expectNotes(ctx.a, endpoint, "R1", ["Note n2"], ["Note n1"], artifacts, "s0-15-r1");
     await service.republish("renamed");
@@ -170,7 +182,7 @@ async function s0_17(resources, browser, artifacts) {
     for (const [, key, text] of topics) {
       await rowOf(region, key).getByText(text, { exact: true }).waitFor();
     }
-    await artifacts.capture(page, "s0-17-listed");
+    await capture(artifacts, page, "s0-17-listed");
     for (const [index, [, key]] of topics.entries()) {
       await pickIssuer(region, key, "id:x1");
       await region.getByText(`has analyst views (${String(index + 1)})`, { exact: true }).waitFor();
@@ -178,11 +190,11 @@ async function s0_17(resources, browser, artifacts) {
       await rowOf(region, key).waitFor({ state: "detached" });
       if (index < topics.length - 1) {
         await rowOf(region, topics[index + 1][1]).waitFor();
-        await artifacts.capture(page, `s0-17-moved-${String(index + 1)}`);
+        await capture(artifacts, page, `s0-17-moved-${String(index + 1)}`);
       }
     }
     await region.getByText(NOTHING_WAITS, { exact: true }).waitFor();
-    await artifacts.capture(page, "s0-17-done");
+    await capture(artifacts, page, "s0-17-done");
     await page.close();
     await expectNotes(
       ctx.a,
@@ -210,9 +222,9 @@ async function s0_19(resources, browser, artifacts) {
     const row = rowOf(region, "name:Example P");
     await row.getByText("Withdrawn", { exact: true }).waitFor();
     await row.getByText("Analyst B", { exact: true }).waitFor();
-    await row.getByText("wrong issuer", { exact: true }).waitFor();
+    await row.getByText("Reason: wrong issuer", { exact: true }).waitFor();
     assert.equal(await region.getByText("Words that must not appear").count(), 0);
-    await artifacts.capture(page, "s0-19-withdrawn");
+    await capture(artifacts, page, "s0-19-withdrawn");
     await page.close();
   });
 }
@@ -229,9 +241,11 @@ async function s0_23(resources, browser, artifacts) {
     // Move is pressed.
     await service.republish("mixed");
     await move(region, "id:xm", "Issuer id confirmed");
-    await region.getByText(MATCHED, { exact: true }).waitFor();
-    assert.equal(await page.getByText(STALE, { exact: true }).count(), 0);
-    await artifacts.capture(page, "s0-23-source-matched");
+    await alertWith(region, MATCHED).waitFor();
+    assert.equal(await alertWith(page, STALE).count(), 0);
+    // Nothing moved: the topic is still listed with its note, and the list was not reloaded.
+    await rowOf(region, "id:xm").getByText("Note n1", { exact: true }).waitFor();
+    await capture(artifacts, page, "s0-23-source-matched");
     await page.close();
   });
 }
@@ -247,7 +261,7 @@ async function s0_24(resources, browser, artifacts) {
     await rowOf(region, "name:Example P").getByText("Note n1", { exact: true }).waitFor();
     await pickIssuer(region, "name:Example P", "id:xp");
     await region.getByText("has analyst views (1)", { exact: true }).waitFor();
-    await artifacts.capture(page, "s0-24-picked");
+    await capture(artifacts, page, "s0-24-picked");
     await move(region, "name:Example P", "Issuer id confirmed");
     await region.getByText(NOTHING_WAITS, { exact: true }).waitFor();
     await page.close();
@@ -263,12 +277,12 @@ async function s0_31(resources, browser, artifacts) {
     const { page, region } = await openAdmin(ctx.admin, endpoint);
     await rowOf(region, "name:Example G").waitFor();
     await pickIssuer(region, "name:Example G", "id:x1");
-    await artifacts.capture(page, "s0-31-picked");
+    await capture(artifacts, page, "s0-31-picked");
     await service.republish("stale-x2");
     await move(region, "name:Example G", "Issuer id confirmed");
-    await page.getByText(STALE, { exact: true }).waitFor();
+    await alertWith(page, STALE).waitFor();
     await rowOf(region, "name:Example G").waitFor();
-    await artifacts.capture(page, "s0-31-reloaded");
+    await capture(artifacts, page, "s0-31-reloaded");
     await expectNotes(ctx.a, endpoint, "P0", [], ["Note n1"], artifacts, "s0-31-p0-before");
     await pickIssuer(region, "name:Example G", "id:x2");
     await move(region, "name:Example G", "Issuer id confirmed");
@@ -283,28 +297,31 @@ async function s0_32(resources, browser, artifacts) {
     const { endpoint } = service;
     const admin = await ctx.admin.newPage();
     await admin.goto(new URL("/admin", endpoint).href);
+    await park(admin);
     const region = admin.getByRole("region", { name: "Unmatched analyst inputs", exact: true });
     await region.getByText(NOT_THIS_BUILD, { exact: true }).waitFor();
     assert.equal(await region.getByRole("table").count(), 0);
-    await artifacts.capture(admin, "s0-32-admin");
+    await capture(artifacts, admin, "s0-32-admin");
     await admin.close();
 
     const overviewPage = await ctx.a.newPage();
     await overviewPage.goto(new URL("/report/P2", endpoint).href);
+    await park(overviewPage);
     await overviewPage.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     assert.equal(
       await overviewPage.getByRole("region", { name: "Analyst view", exact: true }).count(),
       0,
     );
-    await artifacts.capture(overviewPage, "s0-32-overview");
+    await capture(artifacts, overviewPage, "s0-32-overview");
     await overviewPage.close();
 
     const library = await ctx.a.newPage();
     await library.goto(new URL("/", endpoint).href);
+    await park(library);
     await library.getByRole("heading", { level: 1 }).first().waitFor();
     assert.equal(await library.getByText("Analyst view", { exact: false }).count(), 0);
     assert.equal(await library.getByLabel(/analyst view/iu).count(), 0);
-    await artifacts.capture(library, "s0-32-library");
+    await capture(artifacts, library, "s0-32-library");
     await library.close();
   });
 }

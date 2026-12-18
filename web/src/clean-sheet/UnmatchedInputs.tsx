@@ -68,7 +68,12 @@ function InputLine({ input }: { input: Topic["inputs"][number] }) {
         <span className="text-text-small-strong">
           <span>{dated(input.committedAt)}</span> · <span>Withdrawn</span>
         </span>
-        {input.reason !== null && <span className="wrap-anywhere">{input.reason}</span>}
+        {input.reason !== null && (
+          <span className="wrap-anywhere">
+            <span className="sr-only">Reason: </span>
+            {input.reason}
+          </span>
+        )}
       </li>
     );
   }
@@ -93,6 +98,7 @@ function MoveRow({
   const [run, setRun] = useState("");
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
+  const stateId = `picker-state-${String(topic.id)}`;
   const target = issuers.find((issuer) => issuer.run === run);
   const needed = target === undefined || reason.trim() === "";
 
@@ -120,9 +126,7 @@ function MoveRow({
       onMoved(MOVE_FAILURES[reply.error], false);
     } catch (failure) {
       console.warn("Moving analyst inputs failed", failure);
-      // A 404 means the source emptied or left: the list is stale, so it reloads.
-      const gone = failure instanceof RequestError && failure.status === 404;
-      onMoved(gone ? STALE_WRITE : "The move could not be completed. Nothing was moved", gone);
+      onMoved("The move could not be completed. Nothing was moved", false);
     } finally {
       setPending(false);
     }
@@ -148,6 +152,7 @@ function MoveRow({
         <select
           className={FIELD}
           aria-label={`Issuer for ${topic.key}`}
+          aria-describedby={stateId}
           value={run}
           onChange={(event) => {
             setRun(event.target.value);
@@ -160,13 +165,17 @@ function MoveRow({
             </option>
           ))}
         </select>
-        <p className="mt-1 min-h-5 text-small text-text-small-strong">{pickerState(target)}</p>
+        <p id={stateId} className="mt-1 min-h-5 text-small text-text-small-strong">
+          {pickerState(target)}
+        </p>
       </td>
       <td className="px-3 py-3">
         <input
           className={FIELD}
           type="text"
           aria-label={`Reason for ${topic.key}`}
+          aria-required="true"
+          maxLength={500}
           value={reason}
           onChange={(event) => {
             setReason(event.target.value);
@@ -252,6 +261,9 @@ function useUnmatched(enabled: boolean) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => {
+    // The old list leaves the page at once, so no pick or reason made against it is usable
+    // or kept once the new list arrives.
+    setLoaded({ state: "loading" });
     setGeneration((count) => count + 1);
   }, []);
   useEffect(() => {
@@ -301,6 +313,11 @@ function Unmatched({ enabled }: { enabled: boolean }) {
   if (loaded.state === "loading")
     return (
       <Frame>
+        {notice !== null && (
+          <p role="alert" className="mb-3 text-small text-error-text">
+            {notice}
+          </p>
+        )}
         <Skeleton lines={3} />
       </Frame>
     );

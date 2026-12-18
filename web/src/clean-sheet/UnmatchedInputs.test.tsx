@@ -35,6 +35,8 @@ const withdrawn = {
   withdrawnBy: authorB,
   withdrawnAt: "2026-12-16T10:00:00Z",
   reason: "wrong issuer",
+  // A withdrawn input must never draw a text, even if the reply carried one.
+  text: "Withdrawn secret words",
 };
 const list: UnmatchedReply = {
   topics: [
@@ -52,7 +54,7 @@ const emptyList: UnmatchedReply = { topics: [], issuers: list.issuers };
 const admin = { account: { id: 1, display_name: "Z", profile_type: "admin" } };
 const analyst = { account: { id: 2, display_name: "A", profile_type: "analyst" } };
 
-type Handler = () => Response;
+type Handler = () => Response | Promise<Response>;
 function serve(routes: { me?: unknown; unmatched?: Handler[]; assign?: Handler }) {
   const unmatched = [...(routes.unmatched ?? [])];
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
@@ -86,6 +88,8 @@ async function pick(topic: string, run: string, reason = "Issuer confirmed") {
   if (reason)
     fireEvent.change(screen.getByLabelText(`Reason for ${topic}`), { target: { value: reason } });
 }
+const unmatchedCalls = (fetchMock: ReturnType<typeof serve>) =>
+  fetchMock.mock.calls.filter(([path]) => path === "/connected/iq/unmatched");
 const moveButton = (topic: string) => screen.getByRole("button", { name: `Move ${topic}` });
 
 beforeEach(() => {
@@ -120,6 +124,8 @@ describe("UnmatchedInputs list", () => {
     expect(within(item).getByText("15 December 2026")).toBeVisible();
     expect(within(item).getByText("wrong issuer")).toBeVisible();
     expect(item).not.toHaveTextContent("Spoke to management");
+    expect(item).not.toHaveTextContent("Withdrawn secret words");
+    expect(item).toHaveTextContent("Reason: wrong issuer");
   });
 
   it("says so when nothing waits to be matched", async () => {
@@ -236,7 +242,7 @@ describe("UnmatchedInputs Move", () => {
     await waitFor(() => {
       expect(screen.queryByText("name:Example P")).toBeNull();
     });
-    expect(screen.getByText("name:Example G")).toBeVisible();
+    expect(await screen.findByText("name:Example G")).toBeVisible();
     expect(
       fetchMock.mock.calls.filter(([path]) => path === "/connected/iq/unmatched"),
     ).toHaveLength(2);
@@ -277,6 +283,101 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
     fireEvent.click(moveButton("name:Example P"));
     expect(await screen.findByText(sentence)).toBeVisible();
     expect(screen.queryByText(stale)).toBeNull();
+  });
+
+  it.each(["source_matched", "library_unavailable"])(
+    "does not reload after %s on Move",
+    async (error) => {
+      const fetchMock = serve({
+        unmatched: [ok(list), ok(list)],
+        assign: refuse(409, { error, message: "x" }),
+      });
+      render(<UnmatchedInputs />);
+      await pick("name:Example P", "P0");
+      fireEvent.click(moveButton("name:Example P"));
+      await screen.findByRole("alert");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unmatchedCalls(fetchMock)).toHaveLength(1);
+    },
+  );
+
+  it("draws the generic failure sentence for a 404 on Move, with no reload", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = serve({
+      unmatched: [ok(list), ok(list)],
+      assign: () => new Response(null, { status: 404 }),
+    });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0");
+    fireEvent.click(moveButton("name:Example P"));
+    expect(
+      await screen.findByText("The move could not be completed. Nothing was moved"),
+    ).toBeVisible();
+    expect(screen.queryByText(stale)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unmatchedCalls(fetchMock)).toHaveLength(1);
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it("keeps no pick or reason made against an older list once a reload lands (AU-1, S0-31)", async () => {
+    let release: (reply: Response) => void = () => undefined;
+    const second = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const renamed: UnmatchedReply = {
+      ...list,
+      issuers: list.issuers.map((issuer) =>
+        issuer.run === "P0" ? { ...issuer, key: "id:other" } : issuer,
+      ),
+    };
+    const fetchMock = serve({
+      unmatched: [ok(list), () => second, ok(renamed)],
+      assign: refuse(409, {
+        error: "revision_conflict",
+        message: "stale",
+        current: { source: { id: 7, rev: 4 }, target: null },
+      }),
+    });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0");
+    fireEvent.click(moveButton("name:Example P"));
+    await screen.findByText(stale);
+    // While the reload is in flight, nothing of the old list can be used.
+    expect(screen.queryByRole("combobox", { name: "Issuer for name:Example P" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move name:Example P" })).toBeNull();
+    release(Response.json(renamed));
+    const picker = await screen.findByRole("combobox", { name: "Issuer for name:Example P" });
+    expect(picker).toHaveValue("");
+    expect(screen.getByLabelText("Reason for name:Example P")).toHaveValue("");
+    expect(moveButton("name:Example P")).toBeDisabled();
+    expect(assignCalls(fetchMock)).toHaveLength(1);
+    expect(bodyOf(assignCalls(fetchMock)[0] ?? [])).toMatchObject({ targetKey: "id:x1" });
+  });
+});
+
+describe("UnmatchedInputs load failure", () => {
+  it("draws the failed state with Retry, and Retry asks again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = serve({
+      unmatched: [() => new Response(null, { status: 500 }), ok(list)],
+    });
+    render(<UnmatchedInputs />);
+    expect(
+      await screen.findByText("The unmatched analyst inputs could not be loaded"),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("table");
+    expect(unmatchedCalls(fetchMock)).toHaveLength(2);
+  });
+
+  it("draws the failed state for a first library_unavailable with analyst inputs on", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    serve({ unmatched: [refuse(409, { error: "library_unavailable", message: "x" })] });
+    render(<UnmatchedInputs />);
+    expect(
+      await screen.findByText("The unmatched analyst inputs could not be loaded"),
+    ).toBeVisible();
+    expect(screen.queryByRole("table")).toBeNull();
   });
 });
 
