@@ -1,5 +1,5 @@
 // Runs the locally installed, pinned jscpd over web/src with threshold 3. Paths come from this
-// file's location, never the working directory. The Python package is scanned by tools/gates.py,
+// file's location, never the working directory. The Python package is scanned by tools/quality_gate.py,
 // not here. There is no npx fallback: a missing jscpd is an error.
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
