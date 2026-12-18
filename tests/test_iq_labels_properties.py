@@ -25,22 +25,26 @@ STEPS = st.one_of(
 )
 
 
-def _started(db):
-    session = chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW)
+def _start(db, session_id):
+    session = chat.session(db, session_id)
     _, answer = chat.add_turn(db, session, text="Question", pins=(), raise_private=False, now=NOW)
+    return _send(db, answer.id)
+
+
+def _send(db, message_id):
     hold_id = db.execute(
         """INSERT INTO holds
             (account_id, message_id, month, model, cap, allowance, context_tokens, usd, state)
             VALUES (1, ?, '2026-12', ?, 100, 2, 1050000, '16', 'held') RETURNING id""",
-        (answer.id, MODEL),
+        (message_id, MODEL),
     ).fetchone()[0]
-    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, answer.id))
-    generation = chat.acquire_generation(db, answer.id)
-    assert chat.begin_send(db, answer.id, generation, 100, now=NOW) is True
-    hold = Hold(
+    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    generation = chat.acquire_generation(db, message_id)
+    assert chat.begin_send(db, message_id, generation, 100, now=NOW) is True
+    return message_id, Hold(
         hold_id,
         1,
-        answer.id,
+        message_id,
         "2026-12",
         MODEL,
         100,
@@ -52,7 +56,6 @@ def _started(db):
         "held",
         False,
     )
-    return session.id, answer.id, hold
 
 
 @settings(max_examples=200, derandomize=True, deadline=None)
@@ -65,13 +68,15 @@ def test_the_label_only_rises_and_private_text_never_reaches_a_public_chat(steps
             os.environ["LOCALAPPDATA"] = tmp
         Store(root)
         with ChatStore(root).write() as db:
-            session_id, message_id, hold = _started(db)
+            session_id = chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW).id
+            message_id, hold = _start(db, session_id)
             raised = False
             previous = "public"
             for kind, arg in steps:
                 label = chat.session(db, session_id).label
                 if kind == "turn":
-                    chat.add_turn(
+                    chat.set_state(db, message_id, "complete", now=NOW)
+                    _, answer = chat.add_turn(
                         db,
                         chat.session(db, session_id),
                         text="Q",
@@ -79,6 +84,7 @@ def test_the_label_only_rises_and_private_text_never_reaches_a_public_chat(steps
                         raise_private=arg,
                         now=NOW,
                     )
+                    message_id, hold = _send(db, answer.id)
                     raised = raised or arg
                 elif kind == "raise":
                     chat.raise_label(db, session_id, now=NOW)

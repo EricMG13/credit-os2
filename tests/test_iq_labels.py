@@ -60,6 +60,8 @@ def _started(db, *, model=LUNA, context=10, private=False, session=None):
     db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, answer.id))
     generation = chat.acquire_generation(db, answer.id)
     assert chat.begin_send(db, answer.id, generation, 8, now=NOW) is True
+    # the turn's own bytes are counted by add_turn; the examples fix the context exactly
+    db.execute("UPDATE sessions SET context_bytes = ? WHERE id = ?", (context, session.id))
     return session.id, answer.id, _hold(answer.id, model, hold_id)
 
 
