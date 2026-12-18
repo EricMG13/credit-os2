@@ -70,9 +70,12 @@ class Item:
     note: object = None
 
 
+_INVISIBLE = frozenset({"Cf", "Zs", "Zl", "Zp", "Cc"})  # nothing a reader can see
+
+
 def clean_text(raw: object, what: str) -> str:
     """Plain text, kept as written: line ends made "\\n", other control characters dropped,
-    the ends trimmed. Empty or longer than MAX_TEXT characters is refused."""
+    the ends trimmed. Empty (or only invisible characters) or longer than MAX_TEXT characters is refused."""
     if not isinstance(raw, str):
         raise GroupError(f"{what} must be text")
     text = raw.replace("\r\n", "\n").replace("\r", "\n")
@@ -80,7 +83,7 @@ def clean_text(raw: object, what: str) -> str:
         ch for ch in text if ch in _KEPT_CONTROLS or unicodedata.category(ch) not in ("Cc", "Cs")
     )
     text = unicodedata.normalize("NFC", text).strip()
-    if not text:
+    if all(unicodedata.category(ch) in _INVISIBLE for ch in text):  # also text of format characters
         raise GroupError(f"{what} must not be empty")
     if len(text) > MAX_TEXT:
         raise GroupError(f"{what} must be at most {MAX_TEXT} characters")
