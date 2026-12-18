@@ -522,7 +522,7 @@ class PasscodeRoutes:
     def _list(
         self, url: urllib.parse.SplitResult, account: store.Account | None
     ) -> http_base.Reply:
-        """Every reader gets the four plain fields; only an Admin also gets email and state."""
+        """Every reader gets the five plain fields; only an Admin also gets email and state."""
         if url.query or url.fragment:
             return _refused(400, "invalid accounts request")
         if account is None or account.disabled:
