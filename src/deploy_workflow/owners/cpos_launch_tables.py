@@ -2242,13 +2242,13 @@ def _fiscal_year_end_issues(
 
 # Coverage amount field -> (table heading, its row or column label, whether the label is a row
 # of period columns). Only amounts with exactly one counterpart; ratios, signed flows (capex,
-# working capital) and adjusted measures are not tied.
+# working capital), cash (it can differ from the balance sheet line) and adjusted measures
+# are not tied.
 _COVERAGE_TIES = {
     "revenue": ("Chart data: revenue and EBITDA", "Revenue", False),
     "EBITDA reported": ("T4.4 Income statement", "EBITDA (Reported)", True),
     "FCF": (BRIDGE_TABLE, "Free Cash Flow", True),
     "total debt": ("T4.6 Balance sheet", "Total Debt", True),
-    "cash": ("T4.6 Balance sheet", "Cash & Equivalents", True),
     "net debt": (NET_DEBT_HEADING, "Net debt", False),
 }
 
@@ -2265,7 +2265,7 @@ def _tied_cell(text: str, tie: tuple[str, str, bool], period: str) -> tuple[str,
         return None
     column = header.index(period if by_line else label)
     key = label if by_line else period
-    found = [r for r in rows if len(r) == len(header) and r[0] == key]
+    found = [r for r in rows if len(r) == len(header) and r[0].split(" / ")[0].strip() == key]
     return (found[0][column], found[0][unit_at]) if len(found) == 1 else None
 
 
@@ -2288,6 +2288,10 @@ def _coverage_tie_issues(text: str, rows: list[list[str]]) -> list[str]:
         if scale is None or table_figure is None:
             continue
         expected = table_figure.scaleb(-3) if scale == 1000 else table_figure
+        if scale == 1000:  # a rescaled figure is shown rounded to the Coverage cell's places
+            exponent = cast(int, written.as_tuple().exponent)
+            with localcontext(Context(prec=100)):
+                expected = expected.quantize(Decimal(1).scaleb(exponent), rounding=ROUND_HALF_UP)
         if written != expected:
             issues.append(
                 f"`{field}` {period} is `{value}` but the handoff's `{tie[0]}` writes "
