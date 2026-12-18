@@ -1,6 +1,7 @@
 """Security-review round 2 (Q-050-r2, Q-050-r3, Q-031-r2): web fetch text decoding and scanning."""
 
 import time
+from collections.abc import Callable
 from datetime import date
 
 import pytest
@@ -10,20 +11,47 @@ from deploy_workflow.research import webfetch
 HTML = {"Content-Type": "text/html"}
 
 
+SCALE_BOUND = 8.0  # linear code measures ~4x; quadratic code ~16x
+
+
+def _best(run: Callable[[], object]) -> float:
+    best = float("inf")
+    for _ in range(3):
+        started = time.perf_counter()
+        run()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def _scaling_ratio(make: Callable[[int], Callable[[], object]], n: int) -> float:
+    """t(4n) / t(n), each the best of three runs; inputs are built outside the timed call."""
+    small, large = make(n), make(4 * n)
+    return _best(large) / _best(small)
+
+
+def _unclosed_paragraphs(n: int) -> bytes:
+    return b"<body>" + b"<P>text\n" * n + b"<P>\nPublished: 2027-01-05\n"
+
+
 def test_unclosed_paragraphs_are_scanned_in_linear_time() -> None:
-    body = b"<body>" + b"<P>text\n" * 32_000 + b"<P>\nPublished: 2027-01-05\n"
-    started = time.perf_counter()
-    found = webfetch.locate_published(HTML, body)
-    elapsed = time.perf_counter() - started
+    found = webfetch.locate_published(HTML, _unclosed_paragraphs(32_000))
     assert found == (date(2027, 1, 5), webfetch.SOURCE_BODY)
-    assert elapsed < 3.0, f"{elapsed:.2f}s"
+
+    def make(n: int) -> Callable[[], object]:
+        body = _unclosed_paragraphs(n)
+        return lambda: webfetch.locate_published(HTML, body)
+
+    ratio = _scaling_ratio(make, 32_000)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
 
 
 def test_deep_inline_stack_with_stray_end_tags_is_linear() -> None:
-    body = b"<body>" + b"<b>" * 20_000 + b"</i>x" * 20_000
-    started = time.perf_counter()
-    webfetch.locate_published(HTML, body)
-    assert time.perf_counter() - started < 3.0
+    def make(n: int) -> Callable[[], object]:
+        body = b"<body>" + b"<b>" * n + b"</i>x" * n
+        return lambda: webfetch.locate_published(HTML, body)
+
+    ratio = _scaling_ratio(make, 20_000)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
 
 
 def test_unclosed_hidden_paragraph_does_not_hide_the_next_visible_date() -> None:
@@ -59,13 +87,16 @@ def test_the_later_of_raw_and_visible_dates_is_returned() -> None:
 
 
 def test_punycode_charset_is_not_used_and_decodes_in_linear_time() -> None:
-    body = b"Published: 2025-09-01\n" + b"a" * 320_000
     headers = {"Content-Type": "text/plain; charset=punycode"}
-    started = time.perf_counter()
-    text = webfetch._page_text(headers, body)
-    elapsed = time.perf_counter() - started
-    assert text == body.decode("utf-8")
-    assert elapsed < 0.5, f"{elapsed:.2f}s"
+    body = b"Published: 2025-09-01\n" + b"a" * 320_000
+    assert webfetch._page_text(headers, body) == body.decode("utf-8")
+
+    def make(n: int) -> Callable[[], object]:
+        data = b"Published: 2025-09-01\n" + b"a" * n
+        return lambda: webfetch._page_text(headers, data)
+
+    ratio = _scaling_ratio(make, 1_200_000)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
 
 
 def test_accepted_charset_is_still_honoured() -> None:
@@ -78,12 +109,17 @@ def test_accepted_charset_is_still_honoured() -> None:
     [(b"<span>", b"<p>x"), (b"<div>", b"<li>x"), (b"<div>", b"<td>x")],
 )
 def test_deep_open_stack_then_implied_end_is_linear(opener: bytes, item: bytes) -> None:
-    body = b"<html><body>" + opener * 16_000 + item * 16_000 + b"<p>\nPublished: 2027-01-05\n"
-    started = time.perf_counter()
-    found = webfetch.locate_published(HTML, body)
-    elapsed = time.perf_counter() - started
-    assert found == (date(2027, 1, 5), webfetch.SOURCE_BODY)
-    assert elapsed < 2.0, f"{elapsed:.2f}s"
+    def body(n: int) -> bytes:
+        return b"<html><body>" + opener * n + item * n + b"<p>\nPublished: 2027-01-05\n"
+
+    assert webfetch.locate_published(HTML, body(16_000)) == (date(2027, 1, 5), webfetch.SOURCE_BODY)
+
+    def make(n: int) -> Callable[[], object]:
+        data = body(n)
+        return lambda: webfetch.locate_published(HTML, data)
+
+    ratio = _scaling_ratio(make, 16_000)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
 
 
 @pytest.mark.parametrize("charset", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])

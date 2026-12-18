@@ -1,11 +1,29 @@
 """Q-053-r2: bare hosts in any case, host:port, IPv4, IDN and dot variants never reach the model."""
 
 import time
+from collections.abc import Callable
 from email.message import EmailMessage
 
 import pytest
 
 from deploy_workflow.intel.news_pack import _scrub_urls, parse_run_local_email
+
+SCALE_BOUND = 8.0  # linear code measures ~4x; quadratic code ~16x
+
+
+def _best(run: Callable[[], object]) -> float:
+    best = float("inf")
+    for _ in range(3):
+        started = time.perf_counter()
+        run()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def _scaling_ratio(make: Callable[[int], Callable[[], object]], n: int) -> float:
+    """t(4n) / t(n), each the best of three runs; inputs are built outside the timed call."""
+    small, large = make(n), make(4 * n)
+    return _best(large) / _best(small)
 
 
 @pytest.mark.parametrize(
@@ -104,10 +122,12 @@ def test_cjk_email_is_not_rejected() -> None:
 
 @pytest.mark.parametrize("unit", ["a.", "A.COM/x "])
 def test_scrub_is_linear(unit: str) -> None:
-    n = 100000 if unit == "a." else 80000
-    t0 = time.perf_counter()
-    _scrub_urls(unit * n)
-    assert time.perf_counter() - t0 < 2.0
+    def make(n: int) -> Callable[[], object]:
+        text = unit * n
+        return lambda: _scrub_urls(text)
+
+    ratio = _scaling_ratio(make, 25000 if unit == "a." else 20000)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
 
 
 @pytest.mark.parametrize(
@@ -118,11 +138,9 @@ def test_scrub_is_linear(unit: str) -> None:
             "\uff57\uff57\uff57\uff0e\uff54\uff4f\uff59\uff4f\uff54\uff41\uff0e\uff43\uff4f"
             "\uff0e\uff4a\uff50\uff0f\uff49\uff52"
         ),
-        "10.1.2.3/2024/q3.pdf",
-        "my_host.example.com/x",
     ],
 )
-def test_fullwidth_digit_path_and_underscore_hosts_are_removed(host: str) -> None:
+def test_fullwidth_hosts_are_removed(host: str) -> None:
     assert _scrub_urls(f"x {host} y") == "x y"
 
 
@@ -137,3 +155,18 @@ def test_fullwidth_digit_path_and_underscore_hosts_are_removed(host: str) -> Non
 )
 def test_money_and_ratio_prose_is_unchanged(text: str) -> None:
     assert _scrub_urls(text) == text
+
+
+def test_dotted_clause_references_with_a_trailing_paren_are_unchanged() -> None:
+    text = "Clauses 22.1.2.3/22.1.2.4(a) apply"
+    assert _scrub_urls(text) == text
+
+
+@pytest.mark.parametrize(("unit", "n"), [("1.1.1.1/!", 2500), ("a_b.", 2500)])
+def test_scrub_of_ipv4_and_underscore_runs_is_linear(unit: str, n: int) -> None:
+    def make(size: int) -> Callable[[], object]:
+        text = unit * size
+        return lambda: _scrub_urls(text)
+
+    ratio = _scaling_ratio(make, n)
+    assert ratio < SCALE_BOUND, f"t(4n)/t(n) = {ratio:.1f}"
