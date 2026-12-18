@@ -151,8 +151,12 @@ _INTEREST_COVER = re.compile(r"\binterest cover")
 _POSITIVE_FAMILY = re.compile(r"leverage|cover|/[^|]*\b(?:ebitda|interest|debt)\b")
 # A Formula that annualises (`(a / b)^(1/3) - 1`, `CAGR`) is not the one-period quotient n / d. The
 # table reader strips `*`, so `(a / b)**(1/3)` reaches the row as `(a / b)(1/3)`: a closing bracket
-# straight into an opening one on a `1/n` exponent is the same formula.
-_ANNUALISED = re.compile(r"\^|\)\s*\(\s*1\s*/\s*\d|\bannuali[sz]ed\b|\bcagr\b|\bper annum\b")
+# straight into an opening one on a `1/n` exponent is the same formula, as is a closing bracket
+# straight into a decimal exponent (`(a / b)**0.333` arrives as `(a / b)0.333`).
+_ANNUALISED = re.compile(
+    r"\^|\)\s*(?:\(\s*1\s*/\s*\d|\d*\.\d)|\bannuali[sz]ed\b|\bcagr\b|\bper annum\b"
+    r"|\bcompound(?:ed)?\s+annual\b"
+)
 _QUOTIENT = re.compile(r"/|÷|\bdivided by\b|\bover\b|\bratio\b|\bmargin\b|\bconversion\b")
 
 
@@ -298,7 +302,7 @@ def _free_row(row: list[str], cols: dict[str, int], loaded: Loaded) -> Outcome:
             raise _NotChecked(f"its Formula `{row[cols['Formula']]}` is not a quotient")
         if _ANNUALISED.search(row[cols["Formula"]].casefold()):
             raise _NotChecked(
-                f"its Formula `{row[cols['Formula']]}` is an annualised (exponent) formula, "
+                f"its Formula `{row[cols['Formula']]}` is an annualised or exponent formula, "
                 "not the one-period quotient the script recomputes"
             )
         if blank(row[cols["Currency"]], loaded.tables) or blank(row[cols["Unit"]], loaded.tables):
