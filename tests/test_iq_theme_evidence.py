@@ -39,13 +39,28 @@ BANNED = (
 )
 
 
+def _leaked_words(caplog) -> list[str]:
+    """Banned words in the setup and call records: after `yield`, `caplog.records` holds
+    only the teardown phase, so the phases are read by name (R-45)."""
+    texts = [r.getMessage() for when in ("setup", "call") for r in caplog.get_records(when)]
+    return [word for word in BANNED if any(word in text for text in texts)]
+
+
 @pytest.fixture(autouse=True)
 def _no_banned_text_in_any_log(caplog):
     """R-45: no test in this file leaves a key, name or claim value in a log record."""
     with caplog.at_level(logging.DEBUG):
         yield
-    texts = [record.getMessage() for record in caplog.records]
-    assert not [word for word in BANNED if any(word in text for text in texts)]
+    assert not _leaked_words(caplog)
+
+
+def test_log_fixture_check_reads_the_call_phase_not_the_teardown_phase():
+    leak = logging.LogRecord("probe", logging.WARNING, "", 0, "leaked id:p", None, None)
+    stub = types.SimpleNamespace(
+        records=[],  # what the fixture saw after `yield` before this fix
+        get_records=lambda when: [leak] if when == "call" else [],
+    )
+    assert _leaked_words(stub) == ["id:p"]
 
 
 POLICY = claims.Policy(DRAFT_OPERATIONS, DRAFT_QUANTITY_WORDS, approved=True)
@@ -424,3 +439,22 @@ def test_unsupported_claim_type_is_refused_before_any_slice_two_call():
     ):
         evaluate_theme([alien], (P,), PINS, POLICY, SIGNER, resolver)
     evaluate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "alien", [types.SimpleNamespace(id="w"), types.SimpleNamespace(id="w", issuer="x")]
+)
+def test_alien_claim_is_field_invalid_without_a_slice_two_call(alien):
+    row = tc(alien, "id:p")
+    assert _refused([row], (P,)).code == "claim_field_invalid"
+    with (
+        mock.patch.object(claims, "evaluate", wraps=claims.evaluate) as evaluate,
+        pytest.raises(ClaimSetRefused) as caught,
+    ):
+        evaluate_theme([row], (P,), PINS, POLICY, SIGNER, Resolver())
+    assert caught.value.code == "claim_field_invalid"
+    evaluate.assert_not_called()
+
+
+def test_alien_claim_without_an_id_is_field_invalid():
+    assert _refused([tc(types.SimpleNamespace(), "id:p")], (P,)).code == "claim_field_invalid"

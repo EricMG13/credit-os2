@@ -109,7 +109,12 @@ def _field_invalid(row: ThemeClaim) -> bool:
 
 def _issuer_differs(row: ThemeClaim, recorded: str) -> bool:
     claim = row.claim
-    return not isinstance(claim, claims.Accepted) and claim.issuer != recorded
+    return isinstance(claim, claims.Sourced | claims.Derived) and claim.issuer != recorded
+
+
+def _claim_id(row: ThemeClaim) -> str:
+    """An unsupported claim object may carry no id; it is refused as field-invalid."""
+    return str(getattr(row.claim, "id", ""))
 
 
 def validate(rows: Sequence[ThemeClaim], names: Sequence[theme_sheet.Name]) -> None:
@@ -120,16 +125,16 @@ def validate(rows: Sequence[ThemeClaim], names: Sequence[theme_sheet.Name]) -> N
     seen: set[str] = set()
     repeated: set[str] = set()
     for row in rows:
-        (repeated if row.claim.id in seen else seen).add(row.claim.id)
+        (repeated if _claim_id(row) in seen else seen).add(_claim_id(row))
     unknown = [row for row in rows if row.issuer_key not in recorded]
     known = [row for row in rows if row.issuer_key in recorded]
     faults = (
         ("claim_repeated", repeated),
-        ("claim_issuer_unknown", {row.claim.id for row in unknown}),
-        ("claim_field_invalid", {row.claim.id for row in known if _field_invalid(row)}),
+        ("claim_issuer_unknown", {_claim_id(row) for row in unknown}),
+        ("claim_field_invalid", {_claim_id(row) for row in known if _field_invalid(row)}),
         (
             "claim_issuer_differs",
-            {row.claim.id for row in known if _issuer_differs(row, recorded[row.issuer_key])},
+            {_claim_id(row) for row in known if _issuer_differs(row, recorded[row.issuer_key])},
         ),
     )
     for code, ids in faults:
