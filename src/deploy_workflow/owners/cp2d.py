@@ -1004,7 +1004,9 @@ def _limitations(*, operands: Operands, bridge: Bridge) -> tuple[tuple[str, str,
         out += _facility_limitations(f, bridge.balance_date, bridge.basis.currency)
     for label, text in check_cp1_totals(operands=operands, bridge=bridge):
         out.append((f"CP-1 {label} cross-check", "Limitation", text))
-    if isinstance(bridge.undrawn_revolver, Gap):
+    # The lower-bound wording qualifies the cash-only headroom row; with that row a gap there is
+    # no figure to qualify (ANALYTICAL-Q-033).
+    if isinstance(bridge.undrawn_revolver, Gap) and not isinstance(bridge.cash_only_headroom, Gap):
         named = revolver_state(bridge.undrawn_revolver)
         if named is not None:
             text = FUNDING_GAP_ON_CASH_ALONE_STATE.format(
