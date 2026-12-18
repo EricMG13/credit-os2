@@ -1655,7 +1655,8 @@ def _earliest_match(
     approved = "(SELECT id FROM sources WHERE state = 'approved')"
     rows = db.execute(
         "SELECT id, published_at, link_key = ? AS same_link FROM stories"
-        f" WHERE (link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {isolated}))"
+        " WHERE (link_key = ? OR (title_key = ? AND source_id != ?"
+        f" AND source_id NOT IN {isolated}))"
         f" AND source_id IN {approved}"
         " UNION ALL"
         " SELECT s.id, s.published_at, 1 AS same_link FROM story_duplicates d"
