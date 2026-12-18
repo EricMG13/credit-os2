@@ -374,7 +374,8 @@ def test_ak_dg9_resume_cap_refusal_keeps_its_instruction_without_a_figure(app, m
     reader_text = json.dumps(body_reader)
     assert "USD" not in reader_text and "spending cap" not in reader_text.lower()
     _role(accounts, "admin")
-    assert _call(server, "GET", "/api/runs/any-run/resume") == (400, {"error": str(refusal)})
+    # D1431: no role sees cap wording (F-5, 2026-12-16 ruling); Admin gets the public text too
+    assert _call(server, "GET", "/api/runs/any-run/resume") == (400, {"error": refusal.public})
 
 
 @pytest.mark.parametrize(
