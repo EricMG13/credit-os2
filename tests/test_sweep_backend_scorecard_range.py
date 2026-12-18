@@ -1,4 +1,4 @@
-"""BACKEND-Q-021: only scorecard scores 1 to 5 enter a factor mean (react_frontend coverage engine)."""
+"""BACKEND-Q-021: only scorecard scores 1 to 5 enter a factor mean (coverage engine)."""
 
 from __future__ import annotations
 
