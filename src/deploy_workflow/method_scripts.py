@@ -172,6 +172,7 @@ def _loaded(path: str) -> Loaded:
 
 _HEADING = re.compile(r"^#{1,6}\s")
 _FENCE = re.compile(r"^\s*(```|~~~)")
+_TABLE_TAG = re.compile(r"^\s*<!-- table-id: ")
 _SEPARATOR = re.compile(r":?-{3,}:?")
 Table = tuple[list[str], list[list[str]]]
 
@@ -232,11 +233,26 @@ def launcher_register_start(ident: str) -> re.Pattern[str]:
 
 
 def _table_after(
-    lines: list[str], start: int, name: str, *, raw_cells: bool = False
+    lines: list[str],
+    start: int,
+    name: str,
+    *,
+    raw_cells: bool = False,
+    own: re.Pattern[str] | None = None,
 ) -> Table | str:
-    """The first pipe table after line ``start`` and before the next heading."""
-    at = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("|")), None)
-    if at is None or any(_HEADING.match(line) for line in lines[start + 1 : at]):
+    """The first pipe table after line ``start`` and before the next heading or the next
+    `<!-- table-id: ... -->` tag (a tag ``own`` matches is the register's own, not a boundary)."""
+    at = None
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.lstrip().startswith("|"):
+            at = i
+            break
+        if _HEADING.match(line) or (
+            _TABLE_TAG.match(line) and (own is None or own.match(line) is None)
+        ):
+            break
+    if at is None:
         return f"{name} has no table"
     header = _cells(lines[at], plain=not raw_cells)
     separator = _cells(lines[at + 1], plain=not raw_cells) if at + 1 < len(lines) else []
@@ -292,7 +308,7 @@ def register_table(
         following = next((i for i in range(start + 1, len(lines)) if lines[i].strip()), start)
         if _HEADING.match(lines[following]):
             start = following
-    return _table_after(lines, start, ident, raw_cells=raw_cells)
+    return _table_after(lines, start, ident, raw_cells=raw_cells, own=pattern)
 
 
 def register_table_lines(text: str, ident: str) -> list[str]:
