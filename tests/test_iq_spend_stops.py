@@ -462,9 +462,9 @@ def test_clear_stop_messages(store, spend):
     with store.write() as db:
         _january_exhausted(spend, db)
         stop = _open(spend, db, BUDGET, JAN)
-        with pytest.raises(ValueError, match="A reason is required to clear a stop."):
+        with pytest.raises(ValueError, match=r"^A reason is required to clear a stop\.$"):
             spend.clear_stop(db, stop.id, actor_id=9, reason=" ", now=JANUARY_END)
-        with pytest.raises(ValueError, match=r"No open stop with that id\."):
+        with pytest.raises(ValueError, match=r"^No open stop with that id\.$"):
             spend.clear_stop(db, stop.id + 100, actor_id=9, reason="Example", now=JANUARY_END)
 
 
@@ -487,7 +487,7 @@ def test_a_reason_with_a_nul_is_refused_and_writes_nothing(store, spend, reason)
         _january_exhausted(spend, db)
         stop = _open(spend, db, BUDGET, JAN)
         before = db.total_changes
-        with pytest.raises(ValueError, match=r"."):
+        with pytest.raises(ValueError, match=r"^The reason may not contain a NUL character\.$"):
             spend.clear_stop(db, stop.id, actor_id=9, reason=reason, now=JANUARY_END)
         assert db.total_changes == before
         assert spend.open_stops(db, 1) == (stop,)
@@ -501,7 +501,7 @@ def test_clear_stop_refuses_wrong_argument_types(store, spend, stop_id, actor_id
         _january_exhausted(spend, db)
         stop = _open(spend, db, BUDGET, JAN)
         before = db.total_changes
-        with pytest.raises(TypeError, match=r"."):
+        with pytest.raises(TypeError, match=r"^The stop and actor ids must be integers\.$"):
             spend.clear_stop(db, stop_id, actor_id=actor_id, reason="Example", now=JANUARY_END)
         assert db.total_changes == before
         assert spend.open_stops(db, 1) == (stop,)
