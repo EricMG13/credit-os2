@@ -513,7 +513,7 @@ def _evaluate_and_compare(
     try:
         if _matches_stated(computed, stated, rescale_pct, rescale_bps, prec):
             return None
-        computed_str = _format_computed(computed, stated, is_pct, is_bps, prec)
+        computed_str = _format_computed(computed, stated, rescale_pct, rescale_bps, prec)
     except DecimalException:
         # Fail-open on comparison/formatting overflow/InvalidOperation beyond Emax=1000.
         return None
