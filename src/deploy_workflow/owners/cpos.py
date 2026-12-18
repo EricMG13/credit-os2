@@ -25,7 +25,7 @@ import stat
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
@@ -37,12 +37,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field, TypeAdapter, ValidationInfo, model_validator
 
-from deploy_vii.contracts import Contract, Hash, Run, View
+from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
 from deploy_vii.registry import (
-    audit_id,
-    audited,
+    HybridMode,
     dependencies,
     hybrid_dependencies,
     hybrid_order,
@@ -74,6 +73,7 @@ from deploy_workflow.handoff_contract import (
     _checked_handoff,
     _proceed,
     _unheard,
+    is_audit_task,
     request_fingerprint,
     verify_admitted_signal,
 )
@@ -113,7 +113,7 @@ from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.pricing import ContextTooLong
-from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
+from deploy_workflow.model.run_lock import RunDirBusy, _run_writer, _single_writer
 from deploy_workflow.owners import cpos_cp5_audit, cpos_forecast, cpos_history, cpos_launch_methods
 from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_notice import request_notices
@@ -137,10 +137,12 @@ if TYPE_CHECKING:
     from deploy_workflow.model.adapter import LiveAdapter
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
+    from deploy_workflow.model.run_lock import _RunWriter
 
 
 log = logging.getLogger(__name__)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_HISTORICAL_HANDOFF_READ = object()
 
 # Names moved to `handoff_contract` (Layer 5); callers and tests keep importing them from here.
 __all__ = [
@@ -222,10 +224,9 @@ class HandoffPlan(Contract):
         default=None, exclude_if=lambda v: v is None
     )
     direction_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
-    # The CP-5 hybrid (D653): each audited module is followed by its audit (`registry.hybrid_order`)
-    # and CP-5 reads every audit. Recorded when the launch planned it; the run loop follows this,
-    # never the live table. Omitted when off, so a manifest without it is unchanged.
+    # CP-5 reads every audit in the pinned hybrid plan (D653).
     cp5_hybrid: bool = Field(default=False, exclude_if=lambda v: not v)
+    cp5_hybrid_mode: HybridMode | None = Field(default=None, exclude_if=lambda v: v is None)
     # The launcher records the relevant revision of the default analytical scope at submission.
     preset_requested_modules: tuple[str, ...] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -238,6 +239,17 @@ class HandoffPlan(Contract):
     execution: Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]
     max_attempts: int = Field(default=2, ge=1, le=3)
     provider_cap_usd: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
+
+    @classmethod
+    def validate_historical_json(cls, raw: bytes) -> "HandoffPlan":
+        """Read a recorded plan with its original cap for resume or writer attribution."""
+        return cls.model_validate_json(raw, context=_HISTORICAL_HANDOFF_READ)
+
+    @model_validator(mode="after")
+    def hybrid_mode_requires_flag(self) -> "HandoffPlan":
+        if not self.cp5_hybrid and self.cp5_hybrid_mode is not None:
+            raise ValueError("cp5_hybrid_mode requires cp5_hybrid")
+        return self
 
     @model_validator(mode="after")
     def prior_pins(self) -> "HandoffPlan":
@@ -306,11 +318,14 @@ class HandoffPlan(Contract):
         return self
 
     @model_validator(mode="after")
-    def execution_budget(self) -> "HandoffPlan":
+    def execution_budget(self, info: ValidationInfo) -> "HandoffPlan":
         if self.execution == "live-provider":
+            if info.context is not _HISTORICAL_HANDOFF_READ:
+                _require_pathway_cap(self.run.pathway, self.provider_cap_usd)
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:
                 raise ValueError(
-                    "Live mode needs a positive cap and one outer attempt; repairs occur inside the loop"
+                    "Live mode needs a positive cap and one outer attempt; "
+                    "repairs occur inside the loop"
                 )
         elif self.provider_cap_usd != 0:
             raise ValueError("Non-live modes require a zero provider cap")
@@ -331,13 +346,25 @@ class ComparisonPlan(Contract):
     @model_validator(mode="after")
     def execution_budget(self) -> "ComparisonPlan":
         if self.execution == "live-provider":
+            _require_pathway_cap(self.run.pathway, self.provider_cap_usd)
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:
                 raise ValueError(
-                    "Live mode needs a positive cap and one outer attempt; repairs occur inside the loop"
+                    "Live mode needs a positive cap and one outer attempt; "
+                    "repairs occur inside the loop"
                 )
         elif self.provider_cap_usd != 0:
             raise ValueError("Non-live modes require a zero provider cap")
         return self
+
+
+def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
+    ceiling = PATHWAY_CAP_USD[pathway]
+    if cap > ceiling:
+        raise ValueError(f"cpos_provider_cap: {pathway} has a ceiling of USD {ceiling}")
+
+
+class ApprovedCapRefused(ValueError):
+    """A supplied cap approval is contradicted or a required approval is missing."""
 
 
 # How many modules CP-OS may have in flight at once (docs/rulings/2026-11-18-parallel-modules.md).
@@ -347,7 +374,26 @@ class ComparisonPlan(Contract):
 # opts into parallel execution. Each module in flight is one provider session, so width equals
 # provider concurrency.
 MODULE_WIDTH: int | None = 1
+HOST_MODULE_WIDTH = 2
 MAX_MODULE_WIDTH = 4
+
+
+def effective_hybrid_mode(cp5_hybrid: bool, mode: HybridMode | None) -> HybridMode | None:
+    """Older hybrid manifests omitted the mode and keep their per-module contract."""
+    return (mode or "per_module") if cp5_hybrid else None
+
+
+def effective_width(
+    width: int | None, *, retained: bool, per_module_audits: bool, host: bool = False
+) -> tuple[int | None, str]:
+    """Return the scheduler width. For a hybrid host plan, pass ``host=True`` (P4a)."""
+    if retained:
+        return 1, "one module at a time: the plan has retained handoffs"
+    if host:
+        return 1, "one module at a time: the host plan includes CP-5 audits"
+    if per_module_audits:
+        return 1, "one module at a time: legacy per-module CP-5 audits run after each module"
+    return width, ""
 
 
 def _check_width(width: int | None) -> None:
@@ -364,6 +410,18 @@ class ModuleHalted(RuntimeError):
     """A module in flight that the launch halts at its next call: the launch ended or was
     interrupted, an observer stopped the run, a budget stop or a Signal authority revocation was
     reported. A plain failure of another module halts nobody."""
+
+
+class AnswerPending(Exception):
+    """The host will answer the retained module request after this launch exits."""
+
+
+class ModulesParked(Exception):
+    """The parallel host launch is waiting for these modules' answers, in plan order."""
+
+    def __init__(self, modules: tuple[str, ...]) -> None:
+        super().__init__(", ".join(modules))
+        self.modules = modules
 
 
 def _pinned_inputs(base: Path, entries: Mapping[str, HandoffInput]) -> dict[str, bytes]:
@@ -414,7 +472,7 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
                 task.module_id, response, task.handoffs, task.run.pathway, fy_pairs=pinned
             )
     if record is not None:
-        _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
+        task.retain(_retain_review, path, json.dumps(record, sort_keys=True, indent=2).encode())
 
 
 def _checked_task(
@@ -741,7 +799,7 @@ def _prepare_attempt_response(
             )
     if response is not None and response_path.exists():
         _verify_replayed_compaction(compaction_path, replayed, current.module_id)
-    already_started = _retain_request(request_path, raw_request, ctx.module_id)
+    already_started = current.retain(_retain_request, request_path, raw_request, ctx.module_id)
     if already_started and not response_path.exists():
         raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
     if origin := ctx.legacy_signal_origin:
@@ -757,7 +815,7 @@ def _prepare_attempt_response(
         if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
             # The host supplies the response after this process exits. Seal the authority now
             # so the retained answer goes through the same provenance check on the next launch.
-            _put(authority_path, ctx.seeded_admitted.to_bytes())
+            current.retain(_put, authority_path, ctx.seeded_admitted.to_bytes())
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
@@ -765,11 +823,11 @@ def _prepare_attempt_response(
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
-    _retain_compaction(execute, ctx.retained, compaction_path, replayed)
+    current.retain(_retain_compaction, execute, ctx.retained, compaction_path, replayed)
     if ctx.retained is None and ctx.fresh:
         _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
-    _put(authority_path, auth_bytes)
-    _put(response_path, response)
+    current.retain(_put, authority_path, auth_bytes)
+    current.retain(_put, response_path, response)
     return response, module_admitted, auth_bytes
 
 
@@ -844,7 +902,8 @@ def _handoff(  # noqa: PLR0913 - existing signature
         review: dict[str, Any] = {"response_sha256": _sha(response), "issues": feedback}
         if auth_bytes is not None:
             review["signal_authority_sha256"] = _sha(auth_bytes)
-        _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
+        review_bytes = json.dumps(review, sort_keys=True, indent=2).encode()
+        current.retain(_retain_review, review_path, review_bytes)
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:
             verify_admitted_signal(upstream.union(module_admitted), signal_authority_verifier)
@@ -939,7 +998,9 @@ def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
         log.warning("CP-1 cash bridge check skipped: the response is not UTF-8 text (%s)", error)
         return
     try:
-        _write_cash_bridge_note(text, note)
+        _write_cash_bridge_note(text, note, task)
+    except ModuleHalted:
+        raise
     except Exception:  # the S7 T1 documented fail-open, logged below
         # The one fail-open of this flag (coordinator's interim rule, S7 brief T1): the record is
         # an aid, so a fault in it must not lose the paid response that is put next. It is
@@ -947,7 +1008,7 @@ def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
         log.exception("CP-1 cash bridge check failed; no note is kept for this response")
 
 
-def _write_cash_bridge_note(text: str, note: Path) -> None:
+def _write_cash_bridge_note(text: str, note: Path, task: HandoffTask) -> None:
     flags = cash_bridge_flags(text)
     if not flags:
         return
@@ -967,7 +1028,7 @@ def _write_cash_bridge_note(text: str, note: Path) -> None:
             for f in flags
         ]
     }
-    _put(note, json.dumps(body, sort_keys=True).encode())
+    task.retain(_put, note, json.dumps(body, sort_keys=True).encode())
 
 
 def _cash_bridge_flag(response: Path) -> dict[str, list[str]]:
@@ -1091,6 +1152,10 @@ class _Board:
             raise ModuleHalted(f"cpos_halted: {module_id}: {reason}")
 
 
+class _PersistenceDrainTimeout(TimeoutError):
+    """An admitted artifact write did not finish within the shutdown bound."""
+
+
 class _Threads:
     """One daemon worker per module. The scheduler bounds unfinished module exchanges and
     joins the workers on shutdown. A second interrupt can end that join early."""
@@ -1098,6 +1163,10 @@ class _Threads:
     def __init__(self) -> None:
         self._threads: list[threading.Thread] = []
         self._starting: threading.Thread | None = None
+        self._settling = threading.Lock()
+        self._unsettled: set[threading.Thread] = set()
+        self._deferred: tuple[_RunWriter, Callable[[], None]] | None = None
+        self._cleanup_done = threading.Event()
 
     def submit(
         self,
@@ -1109,27 +1178,73 @@ class _Threads:
 
         def fly() -> None:
             try:
-                future.set_result(work(board, task))
+                result = work(board, task)
             except BaseException as error:  # noqa: BLE001 -- handed to the scheduler
-                future.set_exception(error)
+                try:
+                    self._work_finished(thread, isinstance(error, SignalAuthorityRevoked))
+                finally:
+                    future.set_exception(error)
+            else:
+                try:
+                    self._work_finished(thread, False)
+                finally:
+                    future.set_result(result)
 
         thread = threading.Thread(target=fly, name=f"cpos-module-{task.module_id}", daemon=True)
         self._starting = thread
+        with self._settling:
+            self._unsettled.add(thread)
         thread.start()
         self._threads.append(thread)
         self._starting = None
         return future
 
+    def defer_cleanup(self, writer: "_RunWriter", cleanup: Callable[[], None]) -> None:
+        """Hand the existing lock to outstanding workers when the scheduler stops joining."""
+        with self._settling:
+            if self._starting is not None and self._starting_handle() is None:
+                self._unsettled.discard(self._starting)
+            if self._unsettled:
+                writer.retain()
+                self._deferred = writer, cleanup
+
+    def _work_finished(self, thread: threading.Thread, revoked: bool) -> None:
+        with self._settling:
+            self._unsettled.remove(thread)
+            deferred = self._deferred
+            last = not self._unsettled
+            if last:
+                self._deferred = None
+        if deferred is None:
+            return
+        if last:
+            writer, cleanup = deferred
+            try:
+                cleanup()
+            finally:
+                try:
+                    writer.release()
+                finally:
+                    self._cleanup_done.set()
+        elif revoked:
+            # Completing a future wakes its waiters immediately. Keep late revocations pending
+            # until all workers can stop writing and the last one has performed cleanup.
+            self._cleanup_done.wait()
+
+    def _starting_handle(self) -> "_ThreadHandle | None":
+        if self._starting is None:
+            return None
+        # CPython 3.13 publishes the native handle's ident before Python thread bootstrap.
+        # If start() was interrupted, Thread.join() can still refuse a launched worker.
+        handle: _ThreadHandle = self._starting._handle  # type: ignore[attr-defined]
+        return handle if handle.ident else None
+
     def join(self) -> None:
         """Wait for every module thread to end."""
         for thread in self._threads:
             thread.join()
-        if self._starting is not None and self._starting not in self._threads:
-            # CPython 3.13 publishes the native handle's ident before Python thread bootstrap.
-            # If start() was interrupted, Thread.join() can still refuse a launched worker.
-            handle: _ThreadHandle = self._starting._handle  # type: ignore[attr-defined]
-            if handle.ident:
-                handle.join()
+        if self._starting not in self._threads and (handle := self._starting_handle()) is not None:
+            handle.join()
 
 
 def transitive_producers(producers: Mapping[str, AbstractSet[str]], module_id: str) -> set[str]:
@@ -1176,7 +1291,9 @@ class _ModuleLoop:
     at its next call. What its check may read (rule R3, ``check_reads``) is the handoffs of its
     upstream chain alone, at every width; a check never waits. CP-8 reads every other module,
     so it still runs last and alone. The failure raised is a revocation, then the module whose
-    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``)."""
+    own call stopped the ledger, then the earliest plain failure in plan order (``_cause``).
+    In a parallel host launch a module waiting for an answer keeps its slot and blocks its own
+    consumers. If there is no failure, the loop reports the waiting modules in plan order."""
 
     request: HandoffPlan
     directory: Path
@@ -1195,6 +1312,8 @@ class _ModuleLoop:
     legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
     prior_workspace: Path | None = None
     signal_root: Path | None = None
+    host_waiting: frozenset[str] = frozenset()
+    host_answered: frozenset[str] = frozenset()
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)  # accepted only
@@ -1203,11 +1322,38 @@ class _ModuleLoop:
     in_flight_admitted: dict[str, AdmittedSignalSet] = field(default_factory=dict)
     # a leaf lock: nothing else is taken while it is held
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _persistence_changed: threading.Condition = field(default_factory=threading.Condition)
+    _active_writers: int = 0
+    _purging: bool = False
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+    parked: set[str] = field(default_factory=set)  # written with the board held
     observer_stopped: bool = False  # on_handoff raised: nothing more is announced
+    shutdown_purge: tuple["_RunWriter", Callable[["_ModuleLoop"], None]] | None = None
+    foreground_purge_done: threading.Event = field(default_factory=threading.Event)
+    purged_modules: set[str] = field(default_factory=set)
+
+    @contextlib.contextmanager
+    def _persist(self) -> Iterator[None]:
+        with self._persistence_changed:
+            if self._purging:
+                raise ModuleHalted("cpos_halted: revocation purge started")
+            self._active_writers += 1
+        try:
+            yield
+        finally:
+            with self._persistence_changed:
+                self._active_writers -= 1
+                if not self._active_writers:
+                    self._persistence_changed.notify()
+
+    def stop_persistence(self) -> None:
+        with self._persistence_changed:
+            self._purging = True
+            if not self._persistence_changed.wait_for(lambda: self._active_writers == 0, 1.0):
+                raise _PersistenceDrainTimeout
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
@@ -1363,6 +1509,7 @@ class _ModuleLoop:
                 if isinstance(error, SignalAuthorityRevoked):
                     self.failures[module_id] = error
                 if not self._unaccepted(module_id, error):
+                    error.__dict__["causal_module"] = module_id
                     raise
                 break
             self.handoffs[module_id] = raw
@@ -1438,6 +1585,7 @@ class _ModuleLoop:
             (),
             accepted=accepted,
             proceed=_checked_proceed,
+            persistence=self._persist,
             on_admitted_signal=partial(self._record_in_flight, module_id),
             admitted_signal=admitted,
             signal_authority_verifier=self.signal_authority_verifier,
@@ -1521,8 +1669,9 @@ class _ModuleLoop:
 
         An interrupt stops new work and joins the workers. A second interrupt ends the join
         and propagates to the caller. A paid Copilot launch still runs bounded adapter cleanup.
-        Workers can settle outstanding calls during shutdown. A relaunch reads the durable
-        markers, including any holds left open."""
+        In a process that stays alive, outstanding workers can still settle and purge a late
+        revocation under the same writer lock. A relaunch reads the durable markers, including
+        any holds left open."""
         board = _Board(self.ordered, self.handoffs)
         pool = _Threads()
         try:
@@ -1542,11 +1691,68 @@ class _ModuleLoop:
         finally:
             # Also on an interrupt of this thread: no module in flight makes another call.
             board.halt("the launch was stopped before its next call")
-            pool.join()
+            self._shutdown(board, pool)
         if self.failures:
             raise self._cause()
+        if self.parked:
+            raise ModulesParked(tuple(m for m in self.ordered if m in self.parked))
         if self.not_produced is None and set(self.selected) != set(self.ordered):
             raise ValueError("cpos_plan: a module was left with a producer that is not before it")
+
+    def _shutdown(self, board: _Board, pool: _Threads) -> None:
+        interrupted: KeyboardInterrupt | None = None
+        try:
+            pool.join()
+        except KeyboardInterrupt as error:
+            interrupted = error
+            error.add_note("module join incomplete: interrupted during shutdown")
+            raise
+        finally:
+            # Snapshot revocation reports and retain the writer before the workers can settle.
+            with board:
+                self._record_revocations(board)
+                if interrupted is not None and self.shutdown_purge is not None:
+                    writer, purge = self.shutdown_purge
+                    pool.defer_cleanup(
+                        writer,
+                        partial(
+                            self._purge_late_revocation,
+                            board,
+                            interrupted,
+                            purge,
+                            self.reported_revocations(),
+                        ),
+                    )
+
+    def _purge_late_revocation(
+        self,
+        board: _Board,
+        interrupt: KeyboardInterrupt,
+        purge: Callable[["_ModuleLoop"], None],
+        known: set[str],
+    ) -> None:
+        self.foreground_purge_done.wait()
+        self._record_revocations(board)
+        if self.reported_revocations() - known:
+            _purge_after_stop(interrupt, partial(purge, self), deferred=True)
+
+    def _record_revocations(self, board: _Board) -> None:
+        with board:
+            for module_id, reported in board.failed.items():
+                if isinstance(reported, SignalAuthorityRevoked):
+                    self.failures[module_id] = reported
+        for module_id, (_, future) in self.flights.items():
+            if future.done() and not future.cancelled():
+                raised = future.exception()
+                if isinstance(raised, SignalAuthorityRevoked):
+                    self.failures[module_id] = raised
+
+    def reported_revocations(self) -> set[str]:
+        return {
+            module
+            for module, error in self.failures.items()
+            if isinstance(error, SignalAuthorityRevoked)
+        }
 
     def _cause(self) -> Exception:
         """The failure the launch raises, the others noted on it: a revocation; else the module
@@ -1563,6 +1769,7 @@ class _ModuleLoop:
                 module_id in self.failures
                 and isinstance(raised, Exception)
                 and not isinstance(raised, ModuleHalted)
+                and not self._answer_pending(raised)
                 and raised is not self.failures[module_id]
             ):
                 if _failure_rank(raised) >= _failure_rank(self.failures[module_id]):
@@ -1580,6 +1787,7 @@ class _ModuleLoop:
                 cause.add_note(f"{module_id} also stopped: {with_notes(self.failures[module_id])}")
         for module_id, halt in self._noted_halts():
             cause.add_note(f"{module_id} halted: {with_notes(halt)}")
+        cause.__dict__["causal_module"] = causes[0]
         return cause
 
     def _noted_halts(self) -> Iterator[tuple[str, ModuleHalted]]:
@@ -1601,12 +1809,38 @@ class _ModuleLoop:
         with board:
             self._start(board, pool, width)
 
-    def _has_slot(self, width: int | None) -> bool:
-        """Room for one more module: the unfinished ones stay under the width (None: no limit).
-        Cost does not decide it; each call reserves under the cap on its own."""
-        return (
-            width is None or sum(not future.done() for _, future in self.flights.values()) < width
+    def _rechecks_left(self) -> bool:
+        return any(
+            module not in self.flights
+            and self._transitive_producers(module).isdisjoint(
+                self.parked | (self.host_waiting - self.flights.keys())
+            )
+            for module in self.host_answered
         )
+
+    def _has_slot(self, width: int | None, module_id: str | None = None) -> bool:
+        """Room for one more module with the board held. In host mode a successful check
+        occupies its slot until landing makes its consumers ready. None means no limit.
+        Start rechecks before requests that need answers, except rechecks blocked by a parked
+        producer. Unstarted unanswered requests reserve slots against fresh requests.
+        Each call reserves under the cost cap on its own."""
+        if width is None:
+            return True
+        host = self.request.execution == "host-session"
+        occupied = sum(
+            started in self.parked
+            or not future.done()
+            or (host and started not in self.handoffs and started not in self.failures)
+            for started, (_, future) in self.flights.items()
+        )
+        if occupied >= width:
+            return False
+        if not host or module_id is None or module_id in self.host_answered:
+            return True
+        if self._rechecks_left():
+            return False
+        waiting = self.host_waiting - self.flights.keys()
+        return module_id in waiting or occupied + len(waiting) < width
 
     def _start(self, board: _Board, pool: _Threads, width: int | None) -> None:
         """``_take_off`` with the board held."""
@@ -1618,7 +1852,9 @@ class _ModuleLoop:
                 return
             if not self.producers[module_id] <= self.handoffs.keys():
                 continue
-            if not self._has_slot(width):
+            if not self._has_slot(width, module_id):
+                if (self.host_waiting or self.host_answered) and self._has_slot(width):
+                    continue  # A later recheck or outstanding request may use this slot.
                 return
             try:
                 task = self._dispatch(
@@ -1636,12 +1872,24 @@ class _ModuleLoop:
             task = replace(task, failed=partial(self._report, board, module_id))
             self.flights[module_id] = task, pool.submit(self._flown, board, task)
 
+    def _answer_pending(self, error: BaseException) -> bool:
+        return self.request.execution == "host-session" and (
+            isinstance(error, AnswerPending)
+            or (isinstance(error, ValueError) and str(error).startswith("cpos_interrupted:"))
+        )
+
     def _flown(self, board: _Board, task: HandoffTask) -> tuple[bytes, str]:
-        """``_work`` on a module's thread; a failure is reported the moment it is raised."""
+        """``_work`` on a module's thread, reporting failures and reserving parked slots."""
         try:
             return self._work(task)
         except Exception as error:
-            self._report(board, task.module_id, error)
+            if self._answer_pending(error):
+                # Hold the slot before the future can finish, even if it finishes after _land.
+                with board:
+                    if task.module_id not in board.failed:
+                        self.parked.add(task.module_id)
+            else:
+                self._report(board, task.module_id, error)
             raise
 
     @staticmethod
@@ -1671,7 +1919,7 @@ class _ModuleLoop:
 
     def _failure(self, module_id: str, future: Future[tuple[bytes, str]]) -> Exception | None:
         found = future.exception() if future.done() else None
-        if found is None or isinstance(found, ModuleHalted):
+        if found is None or isinstance(found, ModuleHalted) or self._answer_pending(found):
             return None
         if not isinstance(found, Exception):
             raise found  # an interrupt raised on a module's thread is this launch's interrupt
@@ -1932,8 +2180,12 @@ def _purge_unpublished_on_revocation(
     pending: tuple[Path | None, Path | None] = (None, None),
 ) -> None:
     """Purge all unpublished revoked-module content across the 6 output trees."""
+    modules.stop_persistence()
     directory = modules.directory
-    affected = modules.affected_modules_on_revocation()
+    all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
+    affected = all_affected - modules.purged_modules
+    if not affected and modules.purged_modules:
+        return
     staging, delivery_manifest = pending
     _purge_live_tree(directory, affected)
     _purge_requests_modules(directory, affected)
@@ -1945,12 +2197,30 @@ def _purge_unpublished_on_revocation(
     )
     remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
     keep_shas = set(preserved_shas) | {
-        _sha(raw) for mod, raw in retained.items() if mod not in affected
+        _sha(raw) for mod, raw in retained.items() if mod not in all_affected
     }
     _purge_inputs(directory, remove_shas, keep_shas)
     if _is_plain_dir(inputs := directory / "inputs"):
         (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
+    modules.purged_modules.update(affected)
+
+
+def _purge_after_stop(
+    error: BaseException, purge: Callable[[], None], *, deferred: bool = False
+) -> None:
+    """Preserve the launch's stop if cleanup fails. A deferred failure is also logged."""
+    try:
+        purge()
+    except _PersistenceDrainTimeout:
+        note = "revocation purge incomplete: artifact writes did not drain"
+    except (Exception, KeyboardInterrupt) as failed:  # noqa: BLE001 -- preserve the stop
+        note = f"revocation purge failed: {type(failed).__name__}"
+    else:
+        return
+    error.add_note(note)
+    if deferred:
+        log.warning("%s", note)
 
 
 def _purge_comparison_on_revocation(
@@ -1975,9 +2245,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int | None = 1,
+    host_waiting: Iterable[str] = (),
+    host_answered: Iterable[str] = (),
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     signal_root: Path | None = None,
-    _locked: bool = False,
+    _writer: "_RunWriter | None" = None,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
     prior_workspace: Path | None = None,
 ) -> Path:
@@ -2000,6 +2272,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     does not trigger a new analytical build merely to satisfy a native producer.
     ``width`` is how many modules may be in flight at once (``_ModuleLoop``): one is the
     serial loop, None no limit; more needs an ``execute`` that may be called from several threads.
+    In parallel host mode, ``host_waiting`` and then ``host_answered`` are read under the run
+    lock. Outstanding requests reserve slots against fresh ones, and answered modules that can
+    still be rechecked start before any further requests. Waiting takes precedence when a module
+    appears in both sets.
     """
     _check_width(width)
     workflow_raw = manifest.read_bytes()
@@ -2060,13 +2336,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             raise ValueError(
                 "cpos_layout: route selected modules to unique blocks of the requested pathway"
             )
-    ordered = tuple(m for m in planned if m != "CP-MODEL")
-    analysts = ordered
-    if request.cp5_hybrid:
-        ordered = hybrid_order(ordered)
-    audits = (
-        frozenset(audit_id(m) for m in audited(analysts)) if request.cp5_hybrid else frozenset()
-    )
+    analysts = tuple(m for m in planned if m != "CP-MODEL")
+    hybrid_mode = effective_hybrid_mode(request.cp5_hybrid, request.cp5_hybrid_mode)
+    ordered = hybrid_order(analysts, mode=hybrid_mode) if hybrid_mode is not None else analysts
+    audits = frozenset(ordered).difference(analysts)
     legacy_origins = legacy_signal_origins or {}
     if legacy_origins.keys() - set(analysts) or "CP-NEWS" in legacy_origins:
         raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
@@ -2083,11 +2356,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     # Each module is sent only its declared producers' handoffs (CP-5 every analyst before it).
     # Run tdg-all-001 (2026-11-10) sent every earlier handoff: CP-5's first request was 1 MB.
     producers = dependencies(analysts)
-    if request.cp5_hybrid:
-        producers = hybrid_dependencies(producers)
+    if hybrid_mode is not None:
+        producers = hybrid_dependencies(producers, mode=hybrid_mode)
     _refuse_decided_stale(ordered, producers, request.retained_handoffs)
-    for raw in instructions.values():
+    for module_id, raw in instructions.items():
         raw.decode("utf-8")
+        if module_id in audits and not is_audit_task(module_id, raw):
+            raise ValueError(f"cpos_instructions: {module_id} needs its versioned audit marker")
     model_inputs = {} if request.model is None else dict(request.model.extra_handoffs)
     if request.model is not None and request.model.forecast_exact is not None:
         model_inputs["forecast_exact"] = request.model.forecast_exact
@@ -2104,7 +2379,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         },
     )
     directory.mkdir(parents=True, exist_ok=True)
-    with contextlib.nullcontext() if _locked else _single_writer(directory):
+    writer_scope = _run_writer(directory) if _writer is None else contextlib.nullcontext(_writer)
+    with writer_scope as writer:
         # A finished host folder is answered, and a replay or synthetic run refused, before
         # anything is written: neither may put an identity.json back (host-mode-port, F7).
         if (
@@ -2142,6 +2418,12 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             if pack_path.is_symlink():
                 raise SignalAuthorityRevoked("signal_authority_symlink")
             _put(pack_path, sources[NEWS_PACK_SEALED_NAME])
+        waiting = frozenset(host_waiting) if request.execution == "host-session" else frozenset()
+        answered = (
+            (frozenset(host_answered) & frozenset(ordered)) - waiting
+            if request.execution == "host-session"
+            else frozenset()
+        )
         modules = _ModuleLoop(
             request,
             directory,
@@ -2160,17 +2442,31 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             legacy_signal_origins=legacy_origins,
             prior_workspace=prior_workspace,
             signal_root=effective_signal_root,
+            host_waiting=waiting,
+            host_answered=answered,
         )
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
         } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
+
+        def purge(loop: _ModuleLoop) -> None:
+            _purge_unpublished_on_revocation(loop, retained, sources, preserved_shas)
+
+        modules.shutdown_purge = writer, purge
         try:
-            # A retained module is refused before any call once an accepted module contradicts its
-            # pin (``_refuse_pins_of_replayed``): that order holds one at a time.
-            # One at a time with audits: an audit runs before the next module starts (D653).
-            modules.run(1 if request.retained_handoffs or audits else width)
-        except SignalAuthorityRevoked:
-            _purge_unpublished_on_revocation(modules, retained, sources, preserved_shas)
+            at_once, _ = effective_width(
+                width,
+                retained=bool(request.retained_handoffs),
+                per_module_audits=hybrid_mode == "per_module",
+                host=request.execution == "host-session" and hybrid_mode is not None,
+            )
+            modules.run(at_once)
+        except BaseException as error:
+            try:
+                if isinstance(error, SignalAuthorityRevoked) or modules.reported_revocations():
+                    _purge_after_stop(error, partial(purge, modules))
+            finally:
+                modules.foreground_purge_done.set()
             raise
         # Audits are the run's own checks: the delivery is built from the modules alone.
         ordered = tuple(m for m in ordered if m not in audits)
@@ -2470,6 +2766,8 @@ def _live_binding(
     from deploy_workflow.model.copilot_adapter import CopilotAdapter
     from deploy_workflow.model.handoff import HandoffExecutor
 
+    if request.execution == "live-provider":
+        _require_pathway_cap(request.run.pathway, request.provider_cap_usd)
     live = isinstance(execute, HandoffExecutor) and isinstance(
         execute.adapter, LiveAdapter | CopilotAdapter
     )
@@ -2899,8 +3197,12 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     module_width: int | None = 1,
     signal_root: Path | None = None,
     prior_workspace: Path | None = None,
+    approved_cap_usd: Decimal | None = None,
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
+
+    Launchers supply ``approved_cap_usd`` from the approved plan for comparison on any pathway.
+    Direct Custom calls require that approval.
 
     ``module_width`` is how many independent modules may be in flight at once, each one provider
     session (``run_handoffs``); 1, the default here and in the launcher, runs one module at a time,
@@ -2933,13 +3235,20 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     request = HandoffPlan.model_validate_json(manifest.read_bytes())
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
+    _require_pathway_cap(request.run.pathway, request.provider_cap_usd)
+    if request.provider_cap_usd != approved_cap_usd and (
+        approved_cap_usd is not None or request.run.pathway == "custom"
+    ):
+        raise ApprovedCapRefused(
+            "cpos_provider_cap: execution must match its independently approved cap"
+        )
     # A live executor writes state during construction, before run_handoffs takes over.
     _retained_origins(manifest.parent, request, directory)
     environment = dict(os.environ if environ is None else environ)
     raw_legacy_origins = environment.pop(LEGACY_RESUME_ORIGINS_VARIABLE, "{}")
     legacy_origins = TypeAdapter(dict[str, LegacySignalOrigin]).validate_json(raw_legacy_origins)
     directory.mkdir(parents=True, exist_ok=True)
-    with _single_writer(directory):
+    with _run_writer(directory) as writer:
         _check_width(module_width)
         lookup = settled_web_lookup(
             web_lookup,
@@ -2982,7 +3291,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 events=directory,
                 width=module_width,
                 signal_root=signal_root,
-                _locked=True,
+                _writer=writer,
                 legacy_signal_origins=legacy_origins,
                 prior_workspace=prior_workspace,
             )
@@ -2994,7 +3303,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 and executor is not None
                 and not isinstance(stop, RunDirBusy)
             ):
-                # Only emitted while holding _single_writer(directory) after HandoffExecutor
+                # Only emitted while holding the run's writer lock after HandoffExecutor
                 # succeeded (excluding RunDirBusy if live/ was independently locked); a refused
                 # second launch never writes "stopped" into the active run's log.
                 append_event(directory, "stopped", **stop_fields(stop))

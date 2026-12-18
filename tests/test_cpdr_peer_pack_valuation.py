@@ -601,7 +601,7 @@ def _prepare_with(
         issuer,
         tmp_path / "out",
         config="sol-medium",
-        cap="20",
+        cap="10" if pathway == "credit_screening" else "20",
         modules=modules,
     )
     return {

@@ -97,6 +97,8 @@ class Progress:
     delivered: bool  # some launch delivered
     stop: str | None  # the reason of a ``stopped`` that no later start followed
     checker_reason: str | None = None  # the listed reason code that ``stopped`` recorded
+    stopped_module: str | None = None
+    stopped_module_recorded: bool = False
 
 
 def _ended(states: Mapping[str, ModuleState]) -> dict[str, ModuleState]:
@@ -121,9 +123,14 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
     delivered = False
     stop: str | None = None
     recorded: str | None = None
+    stopped_module: str | None = None
+    stopped_module_recorded = False
     launches = False  # the log names its launches
     for event in events:
         name = event.get("event")
+        if name in ("launch_started", "module_started", "delivery_started"):
+            stop, recorded = None, None
+            stopped_module, stopped_module_recorded = None, False
         if name in ("stopped", "launch_started"):
             modules = _ended(modules)
             report = "stopped" if report == "running" else report
@@ -131,19 +138,24 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
                 stop = str(event.get("reason", ""))
                 code = event.get("checker_reason")
                 recorded = code if isinstance(code, str) else None
+                module = event.get("module")
+                stopped_module = module if isinstance(module, str) and module else None
+                stopped_module_recorded = "module" in event
             else:
                 launches = True
         elif name == "module_started":
             if not launches:
                 modules = _ended(modules)
-            modules[str(event.get("module"))], stop = "running", None
+            modules[str(event.get("module"))] = "running"
         elif name == "module_accepted":
             modules[str(event.get("module"))] = "done"
         elif name == "delivery_started":
-            modules, report, stop = _ended(modules), "running", None
+            modules, report = _ended(modules), "running"
         elif name == "delivered":
             report, delivered = "done", True
-    return Progress(modules, report, delivered, stop, None if stop is None else recorded)
+    return Progress(
+        modules, report, delivered, stop, recorded, stopped_module, stopped_module_recorded
+    )
 
 
 def _end_torn_line(handle: io.FileIO) -> bytes:
@@ -170,7 +182,7 @@ def _end_torn_line(handle: io.FileIO) -> bytes:
     return b"\n"
 
 
-def append_event(directory: Path, event: str, **fields: str | int | list[str]) -> None:
+def append_event(directory: Path, event: str, **fields: str | int | list[str] | None) -> None:
     """Append one ASCII JSON line, then flush and fsync it. Amounts are ``str(Decimal)``.
 
     Documented fail-open: the log is advisory, so an OSError (disk full, permissions) is
@@ -179,6 +191,8 @@ def append_event(directory: Path, event: str, **fields: str | int | list[str]) -
     left by a killed launch is ended first (`_end_torn_line`), so the next event starts on its
     own line and the log stays readable.
     """
+    if event == "stopped":
+        fields.setdefault("module", None)  # An explicit run-level stop, distinct from legacy logs.
     record = {"at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event, **fields}
     line = (json.dumps(record) + "\n").encode("ascii")
     try:
@@ -200,10 +214,21 @@ def append_event(directory: Path, event: str, **fields: str | int | list[str]) -
 def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
     """Read at most ``limit`` bytes; drop only an unparsable last line (a write in flight).
 
+    A log larger than ``limit`` yields its newest events (the last ``limit`` bytes, the cut
+    line dropped) with a warning, so the final stop state is never the part lost.
     An unparsable earlier line raises ValueError naming its line number.
     """
     with path.open("rb") as handle:
-        raw = handle.read(limit)
+        size = handle.seek(0, io.SEEK_END)
+        if size > limit:
+            handle.seek(size - limit - 1)
+            raw = handle.read()
+            cut = raw.find(b"\n")
+            raw = raw[cut + 1 :] if cut >= 0 else b""
+            _LOG.warning("%s exceeds %d bytes; older events omitted", path, limit)
+        else:
+            handle.seek(0)
+            raw = handle.read(limit)
     lines = raw.decode("utf-8", errors="replace").splitlines()
     events: list[dict[str, Any]] = []
     for number, line in enumerate(lines, start=1):
@@ -217,9 +242,11 @@ def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]
 
 
 def stop_fields(error: BaseException) -> dict[str, str]:
-    """What a run's ``stopped`` event records: the fixed stop kind and, for a checker stop whose
-    refusing check has a listed reason, that reason's code."""
+    """The fixed stop kind, causal module if known, and listed checker reason if present."""
     fields = {"reason": stop_reason(error)}
+    module = getattr(error, "causal_module", None)
+    if isinstance(module, str) and module:
+        fields["module"] = module
     if isinstance(error, ModuleNotAccepted | ResponseRefused):
         fields |= reason_field(error.checker_reason)
     return fields

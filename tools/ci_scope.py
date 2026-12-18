@@ -75,7 +75,7 @@ WEB_READ_BY_PYTHON_FILES = frozenset(
         "web/src/snapshot/types.ts",
         # the quality-loop anchor sources (test_quality_loop_tools.py)
         "web/src/App.tsx",
-        "web/src/pages/connected/ConnectedApp.tsx",
+        "web/src/pages/connected/connectedRoutes.ts",
         "web/src/pages/connected/coverage/coverageMath.ts",
         "web/src/pages/library/routes.tsx",
         "web/src/pages/model/routes.tsx",

@@ -128,6 +128,44 @@ it("uses the v2 wire contract for private sharing, revision recovery and deletio
   click("Delete", q);
   await q.findByText("No saved views yet.");
 });
+it("U13-C03 explains membership notifications with owner-only Edit and Delete", async () => {
+  const desk = { ...view, name: "Desk sample" };
+  const shared = {
+    ...view,
+    id: "v2",
+    owner: 2,
+    scope: { kind: "all" },
+    shared: true,
+    notify: undefined,
+  };
+  setup((url, init) => {
+    expect(url).toBe("/connected/screens?schema=2");
+    expect(init?.method ?? "GET").toBe("GET");
+    return json({ screens: [desk, shared] });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Saved views (2)" }));
+  const q = within(await screen.findByRole("dialog", { name: "Saved views" }));
+  const deskRow = q.getByRole("button", { name: "Desk sample" }).closest("li");
+  const sharedRow = q.getByRole("button", { name: view.name }).closest("li");
+  if (!deskRow || !sharedRow) throw new Error("Expected owner and shared saved view rows");
+
+  const owner = within(deskRow);
+  const edit = await owner.findByRole("button", { name: /^Edit\b/u });
+  expect(owner.getByRole("button", { name: /^Delete\b/u })).toBeVisible();
+  const restricted = /^(?:Edit|Delete|Set default)\b/u;
+  expect(within(sharedRow).queryByRole("button", { name: restricted })).toBeNull();
+  fireEvent.click(edit);
+  expect(q.getByLabelText("Saved view name")).toHaveValue("Desk sample");
+  const membership = q.getByRole("checkbox", {
+    name: /\bmembership\b|\b(?:enters?|joins?|added)\b.*\b(?:leaves?|exits?|removed)\b/iu,
+  });
+  expect(membership).toBeVisible();
+  expect(membership).toBeChecked();
+  expect(membership).toHaveAttribute("name", "membership");
+  click("Cancel edit", q);
+  expect(q.queryByRole("button", { name: "Save changes" })).toBeNull();
+});
+
 it("keeps owner controls and stale views hidden during pending reads", async () => {
   let reads = 0;
   const r = setup(() => (++reads === 1 ? json({ screens: [view] }) : never()), never);
@@ -184,6 +222,10 @@ it("restores editable completeness OR and preserves unrelated groups", async () 
   const apply = vi.fn();
   render(<FilterDrawer meta={meta} filters={filters} onApply={apply} />);
   click("Filters 5");
+  const applied = within(await screen.findByRole("group", { name: "Applied filters" }));
+  expect(applied.getByText(/NOT \(Run sector is Tech\)/)).toBeVisible();
+  expect(applied.getByText(/Run sector is Tech OR Rating bucket is BBB/)).toBeVisible();
+  expect(applied.queryByText("Saved predicates")).toBeNull();
   expect(await screen.findByRole("button", { name: "OR", pressed: true })).toBeVisible();
   expect(screen.getByLabelText("Has Forecast")).toBeChecked();
   const assessment = screen.getByLabelText("Has Credit Assessment");

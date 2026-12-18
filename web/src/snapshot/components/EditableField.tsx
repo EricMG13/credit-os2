@@ -103,9 +103,12 @@ export function EditableMultiline({
   displayClassName = "text-sm text-text-primary",
 }: Omit<EditableTextProps, "inputClassName"> & { rows?: number }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const singleRow = rows === 1;
   useLayoutEffect(() => {
     const el = ref.current;
     if (mode !== "edit" || el === null) return;
+    // Size compact fields during layout, including when a narrower column wraps the name.
+    if (singleRow && getComputedStyle(el).getPropertyValue("field-sizing") === "content") return;
     // A narrower column wraps more lines, so the height is read again whenever the box resizes.
     const syncHeight = () => {
       if (el.scrollHeight <= 0) return;
@@ -120,7 +123,7 @@ export function EditableMultiline({
     return () => {
       ro.disconnect();
     };
-  }, [field.value, mode]);
+  }, [field.value, mode, singleRow]);
   if (mode === "reader") {
     return <p className={`whitespace-pre-wrap ${displayClassName}`}>{orDash(field.effective)}</p>;
   }
@@ -134,7 +137,7 @@ export function EditableMultiline({
         onChange={(event) => {
           onChange(event.currentTarget.value);
         }}
-        className={`${BASE} ${restingBorder(field)} w-full resize-none overflow-hidden`}
+        className={`${BASE} ${restingBorder(field)} w-full resize-none overflow-hidden${singleRow ? " [field-sizing:content]" : ""}`}
       />
       {field.overridden && resetBtn(label, onReset)}
     </div>

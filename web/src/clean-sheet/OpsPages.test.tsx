@@ -62,33 +62,238 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("U12 Workspace and Platform overview acceptance", () => {
+  const published = () => Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } });
+  const recentTwenty = Array.from({ length: 20 }, (_, index) => ({
+    ...SAMPLE_ACTIVITY.ended[0],
+    id: "run-stop-" + String(index + 1),
+  }));
+  // The returned excerpt has 20 rows. The service count includes four older stopped runs.
+  const cappedActivity = { ...SAMPLE_ACTIVITY, ended: recentTwenty, ended_total: 24 };
+  const stamp = /\b(?:run )?activity (?:last )?updated[,:]?\s+28 Nov 2026,\s+10:00 UTC\b/iu;
+  const unavailableActivity =
+    /\b(?:run )?activity (?:is )?unavailable\b|\b(?:run )?activity could not be (?:loaded|read)\b|\bcould not (?:load|read) (?:run )?activity\b/iu;
+  const deskLabels = ["Running", "Waiting", "Ended without a report"] as const;
+
+  function countFor(label: string, expected: string | RegExp) {
+    const term = screen.getByText(label, { selector: "dt", exact: true });
+    expect(term.nextElementSibling).toHaveTextContent(expected);
+  }
+
+  function pageActionCount(href: string) {
+    const main = screen.getByRole("main");
+    const shell = screen.getAllByRole("banner").filter((banner) => !main.contains(banner));
+    const links = [main, ...shell].flatMap((region) => within(region).queryAllByRole("link"));
+    return links.filter((link) => link.getAttribute("href") === href).length;
+  }
+
+  function deskRoutes(profile: "admin" | "analyst" = "analyst") {
+    return stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ana Lyst", profile_type: profile } }),
+      "/connected/library": published,
+      "/connected/activity": () => Response.json(cappedActivity),
+      "/connected/notifications": () => Response.json({ unread: 0, notifications: [] }),
+    });
+  }
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W02 shows the total of 24 stops under the full-scope label on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
+
+      countFor("Ended without a report", /^24$/u);
+      countFor("Running", /^1$/u);
+      countFor("Waiting", /^0$/u);
+      expect(screen.queryByText("Recent stopped runs", { exact: true })).toBeNull();
+    },
+  );
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W01/W02 gives each page destination one action on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
+
+      expect({
+        start: pageActionCount("/start"),
+        activity: pageActionCount("/runs"),
+        coverage: pageActionCount("/coverage"),
+        library: pageActionCount("/"),
+      }).toEqual({ start: 1, activity: 1, coverage: 1, library: 1 });
+    },
+  );
+
+  it.each([
+    ["admin", true, 1, 1],
+    ["analyst", false, 0, 0],
+  ] as const)(
+    "U12-W01 only offers eligible Workspace destinations for %s when Signal=%s",
+    async (profile, signal, adminLinks, signalLinks) => {
+      deskRoutes(profile);
+      render(<ConnectedApp path="/workspace" mode="live" signIn signal={signal} />);
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
+
+      await waitFor(() => {
+        expect(pageActionCount("/admin")).toBe(adminLinks);
+        expect(pageActionCount("/signal")).toBe(signalLinks);
+      });
+    },
+  );
+
+  it.each(["/workspace", "/landing"])(
+    "U12-W01/W02 attributes the exact freshness timestamp to activity on %s",
+    async (route) => {
+      deskRoutes();
+      render(<ConnectedApp path={route} mode="live" signIn />);
+      await waitFor(() => {
+        countFor("Published reports", /^2$/u);
+      });
+
+      expect(within(screen.getByRole("main")).getByText(stamp)).toBeVisible();
+    },
+  );
+
+  it("U12-W01 distinguishes a pending activity read from unavailable counts after a 503", async () => {
+    let releaseActivity!: (response: Response) => void;
+    const activity = new Promise<Response>((resolve) => {
+      releaseActivity = resolve;
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetch = stubRoutes({
+      "/connected/library": published,
+      "/connected/activity": () => activity,
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => {
+      expect(fetch.mock.calls.map(([route]) => route)).toContain("/connected/activity");
+    });
+
+    for (const label of deskLabels) countFor(label, /^Loading(?:…|\.\.\.)?$/u);
+    const loadedBeforeActivity = await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    }).then(
+      () => true,
+      () => false,
+    );
+    releaseActivity(new Response(null, { status: 503 }));
+    await waitFor(() => {
+      countFor("Running", /^Unavailable$/u);
+    });
+    expect(loadedBeforeActivity).toBe(true);
+
+    for (const label of deskLabels) countFor(label, /^Unavailable$/u);
+    expect(screen.getByText(unavailableActivity)).toBeVisible();
+    expect(screen.queryByText(stamp)).toBeNull();
+  });
+
+  it("U12-W01 retains activity counts and their timestamp when the Library is unavailable", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubRoutes({
+      "/connected/library": () => new Response(null, { status: 503 }),
+      "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => {
+      countFor("Published reports", /^Unavailable$/u);
+    });
+
+    countFor("Running", /^1$/u);
+    countFor("Waiting", /^0$/u);
+    countFor("Ended without a report", /^1$/u);
+    expect(screen.getByText(stamp)).toBeVisible();
+  });
+
+  it("U12-W01 leaves valid zero separate from a missing activity timestamp", async () => {
+    stubRoutes({
+      "/connected/library": published,
+      "/connected/activity": () => Response.json({ ...SAMPLE_ACTIVITY, updated: "" }),
+    });
+    render(<Workspace signal={false} admin={false} />);
+    await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    });
+
+    countFor("Running", /^1$/u);
+    countFor("Waiting", /^0$/u);
+    countFor("Ended without a report", /^1$/u);
+    expect(screen.queryByText(/\bactivity (?:last )?updated\b|\bconnected service\b/iu)).toBeNull();
+  });
+
+  it.each([
+    [{ ...cappedActivity, ended_total: undefined }, "Unavailable"],
+    [{ ...cappedActivity, ended: [], ended_total: 0 }, "0"],
+  ] as const)(
+    "U12-W02 keeps a missing total distinct from known zero (%j)",
+    async (activity, count) => {
+      stubRoutes({
+        "/connected/library": published,
+        "/connected/activity": () => Response.json(activity),
+      });
+      render(<Workspace signal={false} admin={false} />);
+      await waitFor(() => {
+        countFor("Running", /^1$/u);
+      });
+      countFor("Ended without a report", new RegExp(`^${count}$`, "u"));
+    },
+  );
+
+  it("U12-W02 keeps published reports without inventing a live queue in preview", async () => {
+    const fetch = deskRoutes();
+    render(<ConnectedApp path="/landing" mode="live" signIn signal readOnly />);
+    await waitFor(() => {
+      countFor("Published reports", /^2$/u);
+    });
+
+    const main = within(screen.getByRole("main"));
+    expect(main.getAllByText(/read-only preview|preview mode/iu)).toHaveLength(1);
+    expect(main.queryByText("Disabled", { exact: true })).toBeNull();
+    for (const label of deskLabels) {
+      expect(main.queryByText(label, { selector: "dt", exact: true })).toBeNull();
+    }
+    for (const href of ["/start", "/runs", "/signal"]) expect(pageActionCount(href)).toBe(0);
+    expect(fetch.mock.calls.map(([route]) => route)).not.toContain("/connected/activity");
+  });
+});
+
 describe("LandingPage", () => {
-  it("renders live readiness counts, capability tiles, and a start CTA with no Sign in link", async () => {
+  it("renders live desk counts and destinations with a single Start run link and no Sign in link", async () => {
     stubRoutes({
       "/connected/library": () =>
         Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
       "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
     });
     render(<ConnectedApp path="/landing" mode="live" signIn signal />);
-    expect(
-      screen.getByRole("heading", { level: 1, name: /Governed credit analysis/ }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Platform overview" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
-    const overview = screen.getByRole("region", { name: "Platform overview" });
-    const browse = within(overview).getByRole("link", { name: "Browse reports" });
-    expect(browse).toHaveAttribute("href", "/");
-    expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
-    // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
+    const destinations = within(screen.getByRole("navigation", { name: "Platform destinations" }));
+    expect(destinations.getByRole("link", { name: "Coverage" })).toHaveAttribute(
+      "href",
+      "/coverage",
+    );
+    expect(destinations.getByRole("link", { name: "Run activity" })).toHaveAttribute(
+      "href",
+      "/runs",
+    );
+    expect(destinations.getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
+    expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "/start");
+    // E-SH-06: a viewer with a session is never offered "Sign in" (local mode has no sign-in page).
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
-    const readiness = screen.getByRole("region", { name: "Workspace readiness" });
-    expect(await within(readiness).findByText("2")).toBeVisible();
-    expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
-    expect(within(readiness).getByText("Waiting in queue").nextElementSibling).toHaveTextContent(
-      "0",
-    );
-    expect(within(readiness).getByText("Recent stopped runs").nextElementSibling).toHaveTextContent(
-      "1",
-    );
+    const status = within(screen.getByRole("region", { name: "Workspace status" }));
+    expect(await status.findByText("2")).toBeVisible();
+    expect(await status.findByText(/^Activity updated /u)).toBeVisible();
+    expect(status.getByText("Running").nextElementSibling).toHaveTextContent(/^1$/u);
+    expect(status.getByText("Waiting").nextElementSibling).toHaveTextContent(/^0$/u);
+    expect(status.getByText("Ended without a report").nextElementSibling).toHaveTextContent(/^1$/u);
   });
 
   it("degrades gracefully in read-only mode and logs failed reads", async () => {
@@ -123,7 +328,7 @@ it.each([
     "/connected/activity": () => Response.json(SAMPLE_ACTIVITY),
   });
   render(<Workspace signal={signal} admin={admin} />);
-  await screen.findByText(/^Updated /);
+  await screen.findByText(/^Activity updated /u);
   const nav = within(screen.getByRole("navigation", { name: "Workspace destinations" }));
   const links = nav.getAllByRole("link").map((link) => link.getAttribute("href"));
   expect(links).toEqual(["/", "/coverage", "/start", ...extra]);
@@ -157,14 +362,14 @@ it("renders exactly one Start run link pointing to /start inside ConnectedApp on
   });
   render(<ConnectedApp path="/workspace" mode="live" signIn signal />);
   await screen.findByRole("heading", { name: "Workspace" });
-  await screen.findByText(/^Updated /);
-  const startLinks = screen.getAllByRole("link", { name: "Start run" });
+  await screen.findByText(/^Activity updated /u);
+  const startLinks = screen.getAllByRole("link", { name: /^Start (?:a )?run$/u });
   expect(startLinks).toHaveLength(1);
   expect(startLinks[0]).toHaveAttribute("href", "/start");
 });
 
 it("uses cs-standard-card without an inert gap override on account cards and gap-4 without cs-standard-card on Market file", async () => {
-  render(<AccountSettings readOnly signIn={false} signal={false} profileRevision={0} />);
+  render(<AccountSettings readOnly signIn={false} signal={false} />);
   const accountCard = screen.getByRole("heading", { name: "Read-only preview" }).closest("section");
   expect(accountCard).toHaveClass("cs-standard-card");
   expect(accountCard?.className).not.toMatch(/\bgap-\S+/);
@@ -202,18 +407,15 @@ describe("NotificationsBell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
-    expect(await within(dialog).findByRole("link", { name: "Northbridge Holdco" })).toHaveAttribute(
-      "href",
-      "/run/run-live-1",
-    );
+    const northbridge = await within(dialog).findByRole("link", { name: "Northbridge Holdco" });
+    expect(northbridge).toHaveAttribute("href", "/run/run-live-1");
     expect(within(dialog).getByRole("link", { name: "Harbour Midco" })).toHaveAttribute(
       "href",
       "/run/run-stop-1",
     );
-    expect(within(dialog).getByRole("link", { name: /Open Signal unread feed/ })).toHaveAttribute(
-      "href",
-      "/signal",
-    );
+    const signal = within(dialog).getByRole("link", { name: "Open Signal" });
+    expect(signal).toHaveAttribute("href", "/signal");
+    expect(northbridge.compareDocumentPosition(signal)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBe(
@@ -381,7 +583,7 @@ describe("AdminConsole", () => {
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
-    const shortcut = await screen.findByRole("link", { name: "RV book settings" });
+    const shortcut = await screen.findByRole("link", { name: "Market file settings" });
     expect(shortcut).toHaveClass("min-h-8 text-text-link");
     const pathways = screen.getByRole("region", { name: "Configured pathways" });
     expect(within(pathways).getByRole("columnheader", { name: "Pathway" })).toBeVisible();
@@ -391,6 +593,55 @@ describe("AdminConsole", () => {
     expect(within(pathways).getByText("Full credit assessment")).toBeVisible();
     expect(screen.getByText("balanced, thorough")).toBeVisible();
     expect(screen.getByText("Allowed (Eric G)")).toBeVisible();
+  });
+
+  function serveShortcutProfile(profile_type: "admin" | "reader") {
+    return stubRoutes({
+      "/auth/me": () => Response.json({ account: { id: 7, display_name: "Ada", profile_type } }),
+      "/connected/context": () =>
+        Response.json({
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: { gpt: ["balanced", "thorough"] },
+          submission_caps_usd: { credit_snapshot: "30" },
+          run_access: { can_prepare: true, analyst_name: "Eric G" },
+        }),
+    });
+  }
+
+  it("U11-A04 sends hosted Admins directly to Manage accounts when Signal is available", async () => {
+    serveShortcutProfile("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+    await screen.findByRole("heading", { name: "Admin console" });
+    const link = await screen.findByRole("link", { name: "Manage accounts" });
+    expect(link).toBeVisible();
+    expect(link).toHaveAttribute("href", "/signal#/signal/main/settings/accounts");
+  });
+
+  it.each([true, false])(
+    "U11-A04 offers the Market file settings shortcut with Signal=%s",
+    async (signal) => {
+      serveShortcutProfile("admin");
+      render(<ConnectedApp path="/admin" mode="live" signIn signal={signal} />);
+      await screen.findByRole("heading", { name: "Admin console" });
+      const link = await screen.findByRole("link", { name: "Market file settings" });
+      expect(link).toBeVisible();
+      expect(link).toHaveAttribute("href", "/settings#market-file");
+      if (!signal) {
+        expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
+        expect(document.querySelector('a[href^="/signal"]')).toBeNull();
+      }
+    },
+  );
+
+  it("U11-A04 keeps the Admin tools unavailable to a Reader even when Signal is available", async () => {
+    const fetch = serveShortcutProfile("reader");
+    render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Manage accounts" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Market file settings" })).toBeNull();
+    expect(fetch.mock.calls.map(([address]) => address)).not.toContain("/connected/context");
   });
 
   it("shows Status unavailable and CleanErrorState when /connected/context cannot be read", async () => {
@@ -417,7 +668,7 @@ describe("AdminConsole", () => {
         }),
     });
     render(<ConnectedApp path="/admin" mode="synthetic" signIn signal={false} />);
-    const models = await screen.findByRole("region", { name: "Configured providers and models" });
+    const models = await screen.findByRole("region", { name: "Configured models" });
     expect(
       await within(models).findByText(
         "Default service model routing is active; no custom model overrides are configured.",
@@ -430,9 +681,13 @@ describe("AdminConsole", () => {
 
   it("renders the account sentence at body size (> 14 px) with secondary-ink class (G-18)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    stubRoutes({ "/connected/context": () => new Response("{}", { status: 500 }) });
+    stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+      "/connected/context": () => new Response("{}", { status: 500 }),
+    });
     render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
-    const line = await screen.findByText(/Use the Account menu in the left rail/);
+    const line = await screen.findByText(/Use the Account menu to see your profile/);
     expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
     expect(line).not.toHaveClass("text-small");
     expect(line.className).not.toContain("text-[var(--cs-ink)]");
@@ -440,12 +695,12 @@ describe("AdminConsole", () => {
 });
 
 describe("RecoveryStates", () => {
-  it("renders PageNotFound, SessionExpiredRecovery with strict /auth/start href, and OfflineRecovery", () => {
+  it("renders the missing page, the single sign-in link, and offline recovery", () => {
     const onRetry = vi.fn();
     render(
       <>
         <PageNotFound readOnly={false} />
-        <SessionExpiredRecovery returnTo="/runs?filter=active" />
+        <SessionExpiredRecovery />
         <OfflineRecovery onRetry={onRetry} />
       </>,
     );
@@ -460,28 +715,24 @@ describe("RecoveryStates", () => {
         href,
       );
     }
-    const signInLink = screen.getByRole("link", { name: "Sign in again" });
-    expect(signInLink).toHaveAttribute("href", "/auth/start");
-    expect(signInLink.getAttribute("href")).not.toContain("?next=");
-    expect(screen.getByText(/After signing in, return to \/runs\?filter=active\./)).toBeVisible();
+    const card = within(screen.getByRole("region", { name: "Your session has ended" }));
+    expect(card.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/sign-in");
+    expect(card.getAllByRole("link")).toHaveLength(1);
+    expect(card.getByText("Sign in again to continue.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
+});
 
-  it.each([
-    "/\\evil.com",
-    "/\t/evil.com",
-    "//evil.example",
-    "/.//evil.com",
-    "/..//evil.com",
-    "javascript:alert(1)",
-  ])(
-    "rejects unsafe returnTo %j without mutating /auth/start or showing guidance",
-    (unsafeReturn) => {
-      render(<SessionExpiredRecovery returnTo={unsafeReturn} />);
-      const signInLink = screen.getByRole("link", { name: "Sign in again" });
-      expect(signInLink).toHaveAttribute("href", "/auth/start");
-      expect(screen.queryByText(/After signing in, return to/)).toBeNull();
+describe("U12-R01 missing page", () => {
+  it.each([false, true])(
+    "states no invented cause for the missing address (readOnly=%s)",
+    (readOnly) => {
+      render(<PageNotFound readOnly={readOnly} />);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      expect(document.body).not.toHaveTextContent(/renamed|mistyped/i);
+      expect(screen.getByRole("link", { name: /Library/ })).toHaveAttribute("href", "/");
+      expect(screen.queryByRole("link", { name: /Run activity/ }) === null).toBe(readOnly);
     },
   );
 });

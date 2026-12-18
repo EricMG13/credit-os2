@@ -14,11 +14,11 @@ import type { QueryPayload, QueryRow, StoredMeasure, TraceAction } from "./workb
 type MoverMode = "price" | "spread" | "changes";
 const META: Record<MoverMode, string> = {
   price:
-    "Workbook Price Movers|Largest Price Gains / Declines · Δ1W / Δ1M / ΔYTD (pts)|Issuer,Δ1W (pts),Δ1M (pts),ΔYTD (pts)|No workbook price changes supplied",
+    "Workbook Price Movers|Ranked by largest absolute price change|Issuer,Δ1W (pts),Δ1M (pts),ΔYTD (pts)|No workbook price changes supplied",
   spread:
-    "Stored Spread Movers|Stored Spread Movers · Δ DM / Δ OAS (bps)|Issuer,Δ DM 1W (bps),Δ DM 1M (bps),Δ OAS 1M (bps)|No eligible stored spread changes in scope",
+    "Stored Spread Movers|Ranked by largest absolute spread change|Issuer,Δ DM 1W (bps),Δ DM 1M (bps),Δ OAS 1M (bps)|No eligible stored spread changes in scope",
   changes:
-    "Published Run Changes|Published Run Changes|Issuer,Run changes,Since Run as_of Date|No published Run changes in scope",
+    "Published Run Changes|Written changes and market moves since the run|Issuer,Run changes,DM change since run date (bps)|No published Run changes in scope",
 };
 const MODES = (Object.keys(META) as MoverMode[]).map(
   (k) => [k, META[k].split("|")[0] ?? k] as const,
@@ -92,7 +92,7 @@ export function MonitorMoversCard(p: {
   const list = modeRows(mode, rows);
   const empty =
     mode === "price" && !p.rvLoaded
-      ? "RV Book not loaded — no workbook price movers"
+      ? "Workbook price changes unavailable"
       : mode === "spread" && !(p.history?.historyRetained && (p.history.snapshotCount ?? 0) >= 2)
         ? historyAvailability(p.history)
         : emptyDef;

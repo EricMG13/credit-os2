@@ -72,7 +72,12 @@ describe("G-13 Structure card", () => {
   });
 
   it("G-13 link to the support map: one link to Evidence validation's support and contradiction map", () => {
-    const links = within(structureCard()).getAllByRole("link", {
+    renderModulePage("CP-4", "Legal & covenants", northbridge("CP-4"), [
+      northbridge("CP-1"),
+      northbridge("CP-5"),
+    ]);
+    const card = screen.getByRole("region", { name: "Structure" });
+    const links = within(card).getAllByRole("link", {
       name: /support and contradiction/i,
     });
     expect(links).toHaveLength(1);

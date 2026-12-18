@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
-import { Button } from "@/components/base/buttons/button";
+import { styles } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { cx } from "@/utils/cx";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { useResource } from "../useResource";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -9,7 +10,6 @@ import { LibraryFilterBar } from "./LibraryFilterBar";
 import {
   evidenceQuery,
   matchesEvidenceDoc,
-  type EvidenceDocument,
   type EvidenceFilters,
   type EvidenceReply,
 } from "./adapter";
@@ -36,8 +36,13 @@ const displayDocumentName = (raw: string) => {
   return cleaned || raw;
 };
 const documentTypeLabel = (raw: string) => DOCUMENT_TYPE_LABELS[raw.trim().toLowerCase()] ?? raw;
-const labelFor = (doc: EvidenceDocument) =>
-  `Open Evidence for ${doc.documentName}, ${doc.issuerName}`;
+
+const documentLinkClass = cx(
+  styles.common.root,
+  styles.colors["link-gray"].root,
+  styles.sizes.sm.linkRoot,
+  "min-h-8 text-left text-small font-semibold whitespace-normal wrap-anywhere *:data-text:decoration-current",
+);
 
 async function loadEvidence(signal: AbortSignal, query = ""): Promise<EvidenceReply> {
   const response = await fetch(`/connected/library/evidence${query}`, {
@@ -85,9 +90,6 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                       {heading}
                     </th>
                   ))}
-                  <th scope="col" className="w-9 py-2 pl-2">
-                    <span className="sr-only">Evidence</span>
-                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -102,10 +104,17 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                     >
                       {doc.date ?? "–"}
                     </th>
-                    <td className="px-3 py-2 text-left whitespace-nowrap">
-                      <span title={doc.documentName} aria-label={doc.documentName}>
-                        {displayDocumentName(doc.documentName)}
-                      </span>
+                    <td className="px-3 py-2 text-left">
+                      <a
+                        className={documentLinkClass}
+                        href={doc.evidenceUrl}
+                        aria-label={doc.documentName}
+                        title={doc.documentName}
+                      >
+                        <span data-text className="min-w-0">
+                          {displayDocumentName(doc.documentName)}
+                        </span>
+                      </a>
                     </td>
                     <td className="px-3 py-2 text-left whitespace-nowrap">{doc.issuerName}</td>
                     <td className="px-3 py-2 text-left font-mono text-caption whitespace-nowrap text-text-small-strong">
@@ -115,17 +124,6 @@ function EvidenceResults({ reply, filters, onClear }: Results) {
                       {doc.runAsOf ?? "–"}
                     </td>
                     <td className="px-3 py-2 text-left whitespace-nowrap">{doc.source}</td>
-                    <td className="w-9 px-3 py-1">
-                      <Button
-                        color="link-gray"
-                        size="sm"
-                        className="min-h-8 whitespace-nowrap"
-                        href={doc.evidenceUrl}
-                        aria-label={labelFor(doc)}
-                      >
-                        Open Evidence
-                      </Button>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -169,10 +167,15 @@ export function EvidenceHubTab() {
   if (!base) return content;
   if (base.totalCount === 0)
     return (
-      <CleanEmptyState
-        title="No source documents recorded"
-        description="Documents appear after runs publish."
-      />
+      <>
+        <p role="status" className="m-0 text-small text-text-small-strong tabular-nums">
+          Showing 0 of 0 documents
+        </p>
+        <CleanEmptyState
+          title="No source documents recorded"
+          description="Documents appear after runs publish."
+        />
+      </>
     );
   const { facets: f, documents: docs } = base;
   const labels = new Map(

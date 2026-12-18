@@ -2084,8 +2084,9 @@ class ModuleTools:
         if not depth_issues:
             return None
         self.depth_tracker.mark_pushback_used()
-        _put(self.directory / "depth_pushback.draft.md", markdown.encode("utf-8"))
-        _put(
+        self.task.retain(_put, self.directory / "depth_pushback.draft.md", markdown.encode("utf-8"))
+        self.task.retain(
+            _put,
             self.directory / "depth_pushback.review.json",
             dump_json({"issues": depth_issues}).encode(),
         )
@@ -2103,7 +2104,8 @@ class ModuleTools:
             return markdown, 0
         cleaned, removed = strip_citation_markers(markdown)
         if removed:
-            _put(
+            self.task.retain(
+                _put,
                 self.directory / f"{self.writes}.markers.json",
                 dump_json({"citation_markers_removed": removed}).encode(),
             )
@@ -2227,7 +2229,7 @@ class ModuleTools:
         markdown = self._include_signal_archive_gap(markdown)
         draft_bytes = markdown.encode("utf-8")
         self.draft = draft_bytes
-        _put(self.directory / f"{self.writes}.draft.md", draft_bytes)
+        self.task.retain(_put, self.directory / f"{self.writes}.draft.md", draft_bytes)
         issues = self._collect_draft_issues(markdown, draft_bytes)
         review: dict[str, Any] = {"issues": issues}
         self.accepted = not issues
@@ -2235,7 +2237,8 @@ class ModuleTools:
         try:  # the review is written once, whatever happens to the comparison, even an interrupt
             dropped = self._record_dropped_values(markdown, review)
         finally:
-            _put(self.directory / f"{self.writes}.review.json", dump_json(review).encode())
+            review_bytes = dump_json(review).encode()
+            self.task.retain(_put, self.directory / f"{self.writes}.review.json", review_bytes)
         note = (
             ""
             if not removed
@@ -2969,6 +2972,7 @@ class HandoffExecutor:
     _starts = _PerModule[dict[str, tuple[int, int | None]]](dict)  # attempt -> (call, tokens)
     _ended = _PerModule[set[str]](set)  # attempts that reported a completion (charged or not)
     _reported = _PerModule[set[str]](set)  # starts already disclosed as uncharged
+    _reported_revocation = _PerModule[SignalAuthorityRevoked | None](lambda: None)
     _query_check = _PerModule[tuple[Mapping[str, str], str] | None](lambda: None)
     admitted_signal_set = _PerModule[AdmittedSignalSet](AdmittedSignalSet)
 
@@ -3061,9 +3065,11 @@ class HandoffExecutor:
             raise ValueError(f"web_hosts must be bare host names, not {bad}")
 
     def _validate_efforts(self, effort_by_module: Mapping[str, str] | None) -> dict[str, str]:
+        from deploy_vii.registry import LAYER_AUDIT_IDS
+
         efforts = dict(effort_by_module or {})
         all_modules = tuple(m.module_id for m in modules())
-        known = set(all_modules) | {audit_id(m) for m in audited(all_modules)}
+        known = set(all_modules) | {audit_id(m) for m in audited(all_modules)} | LAYER_AUDIT_IDS
         allowed = MODEL_EFFORTS[self.config.model]
         if bad := sorted(set(efforts) - known) or sorted(
             f"{k}={v}" for k, v in efforts.items() if v not in allowed
@@ -3380,6 +3386,7 @@ class HandoffExecutor:
     def _run(self, task: HandoffTask) -> bytes:
         self._digest, self._last_call = None, 0
         self._starts, self._ended, self._reported = {}, set(), set()
+        self._reported_revocation = None
         initial = (
             self._initial_admitted_signal.get(task.module_id)
             if isinstance(self._initial_admitted_signal, Mapping)
@@ -3393,9 +3400,13 @@ class HandoffExecutor:
         except Exception as error:
             # Told now, before the session is drained below (the drain may take seconds): CP-OS
             # starts no module and lets no other module send a call on a failure it has not heard.
-            task.failed(error)
+            if isinstance(error, SignalAuthorityRevoked):
+                self._report_revocation(task, error)
+            else:
+                task.failed(error)
             raise
         finally:
+            self._reported_revocation = None
             try:
                 self._finish_module(task)
             finally:
@@ -3586,8 +3597,9 @@ class HandoffExecutor:
             raise ValueError(
                 "cpos_live_already_started: resume via CP-OS retained responses; never resend"
             )
-        folder.mkdir(parents=True)
-        _put(folder / "invocation.json", encoded)
+        with task.persistence():
+            folder.mkdir(parents=True)
+            _put(folder / "invocation.json", encoded)
         self.written_after_compaction = None
         self._digest = digest
         self._record_first_prompt(task, len(encoded))
@@ -3633,7 +3645,7 @@ class HandoffExecutor:
                 module, digest, returned.tool_calls, request
             )
             history.extend(tool_messages)
-            _put(folder / f"{index}.tools.json", dump_json(results).encode())
+            task.retain(_put, folder / f"{index}.tools.json", dump_json(results).encode())
             if module.accepted:
                 assert module.draft is not None
                 return module.draft
@@ -3806,7 +3818,11 @@ class HandoffExecutor:
         try:
             release(session.digest)
         except Exception as error:  # noqa: BLE001 -- advisory, see above
-            log.warning("could not release %s's session: %s", session.task.module_id, error)
+            log.warning(
+                "could not release %s's session: %s",
+                session.task.module_id,
+                self._fault_text(error),
+            )
 
     def _settle(self, task: HandoffTask) -> None:
         drain = getattr(self.adapter, "drain_compactions", None)
@@ -3815,7 +3831,11 @@ class HandoffExecutor:
             try:
                 late = drain(self._digest)
             except Exception as error:  # noqa: BLE001 -- advisory, see _finish_module
-                log.warning("could not drain %s's compaction events: %s", task.module_id, error)
+                log.warning(
+                    "could not drain %s's compaction events: %s",
+                    task.module_id,
+                    self._fault_text(error),
+                )
         for c in late:
             key = c.attempt_id or f"call-{self._last_call}"
             if c.kind == "start":
@@ -3876,7 +3896,8 @@ class HandoffExecutor:
         flagged = flag_search_queries(_searched_queries(turn), *self._query_check)
         if not flagged:
             return
-        _put(
+        task.retain(
+            _put,
             folder / f"{index}.queries.json",
             dump_json(
                 {"search_query_flagged": [{"query": q, "reason": r} for q, r in flagged]}
@@ -3892,7 +3913,7 @@ class HandoffExecutor:
                     reason=reason,
                 )
 
-    def _last_look(self, task: HandoffTask, call_id: str) -> None:
+    def _last_look(self, task: HandoffTask, call_id: str, *, verify_signal: bool = False) -> None:
         """Recheck the shared ledger, then the module, after reserving and just before dispatch.
         The ledger's check takes its lock, which another module may hold across a marker write
         and its fsyncs; the module's (``HandoffTask.proceed``) takes the admitted-Signal leaf
@@ -3903,6 +3924,8 @@ class HandoffExecutor:
         left as a crash leaves one when the module ends (``_run``)."""
         try:
             self.budget.check_running()
+            if verify_signal:
+                self._verify_signal_authority(task)
             task.proceed()
         except BaseException as refusal:
             try:
@@ -3917,19 +3940,18 @@ class HandoffExecutor:
         ``turn_not_sent`` event follows (``_not_sent``), and the refusal is what the module
         raises."""
         try:
-            self._last_look(task, call_id)
-            try:
-                self._verify_signal_authority(task)
-            except BaseException as refusal:
-                _, failed = _caught(lambda: self.budget.release(call_id))
-                if failed is not None:
-                    refusal.add_note(
-                        f"its hold was not released: {type(failed).__name__}: {failed}"
-                    )
-                raise
+            self._last_look(task, call_id, verify_signal=True)
         except BaseException as refusal:
             _noted(refusal, self._not_sent(task, turn))
             raise
+
+    def _report_revocation(self, task: HandoffTask, revoked: SignalAuthorityRevoked) -> None:
+        if self._reported_revocation is revoked:
+            return
+        self._reported_revocation = revoked
+        _, failed = _caught(partial(task.failed, revoked))
+        if failed is not None:
+            revoked.add_note(f"revocation notification failed: {type(failed).__name__}")
 
     def _settle_and_verify(
         self,
@@ -3948,18 +3970,15 @@ class HandoffExecutor:
         _, verification_failure = _caught(partial(self._verify_signal_authority, task))
         if isinstance(verification_failure, SignalAuthorityRevoked):
             revoked = verification_failure
+            self._report_revocation(task, revoked)
             rev = {"kind": "revoked_after_dispatch", "reservation_id": call_id}
             rev["error_class"] = "signal_authority_revoked"
-            _, failed = _caught(
-                lambda: _put(folder / f"{index}.response.json", dump_json(rev).encode())
-            )
+            path = folder / f"{index}.response.json"
+            _, failed = _caught(lambda: task.retain(_put, path, dump_json(rev).encode()))
             if failed is not None:
                 revoked.add_note(f"revoked response stub was not written: {type(failed).__name__}")
             if overrun:
                 revoked.add_note("settled cost exceeded its reserved amount")
-                _, failed = _caught(partial(task.failed, revoked))
-                if failed is not None:
-                    revoked.add_note(f"overrun notification failed: {type(failed).__name__}")
             return noted, overrun, _noted(revoked, noted)
         if verification_failure is not None:
             failed = verification_failure
@@ -4015,11 +4034,23 @@ class HandoffExecutor:
             message = f"cpos_live_stopped: {what}"
             task.failed(LedgerStop(message) if certain else RuntimeError(message))
 
+    def _append_turn_record(
+        self, build: Callable[[], CallRecord], authority_failure: Exception | None
+    ) -> None:
+        try:
+            self.log.append(build())
+        except Exception as failed:  # A recorded authority refusal takes precedence.
+            if authority_failure is None:
+                raise
+            authority_failure.add_note(f"call record not appended: {type(failed).__name__}")
+        if authority_failure is not None:
+            raise authority_failure
+
     def _turn(
         self, task: HandoffTask, folder: Path, digest: str, index: int, request: TurnRequest
     ) -> Turn:
         raw_request = _request_bytes(request)
-        _put(folder / f"{index}.request.json", raw_request)
+        task.retain(_put, folder / f"{index}.request.json", raw_request)
         searching = any(hosted_kind(t) for t in request.tools)
         search_hold = web_search_usd(WEB_SEARCH_CALLS_PER_TURN if searching else 0)
         # Copilot sessions disable background compaction and autonomous continuations.
@@ -4119,12 +4150,8 @@ class HandoffExecutor:
                 else raw_err
             )
         )
-        compactions = tuple(
-            _compaction_record(c, redact_attempt_id=authority_failure is not None)
-            for c in reply.compactions
-        )
-        self.log.append(
-            CallRecord.build(
+        self._append_turn_record(
+            lambda: CallRecord.build(
                 self.redactor,
                 schema_version="model-call/1",
                 run_id=task.run.run_id,
@@ -4178,21 +4205,26 @@ class HandoffExecutor:
                 submit_sha256=None,
                 error_class=err_c,
                 error=record_error,
-                **({"compactions": compactions} if compactions else {}),
-            )
+                compactions=tuple(
+                    _compaction_record(c, redact_attempt_id=authority_failure is not None)
+                    for c in reply.compactions
+                )
+                or None,
+            ),
+            authority_failure,
         )
-        if authority_failure is not None:
-            raise authority_failure
         self._record_compactions(task, index, reply.compactions)
         if reply.raw is not None:
-            self.log.write_raw(
+            task.retain(
+                self.log.write_raw,
                 digest,
                 index,
                 reply.raw,
                 error_class=reply.error_class,
                 provider=self.config.provider,
             )
-        _put(
+        task.retain(
+            _put,
             folder / f"{index}.response.json",
             dump_json(
                 {

@@ -24,6 +24,7 @@ from deploy_workflow.research.webfetch import (
     ResponseLike,
 )
 from deploy_workflow.run_start import public_sources
+from deploy_workflow.run_start.submissions import Refused
 from deploy_workflow.signal import fetch
 
 _LOG = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ def handle(desk: public_sources.Desk, into: Into, arguments: object, *, now: dat
         name = public_sources.stored_name(got.filing, got.row)
         origin = public_sources.origin_of(wrapped, got, name)
         return _store(into, origin, got.body)
-    except public_sources.Refused:
+    except Refused:
         code = "redirect_refused" if connector.refused else "sec_refused"
     except (OSError, sqlite3.Error, ValueError, OverflowError, RecursionError) as error:
         safelog.error_frames(_LOG, "sec_fetch", error)

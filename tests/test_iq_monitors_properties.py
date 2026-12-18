@@ -2,6 +2,7 @@
 
 from itertools import pairwise
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_iq_monitors import (
@@ -16,7 +17,14 @@ from test_iq_monitors import (
     recorded_two_day,
     value_fields,
 )
-from test_iq_monitors import monitors as monitors
+
+
+@pytest.fixture(scope="module")
+def monitors():
+    from deploy_workflow.iq import monitors
+
+    return monitors
+
 
 VALUES = st.sampled_from(("4.9", "5.0", "5.1"))
 
@@ -94,10 +102,14 @@ def test_split_equals_whole_from_an_established_state(monitors, values, two_day,
     assert tuple(map(value_fields, batch.alerts)) == tuple(
         map(value_fields, first.alerts + second.alerts)
     )
-    assert last(batch.state) == last(second.state) == (
-        day(14 + len(values)),
-        values[-1],
-        values[-1] == "5.1",
+    assert (
+        last(batch.state)
+        == last(second.state)
+        == (
+            day(14 + len(values)),
+            values[-1],
+            values[-1] == "5.1",
+        )
     )
     assert batch.state.open_gap is second.state.open_gap is None
     if not two_day:

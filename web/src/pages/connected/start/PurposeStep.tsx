@@ -138,7 +138,14 @@ function CustomWalkthroughs() {
 export function PurposeFields({ view }: { view: IntakeView }) {
   return (
     <>
-      <div className="@container sm:col-span-2">
+      <div className="@container grid min-w-0 gap-3 sm:col-span-2">
+        <OptionControl
+          label="Run form level"
+          value={view.level}
+          help="Advanced adds model, effort, turns per module, module selection and valuation and assumption fields."
+          choices={LEVELS}
+          onChange={view.changeLevel}
+        />
         <PurposeCards
           className="@[44rem]:grid-cols-2"
           label={PATHWAY_LABEL}
@@ -193,13 +200,6 @@ export function PurposeFields({ view }: { view: IntakeView }) {
             onChange={(value) => {
               view.changeRun("case_kind", value);
             }}
-          />
-          <OptionControl
-            label="Run form level"
-            value={view.level}
-            help="Advanced adds model, effort, turns per module, module selection and valuation and assumption fields."
-            choices={LEVELS}
-            onChange={view.changeLevel}
           />
         </div>
       </Well>

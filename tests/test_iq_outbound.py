@@ -21,7 +21,8 @@ UNKNOWN = "A tool call was refused: the tool is not one this chat offers."
 
 
 def _query(name, arguments):
-    assert (query := iq.query_of(name, arguments)) is not None
+    query = iq.query_of(name, arguments)
+    assert query is not None
     return query
 
 

@@ -479,12 +479,12 @@ function SecondScore({ name, score }: { name: string; score: Score | null }) {
   );
 }
 
+const confidenceSection = (entry: OutputEntry | undefined) =>
+  entry?.sections.find((section) => section.heading === CONFIDENCE_INPUTS);
+
 /** The first block of the score's inputs, which the trace drawer opens; the section heading does not. */
 const confidenceLine = (entry: OutputEntry) =>
-  (
-    entry.sections.find((section) => section.heading === CONFIDENCE_INPUTS) ??
-    entry.output.confidenceTrace?.section
-  )?.blocks[0]?.line;
+  (confidenceSection(entry) ?? entry.output.confidenceTrace?.section)?.blocks[0]?.line;
 
 const scoreOf = (entry: OutputEntry | undefined) => {
   const score = entry?.output.confidence;
@@ -503,6 +503,8 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
     );
   const selection = lead.output.module === "CP-3" ? undefined : entryOf(view, "CP-3");
   const second = scoreOf(selection);
+  // The Evidence address requires a source line in the published report.
+  const selectionLine = confidenceSection(selection)?.blocks[0]?.line;
 
   return (
     <Tile span={12} label="Confidence" className="gap-2">
@@ -525,7 +527,17 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
         </p>
       </div>
       {selection && (
-        <SecondScore name={moduleName(selection.output.module, run.pathway)} score={second} />
+        <div data-trace-item className="flex items-center justify-between gap-3">
+          <SecondScore name={moduleName(selection.output.module, run.pathway)} score={second} />
+          {second && selectionLine !== undefined && (
+            <Source
+              run={run}
+              entry={selection}
+              line={selectionLine}
+              name="the security selection confidence score"
+            />
+          )}
+        </div>
       )}
     </Tile>
   );

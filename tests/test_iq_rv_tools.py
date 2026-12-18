@@ -67,10 +67,12 @@ def test_rv_rows_are_private_and_leave_out_the_desk_columns(tmp_path: Path) -> N
     result = rv_tools.handle_rows(path, {"tab": "Loans"}, now=NOW)
     assert (result.label, result.sources, result.origin) == ("private", (), "host")
     assert result.text.splitlines() == [
-        '{"line":6,"tab":"Loans","values":{"Bid":"98.25","Bloomberg":"BL99001",'
-        '"Borrower Name":"Example P Holdco","Company":"Example P","Currency":"EUR",'
-        '"FIGI":"BBG0SYNTH001","Loan Name":"Example P TL B","Maturity":"2031-11-15",'
-        '"Ranking":"1L Gtd Sr. Secd","Rating":"B2 / B","Sponsor":"Example Q"}}',
+        (
+            '{"line":6,"tab":"Loans","values":{"Bid":"98.25","Bloomberg":"BL99001",'
+            '"Borrower Name":"Example P Holdco","Company":"Example P","Currency":"EUR",'
+            '"FIGI":"BBG0SYNTH001","Loan Name":"Example P TL B","Maturity":"2031-11-15",'
+            '"Ranking":"1L Gtd Sr. Secd","Rating":"B2 / B","Sponsor":"Example Q"}}'
+        ),
         "rows 1 of 1",
     ]
     excluded_fields = ("Peer 3Y DM", "Peer Basis", "DM vs Peer", "RV Signal")

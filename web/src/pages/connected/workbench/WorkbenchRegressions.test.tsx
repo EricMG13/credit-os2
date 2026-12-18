@@ -13,7 +13,7 @@ afterEach(() => {
   MotionGlobalConfig.skipAnimations = true;
 });
 
-it("shows each instrument's currency and its best available identifier in the name cell", () => {
+it("shows loan terms in the name cell and supplied identifiers in their own columns", () => {
   const name = "Alder Fabrication Inc";
   const rows: QueryRow[] = [
     {
@@ -21,37 +21,40 @@ it("shows each instrument's currency and its best available identifier in the na
       issuerKey: "alder",
       name,
       currency: "GBP",
-      rv: { FIGI: "BBG000ALDGBP", Bloomberg: "ALDER GBP" },
+      rv: { FIGI: "BBG000ALDGBP", Bloomberg: "ALDER GBP", "Loan Name": "Alder term loan" },
     },
     {
       key: "alder-usd",
       issuerKey: "alder",
       name,
       currency: "USD",
-      rv: { Bloomberg: "ALDER USD" },
+      rv: { Bloomberg: "ALDER USD", "Loan Type": "B" },
     },
-    { key: "alder-eur", issuerKey: "alder", name, currency: "EUR" },
+    { key: "alder-eur", issuerKey: "alder", name, currency: "EUR", assetClass: "Bond" },
   ];
   const props = {
     sort: [{ field: "issuer.name", dir: "asc" }] satisfies SortSpec[],
-    columns: null,
+    columns: ["issuer.name", "rv.Bloomberg", "rv.FIGI"],
     onModeChange: () => {},
     onViewStateChange: () => {},
     onIssuer: () => {},
   };
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
   const nameCells = screen
-    .getAllByRole("button", { name: `Open details for ${name}` })
-    .map((button) => button.closest('[role="cell"]')); // D645
+    .getAllByRole("button", { name: new RegExp(`^Open details for ${name} · `) })
+    .map((button) => button.closest('[role="rowheader"]')); // D645
   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
-    expect.stringMatching(/EUR.*alder-eur/),
-    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*GBP · BBG000ALDGBP$/),
-    expect.stringMatching(/USD.*ALDER USD/),
+    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*Bond · EUR$/),
+    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*Alder term loan · GBP$/),
+    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*B · USD$/),
   ]);
+  expect(screen.getByRole("cell", { name: "BBG000ALDGBP" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "ALDER GBP" })).toBeVisible();
+  expect(screen.getByRole("cell", { name: "ALDER USD" })).toBeVisible();
   view.rerender(
     <ScreenerLens {...props} mode="issuers" rows={[{ ...rows[0], key: "alder" }]} totalCount={1} />,
   );
-  expect(screen.getByRole("cell", { name: new RegExp(`^${name}`) })).toHaveTextContent(
+  expect(screen.getByRole("rowheader", { name: new RegExp(`^${name}`) })).toHaveTextContent(
     /^Alder Fabrication Inc\s*No report yet\s*$/,
   );
 });

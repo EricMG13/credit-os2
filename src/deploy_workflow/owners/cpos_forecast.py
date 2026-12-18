@@ -340,8 +340,10 @@ def _printed_percent(text: str, value: str) -> bool:
     return re.search(rf"(?<![0-9.,]){re.escape(value)} ?%", text) is not None
 
 
-_CELL = re.compile(r"(?:\+|(?P<minus>[-\u2212]))?(?P<digits>[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)")
-_BRACKET = re.compile(r"\((?P<digits>[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\)")
+_CELL = re.compile(
+    r"(?:\+|(?P<minus>[-\u2212]))?(?P<digits>(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+)
+_BRACKET = re.compile(r"\((?P<digits>(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)\)")
 
 
 def _cut(text: str, size: int = 80) -> str:

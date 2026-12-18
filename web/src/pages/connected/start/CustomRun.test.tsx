@@ -435,3 +435,19 @@ describe("an earlier custom run carried into the form", () => {
     expect(carriedModules(earlier(["CP-6A"]))).toEqual([]);
   });
 });
+
+it("U20-03 states the scope of a module once, not under every phase it offers", async () => {
+  await atPicker();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Start from" })).getByRole("button", {
+      name: "Covenant Capacity",
+    }),
+  );
+  const parent = box("Legal & covenants").closest("li") as HTMLElement;
+  for (const phase of ["Covenant capacity", "Structural priority", "Intercreditor control"])
+    expect(within(parent).getByRole("checkbox", { name: phase })).toBeInTheDocument();
+  const visible = within(parent)
+    .getAllByText(/Whole module runs\./u)
+    .filter((node) => node.closest(".sr-only") === null);
+  expect(visible).toHaveLength(1);
+});

@@ -212,7 +212,7 @@ def test_hand_built_values_are_refused_before_binding() -> None:
             with pytest.raises(registry.Refused, match="^bad_name$"):
                 registry.approve(db, ADMIN, replace(NEW, name=bad), now=NOW)
         server = registry.approve(db, ADMIN, NEW, now=NOW)
-        for bad_id in (True, 2**63, -2**63 - 1):
+        for bad_id in (True, 2**63, -(2**63) - 1):
             with pytest.raises(registry.Missing):
                 registry.get(db, bad_id)
             with pytest.raises(registry.Missing):

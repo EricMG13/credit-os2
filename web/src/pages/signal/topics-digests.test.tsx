@@ -71,6 +71,32 @@ describe("Topics (frame 4)", () => {
   });
 });
 
+describe("U21-11 Topics labels its two tag groups", () => {
+  it("U21-11 names Keywords and Kinds in view above each group of a topic", () => {
+    show("/signal/main/settings/topics");
+    const row = within(
+      page().getByRole("list", { name: "Keywords: Shipping" }).closest("li") as HTMLElement,
+    );
+    const keywords = row.getByText("Keywords", { exact: true });
+    const kinds = row.getByText("Kinds", { exact: true });
+    expect(keywords).toBeVisible();
+    expect(kinds).toBeVisible();
+    const before = (heading: HTMLElement, list: HTMLElement) =>
+      Boolean(heading.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(keywords, row.getByRole("list", { name: "Keywords: Shipping" }))).toBe(true);
+    expect(before(kinds, row.getByRole("list", { name: "Kinds: Shipping" }))).toBe(true);
+    expect(before(keywords, kinds)).toBe(true);
+    // the exact terms and their order are kept
+    expect(tags("Keywords: Shipping")).toEqual([
+      "charter rates",
+      "tanker",
+      "container line",
+      "shipowner",
+      "Halvorsen Marine",
+    ]);
+  });
+});
+
 describe("Digests (frame 5)", () => {
   it("draws the form as the frame does: the heading is Digests, then its fields", () => {
     show("/signal/main/settings/digests");

@@ -1,7 +1,8 @@
 from dataclasses import replace
 
 import pytest
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from deploy_workflow.iq.claims import (
     Accepted,
@@ -21,7 +22,7 @@ from deploy_workflow.iq.claims_policy import (
     RATIO_UNIT,
     SHIPPED,
 )
-from tests.iq_claims_case import C, J1, PIN, SIGNER, Resolver
+from tests.iq_claims_case import J1, PIN, SIGNER, C, Resolver
 
 POLICY = Policy(DRAFT_OPERATIONS, DRAFT_QUANTITY_WORDS, approved=True)
 D9 = Derived(

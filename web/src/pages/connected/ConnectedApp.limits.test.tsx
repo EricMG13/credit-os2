@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 import { SelectField, carriedModules, stepOfField } from "./StartRun";
 import { moduleName, pathwayModules } from "./api";
-import { chooseControl } from "./start/testControls";
+import { confirmDraftChange, chooseControl } from "./start/testControls";
 import {
   context,
   file,
@@ -103,7 +103,7 @@ describe("connected run start: what an acceptance carries to", () => {
         : Promise.resolve(Response.json({ ...plan, cap: "50", items: cascade }));
     });
     render(<ConnectedApp path="/start" mode="live" />);
-    await acceptThenEdit("Edit purpose and modules");
+    await acceptThenEdit("Edit purpose");
     fireEvent.click(screen.getByRole("radio", { name: "Deep credit assessment" }));
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -193,7 +193,7 @@ describe("connected run start: what an acceptance carries to", () => {
     fireEvent.click(await limitBox());
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     typeDate();
     typeName();
@@ -475,7 +475,7 @@ describe("connected run start: readiness after going back, and repeated announce
     fireEvent.click(screen.getByRole("button", { name: "Go back to Documents" }));
     fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     expect(rowOf("Purpose chosen")).toHaveTextContent("Not met");
     typeDate();
@@ -483,7 +483,7 @@ describe("connected run start: readiness after going back, and repeated announce
     advanceToContext();
     fireEvent.click(screen.getByRole("button", { name: "Go back to Documents" }));
     expect(rowOf("Purpose chosen")).not.toHaveTextContent("Not met");
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     expect(rowOf("Purpose chosen")).toHaveTextContent("Not met");
   });
 

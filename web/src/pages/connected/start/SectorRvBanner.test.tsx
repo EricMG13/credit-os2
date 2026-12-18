@@ -30,4 +30,28 @@ describe("Sector RV readiness", () => {
       expect(banner).toHaveTextContent("Observation dates: 2025-03-31");
     },
   );
+
+  it("U20-02 groups several workbooks under one title with every name and date", () => {
+    const readiness: SectorRvReadiness = {
+      refresh_configured: true,
+      workbooks: [
+        { ...book, observation_dates: ["2025-03-31"] },
+        {
+          ...book,
+          source_name: "SYNTHETIC-2.xlsx",
+          observation_dates: ["2025-06-30", "2025-07-31"],
+        },
+      ],
+    };
+    render(<SectorRvBanner readiness={readiness} liveRun caseKind="public" />);
+    expect(screen.getAllByText("Sector relative value")).toHaveLength(1);
+    for (const text of [
+      "SYNTHETIC.xlsx",
+      "SYNTHETIC-2.xlsx",
+      "2025-03-31",
+      "2025-06-30",
+      "2025-07-31",
+    ])
+      expect(screen.getByText(text)).toBeVisible();
+  });
 });

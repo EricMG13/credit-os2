@@ -8,6 +8,7 @@ import { proofHandoff } from "./proof.fixture";
 import { entry } from "../overview/rows.fixture";
 import { leadProps } from "./fixtures/load";
 import { measuredAs } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 import { ModelLead } from "./modelLead";
 
 afterEach(() => {
@@ -494,4 +495,30 @@ describe("ModelLead net-cash path", () => {
       /from zero/,
     );
   });
+});
+
+it("U16-09 keeps one published missing-model gap and its Forecast destination", () => {
+  const published = { ...module_, output: { ...module_.output, sha256: "a".repeat(64) } };
+  render(
+    <PublishedTraceProvider
+      snapshot={{ ...props([]).snapshot, chips: {} }}
+      folder="run"
+      entries={[published]}
+      route="modules/CP-MODEL"
+    >
+      {modulePage(published, "CP-MODEL", "Cash flow model")}
+    </PublishedTraceProvider>,
+  );
+  const gap = within(screen.getByRole("region", { name: "Forward net leverage" }));
+  expect(gap.queryByRole("img")).toBeNull();
+  expect(screen.queryByText("Net leverage, highest forecast year")).toBeNull();
+  expect(screen.queryByRole("link", { name: /^Open (?:the )?model$/iu })).toBeNull();
+  expect
+    .soft(screen.queryByRole("link", { name: "Open the forecast" }))
+    .toHaveAttribute("href", "#forecast");
+  const source = gap.getByRole("button", { name: /sources.*gap/i });
+  fireEvent.click(source);
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "This page could not read a published model for this run.",
+  );
 });

@@ -46,9 +46,10 @@ describe("names and copy (E-SG-05..08)", () => {
     expect(within(panel).getByRole("status")).toHaveTextContent("Reply to your comment posted");
   });
 
-  it("E-SG-07: the feed's kind tabs use the service's words", () => {
+  it("E-SG-07: the feed's kind choices use the service's words", () => {
     show("/signal/main/feed/for-you");
-    const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    const choice = within(screen.getByRole("combobox", { name: "Kind of story" }));
+    const names = choice.getAllByRole("option").map((option) => option.textContent);
     expect(names).toContain("Regulatory cases");
     expect(names).toContain("Rating actions");
     expect(names).not.toContain("Regulators");

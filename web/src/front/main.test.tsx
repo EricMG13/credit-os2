@@ -28,7 +28,14 @@ describe("the panel wrapper", () => {
     const wrapper = root.querySelector(".panel");
     expect(wrapper).not.toBeNull();
     expect(wrapper?.hasAttribute("inert")).toBe(false);
+    const banner = root.querySelector(".banner");
+    expect(banner).not.toBeNull();
+    expect(root.querySelector("#explainer")).not.toBeNull();
+    expect(banner?.closest("[inert]")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "confirm" }));
+    // The explainer is gone and the banner cannot be reached while the page sweeps.
+    expect(root.querySelector("#explainer")).toBeNull();
+    expect(banner?.closest("[inert]")).toBeInstanceOf(HTMLElement);
     expect(root.querySelector(".panel")?.className).toBe("panel leaving");
     expect(root.querySelector(".panel")?.hasAttribute("inert")).toBe(true);
     vi.unstubAllGlobals();

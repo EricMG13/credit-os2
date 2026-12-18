@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell01, CheckDone01, PlayCircle, Signal01 } from "@untitledui/icons";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Bell01, CheckDone01, PlayCircle } from "@untitledui/icons";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -13,6 +13,7 @@ import {
 } from "../pages/connected/api";
 import { readCompletedReports, type CompletedReport } from "../pages/connected/runActivityParts";
 import { stamp } from "../pages/connected/runFigures";
+import { TextLink } from "../pages/run/TextLink";
 import { CleanEmptyState, CleanErrorState } from "./Limitations";
 import {
   getScreenNotifications,
@@ -144,6 +145,32 @@ type NotificationRunItem = {
   reason?: string;
 };
 
+type RowProps = {
+  href: string;
+  title: string;
+  onClick?: () => void;
+  trailing: ReactNode;
+  children?: ReactNode;
+};
+
+function NotificationRow({ href, title, onClick, trailing, children }: RowProps) {
+  return (
+    <li className="cs-ops-row flex-col items-stretch gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <a
+          href={href}
+          onClick={onClick}
+          className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
+        >
+          {title}
+        </a>
+        {trailing}
+      </div>
+      {children}
+    </li>
+  );
+}
+
 function NotificationRunSection({
   label,
   title,
@@ -161,19 +188,17 @@ function NotificationRunSection({
       </h3>
       <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
         {items.map((item) => (
-          <li key={item.id} className="cs-ops-row flex-col items-stretch gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <a
-                href={`/run/${encodeURIComponent(item.id)}`}
-                className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
-              >
-                {item.issuerName || "Issuer not named"}
-              </a>
+          <NotificationRow
+            key={item.id}
+            href={`/run/${encodeURIComponent(item.id)}`}
+            title={item.issuerName || "Issuer not named"}
+            trailing={
               <div className="flex items-center gap-2">
                 {item.unread && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />}
                 <StatusBadge set="Run states" state={item.state} live={item.live} />
               </div>
-            </div>
+            }
+          >
             <p className="text-caption text-text-small-strong">
               {pathwayName(item.pathway)}
               {item.timestampLabel ? ` · ${item.timestampLabel}` : ""}
@@ -183,7 +208,7 @@ function NotificationRunSection({
                 {serviceText(item.reason, item.pathway)}
               </p>
             )}
-          </li>
+          </NotificationRow>
         ))}
       </ul>
     </section>
@@ -213,23 +238,21 @@ function ScreenNotificationSection({
       </h3>
       <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
         {items.map((item) => (
-          <li key={item.id} className="cs-ops-row flex-col items-stretch gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <a
-                href={coverageHref(item.issuer)}
-                onClick={() => {
-                  onFollow(item);
-                }}
-                className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
-              >
-                {screenTitle(item)}
-              </a>
-              {!item.read && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />}
-            </div>
+          <NotificationRow
+            key={item.id}
+            href={coverageHref(item.issuer)}
+            title={screenTitle(item)}
+            onClick={() => {
+              onFollow(item);
+            }}
+            trailing={
+              !item.read && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />
+            }
+          >
             {item.at ? (
               <p className="text-caption text-text-small-strong">{stamp(item.at)}</p>
             ) : null}
-          </li>
+          </NotificationRow>
         ))}
       </ul>
     </section>
@@ -497,19 +520,6 @@ export function NotificationsBell({
             </SlideoutMenu.Header>
 
             <SlideoutMenu.Content className="py-4">
-              {signal && (
-                <a
-                  href="/signal"
-                  className="cs-ops-card-accent flex items-center justify-between gap-3 no-underline"
-                >
-                  <span className="flex items-center gap-2.5 text-small font-semibold text-[var(--cs-accent)]">
-                    <Signal01 aria-hidden className="size-4 shrink-0" />
-                    <span>Open Signal unread feed</span>
-                  </span>
-                  <span className="text-caption text-[var(--cs-ink-secondary)]">Market feed</span>
-                </a>
-              )}
-
               {error && (
                 <CleanErrorState
                   title="Could not load run notifications"
@@ -534,6 +544,7 @@ export function NotificationsBell({
               <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
+                !loading &&
                 screensError === null &&
                 screensRead === "done" &&
                 activity &&
@@ -544,7 +555,6 @@ export function NotificationsBell({
                     icon={PlayCircle}
                     title="All caught up"
                     description="No saved-screen alerts, and no active or recently ended runs, are listed right now."
-                    action={{ label: "Open Run activity", href: "/runs" }}
                   />
                 )}
 
@@ -577,13 +587,17 @@ export function NotificationsBell({
               />
             </SlideoutMenu.Content>
 
-            <SlideoutMenu.Footer className="flex items-center justify-between gap-3">
-              <a
-                href="/runs"
-                className="text-small font-semibold text-[var(--cs-accent)] no-underline hover:underline"
-              >
-                Open Run activity
-              </a>
+            <SlideoutMenu.Footer className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <TextLink href="/runs" className="min-h-8">
+                  Open Run activity
+                </TextLink>
+                {signal && (
+                  <TextLink href="/signal" className="min-h-8">
+                    Open Signal
+                  </TextLink>
+                )}
+              </div>
               <Button size="sm" color="secondary" onPress={close}>
                 Close
               </Button>

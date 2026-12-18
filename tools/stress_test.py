@@ -43,6 +43,7 @@ if str(REPO_ROOT) not in sys.path:
 import react_frontend
 from deploy_workflow import library_index
 from deploy_workflow import reference_portfolios as rp
+from deploy_workflow.accounts import invites as account_invites
 from deploy_workflow.accounts import sessions as account_sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os import library_store
@@ -299,18 +300,13 @@ def _seed_accounts(accounts_dir: Path) -> tuple[str, tuple[str, ...], tuple[str,
     tokens: list[str] = []
     try:
         for idx, (name, role, is_writer) in enumerate(specs, start=1):
-            account = account_store.register_reader(
+            account, _ = account_invites.create_account(
                 db,
-                tenant_id="00000000-0000-4000-8000-000000000001",
-                object_id=f"00000000-0000-4000-8000-{idx:012d}",
                 name=name,
                 email=f"stress-{idx}@example.org",
-                given_name=name.split()[0],
-                family_name=name.split()[1],
+                profile_type=role,
                 now=now,
             )
-            if role != "reader":
-                account_store.set_profile_type(db, account.id, role)
             if is_writer:
                 account_store.set_analyst_name_override(db, account.id, name)
             tokens.append(account_sessions.mint_session(db, account.id, now=now))

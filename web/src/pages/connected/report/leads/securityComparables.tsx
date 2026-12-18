@@ -1,6 +1,7 @@
 import { useState } from "react";
-import track from "@/components/chart/DivergingRows.module.css";
 import { ScatterPlot, type ScatterPoint } from "@/components/chart/ScatterPlot";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { cx } from "@/utils/cx";
 import type { OutputEntry, Table } from "../../publishedReport";
@@ -294,6 +295,16 @@ function delta(fields: Fields, source: Fields) {
   return residual !== null && zero(residual) ? bps(written) : null;
 }
 
+function ReferenceDelta({ written, value }: { written: string; value: number }) {
+  const sign = value > 0 ? 1 : value < 0 ? -1 : 0;
+  const text = displayNumber(sign === 1 ? `+${signed(written)}` : written, "bp");
+  const label =
+    sign === 0
+      ? "0 basis points difference from issuer reference"
+      : `Issuer reference ${text.slice(1).replace("bps", " basis points")} ${sign === 1 ? "above" : "below"} comparator`;
+  return <DeltaBadge text={text} sign={sign} tone="none" label={label} />;
+}
+
 const CELL = "border-b border-border-hairline px-2.5 py-2 align-top";
 const NUMBER = "text-right font-mono tabular-nums";
 const NUMBER_COLUMNS = new Set<Column>(MARKET_COLUMNS);
@@ -303,14 +314,12 @@ function ComparableRows({
   issuer,
   columns,
   marks,
-  maximum,
   href,
 }: {
   group: ReturnType<typeof groupRows>[number];
   issuer: Fields | undefined;
   columns: Column[];
   marks: ReadonlyMap<number, number>;
-  maximum: number;
   href: Href;
 }) {
   return (
@@ -352,16 +361,10 @@ function ComparableRows({
               </td>
             ))}
             <td className={cx(CELL, "min-w-28", NUMBER)}>
-              <TextCell text={fields["Δ vs reference"]} />
-              {mark !== undefined && (
-                <div className="mt-1.5" data-comparison-delta={mark}>
-                  <span className={cx("block", track.divergingTrack)} aria-hidden="true">
-                    <i
-                      data-negative={mark < 0 || undefined}
-                      style={{ width: `${String((Math.abs(mark) / maximum) * 50)}%` }}
-                    />
-                  </span>
-                </div>
+              {mark === undefined ? (
+                <TextCell text={fields["Δ vs reference"]} />
+              ) : (
+                <ReferenceDelta written={fields["Δ vs reference"]} value={mark} />
               )}
             </td>
             <td className={CELL}>
@@ -401,13 +404,11 @@ export function Comparables({ data, href }: { data: Comparison; href: Href }) {
     ? groups.flatMap((group) => group.rows.filter(({ fields }) => comparisonBasis(fields, source)))
     : [];
   const marks = new Map<number, number>();
-  let maximum = 1;
   if (source) {
     for (const { line, fields } of rows) {
       const mark = delta(fields, source);
       if (mark === null) continue;
       marks.set(line, mark);
-      maximum = Math.max(maximum, Math.abs(mark));
     }
   }
   return (
@@ -470,7 +471,6 @@ export function Comparables({ data, href }: { data: Comparison; href: Href }) {
                 issuer={issuer}
                 columns={columns}
                 marks={marks}
-                maximum={maximum}
                 href={href}
               />
             ))}

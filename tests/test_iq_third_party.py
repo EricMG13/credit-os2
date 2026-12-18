@@ -229,7 +229,9 @@ DUPLICATES = (
     RefusalCase("duplicate-file", "duplicate", lambda files: add_duplicate(files, "file")),
     field_case("text-is-own-notice", "duplicate", "notice_file", "reference.md"),
     *(
-        RefusalCase(f"{variant}-{field}", "duplicate", partial(alias_text, variant, field))
+        RefusalCase(
+            f"{variant}-{field}", "duplicate", partial(alias_text, variant=variant, field=field)
+        )
         for variant, field in (
             ("case", "file"),
             ("hard-link", "file"),

@@ -60,9 +60,9 @@ PACKAGE_LOGGER = "deploy_workflow.inbox"
 class _RootHandler(logging.FileHandler):
     """The watcher.log handler of one root (the file keeps its old name), on the package logger."""
 
-    def __init__(self, layout: Layout, own: str) -> None:
+    def __init__(self, layout: Layout, name: str, own: str) -> None:
         super().__init__(layout.logs / "watcher.log", encoding="utf-8")
-        self.root, self._own, self._others = layout.root, own, f"{own.rsplit('.', 1)[0]}."
+        self.root, self._own, self._others = layout.root, own, f"{name}."
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -81,7 +81,7 @@ def open_log(layout: Layout, name: str) -> logging.Logger:
     package = logging.getLogger(PACKAGE_LOGGER)
     own = f"{name}.{layout.root}"
     if not any(isinstance(h, _RootHandler) and h.root == layout.root for h in package.handlers):
-        package.addHandler(_RootHandler(layout, own))
+        package.addHandler(_RootHandler(layout, name, own))
     package.setLevel(logging.INFO)
     return logging.getLogger(own)
 
