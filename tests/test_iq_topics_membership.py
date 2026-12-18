@@ -66,8 +66,8 @@ ISSUERS = {
     "id:r": _issuer("id:r", "Example R"),
     "id:s": _issuer("id:s", "Example S"),
     "id:t": _issuer("id:t", "Example T"),
-    "id:u1": _issuer("id:u1", "Shared Name"),
-    "id:u2": _issuer("id:u2", "Shared Name"),
+    "id:u1": _issuer("id:u1", "Example U"),
+    "id:u2": _issuer("id:u2", "Example U"),
 }
 A1 = {"Industry": "Industry A", "Sector": "Sector A1"}
 ROWS = (
@@ -75,7 +75,7 @@ ROWS = (
     _row(3, "Example Q", A1),
     _row(4, "Example Q", {"Industry": "Industry A", "Sector": "Sector A2"}),
     _row(5, "Example R", dict(zip(BICS_HEADERS, ("Bics L1", "Bics L2"), strict=True))),
-    _row(6, "Shared Name", A1),
+    _row(6, "Example U", A1),
 )
 
 
@@ -255,9 +255,10 @@ def test_names_never_match_on_a_folder_name() -> None:
         "id:p", "Other Name", RunRef("Example P", None, None, None, None, "d" * 8, None, "public")
     )
     named = _issuer("id:q", "Example P", _run(name=None, folder="Example P"))
-    got = iq_topics.members({"id:p": issuer, "id:q": named}, _desk(_snap(*ROWS[:1])))
-    assert got.by_topic == {}
-    assert got.unclassified == ()
+    for key, one in (("id:p", issuer), ("id:q", named)):
+        got = iq_topics.members({key: one}, _desk(_snap(*ROWS[:1])))
+        assert got.by_topic == {}
+        assert got.unclassified == ()
 
 
 def test_issuer_name_counts_only_when_a_run_records_a_name() -> None:
