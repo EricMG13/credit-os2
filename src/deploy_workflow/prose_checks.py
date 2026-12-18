@@ -533,6 +533,16 @@ def _tables(text: str) -> list[list[list[str]]]:
     ]
 
 
+def _is_delimiter_row(row: list[str]) -> bool:
+    return bool(row) and all(re.fullmatch(r":?-+:?", c) for c in row)
+
+
+def _data_rows(table: list[list[str]]) -> list[list[str]]:
+    """The rows after the header, without the second row only when it is the delimiter row."""
+    rest = table[1:]
+    return rest[1:] if rest and _is_delimiter_row(rest[0]) else rest
+
+
 def _has_letter_and_digit(value: str) -> bool:
     return any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
 
@@ -545,10 +555,8 @@ def _is_id_header(header: str) -> bool:
 def _register_ids(text: str) -> set[str]:
     ids: set[str] = set()
     for rows in _tables(text):
-        if len(rows) < 3 or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
-            continue
         id_columns = [i for i, h in enumerate(rows[0]) if _is_id_header(h)]
-        for row in rows[2:]:
+        for row in _data_rows(rows):
             ids.update(row[i] for i in id_columns if i < len(row) and _has_letter_and_digit(row[i]))
     return ids
 
@@ -2330,7 +2338,7 @@ def key_figures_issues(text: str, cp1: str) -> tuple[str, ...]:
         issues.append("Key figures: write exactly one table under the heading.")
     held = _figures(cp1)
     for table in tables:
-        for row in table[2:]:
+        for row in _data_rows(table):
             for figure in dict.fromkeys(_figures(row[1] if len(row) > 1 else "")):
                 same = [h for h in held if h.negative == figure.negative]
                 if _fidelity_problem(figure, same) is not None:
@@ -2778,7 +2786,8 @@ def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
             issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
         checked_tables = [table for table in tables if len(table) >= 2]
         headers = [table[0] for table in checked_tables]
-        for index, (header, _, *rows) in enumerate(checked_tables, 1):
+        for index, header in enumerate(headers, 1):
+            rows = _data_rows(checked_tables[index - 1])
             ordinal = f" {index} of {len(headers)}" if headers.count(header) > 1 else ""
             # The retry audit treats ASCII quotes and backticks as permission to drop a value.
             label = re.sub(r'"([^"]*)"', r"“\1”", " | ".join(header))
