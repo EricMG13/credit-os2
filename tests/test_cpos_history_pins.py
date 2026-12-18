@@ -80,16 +80,18 @@ def test_approved_snapshot_mutation_refuses_launch(tmp_path):
 
 def test_26_runs_charge_the_packed_25_and_publish_an_overflow(tmp_path, monkeypatch):
     workspace = tmp_path / "ws"
-    for i in range(1, 27):
+    # Folder names run opposite to the as-of dates (day d is folder prior-(27-d)), so only the
+    # as-of date, not the folder name, puts these runs in chronological order.
+    for day in range(1, 27):
         make_run(
             workspace,
-            f"prior-{i:02d}",
-            as_of=f"2024-12-{i:02d}",
+            f"prior-{27 - day:02d}",
+            as_of=f"2024-12-{day:02d}",
             pathway=PATHWAY,
             answers={
                 "CP-1": handoff("CP-1", "Credit holds.", "- " + "historical qualification " * 500)
             }
-            if i < 26
+            if day < 26
             else {},
         )
     context, folder = snapshot_context(tmp_path)
@@ -105,8 +107,10 @@ def test_26_runs_charge_the_packed_25_and_publish_an_overflow(tmp_path, monkeypa
     launch = cpos_launch.prepare(
         context, folder, workspace / "runs/current", config="opus-medium", cap="20"
     )
+    # The 25 latest by as-of (days 2..26), oldest first: folders prior-25 down to prior-01.
+    # Day 1 (folder prior-26) is the overflow.
     assert [pin.folder for pin in launch.plan.prior_runs] == [
-        f"prior-{i:02d}" for i in range(2, 27)
+        f"prior-{n:02d}" for n in range(25, 0, -1)
     ]
     assert launch.plan.overflow_count == 1
     total, pack_size, without_pack = charged[0]
