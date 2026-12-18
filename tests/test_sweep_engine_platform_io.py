@@ -63,3 +63,36 @@ def test_directory_refused_and_closed(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.undo()
     assert len(opened) == 1
     _assert_closed(opened[0])
+
+
+def test_final_symlink_is_refused(tmp_path: Path) -> None:
+    """ENGINE-Q-004: a final symlink to a regular file is refused on POSIX."""
+    target = tmp_path / "real.bin"
+    target.write_bytes(b"x")
+    link = tmp_path / "link.bin"
+    link.symlink_to(target)
+    with pytest.raises(OSError):
+        platform_io.regular_open(link, os.O_RDONLY)
+
+
+def test_regular_file_still_opens(tmp_path: Path) -> None:
+    target = tmp_path / "real.bin"
+    target.write_bytes(b"payload")
+    fd = platform_io.regular_open(target, os.O_RDONLY)
+    try:
+        assert os.read(fd, 16) == b"payload"
+    finally:
+        os.close(fd)
+
+
+def test_symlink_in_parent_component_is_not_refused(tmp_path: Path) -> None:
+    """O_NOFOLLOW covers only the final component."""
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    (real_dir / "file.bin").write_bytes(b"payload")
+    (tmp_path / "linkdir").symlink_to(real_dir, target_is_directory=True)
+    fd = platform_io.regular_open(tmp_path / "linkdir" / "file.bin", os.O_RDONLY)
+    try:
+        assert os.read(fd, 16) == b"payload"
+    finally:
+        os.close(fd)
