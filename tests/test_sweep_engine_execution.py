@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -67,7 +68,7 @@ def test_failed_cleanup_is_logged_and_the_original_error_is_raised(
         raise OSError("disk full")
 
     def refuse_top(path: str | os.PathLike[str], *args: Any, **kwargs: Any) -> None:
-        if Path(path) == directory:
+        if Path(path).name == directory.name:
             raise PermissionError("denied")
         real_rmdir(path, *args, **kwargs)
 
@@ -79,4 +80,29 @@ def test_failed_cleanup_is_logged_and_the_original_error_is_raised(
     ):
         Execution.create(directory, _pack())
     records = [r for r in caplog.records if r.name == "deploy_vii.execution"]
-    assert any(r.levelno == logging.WARNING and str(directory) in r.getMessage() for r in records)
+    assert any(r.levelno == logging.WARNING and directory.name in r.getMessage() for r in records)
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="platform has no symlink support")
+@pytest.mark.skipif(
+    os.mkdir not in os.supports_dir_fd or not shutil.rmtree.avoids_symlink_attacks,
+    reason="platform lacks dir_fd mkdir/rmtree, so cleanup stays path-based",
+)
+def test_cleanup_follows_the_parent_fd_not_a_swapped_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = tmp_path / "runs"
+    keep = tmp_path / "decoy" / "exec" / "keep.txt"
+    keep.parent.mkdir(parents=True)
+    keep.write_text("outside")
+
+    def swap_then_fail(_path: Path, _raw: bytes) -> None:
+        runs.rename(tmp_path / "runs-moved")
+        runs.symlink_to(tmp_path / "decoy", target_is_directory=True)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(execution, "_atomic_write", swap_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        Execution.create(runs / "exec", _pack())
+    assert keep.exists()
+    assert not (tmp_path / "runs-moved" / "exec").exists()
