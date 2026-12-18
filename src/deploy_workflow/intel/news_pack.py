@@ -53,8 +53,16 @@ _SOURCE_SQL = (
     "ai_epoch, excerpt_epoch FROM sources WHERE id = ?"
 )
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
+_URL_TAIL = r"[^\s<>\"')\]]+"
+_COMMON_TLDS = (
+    "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
+    "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
+)
 _ANY_URL_RE = re.compile(
-    r"(?i)(?:https?://|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://|www\.)[^\s<>\"')\]]+"
+    rf"(?i)(?:https?:[\\/]{{2}}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}:[\\/]{{2}}|www\."
+    rf"|(?<![\w@.:/\\-])//(?=[a-z0-9-]+\.)"
+    rf"|(?<![\w@.:/\\-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:{_COMMON_TLDS})(?=/[^\s/]))"
+    rf"{_URL_TAIL}"
 )
 _PORTAL_HOSTS = "|".join(
     re.escape(h) for h in sorted(_san.APPROVED_PORTAL_HOSTS, key=len, reverse=True)
