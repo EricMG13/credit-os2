@@ -11,7 +11,9 @@ it.each([false, true])("keeps the rendered approval step verbatim (narrow=%s)", 
   render(<Explainer narrow={narrow} onSignIn={() => undefined} onPicture={() => undefined} />);
 
   const step = screen.getByRole(narrow ? "heading" : "button", { name: STEP });
-  expect(step.closest("li")?.querySelector("p")?.textContent).toBe(APPROVAL);
+  // The narrow list puts an actor label (p.step-actor) before the step's description.
+  const description = step.closest("li")?.querySelector("p:not(.step-actor)");
+  expect(description?.textContent).toBe(APPROVAL);
 });
 
 it.each([false, true])(
