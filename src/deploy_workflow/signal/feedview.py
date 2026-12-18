@@ -57,9 +57,10 @@ class Card:
     ai_permitted: bool = True
 
 
+# A literal, so no SQL is built from a value (bandit B608); a test keeps it equal to VENDOR_EMAIL.
 _PAUSED_VENDOR = (
     "s.source_id NOT IN (SELECT id FROM sources"
-    f" WHERE kind = '{VENDOR_EMAIL}' AND state <> 'approved')"
+    " WHERE kind = 'vendor_email' AND state <> 'approved')"
 )
 
 
@@ -425,6 +426,14 @@ _COUNT_SELECT = "SELECT COUNT(*) FROM stories s JOIN sources src ON src.id = s.s
 def _count_matching(db: sqlite3.Connection, conditions: list[str], params: list[object]) -> int:
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     return int(db.execute(_COUNT_SELECT + where, params).fetchone()[0])
+
+
+def issuer_story_count(db: sqlite3.Connection, issuer_id: int, condition: str | None) -> int:
+    """How many stories an issuer holds that meet `condition` (over a story row `s`; None: all)."""
+    conditions = ["s.id IN (SELECT story_id FROM issuer_stories WHERE issuer_id = ?)"]
+    if condition is not None:
+        conditions.append(condition)
+    return _count_matching(db, conditions, [issuer_id])
 
 
 def _lanes_status(db: sqlite3.Connection) -> dict[str, str]:
