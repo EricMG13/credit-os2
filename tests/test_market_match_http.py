@@ -15,13 +15,34 @@ from test_react_frontend_signal import mint_account
 
 from deploy_workflow import rv_book as rvb
 from deploy_workflow.bics_sectors import TabMapping
-from react_frontend import _AppRoutes, _handler
+from react_frontend import _AppRoutes, _SignalReplies, _handler
 from react_frontend.auth_routes import AuthRoutes
 from react_frontend.market import Desk, Snapshot
 from react_frontend.market_match import MATCH_PATH
 
 HOST = "127.0.0.1:8080"
 ORIGIN = f"Origin: http://{HOST}"
+
+
+def _handler_with(desk: Desk, accounts: Path | None, router: AuthRoutes | None) -> _SignalReplies:
+    handler_type = _handler(_AppRoutes(Path("."), b"", {}, {}, None, None, desk))
+    handler = handler_type.__new__(handler_type)
+    handler.accounts, handler.auth_routes = accounts, router
+    handler.server = SimpleNamespace(
+        allowed_hosts={HOST}, advertised_port=8080, origin_scheme="http"
+    )
+    handler.client_address = ("127.0.0.1", 50000)
+    return handler
+
+
+def _send(
+    handler: _SignalReplies, method: str, target: str, headers: tuple[str, ...]
+) -> tuple[int, dict[str, str], bytes]:
+    request = (f"{method} {target} HTTP/1.1", f"Host: {HOST}", *headers, "", "")
+    handler.rfile = BytesIO("\r\n".join(request).encode())
+    handler.wfile = BytesIO()
+    handler.handle_one_request()
+    return parse(handler.wfile.getvalue())
 
 
 def _call(
@@ -31,23 +52,9 @@ def _call(
     *,
     accounts: Path | None = None,
     headers: tuple[str, ...] = (ORIGIN,),
-    path: str = MATCH_PATH,
-    routed: bool = True,
 ) -> tuple[int, dict[str, str], bytes]:
-    handler_type = _handler(_AppRoutes(Path("."), b"", {}, {}, None, None, desk))
-    handler = handler_type.__new__(handler_type)
-    handler.accounts = accounts
-    routes = AuthRoutes(accounts, None, {}) if accounts is not None and routed else None
-    handler.auth_routes = routes
-    handler.server = SimpleNamespace(
-        allowed_hosts={HOST}, advertised_port=8080, origin_scheme="http"
-    )
-    handler.client_address = ("127.0.0.1", 50000)
-    request = (f"{method} {path}{query} HTTP/1.1", f"Host: {HOST}", *headers, "", "")
-    handler.rfile = BytesIO("\r\n".join(request).encode())
-    handler.wfile = BytesIO()
-    handler.handle_one_request()
-    return parse(handler.wfile.getvalue())
+    router = None if accounts is None else AuthRoutes(accounts, None, {})
+    return _send(_handler_with(desk, accounts, router), method, f"{MATCH_PATH}{query}", headers)
 
 
 @pytest.mark.parametrize("freshness", ((False, False), (True, False), (False, True)))
@@ -112,14 +119,12 @@ def test_a_store_without_sign_in_routes_refuses_every_request(
     desk, accounts = Desk(tmp_path), tmp_path / "accounts"
     analyst = mint_account(accounts, "Analyst", "analyst")
     cookie = (f"Cookie: credit_os_session={analyst}",) if signed_in else ()
-    headers = (ORIGIN, *cookie)
-    status, response_headers, raw = _call(
-        desk, path="/", accounts=accounts, routed=False, headers=headers
-    )
+    handler = _handler_with(desk, accounts, None)
+    status, response_headers, raw = _send(handler, "GET", "/", (ORIGIN, *cookie))
     assert status == 401, status
     assert json.loads(raw) == {"error": "sign in first"}
     assert response_headers.get("Referrer-Policy") == "no-referrer"
-    assert _call(desk, path="/")[0] == 200
+    assert _send(_handler_with(desk, None, None), "GET", "/", (ORIGIN,))[0] == 200
 
 
 def _northbridge_book() -> rvb.RvBookRead:
