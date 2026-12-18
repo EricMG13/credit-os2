@@ -294,6 +294,32 @@ describe("the channel list beside a digest", () => {
   });
 });
 
+describe("U21-04 an earlier issue states its sentence once", () => {
+  const SAME =
+    "No rating action reached this digest's sources. The next digest is due on Mon 16 Nov.";
+  const issueRow = (slice: unknown) => {
+    show("/signal/main/digest/weekly-brief", slice);
+    const title = document.querySelector('[data-issue="week-13-nov"]');
+    return within(title?.closest("li") as HTMLElement);
+  };
+  const edit = (summary: string, nothing: string) =>
+    with_("main", (scene) => {
+      const issue = scene.snapshot.digests[0]?.issues[0];
+      if (issue === undefined) throw new Error("main's Weekly brief has an issue");
+      Object.assign(issue, { ai: false, points: [], summary, nothing });
+    });
+
+  it("U21-04 draws a summary identical to its nothing-material line once", () => {
+    expect(issueRow(edit(SAME, SAME)).getAllByText(SAME)).toHaveLength(1);
+  });
+
+  it("U21-04 keeps both lines when they differ", () => {
+    const row = issueRow(edit("5 points from 41 stories", SAME));
+    expect(row.getByText("5 points from 41 stories")).toBeInTheDocument();
+    expect(row.getByText(SAME)).toBeInTheDocument();
+  });
+});
+
 describe("a paused digest (frame 4)", () => {
   it("takes its name as the h1 with a Paused badge, the alert and the AI settings link", () => {
     show("/signal/main/digest/weekly-brief");

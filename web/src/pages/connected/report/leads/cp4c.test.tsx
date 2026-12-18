@@ -266,6 +266,49 @@ it("names the waterfall tones and keeps fixed sections in order", () => {
   expect(recovery.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it("keeps allocation, recovery and plan in order in the module grid and rail", () => {
+  render(recoveryPage(restructuring()));
+  const nav = within(screen.getByRole("list", { name: "On this page" }));
+  const buttons = nav
+    .getAllByRole("button")
+    .filter(({ textContent }) => ["Allocation", "Recovery", "Plan"].includes(textContent.trim()));
+  expect(buttons.map(({ textContent }) => textContent.trim())).toEqual([
+    "Allocation",
+    "Recovery",
+    "Plan",
+  ]);
+  const sections = ["allocation", "class-recovery", "plan-treatment"].map((id) =>
+    document.getElementById(`module-slot-${id}`),
+  );
+  buttons.forEach((button, index) => {
+    fireEvent.click(button);
+    expect(sections[index]).toHaveFocus();
+  });
+
+  const allocation = regionNamed("Value allocation");
+  const recovery = regionNamed("Recovery by class");
+  const plan = regionNamed("Plan treatment");
+  fireEvent.click(within(allocation).getByRole("button", { name: "Table" }));
+  fireEvent.click(within(allocation).getByRole("button", { name: "Expand Value allocation" }));
+  expect(within(allocation).getByRole("cell", { name: "1,000" })).toBeVisible();
+  expect(recovery.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(within(allocation).getByRole("button", { name: "Collapse Value allocation" }));
+  fireEvent.click(within(allocation).getByRole("button", { name: "Figure" }));
+  expect(within(allocation).getByRole("img")).toHaveAccessibleName(/Enterprise value 1,000/);
+
+  // The outer cards participate in the grid, not the nested full-width figure/table tiles.
+  // At desktop widths a dense grid can put the half-width Plan next to Allocation, before Recovery.
+  const allocationCard = allocation.closest("[data-bento-card]");
+  const planCard = plan.closest("[data-bento-card]");
+  const grid = allocationCard?.parentElement;
+  expect(planCard?.parentElement).toBe(grid);
+  const dense = grid?.classList.contains("[grid-auto-flow:row_dense]");
+  const mayBackfill = [allocationCard, planCard].every((card) =>
+    card?.classList.contains("lg:col-span-6"),
+  );
+  expect(dense && mayBackfill).toBe(false);
+});
+
 it("draws recovery and plan without a card for an allocation that is only a gap", () => {
   render(
     recoveryPage(

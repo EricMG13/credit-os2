@@ -167,6 +167,13 @@ def test_outcome(layout, events, exit_code, expected):
     assert outcome(layout, RECORD, exit_code) == expected
 
 
+def test_outcome_after_a_relaunch_that_never_starts_a_module(layout):
+    append_event(layout.runs / "id1", "stopped", reason="checker", module="CP-0")
+    append_event(layout.runs / "id1", "launch_started")
+    status, reason = outcome(layout, RECORD, None)
+    assert (status, reason) == ("interrupted", "the run's process ended without a result")
+
+
 def test_outcome_treats_an_unreadable_event_file_as_no_events(layout):
     (layout.runs / "id1").mkdir()
     (layout.runs / "id1" / "events.jsonl").write_text("{bad\n{bad\n", encoding="utf-8")

@@ -55,7 +55,7 @@ it("offers Expand on paired half-width charts and on detail-revealing cards, and
     expect(region(name)).toHaveClass("col-span-6");
     expect(within(region(name)).getByRole("button", { name: `Expand ${name}` })).toBeVisible();
   }
-  for (const name of ["Rating Averages", "Index Statistics"]) {
+  for (const name of ["Rating medians", "Index Statistics"]) {
     tab(name);
     expect(within(region("Ratings & index")).queryAllByRole("button", expand)).toHaveLength(0);
   }
@@ -76,7 +76,7 @@ it("offers Expand on paired half-width charts and on detail-revealing cards, and
   expect(region("Maturity & liquidity wall")).toHaveClass("col-span-12");
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
   click("Qualitative");
-  expect(region("Structured research grid")).toBeVisible();
+  expect(region("Research passages")).toBeVisible();
   expect(region("Catalyst and decision timeline")).toBeVisible();
   expect(screen.queryAllByRole("button", expand)).toHaveLength(0);
 });
@@ -174,17 +174,16 @@ it("breaks the trend across a missing quarter and preserves or excludes zero by 
   expect(screen.getByText("Q2-24")).toBeVisible();
   change("Transform", "indexed_100");
   expect(await screen.findByText("Base: Q3-24 = 100")).toBeVisible();
-  click("Data Table");
+  click("Table");
   const series = within(screen.getByRole("row", { name: /^Acme / }));
   expect(series.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-    "Net leverage",
     "0.0 Index",
     "–",
     "100.0 Index",
     "200.0 Index",
     "",
   ]);
-  click("Chart");
+  click("Figure");
   change("Anchor period", zero);
   expect(
     await screen.findByText("Acme · Net leverage · Excluded at anchor: explicit zero"),

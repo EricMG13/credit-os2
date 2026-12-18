@@ -24,7 +24,7 @@ export function PageNotFound({ readOnly }: { readOnly: boolean }) {
             Page not found
           </h1>
           <p className="reading-copy text-body text-[var(--cs-ink-secondary)]">
-            This address has no page. The link may be mistyped, or the report may have been renamed.
+            This address has no page.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button href="/">Open the Library</Button>
@@ -58,42 +58,12 @@ export function PageNotFound({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-function hasAsciiControlChar(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-function sanitizeReturnPath(returnTo?: string): string | undefined {
-  if (!returnTo) return undefined;
-  if (!returnTo.startsWith("/") || returnTo.startsWith("//")) return undefined;
-  if (returnTo.includes("\\") || hasAsciiControlChar(returnTo)) return undefined;
-  try {
-    const parsed = new URL(returnTo, "http://localhost");
-    if (parsed.origin !== "http://localhost" || parsed.pathname.startsWith("//")) return undefined;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    // Reject malformed URL paths by failing closed to undefined.
-    return undefined;
-  }
-}
-
-/**
- * Clean-sheet session expiry recovery card directing the user back to `/auth/start` while
- * optionally showing a sanitized local return path in reader guidance.
- */
 export function SessionExpiredRecovery({
-  returnTo,
   local = false,
 }: {
-  returnTo?: string;
   /** Local work-PC mode has no sign-in page: the device signs in on its own, so Reload is the way back. */
   local?: boolean;
 }) {
-  const safeReturn = sanitizeReturnPath(returnTo);
-
   return (
     <section
       aria-labelledby="session-expired-heading"
@@ -112,8 +82,7 @@ export function SessionExpiredRecovery({
         <p className="reading-copy text-small text-[var(--cs-ink-secondary)]">
           {local
             ? "This device signs in automatically. Reload the page to continue."
-            : "Sign in again with your work account to continue where you left off."}
-          {safeReturn && !local ? ` After signing in, return to ${safeReturn}.` : ""}
+            : "Sign in again to continue."}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-3">
           {local ? (
@@ -125,12 +94,7 @@ export function SessionExpiredRecovery({
               Reload
             </Button>
           ) : (
-            <>
-              <Button href="/auth/start">Sign in again</Button>
-              <Button href="/sign-in" color="secondary">
-                Open sign-in page
-              </Button>
-            </>
+            <Button href="/sign-in">Sign in again</Button>
           )}
         </div>
       </div>

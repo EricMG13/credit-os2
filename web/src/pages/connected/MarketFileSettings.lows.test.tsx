@@ -10,6 +10,7 @@ import { MarketFileSettings } from "./MarketFileSettings";
 
 import {
   type Call,
+  confirmClearBinding,
   KESTREL,
   type Reply,
   flush,
@@ -30,7 +31,6 @@ afterEach(() => {
 describe("L1 an action reply is not overwritten by an older poll reply", () => {
   it("keeps the cleared binding when the poll that was in flight lands after the clear", async () => {
     vi.useFakeTimers();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const before = status({ bindings: [KESTREL] }, "running");
     const after = status({ bindings: [] }, "running");
     let release: (reply: Reply) => void = () => undefined;
@@ -46,6 +46,7 @@ describe("L1 an action reply is not overwritten by an older poll reply", () => {
     await flush(5000); // the poll GET is now in flight and held
     expect(gets(calls)).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     await flush(); // the POST reply has landed
     expect(screen.queryByRole("button", { name: /clear binding/i })).toBeNull();
     release({ body: before }); // the stale GET lands last
@@ -110,7 +111,7 @@ describe("L3 a poll error goes when the state becomes idle", () => {
 });
 
 describe("L4 after the poll cap the page says it stopped", () => {
-  it("shows a notice and re-reads again after Refresh status", async () => {
+  it("shows a notice and re-reads from the adjacent OpenFIGI refresh", async () => {
     vi.useFakeTimers();
     const calls = stubFetch(() => ({ body: status({}, "running") }));
     render(<MarketFileSettings />);
@@ -119,7 +120,7 @@ describe("L4 after the poll cap the page says it stopped", () => {
     for (let tick = 0; tick < 1100; tick += 1) await flush(5000);
     expect(screen.getByText(/stopped re-reading/i)).toBeInTheDocument();
     const reached = gets(calls).length;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh OpenFIGI status" }));
     await flush();
     expect(gets(calls)).toHaveLength(reached + 1);
     expect(screen.queryByText(/stopped re-reading/i)).toBeNull();
@@ -128,22 +129,24 @@ describe("L4 after the poll cap the page says it stopped", () => {
 
 describe("L6 and L7 clearing the last binding", () => {
   it("asks with the ruled words", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     stubFetch(() => ({ body: status({ bindings: [KESTREL] }) }));
     render(<MarketFileSettings />);
     fireEvent.click(await screen.findByRole("button", { name: /clear binding for kestrel/i }));
-    expect(confirm).toHaveBeenCalledWith(
-      "Clear the binding for Kestrel Telecom? Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.",
+    const dialog = await screen.findByRole("dialog", {
+      name: "Clear the binding for Kestrel Telecom?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.",
     );
   });
 
   it("still says Binding cleared. when the Bindings section is now empty", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     stubFetch((call) => ({
       body: status({ bindings: call.method === "POST" ? [] : [KESTREL] }),
     }));
     render(<MarketFileSettings />);
     fireEvent.click(await screen.findByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     expect(await screen.findByText("Binding cleared.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Bindings" })).toBeNull();
   });

@@ -13,6 +13,7 @@ from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.context import RunContext
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+from deploy_workflow.handoff_contract import LAYER_AUDIT_MARKER
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
@@ -379,6 +380,32 @@ CP5_HYBRID_BLOCK = (
     "do not list them in `## Sources`, and do not name an audit or its task id anywhere in the "
     "handoff; cite the module handoff or the issuer source itself. This overrides the rule to list "
     "each supplied handoff. " + DECLARED_LIMITATION_RULE
+)
+CP5_LAYER_AUDIT_TEXT = (
+    f"{LAYER_AUDIT_MARKER}.\n\n"
+    "Audit all supplied handoffs for this layer together against the method below and the "
+    "supplied sources. Check each module on its own and check claims across modules within "
+    "the layer. Respect each module's register and phase exclusions. Do not flag a register, "
+    "phase or heading that was outside that module's scope. Skip checks that require an "
+    "unavailable handoff, file, research result, web lookup or tool. Flag claims the supplied "
+    "evidence does not support at the severity the method gives them. Use `Major` for Material.\n\n"
+    "This audit contract replaces the six-heading handoff format and all other output rules. "
+    "Write only `### Audit findings` and the following table, with no preamble or front matter. "
+    "Put any supporting arithmetic in the Finding cell.\n\n"
+    "| # | Module | Severity | Finding | Quoted text |\n"
+    "| --- | --- | --- | --- | --- |\n\n"
+    "In Module, write the exact audited module ID from the supplied handoffs. Use `Critical`, "
+    "`Major` or `Minor` for Severity. In Quoted text, copy the passage from that named module's "
+    "handoff verbatim, in whole words and figures with their signs, units and brackets. "
+    "Write `\\|` for a literal pipe and `...` for a gap. Every finding requires quoted text. "
+    "With no finding, write no row under the header. " + DECLARED_LIMITATION_RULE
+)
+CP5_LAYER_HYBRID_BLOCK = (
+    "The layer-end audits (`CP-5QL1` through `CP-5QL4`) are working notes supplied beside "
+    "the handoffs. Read them and judge across layers. Do not repeat findings already captured "
+    "in the layer audits. Do not name audit task IDs in the handoff or list audits in "
+    "`## Sources`. Cite the module handoff or issuer source itself. This overrides the rule "
+    "to list each supplied handoff. " + DECLARED_LIMITATION_RULE
 )
 # CP-2A only. Its two methods disagree on who sets the stress sizes; run tdg-forecast-005 followed
 # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is

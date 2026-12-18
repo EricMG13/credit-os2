@@ -7,6 +7,8 @@ import { SPRING } from "@/motion/tokens";
 import { serviceText } from "../api";
 import { appliedChipItems, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import { isCompletenessFlag, type FilterSet } from "./FilterDrawerTabs";
+import { compactPeriodLabel } from "./trendsHelpers";
+import { ALL_COVERAGE, NO_REC_REFERENCE } from "./workbenchApi";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
@@ -20,8 +22,8 @@ export type Selection = {
   filters: FilterSet;
 };
 export const DEFAULT_SELECTION: Selection = {
-  scope: { label: "All Coverage", selector: { kind: "all" } },
-  reference: { label: "None", selector: { kind: "none" } },
+  scope: { label: "All Coverage", selector: ALL_COVERAGE },
+  reference: { label: "None", selector: NO_REC_REFERENCE },
   period: { label: "Latest", selector: { kind: "latest" } },
   filters: NO_FILTERS,
 };
@@ -89,9 +91,8 @@ function referenceChoices(meta: MetaPayload): Choice<RecRefSelector>[] {
   }
   return options.concat(watchlistChoices(meta.watchlists));
 }
-function periodChoice(key: string): Choice<PeriodSelector> {
-  const label = key.replace(/^(FY|FQ|LTM|9M|H1|H2|YTD|PYTD|PF):(\d{4})-Q([1-4])$/, "Q$3 $2 · $1");
-  return { label, selector: { kind: "group", key } };
+function periodChoice(key: string, periods: readonly string[]): Choice<PeriodSelector> {
+  return { label: compactPeriodLabel(key, periods), selector: { kind: "group", key } };
 }
 const isLeaf = (n: FilterNode) => n.op === "eq" || n.op === "in" || n.op === "between";
 function filtersFromNode(node: FilterNode): FilterSet {
@@ -124,8 +125,11 @@ function filtersFromNode(node: FilterNode): FilterSet {
 }
 export const selectorKey = (selector: ScopeSelector | RecRefSelector) =>
   JSON.stringify(Object.entries(selector).sort(([a], [b]) => a.localeCompare(b)));
-function savedPeriodChoice(period: SavedViewV2["period"]): Choice<PeriodSelector> {
-  if (period.mode === "group") return periodChoice(period.groupId);
+function savedPeriodChoice(
+  period: SavedViewV2["period"],
+  periods: readonly string[],
+): Choice<PeriodSelector> {
+  if (period.mode === "group") return periodChoice(period.groupId, periods);
   if (period.mode === "latest") return DEFAULT_SELECTION.period;
   const { start, end } = period;
   return { label: `${start} – ${end}`, selector: { kind: "range", start, end } };
@@ -144,7 +148,7 @@ export function selectionFromSavedView(view: SavedViewV2, meta: MetaPayload): Se
   return {
     scope: pick(scopeChoices(meta), selector, DEFAULT_SELECTION.scope),
     reference: pick(referenceChoices(meta), recommendationReference, DEFAULT_SELECTION.reference),
-    period: savedPeriodChoice(period),
+    period: savedPeriodChoice(period, meta.periods),
     filters: filtersFromNode(view.filter),
   };
 }
@@ -194,11 +198,12 @@ export function ScopeBar({
   const changeFilters = (filters: FilterSet) => {
     onChange({ ...selection, filters });
   };
+  const chipPrefix = { scope: "Scope · ", reference: "Recommendation reference · ", period: "" };
   const active = (["scope", "reference", "period"] as const)
     .filter((key) => selection[key].selector.kind !== DEFAULT_SELECTION[key].selector.kind)
     .map((key) => ({
       key,
-      label: serviceText(selection[key].label),
+      label: serviceText(chipPrefix[key] + selection[key].label),
       onRemove: () => {
         onChange({ ...selection, [key]: DEFAULT_SELECTION[key] });
       },
@@ -249,10 +254,7 @@ export function ScopeBar({
           ))}
         </nav>
         <div className="flex flex-wrap items-center gap-3">
-          <span
-            role="status"
-            className="rounded-ds-xs border border-border-subtle bg-surface-subtle px-2 py-1 text-caption text-text-small-strong"
-          >
+          <span role="status" className="text-caption text-text-small-strong">
             {meta.rvLoaded ? "RV book loaded" : "RV book not loaded"}
           </span>
           {toolbarExtra}
@@ -270,7 +272,7 @@ export function ScopeBar({
           {choose("reference", "Recommendation reference", referenceChoices(meta))}
           {choose("period", "Period", [
             DEFAULT_SELECTION.period,
-            ...meta.periods.map(periodChoice),
+            ...meta.periods.map((key) => periodChoice(key, meta.periods)),
           ])}
         </div>
         <RemovableChips

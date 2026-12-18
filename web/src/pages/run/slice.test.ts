@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { readSlice } from "./slice";
+import { readSlice, withoutRunPricing } from "./slice";
 
 type Node = Record<string | number, unknown>;
 const fixture = JSON.parse(
@@ -29,6 +29,12 @@ const reason = (source: unknown): string => {
   const r = readSlice(source);
   return r.kind === "invalid" ? r.reason : `not invalid: ${r.kind}`;
 };
+
+it("keeps issuer evidence in saved prose and removes provider pricing and spend", () => {
+  const explanation = "The filing did not list bond prices.";
+  const saved = `The model price was unavailable. ${explanation} USD 3.10 spent.`;
+  expect(withoutRunPricing(saved)).toBe(explanation);
+});
 
 describe("committed fixture", () => {
   it("reads as ok with its seven drafts in order", () => {

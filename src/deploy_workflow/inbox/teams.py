@@ -17,12 +17,18 @@ sent. The launcher's child processes do not inherit the webhook (``runs.child_en
 
 Cards (docs/design/teams-cards): a run started, its report is ready, it stopped before
 publishing, and a summary of the day's runs. The scheduler calls ``Notifier.tick`` once per poll,
-outside its lock. Each run's last posted stage is kept in ``_engine/teams.json``, so a
-restart posts nothing twice; the first poll with no such file records every run it finds without
-posting, so switching the sender on never replays history (a summary due at that moment is not
-posted either). A post that fails is retried each minute: a run's card for two hours after its
-event, the summary until its window closes; then it is dropped with a log line. If the ledger
-cannot be saved after a post, that card is posted again after a restart.
+outside its lock. The ledger in ``_engine/teams.json`` records each run's last handled stage.
+The first poll without a usable ledger records existing stages and any current summary slot
+without sending cards. Later polls record a stage when its webhook post succeeds or its card is
+dropped because it expired or could not be built. Check the Teams channel to confirm receipt. A
+slow webhook reply can trigger a retry even if Teams accepted the first post. A restart can also
+retry a stage whose ledger update could not be saved. See
+``docs/rulings/2026-11-16-teams-run-cards.md``.
+
+The sender logs a failed webhook attempt and makes it eligible for retry one minute after that
+poll's timestamp. If a poll finds a pending run card with a readable event time more than two
+hours old, it drops the card and logs a warning. Summary retries stop when the window closes,
+with no separate log for a missed window.
 
 ``tick`` never raises (documented fail-open: the cards are display, and the poll that starts and
 files runs must go on): any failure is logged and the card is retried or dropped.
@@ -69,6 +75,7 @@ FINISHED_SHOWN = 5  # the summary lists this many finished runs, then counts the
 # Teams refuses a card of about 25 KB, and a summary row is about 1.6 KB.
 _ROWS_SHOWN: Mapping[str, int] = {"stopped": 5, "running": 5, "queued": 3}
 _CARD_BYTES = 23_000
+_LEAD_CHARS = 1_500  # the longest finished-card lead drawn
 
 _SLOT_MINUTES = 30
 _SATURDAY = 5  # datetime.weekday()
@@ -489,10 +496,17 @@ def finished_card(record: Record, link: Links, done: tuple[int, int], lead: str)
     modules: tuple[IconName, str, str] = ("layers", "Modules", f"{done[0]}/{done[1]} modules")
     meta = [*_who_when(record, record.ended_at), modules]
     body = [_title(_issuer(record), _pathway(record), _pill("finished")), *_meta(meta)]
-    if lead:
-        body.append(_callout(lead, _BLUE))
     speak = f"Credit OS. The report for {_issuer(record)} is ready."
-    return _card("finished", body, ("Open report", link.to("report", record.id)), link, speak)
+    primary = ("Open report", link.to("report", record.id))
+    card = _card("finished", body, primary, link, speak)
+    if lead:
+        # The lead is model-written and unbounded: cut it, and leave it out if the card would
+        # still pass _CARD_BYTES, since a refused card is retried and holds back every other card.
+        shown = lead if len(lead) <= _LEAD_CHARS else lead[: _LEAD_CHARS - 1].rstrip() + "…"
+        trial = _card("finished", [*body, _callout(shown, _BLUE)], primary, link, speak)
+        if _posted_bytes(trial) <= _CARD_BYTES:
+            card = trial
+    return card
 
 
 def stopped_card(record: Record, link: Links, done: tuple[int, int]) -> Card:

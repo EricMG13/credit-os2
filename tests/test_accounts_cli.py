@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import getpass
-import os
 import sqlite3
-import subprocess
-import sys
-import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,62 +10,14 @@ import pytest
 from account_fixtures import make_account
 
 from deploy_workflow.accounts import cli, store
-from deploy_workflow.accounts.passcodes import set_passcode
 
 AN = "Kestrel-Quarry-Mollusk"
-NEEDS_TERMINAL = "error: a passcode is read only at a terminal prompt; nothing was set\n"
-NO_ARGUMENT = (
-    "error: a passcode is never taken as an argument; run the command without it and type the"
-    " passcode at the prompt\n"
-)
 NO_FOLDER = "error: name the account store's folder with --accounts-dir or CREDIT_OS_ACCOUNTS_DIR\n"
-
-
-class Tty:
-    def __init__(self, tty: bool) -> None:
-        self._tty = tty
-
-    def isatty(self) -> bool:
-        return self._tty
-
-
-class Script:
-    """Stands in for the terminal: records prompts, returns queued entries."""
-
-    def __init__(
-        self, entries: list[str | BaseException | type[BaseException]], warn: bool = False
-    ) -> None:
-        self.entries = list(entries)
-        self.prompts: list[str] = []
-        self.warn = warn
-
-    def __call__(self, prompt: str = "", stream: object = None) -> str:
-        self.prompts.append(prompt)
-        if self.warn:
-            warnings.warn("echoed", getpass.GetPassWarning, stacklevel=2)
-        entry = self.entries.pop(0)
-        if isinstance(entry, type | BaseException):
-            raise entry
-        return entry
 
 
 @pytest.fixture
 def d(tmp_path: Path) -> Path:
     return tmp_path / "accounts"
-
-
-def terminal(monkeypatch: pytest.MonkeyPatch, script: Script, tty: bool = True) -> Script:
-    monkeypatch.setattr(getpass, "getpass", script)
-    monkeypatch.setattr(sys, "stdin", Tty(tty))
-    return script
-
-
-def passcode_rows(d: Path) -> int:
-    db = store.open_db(d)
-    try:
-        return int(db.execute("SELECT COUNT(*) FROM passcodes").fetchone()[0])
-    finally:
-        db.close()
 
 
 def run(d: Path, *args: str) -> int:
@@ -88,91 +35,6 @@ def seed(d: Path) -> None:
     store.disable_account(db, 2)
     store.set_profile_type(db, 2, "admin")
     db.close()
-
-
-def test_set_ok(d, monkeypatch, capsys):
-    s = terminal(monkeypatch, Script([AN, AN]))
-    assert run(d, "passcode", "set", "analyst") == 0
-    out = capsys.readouterr()
-    assert (out.out, out.err) == ("analyst passcode set\n", "")
-    assert s.prompts == ["New analyst passcode: ", "Repeat the analyst passcode: "]
-    assert passcode_rows(d) == 1
-
-
-def test_set_differ(d, monkeypatch, capsys):
-    terminal(monkeypatch, Script([AN, "Kestrel-Quarry-Mollusc"]))
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == "error: the two entries differ; nothing was set\n"
-    assert passcode_rows(d) == 0
-
-
-def test_set_short(d, monkeypatch, capsys):
-    terminal(monkeypatch, Script(["Kestrel-Qua", "Kestrel-Qua"]))
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == "error: a passcode needs at least 12 characters\n"
-    assert passcode_rows(d) == 0
-
-
-def test_set_admin_same_as_analyst(d, monkeypatch, capsys):
-    db = store.open_db(d)
-    set_passcode(db, "analyst", passcode=AN, now=datetime(2026, 11, 26, 8, 0, tzinfo=UTC))
-    db.close()
-    terminal(monkeypatch, Script([AN, AN]))
-    assert run(d, "passcode", "set", "admin") == 2
-    assert capsys.readouterr().err == "error: the analyst and admin passcodes must differ\n"
-    db = store.open_db(d)
-    assert (
-        db.execute("SELECT COUNT(*) FROM passcodes WHERE profile_type='admin'").fetchone()[0] == 0
-    )
-    db.close()
-
-
-def test_passcode_argument_refused(d, monkeypatch, capsys):
-    s = terminal(monkeypatch, Script([AN, AN]))
-    assert run(d, "passcode", "set", "analyst", AN) == 2
-    out = capsys.readouterr()
-    assert out.err == NO_ARGUMENT
-    assert "Kestrel" not in out.out + out.err
-    assert s.prompts == []
-    assert passcode_rows(d) == 0
-
-
-def test_not_a_terminal(d, monkeypatch, capsys):
-    s = terminal(monkeypatch, Script([AN, AN]), tty=False)
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == NEEDS_TERMINAL
-    assert s.prompts == []
-    assert passcode_rows(d) == 0
-
-
-def test_pipe_subprocess(d):
-    result = subprocess.run(
-        [sys.executable, "-m", "deploy_workflow.accounts", "passcode", "set", "analyst"],
-        input=f"{AN}\n{AN}\n".encode(),
-        capture_output=True,
-        env={**os.environ, "CREDIT_OS_ACCOUNTS_DIR": str(d)},
-        start_new_session=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 2
-    assert b"a passcode is read only at a terminal prompt" in result.stderr
-    assert b"Kestrel" not in result.stdout + result.stderr
-    assert passcode_rows(d) == 0
-
-
-def test_getpass_warning(d, monkeypatch, capsys):
-    terminal(monkeypatch, Script([AN], warn=True))
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == NEEDS_TERMINAL
-    assert passcode_rows(d) == 0
-
-
-def test_eof(d, monkeypatch, capsys):
-    terminal(monkeypatch, Script([EOFError]))
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == "error: no passcode was entered; nothing was set\n"
-    assert passcode_rows(d) == 0
 
 
 def test_folder_resolution(tmp_path, capsys):
@@ -282,15 +144,6 @@ def test_usage_error_never_repeats_input(d, capsys, tail):
     assert out.err.splitlines()[-1] == NOT_UNDERSTOOD
 
 
-def test_closed_stdin(d, monkeypatch, capsys):
-    s = Script([AN, AN])
-    monkeypatch.setattr(getpass, "getpass", s)
-    monkeypatch.setattr(sys, "stdin", None)
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == NEEDS_TERMINAL
-    assert s.prompts == []
-
-
 def test_empty_flag_refused(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["--accounts-dir", "", "accounts", "list"], environ={}) == 2
@@ -308,19 +161,6 @@ def test_relative_folder_refused(tmp_path, monkeypatch, capsys):
     assert cli.main(["accounts", "list"], environ={"CREDIT_OS_ACCOUNTS_DIR": "rel"}) == 2
     assert capsys.readouterr().err == RELATIVE
     assert list(tmp_path.iterdir()) == []
-
-
-@pytest.mark.parametrize("where", [0, 1])
-def test_undecodable_input(d, monkeypatch, capsys, where):
-    bad = UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "invalid continuation byte")
-    entries: list = [AN, bad] if where else [bad]
-    s = terminal(monkeypatch, Script(entries))
-    assert run(d, "passcode", "set", "analyst") == 2
-    assert capsys.readouterr().err == (
-        "error: the passcode could not be read as text; nothing was set\n"
-    )
-    assert len(s.prompts) == where + 1
-    assert passcode_rows(d) == 0
 
 
 @pytest.mark.parametrize("flag", ["--acc", "--acc={d}"])
@@ -373,18 +213,10 @@ def test_extra_word_after_accounts_command_is_not_called_a_passcode(d, capsys):
     assert err.splitlines()[-1] == NOT_UNDERSTOOD
 
 
-def test_extra_word_after_passcode_command_still_says_so(d, capsys):
-    assert run(d, "passcode", "set", "analyst", "x") == 2
-    assert capsys.readouterr().err == NO_ARGUMENT
-
-
-def test_accounts_dir_after_the_subcommand(d, capsys, monkeypatch):
+def test_accounts_dir_after_the_subcommand(d, capsys):
     seed(d)
     assert cli.main(["accounts", "list", "--accounts-dir", str(d)], environ={}) == 0
     assert capsys.readouterr().out.startswith("1\tA. Kovac")
-    terminal(monkeypatch, Script([AN, AN]))
-    assert cli.main(["passcode", "set", "analyst", "--accounts-dir", str(d)], environ={}) == 0
-    assert passcode_rows(d) == 1
 
 
 def test_accounts_dir_later_one_wins(tmp_path, capsys):
@@ -416,7 +248,7 @@ def test_enable(d, capsys):
 
 def test_cli_docstring_names_every_command():
     doc = cli.__doc__ or ""
-    for command in ("passcode set", "accounts list", "disable", "enable", "type", "analyst-name"):
+    for command in ("accounts list", "disable", "enable", "type", "analyst-name", "invite-admin"):
         assert command in doc
 
 
@@ -435,8 +267,3 @@ def test_accounts_dir_between_group_and_action_rightmost_wins(d, tmp_path, capsy
     assert not other.exists()
     argv = ["accounts", "--accounts-dir", str(other), "--accounts-dir", str(d), "list"]
     assert cli.main(argv, environ={}) == 0
-
-
-def test_passcode_accounts_dir_between_group_and_action(d, capsys):
-    assert cli.main(["passcode", "--accounts-dir", str(d), "set", "analyst"], environ={}) == 2
-    assert capsys.readouterr().err.strip() == cli._NEEDS_TERMINAL

@@ -48,22 +48,19 @@ describe("a 401 with sign-in on", () => {
     serve();
     render(<ConnectedApp path={path} mode="live" signIn />);
     expect(await screen.findByRole("heading", ENDED)).toBeVisible();
-    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
-      "href",
-      "/auth/start",
-    );
+    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/sign-in");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
 
-  it.each(PAGES)("%s in local work-PC mode offers Reload, no link to /auth/start", async (path) => {
+  it.each(PAGES)("%s in local work-PC mode offers Reload, no link to /sign-in", async (path) => {
     serve({ local: true });
     render(<ConnectedApp path={path} mode="live" signIn />);
     expect(await screen.findByRole("heading", ENDED)).toBeVisible();
     expect(await screen.findByRole("button", { name: "Reload" })).toBeVisible();
     expect(screen.getByText(/signs in automatically/)).toBeVisible();
     expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
-    expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
+    expect(document.querySelector('a[href="/sign-in"]')).toBeNull();
     expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
 });
@@ -139,5 +136,19 @@ describe("the 401 watch (T0.4 R1, R2)", () => {
     watchSessionEnd();
     await Promise.all([globalThis.fetch("/connected/a"), globalThis.fetch("/connected/b")]);
     expect(sessionEndedStore.local()).toBe(true);
+  });
+});
+
+describe("U12-R01 session recovery stands alone", () => {
+  it.each([
+    ["hosted", {}],
+    ["local work-PC", { local: true }],
+  ])("%s 401 on /runs draws no Start run beside the recovery", async (_mode, answer) => {
+    serve(answer);
+    render(<ConnectedApp path="/runs" mode="live" signIn />);
+    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
+    expect(screen.queryAllByRole("link", { name: /Start run/ })).toHaveLength(0);
+    expect(document.querySelector('a[href="/start"]')).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
   });
 });

@@ -1,8 +1,11 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Block, NewsPackEvidence, PublishedRun, Section, Snapshot } from "../publishedReport";
 import { buildReportView } from "../reportView";
 import { EVENT_HEADERS } from "../visuals/EventLane";
+import { sectionsOf } from "./leads/markdown.fixture";
 import { ReportNews } from "./News";
 import { PublishedTraceProvider } from "./PublishedTrace";
 
@@ -36,6 +39,7 @@ function buildNewsFixture({
   keyFindings = ["1. Refinancing eased near-term liquidity."],
   limitations = ["Coverage was limited to disclosed filings."],
   requestText,
+  sectionsOverride,
 }: {
   newsPack?: NewsPackEvidence | null;
   coverageRows?: string[][];
@@ -43,8 +47,9 @@ function buildNewsFixture({
   keyFindings?: string[];
   limitations?: string[];
   requestText?: string;
+  sectionsOverride?: Section[];
 } = {}) {
-  const sections: Section[] = [
+  const sections: Section[] = sectionsOverride ?? [
     ...(requestText ? [sec("Request", 2, 1, [textBlock(2, requestText)])] : []),
     sec("Findings", 2, 5),
     sec("Bottom line", 3, 6, [textBlock(7, "Liquidity improved after refinancing.")]),
@@ -266,4 +271,105 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     ).toBeVisible();
     expect(findings.queryByRole("button", { name: /Read more|Show less/i })).toBeNull();
   });
+});
+
+// U17-05 answer key (frozen; the fixer may not edit these cases). The synthetic proof handoff
+// proof/handoffs/CP-NEWS.md is the news-pack-omitted publication; buildNewsFixture() is the
+// populated one.
+const OMITTED_PROOF = resolve(__dirname, "../../../../../proof/handoffs/CP-NEWS.md");
+
+function renderNews(fixture: ReturnType<typeof buildNewsFixture>) {
+  return render(
+    <PublishedTraceProvider
+      route="news"
+      snapshot={fixture.snapshot}
+      folder={fixture.run.folder}
+      pathway={fixture.run.pathway}
+      entries={fixture.view.entries}
+    >
+      <ReportNews run={fixture.run} view={fixture.view} />
+    </PublishedTraceProvider>,
+  );
+}
+
+function omittedPack() {
+  return buildNewsFixture({
+    newsPack: null,
+    sectionsOverride: sectionsOf(readFileSync(OMITTED_PROOF, "utf8")),
+  });
+}
+
+describe("U17-05 News page", () => {
+  it("U17-05 states the freeze date once in the populated header, not again as a timeline kicker", () => {
+    const { container } = renderNews(buildNewsFixture());
+    expect(within(container).queryAllByText(/(?:Frozen as of|through) 8 Dec 2026/)).toHaveLength(1);
+    expect(within(container).getAllByText("Trailing 1Y")).toHaveLength(1);
+  });
+
+  it("U17-05 offers one canonical calendar link on a populated page", () => {
+    const { container } = renderNews(buildNewsFixture());
+    expect(within(container).getAllByRole("link", { name: /calendar/i })).toHaveLength(1);
+  });
+
+  it("U17-05 keeps past dated events and forward catalysts in separate places on a populated page", () => {
+    const { container } = renderNews(buildNewsFixture());
+    const past = within(container).getByRole("grid", { name: "Credit event timeline" });
+    const forward = within(container).getByRole("list", { name: "Forward news catalysts" });
+    expect(within(past).getByText("Closed revolver extension")).toBeVisible();
+    expect(within(past).queryByText("Refinancing milestone")).toBeNull();
+    expect(within(forward).getByText("Refinancing milestone")).toBeVisible();
+    expect(within(forward).queryByText("Closed revolver extension")).toBeNull();
+  });
+
+  it("U17-05 does not draw separate timeline and catalyst boxes for a news-pack-omitted run", () => {
+    const { container } = renderNews(omittedPack());
+    expect(within(container).queryAllByText(/Not supplied: no dated/)).toHaveLength(0);
+    const empty =
+      within(container).queryAllByText("Credit event timeline").length +
+      within(container).queryAllByText("Forward catalysts").length;
+    expect(empty).toBeLessThanOrEqual(1);
+  });
+
+  it("U17-05 offers one calendar link on a news-pack-omitted run and keeps the authored bottom line once", () => {
+    const { container } = renderNews(omittedPack());
+    expect(within(container).getAllByRole("link", { name: /calendar/i })).toHaveLength(1);
+    expect(
+      within(container).getAllByText(
+        "No news pack or public web items were supplied for this synthetic run.",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("U17-05 explains a missing news module once, not in both a description and a limitation", () => {
+    const { run, view } = buildNewsFixture();
+    const { container } = render(
+      <ReportNews run={{ ...run, pathway: "custom" }} view={{ ...view, entries: [] }} />,
+    );
+    expect(within(container).getByText("Issuer news was not included in this run")).toBeVisible();
+    expect(within(container).queryAllByText(/news pack/i).length).toBeLessThanOrEqual(1);
+  });
+
+  it("U17-05 keeps an unreadable supplied pack distinct from an omitted one, with its Evidence link", () => {
+    const { run, view } = buildNewsFixture();
+    const entries = view.entries.map((entry) => ({
+      ...entry,
+      output: { ...entry.output, parseError: "unreadable" },
+    }));
+    const { container } = render(<ReportNews run={run} view={{ ...view, entries }} />);
+    expect(within(container).getByText(/could not be read into sections/)).toBeVisible();
+    expect(within(container).queryByText("Issuer news was not included in this run")).toBeNull();
+    expect(within(container).getByRole("link", { name: "Open Evidence" })).toBeVisible();
+  });
+});
+
+it("U17-05 keeps an authored qualification that follows 'Not supplied: no dated'", () => {
+  const reason = "the approved pack was withheld under the vendor licence";
+  const md = readFileSync(OMITTED_PROOF, "utf8").replace(
+    /\| Not supplied: no dated events (?=\|)/gu,
+    `| Not supplied: no dated events; ${reason} `,
+  );
+  const { container } = renderNews(
+    buildNewsFixture({ newsPack: null, sectionsOverride: sectionsOf(md) }),
+  );
+  expect(within(container).getAllByText(new RegExp(reason, "u")).length).toBeGreaterThanOrEqual(1);
 });

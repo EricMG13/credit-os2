@@ -73,13 +73,23 @@ def run_selector(path: str, runs: list[sqlite3.Row], selected: str, blocked: boo
         for row in runs
     )
     progress = "Run progress · launch rejected" if blocked else "Run progress"
+    known = any(row["id"] == selected for row in runs)
+    link = address(path, run=selected)
+    refresh = f'<a class="button subtle" href="{link}">Refresh</a>' if known else ""
     return f"""<form method="get" action="{path}" class="selector">
 <label for="run">Run</label>
 <select name="run" id="run">{options}</select>
 <button type="submit">View run</button>
-<a class="button subtle" href="{address(path, run=selected)}">Refresh</a>
+{refresh}
 <a id="progress-link" class="button subtle" href="#progress-title">{progress}</a>
 </form>"""
+
+
+def summary_text(payload: dict[str, Any]) -> str:
+    """The recorded summary, choice or action, or a plain line instead of raw JSON."""
+    if payload.get("summary") or payload.get("choice") or payload.get("action"):
+        return decision_summary(payload)
+    return "No summary recorded"
 
 
 def decision_row(path: str, run: str, item: dict[str, Any], selected: str) -> str:
@@ -88,7 +98,7 @@ def decision_row(path: str, run: str, item: dict[str, Any], selected: str) -> st
     return f"""<li>
 <a class="decision" href="{address(path, run=run, decision=ident)}#detail"{status}>
 <span class="decision-id">{escape(ident)}</span>
-<span>{escape(decision_summary(item["payload"]))}</span>
+<span>{escape(summary_text(item["payload"]))}</span>
 <span class="arrow" aria-hidden="true">›</span>
 </a></li>"""
 
@@ -148,7 +158,7 @@ def decision_details(path: str, run: str, item: dict[str, Any] | None) -> str:
     return f"""<aside id="detail" class="panel">
 <h2>Decision details</h2>
 <div class="detail-id"><b>{escape(ident)}</b> <span>Revision {item["revision"]}</span></div>
-<p>{escape(decision_summary(payload))}</p>
+<p>{escape(summary_text(payload))}</p>
 <dl class="context">{context}</dl>
 {current}
 <h3>Reply to the coordinator</h3>
@@ -209,8 +219,9 @@ def worker_row(attempt: dict[str, Any], activity: dict[str, Any], status: str) -
     client = "Claude Code · " if "claude-start" in timing else ""
     settled = attempt["settled"]
     settlement = "Settlement unrecorded" if settled is None else f"{settled} settled"
+    lane_mark = ' class="lane-timed-out"' if status == "Timed out" else ""
     return f"""<li class="worker-lane">
-<div class="lane-heading"><h4>{escape(ident)}</h4><b>{status}</b></div>
+<div class="lane-heading"><h4>{escape(ident)}</h4><b{lane_mark}>{status}</b></div>
 <p>{escape(summary)}</p>
 <div class="lane-details"><span>{client}{escape(route)}</span><span>{age}</span>
 <span>Revision {attempt["revision"]} · {attempt["reserved"]} reserved · {settlement}</span>
@@ -264,19 +275,21 @@ def timeline(activity: dict[str, Any]) -> str:
 
 
 def progress_panel(path: str, report: dict[str, Any], activity: dict[str, Any]) -> str:
-    labels = ("Active", "Awaiting verification", "Verified", "Failed", "Superseded")
+    labels = ("Active", "Awaiting verification", "Verified", "Failed", "Timed out", "Superseded")
     stages = {
         attempt["id"]: stage(attempt, activity, report["revision"])
         for attempt in report["attempts"]
     }
     totals = dict.fromkeys(labels, 0)
     for label in stages.values():
-        totals["Failed" if label == "Timed out" else label] += 1
+        totals[label] += 1
     counts = "".join(f"<div><dt>{key}</dt><dd>{value}</dd></div>" for key, value in totals.items())
     source = address(path, run=report["run"])
+    loaded = datetime.now(UTC).strftime("%H:%M")
     return f"""<section class="workers" aria-labelledby="progress-title">
 <div class="progress-title">
-<h2 id="progress-title">Run progress</h2><span id="refresh-status">Updates every 10 seconds</span>
+<h2 id="progress-title">Run progress</h2>
+<span id="refresh-status" data-loaded="{loaded}">Updates every 10 seconds</span>
 </div>
 <div id="run-progress" data-refresh="{source}">
 {launch_notice(unresolved_launch(activity, report["revision"]))}
@@ -292,6 +305,8 @@ def progress_panel(path: str, report: dict[str, Any], activity: dict[str, Any]) 
 def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str, Any]) -> str:
     selected = next((item for item in report["decisions"] if item["id"] == chosen), None)
     spend = report["project_spend"]
+    loaded = stamp(int(datetime.now(UTC).timestamp()))
+    note = f"Loaded {loaded}. Progress updates do not refresh this list; use Refresh."
     return f"""<dl class="run-meta">
 <div><dt>Status</dt><dd id="run-state">
 {escape(report["state"]).title()} · Revision {report["revision"]}</dd></div>
@@ -300,7 +315,9 @@ def show_run(path: str, report: dict[str, Any], chosen: str, activity: dict[str,
 <div><dt>Project spend</dt><dd>{spend["spent"]} spent · {spend["reserved"]} reserved</dd></div>
 </dl>
 <div class="dashboard">
-<section><h2>Decision queue</h2>{decision_queue(path, report, chosen)}</section>
+<section><h2>Decision queue</h2>
+<p class="queue-note">{note}</p>
+{decision_queue(path, report, chosen)}</section>
 {decision_details(path, report["run"], selected)}
 </div>
 {progress_panel(path, report, activity)}"""

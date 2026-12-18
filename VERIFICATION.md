@@ -4,6 +4,119 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — AK-DG9 answer key fix (#887, merged `36697ca6e`, head `08d60c02b`, fix commits `c8f0382c0`, `7edf5c74f` on base `a2f974b92`)
+- **Scope:** `react_frontend/__init__.py` `_form_template` no longer sends `run.reporting_currency` (it leaked "USD" through `/connected/context`, against the 2026-11-16 reporting-currency ruling and AK-DG9); `tests/test_react_frontend.py` mirrors it; `tests/test_no_ui_prices_answer_key.py` corrected under D1289 (valid analyst name; a reader resume expects 403 with no USD or spending-cap text). D1290: native `mx-scaffold` writers, no approved dev run existed.
+- **Reviews:** `mx-precise` task review of `c8f0382c0` PASS, no findings. Not run before merge: a review of `7edf5c74f`, slot A, `/code-review`, combined passes 1 and 2, the pre-merge review.
+- **Gates:** none completed on the head before merge (`checks` 49967097943 pending; fast tests 49951929823 failed at checkout, `not our ref`; 49947238884 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ak-dg9-1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- task=ak-dg9-2 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- Not verified: no run of `tests/test_no_ui_prices_answer_key.py` or `tests/test_react_frontend.py` has passed on any revision yet; no browser check (the front end already dropped the field in `intake.ts`).
+
+## 2026-12-17 — IQ-only pull requests skip the web suite (#911, merged `65e04873f`, head `e2b821e6c`, base `f2946a91a`, D1332)
+- **Scope:** `tools/ci_scope.py` prints `web=false` when every changed file is documentation, `src/deploy_workflow/iq/`, `tests/test_iq_*.py`, `tests/iq_*.py` or `.importlinter` (D1335). When an IQ path changes it parses the Python files under `src`, `apps`, `react_frontend` and `proof` (outside IQ) and, if any mentions IQ, IQ changes run everything; an unparseable file that mentions `iq` counts (logged). D1336: application digests hash IQ files but no skipped job tests them. `tests/test_ci_scope.py` holds the answer key.
+- **Reviews:** task review slot A (Codex `gpt-6.2-sol` xhigh) FAIL, 2 Mediums; slot B (Opus, `mx-precise`) spec PASS, 1 Medium; fix round 1; scoped Opus re-review PASS (1 Low, fixed); `/code-review` 2 nits; combined pass 1 (Codex `gpt-6.3-astra` high, standard) 1 Medium, 1 Low; pre-merge Claude seat (`mx-architect`, Fable 5.2) PASS (Low L1 on `docs/QUALITY-GATE.md` parked in the end batch); fix round 2; scoped Astra re-review PASS. Combined pass 2: no route (Gemini credits out), named gap.
+- **Gates:** none completed before merge (`checks` 49966373047 pending; fast tests 49966368972 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ci-scope-iq agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n/a
+- Not verified: `tests/test_ci_scope.py`, ruff, format, complexipy and mypy on the changed functions (no run on the head); a real IQ-only pull request's scope step showing `web=false`; no ledger run covered the dispatch (native subagents under D1332).
+
+## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
+
+- **Scope:** Slice 1 typed cost and source refusals and the run-page bond-price filter; Slice 2 overlaid trends mixed units and single observations; Slice 3 Library latest run, status and next event; Slice 4 Library cache keeps no source blobs; Slice 5 execution bound to the approved cap from `Prepared.plan`, explainer copy and the host ruling record. One PR by owner instruction (D1440), over the 800-line ceiling.
+- **Reviews:** each slice's Codex-written answer key reviewed by Claude, then Claude task review pass (Slices 4 and 5 also `mx-adversary`; Slice 5 one fix). Combined diff: confidence-review and rewrite-tournament pass, sweep discovery 0 confirmed defects, `/code-review` (one false positive, three Lows parked), `/security-review` no findings, pre-merge Claude seat one Medium (Library search ignored the latest run) fixed and re-reviewed pass. Astra and Neon combined passes are not approved routes for this run.
+- **Hosted (Claude cloud, Linux x86_64, offline, candidate `f2e4a467c`):** Library set 307 passed; cpos/custom set 1,473 passed with two `test_qa_s9c_ready.py` driver tests hanging on base too (fixed on main by #956); three `ak_dg9` activity-fallback cases fail on base too; three Slice 3 key failures (issuer name word boundary) fixed after. Red baselines: Slice 3, 4 and 5 keys fail on their key-only commits for the reported causes; the Slice 5 pathway regression fails at `fa1badf6f`. Slice 4 benchmark, 7 interleaved rounds: cold traced peak 16,388 to 14,425 KiB, latency and RSS within noise.
+- task=mpr-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=n
+- task=mpr-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s4 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+- task=mpr-s5 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-combined agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- Not verified: hosted tests on head `52fc64ff2` (no fast-test run is required before merge); browser proof and Impeccable for Slices 1 to 3; the benchmark against sweep `a8da3ed30`; live or paid execution.
+
+## 2026-12-17 — Integrated Unslop repairs (#967)
+
+[Draft PR and landing checklist](https://github.com/EricMG13/credit-os2/pull/967). Audit baseline `3d4c38848166984b2a626ff20174f6fa535aec19`. Target `main` `f42bc9a8cc6306d6349a8eff665cd7c392c37a51`. Candidate `782cdc7e8` (tree same as `ed832921` plus one test-label line). All runs on the Google Cloud job `verify-b4-baseline-cpu`; results under `.superpowers/unslop-repairs-v1/INT-*` in the evidence folder.
+
+- Each of the 12 slices was built against a frozen test-only answer key: the key failed on its base, passed after the repair, and the slice passed task review. Rulings U-35, U-37–U-41 cover older tests and key setup lines.
+- Quality gate (Prettier, ESLint, types, Python quality) exited 0 on `d9e9373e`, `8e7f2823` and `ed832921`.
+- Full web vitest on `d9e9373e` in 14 splits plus the 21 top-level files on `8e7f2823` (301 passed). The only failures are ones that also fail on `f42bc9a8`: `runLayout` ×4, `runReaderGate` ×3, `StartRun.basicAdvanced` ×1, `admin-settings` Reader ×1. C1-014 failed once under split load and passed alone. Python tests for the changed files passed (62, then 15 on `ed832921`).
+- Real Chromium proofs pass: S1, S2, S3a, S3b, S4, S5a, S5b, S6, S6b, S7, S7a, S7b, S8a, S8c, S12a, S14, U12 Library names on `d1a608b4`; DG S3a-1a/1b/2, Start Run walkthrough, first start on `a2060abf`; Snapshot, front motion, purpose print (U-18-PURPOSE-A2) on `d9e9373e`; S3b, S13, S15 on `8e7f2823`; targeted front (186 checks), S16a, S16b, DG-S1, S5b on `ed832921`. On the head `744473184`, 25 of 26 browser proofs pass (S7b failed once under 26 parallel jobs and passed alone). S7a is flaky: it fails on `f42bc9a8` with the same assertion and passes on and off across every revision. S9a and QA S8b fail on `f42bc9a8` too (S8b: the cloud checkout has no `origin/main`). The full functional front proof exceeds its 525 s budget with no failed assertion.
+- S16a/S16b regressed at `78e87085e` (compact Signal feed filters; exact bisect). Root cause: the removed react-aria tab panel had forced passive effects into the commit task, and the Signal rail grew with the feed. Fixed with `flushSync` on the filtered-listing commit and a viewport-bounded rail.
+- Final Opus 5.5 xhigh CLI review of every slice on `8e7f2823`: approve, no High or Medium. In-diff Lows and two Impeccable items introduced by the PR were fixed on `ed832921`; the rest are in the end batch. Impeccable on rendered captures, compared with captures from `f42bc9a8`: none of the eight material items is introduced by #967.
+
+- Ledger (this coordinator session, Claude writers):
+  - task=U16-SCREENING agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U16-17-NEWS-FORECAST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U14-COVERAGE-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U12-SHELL-RECOVERY agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=U12-LIBRARY-TAB agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=y
+  - task=U21-SIGNAL-DASHBOARD agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U21-SIGNAL-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=1 gates-first-pass=n
+  - task=U20-START-REST agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=INT-LINT-TYPES agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=S16-SIGNAL-MOTION agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=2 gates-first-pass=y
+  - task=FINAL-LOWS agent=mx-feature route=claude/sonnet-5.5/medium/subscription fix-rounds=0 gates-first-pass=n
+  - task=DG-S1-PROOF-LABELS agent=mx-scaffold route=claude/sonnet-5.5/low/subscription fix-rounds=0 gates-first-pass=y
+**Not verified:** non-Claude final seat (owner D1446, D1449: Claude only); qualified historical HTML Model (U18-08, after merge on the work PC, D1450); U-40 conflicts and unkeyed rows U21-07, U21-10, U21-14, U21-16 (end batch, D1451); physical print; live or paid runs.
+
+## 2026-12-17 — Credit Snapshot EBITDA bridge wording
+
+- Edge 159 in Claude Code cloud failed the new Reader wording check on base `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, then passed it with the fix. The proof checks Reader, print media and `beforeprint` wording and preserves the exact reason in Sources. The focused Sources regression also failed on `377cab646` when the existing missing-bridge limitation appeared twice and the unrelated `unclassified` reason gained a row. It checks both Edit and Reader. The cloud session records the proof against reconciled base `3d4c38848166984b2a626ff20174f6fa535aec19`. [Cloud proof and captures](https://claude.ai/code/session_013FcaEHeyqC6Mi3gG7iTUjU)
+- Not verified: browsers other than Edge, physical print output, or the full test suite.
+
+## 2026-12-17 — Start Run draft preservation (#896)
+
+- Start Run counts a carried-file exclusion as an input edit and uses the existing issuer-field comparison before a different-issuer reset. Cancelling preserves the draft in both reproduced cases. No draft or paid submission is created by the confirmation.
+- The independent review and the scoped Chrome, Edge and test results are recorded in the [landing checklist](https://github.com/EricMG13/credit-os2/pull/896).
+- **Not verified:** Live or paid issuer runs and the full weekly suite.
+
+## 2026-12-17 — CP-5 handoff quality checks and parallel-run safeguards (#942)
+
+- [Landing record](https://github.com/EricMG13/credit-os2/pull/942) binds the combined patch, independent reviews, cloud gates and browser artifacts to the tested target and candidate.
+- Frozen probes cover late Signal revocation, ambiguous Copilot timeout accounting, hidden audit attribution and predecessor-staged resume. The browser fidelity scope is synthetic accepted output provenance, explicit checker-stop attribution and the legacy run-level stop in Chrome and Edge.
+- Not verified: paid issuer execution or cleanup after the standalone process has exited on a second interrupt.
+
+## 2026-12-17 — W3 front-page explainer (#793)
+
+- The owner approved landing W3 through #793 under a 2,900-line cap and updating the AI chapter to say “Approve the run summary.” The Start Run ruling supplies the pathway, modules and Submit wording.
+- Combined review passed on application tree `8d6e5475a96584c68c15a57e5cf81999a3649b8b` against base `d6066574`. The [landing checklist](https://github.com/EricMG13/credit-os2/pull/793) records the branded browser captures, timing comparison and affected gates.
+- **Not verified:** The weekly full repository suite and browser configurations outside the scoped proof.
+- W4 adds Tracing a figure, The parts, What you get, and narrow text. The [W4 landing record](https://github.com/EricMG13/credit-os2/pull/944) records Chrome and Edge browser coverage, the NVIDIA L4 comparison with main, and the scoped rendering review.
+- B4 switches interactive sign-in to invite codes and personal passcodes. The [B4 landing record](https://github.com/EricMG13/credit-os2/pull/945) records migration, renewal, route and live browser checks on disposable account stores. The office rollout and physical Windows work-PC check remain separate.
+- B5 adds the Admin Accounts screen for issuing invites and resets, changing profile types, and enabling or disabling an account. See the [B5 landing record](https://github.com/EricMG13/credit-os2/pull/946) for browser and scoped test coverage.
+- On merged `main` `4f294f0bae380d2a50e6399293017ecfe8e0ee1e`, closing F passed 1,174 front checks per browser and 177 focused service tests. Chromium 151 and Edge 159 exercised real invites, sign-in, renewal, reset, disable, role changes and session recovery. Impeccable reviewed both sets of static captures and all 12 mock comparisons per browser. [Chromium front](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-5z9mb?project=586536784663) · [Edge front](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-rx6kt?project=586536784663) · [Chromium live](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-kdwzb?project=586536784663) · [Edge live](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-hrsbg?project=586536784663) · [Accounts](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-9bd82?project=586536784663) · [Service tests](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-kg4wq?project=586536784663)
+- On the NVIDIA L4 at 1920 × 1080, all ten five-second scene samples in each browser were at or below 16.7 ms median and 16.8 ms p95, within the respective 17 ms and 34 ms limits. The pause fix matched those maxima in both browsers. [Chromium timings](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-5pxdd?project=586536784663) · [Edge timings](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-n56bh?project=586536784663) · [Timings after the fix](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-wf88f?project=586536784663)
+- Closing F reproduced continuous motion without a page control in both browsers. The fix on application tree `1e6e713adce716b887f677f8b16af8b92be5b4c3` adds keyboard-operated Pause and Resume. Live sign-in passed with motion active, paused, or unavailable, and the new control passed the visual review. Both browsers passed keyboard and dialog focus checks. Form text over opaque backgrounds measured at least 4.69:1. The 17-state axe audit flagged the same five Workspace links on main and the fix. The two-second pause test passed with emulated tab visibility. **Not verified:** Native background-tab visibility, the physical Windows pilot, spoken screen-reader output, and contrast over moving canvas pixels. [Baseline reproduction](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-xhctt?project=586536784663) · [Fixed live flow](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-f8dj6?project=586536784663) · [Accessibility on main](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-p7dmh?project=586536784663) · [Accessibility after the fix](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-fncrw?project=586536784663) · [Visibility](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/verify-b4-baseline-cpu-94hcw?project=586536784663) · [Visual review captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-frvxw?project=586536784663)
+
+## 2026-12-17 — Parallel host driver (#937)
+
+- S2, S3, S4a, S4b and width two combine #862, #866, #898, #899 and #904. The source PRs carry the per-slice writer and review ledger. The owner approved up to 4,050 changed lines for the integrated stack.
+- Combined architecture and defensive driver reviews passed on source head `b3e165c19`. The [landing checklist](https://github.com/EricMG13/credit-os2/pull/937) records the cloud checks and final target. Browser journeys have no changed consumer.
+- **Not verified:** Linux nested sandbox enforcement, live execution on the integrated head or repeated interrupts during the documented handler-restoration window.
+
+## 2026-12-17 — Credit Snapshot instrument names in Edit
+
+- On `main` at `492361f4e`, Edge left a wrapped instrument name in a one-line box at 1024 px. The candidate uses content sizing for the compact fields and retains measured sizing where the style does not apply. [Baseline diagnostics](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-xnrgw?project=586536784663)
+- On application tree `7d1783f64bcdbc7d63aff8730c7f271ac196e14a`, the quality gate, lint, formatting, build and 94 focused tests passed. Chrome and Edge each passed 189 unchanged standalone assertions against synthetic and retained 2024-09-30 TransDigm data at 1024, 1280 and 1440 px. Review of the 1024 px captures confirmed the long edited name, focus and reset control stayed visible and the surrounding values aligned with their columns. [Cloud proof and captures](https://console.cloud.google.com/run/jobs/executions/details/europe-west1/gpu-preview-ci-j99q7?project=586536784663)
+- **Not verified:** The full weekly suite and browsers outside Chrome and Edge.
+
+## 2026-12-17 — Avoid repeat Overview tile rendering
+
+- **Scope.** The prior verified app tree is `424f5b55f6` on Git base `a2f974b923`. Overview keeps its tile rendering stable when the entrance flag or sidebar changes. Before the change, repeated tile and trace-preview work accounted for a median 143 ms in source-mapped pre-LCP profiles. The real Chromium probe counted three calls to each of CallRow and DatesRow before and one after. Overview itself still rendered three times.
+- **Matched Chromium traces.** Warm synthetic Northbridge in Codex Cloud, Chromium `156.0.8078.79`, 1440×900 at DPR 1, three serial cold navigations per route and profile. Desktop LCP medians for Coverage, Library and Overview were 436→416, 432→448 and 724→724 ms. Fast 3G with 4× CPU medians were 4,528→4,764, 4,364→4,612 and 5,968→5,836 ms. Overview candidate samples were 5,836, 5,840 and 5,836 ms, and its longest renderer task fell from 1,211.6 to 1,073.7 ms. The earlier published throttled medians were 4,680, 4,664 and 6,244 ms. Coverage and Library had longer renderer tasks in this run and did not load the changed report bundle. All 18 traces are under `memo/traces.zip`, with the fresh baseline in `final/memo-before.V549zI8B`, in the [Codex Cloud session](codex://threads/6b2323d4-b0e0-83ed-bd53-a02213143067).
+- **Sample ranges and readiness.** Desktop LCP ranges were 424–440→388–472 ms for Coverage, 424–516→412–472 ms for Library, and 688–840→704–780 ms for Overview. Throttled ranges were 4,460–4,748→4,740–5,024, 4,352–4,400→4,380–4,680, and 5,924–6,060→5,836–5,840 ms. Populated readiness medians in the same route order were 419→399, 414→431 and 586→577 ms on desktop, and 4,493→4,708, 4,317→4,559 and 5,658→5,550 ms under throttling. Runner variation limits the precision of the comparison.
+- **Fidelity.** Nine screenshot pairs were pixel-identical, including the narrow routes and Evidence. Keyboard trace and focus restoration, More/Less, responsive charts, the one-time tile entrance, and reduced motion passed. Both A4 paths preserved all 4,990 normalized characters. Artifacts are in `memo/verification.zip` in the [Codex Cloud session](codex://threads/6b2323d4-b0e0-83ed-bd53-a02213143067).
+- **Cloud checks.** The measured app tree `9cdf43b7d4c57e2d51e2681f804273e9b8b909e7` passed the normal production build, 466 focused Vitest cases, four bundle-split checks and the scoped quality gate. With the final regression test, the before tree rendered CallRow twice at entrance and once after the review figures appeared. The candidate passed all 15 Overview tests. Confidence review checked refreshed report inputs, trace context, chart sizing and motion. The rewrite comparison kept one memoized component with the default prop comparison.
+- **Final verification.** Tree `fe0dcbd58e212c1828c2a6320e75610987677f97` differs from the measured tree by the Overview test file. ESLint, Prettier and the normal build passed. All 110 comparable build files matched the measured output byte for byte, with the generated source-provenance JSON excluded. All 18 trace checksums were reverified. Claude CLI approved the code and verification record. Gate logs are in `memo-close/evidence.zip` in the [Codex Cloud session](codex://threads/6b2323d4-b0e0-83ed-bd53-a02213143067).
+- **Not verified:** The full repository suite, branded Chrome proof, the Impeccable launcher, production performance and a statistically precise effect size. Gemini review remained skipped after the Codespace billing block and the owner's choice of the Claude CLI.
+
+## 2026-12-17 — Connected Coverage, Library and Overview first paint
+
+- **Scope.** Base `a2f974b923`, measured tree `35531044e26fb96b7ed04e648d8cb3d5a6a8a55e`. Route code and initial data now start alongside the shell. Coverage starts its default query from the metadata revision and transfers it once to the matching Monitor request. Overview reuses its parsed report entries and measures narrative overflow without changing classes during the measurement.
+- **Matched Chromium traces.** Codex Cloud, Chromium `156.0.8078.79`, warmed synthetic Northbridge, 1440×900, three cold samples per route and profile at both revisions. Desktop LCP medians in Coverage, Library and Overview order were 420→408, 508→504 and 740→772 ms. With Fast 3G and 4× CPU slowdown they were 5,356→4,680, 5,544→4,664 and 7,180→6,244 ms. Coverage's throttled metadata-to-query initiation gap fell from 1,997 to 10 ms, with one initial POST in every candidate navigation. Overview's longest pre-LCP task had 17→2 layout passes in every sample. Traces are in `bench.BiZ2rUJV` and `final/bench.m8P7wBTv` in the [Codex Cloud session](codex://threads/6b2323d4-b0e0-83ed-bd53-a02213143067).
+- **Fidelity.** Populated screenshots matched at 1440×900 and 390×844, as did the settled evidence drawer and Evidence destination. Chromium verified keyboard More/Less, focus restoration, and reduced motion. The A4 PDFs matched all 4,990 characters of normalized extracted text, including the full Rates, FX & hedging sentence.
+- **Cloud gates.** The normal production build, 483 focused Vitest cases, four bundle-split checks, the quality gate, and the real Chromium synthetic journey passed on the measured implementation. The base failed the early-query and class-mutation regressions. Reinstating unconditional cancellation reproduced the adopted-query `AbortError`. The confidence review closed that race and checked query identity, revision recovery, session end, failed route imports, and print parity. The rewrite comparison kept the single-use preparation and existing recovery path.
+- **Not verified:** Branded Chrome proof beyond its browser-brand assertion, the Impeccable launcher, the full repository suite, or production performance. The desktop differences are within the observed sample variation. Gemini review was skipped after the designated Codespace returned HTTP 402 and the owner selected the installed Claude CLI.
+
 ## 2026-12-16 — Coverage trend controls at narrow desktop widths
 
 - Scope is Coverage → Charts & compare → Overlaid Trends, with the controls open. The browser proof measures horizontal overflow on the controls card independently of page overflow.
@@ -25,6 +138,22 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Scope.** Edit mode wraps Capital structure instrument names. Relative Value distinguishes a Mid calculated from analyst quotes from a run-derived Mid and identifies the row trace as the run baseline when quotes have been edited. Loading an older saved report drops a blank legacy quote only when its run quote is also blank. Exact Mid arithmetic and real clears retain their existing behavior.
 - **Fidelity checks.** Test-only commits `550f04941`, `9834006ff` and `ce4fdc555` on base `c44b7dcbb` pin the expected results. They check retained TransDigm and synthetic Northbridge instrument names at 1024, 1280 and 1440 px before and after a name edit, single-line names after a multiline paste, Mid provenance with one or two analyst quotes, the analyst Mid label in Reader, emulated print and reopened HTML, and a saved legacy blank with and without a populated baseline.
 - Not verified: the [pre-fix cloud run](https://github.com/EricMG13/credit-os2/actions/runs/49793500803), candidate CI, and candidate rendered critique are pending. The approved Codespace returned HTTP 402. The TransDigm fixture uses offline FY2024 evidence.
+
+## 2026-12-16 — Section `app` both sweep (refactoring + optimization, branch `section_performance_optimization_sweep`, head `a8da3ed30`, base `a2bcef1fe`, `D-SW-1b`/`D-SW-2`/`D-SW-3`/`D-SW-4`)
+
+- **Measurement revisions.** The Python clone count of three is from sealed Stage A `00233487d`. The 2.674 ms Activity median is from `c2c9c48a4`. The final `a8da3ed30` profile recorded 2.516 ms and zero state opens for that workload.
+- **Scope:** Stage A (`REF-001` `70be2f79f` Python `module_outputs` provenance dedup; `REF-002` `00233487d` 11 TS/TSX clone cleanups across 12 `web/src/**` files) + Stage B (`PERF-001` `df10a90aa` `sources.py:enrich` targeted copy; `PERF-002` `7aa794292` `library.py` bulk `JOIN runs r` + content-addressed LRU + 7-predicate SQL CAS; `PERF-004` `7931e44c1` `run_activity.py` POSIX stat/descriptor-guarded cache with Windows bypass) + Stage C hardening (`c2c9c48a4`, `a8da3ed30`) + lean records (`docs/sweeps/both/runs/2026-12-16/*`). `PERF-003` (`EvidenceGaps` lazy split) blocked/deferred by synchronous answer keys (`answerKey.G6.test.tsx`, `gapReader.answerKey.test.tsx`). Folded PR slices: `REF-001` 560, `REF-002` 532, `PERF-001` 195, `PERF-002` 796, `PERF-004` 673 (all `<= 800`, 0 open-PR overlap with `#792–#809`, 0 answer-key edits, 0 new deps, USD 0 live spend).
+- **Measured gains (locked 150-run fixtures vs sealed Stage A `00233487d`):** Python `jscpd` clones `10 -> 3` (`-70%`); Web `jscpd` `2.96% (1,057)` -> `2.93% (1,046)`; `get_snapshot_single_run` `26.760 -> 13.961 ms` (`-47.8%`, SIG, `deepcopy 31,160 -> 0`); `get_library` warm `47.099 -> 33.133 ms` (`-29.7%`, SIG, `SQL 168 -> 20`, peak `+2.20%` `14,608 KiB`), `get_library_cold` `363.557 -> 313.637 ms` (`-13.7%`); `get_activity_warm` `8.382 -> 2.674 ms` (`-68.1%`, SIG, `150 -> 0` state opens); isolated Coverage cold-hour peak `+0.10%` (`32,517.6 KiB`, HTTP `+0.02%`); bundle `deterministic=true` (`6,285.7 KiB` raw / `2,124.5 KiB` gz9); Chrome `scale120/report_overview` long-task `69 -> 68 ms`.
+- **Reviews:** `mx-advisor` plan critique applied; `REF-001`/`REF-002`/`PERF-001` `mx-precise` PASS; `PERF-002` `mx-invariants` PASS after Round 2 (`mx-autonomous` root-cause plan); `PERF-004` Astra (`gpt-6.3-astra`, high, `default`) PASS after Round 2; whole-branch Pass 2 (`mx-architect` Gemini review seat, `confidence-review`, `rewrite-tournament` incumbent holds) `0H/0M` code findings; whole-branch Pass 1 + final scoped sign-off on `a8da3ed30` by Astra (`gpt-6.3-astra`, high, `default`): **CODE VERDICT `PASS` (`0H/0M/0L` remaining)**. Claude D539 seat (`claude -p`) unavailable (`ECONNREFUSED`, named gap).
+- **Gates (sequential on Mac under owner one-off `D-SW-1b` exception, exit `0`):** `tools/quality_gate.py` & `--checks security` (`0` findings), `mypy react_frontend` (`0` issues), `lint-imports` (`5` kept), `745` targeted pytest (`+324`/`+211` re-runs on hardening heads), `eslint`, `prettier`, `tsc`, `knip`, `fallow@3.51.0`, `jscpd` (`2.93%`), `test:scripts`, `audit`, `test:file:gates`, `build`, `proof:connected` (`23/23` Chrome 159 + visual check of Overview/Activity/Coverage/Evidence), `gitleaks_tracked.sh`, `BASE=main gitleaks_pr_history.sh`, agent sync `diff -rq`.
+- **Ledger:**
+  - task=REF-001 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=y
+  - task=REF-002 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=y
+  - task=PERF-001 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=y
+  - task=PERF-002 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=2 gates-first-pass=y
+  - task=PERF-004 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
+  - task=STAGE-C-HARDEN agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
+- **Not verified:** Hosted GitHub Actions `checks.yml` (unpushed branch per `OD-6`); full repo pytest / `@pytest.mark.slow` / `@pytest.mark.live` / full sharded Vitest coverage; native Windows `os.name == "nt"` runtime (simulated via monkeypatch); Edge/Safari/Firefox browsers; real multi-process OS WAL/directory-swap races; Claude D539 review seat (`ECONNREFUSED`); pre-existing fd leak in `src/deploy_vii/platform_io.py:123-126` (`L4`, referred to owner).
 
 ## 2026-12-16 — Interactive HTML Credit Snapshot + Credit-OS Model Controls (`interactive_credit_snapshot_html`, candidate `b85f64b63`, base `origin/main` `a2bcef1fe`, rulings `ICS-1`..`ICS-9`)
 
@@ -809,16 +938,6 @@ Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_
 - B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
 - Not verified: full suite (weekly CI).
 
-## 2026-12-07 — Last items B1a1 (#579) and B1a2 (#580): RV Book v3 `Loans` layout, Universe refusal (D356, D382, D400, D401, D430)
-Gates: quality gate 0 (both); targeted pytest 723 passed (B1a1, v2 tests unedited) / 727 passed (B1a2); sweep of 133 rv/market/coverage/snapshot/cp8/sector files 0; sizes 449 and 474 (B1a split from 844 by the plan's default). Reviews: mx-precise PASS (7 deviations ruled acceptable); coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS both; /code-review 8 nits, parked. D430: a Loans book with no Index & Sector RV sheet is accepted.
-- B1.1: agent=mx-feature fix-rounds=0 gates-first-pass=y (split and 3 review Lows by mx-feature, no round counted). B1.4: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: the owner's real workbook header rows (synthetic fixtures, S-D2); full suite (weekly CI); no UI change.
-
-## 2026-12-07 — Last items A-b1 (#577) and A-b2 (#578): launcher sector selects, sponsors, tickers, loan checklist (D352–D355, D381, D427–D429)
-Gates: lint, typecheck 0; vitest start + api + ConnectedApp 1088 (A-b1) / 1093 (A-b2) passed; goldens unchanged; A-b1 800 lines (D427 split); `proof:connected` Chrome 158 and Edge 158 pass at 99527a25f and addbf99fb. Reviews: mx-precise FAIL (listed_equity, AK-L11 on Private) → round 1 PASS; pre-merge (mx-architect, second account) FAIL (carried sector shown not sent; carried loans replaced) → round 2 (D428, D429) PASS; /code-review important (rename on a copied run erased sector / loans) → mx-autonomous root cause, round 3 PASS. Lows parked.
-- A3: agent=mx-feature fix-rounds=3 gates-first-pass=y (round 3 via mx-autonomous plan).
-- Not verified: Impeccable on the rendered Issuer details (end of run); live RV Book; AK-L12 server refusal by construction only.
-
 ## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
 Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).
 - C1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. C2: agent=mx-feature fix-rounds=2 gates-first-pass=y (proof port; Movers card).
@@ -842,57 +961,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Claude reviews at `81c35ebb2`:** `/security-review` no High or Medium (reservation re-measured never smaller than the real entry, margin 0–110 bytes). `/code-review` one Medium, CR-1: a resumed pre-D387 run with a prior is refused; this is the designed fail-closed behaviour stated in the ruling and probed in the pre-merge review, so no change. Lows CR-2–CR-5 and SR-1 parked. CI 20/20 green.
 - **Not verified:** a live CP-8 response; executor behaviour at an actual cap or context boundary; Edge, dark and dim themes.
 
-## 2026-12-07 — Coverage W5 integration (#495–#504, #506, #507)
-
-- **Scope:** one integration PR (D276) merging #507's head (the stack #495–#506) over main after #567 and #568, with the previous PR manager's reconciled candidates carried by source commit. D-W4-01: Workbench is the only `/coverage` surface and 88 legacy Coverage files are retired; an AST import scan found zero surviving references. `direction.ts` and the retained `directionRule.answerKey.test.ts` assertions match main. D331: the client-side Screener sort keeps JS lowercase (casefold parity parked). W4 behaviour on main (D-W4-03, non-blank name selection, ranking tie key) holds.
-- **Checks:** with sockets on `2462d2335`: Coverage HTTP, IDOR, screens, watchlists answer keys, perf budget, auth deny-by-default and repo rules 142 passed. Codex sandbox: 1,663 offline Python tests; W4 frozen probes 17/17 and the seven TSX probe files; Workbench vitest 114; typecheck, knip, ESLint, lint-imports and the quality gate exit 0. In-process query-miss p95 on a quieter host: 34 ms (150 issuers, budget 50) and 131 ms (1,000 issuers, budget 200).
-- **Fixes:** Codex adversary review raised six figure Mediums and a perf regression; fixes 1–2 (`e4705fe0d`) fixed them and restored the 1,000-issuer p95 to #507's cost. Fix 3 (`8168905fb`) parsed qualified bases; re-review 2 still found a nested inclusion computing. Owner D348 replaced the parsing: 24M liquidity coverage is computed only when both sides are the plain consolidated group at the same date, else withheld with a reason (fix 4); D350 reads an undated row as its handoff's date (fix 5, `85fec0dc5`). The frozen probe `probes-r2/...::test_identically_named_legal_perimeter_computes` fails by ruling (D348).
-- **Checks (fix 5):** risk extractors and risk answer key 30 passed; W4/W5 frozen probes 25 passed; nine TSX probes and the direction answer key 114 passed; targeted Coverage suite 661 passed and answer keys 523 passed with the 71 socket-bound nodes deselected; `lint-imports` and the quality gate exit 0.
-- **Perf (CI):** after the main merge, the rebuilt-cache miss missed its 50 ms budget. Field availability is now kept with the authorized projection (`c1510895f`), and trace records are stored as compact JSON bytes (`a8f69b245`); retained objects per 20 misses fell from 8,933 to 120. The real test passed 3/3 locally against #507 at a similar cost.
-- **Pre-merge and Claude reviews:**
-  - Pre-merge `mx-architect` (Fable, second account) found two Mediums: the Total liquidity and maturity-wall sums lacked `computed` and their Trace operands. Owner D351 allowed fix 6. Its re-review found a mixed ratio Trace (owner D357, fix 6b) and then a wrong group label (fix 6c, `7d2bcf6be`).
-  - `/security-review`: no findings.
-  - `/code-review`: one Medium, a shared cache cap; fixed at `518ae9d1f`.
-  - Lows L1–L3 and four code-review Lows are parked for the end batch.
-- **Checks at `518ae9d1f`:** Coverage, live, projections, answer keys and repo rules with sockets 1,153 passed, perf budget included.
-- **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
-- **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
-
-## 2026-12-07 — Signal S2 integration (#549–#556)
-
-- **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
-- **Reviews:**
-  - Codex adversary review: four Mediums, fixed in fix 1 (HTML-encoded portal hosts, redirect hops, parallel identical retains, the unconfigured Signal gap).
-  - Re-review 1: one regression (repair of an unreadable retained file), fixed in fix 2; re-review 2 passed.
-  - Pre-merge `mx-architect` (Fable, second account): one Medium (the CP-NEWS turn screen ended a run on the model's own text). An `mx-autonomous` plan led to fix 3, which screens host-supplied turns only; re-review 3 passed.
-  - `/security-review`: no findings.
-  - `/code-review`: two important findings (binary-mode atomic writes, a false excerpt redaction), fixed at `18328856f`.
-  - Browser check with Impeccable: one P1 (valid CP-NEWS `news_pack:` citations labelled "Basis item not recognised" in Trace and Evidence), fixed at `9a09adf0e` with a failing-first test; three P2s parked for the end batch.
-- **Checks:**
-  - With sockets at `18328856f`: Signal, run start, auth and answer keys, 1,707 passed.
-  - The connected browser proof passed in Chrome and Edge at `387c4af7e`.
-  - S1a frozen probes: 15 pass, plus their 8 accepted failures. S1b: 23 pass, plus D327 and a stale control that expects 12 migrations.
-  - Browser re-check at `9a09adf0e` (Chrome, 1440×900): the resolved citation keeps its `Vendor login` link with no gap text, an unknown id is still flagged, and News shows no vendor URL or id. Loopback suites at `9a09adf0e`: 887 passed.
-  - `lint-imports` and the quality gate exit 0.
-- **Ledger:** S2 integration agent=mx-feature fix-rounds=3 gates-first-pass=n (fix 3 followed an `mx-autonomous` plan; the CI and `/code-review` fixes are not counted as rounds).
-- **Not verified:** native Windows I/O; live providers and vendor portals; the full suite (weekly).
-
-## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
-
-#608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
-
-- #608: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role) fix-rounds=1 gates-first-pass=n/a. #609: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=4 gates-first-pass=y (round 4 owner-authorised, D548; above the cap of 3, reported to the owner).
-- Not verified: #608 docs not rendered; #609 items listed in its PR body.
-
-## 2026-12-12 — factory-gaps S5, PR E: Haiku `Explore` search agent
-
-- **Change:** `.claude/agents/Explore.md` (base `cbe62512d`, build `c4a222106`): project agent `Explore`, `model: haiku`, tools `Read, Grep, Glob`, locates files and symbols and returns `path:line` only. It overrides Claude Code's built-in `Explore`. The global copy is owner step O4.
-- **Gates:** answer key A1–A6 exit 0, rerun by all three reviewers; `tests/test_repo_rules.py` 33 passed.
-- **Reviews:** `mx-precise` (Opus 5.5 high) PASS; `mx-adversary` (Opus 5.5) PASS; Sol (`gpt-6.2-sol` xhigh ultrafast, observed) spec PASS. Sol raised a Medium: installed skills (`playwright-pro-coverage`, `-generate`, `-init`, `shepherd`) ask `Explore` for analysis, and the new agent declines it. Ruled not a defect against the spec ("never reviews or judges"). It goes to the owner with O4. Lows/Info parked: the agent loads CLAUDE.md (about 14k tokens a dispatch, no `omitClaudeMd`); an Agent `model` parameter overrides `haiku`.
-- T1 `Explore.md`: agent=codex/gpt-6-luna/medium/priority (mx-scaffold role; no sandbox refusal, so no Sonnet fallback) fix-rounds=0 gates-first-pass=y (A6 could not run in the Codex sandbox; the coordinator ran it on the candidate, first pass)
-- K5 (after owner O4, D604 option a; global copy SHA-256 `621d9b20…458e69`, the same as the repo file): K5.1 drift command exit 0. K5.2 an `Explore` dispatch reports Haiku 5.5 (`claude-haiku-5-5`), and its transcript's assistant turns carry that model. K5.3 its tools are Read, Grep, Glob plus the host's report-only SubagentHandback: no Write, Edit or Bash, and Grep and Glob are present.
-- Not verified: cloud sessions' override of the built-in; Haiku's recall on this repo; the `haiku` alias through the configured gateway.
-
 ## 2026-12-12 — Motion S0a: go/no-go spike and frame-sampling probe (`claude/motion-s0`, base `origin/main` `164cad75b`)
 - **Scope:** `motion` 14.14.0 and `@animate-ui/react` 2.5.1 pinned; `web/src/motion/` (tokens, print rule, `mountInitial`, probe page); `web/scripts/motion-probe*.mjs`. Nothing in the product imports Motion yet (S0b). about 1703 changed lines without the lock at the final head (1,419 before the review fixes and the ruling file): a recorded cap exception (D727).
 - **Spike:** GO (D729). CSP: zero violations and no `<style>` added for layout, `layoutId`, exit, custom property and Disclosure in served and `file://` forms. The closed Disclosure stays mounted and is exempt from the at-rest check (D719). Print and at-rest pass. Reduce: first paint still with `mountInitial` (D723); D724 semantics.
@@ -911,49 +979,12 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
 - Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
 
-## 2026-12-13 — QA root-cause S1c: signature scan (#638, merged `10f26b657`, head `0c0176a6e`, D793)
-- **Scope:** `tools/qa_signature_scan.py`, an offline scan of retained runs for the six fault signatures used by the baselines and pass rule D-C3.
-- **Reviews:** task review (two gaps parked, D702); pre-merge Neon 1 High + Mediums, Astra 3 Medium, Fable 1 Medium, fixed and re-reviewed clean; owner's extra (third) round D771 for three `/code-review` scan-logic findings, slots A and B pass. Parked: S4 compaction count (answer-key change), base-scenario rows (D776). Size accepted (D771).
-- **Gates:** 58 tests passed; quality gate and `--checks security` 0 findings; 70-run corpus parity with the base except the intended S2 change; CI 20 of 20.
-- task=S1c agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
-- task=S1c-pm agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=y
-- Not verified: runs with several deliveries or several request folders per module (none retained).
+[Archived earlier verification entries](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L979).
 
-## 2026-12-13 — QA root-cause S2: search fallback, tool text, unlisted-model context guard (#641, merged `a6a7c1754`, head `18fb30d7a`, D794)
-- **Scope:** `model/handoff.py` all-words search fallback and tool text, `model/copilot.py` limits, `copilot_adapter.py` context guard (D760). Astra's prompt-only-limit Medium ruled no change (D769).
-- **Reviews:** task review one fix round, then pass; pre-merge Fable and Neon pass.
-- **Gates:** named suite 417 passed; `-k search` 308 passed; quality gate and `--checks security` 0 findings; reviewer probes exit 0; CI 20 of 20 after re-running two web-test timeouts unrelated to the diff.
-- task=s2-t0 agent=codex-sol route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y
-- task=s2-t1 agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: the search and compaction contracts are proven offline only (spec Limits).
+[Archived Coverage W5 integration verification (#495–#507)](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L910)
 
-## 2026-12-13 — Motion S0b: MotionRoot, policy scan, probe fixes, S0 docs (#644, head `683bde3e9`, base `1e3e63113`)
-- **Scope:** `web/src/motion/` (`MotionRoot`, tokens, setup), `web/scripts/motion-policy*.mjs` and `motion-probe*.mjs`, `connected-proof.mjs`, DESIGN.md and design-system.md S0 rows, the bundle table in `docs/rulings/2026-12-12-motion-dependencies.md`. No product screen animates yet. 2,298 changed lines without locks (799 frozen answer key `f4335882d`, 1,499 the rest): one PR under D799.
-- **Reviews:** task review Sol xhigh and `mx-precise`; fix round 1, then the root-cause round (`mx-autonomous`). D811 parked M3/M4; D539 pre-merge Fable FAIL (1 High), Astra FAIL (4 Mediums), Gemini PASS; D815 final pass for F1/W1/W2/W4; owner-directed pass for `/code-review` 4–7 (`683bde3e9`), `mx-precise` PASS. Impeccable: detector clean, reduce lands every scene at frame 1. Parked Lows in the Motion end batch.
-- **Gates:** CI 20 of 20 on `683bde3e9`; test:scripts, vitest, typecheck, lint, Fallow, duplication, prettier, quality gate and `--checks security` exit 0; answer key unchanged; `--reduce` probe 10/10 (D729) and 5/5 on the final head; default probe 14/15 (stagger one-frame tolerance, D823).
-- task=S0b agent=codex-sol route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (plus final pass D815 and an owner-directed pass; launched through `tools/dev_dispatch.py`, D770)
-- Not verified: D740/D741 theme and recording checks (nothing in the product animates yet); measured spring settle time (D819 open); stagger tolerance (D823 open).
+[Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 
-## 2026-12-16 — Interactive Credit Snapshot ICS-10 / F-1 stack (#810, #812, #817, #823, #826, #832, #835; on #809)
-- **Scope:** `ICS-10` ruling and taste rules (F1-S0); Reader and print parity with an Edit-only trace layer, managed text-edit keys, schema guard (F1-S1); editable Tab 1 cards, Capital structure and Relative value with exact `Mid` (F1-S2a/b); Tabs 2-4 Reader purity, rubric Basis edit, print pagination (F1-S3); retained-data pytest and the `proof:snapshot` browser proof in `checks.yml` (F1-S4); review defects and rendered-pixel polish (F1-S5). Heads: #810 `73db5dede`, #812 `36155e8e1`, #817 `a657305fc`, #823 `710fd5bf4`, #826 `2f2524733`, #832 `7330a5c53`, #835 `91916fd2e`; each PR's base is the PR before it, #810 on #809 (`911d046b1`).
-- **Real-data scope:** `tests/test_credit_snapshot_retained_tdg.py` and the retained page in `proof:snapshot` assemble retained FY2024 TransDigm handoffs (`CP-0`, `CP-1`, `CP-2`, `CP-2G`) offline. This is outdated evidence, not a live run, provider cost USD 0. The synthetic Northbridge case is separate and labelled synthetic.
-- **Gates:** `checks.yml` 12 of 12 on #809, #810, #812, #817, #823 (Edge motion flake rerun), #826 and #832, including Chrome and Edge `proof:snapshot` on #832; cloud `fast-tests.yml` 11 of 11 on #809 and on the #832 tip. #835 gates pending at the time of writing.
-- **Reviews:** per-slice Gemini `mx-precise` plus Claude Opus task reviews, one fix round each (F1-S1 two); `/security-review` on the `checks.yml` and proof-script change: pass. Cumulative confidence review and sweep discovery (Gemini `mx-autonomous`): four confirmed defects, repaired in F1-S5. F1-S5 was written by Claude after the Gemini writer quota failed six times, then reviewed by Claude (1 Medium Prettier, fixed). Whole-branch review by Gemini `mx-architect`: pending at the time of writing.
-- task=f1-s0 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s1 agent=mx-feature route=gemini/pro fix-rounds=2 gates-first-pass=n
-- task=f1-s2a agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s2b agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s3 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=n
-- task=f1-s4 agent=mx-feature route=gemini/pro fix-rounds=1 gates-first-pass=y
-- task=f1-s5 agent=claude-cli-writer route=claude/opus-5-5/high fix-rounds=1 gates-first-pass=n/a
-- **Named gap:** no Codex seat (owner routed Claude and Gemini only).
-- **Open, owner decision:** `RecommendationsStrip` strict-null check on an omitted portfolio `view` (predates the stack); synchronous `revokeObjectURL` in `saveFinalizedHtml.ts` on non-Chromium browsers; payload text "needs add-back ids in the bridge" and a copied `212.0m` unit on one Model cell; `EditableMultiline` can raise a harmless ResizeObserver loop notice in Edit mode.
-- Not verified: Safari and Firefox; `@media print` pagination on Tabs 2-4 in a real print-to-PDF (only Tab 1 is print-probed); Edit-mode layout at 1024 and 1280 px; the F1-S5 Reader and Tab 3 spacing changes in rendered pixels until the #835 proof artifacts are inspected.
+[Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
 
-## 2026-12-16 — IQ spec rev 9 and slice 0 plan rev 9 (#868, merged `204f93736`, head `840546613`, base `11cf5fa61`, D1212)
-- **Scope:** docs only: `docs/superpowers/specs/2026-12-14-iq.md` and `docs/superpowers/plans/2026-12-14-iq-slice-0.md`. No code; nothing built or run.
-- **Reviews:** Astra (`gpt-6.3-astra`, high, standard speed) adversarial review of rev 3, then re-reviews of each revision; the final scoped re-review (AW-1) passed with no High or Medium. Fix round 1 was rev 4; the root-cause round (Codex Sol xhigh plan, after Neon quota failed, D1185) was rev 5. Revs 6-9 applied owner grill answers D1187-D1211, not further fix rounds. Owner-accepted risk AV-1 (D1210) is recorded in spec section 18.
-- **Gates:** `checks.yml` 12 of 12 on `840546613`.
-- task=iq-spec-plan agent=mx-architect route=claude/fable-5-2/medium fix-rounds=2 gates-first-pass=n/a
-- **Merge:** run by the coordinator on the owner's direct instruction (D1212), not by the PR manager.
-- Not verified: the spec's code references (many at `11cf5fa61`) were read, not exercised; plan Task 0 re-checks them before slice 0 starts, after #704, #705, #716 and #717 land.
+[Archived verification for #868](https://github.com/EricMG13/credit-os2/blob/bb1cf7bb370eb9e0b72ce407355294cdfcb9d3d6/VERIFICATION.md) remains in the prior ledger revision.

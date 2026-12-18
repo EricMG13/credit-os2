@@ -54,7 +54,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     expect(within(region).getByRole("heading", { level: 2, name })).toBeVisible();
     const headers = await within(region).findAllByRole("columnheader");
     expect(headers.map((cell) => cell.textContent.trim())).toEqual(["Pathway", "Base modules"]);
-    expect(await screen.findByRole("link", { name: "RV book settings" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Market file settings" })).toBeVisible();
     expect(
       screen.getByText("Review run access, configured pathways, and model routing."),
     ).toBeVisible();
@@ -74,9 +74,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
         },
         503,
       );
-      const { container } = render(
-        <AccountSettings signIn readOnly={false} signal profileRevision={0} />,
-      );
+      const { container } = render(<AccountSettings signIn readOnly={false} signal />);
       expect(await screen.findByText(/review the summary before you submit/i)).toBeVisible();
       if (profile === "admin") {
         expect(screen.getByRole("link", { name: "View AI settings" })).toBeVisible();
@@ -115,7 +113,7 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
     expect(landing.container).not.toHaveTextContent(FORBIDDEN_COPY);
     cleanup();
     const workspace = render(<Workspace signal admin />);
-    expect(await screen.findByText(/^Updated /)).toBeVisible();
+    expect(await screen.findByText(/^Activity updated /u)).toBeVisible();
     expect(
       within(workspace.container).getByText(
         "Review configured pathways, models, and governance posture.",

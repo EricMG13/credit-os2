@@ -1,13 +1,11 @@
 """Store acceptance examples from IQ slice 0, Task 2."""
 
-import json
 import os
-import re
 import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 from functools import partial
 from threading import Barrier
@@ -15,6 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.store import StoreError
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.store import (
@@ -178,8 +177,8 @@ def test_a_refusal_keeps_another_connections_write_lock(path):
         writer.executescript("CREATE TABLE x (id INTEGER); BEGIN IMMEDIATE")
         path.chmod(0o600)
         assert pytest.raises(StoreRefused, Store, path.parent).value.reason == "not_this_build"
-        other = subprocess.run([sys.executable, "-c", claim, str(path)], capture_output=True)
-    assert b"database is locked" in other.stderr
+        out = subprocess.run([sys.executable, "-c", claim, path], capture_output=True, check=False)
+    assert b"database is locked" in out.stderr
 
 
 def test_failed_schema_creation_can_retry(path, monkeypatch):
@@ -335,13 +334,11 @@ def test_move_into_an_existing_topic(store, path):
         (2, 2, "published", 2),
         (3, 2, "published", 1),
     ]
-    (audit,) = _sql(
+    assert _sql(
         path,
         "SELECT from_topic_id, to_topic_id, source_rev, target_rev, actor_id, reason, at, "
         "input_ids FROM topic_moves",
-    )
-    assert audit[:-1] == (1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00")
-    assert json.loads(audit[-1]) == [1, 2]
+    ) == [(1, 2, 2, 1, 3, REASON, "2025-10-02T09:00:00+00:00", "[1, 2]")]
 
 
 def test_move_stale_source_rev_is_refused(store, path):
@@ -411,17 +408,15 @@ def test_snapshot_is_one_read_transaction(store, monkeypatch):
 def test_snapshot_never_straddles_a_move(store, monkeypatch):
     _add(store)
     _add(store, author=2)
-    moved = False
+    moves = []
 
     def trace(sql):
-        nonlocal moved
-        if not moved and re.search(r"^SELECT\b.+\bFROM\s+inputs\b", sql, re.I | re.S):
-            moved = True
-            _move(store, rev=2)
+        if sql == "SELECT * FROM inputs ORDER BY id" and not moves:
+            moves.append(_move(store, rev=2))
 
     _trace(monkeypatch, trace)
     before = store.snapshot(frozenset())
-    assert moved
+    assert len(moves) == 1
     after = store.snapshot(frozenset())
     assert [(item.id, item.topic_id) for item in before.inputs] == [(1, 1), (2, 1)]
     assert {key: topic.rev for key, topic in before.topics.items()} == {SOURCE: 2}
@@ -521,3 +516,54 @@ def test_input_ids_do_not_depend_on_run_marks(store, tmp_path):
     _mark(store, author=2)
     _mark(store, "N1")
     assert _add(store)[0].id == _add(Store(other))[0].id == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_relative_folder_is_not_private(path, monkeypatch):
+    monkeypatch.chdir(path.parent)
+    with pytest.raises(StoreRefused, check=lambda error: error.reason == "not_private"):
+        Store(type(path)("."))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_symlinked_folder_is_not_private(path, tmp_path_factory):
+    link = tmp_path_factory.mktemp("links") / "link"
+    link.symlink_to(path.parent, target_is_directory=True)
+    with pytest.raises(StoreRefused, check=lambda error: error.reason == "not_private"):
+        Store(link)
+    assert not path.exists()
+
+
+def test_version_1_with_another_hash_is_not_this_build(path, store):
+    _sql(path, "UPDATE meta SET value = 'other' WHERE key = 'schema_hash'")
+    _refused_and_kept(path, "not_this_build")
+
+
+def test_last_surrogate_is_refused(store):
+    new = NewInput("note", 1, "a\udfff", "P1", None, "digest", None, "public")
+    with pytest.raises(ValueError, match="invalid Unicode"):
+        store.add(SOURCE, new, now=NOW)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("end", ["-wal", "-shm"])
+def test_a_lone_sidecar_opens_read_only_first(path, store, end, monkeypatch):
+    path.with_name(f"{path.name}{end}").touch(mode=0o600)
+    seen = []
+    connect = sqlite3.connect
+
+    def traced(*args, **kwargs):
+        seen.append(args[0])
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    with suppress(StoreRefused):
+        Store(path.parent)
+    assert seen and seen[0].endswith("mode=ro")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_acl_on_store_file_is_not_private(path, store, monkeypatch):
+    monkeypatch.setattr(accounts, "_has_acl", lambda target: target == path)
+    with pytest.raises(StoreRefused, check=lambda error: error.reason == "not_private"):
+        Store(path.parent)

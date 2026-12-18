@@ -10,26 +10,26 @@ afterEach(() => {
 });
 
 describe("Signal UI hygiene fixes", () => {
-  it("collapses empty zero-count filter chips when Signal has no approved sources and reveals them on toggle", () => {
+  it("reveals unavailable time and market choices when Filters opens with no approved sources", () => {
     show("/signal/no-sources/feed/latest");
 
     expect(screen.getByText("No approved sources yet")).toBeVisible();
-    expect(screen.queryByRole("group", { name: "Time window" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Time window" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Market filter" })).toBeNull();
     expect(screen.queryByRole("button", { name: "CLOs" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "1Y" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "1Y" })).toBeNull();
 
-    const toggle = screen.getByRole("button", { name: "Show empty filters" });
+    const toggle = screen.getByRole("button", { name: "Filters" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveClass("min-h-9", "border-border-control");
 
     fireEvent.click(toggle);
 
-    expect(screen.getByRole("button", { name: "Hide empty filters" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    expect(screen.getByRole("group", { name: "Time window" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Filters", expanded: true })).toBe(toggle);
+    const time = screen.getByRole("combobox", { name: "Time window" });
+    expect(time).toBeVisible();
+    expect(time).toBeDisabled();
+    expect(within(time).getByRole("option", { name: "1Y" })).toBeInTheDocument();
     const markets = screen.getByRole("group", { name: "Market filter" });
     expect(within(markets).getByRole("button", { name: "CLOs" })).toBeDisabled();
   });

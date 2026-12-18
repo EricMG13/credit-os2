@@ -41,6 +41,7 @@ const LOCAL_FLAG = '--local-user "First Last"';
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
 const FIELD = cx(field, "text-body", TARGET);
+export const DOCUMENTS_BLOCKER_ID = "run-step-blocker";
 /** The service's kind for a file: a quiet label, not a control, in sentence case. */
 const KIND_LABEL =
   "inline-flex max-w-full items-center rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption break-words text-text-small-strong";
@@ -390,6 +391,7 @@ export function DocumentFields({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const removing = useFocusAfterRemove(root, view.documentRows.length);
+  const hasDocumentRows = view.documentRows.length > 0;
   const legend = familyLegend(view);
   const refusedFrom = view.priorNote === FROM_REFUSAL;
   return (
@@ -444,20 +446,17 @@ export function DocumentFields({
             color="action-subtle"
             className={TARGET}
             iconLeading={FileSearch02}
-            aria-describedby={!view.canRead ? "run-inspect-hint" : undefined}
+            aria-describedby={view.canRead ? undefined : DOCUMENTS_BLOCKER_ID}
             isDisabled={!view.canRead || view.busy !== undefined}
             onPress={view.inspectDocuments}
           >
             {view.busy === "documents" ? "Reading documents…" : "Inspect documents"}
           </Button>
-          <p
-            id={!view.canRead ? "run-inspect-hint" : undefined}
-            className="text-small text-text-tertiary"
-          >
-            {!view.canRead
-              ? "Add at least one issuer document to inspect. Optional — Continue reads the documents too."
-              : "Optional. Continue reads the documents too."}
-          </p>
+          {view.canRead && (
+            <p className="text-small text-text-tertiary">
+              Optional. Continue reads the documents too.
+            </p>
+          )}
         </div>
         <p role="status" className="text-small text-text-small-strong empty:sr-only">
           {view.read && view.documentRows.length > 0 ? (
@@ -476,7 +475,7 @@ export function DocumentFields({
             <Legend items={legend} />
           </div>
         )}
-        {view.documentRows.length > 0 ? (
+        {hasDocumentRows && (
           <FileUpload.List
             aria-label="Documents added"
             className="gap-0 divide-y divide-border-hairline"
@@ -493,8 +492,14 @@ export function DocumentFields({
               />
             ))}
           </FileUpload.List>
-        ) : (
-          <p className="text-small text-text-small-strong">No documents yet.</p>
+        )}
+        {(!hasDocumentRows || !view.canRead) && (
+          <p
+            id={view.canRead ? undefined : DOCUMENTS_BLOCKER_ID}
+            className="text-small text-text-small-strong"
+          >
+            {hasDocumentRows ? "Add at least one document to continue." : "No documents yet."}
+          </p>
         )}
         {view.missing === undefined && view.documentRows.length > 0 && (
           // One quiet line, not a panel: the list above is the step's subject.
@@ -655,11 +660,21 @@ export function DocumentFields({
         />
       </div>
       {view.copy ? (
-        <Button color="secondary" className={TARGET} onPress={view.resetIssuer}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.resetIssuer}
+        >
           This is a different issuer
         </Button>
       ) : (
-        <Button color="secondary" className={TARGET} onPress={view.carryLatest}>
+        <Button
+          color="secondary"
+          className={TARGET}
+          isDisabled={Boolean(view.publicFilings.working)}
+          onPress={view.carryLatest}
+        >
           Use inputs from latest run
         </Button>
       )}

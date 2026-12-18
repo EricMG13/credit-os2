@@ -363,25 +363,37 @@ function nameScreenedNodes(edges: Edge[]): Edge[] {
   }));
 }
 
+function descriptorTable(
+  entry: OutputEntry,
+  collection: unknown,
+  key: "name" | "lane",
+  name: string,
+  prefix: string,
+): { table: SourceTable } | { gap: string; line: number | undefined } | null {
+  const descriptor = items(collection)
+    .map(record)
+    .find((item) => item[key] === name);
+  const at = typeof descriptor?.table === "number" ? descriptor.table : undefined;
+  const reason = word(descriptor?.gap).trim();
+  if (reason) return { gap: readerCell(capital(eachClauseOnce(reason))), line: at };
+  const table = descriptor
+    ? at === undefined
+      ? undefined
+      : publishedTables(entry.sections).get(at)
+    : handoffTable(entry, prefix, name);
+  return table ? { table } : null;
+}
+
 /**
  * A `Map: <name>` edge table: every fully stated row an edge, every other row a gap with its stated
  * reason. Read from the published descriptor, or from the handoff's own table when the store
  * withheld the map; the descriptor's stated gap when it gives one.
  */
 export function mapOf(entry: OutputEntry, name: string): MapRead {
-  const descriptor = items(entry.output.maps)
-    .map(record)
-    .find((map) => map.name === name);
-  const at = typeof descriptor?.table === "number" ? descriptor.table : undefined;
-  const reason = word(descriptor?.gap).trim();
-  if (reason)
-    return { state: "gap", reason: readerCell(capital(eachClauseOnce(reason))), line: at };
-  const table = descriptor
-    ? at === undefined
-      ? undefined
-      : publishedTables(entry.sections).get(at)
-    : handoffTable(entry, "Map: ", name);
-  if (!table) return { state: "absent" };
+  const found = descriptorTable(entry, entry.output.maps, "name", name, "Map: ");
+  if (!found) return { state: "absent" };
+  if ("gap" in found) return { state: "gap", reason: found.gap, line: found.line };
+  const { table } = found;
   if (table.headers.join("\0") !== MAP.join("\0") || !table.rows.length)
     return { state: "gap", reason: UNREAD, line: table.line };
   const edges: Edge[] = [];
@@ -441,19 +453,10 @@ export type Lane =
  * lane. The descriptor's stated gap when it gives one; null when the handoff has no such lane.
  */
 export function eventsOf(entry: OutputEntry, lane: string): Lane | null {
-  const descriptor = items(entry.output.events)
-    .map(record)
-    .find((events) => events.lane === lane);
-  const at = typeof descriptor?.table === "number" ? descriptor.table : undefined;
-  const reason = word(descriptor?.gap).trim();
-  if (reason)
-    return { state: "gap", reason: readerCell(capital(eachClauseOnce(reason))), line: at };
-  const table = descriptor
-    ? at === undefined
-      ? undefined
-      : publishedTables(entry.sections).get(at)
-    : handoffTable(entry, "Events: ", lane);
-  if (!table) return null;
+  const found = descriptorTable(entry, entry.output.events, "lane", lane, "Events: ");
+  if (!found) return null;
+  if ("gap" in found) return { state: "gap", reason: found.gap, line: found.line };
+  const { table } = found;
   const records = eventRecords(table);
   const events = records
     .sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index)

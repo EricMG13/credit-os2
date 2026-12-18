@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
+from account_fixtures import make_account
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.accounts import sessions, store
@@ -131,15 +132,8 @@ def _mint_accounts(accounts_dir: Path) -> dict[str, tuple[Account, str]]:
         out: dict[str, tuple[Account, str]] = {}
         for label, oid, name, role in specs:
             first, last = name.split()
-            acct = store.register_reader(
-                db,
-                tenant_id="t-1",
-                object_id=oid,
-                name=name,
-                email=f"{oid}@example.org",
-                given_name=first,
-                family_name=last,
-                now=now,
+            acct = make_account(
+                db, name, f"{oid}@example.org", given_name=first, family_name=last, now=now
             )
             store.set_profile_type(db, acct.id, role)
             out[label] = (acct, sessions.mint_session(db, acct.id, now=now))

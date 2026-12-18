@@ -205,6 +205,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.intel.news_pack import MAX_RUN_LOCAL_ENVELOPE_BYTES
+from deploy_workflow.owners.cpos_launch import SOURCE_SUFFIXES
 from deploy_workflow.run_start import (
     prior,
     public_sources,
@@ -265,17 +266,29 @@ _OFFICE_REFUSAL = "Use the authenticated application for office access. Run Star
 SHOWN_CAP_HEADER = "X-Shown-Cap"  # the cap the page displays, sent with summary and submit
 CAP_CHANGED = submissions.CAP_CHANGED
 _LIMIT_ERROR = "This run's limit configuration changed and needs review."
-# Text that did not come from a typed ``submissions.CostRefused`` (launcher refusals, stored stop
-# reasons) is classed by the shape of a cost figure only: a money amount ("USD 25", "USD 1,250.50")
+# Untyped launcher refusals and stored stop reasons are classed by the shape of a cost figure:
+# a money amount ("USD 25", "USD 1,250.50")
 # that is not a unit-suffixed name such as "USD 500m Notes.pdf", the launcher's "--cap" flag leading
 # a message, or a bare "cap 20.00". A phrase such as "cap of" or "spending cap" proves nothing.
 _COST_REFUSAL_PATTERN = r"(?:\bUSD\s+\d[\d,]*(?:\.\d+)?(?!\w|\.\d)|^--cap\b|\bcap\s+\d)"
 _COST_REFUSAL = re.compile(_COST_REFUSAL_PATTERN, re.IGNORECASE)
+_SOURCE_SUFFIX_PATTERN = "|".join(map(re.escape, sorted(SOURCE_SUFFIXES)))
+_LEGACY_FILENAME = rf"[^:\r\n]{{1,512}}?(?:{_SOURCE_SUFFIX_PATTERN})"
+_LEGACY_SOURCE_NAME = re.compile(
+    rf"^--sources: (?:cannot read {_LEGACY_FILENAME}: "
+    rf"|{_LEGACY_FILENAME} (?=has no extractable text\b|changed while it was read\b))",
+    re.IGNORECASE,
+)
 
 
 def visible_cost_error(message: str) -> str:
     """Return a figure-free refusal when ``message`` exposes a cost or cap refusal."""
-    return _LIMIT_ERROR if _COST_REFUSAL.search(message) else message
+    if isinstance(message, submissions.PreparationError):
+        check = message.cost_check
+    else:
+        # Only the filename in a known, leading source diagnostic is exempt. Check its detail.
+        check = _LEGACY_SOURCE_NAME.sub("", message, count=1)
+    return _LIMIT_ERROR if check is None or _COST_REFUSAL.search(check) else message
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -648,6 +661,8 @@ class Handler(http_base.Handler):
         """A refusal's text for this account: a typed cost refusal shows its figure-free text."""
         if isinstance(refusal, submissions.CostRefused) and not self.may_see_costs():
             return refusal.public or _LIMIT_ERROR
+        if len(refusal.args) == 1 and isinstance(refusal.args[0], submissions.PreparationError):
+            return self._visible_error(refusal.args[0])
         return self._visible_error(str(refusal))
 
     def _visible_error(self, message: str) -> str:

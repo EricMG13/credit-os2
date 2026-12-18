@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarketFileSettings } from "./MarketFileSettings";
-import { KESTREL, status, stubFetch } from "./MarketFileSettings.support";
+import { KESTREL, confirmClearBinding, status, stubFetch } from "./MarketFileSettings.support";
 
 afterEach(() => {
   cleanup();
@@ -17,13 +17,13 @@ const messages = () =>
 
 describe("one result message at a time", () => {
   it("removes the previous sub-form's message when another save starts", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const current = status({ bindings: [KESTREL], aliases: [] });
     stubFetch(() => ({ body: current }));
     render(<MarketFileSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
     await screen.findByText("Market file settings saved.");
     fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     await screen.findByText("Binding cleared.");
     await waitFor(() => {
       expect(messages()).toEqual(["Binding cleared."]);
@@ -31,7 +31,6 @@ describe("one result message at a time", () => {
   });
 
   it("overlapping save and clear leave at most one message", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const current = status({ bindings: [KESTREL], aliases: [] });
     let releaseSave: () => void = () => {};
     stubFetch((call, index) => {
@@ -47,6 +46,7 @@ describe("one result message at a time", () => {
     render(<MarketFileSettings />);
     fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
     fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
+    confirmClearBinding();
     await screen.findByText("Binding cleared.");
     releaseSave();
     await screen.findByText("Market file settings saved.");

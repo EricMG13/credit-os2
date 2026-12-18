@@ -133,9 +133,9 @@ it("reserves the filtered feed's matching line without announcing text before th
   showLive();
   await title("For you");
   expect(screen.queryByRole("status")).toBeNull();
-  fireEvent.click(
-    within(screen.getByRole("group", { name: "Time window" })).getByRole("button", { name: "1Y" }),
-  );
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
 
   expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
   const status = screen.getByRole("status");
@@ -171,9 +171,9 @@ it("keeps the writer's Quick research note mounted through a filtered request", 
   const note = content().getByText("Quick research note");
   const newThread = content().getByRole("button", { name: "New thread" });
 
-  fireEvent.click(
-    within(screen.getByRole("group", { name: "Time window" })).getByRole("button", { name: "1Y" }),
-  );
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
 
   expect(service.signalCalls()).toContain(request);
   expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();

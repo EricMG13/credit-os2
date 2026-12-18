@@ -20,7 +20,7 @@ const FACTORS =
     "|",
   );
 const SPEC =
-  "issuer.name|Issuer|Issuer;run.sector|Sector|Issuer;run.state|Run state|Issuer;currency|Currency|Issuer;rating.rank|Composite rating|Rating;cp1.ratio.net_lev|Net leverage|Financials|x;cp1.ratio.gross_lev|Gross leverage|Financials|x;cp1.ratio.int_cov|Interest coverage|Financials|x;cp1.ratio.gross_margin|Gross margin|Financials|%;cp1.ratio.ebitda_margin|EBITDA margin|Financials|%;cp1.ratio.fcf_conversion|FCF conversion|Financials|%;cp1.ratio.revenue_growth|Revenue growth|Financials|%;cp1.ratio.capex_pct|CapEx % revenue|Financials|%;cp1.ratio.debt_to_cap|Debt / cap|Financials|%;asset_class|Asset class|Market & RV;rv.Loan Type|Loan type|Market & RV;rv.Ranking|Ranking|Market & RV;rv.Maturity|Maturity|Market & RV;rv.Size|Size|Market & RV||right;rv.mid_3y_dm|Mid 3Y DM|Market & RV|bps;rv.mid_ytm|Mid YTM|Market & RV|%;rv.ytw|YTW|Market & RV|%;rv.oas|OAS|Market & RV|bps;rv.z_spread|Z-Spread|Market & RV|bps;rv.bid|Bid|Market & RV|pts;rv.Δ1M|Δ1M price|Market & RV|pts;rv.ΔYTD|ΔYTD price|Market & RV|pts;rv.Loan Name|Loan name|Market & RV;rv.Issue Date|Issue date|Market & RV;rv.Sponsor|Sponsor|Issuer;rv.Domiciled|Domicile|Issuer;rv.RV Signal|Desk RV signal|Market & RV||left|1;rv.DM vs Peer|Desk DM vs peer (bps)|Market & RV|bps||1;rv.Peer 3Y DM|Desk peer 3Y DM (bps)|Market & RV|bps||1;rv.Peer Basis|Desk peer basis|Market & RV||left|1;rv.Bloomberg|Bloomberg|Identifiers||left|1;rv.FIGI|FIGI|Identifiers||left|1;rec.credit_score|Credit score|Scorecard||right;rec.valuation_score|Valuation score|Scorecard||right;rec.final|Proposed rec|Scorecard;covenant.headroom_x|Covenant headroom (×)|Risk & Posture|x;covenant.headroom_pct|Covenant headroom (%)|Risk & Posture|%;clearance.status|Clearance|Risk & Posture;posture.status|Portfolio posture|Risk & Posture;trend.direction|Trend direction|Risk & Posture".split(
+  "issuer.name|Issuer|Issuer;run.sector|Sector|Issuer;run.state|Run state|Issuer;currency|Currency|Issuer;rating.rank|Composite rating|Rating;cp1.ratio.net_lev|Net leverage|Financials|x;cp1.ratio.gross_lev|Gross leverage|Financials|x;cp1.ratio.int_cov|Interest coverage|Financials|x;cp1.ratio.gross_margin|Gross margin|Financials|%;cp1.ratio.ebitda_margin|EBITDA margin|Financials|%;cp1.ratio.fcf_conversion|FCF conversion|Financials|%;cp1.ratio.revenue_growth|Revenue growth|Financials|%;cp1.ratio.capex_pct|CapEx % revenue|Financials|%;cp1.ratio.debt_to_cap|Debt / cap|Financials|%;asset_class|Asset class|Market & RV;rv.Loan Type|Loan type|Market & RV;rv.Ranking|Ranking|Market & RV;rv.Maturity|Maturity|Market & RV;rv.Size|Size|Market & RV||right;rv.mid_3y_dm|Mid 3Y DM|Market & RV|bps;rv.mid_ytm|Mid YTM|Market & RV|%;rv.ytw|YTW|Market & RV|%;rv.oas|OAS|Market & RV|bps;rv.z_spread|Z-Spread|Market & RV|bps;rv.bid|Bid|Market & RV|pts;rv.Δ1M|Δ1M price|Market & RV|pts;rv.ΔYTD|ΔYTD price|Market & RV|pts;rv.Loan Name|Loan name|Market & RV;rv.Issue Date|Issue date|Market & RV;rv.Sponsor|Sponsor|Issuer;rv.Domiciled|Domicile|Issuer;rv.RV Signal|Desk RV signal|Market & RV||left|1;rv.DM vs Peer|Desk DM vs peer (bps)|Market & RV|bps||1;rv.Peer 3Y DM|Desk peer 3Y DM (bps)|Market & RV|bps||1;rv.Peer Basis|Desk peer basis|Market & RV||left|1;rv.Bloomberg|Bloomberg|Identifiers||left|1;rv.FIGI|FIGI|Identifiers||left|1;rec.credit_score|Credit score|Scorecard||right;rec.valuation_score|Valuation score|Scorecard||right;rec.final|Recommendation|Scorecard;covenant.headroom_x|Minimum covenant headroom (x)|Risk & Posture|x;covenant.headroom_pct|Minimum covenant headroom (pp)|Risk & Posture|pp;clearance.status|Clearance|Risk & Posture;posture.status|Portfolio posture|Risk & Posture;trend.direction|Trend direction|Risk & Posture".split(
     ";",
   );
 const colDef = (e: string) => {
@@ -216,6 +216,8 @@ export function readScreenerField(row: QueryRow, field: string, pk: string | nul
 export function screenerUnit(row: QueryRow, col: ScreenerColumn, period: string | null) {
   if (col.id === "rv.Size" || col.id === "rv.size")
     return row.sizeUnit === undefined ? sizeUnit(row, "") : (row.sizeUnit ?? undefined);
+  // Headroom is the smallest applicable test; the column fixes its unit (x, or percentage points).
+  if (col.id.startsWith("covenant.headroom_")) return col.unit;
   if (col.id.startsWith("cp1.ratio.")) return ratioCell(row, col.id, period)?.unit ?? col.unit;
   const stated = col.id.startsWith("rv.") ? readRv(row.units, col.id) : row.units?.[col.id];
   return stated ?? col.unit;
@@ -236,14 +238,18 @@ export const DESK_RV_IDS: readonly string[] = [
   "rv.Peer 3Y DM",
   "rv.Peer Basis",
 ];
+/** Columns drawn against a fixed 1 to 5 scale; the header shows it beside the label. */
+export const SCALE_1_5 = new Set(["rec.credit_score", "rec.valuation_score"]);
 export function screenerColumnHelp({ id, unit }: ScreenerColumn, bands?: CreditBands) {
   if (DESK_RV_IDS.includes(id)) return DESK_RV_HELP;
   if (id === "rating.rank") return "Composite of the agency ratings.";
   if (id === "rv.Size") return "Size in the instrument’s currency and reported scale.";
   const metric = TEMP[id];
+  const scale = SCALE_1_5.has(id) ? "Scale 1–5. " : "";
   const labels = metric && temperatureBandLabels(metric, bands);
   return (
     [
+      scale && scale.trim(),
       unit && `Default unit: ${unit}.`,
       labels && `Pastel shading marks ${labels.warm} (amber) or ${labels.hot} (red).`,
       id === "cp1.ratio.net_lev" &&
@@ -276,9 +282,13 @@ export function screenerCell(
   const num = sci ? decimalText(sci.n, sci.places) : sRaw;
   const cell = col.field.startsWith("cp1.ratio.") ? ratioCell(row, col.field, pk) : undefined;
   const u = screenerUnit(row, col, pk);
-  const text = serviceText(col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–");
+  // Percentage points keep the one-decimal grid precision of a percentage, under their own unit.
+  const shown = u === "pp" ? displayNumber(num, "%", "grid").replace("%", " pp") : undefined;
+  const text = serviceText(
+    shown ?? (col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–"),
+  );
   const tk = TEMP[col.id];
-  const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "%" : "x");
+  const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "pp" : "x");
   const mark = okT ? temperatureMark(tk, num, bands) : null;
   return {
     text,

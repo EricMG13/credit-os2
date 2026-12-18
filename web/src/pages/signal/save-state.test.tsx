@@ -2,7 +2,7 @@
 // filters (which unmount a card) and a move between pages of one scene do not forget it. In memory
 // only; the Saved badge and the Saved view are the slice's delivered sample values and do not change.
 import { fireEvent, screen } from "@testing-library/react";
-import { show, page as content } from "./test-helpers";
+import { chooseFeedOption, show, page as content } from "./test-helpers";
 
 const CORVANE = "Corvane Packaging to close two plants as volumes fall";
 const HALVORSEN = "Northgate Ratings downgrades Halvorsen Marine to B+";
@@ -21,12 +21,12 @@ describe("Save is kept by story id", () => {
     );
   });
 
-  it("keeps an unsave of a story the slice delivers saved, through the kind tabs", () => {
+  it("keeps an unsave of a story the slice delivers saved, through the kind filter", () => {
     show("/signal/main/feed/for-you");
     fireEvent.click(content().getByRole("button", { name: `Saved: ${HALVORSEN}` }));
-    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
+    chooseFeedOption("Kind of story", "Regulatory cases");
     expect(content().queryByRole("button", { name: /^Saved?: Northgate/ })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "All" }));
+    chooseFeedOption("Kind of story", "All");
     expect(content().getByRole("button", { name: `Save: ${HALVORSEN}` })).toHaveAttribute(
       "aria-pressed",
       "false",

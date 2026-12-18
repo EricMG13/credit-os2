@@ -75,6 +75,7 @@ function useLibrary(enabled: boolean) {
       (failure: unknown) => {
         if (!controller.signal.aborted) {
           retryingRef.current = false;
+          setValue(undefined); // the failure stands alone: no earlier rows beside it
           setProblem(isUnreachable(failure) ? "unreachable" : "failed");
           setRetrying(false);
         }

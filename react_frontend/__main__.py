@@ -7,18 +7,10 @@ import os
 import sys
 from pathlib import Path
 
-from deploy_workflow.accounts.entra import (
-    CLIENT_ENV,
-    HTTPS_REQUIRED,
-    PUBLIC_ORIGIN_ENV,
-    TENANT_ENV,
-    EntraIds,
-    configured_https_origin,
-)
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
-from react_frontend import serve
+from react_frontend import _server_settings, serve
 
 _LOG = logging.getLogger(__name__)
 
@@ -59,16 +51,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         environment = dict(os.environ)
-        if args.local_user is not None and any(
-            key in environment for key in (TENANT_ENV, CLIENT_ENV, PUBLIC_ORIGIN_ENV)
-        ):
-            raise ValueError(
-                "local-user mode cannot be combined with Entra sign-in or HTTPS origin"
-            )
-        ids = EntraIds.from_environment(environment)
-        https_origin = configured_https_origin(environment, ids)
-        if ids is not None and https_origin is None:
-            raise ValueError(HTTPS_REQUIRED)
+        _server_settings(environment, args.accounts_dir, args.local_user)
         models = _seat_models() if args.copilot_preflight else {}
         serve(
             args.root,

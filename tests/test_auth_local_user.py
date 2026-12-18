@@ -68,7 +68,8 @@ def test_local_user_happy_path_and_ai_gated_off(dirs: Any) -> None:
         assert _req(s, "/signal/api/admin/sources/1/approve", "POST")[0] == 200
         acc = {"can_prepare": True, "analyst_name": "Eric G"}
         assert _req(s, "/connected/context")[1]["run_access"] == acc
-        assert _req(s, "/auth/passcode", "POST", {"passcode": "x"})[0] == 404
+        body = {"email": "a@example.org", "passcode": "x"}
+        assert _req(s, "/auth/sign-in", "POST", body)[0] == 404
 
 
 def test_local_user_refusals_and_preview_404(dirs: Any) -> None:
@@ -76,7 +77,7 @@ def test_local_user_refusals_and_preview_404(dirs: Any) -> None:
     for msg, kw in (
         ("inside", {"accounts_dir": r / "a"}),
         ("sign-in", {"accounts_dir": a, "sign_in": True}),
-        ("Entra", {"accounts_dir": a, "environ": {"CREDIT_OS_ENTRA_TENANT": "t"}}),
+        ("no longer used", {"accounts_dir": a, "environ": {"CREDIT_OS_ENTRA_TENANT": "t"}}),
         ("live", {"accounts_dir": a, "read_only": True}),
         ("live", {"accounts_dir": a, "synthetic": True, "launcher": ("x",)}),
     ):
@@ -98,7 +99,7 @@ def test_local_user_disabled_serve_and_cli(dirs: Any, monkeypatch: Any, capsys: 
     with _served(r, w, local_user="Eric Green", accounts_dir=a) as s:
         s.origin_scheme = "https"
         assert _req(s, "/auth/me")[0] == 403
-    with pytest.raises(ValueError, match="Entra"):
+    with pytest.raises(ValueError, match="no longer used"):
         serve(r, web=w, local_user="E G", accounts_dir=a, environ={"CREDIT_OS_ENTRA_TENANT": "t"})
     monkeypatch.setattr(react_frontend.service, "_loop", lambda _s: None)
     serve(r, web=w, local_user="Eric Green", accounts_dir=a, environ={})

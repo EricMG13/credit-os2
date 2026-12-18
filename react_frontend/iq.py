@@ -1,0 +1,613 @@
+"""Serve analyst inputs from the admitted Library publication and the account store."""
+
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+import unicodedata
+from collections.abc import Mapping
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+from urllib.parse import SplitResult, parse_qs
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import inputs
+from deploy_workflow.iq import store as iq_store
+from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.iq.store import InputRow, RunMark, Snapshot
+
+from . import admission
+
+PREFIX = "/connected/iq"
+MAX_BODY = 16 * 1024
+
+_LOG = logging.getLogger(__name__)
+_FOLDER = re.compile(r"[\w. -]+")
+_WITHDRAW = re.compile(r"/inputs/([^/]+)/withdraw")
+_ASSIGN = re.compile(r"/unmatched/([^/]+)/assign")
+_NOT_FOUND = "not_found"
+_MESSAGES = {
+    "body_length_required": "A request body needs Content-Length.",
+    "body_too_large": "A request body is at most 16 KiB.",
+    "forbidden": "You do not have permission to do this.",
+    "invalid_note": "Enter a plain-text note between 1 and 2,000 characters.",
+    "invalid_request": "Invalid request.",
+    "iq_unavailable": "Analyst inputs are switched off on this service.",
+    "library_unavailable": "The library cannot be read right now.",
+    "method_not_allowed": "Method not allowed.",
+    "not_found": "No such analyst input or topic.",
+    "private_case": "A note cannot be added to a private case.",
+    "public_not_confirmed": "Confirm that the note holds only public information.",
+    "reason_required": "Enter a plain-text reason between 1 and 500 characters.",
+    "revision_conflict": "This changed elsewhere.",
+    "source_matched": "This topic already belongs to a current issuer.",
+    "unauthorized": "Sign in first.",
+}
+
+type Row = InputRow | RunMark
+type ReplyBody = dict[str, object]
+
+
+@dataclass(frozen=True)
+class Deps:
+    store: iq_store.Store
+    layout: Layout
+    accounts: Path
+
+
+@dataclass(frozen=True)
+class Off:
+    reason: iq_store.RefusalReason
+
+
+@dataclass(frozen=True)
+class Library:
+    status: Literal["ready", "absent", "blocked", "unreadable"]
+    runs: tuple[RunRef, ...]
+    checked: bool
+
+    @property
+    def private_runs(self) -> frozenset[str]:
+        return frozenset(run.folder for run in self.runs if run.label == "private")
+
+
+@dataclass(frozen=True)
+class _View:
+    account: Account
+    names: Mapping[int, str]
+    folders: frozenset[str]
+    folder: str | None
+
+
+def is_iq_path(path: str) -> bool:
+    return path == PREFIX or path.startswith(PREFIX + "/")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _run_ref(row: Mapping[str, str | None], *, checked: bool) -> RunRef:
+    recorded = row["recorded_name"]
+    name = row["issuer_name"] if recorded is None else recorded
+    folder, digest = row["folder"], row["delivery_sha256"]
+    if folder is None or digest is None:
+        raise library_store.LibraryStoreError("The published run is missing its folder or digest.")
+    case_kind = row["case_kind"]
+    return RunRef(
+        folder=folder,
+        issuer_id=row["issuer_id"],
+        name=name or None,
+        as_of=row["as_of"],
+        published_at=row["published_at"],
+        digest=digest,
+        case_kind=case_kind,
+        label=inputs.label_for(case_kind, checked=checked),
+    )
+
+
+def _library(layout: Layout) -> Library:
+    if not admission.has_library_db(layout):
+        _LOG.warning("IQ library unavailable: absent")
+        return Library("absent", (), False)
+    try:
+        admitted = admission.admitted_filter(layout)
+        if admitted.state_blocked:
+            _LOG.warning("IQ library unavailable: blocked")
+            return Library("blocked", (), False)
+        with closing(admission.open_library_ro(layout)) as db:
+            db.execute("BEGIN")
+            rows = library_store.list_runs(
+                db,
+                exclude_folders=admitted.unfinished,
+                exclude_unreadable_stems=admitted.unreadable_stems,
+            )
+            meta = library_store.read_meta(db)
+        marker = meta.get("case_kind_checked_by")
+        checked = bool(marker) and marker == meta.get("publisher_code_digest")
+        return Library("ready", tuple(_run_ref(row, checked=checked) for row in rows), checked)
+    except (library_store.LibraryStoreError, sqlite3.Error) as error:
+        _LOG.warning("IQ library unavailable: unreadable (%s)", error)
+        return Library("unreadable", (), False)
+
+
+def _require_library(layout: Layout) -> Library:
+    library = _library(layout)
+    if library.status != "ready":
+        raise _error(409, "library_unavailable")
+    return library
+
+
+def _find_run(library: Library, value: object) -> RunRef | None:
+    if not isinstance(value, str) or value in {".", ".."} or not _FOLDER.fullmatch(value):
+        return None
+    return next((run for run in library.runs if run.folder == value), None)
+
+
+def _require_run(library: Library, value: object) -> RunRef:
+    run = _find_run(library, value)
+    if run is None:
+        raise http_base.refuse(404, "unknown report")
+    return run
+
+
+def _view(deps: Deps, account: Account, library: Library, folder: str | None = None) -> _View:
+    with closing(account_store.open_db(deps.accounts, create=False)) as db:
+        names = {
+            person.id: account_store.effective_analyst_name(person) or person.display_name
+            for person in account_store.list_accounts(db)
+        }
+    return _View(account, names, frozenset(run.folder for run in library.runs), folder)
+
+
+def _author(account_id: int, viewer: _View) -> dict[str, str]:
+    name = viewer.names[account_id]
+    return {"name": name, "initials": inputs.initials(name)}
+
+
+def _row_id(row: Row) -> int | str:
+    return row.id if isinstance(row, InputRow) else f"r{row.n}"
+
+
+def _reviewed(row: Row, viewer: _View) -> ReplyBody:
+    return {
+        "id": _row_id(row),
+        "rev": row.rev,
+        "author": _author(row.author_id, viewer),
+        "committedAt": row.committed_at,
+        "mine": row.author_id == viewer.account.id,
+    }
+
+
+def _published(row: InputRow, viewer: _View) -> ReplyBody:
+    return _reviewed(row, viewer) | {
+        "runAsOf": row.run_as_of,
+        "runAvailable": row.run_id in viewer.folders,
+        "onThisRun": row.run_id == viewer.folder,
+        "text": row.text,
+        "figuresUnchecked": inputs.has_figures(row.text or ""),
+    }
+
+
+def _withdrawn(row: Row, viewer: _View) -> ReplyBody:
+    if row.withdrawn_by is None:
+        raise RuntimeError("A withdrawn analyst input is missing its actor.")
+    return {
+        "id": _row_id(row),
+        "author": _author(row.author_id, viewer),
+        "committedAt": row.committed_at,
+        "withdrawnBy": _author(row.withdrawn_by, viewer),
+        "withdrawnAt": row.withdrawn_at,
+        "reason": row.withdrawn_reason,
+    }
+
+
+def _conflict(error: iq_store.RevisionConflict) -> ReplyBody:
+    return {"id": error.input_id, "rev": error.rev, "state": error.state}
+
+
+def _refusal(code: str) -> ReplyBody:
+    return {"error": code, "message": _MESSAGES[code]}
+
+
+def _error(status: int, code: str) -> http_base.Reply:
+    return http_base.Reply(status, _refusal(code))
+
+
+def _method_not_allowed(allow: str) -> http_base.Reply:
+    return http_base.Reply(405, _refusal("method_not_allowed"), {"Allow": allow})
+
+
+def _read_json(handler: http_base.Handler) -> dict[str, object]:
+    try:
+        body = handler.json_body(MAX_BODY)
+    except http_base.Reply as error:
+        codes = {411: "body_length_required", 413: "body_too_large"}
+        raise _error(error.status, codes.get(error.status, "invalid_request")) from None
+    if not isinstance(body, dict):
+        raise _error(400, "invalid_request")
+    return body
+
+
+def _text(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    if not 1 <= len(trimmed) <= limit:
+        return None
+    if any(c != "\n" and unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in value):
+        return None
+    return trimmed
+
+
+def _public_inputs(snap: Snapshot, key: str) -> list[InputRow]:
+    topic = inputs.topic_for(key, snap)
+    if topic is None:
+        return []
+    return [row for row in snap.inputs if row.topic_id == topic.id and row.label == "public"]
+
+
+def _input_order(row: Row) -> tuple[str, int]:
+    return row.committed_at, row.id if isinstance(row, InputRow) else row.n
+
+
+def _reviews(run: RunRef, rows: list[InputRow], snap: Snapshot) -> list[Row]:
+    if run.label == "private":
+        return [
+            mark
+            for mark in snap.run_marks
+            if mark.run_id == run.folder and mark.state == "published"
+        ]
+    return [
+        row
+        for row in rows
+        if row.run_id == run.folder and row.kind == "reviewed" and row.state == "published"
+    ]
+
+
+def _can_write(account: Account) -> bool:
+    return account.profile_type in {"analyst", "admin"}
+
+
+def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Reply:
+    library = _require_library(deps.layout)
+    values = parse_qs(url.query, keep_blank_values=True).get("run", [])
+    run = _require_run(library, values[0] if len(values) == 1 else None)
+    issuer = inputs.issuer_of(run.folder, library.runs)
+    snap = deps.store.snapshot(library.private_runs)
+    rows = sorted(_public_inputs(snap, issuer.key), key=_input_order, reverse=True)
+    viewer = _view(deps, account, library, run.folder)
+    notes = [row for row in rows if row.kind != "reviewed" and row.state == "published"]
+    withdrawn = [row for row in rows if row.kind != "reviewed" and row.state == "withdrawn"]
+    reviews = sorted(_reviews(run, rows, snap), key=_input_order, reverse=True)
+    can_write = _can_write(account)
+    return http_base.Reply(
+        200,
+        {
+            "run": {"folder": run.folder, "asOf": run.as_of, "latest": run == issuer.runs[0]},
+            "canWrite": can_write,
+            "canNote": can_write and run.label == "public",
+            "notes": [_published(row, viewer) for row in notes],
+            "withdrawn": [_withdrawn(row, viewer) for row in withdrawn],
+            "reviewed": [_reviewed(row, viewer) for row in reviews],
+        },
+    )
+
+
+def _badge(mark: inputs.Mark, viewer: _View) -> ReplyBody:
+    author = (
+        _author(mark.author_id, viewer)
+        if mark.author_id is not None
+        else {"name": None, "initials": None}
+    )
+    return {"kind": mark.kind, "dashed": mark.dashed, "others": mark.others, **author}
+
+
+def _get_marks(deps: Deps, account: Account) -> http_base.Reply:
+    library = _require_library(deps.layout)
+    snap = deps.store.snapshot(library.private_runs)
+    viewer = _view(deps, account, library)
+    issuers = inputs.issuers(library.runs)
+    latest = {
+        run.folder: issuer.runs[0].folder for issuer in issuers.values() for run in issuer.runs
+    }
+    return http_base.Reply(
+        200,
+        {
+            "issuers": {
+                item.latest: {**_badge(item.mark, viewer), "has": item.has, "needs": item.needs}
+                for item in inputs.issuer_marks(library.runs, snap).values()
+            },
+            "runs": {
+                folder: {**_badge(mark, viewer), "latestRun": latest[folder]}
+                for folder, mark in inputs.run_marks(library.runs, snap).items()
+            },
+        },
+    )
+
+
+def _add(deps: Deps, run: RunRef, library: Library, new: iq_store.NewInput) -> tuple[Row, bool]:
+    if run.label == "private":
+        return deps.store.add_run_mark(
+            run.folder,
+            new.author_id,
+            run_as_of=run.as_of,
+            run_digest=run.digest,
+            run_case_kind=run.case_kind,
+            now=_now(),
+        )
+    issuer = inputs.issuer_of(run.folder, library.runs)
+    return deps.store.add(issuer.key, new, now=_now())
+
+
+def _post_input(handler: http_base.Handler, deps: Deps, account: Account) -> http_base.Reply:
+    if not _can_write(account):
+        raise _error(403, "forbidden")
+    body = _read_json(handler)
+    kind = body.get("kind")
+    if not isinstance(kind, str) or kind not in ("note", "reviewed"):
+        raise _error(400, "invalid_request")
+    text = _text(body.get("text"), 2000) if kind == "note" else None
+    if kind == "note" and text is None:
+        raise _error(400, "invalid_note")
+    library = _require_library(deps.layout)
+    run = _require_run(library, body.get("run"))
+    if kind == "note":
+        if run.label == "private":
+            raise _error(409, "private_case")
+        if body.get("publicConfirmed") is not True:
+            raise _error(400, "public_not_confirmed")
+    viewer = _view(deps, account, library, run.folder)
+    new = iq_store.NewInput(
+        kind, account.id, text, run.folder, run.as_of, run.digest, run.case_kind, run.label
+    )
+    row, created = _add(deps, run, library, new)
+    payload = (
+        _published(row, viewer)
+        if kind == "note" and isinstance(row, InputRow)
+        else _reviewed(row, viewer)
+    )
+    return http_base.Reply(201 if created else 200, payload)
+
+
+def _number(value: str) -> int:
+    if len(value) <= 19 and value.isascii() and value.isdecimal():
+        return int(value)
+    raise _error(404, _NOT_FOUND)
+
+
+def _withdrawal_row(deps: Deps, library: Library, raw_id: str, named_run: object) -> Row:
+    run: RunRef | None = None
+    if raw_id.startswith("r"):
+        run = _find_run(library, named_run)
+        if run is None or run.label != "private":
+            raise _error(404, _NOT_FOUND)
+    number = _number(raw_id if run is None else raw_id[1:])
+    snap = deps.store.snapshot(library.private_runs)
+    row: Row | None
+    if run is None:
+        row = next(
+            (item for item in snap.inputs if item.id == number and item.label == "public"), None
+        )
+    else:
+        folder = run.folder
+        row = next(
+            (mark for mark in snap.run_marks if mark.run_id == folder and mark.n == number),
+            None,
+        )
+    if row is None:
+        raise _error(404, _NOT_FOUND)
+    return row
+
+
+def _withdrawal_reason(row: Row, account: Account, value: object) -> str | None:
+    owner = row.author_id == account.id
+    if not owner and account.profile_type != "admin":
+        raise _error(403, "forbidden")
+    reason = _text(value, 500)
+    reviewed = isinstance(row, RunMark) or row.kind == "reviewed"
+    if reason is None and (value is not None or not (owner and reviewed)):
+        raise _error(400, "reason_required")
+    return reason
+
+
+def _revision_field(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise _error(400, "invalid_request")
+    return value
+
+
+def _withdraw(
+    handler: http_base.Handler, deps: Deps, account: Account, raw_id: str
+) -> http_base.Reply:
+    if not _can_write(account):
+        raise _error(403, "forbidden")
+    body = _read_json(handler)
+    library = _require_library(deps.layout)
+    row = _withdrawal_row(deps, library, raw_id, body.get("run"))
+    reason = _withdrawal_reason(row, account, body.get("reason"))
+    rev = _revision_field(body.get("rev"))
+    viewer = _view(deps, account, library)
+    try:
+        result: Row
+        if isinstance(row, RunMark):
+            result = deps.store.withdraw_run_mark(
+                row.run_id, row.n, rev=rev, actor_id=account.id, reason=reason, now=_now()
+            )
+        else:
+            result = deps.store.withdraw(
+                row.id, rev=rev, actor_id=account.id, reason=reason, now=_now()
+            )
+    except iq_store.Missing:
+        raise _error(404, _NOT_FOUND) from None
+    except iq_store.RevisionConflict as error:
+        body = _refusal("revision_conflict") | {"current": _conflict(error)}
+        raise http_base.Reply(409, body) from None
+    return http_base.Reply(200, _withdrawn(result, viewer))
+
+
+def _require_admin(account: Account) -> None:
+    if account.profile_type != "admin":
+        raise _error(403, "forbidden")
+
+
+def _admin_input(row: InputRow, viewer: _View) -> ReplyBody:
+    payload = _withdrawn(row, viewer) if row.state == "withdrawn" else _published(row, viewer)
+    return payload | {"kind": row.kind, "state": row.state}
+
+
+def _get_unmatched(deps: Deps, account: Account) -> http_base.Reply:
+    _require_admin(account)
+    library = _require_library(deps.layout)
+    snap = deps.store.snapshot(library.private_runs)
+    state = inputs.unmatched(library.runs, snap)
+    issuers = inputs.issuers(library.runs)
+    viewer = _view(deps, account, library)
+    topics = {topic.id: topic for topic in snap.topics.values()}
+    selected: dict[int, list[ReplyBody]] = {topic_id: [] for topic_id in state.topics}
+    for row in snap.inputs:
+        if (
+            row.topic_id in selected
+            and row.label == "public"
+            and row.state in {"published", "withdrawn"}
+        ):
+            selected[row.topic_id].append(_admin_input(row, viewer))
+    return http_base.Reply(
+        200,
+        {
+            "topics": [
+                {"id": tid, "rev": topics[tid].rev, "key": topics[tid].key, "inputs": selected[tid]}
+                for tid in state.topics
+            ],
+            "issuers": [
+                {
+                    "run": issuers[key].runs[0].folder,
+                    "key": key,
+                    "name": issuers[key].name,
+                    "topic": None if topic is None else topic._asdict(),
+                }
+                for key, topic in state.issuers.items()
+            ],
+        },
+    )
+
+
+def _topic_revision(topic: iq_store.Topic | None) -> tuple[int, int] | None:
+    return (topic.id, topic.rev) if topic is not None else None
+
+
+def _move_conflict(source: tuple[int, int], target: tuple[int, int] | None) -> http_base.Reply:
+    current = {
+        "source": {"id": source[0], "rev": source[1]},
+        "target": None if target is None else {"id": target[0], "rev": target[1]},
+    }
+    return http_base.Reply(409, _refusal("revision_conflict") | {"current": current})
+
+
+def _target_selection(body: dict[str, object]) -> tuple[int, int] | None:
+    if not {"targetTopicId", "targetRev"} <= body.keys():
+        raise _error(400, "invalid_request")
+    topic_id, rev = body["targetTopicId"], body["targetRev"]
+    if topic_id is None and rev is None:
+        return None
+    return _revision_field(topic_id), _revision_field(rev)
+
+
+def _assign(
+    handler: http_base.Handler, deps: Deps, account: Account, raw_id: str
+) -> http_base.Reply:
+    _require_admin(account)
+    body = _read_json(handler)
+    reason = _text(body.get("reason"), 500)
+    if reason is None:
+        raise _error(400, "reason_required")
+    library = _require_library(deps.layout)
+    run = _require_run(library, body.get("run"))
+    source_id = _number(raw_id)
+    snap = deps.store.snapshot(library.private_runs)
+    source = next((topic for topic in snap.topics.values() if topic.id == source_id), None)
+    if source is None:
+        raise _error(404, _NOT_FOUND)
+    issuers = inputs.issuers(library.runs)
+    if source.key in issuers:
+        raise _error(409, "source_matched")
+    issuer = inputs.issuer_of(run.folder, library.runs)
+    key = body.get("targetKey")
+    if not isinstance(key, str):
+        raise _error(400, "invalid_request")
+    if key != issuer.key:
+        target = inputs.topic_for(issuer.key, snap)
+        raise _move_conflict((source.id, source.rev), _topic_revision(target))
+    try:
+        moved = deps.store.move_inputs(
+            source.id,
+            issuer.key,
+            source_rev=_revision_field(body.get("sourceRev")),
+            target=_target_selection(body),
+            actor_id=account.id,
+            reason=reason,
+            now=_now(),
+        )
+    except iq_store.Missing:
+        raise _error(404, _NOT_FOUND) from None
+    except iq_store.TopicConflict as error:
+        raise _move_conflict(error.source, error.target) from None
+    return http_base.Reply(200, {"target": moved.id, "rev": moved.rev})
+
+
+def _collection(
+    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+) -> http_base.Reply:
+    if handler.command == "GET":
+        return _get_inputs(deps, url, account)
+    if handler.command == "POST":
+        return _post_input(handler, deps, account)
+    raise _method_not_allowed("GET, POST")
+
+
+def _get_only(path: str, deps: Deps, account: Account, *, method: str) -> http_base.Reply:
+    if method != "GET":
+        raise _method_not_allowed("GET")
+    return _get_marks(deps, account) if path == "/marks" else _get_unmatched(deps, account)
+
+
+def _dispatch(
+    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+) -> http_base.Reply:
+    path = url.path.removeprefix(PREFIX)
+    if path == "/inputs":
+        return _collection(handler, url, deps, account)
+    if path in {"/marks", "/unmatched"}:
+        return _get_only(path, deps, account, method=handler.command)
+    if match := _WITHDRAW.fullmatch(path):
+        write = _withdraw
+    elif match := _ASSIGN.fullmatch(path):
+        write = _assign
+    else:
+        raise _error(404, _NOT_FOUND)
+    if handler.command != "POST":
+        raise _method_not_allowed("POST")
+    return write(handler, deps, account, match[1])
+
+
+def reply(
+    handler: http_base.Handler, url: SplitResult, deps: Deps | Off | None, account: Account | None
+) -> http_base.Reply | None:
+    if deps is None or not is_iq_path(url.path):
+        return None
+    if account is None or account.disabled:
+        raise _error(401, "unauthorized")
+    if isinstance(deps, Off):
+        body = _refusal("iq_unavailable")
+        if account.profile_type == "admin":
+            body["reason"] = deps.reason
+        return http_base.Reply(409, body)
+    return _dispatch(handler, url, deps, account)

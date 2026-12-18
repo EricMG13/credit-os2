@@ -1,5 +1,7 @@
 # Sign-in and accounts: Entra identity, passcode profile types, Signal on the account
 
+Superseded in part by `docs/superpowers/specs/2026-12-14-front-page-and-passcodes.md`: Entra sign-in, registration on first sign-in, the Analyst and Admin passcodes and the 12-hour session are replaced. The account store's folder rules, the deny-by-default gate, the session cookie and Signal on the account stand.
+
 Status: draft for owner approval, 2026-11-26. Covers items 2 to 5 of `docs/TODO.md`. Items 1
 (landing page), 6 (offline stories snapshot), 7 (real Entra on the work PC) and 8 (security audit)
 are separate work.

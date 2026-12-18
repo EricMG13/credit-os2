@@ -49,12 +49,17 @@
     display: inline-flex;
     align-items: center;
     border-radius: var(--cs-radius-chip);
-    border: 1px solid var(--cs-border);
     background-color: var(--cs-surface-muted);
     padding: 1px 8px;
     font-size: 13px;
     font-weight: 500;
     color: var(--color-text-small-strong);
+  }
+
+  /* U17-08: one framed chip per register row. The status chip keeps its frame; the relevance reads
+     as a filled tag with no border of its own. */
+  .cs-root .cs-cal-status {
+    border: 1px solid var(--cs-border);
   }
 
   .cs-root .cs-cal-status[data-lane="Scheduled"] {

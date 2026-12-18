@@ -492,7 +492,7 @@ UPDATE digests SET story_mark = COALESCE(
 );
 """
 
-# Before accounts use Entra identity, old user-attributed Signal state has no safe mapping to an
+# Before accounts tracked identity, old user-attributed Signal state has no safe mapping to an
 # account. The store upgrade preserves a standalone v8 copy before this SQL is applied.
 _MIGRATION_9 = """
 DELETE FROM digest_runs;

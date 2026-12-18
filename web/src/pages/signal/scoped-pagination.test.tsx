@@ -61,7 +61,9 @@ it("pages through an empty scoped page and refreshes the open story after vendor
   fireEvent.click(await screen.findByRole("button", { name: /Scope/ }, { timeout: 10_000 }));
   fireEvent.click(await screen.findByRole("option", { name: "Standing · CLO" }));
   fireEvent.click(screen.getByRole("button", { name: "Split pane" }));
-  fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Time window" }), {
+    target: { value: "1Y" },
+  });
   const more = await screen.findByRole("button", { name: "Load more" });
   expect(screen.queryByText(otherTitle)).toBeNull();
   expect(screen.queryByText(/2 matching/)).toBeNull();

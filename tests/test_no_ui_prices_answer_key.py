@@ -343,11 +343,137 @@ def test_ak_dg9_summary_refusal_naming_a_file_keeps_its_own_text(app, monkeypatc
         assert (st, body["error"]) == (200, message)
     for message in (
         "--cap 5: one sol-high call holds up to USD 6.00",
+        "--cap 5: one sol-high call holds up to USD 6.00 for USD 500 Notes.pdf",
         "the run's cap is now USD 25, not the one the summary showed",
     ):
         monkeypatch.setattr(server.scheduler, "issue_summary", lambda *_a, m=message: {"error": m})
         st, body = _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for())
         assert (st, body["error"]) == (200, _LIMIT_ERR)
+
+
+@pytest.mark.parametrize("name", ["USD 500 Notes.pdf", "Market Cap 2025 Review.pdf"])
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_ak_dg9_summary_keeps_named_source_read_failure(app, monkeypatch, name, corrupt) -> None:
+    server, accounts = app
+    _role(accounts, "analyst")
+    created, draft = _call(server, "POST", "/api/submissions")
+    assert created == 200
+    sid = draft["id"]
+    status, _body = _call(
+        server,
+        "POST",
+        f"/api/submissions/{sid}/files?name={name.replace(' ', '%20')}",
+        b"%PDF-1.4",
+    )
+    assert status == 200
+
+    # Simulate the two parser failures while leaving the real refusal path in place.
+    def parse_pages(*_args, **_kwargs) -> list[str]:
+        if corrupt:
+            raise ValueError("damaged PDF")
+        return []
+
+    monkeypatch.setattr(cpos_launch, "_source_pages", parse_pages)
+    status, body = _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for())
+    expected = (
+        f"--sources: cannot read {name}: damaged PDF"
+        if corrupt
+        else f"--sources: {name} has no extractable text (scanned image?)"
+    )
+    assert (status, body["error"]) == (200, expected)
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (
+            "--sources: USD 500 Notes.pdf has no extractable text (scanned image?)",
+            "--sources: USD 500 Notes.pdf has no extractable text (scanned image?)",
+        ),
+        (
+            "--sources: Market Cap 2025 Review.pdf has no extractable text (scanned image?)",
+            "--sources: Market Cap 2025 Review.pdf has no extractable text (scanned image?)",
+        ),
+        ("--cap 5: one sol-high call holds up to USD 6.00 for USD 500 Notes.pdf", _LIMIT_ERR),
+    ],
+)
+def test_ak_dg9_activity_keeps_legacy_named_source_failure(app, reason, expected) -> None:
+    server, accounts = app
+    _role(accounts, "analyst")
+    lay = server.scheduler.layout
+    runs.save(
+        lay,
+        runs.Record(
+            "file-read",
+            "credit_snapshot",
+            "file-read",
+            "failed",
+            "2026-12-07T08:00:00Z",
+            reason=reason,
+        ),
+    )
+    activity.write(
+        lay, {"updated": "", "held": "", "runs": [{"id": "file-read", "reason": reason}]}
+    )
+    status, run = _call(server, "GET", "/connected/activity/file-read")
+    assert (status, run["reason"]) == (200, expected)
+    status, run = _call(server, "GET", "/api/runs/file-read")
+    assert (status, run["reason"]) == (200, expected)
+    status, listing = _call(server, "GET", "/connected/activity")
+    assert status == 200
+    assert next(row["reason"] for row in listing["ended"] if row["id"] == "file-read") == expected
+    status, raw_js, _cache = _get_bytes(server, "/activity.js")
+    assert status == 200
+    payload, _ = json.JSONDecoder().raw_decode(raw_js.decode("utf-8"), len("window.RUN_ACTIVITY="))
+    assert payload["runs"][0]["reason"] == expected
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("damaged PDF", "--sources: cannot read USD 500 Notes.pdf: damaged PDF"),
+        ("the provider reserved USD 6.00", _LIMIT_ERR),
+    ],
+)
+def test_legacy_source_error_checks_the_detail_for_costs(
+    app, monkeypatch, detail, expected
+) -> None:
+    server, accounts = app
+    _role(accounts, "analyst")
+    sid = _draft(server)
+    message = f"--sources: cannot read USD 500 Notes.pdf: {detail}"
+    monkeypatch.setattr(server.scheduler, "issue_summary", lambda *_: {"error": message})
+    assert _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for()) == (
+        200,
+        {"error": expected},
+    )
+
+
+def test_summary_hides_a_launcher_reservation_that_exceeds_the_limit(app, monkeypatch) -> None:
+    server, accounts = app
+    _role(accounts, "admin")
+    sid = _draft(server)
+    monkeypatch.setattr(cpos_launch, "_first_call_hold", lambda *_a, **_kw: Decimal(31))
+    assert _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for()) == (
+        200,
+        {"error": _LIMIT_ERR},
+    )
+
+
+@pytest.mark.parametrize("name", ["USD 500 Notes.pdf", "Market Cap 2025 Review.pdf"])
+def test_ak_dg9_resume_keeps_named_source_failure(app, monkeypatch, name) -> None:
+    server, accounts = app
+    _role(accounts, "analyst")
+    reason = f"--sources: {name} has no extractable text (scanned image?)"
+    monkeypatch.setattr(server.scheduler, "issue_resume_preview", lambda *_: {"reason": reason})
+    status, preview = _call(server, "GET", "/api/runs/file-read/resume")
+    assert (status, preview["reason"]) == (200, reason)
+
+    def refuse(*_args) -> None:
+        raise submissions.Refused(reason)
+
+    monkeypatch.setattr(server.scheduler, "issue_resume_preview", refuse)
+    assert _call(server, "GET", "/api/runs/file-read/resume") == (400, {"error": reason})
 
 
 def test_ak_dg9_resume_cap_refusal_keeps_its_instruction_without_a_figure(app, monkeypatch) -> None:
@@ -374,7 +500,14 @@ def test_ak_dg9_resume_cap_refusal_keeps_its_instruction_without_a_figure(app, m
     reader_text = json.dumps(body_reader)
     assert "USD" not in reader_text and "spending cap" not in reader_text.lower()
     _role(accounts, "admin")
-    assert _call(server, "GET", "/api/runs/any-run/resume") == (400, {"error": str(refusal)})
+    # D1431: no role sees cap wording (F-5, 2026-12-16 ruling); Admin gets the public text too
+    assert _call(server, "GET", "/api/runs/any-run/resume") == (
+        400,
+        {
+            "error": "This run's limit configuration changed and needs review. "
+            "Start a new run from these files instead."
+        },
+    )
 
 
 @pytest.mark.parametrize(

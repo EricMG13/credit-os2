@@ -47,6 +47,7 @@ const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
   "account_id",
   "accountId",
   "copilot_models",
+  "iq_inputs",
   "profile_id",
   "profile_type",
   "profileType",
@@ -255,6 +256,8 @@ export type ConnectedRun = {
   held_reason?: string;
   /** The recorded cause of the engine's last stop; absent from an older service. */
   stopped_by?: string;
+  /** The recorded analytical cause, or null for an authoritative stop without one. */
+  stopped_module?: string | null;
   /** Exact non-ready items in the approved summary; null/absent for historical records. */
   approved_summary_limits?: ReadinessItem[] | null;
   /** Existing accepted-response records, not a claim about paid calls or analytical completion. */
@@ -484,6 +487,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     copilot_models: copilotModels,
     run_access: access,
     bics,
+    iq_inputs: iqInputs,
     ...receivedTemplate
   } = await request<
     Context & {
@@ -491,6 +495,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
       copilot_models?: Record<string, string[]>;
       run_access?: unknown;
       bics?: BicsList;
+      iq_inputs?: unknown;
     }
   >("/connected/context", { signal });
   const template = Object.fromEntries(
@@ -503,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     showCosts: false,
     profiles: readProfiles(profiles),
     bics,
+    iqInputs: iqInputs === true,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
   };
 }

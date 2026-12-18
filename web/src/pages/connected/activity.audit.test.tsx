@@ -70,13 +70,18 @@ describe.each(MALFORMED)("activity body: %s", (_name, body) => {
     expect(screen.getByText("Could not load run notifications")).toBeVisible();
   });
 
-  it("shows /runs' alert and the Runs unknown tile, and keeps polling", async () => {
+  it("shows one /runs failure alert and keeps polling", async () => {
     const mock = serve(body);
     render(<ConnectedApp path="/runs" mode="synthetic" />);
     await settle();
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("Run activity could not be read")).toBeVisible();
-    expect(screen.getByLabelText("Runs unknown")).toBeVisible();
+    expect(alert).toHaveTextContent("Run status is unknown. This page retries every few seconds.");
+    expect(within(alert).getByRole("link", { name: "Open the library" })).toHaveAttribute(
+      "href",
+      "/",
+    );
+    expect(screen.queryByLabelText("Runs unknown")).toBeNull();
     const calls = () => mock.mock.calls.filter(([p]) => p === "/connected/activity").length;
     const before = calls();
     await act(() => vi.advanceTimersByTimeAsync(6000));
