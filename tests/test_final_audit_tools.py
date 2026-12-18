@@ -81,8 +81,9 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
         'name = "pypdf"\nversion = "6.21.4"',
         'name = "pypdf"\nversion = "6.21.2"',
     )
-    # The audit-time manifests also pinned msal (dropped in 9552995e); put back its pin and
-    # its uv.lock package block exactly as that commit's parent had them.
+    # The audit-time manifests also pinned msal (dropped in 9552995e); put back its pin, its
+    # uv.lock package block and the root package's two references, exactly as that commit's
+    # parent had them.
     _replace_once(
         pyproject,
         '"github-copilot-sdk==1.0.28",\n]',
@@ -90,6 +91,21 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
     )
     msgpack = '[[package]]\nname = "msgpack"'
     _replace_once(tree / "uv.lock", msgpack, _MSAL_LOCK_BLOCK + msgpack)
+    # The root deploy-workflow package listed msal in its dependencies and in requires-dist.
+    lock = tree / "uv.lock"
+    _replace_once(
+        lock,
+        '    { name = "github-copilot-sdk" },\n    { name = "openpyxl" },',
+        '    { name = "github-copilot-sdk" },\n    { name = "msal" },\n    { name = "openpyxl" },',
+    )
+    _replace_once(
+        lock,
+        '    { name = "github-copilot-sdk", specifier = "==1.0.28" },\n'
+        '    { name = "openpyxl", specifier = "==3.1.5" },',
+        '    { name = "github-copilot-sdk", specifier = "==1.0.28" },\n'
+        '    { name = "msal", specifier = "==1.39.0" },\n'
+        '    { name = "openpyxl", specifier = "==3.1.5" },',
+    )
 
 
 def _requirements_tree(tree: Path) -> Path:
