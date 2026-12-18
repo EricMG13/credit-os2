@@ -10,7 +10,6 @@ state and not for what the module says about itself.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import re
 import sqlite3
 import threading
@@ -20,6 +19,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from account_fixtures import opened_store, sha, text
 
 from deploy_workflow.accounts import attempts
 from deploy_workflow.accounts.store import StoreError, open_db, write_transaction
@@ -30,14 +30,6 @@ HOUR = timedelta(hours=1)
 MICRO_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00")
 
 
-def text(at: datetime) -> str:
-    return at.isoformat(timespec="microseconds")
-
-
-def sha(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     return tmp_path / "store"
@@ -45,9 +37,7 @@ def folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def db(folder: Path) -> Iterator[sqlite3.Connection]:
-    conn = open_db(folder)
-    yield conn
-    conn.close()
+    yield from opened_store(folder)
 
 
 def row(db: sqlite3.Connection, bucket: str) -> sqlite3.Row | None:
