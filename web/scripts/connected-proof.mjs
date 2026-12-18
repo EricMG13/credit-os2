@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { arch, release } from "node:os";
 import path from "node:path";
@@ -3228,11 +3228,24 @@ for (const [channel, brand, envName] of browserCases) {
           path: path.join(artifacts, `${channel}-iq-s0-${step}.png`),
           animations: "disabled",
         });
-      const iqS0 = await checkIqSlice0(browser, service, { capture });
+      // The slice's base is the merge base with the integration branch; a missing ref fails the run.
+      let base;
+      try {
+        base = execFileSync("git", ["merge-base", "HEAD", "origin/iq/all"], {
+          cwd: project,
+          encoding: "utf8",
+        }).trim();
+      } catch (error) {
+        throw new Error("Cannot record the base: git merge-base HEAD origin/iq/all failed", {
+          cause: error,
+        });
+      }
+      assert.match(base, /^[0-9a-f]{40}$/u, "the base is a commit id");
+      const iqS0 = await checkIqSlice0(browser, service, { artifacts: { capture } });
       await writeFile(
         path.join(artifacts, `${channel}-iq-s0.json`),
         JSON.stringify(
-          { ...provenance, browser: brand, version: browser.version(), iqS0 },
+          { ...provenance, browser: brand, version: browser.version(), base, iqS0 },
           null,
           2,
         ) + "\n",

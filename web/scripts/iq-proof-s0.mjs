@@ -75,6 +75,20 @@ async function withdrawNote({ page, block }, author, text) {
   await dialog.waitFor({ state: "detached" });
 }
 
+/** The withdrawn entry shows its author, date and reason, and no text. */
+async function expectWithdrawn(block) {
+  const entry = item(block, REASON);
+  assert.equal(await entry.count(), 1, "one withdrawn entry");
+  const shown = (await entry.innerText()).replace(/\s+/gu, " ").trim();
+  assert.match(
+    shown,
+    /^Analyst B, \d{1,2} [A-Z][a-z]+ \d{4}\. Withdrawn by Analyst B on /u,
+    "withdrawn entry",
+  );
+  assert.ok(shown.includes(REASON), "the withdrawn entry gives the reason");
+  assert.equal(shown.includes(NOTE), false, "the withdrawn entry holds no note text");
+}
+
 // ---- Library ----------------------------------------------------------------------------------
 
 const mark = (text, outline, icon) => ({ text, outline, icon });
@@ -101,6 +115,9 @@ async function expectRow(page, name, expected) {
 
 async function expectLine(page, name, date, expected) {
   await button(page, `Show runs of ${name}`).click();
+  // Anchor on the line itself so an expected `null` cannot pass because the line is not drawn.
+  await runLine(page, date).waitFor();
+  assert.equal(await runLine(page, date).count(), 1, `${name}, ${date}: one run line`);
   assert.deepEqual(await readMark(runLine(page, date)), expected, `${name}, ${date}`);
   await button(page, `Hide runs of ${name}`).click();
 }
@@ -218,7 +235,7 @@ async function startRun(context, endpoint, artifacts, step) {
  * Runs S0-1, S0-2, S0-4, S0-8, S0-9 and S0-20 as one journey on the `base` service started by
  * `startIqService`. `artifacts` has `capture(page, step)`. Returns the steps that passed.
  */
-export async function checkIqSlice0(browser, service, artifacts) {
+export async function checkIqSlice0(browser, service, { artifacts }) {
   const { endpoint } = service;
   const contexts = {};
   const guards = [];
@@ -228,6 +245,8 @@ export async function checkIqSlice0(browser, service, artifacts) {
   }
   const steps = [];
   const done = (step) => steps.push(step);
+  let journeyError;
+  let journeyFailed = false;
   try {
     // S0-1: nothing written. The Overview says so (a reader sees no controls) and the Library
     // draws no mark: P is among those that need an analyst view and not among those that have one.
@@ -247,6 +266,11 @@ export async function checkIqSlice0(browser, service, artifacts) {
       await expectLine(page, "Example P", SEPTEMBER, null);
       await inChoice(page, "Example P", "Needs analyst view", true);
       await inChoice(page, "Example P", "Has analyst view", false);
+      // S0-8's "before the click": Q has no badge and no "+n", is in Needs and never in Has.
+      await expectRow(page, "Example Q", null);
+      await expectLine(page, "Example Q", SEPTEMBER, null);
+      await inChoice(page, "Example Q", "Needs analyst view", true);
+      await inChoice(page, "Example Q", "Has analyst view", false);
     });
     done("s0-1");
 
@@ -339,6 +363,7 @@ export async function checkIqSlice0(browser, service, artifacts) {
     const asB = await openOverview(contexts.b, endpoint, "P2");
     await withdrawNote(asB, "Analyst B", NOTE);
     await asB.block.getByText(REASON, { exact: true }).waitFor();
+    await expectWithdrawn(asB.block);
     assert.equal(await asB.block.getByText(NOTE, { exact: true }).count(), 0);
     await captureBlock(asB, artifacts, "s0-9-overview-withdrawn");
     await asB.page.close();
@@ -346,6 +371,7 @@ export async function checkIqSlice0(browser, service, artifacts) {
     await overviewA.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     await park(overviewA.page);
     await overviewA.block.getByText(REASON, { exact: true }).waitFor();
+    await expectWithdrawn(overviewA.block);
     assert.equal(await overviewA.block.getByText(NOTE, { exact: true }).count(), 0);
     await captureBlock(overviewA, artifacts, "s0-9-overview-a");
     await library(
@@ -373,9 +399,28 @@ export async function checkIqSlice0(browser, service, artifacts) {
     // S0-20: signed in, the flag is true and a Start run summary is prepared and accepted.
     await startRun(contexts.a, endpoint, artifacts, "s0-20-summary");
     done("s0-20");
-  } finally {
-    for (const guard of guards) guard.assertOffline();
+  } catch (error) {
+    journeyError = error;
+    journeyFailed = true;
   }
+  // The guards are always checked; a journey error is never replaced by a guard error.
+  const guardErrors = [];
+  for (const guard of guards) {
+    try {
+      guard.assertOffline();
+    } catch (error) {
+      guardErrors.push(error);
+    }
+  }
+  if (journeyFailed) {
+    if (guardErrors.length === 0) throw journeyError;
+    throw new AggregateError(
+      [journeyError, ...guardErrors],
+      "The journey failed and a non-loopback request was also made",
+    );
+  }
+  if (guardErrors.length === 1) throw guardErrors[0];
+  if (guardErrors.length > 1) throw new AggregateError(guardErrors, "Non-loopback requests made");
   return { scenario: "base", steps };
 }
 
@@ -389,6 +434,6 @@ if (runAsScript) {
   const browser = await chromium.launch({ proxy: proxy.settings });
   resources.defer(() => browser.close());
   const service = await startIqService(resources);
-  const result = await checkIqSlice0(browser, service, artifacts);
+  const result = await checkIqSlice0(browser, service, { artifacts });
   for (const step of result.steps) console.log(`PASS ${step}`);
 }
