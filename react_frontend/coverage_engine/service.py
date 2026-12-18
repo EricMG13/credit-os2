@@ -174,7 +174,9 @@ class CoverageService:
             with self._lock:
                 now, previous = self.clock(), self._last_stamp
                 now = max(now, previous + timedelta(microseconds=1)) if previous else now
-                entry = self.ring.get_or_build(key, build, created_at=now.isoformat(), copy=False)
+                entry = self.ring.get_or_build(
+                    key, build, created_at=now.isoformat(), copy=False, adopt=True
+                )
                 generation = entry.revision, entry.created_at
                 if generation not in self._traces:
                     object.__setattr__(self, "_last_stamp", now)

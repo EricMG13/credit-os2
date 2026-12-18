@@ -1506,9 +1506,11 @@ def _peer(
 
 
 def _exact_mean(first: Decimal, second: Decimal) -> str:
-    """The unrounded mean of two finite decimals (a sum needs at most both digit counts)."""
+    """The unrounded mean of two finite decimals (precision spans the highest to lowest digit)."""
     with localcontext() as context:
-        context.prec = len(first.as_tuple().digits) + len(second.as_tuple().digits) + 2
+        lowest = min(int(first.as_tuple().exponent), int(second.as_tuple().exponent))
+        span = max(first.adjusted(), second.adjusted()) - lowest
+        context.prec = max(span, 0) + 4
         return format((first + second) / 2, "f")
 
 

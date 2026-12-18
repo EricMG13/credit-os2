@@ -208,7 +208,7 @@ def _history_details(
     steps = (run.get("record") or {}).get("steps") or []
     order = dict.fromkeys([step.get("module") for step in steps] + list(modules))
     outputs, handoffs = workspace.get("outputs", {}), workspace.get("handoffs", {})
-    earlier_format = any(
+    has_earlier_format = any(
         earlier_format(handoffs.get(output.get("sha256"), []))
         for code, module in modules.items()
         for output_id in module.get("outputs", [])
@@ -219,7 +219,7 @@ def _history_details(
     first_call = _first_model_call(run)
     return {
         "modules": [code for code in order if modules.get(code, {}).get("outputs")],
-        "earlierFormat": earlier_format,
+        "earlierFormat": has_earlier_format,
         "earlierMethods": bool(run.get("methodChanges")),
         **({"firstModelCall": first_call} if first_call is not None else {}),
     }
