@@ -195,13 +195,12 @@ async function startFeed(page, reload = false) {
   await waitForSkeleton(page);
 }
 
-const windowButton = (page, name) =>
-  page.getByRole("group", { name: "Time window" }).getByRole("button", { name, exact: true });
+const timeWindow = (page) => page.getByRole("combobox", { name: "Time window" });
 
 async function startFiltered(page, nextFiltered, window) {
   const release = nextFiltered(window);
   const requested = page.waitForRequest((request) => request.url() === origin + filterPath(window));
-  await windowButton(page, window).click();
+  await timeWindow(page).selectOption(window);
   await requested;
   await waitForSkeleton(page);
   assert.equal(
@@ -266,8 +265,8 @@ async function armFeed(page, target) {
       const shifts = [];
       const observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
       observer.observe({ type: "layout-shift" });
-      // The filtered feed sits in a tab panel whose top is set by the controls above it.
-      const panel = grid.closest('[role="tabpanel"]');
+      // The filtered feed sits in a results region whose top is set by the controls above it.
+      const panel = grid.closest('section[aria-label="Feed results"]');
       const place = (rect) => {
         if (!panel) return { offset: null, panelTop: null, aboveBottom: null };
         const { top: panelTop, x: panelLeft } = panel.getBoundingClientRect();
@@ -443,10 +442,10 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
       ),
       "the filtered feed reserves the taller layer for the overlap and then fits the results",
     );
-    assert.notEqual(before.offset, null, "the filtered feed is measured inside its tab panel");
+    assert.notEqual(before.offset, null, "the filtered feed is measured inside its results region");
     assert.ok(
       frames.every(({ offset }) => offset === before.offset),
-      "the filtered feed keeps its position in the tab panel across the commit",
+      "the filtered feed keeps its position in the results region across the commit",
     );
     assert.ok(
       frames.every(({ panelTop }) => panelTop === before.panelTop),
@@ -506,7 +505,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
           (inLeft === null || inLeft === before.layerLeft) &&
           (outLeft === null || outLeft === before.layerLeft),
       ),
-      "the tab panel and the cell's layers do not move sideways",
+      "the results region and the cell's layers do not move sideways",
     );
     assert.ok(
       sources.every(
@@ -515,7 +514,7 @@ async function feedProof(page, reduce, { checkReservedSpace = false } = {}) {
           ((dx === 0 || isPanel || (gone && top >= cellBottom)) &&
             (dy === panelShift || top >= cellBottom)),
       ),
-      "the filtered loading swap shifts nothing in its tab panel apart from the cell's growth",
+      "the filtered loading swap shifts nothing in its results region apart from the cell's growth",
     );
   } else {
     assert.deepEqual(shifts, [], "the loading swap has no layout-shift entries");
@@ -622,11 +621,11 @@ async function readyProof(page) {
 async function rapidFilteredProof(page, nextFiltered) {
   const releaseFirst = await startFiltered(page, nextFiltered, "6M");
   const firstGrid = await skeletonGrid(page);
-  const button = await windowButton(page, "1Y").elementHandle();
+  const select = await timeWindow(page).elementHandle();
   const releaseSecond = nextFiltered("1Y");
   const requested = page.waitForRequest((request) => request.url() === origin + filterPath("1Y"));
   await page.evaluate(
-    ({ firstGrid, button, leaving, headline }) => {
+    ({ firstGrid, select, leaving, headline }) => {
       const content = firstGrid.parentElement;
       const layers = '[data-motion=""], [data-motion="leaving"]';
       const between = (node) => {
@@ -664,14 +663,15 @@ async function rapidFilteredProof(page, nextFiltered) {
           ) {
             interrupted = true;
             // Start the next real request in the frame where both first-swap layers are fading.
-            button.click();
+            select.value = "1Y";
+            select.dispatchEvent(new Event("change", { bubbles: true }));
           }
           if (interrupted && hasFinalStory && outgoing.length === 0) break;
         }
         return { interrupted, frames };
       })();
     },
-    { firstGrid, button, leaving, headline },
+    { firstGrid, select, leaving, headline },
   );
   releaseFirst();
   await requested;

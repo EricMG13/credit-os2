@@ -1783,7 +1783,7 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     click("Reader");
     const section = screen.getByRole("region", { name: "Model and forecast" });
     expect(section.querySelectorAll("button, input")).toHaveLength(0);
-    expect(screen.queryByTestId("model-reader-edits-note")).toBeNull();
+    expect(screen.queryByTestId("reader-edits-disclosure")).toBeNull();
     expect(screen.queryByTestId("scenario-summary")).toBeNull();
     expect(screen.queryByText("Select a cell to see how it is worked.")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Assumptions" })).toBeNull();
@@ -1827,7 +1827,7 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(section.querySelectorAll("button, input")).toHaveLength(0);
     expect(queryCell("r-rev", "B1")).not.toBeNull();
     expect(queryCell("r-rev", "D1")).not.toBeNull();
-    expect(queryCell("r-rev", "Q1")).toBeNull();
+    expect(queryCell("r-rev", "Q1")).not.toBeNull();
     expect(queryCell("r-yoy", "B1")).not.toBeNull();
     expect(queryCell("r-rep", "B1")).toBeNull();
 
@@ -1851,10 +1851,11 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(scrubbedCell).toHaveAttribute("data-scrubbed", "true");
     expect(scrubbedCell).toHaveClass("text-pastel-amber-ink");
 
-    const note = screen.getByTestId("model-reader-edits-note");
+    const note = screen.getByTestId("reader-edits-disclosure");
     expect(note).toHaveTextContent(
-      "Highlighted amber figures reflect analyst edits layered over the run baseline.",
+      "Contains analyst edits layered over the immutable run baseline.",
     );
+    expect(screen.queryByText(/Highlighted amber figures reflect analyst edits/)).toBeNull();
     expect(note).toHaveClass("text-xs", "text-pastel-amber-ink");
     expect(note).not.toHaveClass("bg-pastel-amber-fill", "border-warning-edge");
 
@@ -1870,6 +1871,171 @@ describe("F1-S3: ModelTab and ModelSheet Reader purity", () => {
     expect(queryCell("r-rev", "Q1")).toBeNull();
     click("Reader");
     expect(queryCell("r-rev", "Q1")).not.toBeNull();
+  });
+});
+
+describe("ICS-10 full quarterly horizon", () => {
+  // U-19 frozen independent example. Use the written display precision from the model fixture.
+  const quarters = ["Q1-24", "Q2-24", "Q3-24", "Q4-24", "Q1-25", "Q2-25"];
+  const revenue = ["100.0", "110.0", "0.0", "130.0", "135.0", "141.0"];
+
+  function drawQuarters() {
+    draw(false, (model) => {
+      model.periods = [
+        ...quarters.map((id) => period(id, "quarterly")),
+        ...model.periods.filter((p) => p.group !== "quarterly"),
+      ];
+      const income = model.sections.find((section) => section.title === "Income statement");
+      const revenueRow = income?.rows.find((r) => r.id === "r-rev");
+      const ebitdaRow = income?.rows.find((r) => r.id === "r-ebitda");
+      if (revenueRow === undefined || ebitdaRow === undefined) {
+        throw new Error("Expected the income statement fixture");
+      }
+      const written = (value: string, display: string): ModelCell => ({
+        value,
+        display,
+        traceId: "t.profile",
+        reason: null,
+      });
+      revenueRow.cells = {
+        ...revenueRow.cells,
+        ...Object.fromEntries(
+          quarters.map((id, i) => {
+            const display = revenue[i];
+            if (display === undefined) throw new Error(`Expected written revenue for ${id}`);
+            return [id, written(display.slice(0, -2), display)];
+          }),
+        ),
+      };
+      ebitdaRow.cells = {
+        ...ebitdaRow.cells,
+        "Q2-24": written("22", "22.0"),
+        "Q3-24": { value: null, display: "–", traceId: null, reason: "not in handoff" },
+        "Q4-24": written("26", "26.0"),
+      };
+    });
+  }
+
+  function expectFullHorizon() {
+    const region = screen.getByRole("region", { name: "Model grid" });
+    const heads = within(region).getAllByRole("columnheader");
+    expect(
+      heads.map((head) => head.textContent.trim()).filter((label) => /^Q\d-/.test(label)),
+    ).toEqual(quarters);
+    expect(quarters.map((id) => cellAt("r-rev", id).textContent)).toEqual(revenue);
+    expect(cellAt("r-ebitda", "Q2-24").textContent).toBe("22.0");
+    expect(cellAt("r-ebitda", "Q3-24").textContent).toBe("–");
+    expect(cellAt("r-ebitda", "Q4-24").textContent).toBe("26.0");
+    expect(cellAt("r-rev", "B1").textContent).toBe("1,100.0");
+    expect(cellAt("r-rev", "D1").textContent).toBe("1,000.0");
+    expect(cellAt("r-yoy", "B1")).toBeInTheDocument();
+  }
+
+  function expectPrintedHorizon() {
+    // The CSS-only print tables are hidden in jsdom. Read their markup, not the screen grid.
+    const tables = document.querySelectorAll<HTMLTableElement>(".snap-model-print table");
+    const rowValues = (table: HTMLTableElement, label: string) => {
+      const row = Array.from(table.rows).find(
+        (row) => row.cells.item(0)?.textContent.trim() === label,
+      );
+      if (row === undefined) throw new Error(`Printed line item is missing: ${label}`);
+      return Array.from(row.querySelectorAll("td"), (cell) => cell.textContent.trim());
+    };
+    const columns = Array.from(tables).flatMap((table) => {
+      const [lineItem, ...periods] = Array.from(
+        table.querySelectorAll('thead th[scope="col"]'),
+        (header) => header.textContent.trim(),
+      );
+      expect(lineItem).toBe("Line item");
+      const groups = Array.from(
+        table.querySelectorAll<HTMLTableCellElement>('thead th[scope="colgroup"]'),
+      ).flatMap((header) =>
+        Array.from({ length: header.colSpan }, () => header.textContent.trim()),
+      );
+      const revenues = rowValues(table, "Revenue");
+      const ebitda = rowValues(table, "Adj. EBITDA");
+      expect(groups).toHaveLength(periods.length);
+      expect(revenues).toHaveLength(periods.length);
+      expect(ebitda).toHaveLength(periods.length);
+      return periods.map((period, i) => ({
+        period,
+        group: groups[i],
+        revenue: revenues[i],
+        ebitda: ebitda[i],
+      }));
+    });
+    expect(columns.map(({ group, period }) => [group, period])).toEqual([
+      ...quarters.map((quarter) => ["Quarterly", quarter]),
+      ["Historic", "FY25"],
+      ["LTM", "LTM"],
+      ["Base case", "Y1"],
+      ["Base case", "Y2"],
+      ["Base case", "Y3"],
+      ["Downside case", "Y1"],
+      ["Downside case", "Y2"],
+      ["Downside case", "Y3"],
+    ]);
+    expect(columns.map((column) => column.revenue)).toEqual([
+      ...revenue,
+      "–",
+      "–",
+      "1,100.0",
+      "1,210.0",
+      "1,331.0",
+      "1,000.0",
+      "1,000.0",
+      "1,000.0",
+    ]);
+    expect(columns.slice(1, 4).map((column) => column.ebitda)).toEqual(["22.0", "–", "26.0"]);
+  }
+
+  it("shows all published quarters in Reader with no prior Edit expansion", () => {
+    drawQuarters();
+    click("Reader");
+    expectFullHorizon();
+  });
+
+  it("restores the full Reader horizon when leaving a collapsed Edit view", () => {
+    drawQuarters();
+    click("Show quarters");
+    expect(cellAt("r-rev", "Q2-25").textContent).toBe("141.0");
+    click("Show quarters");
+    click("Base only");
+    click("Collapse Revenue");
+    expect(queryCell("r-rev", "Q2-25")).toBeNull();
+    expect(queryCell("r-rev", "D1")).toBeNull();
+    expect(queryCell("r-yoy", "B1")).toBeNull();
+    click("Reader");
+    expectFullHorizon();
+  });
+
+  it("prints all quarters from collapsed Edit with the analyst-edit disclosure", () => {
+    vi.useFakeTimers();
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      expectFullHorizon();
+      expectPrintedHorizon();
+      expect(screen.getByTestId("reader-edits-disclosure")).toHaveTextContent(
+        "Contains analyst edits layered over the immutable run baseline.",
+      );
+    });
+    try {
+      drawQuarters();
+      click("Downside only");
+      click("Collapse Revenue");
+      enter("r-debt", "D1", "1200");
+      expect(queryCell("r-yoy", "D1")).toBeNull();
+      expect(queryCell("r-rev", "Q2-25")).toBeNull();
+      expect(queryCell("r-rev", "B1")).toBeNull();
+      click("Print");
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(print).toHaveBeenCalledOnce();
+      expect(queryCell("r-rev", "Q2-25")).toBeNull();
+    } finally {
+      print.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 

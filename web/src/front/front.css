@@ -49,6 +49,10 @@ body {
 }
 
 .ground {
+  --banner-height: 84px;
+  --motion-toggle-bottom: 112px;
+  --motion-toggle-height: 36px;
+  --front-gutter: max(40px, calc((100% - 1320px) / 2));
   position: relative;
   min-height: 100vh;
   display: flex;
@@ -79,12 +83,20 @@ body {
   transition: z-index 0s 250ms;
 }
 
+.motion-toggle-rail {
+  position: absolute;
+  inset: 0 0 var(--banner-height);
+  pointer-events: none;
+}
+
 .motion-toggle {
   display: none;
+  pointer-events: auto;
   position: fixed;
   z-index: 2;
-  inset: 76px 24px auto auto;
-  min-height: 36px;
+  inset: calc(var(--motion-toggle-bottom) - var(--motion-toggle-height)) var(--front-gutter) auto
+    auto;
+  min-height: var(--motion-toggle-height);
   padding: 0 12px;
   border: 1px solid var(--field-border);
   border-radius: 8px;
@@ -96,6 +108,27 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   .ground:has(> .dotfield:first-child:not([hidden])) .motion-toggle {
     display: inline-block;
+  }
+}
+
+.ground[data-ground-at-toggle="true"] .motion-toggle {
+  inset-inline-end: calc(var(--front-gutter) + 40px);
+}
+
+.ground[data-panel-at-toggle="true"] .motion-toggle {
+  /* Keep the left control above the banner even before the observer moves it right. */
+  position: sticky;
+  inset-inline: auto;
+  margin-inline-start: var(--front-gutter);
+}
+
+/* In the explainer on a short window the Signal figure's "News" label sits at the top right, under the toggle.
+   That label spans 0.0318 * width + 0.94 * margin + 22px to +57px from the right edge (92-127px at 1024x500)
+   and sits about 0.262 * height - 34px from the top, which meets the toggle (76-112px) from 343 to 557px of
+   height. Move the toggle 120px further in, past the label with at least 20px to spare at any width. */
+@media (min-width: 1024px) and (max-height: 560px) {
+  .ground:not([data-ground-at-toggle="true"], [data-panel-at-toggle="true"]) .motion-toggle {
+    inset-inline-end: calc(var(--front-gutter) + 120px);
   }
 }
 
@@ -129,14 +162,14 @@ body {
 }
 
 .lead {
-  margin: -6px 0 8px;
+  margin: -4px 0 8px;
   color: var(--soft);
   font-size: 15px;
 }
 
 .field {
   display: grid;
-  gap: 6px;
+  gap: 4px;
 }
 
 .field label {
@@ -249,6 +282,7 @@ button:disabled {
 
 .show[aria-pressed="true"] {
   color: var(--ink);
+  text-decoration-thickness: 2px;
 }
 
 .panel.leaving {
@@ -316,7 +350,11 @@ button:disabled {
    canvas behind is fixed; each chapter is a tall section with a pinned window, and the scroll moves through it. */
 @media (min-width: 1024px) {
   .ground {
-    padding-bottom: 84px;
+    padding-bottom: var(--banner-height);
+  }
+
+  .form :is(h1, .lead, label, .hint, .link) {
+    text-shadow: 0 1px 4px var(--navy);
   }
 }
 
@@ -324,10 +362,10 @@ button:disabled {
   position: absolute;
   z-index: 1;
   inset: auto 0 0;
-  height: 84px;
+  height: var(--banner-height);
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: 24px;
   padding-inline: max(40px, calc((100% - 1320px) / 2));
   text-align: left;
   color: var(--soft);
@@ -372,6 +410,7 @@ button:disabled {
 }
 
 .what {
+  --unreached-text: color-mix(in srgb, var(--soft) 68%, var(--navy));
   position: relative;
   z-index: 1;
 }
@@ -427,13 +466,13 @@ button:disabled {
 
 .bar nav {
   display: flex;
-  gap: 26px;
+  gap: 24px;
   margin: 0 auto;
 }
 
 .bar nav button {
   padding: 8px 0;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--soft);
   transition: color 0.15s;
 }
@@ -538,15 +577,15 @@ button:disabled {
   letter-spacing: -0.02em;
   text-align: left;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--soft) 75%, var(--navy));
+  color: var(--unreached-text);
   transition: color 0.25s;
 }
 
 .stages li li {
-  font-size: clamp(11.5px, 0.95vw, 14.5px);
+  font-size: clamp(12px, 0.95vw, 14px);
   line-height: 1.15;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--soft) 68%, var(--navy));
+  color: var(--unreached-text);
   transition: color 0.25s;
 }
 
@@ -620,6 +659,7 @@ button:disabled {
 
 .steps button {
   width: 118px;
+  min-height: 32px;
   transform: translate(-50%, -50%);
   text-align: center;
   font-size: 14px;
@@ -639,7 +679,7 @@ button:disabled {
 
 .repair {
   transform: translate(-100%, -50%);
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--soft);
 }
 
@@ -660,6 +700,7 @@ button:disabled {
 }
 
 .trace-steps button {
+  min-height: 32px;
   text-align: left;
   color: var(--soft);
 }
@@ -703,7 +744,7 @@ button:disabled {
 .pin .trace-table,
 .pin .filing-row {
   position: absolute;
-  color: color-mix(in srgb, var(--soft) 68%, var(--navy));
+  color: var(--unreached-text);
   transition: color 0.4s;
 }
 
@@ -749,7 +790,7 @@ button:disabled {
   font-weight: 600;
   line-height: 1.14;
   letter-spacing: -0.04em;
-  color: color-mix(in srgb, var(--soft) 64%, var(--navy));
+  color: var(--unreached-text);
   transition: color 0.3s;
 }
 
@@ -771,7 +812,7 @@ button:disabled {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.35s;
-  font-size: 14.5px;
+  font-size: 14px;
   color: var(--soft);
 }
 
@@ -841,7 +882,7 @@ button:disabled {
   .banner {
     position: relative;
     inset: auto;
-    min-height: 84px;
+    min-height: var(--banner-height);
     height: auto;
     padding: 18px 24px;
     display: grid;
@@ -887,16 +928,19 @@ button:disabled {
     margin-top: 4px;
   }
 
-  .text-explainer .lane-labels,
-  .text-explainer .part-labels {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 1em;
+  .text-explainer .step-actor {
     color: var(--soft);
-    font-size: 15px;
+    font-size: 14px;
+  }
+
+  .text-explainer .chapter-links li + li {
+    margin-top: 4px;
   }
 
   .text-explainer .chapter-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
     color: var(--dot);
     text-underline-offset: 3px;
   }

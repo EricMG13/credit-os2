@@ -259,23 +259,20 @@ describe("the invite form", () => {
     for (const label of copy.invite.fields) expect(field(label)).not.toHaveAttribute("readonly");
   });
 
-  it("the new passcode field is settled (empty, writable) when it takes the focus after a refusal", async () => {
+  it("settles the passcode before focusing the refused invite code", async () => {
     stubFetch(() => reply(401, {}));
-    openInvite();
-    fill(EMAIL, address());
-    fill(INVITE_CODE, "ABCD-EFGH-JKLM");
-    fill(NEW_PASSCODE, generated(16));
-    const seen: { readOnly: boolean; value: string }[] = [];
-    field(NEW_PASSCODE).addEventListener("focus", (event) => {
-      const { readOnly, value } = event.currentTarget as HTMLInputElement;
-      seen.push({ readOnly, value });
+    openInviteWithShow();
+    const seen: { readOnly: boolean; type: string; value: string }[] = [];
+    field(INVITE_CODE).addEventListener("focus", () => {
+      const { readOnly, type, value } = field(NEW_PASSCODE);
+      seen.push({ readOnly, type, value });
     });
     press(copy.invite.button);
     await expectMessage(copy.messages.invite401);
     await waitFor(() => {
-      expect(field(NEW_PASSCODE)).toHaveFocus();
+      expect(field(INVITE_CODE)).toHaveFocus();
     });
-    expect(seen.at(-1)).toEqual({ readOnly: false, value: "" });
+    expect(seen).toEqual([{ readOnly: false, type: "password", value: "" }]);
   });
 });
 

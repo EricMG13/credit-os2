@@ -336,7 +336,8 @@ export function StartRun({
             You can read issuer reports and view run setup. Preparing and submitting a run requires
             Analyst or Admin access.
           </p>
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+            <TextLink href="/">Issuer library</TextLink>
             <TextLink href="/settings">Account &amp; settings</TextLink>
           </div>
         </div>

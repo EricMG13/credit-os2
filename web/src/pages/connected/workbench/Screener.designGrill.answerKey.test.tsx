@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToggleChips } from "@/components/kit/ToggleChips";
@@ -156,5 +157,100 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     }
     const periodGroup = screen.getByRole("radiogroup", { name: "Period" });
     expect(periodGroup).toHaveClass("border-border-hairline");
+  });
+});
+
+const lens = (
+  rows: QueryRow[],
+  initialPack?: ComponentProps<typeof ScreenerLens>["initialPack"],
+) => (
+  <ScreenerLens
+    rows={rows}
+    totalCount={rows.length}
+    mode="issuers"
+    columns={null}
+    initialPack={initialPack}
+    sort={[{ field: "issuer.name", dir: "asc" }]}
+    onModeChange={vi.fn()}
+    onViewStateChange={vi.fn()}
+    onIssuer={vi.fn()}
+  />
+);
+const scored: QueryRow[] = [
+  {
+    key: "cap",
+    name: "Capped Co",
+    composite: "B+",
+    ratingRank: 14,
+    ratings: [{ agency: "Moody's", symbol: "B1", watch: null, date: "2025-02-28" }],
+    creditScore: 3,
+    status: "proposed",
+    finalRecommendation: "MW",
+    capped: true,
+    capReason: "Liquidity cap",
+  },
+  { key: "none", name: "Blank Co", status: "blank", finalRecommendation: null, creditScore: null },
+];
+
+describe("U14 Screener vocabulary and chooser", () => {
+  it("U14-S03 names the recommendation column and keeps Proposed and capped beside the cell", () => {
+    render(lens(scored, "credit_scorecard"));
+    expect(screen.getByRole("columnheader", { name: /^Recommendation/ })).toBeVisible();
+    const table = within(screen.getByRole("table", { name: "Screener table" }));
+    const capped = within(table.getByRole("row", { name: /Capped Co/ }));
+    expect(capped.getByText("Proposed")).toBeVisible();
+    expect(capped.getByText("capped")).toBeVisible();
+    const blank = within(table.getByRole("row", { name: /Blank Co/ }));
+    expect(blank.queryByText("Proposed")).toBeNull();
+    expect(blank.queryByText("capped")).toBeNull();
+  });
+
+  it("U14-S03 shows credit score 3 against its 1 to 5 scale", () => {
+    render(lens(scored, "credit_scorecard"));
+    const table = within(screen.getByRole("table", { name: "Screener table" }));
+    const header = table.getByRole("columnheader", { name: /credit score/i });
+    const row = table.getByRole("row", { name: /Capped Co/ });
+    const scaleInHeader = /1\s*[–-]\s*5/u.test(header.textContent);
+    const scaleInCell = /\b3\s*(?:\/|of|out of)\s*5\b/u.test(row.textContent);
+    expect(scaleInHeader || scaleInCell).toBe(true);
+  });
+
+  it("U14-S03 guard: composite, agency grade and agency date stay visible together", () => {
+    render(lens(scored, "credit_scorecard"));
+    const row = within(screen.getByRole("table", { name: "Screener table" })).getByRole("row", {
+      name: /Capped Co/,
+    });
+    for (const text of ["B+", "B1", "28 Feb 2025"])
+      expect(within(row).getByText(text)).toBeVisible();
+  });
+
+  it("U14-S04 shows a visible Custom state after a column change and groups the chooser", () => {
+    render(lens(scored));
+    const columns = screen.getByRole("button", { name: "Columns 9" });
+    fireEvent.click(columns);
+    const panel = document.getElementById(columns.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing Columns panel");
+    const groups = within(panel).getAllByRole("group");
+    const names = groups.map((group) => group.getAttribute("aria-label") ?? group.textContent);
+    for (const expected of ["Issuer", "Financials", "Market & RV", "Scorecard", "Risk & Posture"])
+      expect(names.some((name) => name.startsWith(expected))).toBe(true);
+    const currency = within(panel).getByRole("checkbox", { name: "Currency" });
+    const owner = groups.find((group) => group.contains(currency));
+    expect(
+      (owner?.getAttribute("aria-label") ?? owner?.textContent ?? "").startsWith("Issuer"),
+    ).toBe(true);
+    fireEvent.click(currency);
+    // "Customize columns" is the chooser's own heading; the state word is Custom on its own.
+    const state = screen
+      .queryAllByText(/\bcustom\b/i)
+      .filter((el) => !panel.contains(el) && !/customize/i.test(el.textContent));
+    expect(state.length).toBeGreaterThan(0);
+  });
+
+  it("U14-S04 guard: Sparklines and Pastel Shading are off by default", () => {
+    render(lens(scored));
+    fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    for (const name of ["Sparklines", "Pastel Shading"])
+      expect(screen.getByRole("switch", { name })).toHaveAttribute("aria-checked", "false");
   });
 });

@@ -139,6 +139,33 @@ describe("pinned Changes history", () => {
       expect(within(dialog).getByText(exact, { exact: true })).toBeVisible();
   });
 
+  it("U17-03 gives the pinned trajectory table a named keyboard scroll region", () => {
+    renderChanges({ pack: history });
+    const trajectory = within(screen.getByRole("region", { name: "Run trajectory" }));
+    const table = trajectory.getByRole("table", { name: "Pinned runs in chronological order" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual([
+      "1 Feb 2024",
+      "1 Jan 2025",
+      "31 Mar 2025",
+    ]);
+    const screening = within(within(table).getByRole("row", { name: /^1 Jan 2025/ }));
+    const current = within(within(table).getByRole("row", { name: /^31 Mar 2025/ }));
+    expect(screening.getByText("Credit screening")).toBeVisible();
+    expect(screening.getAllByText("–")).toHaveLength(2);
+    expect(current.getByRole("cell", { name: "£0m" })).toBeVisible();
+    expect(current.getByRole("cell", { name: "FY24" })).toBeVisible();
+    expect(current.getByText("This run")).toBeVisible();
+
+    const scrollRegions = trajectory
+      .queryAllByRole("region", { name: /\S/ })
+      .filter((region) => region.contains(table));
+    expect(scrollRegions).toHaveLength(1);
+    const [scrollRegion] = scrollRegions;
+    expect(scrollRegion).toHaveAccessibleName();
+    expect(scrollRegion).toHaveAttribute("tabindex", "0");
+  });
+
   it("keeps a missing observation between equally defined points as a visible gap", () => {
     const definition = {
       label: "Cash",

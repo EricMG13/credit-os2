@@ -36,13 +36,63 @@ const destinations = [
   },
 ] as const;
 
-function DeskCount({ value, loaded }: { value: number | null; loaded: boolean }) {
-  if (value !== null) return <span className="font-mono text-h2 tabular-nums">{value}</span>;
-  return loaded ? "Unavailable" : "Loading…";
+function DeskCount({ value }: { value: number | null | undefined }) {
+  if (value == null) return value === null ? "Unavailable" : "Loading…";
+  return <span className="text-h2 tabular-nums">{value}</span>;
+}
+
+export function WorkspaceStatus({
+  readOnly = false,
+  className,
+  countsClassName,
+}: {
+  readOnly?: boolean;
+  className: string;
+  countsClassName: string;
+}) {
+  const stats = useWorkspaceStats(!readOnly);
+  const counts = [
+    { label: "Published reports", value: stats.publishedCount },
+    ...(readOnly
+      ? []
+      : [
+          { label: "Running", value: stats.activeRuns },
+          { label: "Waiting", value: stats.waitingRuns },
+          { label: "Ended without a report", value: stats.endedRuns },
+        ]),
+  ];
+  return (
+    <section aria-label="Workspace status" className={className}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-h4 font-semibold text-text-primary">Desk status</h2>
+        {stats.activityUnavailable && (
+          <span className="text-caption text-text-small-strong">Run activity unavailable</span>
+        )}
+        {stats.updated && (
+          <time
+            dateTime={stats.updated}
+            title={stats.updated}
+            className="text-caption text-text-small-strong tabular-nums"
+          >
+            {`Activity updated ${stamp(stats.updated)}`}
+          </time>
+        )}
+      </div>
+      <dl className={countsClassName}>
+        {counts.map(({ label, value }) => (
+          <div key={label} className="cs-ops-kpi">
+            <dt className="text-caption text-text-small-strong">{label}</dt>
+            <dd className="text-body font-semibold text-text-primary">
+              <DeskCount value={value} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }) {
-  const stats = useWorkspaceStats(true);
   // Exactly one optional destination makes four cards. With three or five,
   // a narrow desk gives the Library the first row and pairs the other cards.
   const cardWidth =
@@ -53,54 +103,16 @@ export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }
   return (
     <div className="cs-ops-page mx-auto w-full max-w-[96rem]">
       <header className="cs-ops-header">
-        <div className="flex flex-col gap-1">
-          <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Workspace</h1>
-          <p className="text-small text-text-small-strong">
-            Live publication and run posture across your Credit OS desk.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button href="/start">Start run</Button>
-          <Button href="/runs" color="secondary">
-            Run activity
-          </Button>
-        </div>
+        <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Workspace</h1>
+        <Button href="/runs" color="secondary">
+          Run activity
+        </Button>
       </header>
 
-      <section aria-label="Workspace status" className="cs-ops-card">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-h4 font-semibold text-[var(--cs-ink)]">Desk status</h2>
-          <span className="text-caption text-text-small-strong">
-            {stats.updated ? `Updated ${stamp(stats.updated)}` : "Connected service"}
-          </span>
-        </div>
-        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Published reports</dt>
-            <dd className="text-body font-semibold text-text-primary">
-              <DeskCount value={stats.publishedCount} loaded={stats.loaded} />
-            </dd>
-          </div>
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Running</dt>
-            <dd className="text-body font-semibold text-text-primary">
-              <DeskCount value={stats.activeRuns} loaded={stats.loaded} />
-            </dd>
-          </div>
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Waiting</dt>
-            <dd className="text-body font-semibold text-text-primary">
-              <DeskCount value={stats.waitingRuns} loaded={stats.loaded} />
-            </dd>
-          </div>
-          <div className="cs-ops-kpi">
-            <dt className="text-caption text-text-small-strong">Ended without a report</dt>
-            <dd className="text-body font-semibold text-text-primary">
-              <DeskCount value={stats.endedRuns} loaded={stats.loaded} />
-            </dd>
-          </div>
-        </dl>
-      </section>
+      <WorkspaceStatus
+        className="cs-ops-card"
+        countsClassName="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+      />
 
       <nav aria-label="Workspace destinations" className="@container">
         <ul className="flex flex-wrap gap-3">

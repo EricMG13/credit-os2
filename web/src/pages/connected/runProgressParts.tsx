@@ -115,11 +115,11 @@ export function useCanPrepare(): boolean {
 export function ResumedNotice({
   resumedFrom,
   retainedModules,
-  pathway,
 }: {
   resumedFrom: string;
   retainedModules: readonly string[];
-  pathway: string;
+  /** Carried-over modules are named once, on the pipeline, so the notice needs no pathway. */
+  pathway?: string;
 }) {
   const count = retainedModules.length;
   return (
@@ -137,17 +137,6 @@ export function ResumedNotice({
           View earlier stopped run
         </TextLink>
       </div>
-      {count > 0 && (
-        <ul aria-label="Carried-over modules" className="flex flex-wrap gap-1.5">
-          {retainedModules.map((code) => (
-            <li key={code}>
-              <Badge size="md" color="gray">
-                {moduleName(code, pathway)}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      )}
     </Well>
   );
 }
@@ -311,7 +300,7 @@ function ResumeModalBody({
         <p className="text-small text-text-secondary">
           <span className="font-medium text-text-primary">{plan.issuer_name}</span>
           {plan.as_of ? ` · As of ${asOfDate(plan.as_of)}` : ""}
-          {" · Same source files — already-accepted modules are skipped without re-paying."}
+          {" · Same source files"}
         </p>
         {historyLine && <p className="text-small text-text-secondary">{historyLine}</p>}
         <p className="text-caption text-text-tertiary">

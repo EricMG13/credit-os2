@@ -13,8 +13,8 @@ import {
   REVIEWERS,
   REVIEWERS_GAIN,
   SIGN_IN,
-  SPEND,
-  SPEND_LIMIT,
+  RUN_START,
+  RUN_APPROVAL,
 } from "./copy";
 
 const AUDIENCES = [
@@ -24,7 +24,7 @@ const AUDIENCES = [
 ];
 const LIMITS = [
   [GAP, GAP_LIMIT],
-  [SPEND, SPEND_LIMIT],
+  [RUN_START, RUN_APPROVAL],
   [DECISION, DECISION_LIMIT],
 ];
 

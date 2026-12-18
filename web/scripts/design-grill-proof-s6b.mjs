@@ -214,7 +214,7 @@ async function checkCase(page, { endpoint, run, artifacts, channel, theme, width
     await insp.getByText(t, { exact: true }).waitFor();
   }
   await assertClean(insp, `Inspector ${tag}`);
-  await click(insp, "Trace");
+  await click(insp, "Trace for Key credit ratios");
   const trace = role(page, "dialog", "Trace");
   for (const t of ["computed", "stated"]) {
     await trace.getByText(t, { exact: true }).waitFor();

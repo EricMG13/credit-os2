@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import { MonitorKpiRow } from "./MonitorKpiRow";
 import { MonitorLens } from "./MonitorLens";
+import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
 import { MonitorScorecardCard } from "./MonitorScorecardCard";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
 import type { QueryPayload, QueryRow } from "./workbenchTypes";
@@ -46,14 +47,46 @@ const metaBase = {
   recReferences: empty,
 };
 
-function mount(mode = "editable", portfolioSummary = fund) {
-  const meta = { ...metaBase, runStates: mode === "preview" ? ["Test preview"] : empty };
+function mount(
+  mode = "editable",
+  portfolioSummary: typeof fund | null = fund,
+  previewOnly = false,
+) {
+  const queryRows = previewOnly
+    ? [
+        {
+          ...rows[0],
+          key: "preview",
+          name: "Acme Preview",
+          composite: "B+",
+          runState: "Test preview",
+        },
+      ]
+    : rows;
+  const meta = {
+    ...metaBase,
+    totalCount: queryRows.length,
+    rvLoaded: false,
+    runStates: mode === "preview" ? ["Test preview"] : empty,
+  };
   const query = {
-    rows,
-    totalCount: 2,
+    rows: queryRows,
+    totalCount: queryRows.length,
     portfolioSummary,
     excludedCounts: { missing: 0, unverified: 0, preview: 0 },
-    monitor: { rated: 1, medianRank: null, outlooks: {}, hasDownside: false, hasCovenants: false },
+    monitor: {
+      rated: previewOnly ? 0 : 1,
+      medianRank: null,
+      medianDm: null,
+      medianChange: null,
+      cappedCount: 0,
+      outlooks: {},
+      recommendations: {},
+      runStates: {},
+      rvLoaded: false,
+      hasDownside: false,
+      hasCovenants: false,
+    },
   };
   const res = (data: unknown) =>
     Promise.resolve(
@@ -74,7 +107,7 @@ afterEach(() => {
 
 it("keeps holdings and rated counts separate, controls selection, and opens inspector", async () => {
   mount();
-  expect(await screen.findByText("Rated: 1 of 2")).toBeVisible();
+  expect(await screen.findByText("Eligible rated: 1 of 2 issuers in scope")).toBeVisible();
   expect(screen.getByText("% Priced MV")).toBeVisible();
   const scopeParagraph = screen
     .getByRole("heading", { name: "Scope coverage" })
@@ -111,6 +144,38 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
 });
 
+it("reports eligible ratings once and explains why the preview grade is excluded", async () => {
+  // U13-M01 synthetic preview-only payload reproducing Northbridge aggregate eligibility.
+  mount("preview", null, true);
+  const table = within(await screen.findByRole("table", { name: "Monitor Summary Table" }));
+  expect(table.getByText("B+")).toBeVisible();
+  const ratings = screen.getAllByText(/(?:eligible rated|rated:|[0-9]+ rated)/i);
+  expect(ratings).toHaveLength(1);
+  expect(ratings[0]).toHaveTextContent("Eligible rated: 0 of 1 issuer in scope");
+  expect(screen.getByText(/Test preview ratings are excluded/)).toBeVisible();
+  expect(screen.getAllByText(/Select a recommendation reference/i)).toHaveLength(1);
+  expect(screen.getAllByText(/^RV book not loaded$/i)).toHaveLength(1);
+});
+
+it("gives mandate figures shared headings and preserves the missing headroom", async () => {
+  mount();
+  const mandate = within(await screen.findByRole("table", { name: "Mandate compliance" }));
+  for (const name of ["Limit", "Exposure", "Headroom"]) {
+    expect(mandate.getByRole("columnheader", { name })).toBeVisible();
+  }
+  const breached = within(mandate.getByRole("row", { name: /^breached/i }));
+  for (const name of ["5%", "6%", "–", "breached"]) {
+    expect(breached.getByRole("cell", { name })).toBeVisible();
+  }
+  const holdings = within(screen.getByRole("table", { name: "Uncovered holdings" }));
+  const borrower = within(holdings.getByRole("row", { name: /New borrower/ }));
+  expect(borrower.getByRole("cell", { name: "2.0%" })).toBeVisible();
+  expect(borrower.getByRole("link", { name: "Start run →" })).toHaveAttribute(
+    "href",
+    "/start?issuer=New%20borrower",
+  );
+});
+
 it.each(["readOnly", "preview"])("hides draft actions for %s", async (mode) => {
   mount(mode);
   expect(await screen.findByText("Mandate compliance")).toBeVisible();
@@ -122,14 +187,16 @@ it("draws the retained identifier for an uncovered holding with a blank borrower
     ...fund,
     uncoveredHoldings: [{ row: 2, borrower: "   ", identifiers: ["SYN01SXS88NT"], weight: "2" }],
   });
-  expect(await screen.findByText("SYN01SXS88NT")).toBeVisible();
+  const holding = await screen.findByText("SYN01SXS88NT");
+  expect(holding).toBeVisible();
+  expect(holding.closest("tr")).toHaveTextContent("2.0%");
   expect(screen.queryByRole("link", { name: "Start run →" })).toBeNull();
 });
 
 it.each<[QueryPayload["signalState"], string]>([
   ["ok", "3 stories in 7 days"],
   ["empty", "No Signal stories in scope"],
-  ["stale", "Stale cached projection"],
+  ["stale", "Signal stories may be out of date"],
   ["locked", "Signal locked"],
   ["disconnected", "Signal disconnected"],
   ["disabled", "Signal disabled"],
@@ -147,6 +214,8 @@ it.each<[QueryPayload["signalState"], string]>([
     expect(strip.queryByText("Financial foundation filed")).toBeNull();
     fireEvent.click(strip.getByRole("button", { name: "Show previews" }));
     expect(strip.getByText("Financial foundation filed")).toBeVisible();
+    expect(strip.getByText("2026-12-05")).toBeVisible();
+    expect(strip.getByRole("link", { name: "Acme" })).toHaveAttribute("href", "/coverage?issuer=a");
   }
 });
 
@@ -266,6 +335,36 @@ it("compacts empty rating buckets behind a toggle and omits empty factor progres
   fireEvent.click(hide);
   expect(ratings.queryByText("AAA")).toBeNull();
   expect(container.querySelectorAll("h1")).toHaveLength(0);
+});
+
+it("draws a one-issuer rating bar at exactly one fortieth of the longest", () => {
+  // U13-R03 synthetic histogram, with 40 B+, 1 BB-, and 0 AAA.
+  const rows = [
+    ...Array.from({ length: 40 }, (_, i) => ({ key: `b${String(i)}`, composite: "B+" })),
+    { key: "bb", composite: "BB-" },
+  ];
+  render(
+    <MonitorRatingTabbedCard
+      rows={rows}
+      rvLoaded={false}
+      expanded={false}
+      periodKey={null}
+      onToggleExpand={vi.fn()}
+    />,
+  );
+  const ratings = within(screen.getByRole("region", { name: "Ratings & index" }));
+  const fill = (grade: string) => {
+    const row = ratings.getByText(grade).parentElement;
+    return row?.querySelector<HTMLElement>("[aria-hidden=true] > span");
+  };
+  expect(ratings.getByText("B+").parentElement).toHaveTextContent("B+40");
+  expect(ratings.getByText("BB-").parentElement).toHaveTextContent("BB-1");
+  expect(fill("B+")?.style.width).toBe("100%");
+  expect(fill("BB-")?.style.width).toBe("2.5%");
+  expect(ratings.queryByText("AAA")).toBeNull();
+  fireEvent.click(ratings.getByRole("button", { name: "Show empty rating buckets" }));
+  expect(ratings.getByText("AAA").parentElement).toHaveTextContent("AAA0");
+  expect(fill("AAA")).toBeNull();
 });
 
 it("does not emit n < 3 inequality when total >= 3 but factor means are still null", () => {
