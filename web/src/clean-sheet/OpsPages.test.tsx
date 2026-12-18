@@ -697,9 +697,10 @@ describe("AdminConsole", () => {
     const fetch = stubRoutes({
       "/auth/me": () =>
         Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
-      "/connected/iq/unmatched": () => Response.json({ items: [] }),
+      "/connected/iq/unmatched": () => Response.json({ topics: [], issuers: [] }),
       "/connected/context": () =>
         Response.json({
+          iq_inputs: true,
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
           identity: { issuer_name: "", issuer_id: "" },
           copilot_models: {},
