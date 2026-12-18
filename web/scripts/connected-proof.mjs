@@ -1167,9 +1167,9 @@ async function checkScenarioTable(scenarios, page) {
   const table = scenarios.getByRole("table", { name: "Scenario comparison", exact: true });
   assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), [
     "Measure",
-    "Control (Unstressed)",
-    "Cost Shock",
-    "Cost and Rate Shock",
+    "Control (Unstressed)\nControl",
+    "Cost Shock\nSensitivity",
+    "Cost and Rate Shock\nDownside",
     "Source",
   ]);
   const cells = (measure) =>
