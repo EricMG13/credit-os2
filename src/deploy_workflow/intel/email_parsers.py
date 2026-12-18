@@ -82,14 +82,18 @@ _BBG_SECTIONS = {
     "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
     "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
 }
+# A possessive closes the issuer name only when a rating term follows ("Foo's CFR",
+# "Foo' new loan"), not when the name continues ("McDonald's Corporation").
+_POSSESSIVE_END = r"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{2,6}\b))"
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
     r"(?:assigns\s+\S+\s+to\s+|places\s+on\s+review\s+|(?P<verb>[A-Za-z-]+)\s+)"
-    r"(?P<issuer>[^;]+?)(?:'s|\u2019s|\s+(?:rating|CFR|senior|outlook)\b|;|$)"
+    rf"(?P<issuer>[^;]+?)(?:{_POSSESSIVE_END}|\s+(?:rating|CFR|senior|outlook|on|to)\b|;|$)"
 )
 _FITCH_RE = _rc(
     r"(?i)^(?:Fitch(?:\s+Ratings)?\s+)?(?:Affirms|Upgrades|Downgrades|Assigns|Revises|"
-    r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)(?=\s+(?:at|to|on|'s|\u2019s)\b|$)"
+    r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)"
+    rf"(?={_POSSESSIVE_END}|\s+(?:at|to|on)\b|,\s+outlook\b|$)"
 )
 _LFI_RE = _rc(
     rf"(?i)^(?:\[(?P<bcat>{_LFI_ALT})\]\s*[:|\-\u2013\u2014]?\s*(?P<brest>.*)|"
