@@ -3,8 +3,9 @@ import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { moduleName, type Mode } from "../api";
+import { retryableLazy, TabLoadBoundary } from "../retryableLazy";
 import { card, field, heading } from "../layout";
 import {
   comparisonRows,
@@ -49,7 +50,7 @@ import { EvidenceSearchField, EvidenceSearchResults, EvidenceSearchStatus } from
 
 export { hasRecordedGap } from "./EvidenceGaps";
 
-const LazyComparisonTable = lazy(() =>
+const comparisonTable = retryableLazy<{ rows: string[][] }>(() =>
   import("./Changes").then((file) => ({ default: file.ComparisonTable })),
 );
 
@@ -60,9 +61,15 @@ function ComparisonMeasures({ change }: { change: ReturnType<typeof comparisonFo
   return (
     <section className={card}>
       <h3 className={heading}>Comparison measures</h3>
-      <Suspense fallback={null}>
-        <LazyComparisonTable rows={rows} />
-      </Suspense>
+      <TabLoadBoundary
+        onRetry={() => {
+          comparisonTable.reset();
+        }}
+      >
+        <Suspense fallback={null}>
+          <comparisonTable.Loaded rows={rows} />
+        </Suspense>
+      </TabLoadBoundary>
     </section>
   );
 }
