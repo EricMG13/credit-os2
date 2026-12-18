@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/pr
 import { arch, release } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { after, test } from "node:test";
+import { after, test as nodeTest } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
@@ -58,6 +58,22 @@ import {
   sourceProvenance,
   verifyServedBundle,
 } from "./source-provenance.mjs";
+
+// CREDIT_OS_PROOF_SHARD="i/n" runs every n-th test (round-robin by registration order). Each test
+// starts its own service and browser, so the tests share no state; unset runs all of them.
+const [shardIndex, shardCount] = (process.env.CREDIT_OS_PROOF_SHARD ?? "1/1")
+  .split("/")
+  .map(Number);
+assert.ok(
+  Number.isInteger(shardIndex) &&
+    Number.isInteger(shardCount) &&
+    shardIndex >= 1 &&
+    shardIndex <= shardCount,
+  "CREDIT_OS_PROOF_SHARD must look like 2/4",
+);
+let registeredTests = 0;
+const test = (...args) =>
+  registeredTests++ % shardCount === shardIndex - 1 ? nodeTest(...args) : undefined;
 
 // PRODUCT.md supports desktops at 1024px and wider. Keep narrow checks available for diagnostics.
 const desktopOnly = !process.argv.includes("--include-mobile");
