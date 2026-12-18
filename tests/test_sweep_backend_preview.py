@@ -89,7 +89,7 @@ def test_stage_refuses_a_symlinked_pinned_root_handoff(tmp_path: Path) -> None:
 
 
 def test_stage_refuses_a_valid_module_with_a_source_outside_the_run(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="outside its run or module"):
         _staged(tmp_path, "CP-2", "../secret.md")
 
 

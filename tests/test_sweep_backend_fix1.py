@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from deploy_workflow import credit_snapshot_payload as payload
+from deploy_workflow import update_library
 from react_frontend import sources
 from react_frontend.coverage_engine.risk_extractors import extract_covenants
 
@@ -19,6 +20,14 @@ def test_history_details_returns_dict_when_an_output_matches() -> None:
     run = {"modules": {"CP-1": {"outputs": ["o"]}}}
     result = sources._history_details(workspace, "k", run)
     assert isinstance(result["earlierFormat"], bool)
+
+
+def test_history_details_flags_earlier_format_for_a_structured_handoff() -> None:
+    sections = [{"level": 2, "heading": "Findings"}, {"level": 3, "heading": "Leverage"}]
+    assert update_library.earlier_format(sections) is True
+    workspace = {"outputs": {"o": {"module": "CP-1", "sha256": "s"}}, "handoffs": {"s": sections}}
+    run = {"modules": {"CP-1": {"outputs": ["o"]}}}
+    assert sources._history_details(workspace, "k", run)["earlierFormat"] is True
 
 
 def test_peer_mid_keeps_leading_fractional_zeros() -> None:
