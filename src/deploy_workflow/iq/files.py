@@ -34,7 +34,9 @@ REPLACED_NOTICE = "A file this chat cited was replaced."
 
 _TEMP_SUFFIX = ".part"
 _MAX_NAME = 255
-_BAD_NAME_CHAR = re.compile(r"[/\\:\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\ud800-\udfff]")
+_BAD_NAME_CHAR = re.compile(
+    r"[/\\:\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\u061c\u200e\u200f\ud800-\udfff]"
+)
 _RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE | re.ASCII)
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -325,7 +327,7 @@ def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> 
             try:
                 os.unlink(entry.path)
             except FileNotFoundError:
-                continue  # a concurrent sweep removed it: wanted, so not counted, not an error
+                continue  # an attach moved its own .part file outside the lock
             removed += 1
     if removed:
         platform_io.fsync_directory(place)
@@ -356,7 +358,7 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
 
 
 def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
-    """Remove temporary files and content files no row names, under the write lock."""
+    """Sweep under the write lock; the caller must hold no write transaction (it would wait 30 s)."""
     root = folder / FILES
     if not root.is_dir() or root.is_symlink():
         return 0
