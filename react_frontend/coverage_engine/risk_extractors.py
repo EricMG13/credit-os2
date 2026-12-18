@@ -575,6 +575,7 @@ def _covenant_gap(raw: str, field: str) -> str:
 
 def _cov_row(row: Sequence[str], idx: Mapping[str, int], fin_lev: Decimal | None) -> CovenantTest:
     name, dr = _c(row, idx, "test"), _c(row, idx, "direction").casefold()
+    name = _gap(name) or name
     d: Literal["max", "min"] | None = (
         "max" if dr in _DIR_MAX else ("min" if dr in _DIR_MIN else None)
     )
@@ -614,10 +615,17 @@ def extract_covenants(
     financial_leverage: Decimal | None = None,
 ) -> CovenantProfile:
     _, idx, rows = _tbl(_sec(markdown, sections), "Chart data: covenant headroom") or ([], {}, [])
-    # A Test cell that is itself a stated gap (a blocked CP-4 placeholder) is no covenant test.
+    # A row whose test, threshold, current and headroom are all stated gaps (a blocked CP-4
+    # placeholder; its unit and basis cells still carry filler) is no covenant test; a row with
+    # any written figure stays, its blank Test shown as the gap.
     return CovenantProfile(
         tuple(
-            _cov_row(r, idx, financial_leverage) for r in rows if _gap(_c(r, idx, "test")) is None
+            _cov_row(r, idx, financial_leverage)
+            for r in rows
+            if not all(
+                _gap(_c(r, idx, field)) is not None
+                for field in ("test", "threshold", "current", "headroom")
+            )
         )
     )
 
