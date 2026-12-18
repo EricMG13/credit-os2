@@ -59,7 +59,7 @@ _COMMON_TLDS = (
     "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
 )
 _LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
-_A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_A_LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
 _HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
 _BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"
 _ANY_URL_RE = re.compile(
@@ -68,9 +68,9 @@ _ANY_URL_RE = re.compile(
     rf"{_URL_TAIL}"
 )
 _BARE_HOST_RE = re.compile(
-    rf"(?<![A-Za-z0-9@.:/\\_-])(?:"
+    rf"(?<![A-Za-z0-9@.:/\\-])(?:"
     # IPv4 host followed by a port or a path
-    rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[A-Za-z_~%])"
+    rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[^\s]*[A-Za-z_~%])"
     # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
     rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
     rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
@@ -246,7 +246,7 @@ def _drop_bare_hosts(text: str) -> str:
     last = 0
     for m in _BARE_HOST_RE.finditer(view):
         end = m.end()
-        while end > m.start() and not text[end - 1].isascii():
+        while end > m.start() and not text[end - 1].isascii() and not view[end - 1].isalnum():
             end -= 1
         parts.append(text[last : m.start()])
         last = end

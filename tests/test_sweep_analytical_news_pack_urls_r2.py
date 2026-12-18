@@ -108,3 +108,32 @@ def test_scrub_is_linear(unit: str) -> None:
     t0 = time.perf_counter()
     _scrub_urls(unit * n)
     assert time.perf_counter() - t0 < 2.0
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "\uff46\uff54\uff0e\uff43\uff4f\uff4d\uff0f\uff43\uff4f\uff4e\uff54\uff45\uff4e\uff54",
+        (
+            "\uff57\uff57\uff57\uff0e\uff54\uff4f\uff59\uff4f\uff54\uff41\uff0e\uff43\uff4f"
+            "\uff0e\uff4a\uff50\uff0f\uff49\uff52"
+        ),
+        "10.1.2.3/2024/q3.pdf",
+        "my_host.example.com/x",
+    ],
+)
+def test_fullwidth_digit_path_and_underscore_hosts_are_removed(host: str) -> None:
+    assert _scrub_urls(f"x {host} y") == "x y"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "raised $3.2bn of notes",
+        "$2.5bn/$3bn tap",
+        "Net debt 3.5x/4.0x",
+        "i.e./e.g. usage",
+    ],
+)
+def test_money_and_ratio_prose_is_unchanged(text: str) -> None:
+    assert _scrub_urls(text) == text
