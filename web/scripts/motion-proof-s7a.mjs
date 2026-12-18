@@ -87,12 +87,15 @@ async function backdropPress(page, dialog) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function armExit(dialog) {
-  await dialog.evaluate((node) => {
+// The slowdown is done in the page: CDP Animation.setPlaybackRate did not reach these CSS
+// animations in headless Chromium (measured: getAnimations() kept playbackRate 1 and real time).
+async function armExit(dialog, rate = 1) {
+  await dialog.evaluate((node, rate) => {
     const modal = node.parentElement;
     const overlay = modal.parentElement;
     const start = node.getBoundingClientRect().x;
     const frames = [];
+    let slowed = false;
     const committed = () =>
       !node.isConnected ||
       overlay.hasAttribute("data-exiting") ||
@@ -107,6 +110,20 @@ async function armExit(dialog) {
               if (performance.now() - began < 2500) requestAnimationFrame(capture);
               return;
             }
+            if (!slowed) {
+              slowed = true;
+              // Only animations running at the first committed frame are slowed; none are
+              // expected to start later in the same exit.
+              if (rate !== 1) {
+                for (const animation of document.getAnimations()) {
+                  const target = animation.effect?.target;
+                  if (!target || (target !== overlay && !overlay.contains(target))) continue;
+                  if (animation.playState !== "running") continue;
+                  if (animation.updatePlaybackRate) animation.updatePlaybackRate(rate);
+                  else animation.playbackRate = rate;
+                }
+              }
+            }
             overlay.dataset.sceneState = "closed";
             const connected = node.isConnected;
             frames.push({
@@ -114,6 +131,13 @@ async function armExit(dialog) {
               x: connected ? node.getBoundingClientRect().x : null,
               cssSlide: connected && modal.classList.contains("animate-out"),
               framed: document.documentElement.dataset.csDrawer === "true",
+              rate:
+                document
+                  .getAnimations()
+                  .find(
+                    (animation) =>
+                      animation.playState === "running" && animation.effect?.target === modal,
+                  )?.playbackRate ?? null,
             });
             if (connected && frames.length < 90 && performance.now() - began < 2500)
               requestAnimationFrame(capture);
@@ -125,10 +149,10 @@ async function armExit(dialog) {
         (probe) => ({ probe, frames, start }),
         (error) => ({ error: String(error) }),
       );
-  });
+  }, rate);
 }
 
-function assertTravel({ probe, frames, start }, reduced, name) {
+function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
   assert.ok(
     probe?.settled && !probe.overflow,
     name + " frame sample did not settle within its bounds",
@@ -167,8 +191,18 @@ function assertTravel({ probe, frames, start }, reduced, name) {
   const motionStart = Math.max(0, firstMoved - 1);
   const startup = frames[motionStart].time - frames[0].time;
   assert.ok(startup <= 4 * frame, name + " exit startup took " + startup + " ms");
+  if (rate !== 1) {
+    assert.ok(
+      travel.every(({ cssSlide }) => cssSlide),
+      name + " slowed exit must be the CSS slide",
+    );
+    assert.ok(
+      frames.some(({ rate: applied }) => applied === rate),
+      name + " exit was not slowed",
+    );
+  }
   const limit =
-    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration : SPRING.duration) * 1000;
+    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration / rate : SPRING.duration) * 1000;
   const elapsed = frames.at(-1).time - frames[motionStart].time;
   assert.ok(elapsed <= limit + 2 * frame, name + " exit took " + elapsed + " ms");
 }
@@ -237,6 +271,7 @@ async function closeDrawer({
   name,
   report,
   print,
+  rate = 1,
 }) {
   await settled(page, dialog);
   const locked = await shield(page, background);
@@ -247,7 +282,7 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  await armExit(dialog);
+  await armExit(dialog, rate);
   try {
     if (outside) await backdropPress(page, dialog);
     else await page.keyboard.press("Escape");
@@ -260,7 +295,7 @@ async function closeDrawer({
     }
     const reading = await page.evaluate(() => window.s7aExit);
     assert.ok(!reading.error, reading.error);
-    assertTravel(reading, reduced, name);
+    assertTravel(reading, reduced, name, rate);
     assert.ok(!(await original.evaluate((node) => node.isConnected)), name + " must unmount");
     if (report) {
       const visible = reading.frames.filter(({ x }) => x !== null);
@@ -399,6 +434,10 @@ async function reportProof(page, endpoint, run, reduced, print) {
           reduced,
           outside,
           report: true,
+          // Software compositing with this drawer's blurred full-viewport backdrop paints too few
+          // frames for a real-time count of the 200 ms slide. The slowed exit still proves path,
+          // direction, unmount and the scaled envelope.
+          rate: reduced ? 1 : 0.25,
           name: "Report trace",
           print: outside && print,
         }),
