@@ -322,8 +322,7 @@ def test_a_planted_meta_trigger_cannot_change_slice_0_rows_during_the_install(fo
     _note(store)
     _sql(
         live,
-        "CREATE TRIGGER planted AFTER INSERT ON meta "
-        "BEGIN UPDATE inputs SET text = 'planted'; END",
+        "CREATE TRIGGER planted AFTER INSERT ON meta BEGIN UPDATE inputs SET text = 'planted'; END",
     )
     before = _sql(live, "SELECT id, text FROM inputs")
 
@@ -467,10 +466,9 @@ def test_write_is_one_begin_immediate_and_rolls_back(folder, store, monkeypatch)
     statements = []
     _trace(monkeypatch, statements.append)
 
-    with pytest.raises(ValueError, match="cancel"):
-        with chats.write() as db:
-            db.execute("UPDATE meta SET value = 'cancelled' WHERE key = 'chat_schema_version'")
-            raise ValueError("cancel")
+    with pytest.raises(ValueError, match="cancel"), chats.write() as db:
+        db.execute("UPDATE meta SET value = 'cancelled' WHERE key = 'chat_schema_version'")
+        raise ValueError("cancel")
     assert [sql for sql in statements if sql.startswith("BEGIN")] == ["BEGIN IMMEDIATE"]
     assert "ROLLBACK" in statements
     assert "COMMIT" not in statements

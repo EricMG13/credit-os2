@@ -267,8 +267,10 @@ def test_money_text_accepts_fractional_integer_and_zero_values(seeded_db):
         "UPDATE holds SET first_settled_at = '2026-01-01T00:00:00Z' WHERE id = 1",
         "UPDATE holds SET settled_usd = '1.00' WHERE id = 1",
         "UPDATE holds SET state = 'released', settled_usd = '1.00' WHERE id = 1",
-        "UPDATE holds SET state = 'released', first_settled_at = '2026-01-01T00:00:00Z' "
-        "WHERE id = 1",
+        (
+            "UPDATE holds SET state = 'released', first_settled_at = '2026-01-01T00:00:00Z' "
+            "WHERE id = 1"
+        ),
     ],
 )
 def test_hold_amounts_follow_its_state(seeded_db, statement):

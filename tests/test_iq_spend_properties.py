@@ -46,7 +46,7 @@ def test_keyed_usage_replays_settle_at_the_exact_sum(cents, data):
         assert sorted(row[0] for row in db.execute("SELECT request_id FROM charges")) == [
             f"r{request}" for request in range(len(cents))
         ]
-        expected = Decimal(sum(cents)) / Decimal("100")
+        expected = Decimal(sum(cents)) / Decimal(100)
         hold = _finish(db, spend, answer)
         assert hold.state == "settled"
         assert hold.settled_usd == expected

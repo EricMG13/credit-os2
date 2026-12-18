@@ -495,10 +495,13 @@ class Spend:
         now: datetime,
     ) -> Recorded:
         """Record one usage event inside the caller's write transaction."""
-        if usage.request_id and db.execute(
-            "SELECT 1 FROM charges WHERE session_id = ? AND request_id = ?",
-            (session_id, usage.request_id),
-        ).fetchone():
+        if (
+            usage.request_id
+            and db.execute(
+                "SELECT 1 FROM charges WHERE session_id = ? AND request_id = ?",
+                (session_id, usage.request_id),
+            ).fetchone()
+        ):
             return "replay"
         if usage.usd is not None and not isinstance(usage.usd, Decimal):
             raise TypeError("The charge must be a Decimal.")

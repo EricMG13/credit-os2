@@ -139,10 +139,12 @@ def test_a_second_turn_while_an_answer_runs_is_refused(store, monkeypatch):
         with pytest.raises(chat.Running):
             chat.check_turn(db, current, rev=2)
     monkeypatch.setattr(chat, "check_turn", lambda *_args, **_kwargs: None)
-    with pytest.raises(sqlite3.IntegrityError, match=r"UNIQUE.*messages\.session_id"):
-        with store.write() as db:
-            chat.check_turn(db, current, rev=2)
-            _turn(db, current)
+    with (
+        pytest.raises(sqlite3.IntegrityError, match=r"UNIQUE.*messages\.session_id"),
+        store.write() as db,
+    ):
+        chat.check_turn(db, current, rev=2)
+        _turn(db, current)
     with store.read() as db:
         assert chat.transcript(db, session.id) == first_turn
         assert chat.session(db, session.id).rev == 2
@@ -193,9 +195,8 @@ def test_a_turn_that_raises_leaves_nothing_even_when_caught(store, bad, error):
             db, s, text="x", pins=(), raise_private=False, kind="opening", now=NOW
         ),
     }
-    with store.write() as db:
-        with pytest.raises(error):
-            calls[bad](db)
+    with store.write() as db, pytest.raises(error):
+        calls[bad](db)
     with store.read() as db:
         saved = chat.session(db, s.id)
         assert (saved.rev, saved.label, saved.context_bytes) == (1, "public", 1234)
@@ -377,9 +378,8 @@ def test_repeat_label_test_detects_an_earlier_update(store, monkeypatch):
 
 def test_a_label_raise_that_raises_leaves_the_label(store):
     s = _session(store)
-    with store.write() as db:
-        with pytest.raises(StoreError):
-            chat.raise_label(db, s.id, now=NOW.replace(tzinfo=None))
+    with store.write() as db, pytest.raises(StoreError):
+        chat.raise_label(db, s.id, now=NOW.replace(tzinfo=None))
     with store.read() as db:
         assert chat.session(db, s.id).label == "public"
         assert _events(db, s.id) == []

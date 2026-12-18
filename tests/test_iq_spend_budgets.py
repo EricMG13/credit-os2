@@ -59,7 +59,11 @@ def _seed_hold(db, state, *, account=1, settled=None, first_settled_at=None):
     return session.id, hold_id
 
 
-def _seed_charge(db, hold, request_id, amount, *, late_month=None, reported_at=None):
+def _seed_charge(db, hold, request_id, amount, **options):
+    if options.keys() - {"late_month", "reported_at"}:
+        raise TypeError("unexpected charge option")
+    late_month = options.get("late_month")
+    reported_at = options.get("reported_at")
     session_id, hold_id = hold
     month = late_month or (JAN if hold_id is not None and amount is not None else None)
     at = reported_at or ({JAN: NOW, FEB: NEXT}[late_month] if late_month else CREATED)
@@ -142,7 +146,7 @@ def test_a_new_month_starts_at_zero_and_keeps_the_budget(store, spend):
 
     with store.read() as db:
         assert spend.month_total(db, 1, JAN) == Decimal("16.00")
-        assert spend.month_total(db, 1, FEB) == Decimal("0")
+        assert spend.month_total(db, 1, FEB) == Decimal(0)
         assert spend.budget(db, 1, FEB) == (Decimal("100.00"), LUNA)
 
 
@@ -280,7 +284,7 @@ def test_amounts_are_money_text_in_the_store_and_decimal_out(store, spend):
         limit, _ = spend.budget(db, 1, JAN)
         total = spend.month_total(db, 1, JAN)
         assert isinstance(limit, Decimal) and limit == Decimal("100.01")
-        assert isinstance(total, Decimal) and total == Decimal("0")
+        assert isinstance(total, Decimal) and total == Decimal(0)
 
 
 def test_invalid_budget_values_append_nothing(store, spend):

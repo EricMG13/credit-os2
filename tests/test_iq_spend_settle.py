@@ -227,7 +227,7 @@ def test_failed_before_a_send_is_released(store, spend):
         hold = _finish(db, spend, answer, "failed", cause="not sent")
         assert hold.state == "released"
         assert _current(db, answer).state == "failed"
-        assert spend.month_total(db, 1, MONTH) == Decimal("0")
+        assert spend.month_total(db, 1, MONTH) == Decimal(0)
 
 
 def test_an_idle_message_with_incomplete_pricing(store, spend):
@@ -266,7 +266,7 @@ def test_forcing_releases_when_nothing_was_sent(store, spend):
         hold = _finish(db, spend, answer, "stopped", forced_unknown=True)
         assert hold.state == "released"
         assert hold.forced is False
-        assert spend.month_total(db, 1, MONTH) == Decimal("0")
+        assert spend.month_total(db, 1, MONTH) == Decimal(0)
 
 
 def test_1a_17_a_replayed_event_adds_nothing(store, spend):
@@ -407,7 +407,7 @@ def test_stop_before_the_first_authorisation(store, spend):
         assert not chat.begin_send(db, answer.id, 1, 8, now=END)
         hold = _finish(db, spend, answer, "stopped")
         assert hold.state == "released"
-        assert spend.month_total(db, 1, MONTH) == Decimal("0")
+        assert spend.month_total(db, 1, MONTH) == Decimal(0)
         assert _states(db, answer) == ["saved", "stopped"]
 
 
@@ -524,4 +524,4 @@ def test_finish_handles_an_already_recovered_message(store, spend, begin):
             assert spend.month_total(db, 1, MONTH) == Decimal("16.00")
         else:
             assert hold.state == "released"
-            assert spend.month_total(db, 1, MONTH) == Decimal("0")
+            assert spend.month_total(db, 1, MONTH) == Decimal(0)

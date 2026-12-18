@@ -28,7 +28,7 @@ _USAGE_EVENT = {
 
 
 def _usage(
-    nano: int | float | Decimal | None,
+    nano: float | Decimal | None,
     *,
     request_id: str | None = "r1",
     status: str = "complete",
@@ -66,7 +66,7 @@ def test_an_ordinary_charge_through_the_sdk_event() -> None:
 
 
 @pytest.mark.parametrize("nano", [9_007_199_254_740_993, 9_007_199_254_740_992, 10**20 + 1, 1.5])
-def test_a_float_that_lost_its_integer_is_unreadable(nano: int | float) -> None:
+def test_a_float_that_lost_its_integer_is_unreadable(nano: float) -> None:
     actual = usage_of_event(_event(_usage(nano)))
     assert actual.usd is None
     assert actual.nano_aiu is None
@@ -87,7 +87,7 @@ def test_the_cost_field_is_never_used() -> None:
 def test_a_count_above_64_bits_is_exact() -> None:
     actual = usage_of(_usage(10**30))
     assert actual.nano_aiu == 10**30
-    assert actual.usd == Decimal("10000000000000000000")
+    assert actual.usd == Decimal(10000000000000000000)
 
 
 @pytest.mark.parametrize("status", ["partial", "unavailable"])
@@ -150,7 +150,7 @@ def test_usage_reads_mappings() -> None:
 
 @pytest.mark.parametrize(
     "nano",
-    [-5, Decimal("-5"), Decimal("1.5"), Decimal("NaN"), Decimal("1E+40"), 10**39],
+    [-5, Decimal(-5), Decimal("1.5"), Decimal("NaN"), Decimal("1E+40"), 10**39],
 )
 def test_an_invalid_exact_figure_has_no_nano_count(nano: int | Decimal) -> None:
     actual = usage_of(_usage(nano))
@@ -159,7 +159,7 @@ def test_an_invalid_exact_figure_has_no_nano_count(nano: int | Decimal) -> None:
 
 
 @pytest.mark.parametrize("nano", [float("inf"), float("-inf"), float("nan"), -5])
-def test_an_invalid_sdk_figure_has_no_nano_count(nano: int | float) -> None:
+def test_an_invalid_sdk_figure_has_no_nano_count(nano: float) -> None:
     actual = usage_of_event(_event(_usage(nano)))
     assert actual.usd is None
     assert actual.nano_aiu is None

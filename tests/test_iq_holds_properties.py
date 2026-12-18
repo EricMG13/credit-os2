@@ -14,7 +14,7 @@ from deploy_workflow.iq.holds import hold
     allowance=st.integers(min_value=1, max_value=8),
     price=st.decimals(
         min_value=Decimal("0.00000000001"),
-        max_value=Decimal("1000000"),
+        max_value=Decimal(1000000),
         places=11,
         allow_nan=False,
         allow_infinity=False,
@@ -33,6 +33,4 @@ def test_hold_is_exact_and_increases_with_each_multiplier(
 
 
 def test_the_answer_key_price_is_sixteen() -> None:
-    assert hold("copilot-luna-xhigh", 8, 2, call=lambda _model: Decimal("1.00")) == Decimal(
-        "16.00"
-    )
+    assert hold("copilot-luna-xhigh", 8, 2, call=lambda _model: Decimal("1.00")) == Decimal("16.00")

@@ -7,7 +7,6 @@ import pytest
 from deploy_workflow.iq import holds
 from deploy_workflow.model import pricing
 
-
 MODELS = (
     "copilot-luna-xhigh",
     "copilot-sol-medium",
@@ -27,10 +26,10 @@ LAUNCH_HOLDS = {
 def test_rates_are_the_tables() -> None:
     expected = {
         "copilot-luna-xhigh": (Decimal("0.25"), Decimal("0.75")),
-        "copilot-sol-medium": (Decimal("5"), Decimal("15")),
-        "copilot-sol-high": (Decimal("5"), Decimal("15")),
-        "copilot-opus-medium": (Decimal("8"), Decimal("20")),
-        "copilot-opus-high": (Decimal("8"), Decimal("20")),
+        "copilot-sol-medium": (Decimal(5), Decimal(15)),
+        "copilot-sol-high": (Decimal(5), Decimal(15)),
+        "copilot-opus-medium": (Decimal(8), Decimal(20)),
+        "copilot-opus-high": (Decimal(8), Decimal(20)),
     }
     assert {model: pricing.reservation_rates(model) for model in MODELS} == expected
 
@@ -56,7 +55,7 @@ def test_context_and_output_held() -> None:
 
 
 def test_held_token_oracle_detects_a_wrong_hold(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pricing, "reservation_rates", lambda _: (Decimal("1"), Decimal("1")))
+    monkeypatch.setattr(pricing, "reservation_rates", lambda _: (Decimal(1), Decimal(1)))
     with pytest.raises(AssertionError):
         test_context_and_output_held()
 

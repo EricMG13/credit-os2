@@ -103,7 +103,10 @@ def _usage(request_id="r1", nano=100_000_000_000, *, status="complete"):
     )
 
 
-def _post(spend, db, session_id, generation, usage, *, now=JANUARY):
+def _post(spend, db, session_id, generation, usage, **options):
+    if options.keys() - {"now"}:
+        raise TypeError("unexpected post option")
+    now = options.get("now", JANUARY)
     return spend.record_usage(db, session_id, usage, generation=generation, now=now)
 
 
@@ -141,7 +144,10 @@ def _stops(spend, db):
     return [(stop.cause, stop.month) for stop in spend.open_stops(db, 1)]
 
 
-def _replay(spend, db, session_id, generation, usage, *, now=JANUARY):
+def _replay(spend, db, session_id, generation, usage, **options):
+    if options.keys() - {"now"}:
+        raise TypeError("unexpected replay option")
+    now = options.get("now", JANUARY)
     before = db.total_changes
     assert _post(spend, db, session_id, generation, usage, now=now) == "replay"
     assert db.total_changes == before
@@ -278,7 +284,7 @@ def test_an_unreadable_charge_after_settlement_reopens_the_hold(store, spend):
         assert _hold(db, hold) == ("unknown", None, JANUARY.isoformat())
         assert _charges(db)[-1] == ("r1", hold, None, 0, None)
         assert spend.month_total(db, 1, JAN) == Decimal("16.00")
-        assert spend.month_total(db, 1, FEB) == Decimal("0")
+        assert spend.month_total(db, 1, FEB) == Decimal(0)
         _replay(spend, db, session, generation, usage, now=FEBRUARY)
 
 
@@ -309,7 +315,7 @@ def test_reopening_after_a_same_month_late_charge(store, spend):
     with store.write() as db:
         _late_then_reopen(spend, db, _session(db), datetime(2026, 1, 21, tzinfo=UTC))
         assert spend.month_total(db, 1, JAN) == Decimal("18.00")
-        assert spend.month_total(db, 1, FEB) == Decimal("0")
+        assert spend.month_total(db, 1, FEB) == Decimal(0)
 
 
 def test_an_unkeyed_reopening_runs_the_checks(store, spend):
@@ -379,7 +385,7 @@ def test_a_charge_on_a_released_hold_makes_it_unknown(store, spend):
     with store.write() as db:
         session = _session(db)
         hold, generation = _ended(db, session, state="released")
-        assert spend.month_total(db, 1, JAN) == Decimal("0")
+        assert spend.month_total(db, 1, JAN) == Decimal(0)
         assert _post(spend, db, session, generation, _usage()) == "charge"
         assert _hold(db, hold) == ("unknown", None, None)
         assert spend.month_total(db, 1, JAN) == Decimal("16.00")
