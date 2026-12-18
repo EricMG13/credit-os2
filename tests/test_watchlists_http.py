@@ -15,6 +15,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from react_frontend import Server, _AppRoutes, _handler
+from react_frontend.auth_routes import AuthRoutes
 from react_frontend.coverage_engine import watchlist_routes
 
 HOST = "127.0.0.1:8080"
@@ -30,6 +31,9 @@ class Client:
         routes = _AppRoutes(Path("."), b"", {}, {}, None, None, None, watchlists=watchlists)
         self.handler_type = _handler(routes, read_only=accounts is None)
         self.handler_type.accounts = accounts
+        self.handler_type.auth_routes = (
+            None if accounts is None else AuthRoutes(accounts, None, {})
+        )
         self.token = token
 
     def send(
