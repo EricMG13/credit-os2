@@ -796,18 +796,15 @@ export async function getActivity(signal: AbortSignal) {
   if (!isActivity(activity)) throw new RequestError("Run activity could not be read.", 502);
   return activity;
 }
-/** A 200 reply for one run is the documented shape: an object with a `modules` list. */
-function isRun(value: unknown): value is ConnectedRun {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    Array.isArray((value as { modules?: unknown }).modules)
-  );
-}
+export const getRun = (id: string, signal: AbortSignal) =>
+  request<ConnectedRun>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
 
-export async function getRun(id: string, signal: AbortSignal) {
-  const run = await request<unknown>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
-  if (!isRun(run)) throw new RequestError("Run activity could not be read.", 502);
+/** Run progress maps `modules`, so for it a 200 reply without a `modules` list is a failed read. */
+export async function getRunWithModules(id: string, signal: AbortSignal) {
+  const run = await getRun(id, signal);
+  if (!Array.isArray((run as { modules?: unknown }).modules)) {
+    throw new RequestError("Run activity could not be read.", 502);
+  }
   return run;
 }
 export const getReport = (id: string, signal: AbortSignal) =>

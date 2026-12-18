@@ -139,10 +139,7 @@ const ACTIVITY = "/connected/activity/acme";
 const unknownReport = () => json({ error: "unknown report" }, 404);
 
 it("says a run that is still going is still going, with its Run activity", async () => {
-  serve({
-    [SNAPSHOT]: unknownReport,
-    [ACTIVITY]: () => json({ id: "acme", status: "running", modules: [] }),
-  });
+  serve({ [SNAPSHOT]: unknownReport, [ACTIVITY]: () => json({ id: "acme", status: "running" }) });
   open();
   const alert = await screen.findByText("This run is in progress");
   const box = alert.closest("[role]") as HTMLElement;
@@ -155,10 +152,7 @@ it("says a run that is still going is still going, with its Run activity", async
 });
 
 it("says a run that failed ended without a report, with its Run activity and the library", async () => {
-  serve({
-    [SNAPSHOT]: unknownReport,
-    [ACTIVITY]: () => json({ id: "acme", status: "failed", modules: [] }),
-  });
+  serve({ [SNAPSHOT]: unknownReport, [ACTIVITY]: () => json({ id: "acme", status: "failed" }) });
   open();
   const box = (await screen.findByText("This run ended without a report")).closest(
     "[role]",
