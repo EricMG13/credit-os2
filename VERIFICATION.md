@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
+
+- **Scope:** Slice 1 typed cost and source refusals and the run-page bond-price filter; Slice 2 overlaid trends mixed units and single observations; Slice 3 Library latest run, status and next event; Slice 4 Library cache keeps no source blobs; Slice 5 execution bound to the approved cap from `Prepared.plan`, explainer copy and the host ruling record. One PR by owner instruction (D1440), over the 800-line ceiling.
+- **Reviews:** each slice's Codex-written answer key reviewed by Claude, then Claude task review pass (Slices 4 and 5 also `mx-adversary`; Slice 5 one fix). Combined diff: confidence-review and rewrite-tournament pass, sweep discovery 0 confirmed defects, `/code-review` (one false positive, three Lows parked), `/security-review` no findings, pre-merge Claude seat one Medium (Library search ignored the latest run) fixed and re-reviewed pass. Astra and Neon combined passes are not approved routes for this run.
+- **Hosted (Claude cloud, Linux x86_64, offline, candidate `f2e4a467c`):** Library set 307 passed; cpos/custom set 1,473 passed with two `test_qa_s9c_ready.py` driver tests hanging on base too (fixed on main by #956); three `ak_dg9` activity-fallback cases fail on base too; three Slice 3 key failures (issuer name word boundary) fixed after. Red baselines: Slice 3, 4 and 5 keys fail on their key-only commits for the reported causes; the Slice 5 pathway regression fails at `fa1badf6f`. Slice 4 benchmark, 7 interleaved rounds: cold traced peak 16,388 to 14,425 KiB, latency and RSS within noise.
+- task=mpr-s1 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=n
+- task=mpr-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-s4 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
+- task=mpr-s5 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- task=mpr-combined agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
+- Not verified: hosted tests on head `52fc64ff2` (no fast-test run is required before merge); browser proof and Impeccable for Slices 1 to 3; the benchmark against sweep `a8da3ed30`; live or paid execution.
+
 ## 2026-12-17 — Integrated Unslop repairs (#967)
 
 [Draft PR and landing checklist](https://github.com/EricMG13/credit-os2/pull/967). Audit baseline `3d4c38848166984b2a626ff20174f6fa535aec19`. Target `main` `f42bc9a8cc6306d6349a8eff665cd7c392c37a51`. Candidate `782cdc7e8` (tree same as `ed832921` plus one test-label line). All runs on the Google Cloud job `verify-b4-baseline-cpu`; results under `.superpowers/unslop-repairs-v1/INT-*` in the evidence folder.
@@ -933,22 +946,6 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - **Claude reviews at `81c35ebb2`:** `/security-review` no High or Medium (reservation re-measured never smaller than the real entry, margin 0–110 bytes). `/code-review` one Medium, CR-1: a resumed pre-D387 run with a prior is refused; this is the designed fail-closed behaviour stated in the ruling and probed in the pre-merge review, so no change. Lows CR-2–CR-5 and SR-1 parked. CI 20/20 green.
 - **Not verified:** a live CP-8 response; executor behaviour at an actual cap or context boundary; Edge, dark and dim themes.
 
-## 2026-12-07 — Coverage W5 integration (#495–#504, #506, #507)
-
-- **Scope:** one integration PR (D276) merging #507's head (the stack #495–#506) over main after #567 and #568, with the previous PR manager's reconciled candidates carried by source commit. D-W4-01: Workbench is the only `/coverage` surface and 88 legacy Coverage files are retired; an AST import scan found zero surviving references. `direction.ts` and the retained `directionRule.answerKey.test.ts` assertions match main. D331: the client-side Screener sort keeps JS lowercase (casefold parity parked). W4 behaviour on main (D-W4-03, non-blank name selection, ranking tie key) holds.
-- **Checks:** with sockets on `2462d2335`: Coverage HTTP, IDOR, screens, watchlists answer keys, perf budget, auth deny-by-default and repo rules 142 passed. Codex sandbox: 1,663 offline Python tests; W4 frozen probes 17/17 and the seven TSX probe files; Workbench vitest 114; typecheck, knip, ESLint, lint-imports and the quality gate exit 0. In-process query-miss p95 on a quieter host: 34 ms (150 issuers, budget 50) and 131 ms (1,000 issuers, budget 200).
-- **Fixes:** Codex adversary review raised six figure Mediums and a perf regression; fixes 1–2 (`e4705fe0d`) fixed them and restored the 1,000-issuer p95 to #507's cost. Fix 3 (`8168905fb`) parsed qualified bases; re-review 2 still found a nested inclusion computing. Owner D348 replaced the parsing: 24M liquidity coverage is computed only when both sides are the plain consolidated group at the same date, else withheld with a reason (fix 4); D350 reads an undated row as its handoff's date (fix 5, `85fec0dc5`). The frozen probe `probes-r2/...::test_identically_named_legal_perimeter_computes` fails by ruling (D348).
-- **Checks (fix 5):** risk extractors and risk answer key 30 passed; W4/W5 frozen probes 25 passed; nine TSX probes and the direction answer key 114 passed; targeted Coverage suite 661 passed and answer keys 523 passed with the 71 socket-bound nodes deselected; `lint-imports` and the quality gate exit 0.
-- **Perf (CI):** after the main merge, the rebuilt-cache miss missed its 50 ms budget. Field availability is now kept with the authorized projection (`c1510895f`), and trace records are stored as compact JSON bytes (`a8f69b245`); retained objects per 20 misses fell from 8,933 to 120. The real test passed 3/3 locally against #507 at a similar cost.
-- **Pre-merge and Claude reviews:**
-  - Pre-merge `mx-architect` (Fable, second account) found two Mediums: the Total liquidity and maturity-wall sums lacked `computed` and their Trace operands. Owner D351 allowed fix 6. Its re-review found a mixed ratio Trace (owner D357, fix 6b) and then a wrong group label (fix 6c, `7d2bcf6be`).
-  - `/security-review`: no findings.
-  - `/code-review`: one Medium, a shared cache cap; fixed at `518ae9d1f`.
-  - Lows L1–L3 and four code-review Lows are parked for the end batch.
-- **Checks at `518ae9d1f`:** Coverage, live, projections, answer keys and repo rules with sockets 1,153 passed, perf budget included.
-- **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
-- **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
-
 ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
 
 #608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
@@ -984,6 +981,8 @@ Gates: quality gate 0; targeted pytest (identity key, context, market match, rea
 - Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
 
 [Archived earlier verification entries](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L979).
+
+[Archived Coverage W5 integration verification (#495–#507)](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L910)
 
 [Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
 

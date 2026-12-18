@@ -26,7 +26,7 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
-from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
+from typing import Any, BinaryIO, Literal, NotRequired, Self, TypedDict, cast
 
 from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
 from deploy_vii.registry import (
@@ -93,8 +93,10 @@ from deploy_workflow.owners.cpos import host_web_search_run, web_search_run
 from deploy_workflow.owners.cpos_launch import (
     BALANCED_HIGH_MODULES,
     NO_PRIOR,
+    LaunchCostRefused,
     LaunchRefused,
     Prepared,
+    SourceReadRefused,
     _lookup_lines,
     checker,
     prepare,
@@ -171,6 +173,21 @@ class CostRefused(Refused):
     def __init__(self, message: str, public: str = "") -> None:
         super().__init__(message)
         self.public = public
+
+
+class PreparationError(str):
+    """Path-sanitized error with its cost classification retained until the UI projection.
+
+    ``cost_check`` is the source parser's detail alone, or None for a known provider limit.
+    The string value keeps the existing summary and resume error contract.
+    """
+
+    cost_check: str | None
+
+    def __new__(cls, message: str, *, cost_check: str | None = None) -> Self:
+        error = super().__new__(cls, message)
+        error.cost_check = cost_check
+        return error
 
 
 class CapChanged(Refused):
@@ -1044,6 +1061,17 @@ def _without_path(text: str, root: Path) -> str:
     return text
 
 
+def _preparation_error(refusal: Exception, files: Path, work: Path) -> str:
+    """Keep the launcher's classification alongside the same path-safe refusal message."""
+    message = _without_path(_without_path(str(refusal), files), work)
+    if isinstance(refusal, LaunchCostRefused):
+        return PreparationError(message)
+    if isinstance(refusal, SourceReadRefused):
+        detail = _without_path(_without_path(refusal.detail, files), work)
+        return PreparationError(message, cost_check=detail)
+    return message
+
+
 def context_bytes(answers: Answers) -> bytes:
     text = json.dumps(answers["context"], indent=2, ensure_ascii=False) + "\n"
     try:
@@ -1751,7 +1779,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
-                return {"error": _without_path(_without_path(str(refusal), files), work)}
+                return {"error": _preparation_error(refusal, files, work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(approval_source_digest, chosen)
             web_lookup_on = (
@@ -2938,8 +2966,7 @@ def _prepare_resume_candidate(
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
-        shown = _without_path(str(err), layout.runs / old_record.id)
-        raise Refused(_without_path(shown, drop)) from err
+        raise Refused(_preparation_error(err, layout.runs / old_record.id, drop)) from err
     _verify_plan_parity(old_plan, prepared)
     return prepared, config, balanced, cap_ceiling, previous_cap
 

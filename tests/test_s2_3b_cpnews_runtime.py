@@ -572,6 +572,7 @@ def test_news_revocation_after_rendering_prevents_publication(tmp_path, monkeypa
             config=CONFIG,
             environ={},
             signal_root=tmp_path,
+            approved_cap_usd=original.plan.provider_cap_usd,
         )
     _assert_publication_stop(directory)
     _assert_revoked_tree(directory, sealed)

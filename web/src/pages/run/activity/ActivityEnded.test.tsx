@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { showFixture } from "../test-helpers";
+import { fixture, show, showFixture } from "../test-helpers";
 
 const LIVE = ".status-halo, .queued-shimmer, .animate-spin, .feed-rise";
 const steps = () =>
@@ -94,6 +94,23 @@ describe.each(CASES)("Run activity, $id", (c) => {
     expect(document.querySelectorAll(LIVE)).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
   });
+});
+
+it("keeps a saved failure explanation about bond prices and its recovery action", () => {
+  const saved = structuredClone(fixture.slice) as {
+    runs: Array<{ id: string; alert: { text: string } }>;
+  };
+  const failed = saved.runs.find((run) => run.id === "failed");
+  if (!failed) throw new Error("The saved failed run is missing from the fixture.");
+  const explanation = "Recovery stopped because the filing lists no bond prices.";
+  failed.alert.text = explanation;
+  show("/run/activity/failed", saved);
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText(explanation)).toBeVisible();
+  expect(alert.getByRole("link", { name: "Open what finished" })).toHaveAttribute(
+    "href",
+    "#/library/transdigm/activity-failed/overview",
+  );
 });
 
 describe("Run activity, ended modules", () => {

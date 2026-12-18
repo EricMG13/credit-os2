@@ -14,13 +14,13 @@ export type LibraryCellRender = {
   /** The figure's YoY badge. Called only when the figure has `change` and `prior`. */
   delta: (figure: FigureCell) => ReactNode;
   /** The report's state. */
-  state: (row: LibraryTableRow) => ReactNode;
+  state: (report: Pick<LibraryTableRow, "state">, compact?: boolean) => ReactNode;
   /** Compact 5-chip coverage completeness indicator. */
   completeness?: (row: LibraryTableRow) => ReactNode;
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
   pin?: (row: LibraryTableRow) => ReactNode;
-  /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
+  /** The folder of the selected issuer report, or null with none. Absent: the name is plain text. */
   reportFolder?: (row: LibraryTableRow) => string | null;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
   gap?: (row: LibraryTableRow, field: string, reason: string, withValue?: boolean) => ReactNode;
@@ -143,36 +143,50 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
       header: "Issuer",
       sortable: true,
       pinned: true,
-      cell: issuerCell((display) => (
-        <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
-          {render.expand(display)}
-          {render.reportFolder ? (
-            <IssuerNameLink
-              name={display.row.issuer}
-              folder={render.reportFolder(display.row)}
-              revealClipped
-            />
-          ) : (
-            <span data-text title={display.row.issuer} className="truncate">
-              {display.row.issuer}
-            </span>
-          )}
-          {render.pin?.(display.row)}
-        </span>
-      )),
+      cell: issuerCell((display) => {
+        const { row } = display;
+        const name = render.reportFolder ? (
+          <IssuerNameLink name={row.issuer} folder={render.reportFolder(row)} revealClipped />
+        ) : (
+          <span data-text title={row.issuer} className="truncate">
+            {row.issuer}
+          </span>
+        );
+        const badge =
+          view === "metrics" && row.state !== "Delivered" && row.state !== "No report published"
+            ? render.state(row, true)
+            : null;
+        return (
+          <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
+            {render.expand(display)}
+            {badge ? (
+              <span className="inline-flex flex-col items-start leading-4 [&>a]:min-h-4 [&>a]:min-w-6 [&>a]:justify-start">
+                {badge} {name}
+              </span>
+            ) : (
+              name
+            )}
+            {render.pin?.(row)}
+          </span>
+        );
+      }),
     },
     {
       key: "report",
       header: "Latest run",
       sortable: true,
-      cell: issuerCell((display) => {
-        const report = [display.row.pathway, display.row.period].filter(Boolean).join(" · ");
+      cell: issuerCell(({ row }) => {
+        const report = row.latestRun ?? row;
+        const label =
+          report.state === "No report published"
+            ? "–"
+            : [report.pathway, report.period].filter(Boolean).join(" · ");
         return (
           <span className="inline-flex flex-col items-start whitespace-nowrap 2xl:flex-row 2xl:items-center 2xl:gap-2">
-            <span className="max-w-28 truncate leading-4 2xl:max-w-44" title={report}>
-              {report}
+            <span className="max-w-28 truncate leading-4 2xl:max-w-44" title={label}>
+              {label}
             </span>
-            {render.state(display.row)}
+            {render.state(report)}
           </span>
         );
       }),

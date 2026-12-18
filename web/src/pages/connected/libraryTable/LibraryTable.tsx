@@ -142,13 +142,17 @@ function cellRender(
 ): LibraryCellRender {
   return {
     delta: (figure) => <Delta figure={figure} />,
-    state: (row) =>
-      row.state === "Delivered" ? null : (
+    state: ({ state }, compact) =>
+      state === "Delivered" ? null : (
         <StatusChip
-          role={STATE_ROLE[row.state] ?? null}
-          className="max-2xl:h-auto max-2xl:gap-1 max-2xl:px-1 max-2xl:text-caption max-2xl:leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+          role={STATE_ROLE[state] ?? null}
+          className={
+            compact
+              ? "h-4 gap-1 px-1 text-caption leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+              : "max-2xl:h-auto max-2xl:gap-1 max-2xl:px-1 max-2xl:text-caption max-2xl:leading-4 max-xl:[&>span[aria-hidden]]:hidden"
+          }
         >
-          {row.state}
+          {state}
         </StatusChip>
       ),
     ...(context.completeness
@@ -187,10 +191,12 @@ function cellRender(
     qualified: (row, sentences) => (
       <NoteMark state="note" label={`Date qualified, ${row.issuer}`} text={sentences} />
     ),
-    nextSource: (row) =>
-      row.nextEvent?.href === undefined ? null : (
+    nextSource: (row) => {
+      const catalogue = groupFor(context, row).latest?.catalogue;
+      if (!catalogue || row.nextEvent?.href === undefined) return null;
+      return (
         <FigureTrace
-          catalogue={groupFor(context, row).newest}
+          catalogue={catalogue}
           load={load}
           metricKey="next_event"
           name="next event"
@@ -198,7 +204,8 @@ function cellRender(
           label={`Show source for the next event, ${row.issuer}`}
           direct={{ href: row.nextEvent.href }}
         />
-      ),
+      );
+    },
     unreadable: (row) => (
       <NoteMark
         state="note"
@@ -249,19 +256,22 @@ function fullRowOf(
     );
   }
   if (display.kind === "runs") {
+    const group = groupFor(context, display.row);
+    const latest = group.latest?.catalogue;
+    const sentences = qualifierSentences(display.row.nextEvent);
     return (
       <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
-          runs={runsOf(display.row, groupFor(context, display.row))}
+          runs={runsOf(display.row, group)}
           {...(display.row.coverageKey
             ? { coverageHref: `/coverage?issuer=${encodeURIComponent(display.row.coverageKey)}` }
             : {})}
           {...(display.row.runSector === undefined ? {} : { runSector: display.row.runSector })}
-          {...(qualifierSentences(display.row.nextEvent).length > 0
+          {...(latest && sentences.length > 0
             ? {
                 qualifiers: {
-                  sentences: qualifierSentences(display.row.nextEvent),
-                  calendarHref: `${reportPath(groupFor(context, display.row).newest.id)}#calendar`,
+                  sentences,
+                  calendarHref: `${reportPath(latest.id)}#calendar`,
                 },
               }
             : {})}

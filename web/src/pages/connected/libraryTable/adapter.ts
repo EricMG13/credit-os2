@@ -1,4 +1,5 @@
 import {
+  publishedRunForFolder,
   runPathway,
   type CatalogueRun,
   type LibraryIndex,
@@ -125,12 +126,11 @@ function securedFigure(secured: SecuredLeverage | undefined): Secured {
 }
 
 function nextEventOf(
-  runKey: string,
-  folder: string,
-  calendar: CalendarPayload | undefined,
+  record: [string, ReplyRunExtra & LibraryRun] | undefined,
 ): Pick<LibraryTableRow, "nextEvent" | "nextEventState"> {
-  if (!calendar) return { nextEvent: null, nextEventState: "unknown" };
-  const found = nextDatedEvent(calendarSnapshot(runKey, calendar), folder);
+  const run = record?.[1];
+  if (!record || !run?.calendar) return { nextEvent: null, nextEventState: "unknown" };
+  const found = nextDatedEvent(calendarSnapshot(record[0], run.calendar), run.folder);
   if (typeof found === "string") return { nextEvent: null, nextEventState: found };
   return {
     nextEvent: {
@@ -210,10 +210,24 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
   // Coverage reads the LAST record of the folder: its issuer key, else the folder.
   const last = records.at(-1)?.[1];
   const coverageKey = last ? last.issuerKey || last.folder : undefined;
-  const [runKey, run] = found ?? [drawn.id, undefined];
-  const secured = securedFigure(run?.securedLeverage);
+  const secured = securedFigure(found?.[1].securedLeverage);
   const desk = sectorsOf(index, coverageKey);
   const gaps = [...(secured.gap ? [secured.gap] : []), ...desk.gaps];
+  const latest = group.latest;
+  const latestRecord = !latest
+    ? undefined
+    : latest.catalogue.id === drawn.id
+      ? found
+      : publishedRunForFolder(index.workspace.runs, latest.catalogue.id);
+  const latestRun =
+    latest && latestRecord && latest.catalogue.id !== drawn.id
+      ? {
+          pathway: runPathway(latestRecord[1], latest.catalogue),
+          period: latest.catalogue.period,
+          asOf: latest.catalogue.date,
+          state: latest.state,
+        }
+      : undefined;
   return {
     id: group.key,
     issuer: drawn.name,
@@ -224,11 +238,12 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
     ...(coverageKey ? { coverageKey } : {}),
     state: group.state,
     asOf: drawn.date,
+    ...(latestRun ? { latestRun } : {}),
     totalLev: figure("leverage", drawn.metrics.leverage),
     securedLev: secured.cell,
     netLev: figure("net_leverage", drawn.metrics.net_leverage),
     intCover: figure("coverage", drawn.metrics.coverage),
-    ...nextEventOf(runKey, drawn.id, run?.calendar),
+    ...nextEventOf(latestRecord),
     runs: runEntries(group),
     ...(gaps.length ? { gaps } : {}),
   };
@@ -279,7 +294,7 @@ export function matchesEvidenceDoc(d: EvidenceDocument, f: EvidenceFilters): boo
   );
 }
 
-/** One row per issuer, in the Library's own order, each drawing the run `selectIssuerEntry` selects. */
+/** One row per issuer, with credit metrics from the selected entry and Calendar from the latest report. */
 export function libraryTableRows(index: LibraryReply, pathway = "all"): LibraryTableRow[] {
   return groupIssuers(index, pathway).map((group) => rowOf(index, group));
 }

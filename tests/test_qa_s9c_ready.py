@@ -506,6 +506,7 @@ def test_run_live_handoffs_passes_audit_check_for_cp5_hybrid(tmp_path, monkeypat
         check=hybrid.base,
         config=CONFIG,
         effort_by_module={"CP-1A": "high", "CP-5Q1A": "high"},
+        approved_cap_usd=Decimal(25),
     )
     assert receipt.is_file()
     assert audit_calls.count("CP-5Q0") == 2
