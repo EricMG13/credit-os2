@@ -232,6 +232,7 @@ _CANNOT_OPEN = "The IQ store could not be opened."
 _NAME_FORM = re.compile(r"[a-z][a-z0-9]*")
 _STATEMENT_STARTS = ("CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
 _SCHEMA_QUERY = "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
+_TABLE_AS_SELECT = re.compile(r"\bAS\s+(SELECT|WITH|VALUES)\b", re.IGNORECASE)
 
 
 def _slice_0_names() -> frozenset[str]:
@@ -261,9 +262,18 @@ def _schema_of(ddl: tuple[str, ...]) -> dict[tuple[str, str], tuple[str, str | N
     with closing(sqlite3.connect(":memory:")) as db:
         try:
             for statement in ddl:
+                (before,) = db.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
                 db.execute(statement)
+                (after,) = db.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
+                if after == before:
+                    raise ValueError("A family statement adds a main object.")
+                if statement.lstrip().startswith("CREATE TABLE ") and _TABLE_AS_SELECT.search(
+                    statement
+                ):
+                    raise ValueError("A family table is made by its columns, not a query.")
         except sqlite3.Error as error:
-            raise ValueError(f"A family statement does not run alone: {error}") from error
+            # SQLite's message can quote the statement, so only the chained cause carries it.
+            raise ValueError("A family statement does not run alone.") from error
         rows = db.execute(_SCHEMA_QUERY).fetchall()
     return {
         (kind, name): (table, sql)
@@ -299,6 +309,8 @@ class Family:
         _check_form(self.name, self.version, self.ddl)
         schema = _schema_of(self.ddl)
         _check_names(schema)
+        if not any(kind == "table" for kind, _ in schema):
+            raise ValueError("A family needs at least one table.")
         derived = {
             "backup": f"{store.FILE}.before-{self.name}-{self.version}",
             "version_key": f"{self.name}_schema_version",
@@ -349,7 +361,10 @@ def _in_scope(family: Family, kind: str, name: str, table: str) -> bool:
 
 
 def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
-    """True if the family is installed as this build has it, False if absent; else refuse."""
+    """True if the family is installed as this build has it, False if absent; else refuse.
+
+    The caller has begun a transaction on `db` (IN-1); this reads inside it and writes nothing.
+    """
     not_this_build = f"The IQ store does not have this build's {family.name} schema."
     if not store._verify(db, live):
         raise store.StoreRefused("not_this_build", not_this_build)
@@ -365,9 +380,9 @@ def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
         raise store.StoreRefused("unknown_version", message)
 
     found = {
-        (kind, name): (table, sql)
+        (kind.lower(), name): (table, sql)
         for kind, name, table, sql in db.execute(_SCHEMA_QUERY)
-        if _in_scope(family, kind, name, table)
+        if _in_scope(family, kind.lower(), name, table)
     }
     if not keys and not found:
         return False
