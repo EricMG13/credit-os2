@@ -217,7 +217,9 @@ class _CappedWriter:
     def draft(self, scope: digests.Scope) -> object:
         raise digests.WriterFailed(self.CAPPED, again=True)
 
-    def store(self, db: sqlite3.Connection, scope: digests.Scope, draft: object, now: datetime) -> int:
+    def store(
+        self, db: sqlite3.Connection, scope: digests.Scope, draft: object, now: datetime
+    ) -> int:
         raise digests.WriterFailed(self.CAPPED, again=True)
 
 
