@@ -716,7 +716,15 @@ def _schema_version(db: sqlite3.Connection) -> int:
     if has_meta is None:
         return 0
     row = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    return int(row[0]) if row else 0
+    return _version_number(row[0]) if row else 0
+
+
+def _version_number(value: object) -> int:
+    """A recorded schema version as a number; StoreError when the record is not one."""
+    try:
+        return int(str(value))
+    except ValueError as error:
+        raise StoreError(f"the store's recorded schema version {value!r} is not a number") from error
 
 
 @contextmanager
@@ -932,7 +940,7 @@ def _made_by(db: sqlite3.Connection) -> tuple[int, str | None]:
         "SELECT key, value FROM meta WHERE key IN ('schema_version', 'schema_hash')"
     ).fetchall()
     held = {str(row["key"]): str(row["value"]) for row in rows}
-    return int(held.get("schema_version", 0)), held.get("schema_hash")
+    return _version_number(held.get("schema_version", 0)), held.get("schema_hash")
 
 
 def _check_made_here(db: sqlite3.Connection, folder: Path) -> None:
