@@ -62,15 +62,18 @@ _SCALE: Final = re.compile(
     r"|(?<![0-9,.])(?<![0-9] )'?(000)s?(?![0-9A-Za-z,.])"
 )
 # A bare month-length token (``12m``, ``9m``, ``LTM 12m``) is a period length, not "millions"; one
-# after a currency code or symbol (``EUR 12m``, ``$12m``) is still a money amount.
-_MONTH_TOKEN: Final = re.compile(
-    r"(?<![A-Za-z0-9,.$€£¥])(?:(?P<code>[A-Z]{3}) )?(?<![A-Za-z0-9,.$€£¥])(?:3|6|9|12|18|24)m\b"
-)
+# led by a currency symbol or listed ISO code (``EUR 12m``, ``$12m``, ``$ 12m``, ``(USD) 12m``,
+# ``USD: 12m``) is still a money amount.
+_MONTH_TOKEN: Final = re.compile(r"(?<![A-Za-z0-9,.$€£¥])(?:3|6|9|12|18|24)m\b")
+_CURRENCY_LEAD: Final = re.compile(r"(?:(?<![A-Za-z])([A-Z]{3})\$?|[$€£¥])[\s)(:,]*$")
 
 
 def _drop_month_token(match: re.Match[str]) -> str:
-    """Blank a month-length token; keep a ``EUR 12m`` amount whose code is a listed currency."""
-    return match.group(0) if match.group("code") in ISO_4217 else " "
+    """Blank a month-length token unless a currency symbol or listed ISO code leads it."""
+    lead = _CURRENCY_LEAD.search(match.string, 0, match.start())
+    if lead and (lead.group(1) is None or lead.group(1) in ISO_4217):
+        return match.group(0)
+    return " "
 
 
 _SCALE_OF: Final = {
