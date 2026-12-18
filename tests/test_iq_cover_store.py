@@ -565,6 +565,14 @@ def test_writes_outside_a_transaction_are_refused(kit, recorded_db):
             db, 1, actor=kit.people[2], action="view_thesis", subject="x", now=at(12)
         ),
     )
+    for ghost in (kit.covers.Person(2, "analyst", True), kit.covers.Person(2, "reader", False)):
+        outside += (
+            lambda ghost=ghost: kit.store.cover_inbox(db, actor=ghost, now=at(12)),
+            lambda ghost=ghost: kit.store.cover_mark_seen(db, 1, rev=1, actor=ghost, now=at(12)),
+            lambda ghost=ghost: kit.store.log_access(
+                db, 1, actor=ghost, action="view_thesis", subject="x", now=at(12)
+            ),
+        )
     for call in outside:
         with pytest.raises(InvalidValue) as refused:
             call()
@@ -579,8 +587,10 @@ def test_naive_times_floats_and_bool_revs_are_refused_at_the_store(kit, recorded
     name_cover(kit, db)
     raise_alert(kit, db, monitor, at(16, 9))
     naive = datetime(2026, 12, 16, 10)
+    disabled = kit.covers.Person(2, "analyst", True)
     before = snapshot(db)
     for call in (
+        lambda: kit.store.cover_mark_seen(db, 2, rev=True, actor=disabled, now=at(17)),
         lambda: add_cover(kit, db, now=naive),
         lambda: add_cover(kit, db, starts=naive),
         lambda: kit.store.end_cover(db, 1, rev=True, actor=kit.people[1], now=at(17)),
@@ -597,6 +607,11 @@ def test_naive_times_floats_and_bool_revs_are_refused_at_the_store(kit, recorded
     ):
         with pytest.raises(InvalidValue), write(db):
             call()
+    assert snapshot(db) == before
+    for ghost in (disabled, kit.covers.Person(2, "reader", False)):
+        with pytest.raises(InvalidValue) as malformed, write(db):
+            kit.store.cover_mark_seen(db, 2, rev=True, actor=ghost, now=at(17))
+        assert malformed.value.field == "rev"
     assert snapshot(db) == before
 
 
@@ -661,15 +676,21 @@ def change_account(kit, ident, **given):
     )
 
 
+def plain_missing(kit, call):
+    """A refusal is the bare `Missing` an unknown row gives: same type, no args, no text."""
+    with pytest.raises(kit.alerts.Missing) as refused:
+        call()
+    assert type(refused.value) is kit.alerts.Missing
+    assert refused.value.args == ()
+    assert str(refused.value) == str(kit.alerts.Missing())
+
+
 def refused_calls(kit, db, when, rev=1):
     """The four cover reads, each in its own transaction, with the account now in `kit.people`."""
     assert cover_list(kit, db, when) == ()
-    with pytest.raises(kit.alerts.Missing):
-        mark_seen(kit, db, 2, when, rev=rev)
-    with pytest.raises(kit.alerts.Missing):
-        mark_seen(kit, db, 2, when, rev=7)
-    with pytest.raises(kit.alerts.Missing):
-        log(kit, db, when)
+    plain_missing(kit, lambda: mark_seen(kit, db, 2, when, rev=rev))
+    plain_missing(kit, lambda: mark_seen(kit, db, 2, when, rev=7))
+    plain_missing(kit, lambda: log(kit, db, when))
 
 
 def held_state(db):
