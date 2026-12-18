@@ -1,8 +1,7 @@
-name: fast tests
+name: probe auth 401
 
-# On demand only: the fast tests are not in checks.yml (docs/rulings/2026-12-15-no-fast-test-gate.md).
-# Run: gh workflow run fast-tests.yml -f sha=<40-character head SHA of the PR>
-run-name: fast tests ${{ inputs.sha }}
+# Throwaway: runs the five failing auth tests alone. Delete the branch after use.
+run-name: probe auth 401 ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -12,22 +11,13 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: ${{ github.workflow }}-${{ inputs.sha }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
-  shard:
-    name: fast tests shard ${{ matrix.shard }}
+  probe:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - name: require a full commit SHA
         env:
@@ -45,45 +35,23 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
       - run: npm --prefix web ci
       - run: uv sync --locked --group dev --extra work-pc
-      - name: run fast tests shard ${{ matrix.shard }} of 10
+      - name: environment
+        run: |
+          date -u; whoami; nproc; free -m | head -2; echo "TMPDIR=${TMPDIR:-unset}"; ls -ld /tmp
+      - name: the five tests, alone
         env:
           CI: "true"
-          PYTEST_SHARD_INDEX: ${{ matrix.shard }}
-          PYTEST_SHARD_TOTAL: 10
         run: |
-          deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
-          deselect_args=()
-          while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ -n "$line" ]]; then
-              deselect_args+=("--deselect=$line")
-            fi
-          done <<< "$deselect_raw"
-          uv run --no-sync pytest -q -p no:cacheprovider \
-            -o addopts="-ra --strict-markers" \
-            -m "not live and not browser and not slow" \
-            ${deselect_args[@]+"${deselect_args[@]}"} \
-            tests proof/test_launcher.py
-
-  fast-tests:
-    name: fast tests passed
-    needs: [shard]
-    if: ${{ always() && !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    steps:
-      - name: require a full commit SHA
+          uv run --no-sync pytest -q -p no:cacheprovider -o addopts="-ra --strict-markers" \
+            tests/test_market_match_http.py::test_match_http_auth_roles \
+            "tests/test_watchlists_http.py::test_legacy_unicode" \
+            "tests/test_watchlists_http.py::test_owner_budget_refusal_is_a_clear_409"
+      - name: the two files whole
+        if: always()
         env:
-          SHA: ${{ inputs.sha }}
+          CI: "true"
         run: |
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-      - name: every shard passed
-        env:
-          SHA: ${{ inputs.sha }}
-          SHARDS: ${{ needs.shard.result }}
-        run: |
-          echo "shard: $SHARDS"
-          [[ "$SHARDS" == "success" ]] || exit 1
-          echo "fast tests passed at $SHA"
+          uv run --no-sync pytest -q -p no:cacheprovider -o addopts="-ra --strict-markers" \
+            tests/test_market_match_http.py tests/test_watchlists_http.py
