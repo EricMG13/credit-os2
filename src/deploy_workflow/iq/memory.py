@@ -162,28 +162,31 @@ def _writer_scope(db: sqlite3.Connection, writer: Writer) -> _Scope:
     return _Scope(writer.owner_id, None, None)
 
 
-_COLUMNS = (
-    "memory_id, owner_id, label, text, state, rev, written_in_session, created_at, changed_at"
-)
 _CURRENT_ROW = (
-    "SELECT " + _COLUMNS + " FROM memory_revs"
+    "SELECT memory_id, owner_id, label, text, state, rev, written_in_session, created_at,"
+    " changed_at FROM memory_revs"
     " WHERE memory_id = ? AND owner_id = ? ORDER BY rev DESC LIMIT 1"
 )
-_ACTIVE_ROWS = """
+# Keep creation order independently of the exposed memory IDs.
+_LIST_ROWS = (
+    "\nWITH latest AS (\n"
+    "    SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE owner_id = ? GROUP BY memory_id\n"
+    "), active AS (\n"
+    "    SELECT memory_revs.* FROM memory_revs JOIN latest USING (memory_id, rev)\n"
+    "    WHERE memory_revs.state = 'active'\n"
+    ")\n"
+    "SELECT memory_id, owner_id, label, text, state, rev, written_in_session, created_at,"
+    " changed_at FROM active WHERE (? OR label = 'public')"
+    " ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = 1)"
+)
+_PRIVATE_PART = """
 WITH latest AS (
     SELECT memory_id, max(rev) AS rev FROM memory_revs WHERE owner_id = ? GROUP BY memory_id
 ), active AS (
     SELECT memory_revs.* FROM memory_revs JOIN latest USING (memory_id, rev)
     WHERE memory_revs.state = 'active'
 )
-"""
-# Keep creation order independently of the exposed memory IDs.
-_LIST_ROWS = (
-    _ACTIVE_ROWS + "SELECT " + _COLUMNS + " FROM active"
-    " WHERE (? OR label = 'public')"
-    " ORDER BY (SELECT rowid FROM memory_revs WHERE memory_id = active.memory_id AND rev = 1)"
-)
-_PRIVATE_PART = _ACTIVE_ROWS + "SELECT 1 FROM active WHERE label = 'private' LIMIT 1"
+SELECT 1 FROM active WHERE label = 'private' LIMIT 1"""
 
 
 def _current(db: sqlite3.Connection, scope: _Scope, memory_id: int) -> MemoryRow:

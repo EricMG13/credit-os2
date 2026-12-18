@@ -509,3 +509,14 @@ def test_the_cause_holds_no_source_detail(
         assert decision.confirmed is confirmed
         assert all(secret not in caplog.text for secret in secrets)
     assert [record.levelno for record in caplog.records] == [logging.ERROR, logging.ERROR]
+
+
+def test_check_non_carried_source_is_type_and_value_error(tmp_path: Path) -> None:
+    with closing(store.open_db(tmp_path)):
+        pass
+    with closing(carry.open_signal_ro(tmp_path)) as reader:
+        sources: Any = (object(),)
+        with pytest.raises(TypeError, match="invalid Signal source record") as raised:
+            carry.check(reader, sources)
+        assert isinstance(raised.value, ValueError)
+        assert not reader.in_transaction
