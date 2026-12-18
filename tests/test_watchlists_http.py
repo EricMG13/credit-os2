@@ -31,9 +31,7 @@ class Client:
         routes = _AppRoutes(Path("."), b"", {}, {}, None, None, None, watchlists=watchlists)
         self.handler_type = _handler(routes, read_only=accounts is None)
         self.handler_type.accounts = accounts
-        self.handler_type.auth_routes = (
-            None if accounts is None else AuthRoutes(accounts, None, {})
-        )
+        self.handler_type.auth_routes = None if accounts is None else AuthRoutes(accounts, None, {})
         self.token = token
 
     def send(
