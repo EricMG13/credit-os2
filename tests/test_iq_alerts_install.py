@@ -122,11 +122,8 @@ def _listing(folder: Path) -> list[str]:
 
 
 @contextmanager
-def _traced(install, monkeypatch):
-    """Every statement of every file connection opened by `sqlite3.connect`, copy step included.
-
-    Traces every connection opened while it is active.
-    """
+def _traced(monkeypatch):
+    """Every statement of every connection `sqlite3.connect` opens while active, copy included."""
     seen: list[str] = []
     real = sqlite3.connect
 
@@ -135,8 +132,9 @@ def _traced(install, monkeypatch):
         db.set_trace_callback(seen.append)
         return db
 
-    monkeypatch.setattr(sqlite3, "connect", connect)
-    yield seen
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", connect)
+        yield seen
 
 
 def _assert_writes_nothing(seen: list[str]) -> None:
@@ -224,7 +222,8 @@ def test_b3_a_fresh_store_gets_the_tables_and_a_named_backup(live):
     backup = folder / _BACKUP
     gained = {n for n in os.listdir(folder) if not n.startswith("iq.db-")} - before_names
     assert gained == {_BACKUP}
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(backup.stat().st_mode) == 0o600
     with closing(sqlite3.connect(backup)) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
     assert not [n for n in os.listdir(folder) if n.startswith(f"{_BACKUP}-")]
@@ -250,7 +249,7 @@ def test_b4_a_second_open_writes_nothing(live, monkeypatch):
 
     before = state()
     names_before = _listing(folder)
-    with _traced(install, monkeypatch) as seen:
+    with _traced(monkeypatch) as seen:
         install.ensure(folder, family)
     _assert_writes_nothing(seen)
     assert state() == before
@@ -258,7 +257,7 @@ def test_b4_a_second_open_writes_nothing(live, monkeypatch):
     backup.unlink()
     before_iq = (_file(live), _file(wal))
     names_before = _listing(folder)
-    with _traced(install, monkeypatch) as seen:
+    with _traced(monkeypatch) as seen:
         install.ensure(folder, family)
     _assert_writes_nothing(seen)
     assert _listing(folder) == names_before
@@ -342,6 +341,16 @@ def _never_installed(live: Path) -> None:
         db.commit()
 
 
+def _never_installed_in_wal(live: Path) -> None:
+    """As `_never_installed`, but the tables stay in `iq.db-wal`."""
+    from deploy_workflow.iq import alerts_schema
+
+    with closing(sqlite3.connect(live)) as db:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        alerts_schema.create_tables(db)
+        db.commit()
+
+
 _H = pytest.param(_never_installed, _NTB, id="h-tables-and-no-key")
 
 
@@ -349,7 +358,7 @@ def _prepared(live: Path, tamper) -> bool:
     """Install (unless the case is B7 h), then tamper; True where a backup was made."""
     from deploy_workflow.iq import alerts_schema, install
 
-    if tamper is _never_installed:
+    if tamper in (_never_installed, _never_installed_in_wal):
         tamper(live)
         return False
     install.ensure(live.parent, alerts_schema.ALERTS)
@@ -396,7 +405,10 @@ _B8 = [
     pytest.param(*case.values, with_wal, id=f"{case.id}-{'wal' if with_wal else 'no-wal'}")
     for with_wal in (False, True)
     for case in [*_B6, *_B7]
-] + [pytest.param(_never_installed, _NTB, False, id="h-tables-and-no-key-no-wal")]
+] + [
+    pytest.param(_never_installed, _NTB, False, id="h-tables-and-no-key-no-wal"),
+    pytest.param(_never_installed_in_wal, _NTB, True, id="h-tables-and-no-key-wal"),
+]
 
 
 @pytest.mark.parametrize(("tamper", "reason", "with_wal"), _B8)
@@ -536,7 +548,7 @@ def test_b5_chat_first_or_alerts_first(tmp_path, monkeypatch):
         wal = folder / "iq.db-wal"
         before = ([_file(p) for p in tracked], _listing(folder))
         wal_before = wal.read_bytes() if wal.exists() else b""
-        with _traced(install, monkeypatch) as seen:
+        with _traced(monkeypatch) as seen:
             chat_store.ChatStore(folder)
             install.ensure(folder, family)
         _assert_writes_nothing(seen)
