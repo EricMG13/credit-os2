@@ -124,9 +124,9 @@ class _Lines(html.parser.HTMLParser):
         """Pop the open elements this start tag ends by HTML's implied-end rules."""
         closes, stops = _IMPLIED_END[tag]
         outermost = ""
-        for name, _hidden in reversed(self.stack):
-            if name in stops:
-                break
+        for name, hidden in reversed(self.stack):
+            if name in stops or (hidden and name not in closes):
+                break  # never pop through a hidden element that is not the target
             if name in closes:
                 outermost = name
         if outermost:
