@@ -21,7 +21,7 @@ def _run(root: Path, *args: str) -> tuple[int, str, str]:
 def _count(root: Path, table: str) -> int:
     db = sqlite3.connect(root / "signal" / "signal.db")
     try:
-        return int(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
+        return int(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
     finally:
         db.close()
 
