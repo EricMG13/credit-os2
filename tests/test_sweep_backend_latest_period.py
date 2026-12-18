@@ -12,22 +12,24 @@ Q4 = ("Q4 2024", "2024-10-01", "2024-12-31")
 EARLIER = ("FY2023", "2023-01-01", "2023-12-31")
 
 
-def _latest(rows: list[tuple[str, str, str]]) -> tuple[str, list[str]]:
+def _latest(
+    rows: list[tuple[str, str, str]], monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, list[str]]:
     head = next(iter(statements._PERIOD_TABLES))
     table = (
         head,
         {"headers": ["Period", "Start", "End"], "rows": [{"cells": list(r)} for r in rows]},
     )
     periods, _gaps = statements._periods([table])
-    original = live_builder._financial_point
-    live_builder._financial_point = lambda _d, _m, period: (
-        {"value": period.label, "unit": "x", "origin": "stated", "cohort_key": None},
-        {},
+    monkeypatch.setattr(
+        live_builder,
+        "_financial_point",
+        lambda _d, _m, period: (
+            {"value": period.label, "unit": "x", "origin": "stated", "cohort_key": None},
+            {},
+        ),
     )
-    try:
-        result = live_builder._financials(SimpleNamespace(periods=periods))
-    finally:
-        live_builder._financial_point = original
+    result = live_builder._financials(SimpleNamespace(periods=periods))
     return result["ratio"]["ebitda"]["value"], list(result["ratios"])
 
 
@@ -35,16 +37,18 @@ def _latest(rows: list[tuple[str, str, str]]) -> tuple[str, list[str]]:
     "rows",
     [[EARLIER, FY, Q4], [EARLIER, Q4, FY], [Q4, FY, EARLIER], [FY, EARLIER, Q4]],
 )
-def test_latest_is_the_quarter_whatever_the_row_order(rows: list[tuple[str, str, str]]) -> None:
-    latest, keys = _latest(rows)
+def test_latest_is_the_quarter_whatever_the_row_order(
+    rows: list[tuple[str, str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    latest, keys = _latest(rows, monkeypatch)
     assert latest == "Q4 2024"
     assert keys[-1].startswith("FQ:") or keys[-1].startswith("Q:")
     assert keys[-2].startswith("FY:2024")
     assert keys[0].startswith("FY:2023")
 
 
-def test_different_end_quarters_keep_ordinary_order() -> None:
+def test_different_end_quarters_keep_ordinary_order(monkeypatch: pytest.MonkeyPatch) -> None:
     q3 = ("Q3 2024", "2024-07-01", "2024-09-30")
     for rows in ([FY, q3], [q3, FY]):
-        latest, _ = _latest(rows)
+        latest, _ = _latest(rows, monkeypatch)
         assert latest == "FY2024"
