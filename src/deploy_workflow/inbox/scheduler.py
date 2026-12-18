@@ -148,6 +148,9 @@ class Scheduler:
         self._lock: IO[str] | None = startup.take_lock(self.layout)
         self._logger = startup.open_log(self.layout, __name__)  # only the lock holder logs
         self.lock = threading.Lock()  # held by step() and submit(): a submit never splits a poll
+        # One resume of a run at a time: a second request for the same digest waits for the first
+        # and then replays its run, rather than meeting the run lock the first holds.
+        self._resume_serial: dict[str, threading.Lock] = {}
         readable, self._unreadable = runs.load_readable(self.layout)
         # A readable record carrying the run ID of an unreadable file (a backup copy made before a
         # hand edit) is not tracked: saving or starting it would overwrite or double the run of the
@@ -603,6 +606,21 @@ class Scheduler:
             raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
         approver, account_id = self._resume_approver(actor, submitted_by)
         with self.lock:
+            is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
+            if is_replay:
+                return existing
+        with self._resume_serial.setdefault(run_id, threading.Lock()):
+            return self._resume_once(run_id, approved_digest, actor, approver, account_id)
+
+    def _resume_once(
+        self,
+        run_id: str,
+        approved_digest: str,
+        actor: submissions.RunActor | None,
+        approver: str,
+        account_id: int | None,
+    ) -> Record:
+        with self.lock:  # a resume that held the run-serial lock first may have accepted it
             is_replay, existing = self._prepare_resume_under_lock(run_id, approved_digest, actor)
             if is_replay:
                 return existing

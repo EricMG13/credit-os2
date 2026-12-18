@@ -94,10 +94,23 @@ def _flat(text: str) -> str:
     return _LONE.sub(" ", text).casefold()
 
 
+def _unclosed(part: str) -> bool:
+    """True when the passage opens a bracket it does not close, so it cuts a figure short."""
+    depth = 0
+    for char in part:
+        if char in "([":
+            depth += 1
+        elif char in ")]" and depth:
+            depth -= 1
+    return depth > 0
+
+
 def _passage_pattern(part: str) -> re.Pattern[str]:
     """Match a passage as whole words and figures, signs and units too."""
     before = r"(?<![^\s\0(\[])" if part[0].isalpha() else r"(?<![^\s\0])"
-    return re.compile(rf"{before}{re.escape(part)}(?=[.,;:!?)\]]*(?:[\s\0]|$))")
+    # A bracket the passage opens but leaves open is not closed for it by the source's own.
+    closers = "" if _unclosed(part) else r")\]"
+    return re.compile(rf"{before}{re.escape(part)}(?=[.,;:!?{closers}]*(?:[\s\0]|$))")
 
 
 def _stands(part: str, text: str) -> bool:

@@ -90,6 +90,8 @@ def file_report(  # noqa: PLR0913 - signature fixed by the build plan; callers p
     the record must not file the same report twice."""
     folder, _ = issuer_folder(layout, issuer_id, issuer_name)
     folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink() or folder.resolve().parent != layout.issuers.resolve():
+        raise ValueError(f"{folder} is not a plain folder directly under the issuers folder")
     stem = f"{safe_name(as_of)} {safe_name(pathway)}"
     data = report.read_bytes()
     for name in sorted(os.listdir(folder)):
