@@ -112,7 +112,8 @@ _BRIDGE = [
 
 
 def _bridge(extra: list[tuple[str, str, str]]) -> str:
-    t = "## T2E.5 Liquidity bridge\n\n| Bridge Item | Amount | Currency and Scale |\n|---|---|---|\n"
+    t = "## T2E.5 Liquidity bridge\n\n"
+    t += "| Bridge Item | Amount | Currency and Scale |\n|---|---|---|\n"
     t += "".join(f"| {n} | {v} | USD m |\n" for n, v in _BRIDGE)
     return t + "".join(f"| {a} | {b} | {c} |\n" for a, b, c in extra)
 
