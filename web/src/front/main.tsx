@@ -45,7 +45,10 @@ const toSignIn = () => {
   // The scroll above may still be moving, so measure where the field sits at the top of the page.
   const { top, bottom } = email.getBoundingClientRect();
   const fits = top + window.scrollY >= 0 && bottom + window.scrollY <= window.innerHeight;
-  email.focus({ preventScroll: fits });
+  // Focus never scrolls on its own: it would cancel the smooth scroll above. A clipped field is
+  // brought into view by one explicit scroll that replaces it.
+  email.focus({ preventScroll: true });
+  if (!fits) email.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
 };
 
 function Page() {
