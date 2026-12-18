@@ -417,7 +417,7 @@ _FAILURES = [
 ]
 
 
-@pytest.mark.parametrize("case", _FAILURES)
+@pytest.mark.parametrize("case", [pytest.param(p.values, id=p.id) for p in _FAILURES])
 def test_failures_that_are_not_refusals(install, live, monkeypatch, caplog, case):
     prepare, fault, copy, copy_failed = case
     backup = live.with_name(PROBE_BACKUP)
