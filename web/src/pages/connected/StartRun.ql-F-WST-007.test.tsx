@@ -3,6 +3,7 @@
  * serves, with an earlier run in the shape start/requests.golden.paths.test.tsx serves. Every
  * answer is synthetic.
  */
+import { confirmDraftChange } from "./start/testControls";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
@@ -102,7 +103,7 @@ describe("F-WST-007 carry", () => {
     await identify();
     await fetchFiling();
     expect(document.body.textContent).not.toMatch(SAID);
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     expect(fetchedRow()).toBeNull();
     expect(document.body.textContent).toMatch(SAID);
@@ -111,13 +112,13 @@ describe("F-WST-007 carry", () => {
   it("says fetched SEC filings were dropped (This is a different issuer)", async () => {
     start();
     await identify();
-    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+    await confirmDraftChange("Use inputs from latest run");
     await screen.findByRole("button", { name: "This is a different issuer" });
     // The carry leaves the new as-of date to the analyst.
     fireEvent.change(screen.getByLabelText(/As-of date/), { target: { value: "2026-11-30" } });
     await fetchFiling();
     expect(document.body.textContent).not.toMatch(SAID);
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     await screen.findByRole("button", { name: "Use inputs from latest run" });
     expect(fetchedRow()).toBeNull();
     expect(document.body.textContent).toMatch(SAID);

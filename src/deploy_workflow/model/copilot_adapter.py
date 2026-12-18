@@ -1532,35 +1532,120 @@ class CopilotAdapter:
             raw = _REFLECTED_RAW
         # read back as the parser reads a body: a charge written 100.0 is the integer 100
         records = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
-        data = _usage_data(records)
-        counts: Usage | None = None
-        if data is not None:
-            try:
-                counts = _usage(data)
-            except _BadReply:
-                counts = None
+        if _joined_message_changed(records, redactor):
+            raw = _REFLECTED_RAW  # a key split across messages: none of them is kept
+        state = self._states.get(call.digest)
+        booked_open = [] if state is None else state.booked_open
+        tallied = _timeout_usages(records, self._model.model, booked_open)
         finished = self._clock()
         text = f"no further event within the {timeout} bound"
-        # more than one usage event is more than one model call: all charges readable, they are
-        # summed; any unreadable, which one was paid is unknown
-        summed = _summed_usages(records)
-        if summed is not None:
-            if _joined_message_changed(records, redactor):
-                raw = _REFLECTED_RAW  # a key split across messages: none of them is kept
-            return AdapterReply(
-                "sent_usage", None, raw, None, timeout, None, call.started, finished,
-                *summed, message=text,
-            )  # fmt: skip
-        two_calls = sum(1 for r in records if r["type"] == USAGE) > 1
-        if data is None or counts is None or counts == Usage() or two_calls:
+        if tallied is None:
             return AdapterReply(
                 "sent_unknown", None, raw, None, timeout, None, call.started, finished,
                 message=text,
             )  # fmt: skip
         return AdapterReply(
             "sent_usage", None, raw, None, timeout, None, call.started, finished,
-            counts, _billed_usd(data), message=text,
+            *tallied, message=text,
         )  # fmt: skip
+
+
+def _timeout_usages(
+    records: list[dict[str, Any]], model: str, booked_open: list[Decimal]
+) -> tuple[Usage, Decimal | None] | None:
+    """Tally the usage collected before timeout, excluding charges on completed compactions."""
+    usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
+    if not usage_indices or not _timeout_spans_readable(records, booked_open, usage_indices[0]):
+        return None
+    if any(r["type"] in (COMPACTION_START, COMPACTION_COMPLETE) for r in records):
+        return _timeout_compaction_usages(records, usage_indices, model)
+    if len(usage_indices) > 1:
+        return _summed_usages(records)
+    data = records[usage_indices[0]]["data"]
+    if data.get("aiCreditsStatus", "complete") != "complete":
+        return None
+    try:
+        counts = _usage(data)
+    except _BadReply:
+        return None
+    return None if counts == Usage() else (counts, _billed_usd(data))
+
+
+def _timeout_spans_readable(
+    records: list[dict[str, Any]], booked_open: list[Decimal], first_usage: int
+) -> bool:
+    """Check completion charges, including those already booked by an earlier call."""
+    pending = booked_open.copy()
+    span_open = False
+    for index, record in enumerate(records):
+        if record["type"] == COMPACTION_START:
+            if span_open or pending:
+                return False
+            span_open = True
+        if record["type"] != COMPACTION_COMPLETE:
+            continue
+        if not span_open and first_usage < index:
+            return False  # usage before a completion whose start is outside this call
+        span_open = False
+        data = record["data"]
+        charge = _compaction_usd(data)
+        if charge is None:
+            used = isinstance(data.get("compactionTokensUsed"), dict)
+            if pending or data.get("success") is not False or used:
+                return False
+        elif pending:
+            if charge not in pending:
+                return False
+            pending.remove(charge)
+    return True
+
+
+def _timeout_compaction_usages(
+    records: list[dict[str, Any]], usage_indices: list[int], model: str
+) -> tuple[Usage, Decimal] | None:
+    events = [records[i]["data"] for i in usage_indices]
+    spans = _compaction_spans(records, usage_indices)
+    verified = _compaction_charges(events, model)
+    completions = _timeout_completion_indices(records)
+    if spans is None or verified is None or completions is None:
+        return None
+    charges, _ = verified
+    by_index = dict(zip(usage_indices, charges, strict=True))
+    for start, end, charge in spans:
+        inside = [i for i in by_index if start < i < end]
+        if not inside:
+            continue
+        matches = [i for i in inside if by_index[i] == charge]
+        attempt = records[end]["data"].get("compactionAttemptId")
+        if len(matches) != 1 or attempt != records[start]["data"].get("compactionAttemptId"):
+            return None
+        if isinstance(attempt, str) and completions.get(attempt, end) != end:
+            return None  # only the first completion per attempt reaches the ledger
+        del by_index[matches[0]]  # this charge is already on the compaction completion
+    if not by_index:
+        return Usage(), Decimal(0)
+    if records[next(reversed(by_index))]["data"].get("finishReason") in _TOOL_FINISH:
+        return None
+    counts = _sum_usage_counts([records[i]["data"] for i in by_index])
+    return None if counts is None else (counts, exact_sum(by_index.values()))
+
+
+def _timeout_completion_indices(records: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Locate each first completion and refuse a replay with a different reported charge."""
+    first: dict[str, int] = {}
+    for index, record in enumerate(records):
+        if record["type"] != COMPACTION_COMPLETE:
+            continue
+        data = record["data"]
+        attempt = data.get("compactionAttemptId")
+        if not isinstance(attempt, str):
+            continue
+        previous = first.setdefault(attempt, index)
+        if previous != index and _compaction_usd(records[previous]["data"]) != _compaction_usd(
+            data
+        ):
+            return None
+    return first
 
 
 def _sum_usage_counts(events: list[dict[str, Any]]) -> Usage | None:
@@ -1641,9 +1726,9 @@ def _has_internal_recovery(records: list[dict[str, Any]], *, before: int | None 
 
 def _compaction_spans(
     records: list[dict[str, Any]], usage_indices: list[int]
-) -> list[tuple[int, int, Decimal]] | None:
+) -> list[tuple[int, int, Decimal | None]] | None:
     open_at: set[int] = set()
-    spans: list[tuple[int, int, Decimal]] = []
+    spans: list[tuple[int, int, Decimal | None]] = []
     start_idx: int | None = None
     active = False
     for i, r in enumerate(records):
@@ -1651,8 +1736,8 @@ def _compaction_spans(
         if t == COMPACTION_START:
             start_idx, active = i, True
         elif t == COMPACTION_COMPLETE:
-            if start_idx is not None and (c := _compaction_usd(r["data"])) is not None:
-                spans.append((start_idx, i, c))
+            if start_idx is not None:
+                spans.append((start_idx, i, _compaction_usd(r["data"])))
             start_idx, active = None, False
         elif t == USAGE and active:
             open_at.add(i)

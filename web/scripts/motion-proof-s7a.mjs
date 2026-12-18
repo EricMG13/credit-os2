@@ -87,12 +87,15 @@ async function backdropPress(page, dialog) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function armExit(dialog) {
-  await dialog.evaluate((node) => {
+// The slowdown is done in the page: CDP Animation.setPlaybackRate did not reach these CSS
+// animations in headless Chromium (measured: getAnimations() kept playbackRate 1 and real time).
+async function armExit(dialog, rate = 1) {
+  await dialog.evaluate((node, rate) => {
     const modal = node.parentElement;
     const overlay = modal.parentElement;
     const start = node.getBoundingClientRect().x;
     const frames = [];
+    let slowed = false;
     const committed = () =>
       !node.isConnected ||
       overlay.hasAttribute("data-exiting") ||
@@ -107,6 +110,20 @@ async function armExit(dialog) {
               if (performance.now() - began < 2500) requestAnimationFrame(capture);
               return;
             }
+            if (!slowed) {
+              slowed = true;
+              // Only animations running at the first committed frame are slowed; none are
+              // expected to start later in the same exit.
+              if (rate !== 1) {
+                for (const animation of document.getAnimations()) {
+                  const target = animation.effect?.target;
+                  if (!target || (target !== overlay && !overlay.contains(target))) continue;
+                  if (animation.playState !== "running") continue;
+                  if (animation.updatePlaybackRate) animation.updatePlaybackRate(rate);
+                  else animation.playbackRate = rate;
+                }
+              }
+            }
             overlay.dataset.sceneState = "closed";
             const connected = node.isConnected;
             frames.push({
@@ -114,6 +131,19 @@ async function armExit(dialog) {
               x: connected ? node.getBoundingClientRect().x : null,
               cssSlide: connected && modal.classList.contains("animate-out"),
               framed: document.documentElement.dataset.csDrawer === "true",
+              rate: (() => {
+                // The common rate of every running animation on the modal, null if they differ.
+                const rates = document
+                  .getAnimations()
+                  .filter(
+                    (animation) =>
+                      animation.playState === "running" && animation.effect?.target === modal,
+                  )
+                  .map((animation) => animation.playbackRate);
+                return rates.length > 0 && rates.every((value) => value === rates[0])
+                  ? rates[0]
+                  : null;
+              })(),
             });
             if (connected && frames.length < 90 && performance.now() - began < 2500)
               requestAnimationFrame(capture);
@@ -125,10 +155,10 @@ async function armExit(dialog) {
         (probe) => ({ probe, frames, start }),
         (error) => ({ error: String(error) }),
       );
-  });
+  }, rate);
 }
 
-function assertTravel({ probe, frames, start }, reduced, name) {
+function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
   assert.ok(
     probe?.settled && !probe.overflow,
     name + " frame sample did not settle within its bounds",
@@ -167,8 +197,18 @@ function assertTravel({ probe, frames, start }, reduced, name) {
   const motionStart = Math.max(0, firstMoved - 1);
   const startup = frames[motionStart].time - frames[0].time;
   assert.ok(startup <= 4 * frame, name + " exit startup took " + startup + " ms");
+  if (rate !== 1) {
+    assert.ok(
+      travel.every(({ cssSlide }) => cssSlide),
+      name + " slowed exit must be the CSS slide",
+    );
+    assert.ok(
+      frames.some(({ rate: applied }) => applied === rate),
+      name + " exit was not slowed",
+    );
+  }
   const limit =
-    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration : SPRING.duration) * 1000;
+    (travel.some(({ cssSlide }) => cssSlide) ? ENVELOPE.duration / rate : SPRING.duration) * 1000;
   const elapsed = frames.at(-1).time - frames[motionStart].time;
   assert.ok(elapsed <= limit + 2 * frame, name + " exit took " + elapsed + " ms");
 }
@@ -191,38 +231,39 @@ async function printClosed(page, artifact) {
 export async function checkDrawerPrintMidExit(page, dialog, artifact) {
   await settled(page, dialog);
   const original = await dialog.elementHandle();
-  const cdp = await page.context().newCDPSession(page);
   try {
-    await cdp.send("Animation.enable");
-    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
     await page.keyboard.press("Escape");
     await page.waitForFunction(
       (node) => node.isConnected && node.closest("[data-exiting]") !== null,
       original,
     );
+    // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
+    // CSS animations. At 0.1 the exit outlasts the print check below.
+    await original.evaluate((node) => {
+      const overlay = node.closest('[data-motion="leaving"]');
+      for (const animation of document.getAnimations()) {
+        const target = animation.effect?.target;
+        if (!target || !overlay || (target !== overlay && !overlay.contains(target))) continue;
+        if (animation.playState !== "running") continue;
+        if (animation.updatePlaybackRate) animation.updatePlaybackRate(0.1);
+        else animation.playbackRate = 0.1;
+      }
+    });
     await page.emulateMedia({ media: "print" });
     try {
-      // Undrawn: either still mounted with display: none, or already removed.
+      // Undrawn: still mounted (mid-exit) with display: none.
       const undrawn = await original.evaluate((node) => {
         const overlay = node.closest('[data-motion="leaving"]');
-        return (
-          !node.isConnected || (overlay !== null && getComputedStyle(overlay).display === "none")
-        );
+        return node.isConnected && overlay !== null && getComputedStyle(overlay).display === "none";
       });
-      assert.equal(undrawn, true, "A leaving drawer must not be drawn in print");
+      assert.equal(undrawn, true, "A leaving drawer must be mounted and undrawn in print");
       if (artifact) await page.screenshot({ path: artifact });
     } finally {
       await page.emulateMedia({ media: "screen" });
     }
-    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
     await page.waitForFunction((node) => !node.isConnected, original, { timeout: 3000 });
   } finally {
-    try {
-      await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
-    } finally {
-      await cdp.detach();
-      await original.dispose();
-    }
+    await original.dispose();
   }
 }
 
@@ -237,6 +278,7 @@ async function closeDrawer({
   name,
   report,
   print,
+  rate = 1,
 }) {
   await settled(page, dialog);
   const locked = await shield(page, background);
@@ -247,7 +289,7 @@ async function closeDrawer({
   );
   if (report) assert.equal(await opener.getAttribute("aria-expanded"), "true");
   const original = await dialog.elementHandle();
-  await armExit(dialog);
+  await armExit(dialog, rate);
   try {
     if (outside) await backdropPress(page, dialog);
     else await page.keyboard.press("Escape");
@@ -260,7 +302,7 @@ async function closeDrawer({
     }
     const reading = await page.evaluate(() => window.s7aExit);
     assert.ok(!reading.error, reading.error);
-    assertTravel(reading, reduced, name);
+    assertTravel(reading, reduced, name, rate);
     assert.ok(!(await original.evaluate((node) => node.isConnected)), name + " must unmount");
     if (report) {
       const visible = reading.frames.filter(({ x }) => x !== null);
@@ -399,6 +441,10 @@ async function reportProof(page, endpoint, run, reduced, print) {
           reduced,
           outside,
           report: true,
+          // Software compositing with this drawer's blurred full-viewport backdrop paints too few
+          // frames for a real-time count of the 200 ms slide. The slowed exit still proves path,
+          // direction, unmount and the scaled envelope.
+          rate: reduced ? 1 : 0.25,
           name: "Report trace",
           print: outside && print,
         }),
@@ -433,13 +479,16 @@ async function coverageProof(page, endpoint, reduced) {
     for (const outside of [false, true]) {
       await button.click();
       await inspector.getByRole("heading", { name: "Northbridge Synthetic Group" }).waitFor();
-      const traceButton = inspector.getByRole("button", { name: "Trace", exact: true });
+      const traceButton = inspector.getByRole("button", {
+        name: "Trace for Key credit ratios",
+        exact: true,
+      });
       const nestedOpener = await traceButton.elementHandle();
       try {
         const nestedBaseline = await shield(page, nestedOpener);
         await traceButton.click();
         await trace.getByRole("heading", { name: "Trace" }).waitFor();
-        await trace.getByText(/^\d+–\d+ of \d+$/u).waitFor();
+        await trace.locator("ol li, code").first().waitFor();
         readings.push(
           await closeDrawer({
             page,

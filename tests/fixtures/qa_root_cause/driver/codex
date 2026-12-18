@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 argv = sys.argv[1:]
@@ -33,7 +34,29 @@ if options["split_source"]:
 with calls.open("a", encoding="utf-8") as log:
     log.write(json.dumps(record) + "\n")
 
-if reply.get("answer", True):
+overlap_with = options.get("overlap_with", {})
+empty_reply_modules = options.get("empty_reply_modules", ())
+requested_module = None
+if overlap_with or empty_reply_modules:
+    header = (bundle / "REQUEST.md").read_text(encoding="utf-8").splitlines()[0]
+    requested_module = header.removeprefix("Answer needed: ").split(",", 1)[0]
+if peer := overlap_with.get(requested_module):
+    (fixture / f"{requested_module}.started").touch()
+    peer_marker = fixture / f"{peer}.started"
+    deadline = time.monotonic() + 10
+    for _ in range(1000):
+        if peer_marker.is_file():
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SystemExit(f"fake Codex {requested_module} did not overlap with {peer}")
+        time.sleep(min(0.02, remaining))
+    else:
+        raise SystemExit(f"fake Codex {requested_module} did not overlap with {peer}")
+
+if requested_module in empty_reply_modules:
+    answer.touch()
+elif reply.get("answer", True):
     if "answer" in reply:
         response = reply["answer"]
     else:

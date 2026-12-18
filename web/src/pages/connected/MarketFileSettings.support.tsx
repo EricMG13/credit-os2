@@ -1,4 +1,4 @@
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 
 export const KESTREL = {
@@ -89,4 +89,9 @@ export function press(element: Element) {
   fireEvent.pointerDown(element, pointer);
   fireEvent.pointerUp(element, pointer);
   fireEvent.click(element);
+}
+
+export function confirmClearBinding() {
+  const dialog = screen.getByRole("dialog", { name: /clear the binding for/i });
+  press(within(dialog).getByRole("button", { name: "Confirm clear binding" }));
 }

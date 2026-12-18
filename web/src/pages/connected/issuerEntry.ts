@@ -124,6 +124,11 @@ function ordered(entries: IssuerRun[]) {
   });
 }
 
+/** Selects the newest admitted report under the existing report ordering. */
+export function latestIssuerReport(entries: IssuerRun[]) {
+  return ordered(entries.filter(({ run }) => run))[0];
+}
+
 function standardView(run?: LibraryRun) {
   return run?.assessmentScope === "standard" && Boolean(publishedLead(run));
 }

@@ -1,7 +1,7 @@
 """B3b answer key, part 3 (lands after routes and limits): K3.8 secrets in logs and replies; the
 service-wide limit when full (device tokens, locks, refusals that take no place); one count per
 kind of refusal and the six-attempt lock on both posts; the shape of a success over HTTP and HTTPS;
-email case and spaces; sign-out and the device; the switch off; no-store and no-referrer headers.
+email case and spaces; sign-out and the device; local-user mode; no-store and no-referrer headers.
 
 The server, requests and accounts come from ``test_passcode_routes``; the clock and hash hooks from
 ``test_passcode_limits``. A full minute is made cheaply: five wrong sign-ins lock one email, and
@@ -31,8 +31,10 @@ SIGN_IN_FIRST = {"error": "sign in first"}
 NEEDS = "SELECT bucket, failed_count, locked_until IS NOT NULL FROM sign_in_attempts"
 
 
-def serve(tmp_path: Path, environ: dict[str, str], *, switch: bool = True) -> Iterator[Site]:
-    with running(tmp_path / "accounts", tmp_path, environ, switch=switch) as server:
+def serve(
+    tmp_path: Path, environ: dict[str, str], *, local_user: str | None = None
+) -> Iterator[Site]:
+    with running(tmp_path / "accounts", tmp_path, environ, local_user=local_user) as server:
         yield Site(server, tmp_path / "accounts")
 
 
@@ -42,8 +44,8 @@ def site(tmp_path: Path) -> Iterator[Site]:
 
 
 @pytest.fixture
-def today(tmp_path: Path) -> Iterator[Site]:
-    yield from serve(tmp_path, {}, switch=False)
+def local(tmp_path: Path) -> Iterator[Site]:
+    yield from serve(tmp_path, {}, local_user="Local Admin")
 
 
 @pytest.fixture(params=[{}, {"CREDIT_OS_HTTPS_ORIGIN": ORIGIN}], ids=["http", "https"])
@@ -310,27 +312,20 @@ def test_sign_out_leaves_the_device_and_its_cookie_alone(site: Site) -> None:
     assert rt.rows(site, "SELECT COUNT(*) FROM devices WHERE account_id=?", user.id) == [(1,)]
 
 
-def test_with_the_switch_off_the_new_posts_are_not_served_and_change_nothing(today: Site) -> None:
-    """Today's list fields are proved by tests/test_auth_admin_accounts.py (line 141), left out."""
-    admin, user = rt.make_user(today, "admin"), rt.make_user(today)
-    invited, code = rt.make_invited(today)
+def test_local_user_mode_has_no_interactive_posts_and_changes_nothing(local: Site) -> None:
+    user = rt.make_user(local)
+    invited, code = rt.make_invited(local)
     posts = (
         ("/auth/sign-in", {"email": user.email, "passcode": prepared()[0]}),
         ("/auth/invite", {"email": invited.email, "code": code, "passcode": rt.new_passcode()}),
         ("/auth/accounts", {"name": "Dana", "email": rt.fresh_email(), "profile_type": "reader"}),
         (f"/auth/accounts/{user.id}/reset", None),
     )
-    before = rt.snapshot(today)
-    for path, body in posts:  # signed out: today's gate refuses them all
-        answer = rt.post(today, path, body)
-        assert (answer.status, answer.json, answer.cookies) == (401, SIGN_IN_FIRST, []), path
-    assert rt.snapshot(today) == before
-    browser = rt.Browser(rt.session_for(today, admin))
-    before = rt.snapshot(today)  # the Admin's own session row is part of the state now
-    for path, body in posts:  # signed in as an Admin: today's server has no such route
-        answer = rt.post(today, path, body, browser)
+    before = rt.snapshot(local)
+    for path, body in posts:
+        answer = rt.post(local, path, body)
         assert (answer.status, answer.cookies) == (404, []), path
-    assert rt.snapshot(today) == before
+    assert rt.snapshot(local) == before
 
 
 def test_every_route_and_refusal_says_no_store_and_no_referrer(site: Site) -> None:

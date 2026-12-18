@@ -363,3 +363,47 @@ it("hatches no case when the page reads no net leverage row, and says why once, 
     ),
   ).toBeInTheDocument();
 });
+
+// U17-07 answer key (frozen; the fixer may not edit these cases).
+const U1707_COLUMNS = ["Base case", "Downside case"].map((group) => ({ label: "FY2027E", group }));
+const u1707View = () => viewOf(U1707_COLUMNS, { [CASH_PROXY]: [value("120"), value("90")] });
+
+it("U17-07 gives the All case one scoped choose-a-case instruction, not one per empty tile", () => {
+  render(<Forecast view={u1707View()} run={run} />);
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", { name: "All" }),
+  );
+  expect(screen.getAllByText(/choose a case/i)).toHaveLength(1);
+});
+
+it("U17-07 states a case the run lacks once in the page body, not in every tile", () => {
+  render(<Forecast view={u1707View()} run={run} />);
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", {
+      name: "Upside: not in this run",
+    }),
+  );
+  const header = screen.getByRole("region", { name: "Forecast" });
+  const panels = screen
+    .queryAllByText("Value not available")
+    .filter((mark) => !header.contains(mark));
+  expect(panels.length).toBeLessThanOrEqual(1);
+});
+
+it("U17-07 keeps the case choice and offers no choose-a-case prompt once a case is selected", () => {
+  render(<Forecast view={u1707View()} run={run} />);
+  expect(screen.queryByText(/choose a case/i)).toBeNull();
+  expect(
+    within(screen.getByRole("radiogroup", { name: "Case" })).getAllByRole("radio", {
+      checked: true,
+    }),
+  ).toHaveLength(1);
+});
+
+it("PROBE U17-07 states the All view's one-case scope once, under any wording", () => {
+  render(<Forecast view={u1707View()} run={run} />);
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Case" })).getByRole("radio", { name: "All" }),
+  );
+  expect(screen.queryAllByText(/choose a case|one case at a time/i)).toHaveLength(1);
+});

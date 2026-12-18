@@ -23,6 +23,8 @@ export interface ModuleSlotContent {
     { type: "table" }
   >[];
   indicator?: "gap" | "limitation";
+  /** The slot draws fallback navigation while its own content was not collected. */
+  unfilled?: true;
   /** The supplied content already has its own chart tile and source control. */
   presentation?: "tile";
 }

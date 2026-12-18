@@ -9,12 +9,12 @@ export type { Readiness, Row, StartDraft } from "./slice-start";
 export type RunSlice = { drafts: StartDraft[]; runs: ActivityRecord[]; current: string | null };
 
 const PRICE =
-  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent(?! waiting\b)|costs?|prices?|paid)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
+  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent(?! waiting\b)|costs?|(?:provider|run|model)(?: call)?(?:['’]s)? pric(?:es?|ing)|paid)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
 const PRICE_SUFFIX =
   /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=\.?\s|\.?$)/gu;
 const PRICE_CLAUSE =
   / when the run reached its cap| at the cap| and nothing was spent|, not in the spend| or change what it spends; the cap still applies/gu;
-/** Hide pricing in legacy saved prose while retaining module timings and reporting currencies. */
+/** Hide pricing in legacy saved prose while retaining module timings. */
 export function withoutRunPricing(text: string) {
   return text
     .replace(PRICE_SUFFIX, "")

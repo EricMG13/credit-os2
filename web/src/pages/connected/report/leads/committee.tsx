@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Expanding } from "@/components/kit/Expanding";
 import { cx } from "@/utils/cx";
@@ -40,10 +40,12 @@ const TARGET =
 function More({
   label,
   className,
+  preview,
   children,
 }: {
   label: string;
   className?: string;
+  preview?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -83,9 +85,11 @@ function More({
 
   return (
     <div ref={rootRef} className={cx("min-w-0", className)}>
+      {!open && preview}
       <Expanding
-        summary={label}
-        triggerClassName={cx(TARGET, "text-caption")}
+        summary={open && preview ? "Show less" : label}
+        className={preview ? "flex flex-col" : undefined}
+        triggerClassName={cx(TARGET, "text-caption", preview ? "order-last" : undefined)}
         open={open}
         onOpenChange={setOpen}
       >
@@ -108,40 +112,39 @@ function ClampedText({
   lines: 1 | 2;
   className?: string;
 }) {
-  const ref = useRef<HTMLParagraphElement>(null);
   const [long, setLong] = useState(words.length > LINE * lines);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return undefined;
-    const measure = () => {
-      if (node.clientHeight > 0) setLong(node.scrollHeight > node.clientHeight + 1);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const watcher = new ResizeObserver(measure);
-    watcher.observe(node);
-    return () => {
-      watcher.disconnect();
-    };
-  }, [words]);
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <p
-        ref={ref}
-        className={cx(
-          "text-small text-text-primary text-pretty wrap-anywhere",
-          lines === 1 ? "line-clamp-1" : "line-clamp-2",
-          className,
-        )}
-      >
-        {words}
-      </p>
-      {long && (
-        <More label="Show more" className="text-caption text-text-small-strong">
-          <p className="text-pretty wrap-anywhere">{words}</p>
-        </More>
-      )}
-    </div>
+  const watchPreview = useCallback(
+    (node: HTMLParagraphElement | null) => {
+      if (!node) return undefined;
+      const measure = () => {
+        setLong(
+          node.clientHeight > 0
+            ? node.scrollHeight > node.clientHeight + 1
+            : words.length > LINE * lines,
+        );
+      };
+      measure();
+      if (typeof ResizeObserver === "undefined") return undefined;
+      const watcher = new ResizeObserver(measure);
+      watcher.observe(node);
+      return () => {
+        watcher.disconnect();
+      };
+    },
+    [lines, words],
+  );
+  const textClass = cx("text-small text-text-primary text-pretty wrap-anywhere", className);
+  const preview = (
+    <p ref={watchPreview} className={cx(textClass, lines === 1 ? "line-clamp-1" : "line-clamp-2")}>
+      {words}
+    </p>
+  );
+  return long ? (
+    <More label="Show more" className="flex flex-col gap-1" preview={preview}>
+      <p className={textClass}>{words}</p>
+    </More>
+  ) : (
+    preview
   );
 }
 

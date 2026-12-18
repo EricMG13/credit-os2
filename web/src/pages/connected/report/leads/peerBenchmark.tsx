@@ -102,6 +102,63 @@ function Slot({ x, y, width, text }: { x: number; y: number; width: number; text
   );
 }
 
+type RowSvgProps = {
+  row: PeerRow;
+  width: number;
+  height: number;
+  axis: NiceAxis;
+  children: React.ReactNode;
+};
+
+function RowSvg({ row, width, height, axis, children }: RowSvgProps) {
+  return (
+    <svg
+      viewBox={`0 0 ${String(width)} ${String(height)}`}
+      width="100%"
+      role="img"
+      aria-label={reading(row)}
+      data-row={row.metric}
+      className="block"
+    >
+      {fittingTicks(axis, PAD, width - PAD, (text) => textWidth(text, SIZE.tick)).map((tick) => {
+        const x = axis.place(tick.value, PAD, width - PAD);
+        return (
+          <line
+            key={tick.label}
+            x1={x}
+            x2={x}
+            y1="2"
+            y2={height - 2}
+            className="stroke-border-hairline"
+          />
+        );
+      })}
+      {children}
+    </svg>
+  );
+}
+
+type PlacedLabelsProps = { placed: ReturnType<typeof lanes>; highlightIssuer?: boolean };
+
+function PlacedLabels({ placed, highlightIssuer = false }: PlacedLabelsProps) {
+  return placed.map((label) => (
+    <text
+      key={label.kind}
+      data-label={label.kind}
+      x={label.from}
+      y={(label.lane + 1) * LANE}
+      fontSize={SIZE.label}
+      className={
+        highlightIssuer && label.kind === "issuer"
+          ? "fill-text-primary font-mono"
+          : "fill-text-secondary font-mono"
+      }
+    >
+      {label.text}
+    </text>
+  ));
+}
+
 /** The words a not-numeric issuer is drawn with: the module's own, never a page statement. */
 const issuerWords = (row: PeerRow) =>
   row.issuer.kind === "gap" ? `issuer: ${row.issuer.reason}` : `issuer ${shown(row.issuer)}`;
@@ -132,26 +189,8 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
     const laneCount = Math.max(...placed.map((label) => label.lane)) + 1;
     const centre = laneCount * LANE + 16;
     const height = centre + 16;
-    const kept = fittingTicks(axis, PAD, width - PAD, (text) => textWidth(text, SIZE.tick));
     return (
-      <svg
-        viewBox={`0 0 ${String(width)} ${String(height)}`}
-        width="100%"
-        role="img"
-        aria-label={reading(row)}
-        data-row={row.metric}
-        className="block"
-      >
-        {kept.map((tick) => (
-          <line
-            key={tick.label}
-            x1={x(tick.value)}
-            x2={x(tick.value)}
-            y1="2"
-            y2={height - 2}
-            className="stroke-border-hairline"
-          />
-        ))}
+      <RowSvg row={row} width={width} height={height} axis={axis}>
         <line
           x1={Math.min(peerX, issuerX)}
           x2={Math.max(peerX, issuerX)}
@@ -176,23 +215,8 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
           strokeWidth="2"
           className="fill-chart-1 stroke-surface-card"
         />
-        {placed.map((label) => (
-          <text
-            key={label.kind}
-            data-label={label.kind}
-            x={label.from}
-            y={(label.lane + 1) * LANE}
-            fontSize={SIZE.label}
-            className={
-              label.kind === "issuer"
-                ? "fill-text-primary font-mono"
-                : "fill-text-secondary font-mono"
-            }
-          >
-            {label.text}
-          </text>
-        ))}
-      </svg>
+        <PlacedLabels placed={placed} highlightIssuer />
+      </RowSvg>
     );
   }
   if (drawing.kind !== "strip") {
@@ -240,39 +264,13 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
   const laneCount = Math.max(...placed.map((label) => label.lane)) + 1;
   const bandY = laneCount * LANE + 8;
   const centre = bandY + 8;
-  const issuerSlot = issuerWords(row);
-  const slotWidth = Math.min(
-    width - 2 * PAD,
-    Math.max(150, textWidth(issuerSlot, SIZE.label) + 24),
-  );
-  const height =
-    bandY +
-    BAR +
-    (drawing.issuer === null ? 12 + gapSlotHeight(slotWidth, 20, issuerSlot) + 6 : 34);
+  const height = bandY + BAR + (drawing.issuer === null ? 6 : 34);
   const bandFrom = x(drawing.low);
   const bandTo = x(drawing.high);
   const issuerX = drawing.issuer === null ? null : x(drawing.issuer);
   const issuerText = `issuer ${withUnit(shown(row.issuer), unit)}`;
-  const kept = fittingTicks(axis, PAD, width - PAD, (text) => textWidth(text, SIZE.tick));
   return (
-    <svg
-      viewBox={`0 0 ${String(width)} ${String(height)}`}
-      width="100%"
-      role="img"
-      aria-label={reading(row)}
-      data-row={row.metric}
-      className="block"
-    >
-      {kept.map((tick) => (
-        <line
-          key={tick.label}
-          x1={x(tick.value)}
-          x2={x(tick.value)}
-          y1="2"
-          y2={height - 2}
-          className="stroke-border-hairline"
-        />
-      ))}
+    <RowSvg row={row} width={width} height={height} axis={axis}>
       <rect
         data-band
         data-low={row.low.kind === "number" ? row.low.text : ""}
@@ -295,18 +293,7 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
           className="stroke-text-tertiary"
         />
       )}
-      {placed.map((label) => (
-        <text
-          key={label.kind}
-          data-label={label.kind}
-          x={label.from}
-          y={(label.lane + 1) * LANE}
-          fontSize={SIZE.label}
-          className="fill-text-secondary font-mono"
-        >
-          {label.text}
-        </text>
-      ))}
+      <PlacedLabels placed={placed} />
       {issuerX !== null && (
         <>
           <circle
@@ -327,8 +314,7 @@ function Strip({ row, axis, width }: { row: PeerRow; axis: NiceAxis; width: numb
           </text>
         </>
       )}
-      {issuerX === null && <Slot x={PAD} y={centre + 12} width={slotWidth} text={issuerSlot} />}
-    </svg>
+    </RowSvg>
   );
 }
 
@@ -416,6 +402,11 @@ function Group({
                     </p>
                   )}
                   <Strip row={row} axis={axis} width={width} />
+                  {row.drawing.kind === "strip" && row.drawing.issuer === null && (
+                    <p className="text-small wrap-anywhere text-text-secondary">
+                      {issuerWords(row)}
+                    </p>
+                  )}
                 </li>
               ))}
             </ol>
@@ -454,11 +445,7 @@ function PeerTile({
     ),
   ];
   const hasGapSwatch = table.rows.some(
-    (row) =>
-      row.drawing.kind === "gap" ||
-      row.drawing.kind === "conflict" ||
-      (row.drawing.kind === "strip" &&
-        (row.issuer.kind !== "number" || row.median.kind !== "number")),
+    (row) => row.drawing.kind === "gap" || row.drawing.kind === "conflict",
   );
   const legend: LegendEntry[] = [
     ...(hasStrip

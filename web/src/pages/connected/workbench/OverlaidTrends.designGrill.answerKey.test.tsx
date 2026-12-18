@@ -195,7 +195,7 @@ it("AK-DG4: % Change baseline, 1-dp no-space %, directional badges, Segmented", 
   expect(strip.textContent).not.toMatch(/ %|computed/i);
   const worse = within(strip).getByRole("img", { name: /–4\.2%, worse/ });
   expect(worse).toHaveAttribute("data-tone", "worse");
-  fireEvent.click(btn("Data Table"));
+  fireEvent.click(btn("Table"));
   const tableEl = screen.getByRole("table", { name: "Financial series" });
   const tbl = within(tableEl);
   expect(tbl.getAllByText("0.0%")).toHaveLength(2);
@@ -267,4 +267,141 @@ it("AK-DG6: bounded Issuers popover, ChevronDown, search, cap, Clear+Escape, chi
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("group", { name: "Issuers" })).toBeNull();
   expect(trigger).toHaveFocus();
+});
+
+const ownText = (el: Element) =>
+  Array.from(el.childNodes)
+    .filter((node) => node.nodeType === Node.TEXT_NODE)
+    .map((node) => node.textContent ?? "")
+    .join("");
+
+it("U14-T01 no chosen issuers directs the reader to the issuer picker, not to missing observations", async () => {
+  mountView([], [], () => ({ periods: [], anchorPeriod: null, series: [] }));
+  await screen.findByRole("region", { name: "Overlaid trends chart" });
+  expect(screen.queryByText(/No observations/i)).toBeNull();
+  const prompts = screen
+    .queryAllByText(/\b(?:choose|select|pick)\b.*\bissuers?\b/i)
+    .filter((el) => !el.closest("button, fieldset, label"));
+  expect(prompts.length).toBeGreaterThan(0);
+});
+
+it("U14-T01 guard: a chosen issuer with no eligible observation names the measure and keeps its selection", async () => {
+  const { reqs } = mountView([rowA], ["a"], () => ({
+    periods: FY,
+    anchorPeriod: null,
+    series: [mkLine("a", "net_debt_to_ebitda", [null, null])],
+  }));
+  expect(await screen.findByText(/Net leverage.*No observations/)).toBeVisible();
+  expect(reqs.at(-1)?.entities).toEqual(["a"]);
+});
+
+it("U14-T01 a failed request shows the failure and a separate short Retry that repeats the same query", async () => {
+  const bodies: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init?: RequestInit) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return Promise.reject(new Error("Series service is down."));
+    }),
+  );
+  const pinned = { snapshotRevision: "R1", cohortRevision: "R1", getRevision: () => "R1" };
+  render(
+    <OverlaidTrendsView
+      {...pinned}
+      context={ctx}
+      rows={[rowA]}
+      selectedKeys={new Set(["a"])}
+      reloadRevision={() => false}
+    />,
+  );
+  const failure = await screen.findByText(/Series service is down\./);
+  expect(failure.closest("button")).toBeNull();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  const before = bodies.length;
+  fireEvent.click(retry);
+  await vi.waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(before);
+  });
+  expect(bodies.at(-1)).toBe(bodies[0]);
+});
+
+it("U14-T01 the presentation switch reads Figure and Table", async () => {
+  mountView([rowA], ["a"], () => ({
+    periods: FY,
+    anchorPeriod: null,
+    series: [mkLine("a", "net_debt_to_ebitda", ["1.50", "1.35"])],
+  }));
+  await screen.findByRole("list", { name: "Series summary" });
+  const switcher = within(screen.getByRole("group", { name: "Chart presentation" }));
+  expect(switcher.getByRole("button", { name: "Figure" })).toBeVisible();
+  expect(switcher.getByRole("button", { name: "Table" })).toBeVisible();
+  expect(switcher.queryByRole("button", { name: "Data Table" })).toBeNull();
+});
+
+it("U14-T02 the series table keeps issuer and measure as row headers when panned", async () => {
+  const series = [
+    mkLine("a", "net_debt_to_ebitda", ["1.50", "1.35"]),
+    mkLine("b", "net_debt_to_ebitda", ["3.20", "3.60"]),
+  ];
+  mountView([rowA, rowB], ["a", "b"], () => ({ periods: FY, anchorPeriod: null, series }));
+  await screen.findAllByTestId("series-path");
+  fireEvent.click(screen.getByRole("button", { name: /^(?:Table|Data Table)$/ }));
+  const table = within(await screen.findByRole("table", { name: "Financial series" }));
+  const heads = table.getAllByRole("rowheader").map((head) => head.textContent);
+  expect(heads).toEqual(expect.arrayContaining(["Alpha", "Beta"]));
+  expect(heads.filter((text) => text === "Net leverage").length).toBeGreaterThanOrEqual(2);
+});
+
+it("U14-T02 cohort median, Q1, Q3 and n are not one concatenated string", async () => {
+  const rows: QueryRow[] = ["a", "b", "c", "d", "e"].map((key, idx) => ({
+    key,
+    name: `Issuer ${key.toUpperCase()}`,
+    ratios: {
+      "FY:2024-Q4": { net_debt_to_ebitda: mkCell("FY:2024-Q4", String(2 + idx)) },
+      "FY:2025-Q4": { net_debt_to_ebitda: mkCell("FY:2025-Q4", String(3 + idx)) },
+    },
+  }));
+  const line = mkLine("a", "net_debt_to_ebitda", ["2.0", "3.0"]);
+  mountView(rows, ["a"], () => ({ periods: FY, anchorPeriod: null, series: [line] }));
+  await screen.findAllByTestId("series-path");
+  fireEvent.click(screen.getByRole("button", { name: /^(?:Table|Data Table)$/ }));
+  const band = (await screen.findByRole("rowheader", { name: "Cohort band" })).closest("tr");
+  if (!band) throw new Error("Missing Cohort band row");
+  for (const word of ["Median", "Q1", "Q3"]) expect(band.textContent).toContain(word);
+  for (const el of Array.from(band.querySelectorAll("*"))) {
+    const own = ownText(el);
+    const tokens = [/Median/, /Q1/, /Q3/, /\bn\s*=/].filter((token) => token.test(own));
+    expect(tokens.length).toBeLessThanOrEqual(1);
+  }
+});
+
+it("U14-T02 the RV history chart states its observation window without infrastructure words", async () => {
+  mountView([rowA], ["a"], (req) => ({
+    periods: FY,
+    anchorPeriod: null,
+    series: [mkLine("a", "net_debt_to_ebitda", ["1.50", "1.35"])],
+    rvHistory: req.rvOverlay
+      ? [
+          {
+            entity: "",
+            id: "bid",
+            instrumentId: "",
+            label: "Alpha · Bid",
+            unit: "pts",
+            points: [
+              { date: "2026-11-01", value: "90", dateSource: "workbook_cell" as const },
+              { date: "2026-11-05", value: "92", dateSource: "workbook_cell" as const },
+            ],
+          },
+        ]
+      : [],
+  }));
+  await screen.findByRole("list", { name: "Series summary" });
+  set("RV overlay", "Bid");
+  const figure = (await screen.findByRole("img", { name: /Stored RV history/ })).closest("figure");
+  if (!figure) throw new Error("Missing RV history figure");
+  expect(figure.textContent).not.toMatch(/cohort snapshot|elapsed-day|snapshot/i);
+  const prose = Array.from(figure.querySelectorAll("figcaption, p")).map((el) => el.textContent);
+  const window = /2026-11-01\s*(?:to|–|—|-)\s*2026-11-05/u;
+  expect(prose.some((text) => window.test(text))).toBe(true);
 });

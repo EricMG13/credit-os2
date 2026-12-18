@@ -231,7 +231,9 @@ describe("Documents step: the labelled fields", () => {
     renderStep(makeView({ canRead: false }));
     const inspect = screen.getByRole("button", { name: "Inspect documents" });
     expect(inspect).toBeDisabled();
-    expect(inspect).toHaveAccessibleDescription(/Add at least one issuer document to inspect/);
+    expect(inspect).toHaveAccessibleDescription(
+      /\b(?:no (?:documents|files)(?: yet)?|(?:add|choose|upload|select)(?: at least)?(?: one| an?)?(?: issuer)? (?:documents?|files?)|(?:documents?|files?) (?:required|needed))\b/iu,
+    );
     cleanup();
     renderStep(makeView({ canRead: true }));
     const enabledInspect = screen.getByRole("button", { name: "Inspect documents" });

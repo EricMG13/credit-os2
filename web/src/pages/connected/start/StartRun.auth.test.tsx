@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import { StartRun } from "../StartRun";
@@ -92,8 +92,11 @@ it("shows a Reader the Start a run page without mounting any preparation request
   const calls = page({ can_prepare: false, analyst_name: null });
 
   expect(await screen.findByRole("heading", { level: 1, name: "Start a run" })).toBeVisible();
-  expect(await screen.findByText(/Reader profile can view run setup/)).toBeVisible();
-  expect(screen.getByText(/Ask an administrator for an Analyst access passcode/)).toBeVisible();
+  expect(
+    await screen.findByText(
+      "You can read issuer reports and view run setup. Preparing and submitting a run requires Analyst or Admin access.",
+    ),
+  ).toBeVisible();
   expect(
     screen
       .getAllByRole("link", { name: "Account & settings" })
@@ -111,156 +114,37 @@ it("shows a Reader the Start a run page without mounting any preparation request
   expect(calls.some((path) => path.includes("/ensure"))).toBe(false);
 });
 
-it("refreshes run access after the same-page passcode upgrade before mounting intake", async () => {
-  let promoted = false;
-  let contextReads = 0;
-  const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((path: string, init?: RequestInit) => {
-      calls.push(path);
-      if (path === "/connected/context") {
-        contextReads += 1;
-        return Promise.resolve(
-          Response.json({
-            ...context,
-            submission_caps_usd: caps,
-            run_access:
-              contextReads === 1
-                ? { can_prepare: false, analyst_name: null }
-                : { can_prepare: true, analyst_name: "Casey R" },
-          }),
-        );
-      }
-      if (path === "/auth/me") {
-        return Promise.resolve(
-          Response.json({
-            account: {
-              id: 1,
-              display_name: "Casey R",
-              profile_type: promoted ? "analyst" : "reader",
-            },
-          }),
-        );
-      }
-      if (path === "/auth/passcode" && init?.method === "POST") {
-        promoted = true;
-        return Promise.resolve(Response.json({ profile_type: "analyst" }));
-      }
-      if (path === "/api/reference-portfolios")
-        return Promise.resolve(
-          Response.json({
-            portfolios: [
-              {
-                key: "clo",
-                name: "CLO",
-                as_of: null,
-                stored_at: "2026-11-25",
-                positions: 0,
-                failure: null,
-                error: null,
-                fetchable: false,
-              },
-            ],
-          }),
-        );
-      throw new Error(`Unexpected request ${path}`);
-    }),
-  );
-  render(<ConnectedApp path="/start" mode="live" signIn />);
-
-  expect(await screen.findByText(/Reader profile can view run setup/)).toBeVisible();
-  expect(screen.queryByLabelText("Documents")).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Casey R · Reader/ }));
-  fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
-  fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
-
-  expect(await screen.findByLabelText("Documents")).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: /Casey R · Analyst/ })).toBeVisible();
-  expect(contextReads).toBe(2);
-  expect(calls).not.toContain("/api/submissions");
+it("U20-01 gives a Reader the page for reading reports, not just a link to account settings", async () => {
+  page({ can_prepare: false, analyst_name: null });
+  const card = (await screen.findByText(/Preparing and submitting a run requires/u)).closest(
+    "div",
+  ) as HTMLElement;
+  // The way a Reader can actually go: the issuer library, which is the app's home.
+  expect(
+    within(card)
+      .getAllByRole("link")
+      .some((link) => link.getAttribute("href") === "/"),
+  ).toBe(true);
+  expect(
+    within(card)
+      .getAllByRole("link")
+      .some((link) => link.getAttribute("href") === "/settings"),
+  ).toBe(true);
 });
 
-it("keeps an authorized writer's draft mounted but inaccessible during run-access refresh", async () => {
-  let promoted = false;
-  let contextReads = 0;
-  let releaseContext: ((response: Response) => void) | undefined;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((path: string, init?: RequestInit) => {
-      if (path === "/connected/context") {
-        contextReads += 1;
-        if (contextReads === 2)
-          return new Promise<Response>((resolve) => {
-            releaseContext = resolve;
-          });
-        return Promise.resolve(
-          Response.json({
-            ...context,
-            submission_caps_usd: caps,
-            run_access: { can_prepare: true, analyst_name: "Casey R" },
-          }),
-        );
-      }
-      if (path === "/auth/me") {
-        return Promise.resolve(
-          Response.json({
-            account: {
-              id: 1,
-              display_name: "Casey R",
-              profile_type: promoted ? "admin" : "analyst",
-            },
-          }),
-        );
-      }
-      if (path === "/auth/passcode" && init?.method === "POST") {
-        promoted = true;
-        return Promise.resolve(Response.json({ profile_type: "admin" }));
-      }
-      if (path === "/api/reference-portfolios")
-        return Promise.resolve(
-          Response.json({
-            portfolios: [
-              {
-                key: "clo",
-                name: "CLO",
-                as_of: null,
-                stored_at: "2026-11-25",
-                positions: 0,
-                failure: null,
-                error: null,
-                fetchable: false,
-              },
-            ],
-          }),
-        );
-      throw new Error(`Unexpected request ${path}`);
-    }),
-  );
-  render(<ConnectedApp path="/start" mode="live" signIn />);
-
-  const issuer = await screen.findByLabelText("Issuer name");
-  fireEvent.change(issuer, { target: { value: "Northbridge" } });
+it("reads the new run access on the next page load before mounting intake", async () => {
+  const analystCalls = page({ can_prepare: true, analyst_name: "Casey R" }, "analyst");
+  expect(await screen.findByLabelText("Documents")).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Casey R · Analyst/ }));
-  fireEvent.change(screen.getByLabelText("Access passcode"), { target: { value: "promotion" } });
-  fireEvent.click(screen.getByRole("button", { name: "Use passcode" }));
+  expect(await screen.findByRole("button", { name: "Casey R · Analyst" })).toBeVisible();
+  expect(analystCalls.filter((path) => path === "/connected/context")).toHaveLength(1);
+  expect(analystCalls).not.toContain("/api/submissions");
+  cleanup();
 
-  expect(await screen.findByText("Refreshing run access…")).toBeVisible();
-  expect(screen.getByLabelText("Issuer name")).not.toBeVisible();
-  await waitFor(() => {
-    expect(releaseContext).toBeDefined();
-  });
-  releaseContext?.(
-    Response.json({
-      ...context,
-      submission_caps_usd: caps,
-      run_access: { can_prepare: true, analyst_name: "Casey R" },
-    }),
-  );
-  expect(await screen.findByLabelText("Issuer name")).toHaveValue("Northbridge");
-  expect(await screen.findByRole("button", { name: /Casey R · Admin/ })).toBeVisible();
+  const readerCalls = page({ can_prepare: false, analyst_name: null });
+  expect(await screen.findByText(/Preparing and submitting a run requires/)).toBeVisible();
+  expect(screen.queryByLabelText("Documents")).toBeNull();
+  expect(readerCalls).not.toContain("/api/reference-portfolios");
 });
 
 it("lets an Analyst without a canonical name prepare files but refuses review before summary", async () => {

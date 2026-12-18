@@ -9,14 +9,15 @@ const ROWS = 150;
 const AMBIENT_LIGHT = 0.05;
 const CURRENT_LIGHT = 0.16;
 const SYMBOL_LIGHT = 0.95;
-const HALF_BAND = 0.0695;
+export const HALF_BAND = 0.0695;
 
-const ease = (value: number) => {
+export const ease = (value: number) => {
   const v = Math.min(Math.max(value, 0), 1);
   return v * v * (3 - 2 * v);
 };
 // Each band's height across the symbol's box, 0 at the top, 1 at the bottom.
-const BANDS: readonly ((along: number) => number)[] = [
+type Band = (along: number) => number;
+export const BANDS: readonly [Band, Band, Band] = [
   (f) => 0.289 - 0.219 * ease(f),
   () => 0.498,
   (f) => 0.927 - 0.22 * ease(f),
@@ -28,7 +29,7 @@ export function symbolBox(width: number, height: number) {
 }
 
 // Four independent streams of numbers in [0, 1) from the integer hash.
-const noise = (index: number, stream: number) => hash(index * 4 + stream);
+export const noise = (index: number, stream: number) => hash(index * 4 + stream);
 
 export function symbolDots(width: number, height: number): Float32Array {
   // A window with no area has no grid to draw on: no dots, rather than NaN positions or a loop that never ends.

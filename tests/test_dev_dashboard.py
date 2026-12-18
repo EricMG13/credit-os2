@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 
 from tools.dev_dashboard import dashboard
 from tools.dev_ledger import connect, decision_run, start_run
@@ -193,3 +194,135 @@ def test_worker_elapsed_distinguishes_settlement_from_a_result() -> None:
     assert (
         worker_elapsed({"launch": 12, "claude-start": 16, "claude-stop": 20}) == "Agent time · 4s"
     )
+
+
+DASHBOARD_CSS = Path(__file__).resolve().parents[1] / "tools" / "dev_dashboard" / "dashboard.css"
+
+
+def _background_for(selector: str) -> str | None:
+    """The last `background` any rule whose selector list names `selector` declares."""
+    import re
+
+    found: str | None = None
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", DASHBOARD_CSS.read_text()):
+        if selector in [part.strip() for part in selectors.split(",")]:
+            match = re.search(r"background:\s*([^;]+);", body)
+            if match:
+                found = match.group(1).strip()
+    return found
+
+
+def test_u21_17_hovered_and_selected_decisions_have_different_fills() -> None:
+    hovered = _background_for(".decision:hover")
+    selected = _background_for('.decision[aria-current="true"]')
+    assert hovered is not None and selected is not None
+    assert hovered != selected
+
+
+def test_u21_17_selected_decision_is_also_marked_outside_its_fill() -> None:
+    import re
+
+    css = DASHBOARD_CSS.read_text()
+    rules = [
+        body
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+        if '.decision[aria-current="true"]' in [part.strip() for part in selectors.split(",")]
+    ]
+    assert any(re.search(r"(box-shadow|border-left|outline|font-weight)", body) for body in rules)
+
+
+def test_u21_17_a_decision_without_a_summary_does_not_show_its_raw_payload(tmp_path: Path) -> None:
+    path = tmp_path / "dev.sqlite"
+    with connect(path) as db:
+        start_run(db, argparse.Namespace(run="run-1", spec="s", plan="p", cap=0, workers=1))
+        decision_run(
+            db,
+            argparse.Namespace(
+                run="run-1",
+                id="D-03",
+                expected_revision=1,
+                command="note",
+                payload='{"kind":"applied","urgency":"Today"}',
+            ),
+        )
+    _, contents = dashboard(path, "/local/", {"run": ["run-1"], "decision": ["D-03"]})
+    text = contents.decode()
+    assert "D-03" in text
+    assert "&quot;kind&quot;" not in text and "&#x27;kind&#x27;" not in text
+    assert '{"' not in text
+
+
+def test_u21_17_an_unknown_run_links_only_to_runs_that_exist(tmp_path: Path) -> None:
+    path = tmp_path / "dev.sqlite"
+    with connect(path) as db:
+        start_run(db, argparse.Namespace(run="run-1", spec="s", plan="p", cap=0, workers=1))
+    status, contents = dashboard(path, "/local/", {"run": ["unknown"]})
+    text = contents.decode()
+    assert status == HTTPStatus.NOT_FOUND
+    assert "Run not found" in text
+    assert "run=unknown" not in text
+    assert 'value="run-1"' in text
+
+
+def test_u21_18_the_decision_queue_names_the_snapshot_it_was_drawn_from(tmp_path: Path) -> None:
+    import re
+
+    path = tmp_path / "dev.sqlite"
+    with connect(path) as db:
+        start_run(db, argparse.Namespace(run="run-1", spec="s", plan="p", cap=0, workers=1))
+    _, contents = dashboard(path, "/local/", {"run": ["run-1"]})
+    queue = re.search(r"<h2>Decision queue</h2>(.*?)</section>", contents.decode(), re.DOTALL)
+    assert queue is not None
+    assert re.search(r"as of|snapshot|loaded", queue.group(1), re.IGNORECASE)
+
+
+def _timed_out_report() -> tuple[dict[str, Any], dict[str, Any]]:
+    attempt = {
+        "id": "worker-1",
+        "state": "settled",
+        "revision": 1,
+        "settled": 2,
+        "reserved": 2,
+    }
+    report = {"run": "run-1", "revision": 1, "attempts": [attempt]}
+    activity = {
+        "results": {"worker-1": {"timed_out": True}},
+        "revalidated": {},
+        "timing": {},
+        "updates": {},
+        "rejected": {},
+        "timeline": [],
+    }
+    return report, activity
+
+
+def test_u21_18_a_timed_out_worker_is_counted_where_the_summary_says_it_is() -> None:
+    import re
+
+    from tools.dev_dashboard import progress_panel
+
+    report, activity = _timed_out_report()
+    panel = progress_panel("/local/", report, activity)
+    assert re.search(r"<b[^>]*>Timed out</b>", panel)
+    counts = dict(re.findall(r"<dt>([^<]+)</dt><dd>(\d+)</dd>", panel))
+    # The lane reads Timed out, so the summary names it rather than filing it under Failed.
+    assert any("Timed out" in label and value == "1" for label, value in counts.items())
+    assert counts.get("Failed") != "1"
+
+
+def test_u21_18_a_timed_out_lane_is_marked_differently_from_a_routine_lane() -> None:
+    import re
+
+    from tools.dev_dashboard import worker_row
+
+    report, activity = _timed_out_report()
+    (attempt,) = report["attempts"]
+    timed_out = worker_row(attempt, activity, "Timed out")
+    routine = worker_row(attempt, activity, "Awaiting verification")
+
+    def opening_tag(markup: str, word: str) -> str:
+        match = re.search(rf"<(b|strong|span)([^>]*)>{word}</", markup)
+        assert match is not None
+        return match.group(2).strip()
+
+    assert opening_tag(timed_out, "Timed out") != opening_tag(routine, "Awaiting verification")

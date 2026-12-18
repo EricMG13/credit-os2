@@ -42,13 +42,13 @@ def test_stored_row(db: sqlite3.Connection) -> None:
     assert re.fullmatch(r"[0-9a-f]{64}", row["token_hash"])
     assert row["token_hash"] != token
     assert row["token_hash"] == hashlib.sha256(token.encode()).hexdigest()
-    assert row["expires_at"] == "2026-11-26T21:00:00+00:00"
+    assert row["expires_at"] == "2026-12-26T09:00:00+00:00"
     assert row["created_at"] == row["last_used_at"] == "2026-11-26T09:00:00+00:00"
 
 
 def test_valid_just_before_expiry(db: sqlite3.Connection) -> None:
     token = mint_session(db, 1, now=T0)
-    later = T0 + timedelta(hours=11, minutes=59, seconds=59)
+    later = T0 + timedelta(days=29, hours=23, minutes=59, seconds=59)
     account = session_account(db, token, now=later)
     assert account is not None
     assert account.id == 1
@@ -56,8 +56,8 @@ def test_valid_just_before_expiry(db: sqlite3.Connection) -> None:
 
 def test_expired(db: sqlite3.Connection) -> None:
     token = mint_session(db, 1, now=T0)
-    assert session_account(db, token, now=T0 + timedelta(hours=12, seconds=1)) is None
-    assert session_account(db, token, now=T0 + timedelta(hours=12)) is None
+    assert session_account(db, token, now=T0 + timedelta(days=30, seconds=1)) is None
+    assert session_account(db, token, now=T0 + timedelta(days=30)) is None
 
 
 def test_lookup_writes_nothing(db: sqlite3.Connection) -> None:
@@ -119,16 +119,16 @@ def test_naive_time(db: sqlite3.Connection) -> None:
         (
             datetime(2026, 10, 24, 20, 0, tzinfo=ZoneInfo("Europe/London")),
             "2026-10-24T19:00:00+00:00",
-            "2026-10-25T07:00:00+00:00",
+            "2026-11-23T19:00:00+00:00",
         ),
         (
             datetime(2026, 3, 28, 20, 0, tzinfo=ZoneInfo("Europe/London")),
             "2026-03-28T20:00:00+00:00",
-            "2026-03-29T08:00:00+00:00",
+            "2026-04-27T20:00:00+00:00",
         ),
     ],
 )
-def test_twelve_real_hours_across_clock_change(
+def test_thirty_days_across_clock_change(
     db: sqlite3.Connection, local: datetime, created: str, expires: str
 ) -> None:
     mint_session(db, 1, now=local)
@@ -148,7 +148,7 @@ def test_malformed_token_never_touches_store(tmp_path: Path, bad: str) -> None:
 def test_zoned_now_in_another_offset_gives_the_same_answer(db: sqlite3.Connection) -> None:
     plus5 = timezone(timedelta(hours=5))
     token = mint_session(db, 1, now=T0)
-    expiry = T0 + timedelta(hours=12)
+    expiry = T0 + timedelta(days=30)
     before = session_account(db, token, now=(expiry - timedelta(seconds=1)).astimezone(plus5))
     assert before is not None
     assert before == session_account(db, token, now=expiry - timedelta(seconds=1))

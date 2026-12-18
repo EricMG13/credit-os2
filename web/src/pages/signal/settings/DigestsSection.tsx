@@ -77,6 +77,14 @@ function bodyOf(edited: SignalDigest | null, value: Value): Record<string, unkno
   return { ...held, ...value, name: value.name.trim(), covers: several ? list : value.covers };
 }
 
+/** Where the brief's hint points: the kind of scope the Covers choice names. */
+function scopeWords(covers: string): string {
+  if (covers === "All stories") return "across all stories";
+  if (covers.startsWith("Topic:")) return "to this topic";
+  if (covers.startsWith("Group:")) return "to this group";
+  return "in this scope";
+}
+
 /** The viewer's digests on a service, each with what can be done to it. */
 function DigestList({
   digests,
@@ -245,6 +253,9 @@ export function DigestsSection({
             form={form}
           />
         )}
+        <h3 className="text-h4 font-medium text-text-primary">
+          {editing === null ? "New digest" : `Edit digest: ${edited?.name ?? value.name}`}
+        </h3>
         <Input
           ref={nameRef}
           label="Name"
@@ -286,7 +297,7 @@ export function DigestsSection({
         </div>
         <TextArea
           label="Brief (optional)"
-          hint="Plain text. Tell the model what matters to this group."
+          hint={`Plain text. Tell the model what matters ${scopeWords(value.covers)}.`}
           rows={3}
           value={value.brief}
           onChange={(text) => {

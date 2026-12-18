@@ -1,3 +1,4 @@
+import track from "@/components/chart/DivergingRows.module.css";
 import { PartDonut } from "@/components/chart/PartDonut";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
@@ -7,11 +8,13 @@ import { periodLabel } from "@/utils/periodLabel";
 import type { Table } from "../../publishedReport";
 import { changeSign, tone } from "../../signal";
 import { readBusinessMix, revenueMovement } from "./businessMix";
+import { niceAxis } from "./kit/marks";
 import { LeadFigure, LeadGap, Trace } from "./parts";
 import { sourceOf, writtenTable } from "./written";
 
 type Href = (line?: number) => string;
 type Mix = ReturnType<typeof readBusinessMix>;
+type Movement = NonNullable<ReturnType<typeof revenueMovement>>;
 
 const COLORS = [
   "var(--color-chart-1)",
@@ -27,7 +30,7 @@ const moneyLabel = ({ figure, currency, approximate }: NonNullable<Mix["total"]>
   `${approximate ? "≈" : ""}${displayNumber(figure, `${currency} millions`)}`;
 
 /** A revenue growth as the kit badge: its text as written, its tone from the owner's revenue direction. */
-function GrowthBadge({ change }: { change: NonNullable<ReturnType<typeof revenueMovement>> }) {
+function GrowthBadge({ change }: { change: Movement }) {
   // Sign and tone come from the written difference, not from the float growth.
   const sign = changeSign(change.difference);
   if (sign === null) return <span className="tabular-nums">{change.text}</span>;
@@ -46,8 +49,39 @@ function GrowthBadge({ change }: { change: NonNullable<ReturnType<typeof revenue
   );
 }
 
+function GrowthBar({
+  change: { growth, difference },
+  maximum,
+}: {
+  change: Movement;
+  maximum: number;
+}) {
+  const sign = changeSign(difference);
+  return (
+    <span className={cx("block", track.divergingTrack)} aria-hidden="true">
+      {sign === 0 ? (
+        <span
+          data-growth={growth}
+          className="absolute top-1/2 left-1/2 z-10 size-2 -translate-1/2 rounded-full bg-chart-1"
+        />
+      ) : (
+        <i
+          data-growth={growth}
+          data-negative={sign === -1 || undefined}
+          style={{ width: `${String((Math.abs(growth) / maximum) * 50)}%` }}
+        />
+      )}
+    </span>
+  );
+}
+
 function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Href }) {
   const comparisons = segments.map((row) => ({ row, change: revenueMovement(row) }));
+  const magnitudes = comparisons.flatMap(({ change }) => (change ? [Math.abs(change.growth)] : []));
+  const axis = magnitudes.length
+    ? niceAxis([Math.max(1, ...magnitudes)], { zero: true, suffix: "%" })
+    : undefined;
+  const Figure = axis ? "figure" : "div";
   return (
     <section
       aria-label="Segment revenue growth"
@@ -55,18 +89,41 @@ function SegmentGrowth({ segments, href }: { segments: Mix["segments"]; href: Hr
     >
       <h4 className="text-small font-medium text-text-primary">Segment revenue growth</h4>
       {comparisons.length ? (
-        <ul className="grid min-w-0">
-          {comparisons.map(({ row, change }) => (
-            <li
-              key={row.line}
-              className="grid min-w-0 grid-cols-[minmax(96px,1fr)_auto_auto] items-center gap-2 border-b border-border-hairline py-1 text-small"
+        <Figure
+          aria-label={axis ? "Segment revenue growth in percent" : undefined}
+          className={cx(
+            "grid min-w-0 gap-x-3",
+            axis
+              ? "grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto_auto]"
+              : "grid-cols-[minmax(0,1fr)_auto_auto]",
+          )}
+        >
+          {axis && (
+            <figcaption
+              aria-hidden="true"
+              className="col-start-2 grid grid-cols-3 text-caption text-text-tertiary tabular-nums"
             >
-              <span>{row.label}</span>
-              <span className="text-right">{change ? <GrowthBadge change={change} /> : "–"}</span>
-              <Trace href={href(row.line)} name={`${row.label} revenue growth`} />
-            </li>
-          ))}
-        </ul>
+              <span>−{axis.ticks.at(-1)?.label}</span>
+              <span className="text-center">0%</span>
+              <span className="text-right">{axis.ticks.at(-1)?.label}</span>
+            </figcaption>
+          )}
+          <ul className="col-span-full grid min-w-0 grid-cols-subgrid">
+            {comparisons.map(({ row, change }) => (
+              <li
+                key={row.line}
+                className="col-span-full grid min-w-0 grid-cols-subgrid items-center border-b border-border-hairline py-1 text-small"
+              >
+                <span className="wrap-anywhere">{row.label}</span>
+                {axis && (change ? <GrowthBar change={change} maximum={axis.end} /> : <span />)}
+                <span className="text-right">
+                  {change ? <GrowthBadge change={change} /> : "No comparable growth"}
+                </span>
+                <Trace href={href(row.line)} name={`${row.label} revenue growth`} />
+              </li>
+            ))}
+          </ul>
+        </Figure>
       ) : (
         <p className="text-small text-text-small-strong">
           No comparable segment amounts were stated.
