@@ -184,6 +184,7 @@ describe("final audit fixture consistency", () => {
     expect(calls.rows[0]?.cells.at(-1)).toBe("24.60");
     expect(calls.total.cells.at(-1)).toBe("24.60");
     const capped = filled("halden-aerostructures", "2026-03-31");
+    expect(capped.evidence.record.spend).not.toBeNull();
     expect(capped.evidence.record.spend?.note ?? "").not.toContain("finished inside its cap");
   });
 
