@@ -134,6 +134,10 @@ def test_vs7_no_row_is_deleted_or_rewritten(tmp_path: Path) -> None:
         )
         unset = "SET withdrawn_by = NULL, withdrawn_at = NULL, withdrawn_reason = NULL"
         _refused(db, f"UPDATE skill_verifications {unset} WHERE skill = ? AND n = 1", (SKILL,))
+        # A live row is refused any update that is not the one withdrawal, even a no-op.
+        for noop in ("SET reason = reason", unset):
+            statement = f"UPDATE skill_verifications {noop} WHERE skill = ? AND n = 2"
+            _refused(db, statement, (SKILL,), match="update refused")
         for column in set(ALT) - set(WITHDRAWAL):
             statement = f"UPDATE skill_verifications SET {column} = ? WHERE skill = ? AND n = 2"
             _refused(db, statement, (ALT[column], SKILL))
