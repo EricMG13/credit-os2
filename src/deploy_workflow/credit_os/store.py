@@ -508,6 +508,7 @@ REPO = HERE.parents[2]
 OUTPUT_SKIP = re.compile(r"instructions|prompt|calculations|verification")
 INPUT_NAME = re.compile(r"selected-input|peer-inputs|delivery|-request\.md")
 OUTPUT_SEPARATORS = ("-", "_", ".", " ")
+ATTEMPT_STEM = re.compile(r"(?:(.+)-)?attempt-(\d+)")
 AEROSPACE = "Aerospace & defense"
 # Reading labels written by hand.
 # Route key: (folder under runs/, issuer, title, run label, sector, period).
@@ -676,7 +677,7 @@ def output_label(module: str, path: Path, siblings: list[Path]) -> tuple[str, in
     rest = path.name.removeprefix(module).removesuffix(".md")
     # At most one separator follows the module code; a name with nothing else is its own label.
     stem = (rest[1:] if rest[:1] in OUTPUT_SEPARATORS else rest) or (path.name if rest else module)
-    attempt = re.fullmatch(r"(?:(.+)-)?attempt-(\d+)", stem)
+    attempt = ATTEMPT_STEM.fullmatch(stem)
     if not attempt:
         repeated = sum(s.name == path.name for s in siblings) > 1
         delivered = repeated and path.parent.parent.name == "deliveries"
