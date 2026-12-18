@@ -2001,8 +2001,12 @@ def _sector_table(export: Export, found: Recomputed, findings: Findings) -> None
         for _, row in section.rows:
             stated[folded(label_of(row, columns))] = _cell_text(row, columns.pct)
     for rank, name in enumerate(_sectors_ranked(found)[:3], 1):
-        exact = share(found.sectors[name], found.value)
         text = stated.get(folded(name), "")
+        if not found.value:  # no priced position: the holdings' share is undefined, not 0%
+            label = f"{_ordinal(rank)}largest sector: {name}"
+            findings.table.append((label, text or "not listed", "not computable", ""))
+            continue
+        exact = share(found.sectors[name], found.value)
         given = quantity(text) if text else None
         places = given.places + 2 if given is not None else 2
         gap = (
@@ -2026,13 +2030,19 @@ def _named_largest(
     """The issuer or sector a summary cell names as the largest (`<name> (2.37%)`) against the
     holdings' largest."""
     issuer = claims.get("largest")
-    if issuer is not None and issuer.name:
+    if issuer is not None and issuer.name and found.value:  # unpriced: no share to name
         problem = _issuer_named(issuer.name, found)
         if problem:
             findings.add(file, issuer.where, issuer.cell, f"the summary {problem}", "share")
     sector = claims.get("largest_sector")
     ranked = _sectors_ranked(found)
-    if sector is not None and sector.name and ranked and folded(ranked[0]) != folded(sector.name):
+    if (
+        sector is not None
+        and sector.name
+        and found.value  # unpriced: no sector has a share to be the largest
+        and ranked
+        and folded(ranked[0]) != folded(sector.name)
+    ):
         top = ranked[0]
         problem = (
             f"the summary names {sector.name} as the largest sector; in the holdings it is "

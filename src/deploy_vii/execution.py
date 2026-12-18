@@ -8,8 +8,10 @@ The journal does not invoke models, spend money, or claim analytical qualificati
 
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -39,6 +41,8 @@ from deploy_vii.contracts import (
     Text,
     View,
 )
+from deploy_vii.platform_io import locks as fcntl
+from deploy_vii.platform_io import replace as replace_file
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.prose import prose_issues
 from deploy_vii.readiness import citation_issues
@@ -51,10 +55,9 @@ from deploy_vii.registry import (
     plan,
     within_attempt_repair,
 )
-from deploy_vii.platform_io import locks as fcntl
-from deploy_vii.platform_io import replace as replace_file
 
 Validator = Callable[[Module], tuple[str, ...]]
+LOGGER = logging.getLogger(__name__)
 SCHEMA = "execution/5"
 
 
@@ -584,6 +587,10 @@ def _canonical_result(sha256: str, raw: bytes) -> Module:
     return module
 
 
+def _log_failed_cleanup(_function: object, path: str, error: BaseException) -> None:
+    LOGGER.warning("could not remove half-built execution directory %s: %s", path, error)
+
+
 class Execution:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -593,12 +600,17 @@ class Execution:
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
         directory.mkdir(parents=True, exist_ok=False)
-        (directory / "snapshots").mkdir()
-        (directory / "blobs").mkdir()
-        store = cls(directory)
-        store._write(
-            ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
-        )
+        try:  # this call made `directory`: a failed build removes only its own half-built tree
+            (directory / "snapshots").mkdir()
+            (directory / "blobs").mkdir()
+            store = cls(directory)
+            store._write(
+                ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
+            )
+        except BaseException:
+            # best-effort cleanup: a failed removal is logged; the original error is re-raised
+            shutil.rmtree(directory, onexc=_log_failed_cleanup)
+            raise
         return store
 
     @contextmanager
