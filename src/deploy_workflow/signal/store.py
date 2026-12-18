@@ -1645,17 +1645,22 @@ def _earliest_match(
     """Id of the earliest story with this link key (as a story or a folded duplicate), or, from
     another source, this title key within the window. A source never folds into itself by title,
     and a filing folds by its link only, in both directions: filings of one issuer from two filing
-    sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings."""
+    sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings. Only
+    stories of an approved source are candidates: a story folded into a paused source's story would
+    vanish from the feed with it (on resume of that source both stories show)."""
     incoming = db.execute("SELECT kind FROM sources WHERE id=?", (source_id,)).fetchone()
     if incoming is not None and incoming["kind"] == VENDOR_EMAIL:
         return None
     isolated = f"(SELECT id FROM sources WHERE kind IN ('{FILING}', '{VENDOR_EMAIL}'))"
+    approved = "(SELECT id FROM sources WHERE state = 'approved')"
     rows = db.execute(
         "SELECT id, published_at, link_key = ? AS same_link FROM stories"
-        f" WHERE link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {isolated})"
+        f" WHERE (link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {isolated}))"
+        f" AND source_id IN {approved}"
         " UNION ALL"
         " SELECT s.id, s.published_at, 1 AS same_link FROM story_duplicates d"
-        " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?",
+        " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?"
+        f" AND s.source_id IN {approved}",
         (lkey, lkey, tkey, source_id, lkey, source_id),
     ).fetchall()
     is_isolated = incoming is not None and incoming["kind"] == FILING
