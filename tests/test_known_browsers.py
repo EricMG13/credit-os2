@@ -6,7 +6,6 @@ the `devices` table, so a test fails for the stored state and not for what the m
 
 from __future__ import annotations
 
-import hashlib
 import re
 import secrets
 import sqlite3
@@ -17,23 +16,15 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from account_fixtures import make_account
+from account_fixtures import make_account, opened_store, sha, text
 
 from deploy_workflow.accounts import attempts
-from deploy_workflow.accounts.store import open_db, write_transaction
+from deploy_workflow.accounts.store import write_transaction
 
 T0 = datetime(2026, 3, 1, 10, 0, 0, tzinfo=UTC)
 US = timedelta(microseconds=1)
 MINUTE = timedelta(minutes=1)
 NOON = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
-
-
-def text(at: datetime) -> str:
-    return at.isoformat(timespec="microseconds")
-
-
-def sha(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
 
 
 @pytest.fixture
@@ -43,9 +34,7 @@ def folder(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def db(folder: Path) -> Iterator[sqlite3.Connection]:
-    conn = open_db(folder)
-    yield conn
-    conn.close()
+    yield from opened_store(folder)
 
 
 def account_id(db: sqlite3.Connection) -> int:
