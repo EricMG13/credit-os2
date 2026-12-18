@@ -52,11 +52,24 @@ def _writes(seen):
     return [s for s in seen if s.lstrip().upper().startswith(_WRITES) or "IMMEDIATE" in s]
 
 
-def _files(folder, *others):
+def _files(folder, *named):
+    """Inode and bytes of `iq.db` and each named file (which must exist), and the WAL's bytes."""
     live = folder / FILE
+    held = {}
+    for path in (live, *named):
+        assert path.exists(), path
+        held[path] = (path.stat().st_ino, path.read_bytes())
     wal = live.with_name(FILE + "-wal")
-    held = {p: p.read_bytes() for p in (live, *others) if p.exists()}
-    return held, wal.read_bytes() if wal.exists() else b""
+    return held, wal.read_bytes() if wal.exists() else None
+
+
+def _unchanged(before, after):
+    """F12: the same inode and bytes; a WAL that was absent stays absent or empty."""
+    assert after[0] == before[0]
+    if before[1] is None:
+        assert not after[1]
+    else:
+        assert after[1] == before[1]
 
 
 def test_chat_accepts_a_file_holding_another_familys_triggers(
@@ -82,6 +95,8 @@ def test_the_chat_family_is_byte_identical(chat_store):
     assert chat.sha256 == CHAT_SHA256
     assert chat.version == 1
     assert chat_store._CHAT_SCHEMA == chat.schema
+    assert chat.backup == importlib.import_module("deploy_workflow.iq.chat_backup").BACKUP
+    assert chat.sha256 == importlib.import_module("deploy_workflow.iq.chat_schema").DDL_SHA256
 
 
 def test_a_chat_file_installed_by_hand_is_accepted(folder, monkeypatch, chat_store):
@@ -94,21 +109,40 @@ def test_a_chat_file_installed_by_hand_is_accepted(folder, monkeypatch, chat_sto
         chat_store.ChatStore(folder)
     assert _writes(seen) == []
     assert not (folder / _BACKUP).exists()
-    assert _files(folder) == before
+    _unchanged(before, _files(folder))
+
+
+def _is_ensure(node, names):
+    return (isinstance(node, ast.Name) and node.id in names) or (
+        isinstance(node, ast.Attribute) and node.attr == "ensure"
+    )
 
 
 def test_only_the_chat_store_passes_copy():
-    """Exactly one `ensure` call carries `copy=`, and it is the chat store's."""
-    found = []
+    """Only the chat store reaches `ensure` with `copy=`; nothing touches `_install`."""
+    found, private = [], []
     for path in sorted(_SRC.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        rel = path.relative_to(_SRC).as_posix()
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        imports = [n for n in nodes if isinstance(n, ast.ImportFrom | ast.Import)]
+        names = {"ensure"} | {
+            a.asname for n in imports for a in n.names if a.name == "ensure" and a.asname
+        }
+        if rel != "iq/install.py":
+            private += [rel for n in nodes if isinstance(n, ast.Attribute) and n.attr == "_install"]
+            private += [
+                rel for n in imports for a in n.names if a.name.split(".")[-1] == "_install"
+            ]
+        for node in nodes:
             if not isinstance(node, ast.Call):
                 continue
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if name == "ensure" and any(k.arg == "copy" for k in node.keywords):
-                found.append(path.relative_to(_SRC).as_posix())
+            keys = [k.arg for k in node.keywords]
+            if (_is_ensure(node.func, names) and ("copy" in keys or None in keys)) or (
+                "copy" in keys and any(_is_ensure(a, names) for a in node.args)
+            ):
+                found.append(rel)
     assert found == ["iq/chat_store.py"]
+    assert private == []
 
 
 def test_chat_accepts_a_file_holding_the_real_1b_and_alerts_tables(folder, monkeypatch, chat_store):
@@ -124,6 +158,4 @@ def test_chat_accepts_a_file_holding_the_real_1b_and_alerts_tables(folder, monke
         seen = _trace(patch)
         chat_store.ChatStore(folder)
     assert _writes(seen) == []
-    after = _files(folder, folder / _BACKUP)
-    assert after[0] == before[0]
-    assert after[1] == before[1]
+    _unchanged(before, _files(folder, folder / _BACKUP))
