@@ -8,6 +8,7 @@ lookup cannot change where the request goes. A refused fetch is recorded on the 
 ``FetchRecord`` (its ``reason``); nothing is filled in and no body of a refused fetch is returned.
 """
 
+import codecs
 import hashlib
 import http.client
 import io
@@ -369,6 +370,32 @@ def _pinned_json_post_connection(target: ConnectionTarget) -> _PinnedJSONPostCon
     return _PinnedJSONPostConnection(target, tls_context())
 
 
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),  # before UTF-16 LE: its BOM starts the same two bytes
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+_CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
+
+
+def _page_text(headers: Mapping[str, str], body: bytes) -> str:
+    """The body as text: by its byte-order mark, else the Content-Type charset, else UTF-8 (the
+    order ``weblookup._decode`` reads a page in; it cannot be imported here without a cycle). An
+    unknown or non-text codec name is skipped for the next declaration."""
+    names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
+    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    if header := _CHARSET.search(content_type):
+        names.append(header.group(1))
+    for name in names:
+        try:
+            return body.decode(name, errors="replace")
+        except (LookupError, UnicodeError):
+            continue  # an unusable declaration: the next one, then UTF-8
+    return body.decode("utf-8", errors="replace")
+
+
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
     """A publication date: the body's ``Published: YYYY-MM-DD`` line, else ``Last-Modified``.
 
@@ -377,7 +404,7 @@ def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | No
     today), so it is used only when the body states no valid date. Only reported: the manifest
     row's own date decides admission (D6). An unparsable value is "not located".
     """
-    match = _PUBLISHED_LINE.search(body.decode("utf-8", errors="replace"))
+    match = _PUBLISHED_LINE.search(_page_text(headers, body))
     if match:
         try:
             return date.fromisoformat(match.group(1)), SOURCE_BODY
