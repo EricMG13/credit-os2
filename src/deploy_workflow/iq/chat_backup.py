@@ -92,6 +92,24 @@ def _require_delete(db: sqlite3.Connection, pragma: str) -> None:
         raise CopyFailed("The IQ backup must use the DELETE journal mode.")
 
 
+def _require_writable(db: sqlite3.Connection) -> None:
+    # SQLite reopens a file it cannot open O_RDWR as read-only, silently. A DELETE that matches
+    # no row changes no page and makes no journal, yet a read-only connection refuses it with
+    # SQLITE_READONLY (BEGIN IMMEDIATE and PRAGMA reads are not refused).
+    row = db.execute(
+        "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchone()
+    if row is None:
+        raise CopyFailed("The IQ backup holds no table to check.")
+    try:
+        db.execute("DELETE FROM main." + _identifier(row[0]) + " WHERE 0")
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_READONLY:
+            raise
+        raise CopyFailed("The IQ backup could not be opened for writing.") from None
+    db.rollback()
+
+
 def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
     mode = path.lstat().st_mode
     if not stat.S_ISREG(mode) or path.samefile(live):
@@ -107,6 +125,7 @@ def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
     # A read-only connection skips CHECK-constraint violations on SQLite 3.53.1; the copy
     # is checked read-write (reading only, DELETE mode leaves no sidecar), never the live file.
     with closing(_read_write(path)) as db:
+        _require_writable(db)
         if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise CopyFailed("The IQ backup failed its integrity check.")
     with closing(_readonly(path)) as db:
