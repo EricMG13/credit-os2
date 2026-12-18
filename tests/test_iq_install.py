@@ -19,6 +19,7 @@ from iq_install_fixtures import (
     OTHER_VERSION_KEY,
     PROBE_BACKUP,
     PROBE_HASH_KEY,
+    PROBE_NAMES,
     PROBE_SHA256,
     PROBE_TABLES,
     PROBE_VERSION_KEY,
@@ -187,6 +188,7 @@ def test_a_fresh_file_is_backed_up_then_installed(install, live):
         names = [n for (n,) in db.execute("SELECT name FROM sqlite_master")]
     assert [names.count(n) for n in sorted(family.names)] == [1] * len(family.names)
     assert "sqlite_autoindex_probe_items_1" in names
+    assert [names.count(n) for n in sorted(PROBE_NAMES)] == [1] * len(PROBE_NAMES)
     assert _slice_0(live) == slice_0
     if os.name != "nt":
         assert backup.stat().st_mode & 0o777 == 0o600
@@ -436,6 +438,7 @@ def test_failures_that_are_not_refusals(install, live, monkeypatch, caplog, case
     if fault:
         message = _warning_names_only_the_error(caplog, "OperationalError")
         assert message.endswith("None)")
+        assert message == "IQ probe install failed (OperationalError, None)"
         assert _digests(install, backup) == _digests(install, live)
     else:
         assert _snap(live, backup) == before
@@ -521,3 +524,174 @@ def test_the_copy_is_made_under_the_lock_before_any_statement(
         monkeypatch.setattr(install, "verified_copy", record)
         install.ensure(live.parent, family)
     assert calls == [(live,) if by_keyword else (live, PROBE_BACKUP)]
+
+
+def _between_steps(monkeypatch, hook):
+    fired, seen = [], []
+
+    class Hooked(sqlite3.Connection):
+        def execute(self, statement, *args):
+            seen.append(statement)
+            if statement == "BEGIN IMMEDIATE" and not fired:
+                fired.append(True)
+                monkeypatch.setattr(sqlite3, "connect", _REAL_CONNECT)
+                hook()
+                monkeypatch.setattr(sqlite3, "connect", hooked)
+            return super().execute(statement, *args)
+
+    def hooked(*args, **kwargs):
+        return _REAL_CONNECT(*args, factory=Hooked, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", hooked)
+    return seen
+
+
+def test_the_recheck_accepts_a_family_another_opener_installed(install, live, monkeypatch):
+    family = probe()
+    backup = live.with_name(PROBE_BACKUP)
+    copies = []
+    real = install.verified_copy
+    monkeypatch.setattr(install, "verified_copy", lambda *a: copies.append(a) or real(*a))
+    after = []
+
+    def racer():
+        install.ensure(live.parent, family)
+        after.append(_snap(live, backup))
+
+    seen = _between_steps(monkeypatch, racer)
+    install.ensure(live.parent, family)
+
+    assert len(copies) == 1
+    assert _snap(live, backup) == after[0]
+    later = seen[seen.index("BEGIN IMMEDIATE") :]
+    assert not [s for s in later if s.lstrip().upper().startswith(("CREATE", "INSERT"))]
+
+
+_RECHECK = [
+    (("INSERT INTO meta VALUES ('probe_schema_version', '2')",), "unknown_version"),
+    (("CREATE TABLE probe_items (x)",), "not_this_build"),
+    ((f"INSERT INTO meta VALUES ('probe_schema_sha256', '{PROBE_SHA256}')",), "not_this_build"),
+]
+
+
+@pytest.mark.parametrize(
+    "statements, reason", _RECHECK, ids=["unknown-version", "partial-table", "hash-only"]
+)
+def test_the_recheck_refuses_what_another_opener_left(
+    install, live, monkeypatch, statements, reason
+):
+    copies = []
+    monkeypatch.setattr(install, "verified_copy", lambda *a: copies.append(a))
+    after = []
+
+    def racer():
+        sql(live, *statements)
+        after.append(_snap(live))
+
+    _between_steps(monkeypatch, racer)
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, probe())
+
+    assert caught.value.reason == reason
+    assert copies == []
+    assert _snap(live) == after[0]
+    assert not [p for p in live.parent.iterdir() if ".before-" in p.name]
+
+
+def test_a_live_file_that_opens_read_only_is_refused_before_the_copy(
+    install, live, monkeypatch, caplog
+):
+    def read_only(target, **kwargs):
+        return _REAL_CONNECT(target.replace("mode=rw", "mode=ro"), **kwargs)
+
+    calls, before = [], _snap(live)
+    monkeypatch.setattr(sqlite3, "connect", read_only)
+    with pytest.raises(StoreError) as caught:
+        install.ensure(live.parent, probe(), copy=lambda p: calls.append(p) or p)
+
+    assert type(caught.value) is StoreError
+    assert str(caught.value) == "The IQ probe schema could not be installed."
+    assert calls == []
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ probe install failed (OperationalError, SQLITE_READONLY)"
+    ]
+    assert _snap(live) == before
+    _bare(live)
+    _lock_is_free(live)
+
+
+def test_a_step_1_error_that_is_not_an_open_error_is_a_plain_store_error(
+    install, live, monkeypatch, caplog
+):
+    with closing(_REAL_CONNECT(live, isolation_level=None)) as holder:
+        holder.execute("PRAGMA locking_mode = EXCLUSIVE")
+        holder.execute("BEGIN EXCLUSIVE")
+        holder.execute("INSERT INTO meta VALUES ('elsewhere_note', 'x')")
+        _trace(monkeypatch, timeout=0)
+        with pytest.raises(StoreError) as caught:
+            install.ensure(live.parent, probe())
+        holder.rollback()
+
+    assert type(caught.value) is StoreError
+    assert str(caught.value) == "The IQ store could not be inspected."
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ probe install failed (OperationalError, SQLITE_BUSY)"
+    ]
+    assert [p.name for p in live.parent.iterdir() if "before" in p.name] == []
+    _bare(live)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a rollback journal is left by a killed process")
+def test_a_hot_journal_is_inspected_read_only_and_left_alone(install, live):
+    sql(live, "PRAGMA journal_mode = DELETE")
+    crash = (
+        "import os, sqlite3, sys\n"
+        "db = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+        "db.execute('PRAGMA cache_size = 1')\n"
+        "db.execute('BEGIN IMMEDIATE')\n"
+        "db.execute('CREATE TABLE zz_big (x)')\n"
+        "db.executemany('INSERT INTO zz_big VALUES (randomblob(4000))', [()] * 200)\n"
+        "os._exit(0)\n"
+    )
+    subprocess.run([sys.executable, "-c", crash, str(live)], check=True)
+    journal = live.with_name(FILE + "-journal")
+    assert journal.exists() and journal.stat().st_size > 0
+    before = (live.read_bytes(), journal.read_bytes())
+
+    with pytest.raises(StoreRefused) as caught:
+        install.ensure(live.parent, probe())
+
+    assert caught.value.reason == "cannot_open"
+    assert (live.read_bytes(), journal.read_bytes()) == before
+
+
+def test_a_stale_backup_beside_a_wal_leaves_the_wal_alone(install, live):
+    _stale_backup(install, live)
+    _wal_sql(live, "INSERT INTO meta VALUES ('wal_note', 'z')")
+    backup = live.with_name(PROBE_BACKUP)
+    assert live.with_name(FILE + "-wal").stat().st_size > 0
+    before = _snap(live, backup)
+
+    with pytest.raises(StoreError) as caught:
+        install.ensure(live.parent, probe())
+
+    assert type(caught.value) is install.CopyFailed
+    assert _snap(live, backup) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege on Windows")
+def test_a_symlink_is_not_the_backup(install, live):
+    target = install.verified_copy(live, "iq.db.before-elsewhere-1")
+    backup = live.with_name(PROBE_BACKUP)
+
+    def link(path):
+        backup.symlink_to(target)
+        return backup
+
+    with pytest.raises(StoreError) as caught:
+        install.ensure(live.parent, probe(), copy=link)
+
+    assert type(caught.value) is install.CopyFailed
+    assert str(caught.value) == "The IQ backup is not the family's backup."
+    _bare(live)
+    _lock_is_free(live)
