@@ -161,13 +161,13 @@ def end(kit, db, cover_ref, when, **given):
 
 def cover_list(kit, db, when, *, actor=2):
     with write(db):
-        return kit.store.cover_inbox(db, actor_id=actor, now=when)
+        return kit.store.cover_inbox(db, actor=kit.people[actor], now=when)
 
 
 def mark_seen(kit, db, receipt_id, when, **given):
     rev, actor = given.get("rev", 1), given.get("actor", 2)
     with write(db):
-        return kit.store.cover_mark_seen(db, receipt_id, rev=rev, actor_id=actor, now=when)
+        return kit.store.cover_mark_seen(db, receipt_id, rev=rev, actor=kit.people[actor], now=when)
 
 
 def log(kit, db, when, **given):
@@ -175,7 +175,7 @@ def log(kit, db, when, **given):
     action = given.get("action", "view_thesis")
     with write(db):
         kit.store.log_access(
-            db, cover_ref, actor_id=actor, action=action, subject="thesis", now=when
+            db, cover_ref, actor=kit.people[actor], action=action, subject="thesis", now=when
         )
 
 
@@ -333,7 +333,7 @@ def test_c5_revocation_between_check_and_use(kit, recorded_db):
         end(kit, owner_side, 1, at(16, 11))
         before = snapshot(cover_side)
         with pytest.raises(kit.alerts.Missing), write(cover_side):
-            kit.store.cover_mark_seen(cover_side, 2, rev=1, actor_id=2, now=at(16, 12))
+            kit.store.cover_mark_seen(cover_side, 2, rev=1, actor=kit.people[2], now=at(16, 12))
         assert cover_list(kit, cover_side, at(16, 12)) == ()
         assert snapshot(cover_side) == before
         assert cover_side.execute(RECEIPTS).fetchall()[1] == (1, 2, "cover", 1, "new", 1)
@@ -439,9 +439,11 @@ def test_failed_log_releases_nothing(kit, recorded_db):
     before = snapshot(db)
     released = []
     with pytest.raises(sqlite3.DatabaseError, match="log refused"), write(db):
-        released.append(kit.store.cover_inbox(db, actor_id=2, now=at(16, 10)))
+        released.append(kit.store.cover_inbox(db, actor=kit.people[2], now=at(16, 10)))
     with pytest.raises(sqlite3.DatabaseError, match="log refused"), write(db):
-        released.append(kit.store.cover_mark_seen(db, 2, rev=1, actor_id=2, now=at(16, 10)))
+        released.append(
+            kit.store.cover_mark_seen(db, 2, rev=1, actor=kit.people[2], now=at(16, 10))
+        )
     assert released == []
     assert snapshot(db) == before
     assert db.execute(RECEIPTS).fetchall()[1] == (1, 2, "cover", 1, "new", 1)
@@ -511,7 +513,9 @@ def test_access_log_is_append_only_and_bound_to_the_actor(kit, recorded_db):
             log(kit, db, when, actor=actor, cover_ref=cover_ref)
     for action in ("delete_everything", "", None):
         with pytest.raises(InvalidValue) as bad, write(db):
-            kit.store.log_access(db, 1, actor_id=2, action=action, subject="x", now=at(16, 9))
+            kit.store.log_access(
+                db, 1, actor=kit.people[2], action=action, subject="x", now=at(16, 9)
+            )
         assert bad.value.field == "action"
     with pytest.raises(sqlite3.DatabaseError), write(db):
         db.execute("UPDATE cover_access SET actor_id = 3")
@@ -555,12 +559,20 @@ def test_writes_outside_a_transaction_are_refused(kit, recorded_db):
             now=at(12),
         ),
         lambda: kit.store.end_cover(db, 1, rev=1, actor=kit.people[1], now=at(12)),
-        lambda: kit.store.cover_inbox(db, actor_id=2, now=at(12)),
-        lambda: kit.store.cover_mark_seen(db, 1, rev=1, actor_id=2, now=at(12)),
+        lambda: kit.store.cover_inbox(db, actor=kit.people[2], now=at(12)),
+        lambda: kit.store.cover_mark_seen(db, 1, rev=1, actor=kit.people[2], now=at(12)),
         lambda: kit.store.log_access(
-            db, 1, actor_id=2, action="view_thesis", subject="x", now=at(12)
+            db, 1, actor=kit.people[2], action="view_thesis", subject="x", now=at(12)
         ),
     )
+    for ghost in (kit.covers.Person(2, "analyst", True), kit.covers.Person(2, "reader", False)):
+        outside += (
+            lambda ghost=ghost: kit.store.cover_inbox(db, actor=ghost, now=at(12)),
+            lambda ghost=ghost: kit.store.cover_mark_seen(db, 1, rev=1, actor=ghost, now=at(12)),
+            lambda ghost=ghost: kit.store.log_access(
+                db, 1, actor=ghost, action="view_thesis", subject="x", now=at(12)
+            ),
+        )
     for call in outside:
         with pytest.raises(InvalidValue) as refused:
             call()
@@ -575,25 +587,31 @@ def test_naive_times_floats_and_bool_revs_are_refused_at_the_store(kit, recorded
     name_cover(kit, db)
     raise_alert(kit, db, monitor, at(16, 9))
     naive = datetime(2026, 12, 16, 10)
+    disabled = kit.covers.Person(2, "analyst", True)
     before = snapshot(db)
     for call in (
+        lambda: kit.store.cover_mark_seen(db, 2, rev=True, actor=disabled, now=at(17)),
         lambda: add_cover(kit, db, now=naive),
         lambda: add_cover(kit, db, starts=naive),
         lambda: kit.store.end_cover(db, 1, rev=True, actor=kit.people[1], now=at(17)),
         lambda: kit.store.end_cover(db, 1, rev=1, actor=kit.people[1], now=naive),
         lambda: kit.store.end_cover(db, 1, rev=1, actor=object(), now=at(17)),
-        lambda: kit.store.cover_inbox(db, actor_id=2, now=naive),
-        lambda: kit.store.cover_inbox(db, actor_id=True, now=at(17)),
-        lambda: kit.store.cover_mark_seen(db, 2, rev=1.0, actor_id=2, now=at(17)),
-        lambda: kit.store.cover_mark_seen(db, 2, rev=True, actor_id=2, now=at(17)),
-        lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor_id=2, now=naive),
-        lambda: kit.store.cover_mark_seen(db, 0, rev=1, actor_id=2, now=at(17)),
+        lambda: kit.store.cover_inbox(db, actor=kit.people[2], now=naive),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=1.0, actor=kit.people[2], now=at(17)),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=True, actor=kit.people[2], now=at(17)),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor=kit.people[2], now=naive),
+        lambda: kit.store.cover_mark_seen(db, 0, rev=1, actor=kit.people[2], now=at(17)),
         lambda: kit.store.log_access(
-            db, 1, actor_id=2, action="view_thesis", subject="", now=at(17)
+            db, 1, actor=kit.people[2], action="view_thesis", subject="", now=at(17)
         ),
     ):
         with pytest.raises(InvalidValue), write(db):
             call()
+    assert snapshot(db) == before
+    for ghost in (disabled, kit.covers.Person(2, "reader", False)):
+        with pytest.raises(InvalidValue) as malformed, write(db):
+            kit.store.cover_mark_seen(db, 2, rev=True, actor=ghost, now=at(17))
+        assert malformed.value.field == "rev"
     assert snapshot(db) == before
 
 
@@ -647,4 +665,179 @@ def test_account_ids_above_the_database_range_are_invalid_values(kit, recorded_d
     with pytest.raises(InvalidValue) as ended, write(db):
         kit.store.end_cover(db, 1, rev=1, actor=giant, now=at(17))
     assert ended.value.field == "people"
+    assert snapshot(db) == before
+
+
+def change_account(kit, ident, **given):
+    """The account snapshot a later call is handed: the same account, one field changed."""
+    old = kit.people[ident]
+    kit.people[ident] = kit.covers.Person(
+        ident, given.get("profile_type", old.profile_type), given.get("disabled", old.disabled)
+    )
+
+
+def plain_missing(kit, call):
+    """A refusal is the bare `Missing` an unknown row gives: same type, no args, no text."""
+    with pytest.raises(kit.alerts.Missing) as refused:
+        call()
+    assert type(refused.value) is kit.alerts.Missing
+    assert refused.value.args == ()
+    assert str(refused.value) == str(kit.alerts.Missing())
+
+
+def refused_calls(kit, db, when, rev=1):
+    """The four cover reads, each in its own transaction, with the account now in `kit.people`."""
+    assert cover_list(kit, db, when) == ()
+    plain_missing(kit, lambda: mark_seen(kit, db, 2, when, rev=rev))
+    plain_missing(kit, lambda: mark_seen(kit, db, 2, when, rev=7))
+    plain_missing(kit, lambda: log(kit, db, when))
+
+
+def held_state(db):
+    return (snapshot(db), db.execute(RECEIPTS).fetchall(), db.execute(ACCESS).fetchall())
+
+
+def test_c10_disabled_cover_reads_nothing(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    alert = raise_alert(kit, db, monitor, at(16, 9))
+    change_account(kit, 2, disabled=True)
+    before = held_state(db)
+    refused_calls(kit, db, at(16, 13))
+    assert held_state(db) == before
+    assert db.execute(RECEIPTS).fetchall() == [
+        (1, 1, "owner", None, "new", 1),
+        (1, 2, "cover", 1, "new", 1),
+    ]
+    assert db.execute("SELECT state, rev FROM covers").fetchall() == [("active", 1)]
+    assert db.execute(ACCESS).fetchall() == []
+    (entry,) = kit.store.return_list(db, 1)
+    assert entry.alerts == ((alert, owner_receipt(kit, 1, 1), cover_receipt(kit, 2, 1, 1)),)
+    assert entry.access == ()
+
+
+def test_c11_cover_role_is_checked_at_each_call(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    alert = raise_alert(kit, db, monitor, at(16, 9))
+    change_account(kit, 2, profile_type="reader")
+    before = held_state(db)
+    refused_calls(kit, db, at(16, 13))
+    assert held_state(db) == before
+    assert db.execute(ACCESS).fetchall() == []
+    change_account(kit, 2, profile_type="admin")
+    assert cover_list(kit, db, at(16, 13)) == ((alert, cover_receipt(kit, 2, 1, 1)),)
+    assert db.execute(ACCESS).fetchall() == [
+        (1, 2, "list_alerts", "alerts", at(16, 13).isoformat())
+    ]
+    assert db.execute(RECEIPTS).fetchall()[0] == (1, 1, "owner", None, "new", 1)
+    assert db.execute(RECEIPTS).fetchall()[1] == (1, 2, "cover", 1, "new", 1)
+
+
+def test_c12_cover_enabled_again_reads_everything_held(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    first = raise_alert(kit, db, monitor, at(16, 9))
+    change_account(kit, 2, disabled=True)
+    refused_calls(kit, db, at(16, 13))
+    second = raise_alert(kit, db, monitor, at(17, 9))
+    assert db.execute(BY_ALERT, (second.id,)).fetchall() == [(1, "owner"), (2, "cover")]
+    change_account(kit, 2, disabled=False)
+    assert cover_list(kit, db, at(17, 13)) == (
+        (second, cover_receipt(kit, 4, 2, 1)),
+        (first, cover_receipt(kit, 2, 1, 1)),
+    )
+    assert db.execute(ACCESS).fetchall() == [
+        (1, 2, "list_alerts", "alerts", at(17, 13).isoformat())
+    ]
+    seen = mark_seen(kit, db, 2, at(17, 13, 5))
+    assert seen == cover_receipt(kit, 2, 1, 1, state="seen", rev=2, seen_at=at(17, 13, 5))
+    assert db.execute(ACCESS).fetchall()[-1] == (
+        1,
+        2,
+        "mark_seen",
+        f"alert:{first.id}",
+        at(17, 13, 5).isoformat(),
+    )
+    owner_rows = [row for row in db.execute(RECEIPTS).fetchall() if row[2] == "owner"]
+    assert owner_rows == [(1, 1, "owner", None, "new", 1), (2, 1, "owner", None, "new", 1)]
+
+
+def cover_reads(kit, db, actor, when):
+    """The three cover reads as calls, the third with a stale and the second with a fresh rev."""
+    return (
+        lambda: kit.store.cover_inbox(db, actor=actor, now=when),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=1, actor=actor, now=when),
+        lambda: kit.store.cover_mark_seen(db, 2, rev=7, actor=actor, now=when),
+        lambda: kit.store.log_access(
+            db, 1, actor=actor, action="view_thesis", subject="thesis", now=when
+        ),
+    )
+
+
+def statements_run(kit, db, call):
+    """Run `call` in a transaction opened first, tracing every statement, then roll back."""
+    db.execute("BEGIN IMMEDIATE")
+    seen = []
+    db.set_trace_callback(seen.append)
+    try:
+        call()
+    except kit.alerts.Missing:
+        pass
+    finally:
+        db.set_trace_callback(None)
+        db.rollback()
+    return seen
+
+
+def test_refused_cover_runs_no_statement_on_iq_db(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    raise_alert(kit, db, monitor, at(16, 9))
+    when = at(16, 13)
+    for ident, given in ((2, {"disabled": True}), (2, {"profile_type": "reader"})):
+        change_account(kit, ident, **given)
+        calls = cover_reads(kit, db, kit.people[ident], when)
+        for call in calls:
+            assert statements_run(kit, db, call) == []
+        kit.people[ident] = kit.covers.Person(ident, "analyst", False)
+
+
+def test_account_check_comes_before_the_revision(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    raise_alert(kit, db, monitor, at(16, 9))
+    change_account(kit, 2, disabled=True)
+    with pytest.raises(kit.alerts.Missing):
+        mark_seen(kit, db, 2, at(16, 10), rev=7)
+    change_account(kit, 2, disabled=False)
+    with pytest.raises(kit.alerts.RevisionConflict) as conflict:
+        mark_seen(kit, db, 2, at(16, 10), rev=7)
+    assert (conflict.value.id, conflict.value.rev, conflict.value.state) == (2, 1, "new")
+
+
+def test_malformed_actor_is_an_invalid_value(kit, recorded_db):
+    db, _ = recorded_db
+    monitor = add_monitor(kit, db)
+    name_cover(kit, db)
+    raise_alert(kit, db, monitor, at(16, 9))
+    person = kit.covers.Person
+    bad = (
+        object(),
+        person(2, "owner", False),
+        person(True, "analyst", False),
+        person(2, "analyst", 0),
+    )
+    before = snapshot(db)
+    for actor in bad:
+        calls = cover_reads(kit, db, actor, at(16, 10))
+        for call in calls:
+            with pytest.raises(InvalidValue) as refused, write(db):
+                call()
+            assert refused.value.field == "people"
     assert snapshot(db) == before

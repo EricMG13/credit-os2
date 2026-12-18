@@ -12,6 +12,7 @@ from typing import Literal
 from deploy_workflow.iq import values
 
 _PROFILES = ("reader", "analyst", "admin")
+COVER_ROLES = ("analyst", "admin")
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,12 @@ def valid_person(person: object) -> Person:
     if not isinstance(person.disabled, bool):
         raise values.InvalidValue("people")
     return person
+
+
+def can_cover(person: Person) -> bool:
+    """Whether the account may act as a cover now: enabled, and an analyst or admin (D1420)."""
+    valid_person(person)
+    return not person.disabled and person.profile_type in COVER_ROLES
 
 
 def valid_request(new: NewCover) -> tuple[datetime, datetime]:
