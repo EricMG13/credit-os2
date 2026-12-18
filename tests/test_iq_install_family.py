@@ -270,7 +270,7 @@ def test_another_family_beside_the_probe_is_out_of_scope(install, live):
     ("first", "statements", "reason"), [p for p in _REFUSALS if p.id.startswith("INK-11")]
 )
 def test_a_meta_trigger_or_a_view_is_refused(install, live, first, statements, reason):
-    # The trigger goes in after the install on the "after" cases, so the hand-install never fires it.
+    # On the "after" cases the trigger goes in after the install, so the install never fires it.
     _plant(live, first, statements)
 
     assert _refusal(install, live) == reason
