@@ -279,6 +279,10 @@ def from_handoff(text: str) -> Score | Refused:
     try:
         found = inputs(text)
         _check_counts(found)
+        if found[GATE_ROW].strip().casefold() not in SOURCE_GATE:
+            raise Unreadable(
+                f"{GATE_ROW} must be one of {sorted(SOURCE_GATE)}, got {found[GATE_ROW]!r}"
+            )
         n = {name: int(found[name]) for name in COUNT_ROWS}
         return score(
             {name: n[name] for name in LINEAGE_ROWS},
