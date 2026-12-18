@@ -327,7 +327,7 @@ TABLES: Mapping[str, str] = {
 DDL: tuple[str, ...] = tuple(
     statement for statements in _STATEMENTS.values() for statement in statements
 )
-FAMILY = install.Family(name="iq1b", version=1, ddl=DDL)
+FAMILY: install.Family = install.Family(name="iq1b", version=1, ddl=DDL)
 
 
 def create_all(db: sqlite3.Connection) -> None:

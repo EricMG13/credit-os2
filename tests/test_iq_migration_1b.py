@@ -120,7 +120,7 @@ def _held(folder: Path, *named: str) -> dict:
     for path in (folder / FILE, *(folder / name for name in named)):
         held[path.name] = (path.stat().st_ino, path.read_bytes())
     wal = folder / f"{FILE}-wal"
-    held["wal"] = wal.read_bytes() if wal.exists() else b""
+    held["wal"] = wal.read_bytes() if wal.exists() else None
     held["backups"] = sorted(
         entry.name
         for entry in folder.iterdir()
@@ -146,13 +146,21 @@ def _trace(monkeypatch) -> list[str]:
 
 
 def _refused(folder: Path, reason: str) -> None:
-    before = _held(folder)
+    existing = sorted(
+        entry.name for entry in folder.iterdir() if entry.name.startswith(f"{FILE}.before-iq1b-")
+    )
+    before = _held(folder, *existing)
     with pytest.raises(StoreRefused) as caught:
         _install(folder)
     assert caught.value.reason == reason
-    after = _held(folder)
+    after = _held(folder, *existing)
     assert after[FILE] == before[FILE]
-    assert after["wal"] in (before["wal"], b"")
+    for name in existing:
+        assert after[name] == before[name]
+    if before["wal"] is None:
+        assert after["wal"] in (None, b"")
+    else:
+        assert after["wal"] == before["wal"]
     assert after["backups"] == before["backups"]
 
 
@@ -372,14 +380,18 @@ def _copy_refused(tmp_path, monkeypatch) -> None:
     folder = _fresh(tmp_path, "two")
     live = folder / FILE
 
+    raised = install.CopyFailed("the copy failed")
+
     def refusing(path, name):
-        raise install.CopyFailed("the copy failed")
+        raise raised
 
     monkeypatch.setattr(install, "verified_copy", refusing)
-    with pytest.raises(install.CopyFailed):
+    with pytest.raises(install.CopyFailed) as caught:
         _install(folder)
+    assert caught.value is raised
     assert _in_eight(live) == {}
     assert VERSION_KEY not in _meta(live)
+    assert HASH_KEY not in _meta(live)
     with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
         other.execute("ROLLBACK")
