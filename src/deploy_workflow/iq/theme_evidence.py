@@ -1,0 +1,228 @@
+"""Evaluate a theme sheet's claims per issuer and apply D1228 to a theme sign-off.
+
+Pure functions over slice 2's claim types (plan Task 15, PD-5, PD-20 to PD-24). Nothing
+here parses a period, a value or a name, and nothing logs or puts a claim's text, an
+issuer name or a key in an exception message.
+"""
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from deploy_workflow.iq import claims, theme_sheet
+
+CLAIM_REFUSALS = (
+    "claim_repeated",
+    "claim_issuer_unknown",
+    "claim_issuer_differs",
+    "claim_field_invalid",
+)
+KIND_NOT_STATED = "not stated"
+_DIGEST_VERSION = "theme-1"
+
+
+@dataclass(frozen=True)
+class ThemeClaim:
+    claim: claims.Claim
+    issuer_key: str
+    metric: str | None
+    period_kind: str | None
+    period_end: date | None
+
+
+@dataclass(frozen=True)
+class Keyed:
+    issuer: str
+    metric: str
+    period: str
+    unit: str
+    value: str
+    status: str
+
+
+@dataclass(frozen=True)
+class IssuerPart:
+    key: str
+    sheet: claims.Sheet
+    inventory: tuple[claims.Evaluated, ...]
+    stated: tuple[ThemeClaim, ...]
+
+
+@dataclass(frozen=True)
+class ThemeEvaluated:
+    parts: tuple[IssuerPart, ...]
+    evidence: tuple[theme_sheet.Evidence, ...]
+
+
+class ClaimSetRefused(Exception):
+    """A claim set was refused; `str()` holds the code only."""
+
+    def __init__(self, code: str, keys: tuple[str, ...]) -> None:
+        super().__init__(code)
+        self.code = code
+        self.keys = keys
+
+
+def _is_two_periods(claim: claims.Claim) -> bool:
+    return isinstance(claim, claims.Derived) and len(claim.periods) > 1
+
+
+def _field_invalid(row: ThemeClaim) -> bool:
+    claim = row.claim
+    if not isinstance(claim, claims.Sourced | claims.Derived | claims.Accepted):
+        return True  # refused here so no slice 2 call ever sees an unsupported claim type
+    if row.period_kind is not None and row.period_kind not in theme_sheet.PERIOD_KINDS:
+        return True
+    if row.period_end is not None and type(row.period_end) is not date:
+        return True
+    stated_period = row.period_kind is not None or row.period_end is not None
+    if stated_period and (isinstance(claim, claims.Accepted) or _is_two_periods(claim)):
+        return True
+    # An accepted claim has no metric of its own, so a non-empty metric is stated (PD-22,
+    # S3C-4); no other claim states one.
+    if isinstance(claim, claims.Accepted):
+        return not row.metric
+    return row.metric is not None
+
+
+def _issuer_differs(row: ThemeClaim, recorded: str) -> bool:
+    claim = row.claim
+    return not isinstance(claim, claims.Accepted) and claim.issuer != recorded
+
+
+def validate(rows: Sequence[ThemeClaim], names: Sequence[theme_sheet.Name]) -> None:
+    """Refuse the whole claim set, with every claim id at fault, in PD-21's order."""
+    recorded: dict[str, str] = {}
+    for name in names:
+        recorded.setdefault(name.key, name.name)
+    seen: set[str] = set()
+    repeated: set[str] = set()
+    for row in rows:
+        (repeated if row.claim.id in seen else seen).add(row.claim.id)
+    unknown = [row for row in rows if row.issuer_key not in recorded]
+    known = [row for row in rows if row.issuer_key in recorded]
+    faults = (
+        ("claim_repeated", repeated),
+        ("claim_issuer_unknown", {row.claim.id for row in unknown}),
+        ("claim_field_invalid", {row.claim.id for row in known if _field_invalid(row)}),
+        (
+            "claim_issuer_differs",
+            {row.claim.id for row in known if _issuer_differs(row, recorded[row.issuer_key])},
+        ),
+    )
+    for code, ids in faults:
+        if ids:
+            raise ClaimSetRefused(code, tuple(sorted(ids)))
+
+
+def _keyed(row: ThemeClaim, status: str) -> Keyed:
+    claim = row.claim
+    key = row.issuer_key
+    if isinstance(claim, claims.Sourced):
+        return Keyed(key, claim.metric, claim.period, claim.unit, claim.value, status)
+    if isinstance(claim, claims.Derived):
+        return Keyed(key, claim.metric, "; ".join(claim.periods), claim.unit, claim.result, status)
+    if isinstance(claim, claims.Accepted):
+        return Keyed(key, row.metric or "", "", "", "", status)
+    raise ValueError("Unsupported claim type")
+
+
+def _evidence_kind(row: ThemeClaim) -> str:
+    if _is_two_periods(row.claim):
+        return theme_sheet.TWO_PERIODS
+    return KIND_NOT_STATED if row.period_kind is None else row.period_kind
+
+
+def evaluate_theme(  # noqa: PLR0913 - signature fixed by plan Task 15
+    rows: Sequence[ThemeClaim],
+    names: Sequence[theme_sheet.Name],
+    pins: Mapping[str, claims.PinnedRun],
+    policy: claims.Policy,
+    signer_id: int,
+    resolver: claims.RowResolver,
+) -> ThemeEvaluated:
+    """Evaluate each issuer's claims in its own slice 2 sub-sheet (PD-20)."""
+    validate(rows, names)
+    parts: list[IssuerPart] = []
+    evidence: list[theme_sheet.Evidence] = []
+    done: set[str] = set()
+    for name in names:
+        if name.key in done:  # a repeated name is `build`'s refusal, not evaluated twice
+            continue
+        done.add(name.key)
+        stated = tuple(row for row in rows if row.issuer_key == name.key)
+        sub_sheet = claims.Sheet(
+            pinned=pins.get(name.key),
+            wording=(),
+            claims=tuple(row.claim for row in stated),
+            judgement="",
+        )
+        inventory = claims.evaluate(sub_sheet, policy, signer_id, resolver)
+        parts.append(IssuerPart(name.key, sub_sheet, inventory, stated))
+        evidence.extend(
+            theme_sheet.Evidence(
+                item.claim.id, _keyed(row, item.status), _evidence_kind(row), row.period_end
+            )
+            for row, item in zip(stated, inventory, strict=True)
+        )
+    return ThemeEvaluated(tuple(parts), tuple(evidence))
+
+
+def _iso(value: date | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def theme_content_digest(
+    sheet: theme_sheet.Sheet, order: Sequence[str], evaluated: ThemeEvaluated
+) -> str:
+    """Hash PD-20's canonical body; slice 2's own digest is called once per issuer."""
+    stated = {row.claim.id: row for part in evaluated.parts for row in part.stated}
+    ranked_keys = tuple(row.name.key for row in sheet.ranked)
+    if ranked_keys != tuple(order):
+        raise ValueError("Order does not match the sheet's ranked rows")
+    body: dict[str, object] = {
+        "v": _DIGEST_VERSION,
+        "criteria": [
+            [item.metric, item.unit, item.period_kind, item.direction] for item in sheet.criteria
+        ],
+        "quarter": [sheet.quarter.year, sheet.quarter.quarter],
+        "order": list(order),
+        "ranked": [
+            [row.name.key, row.name.name, [item.claim_id for item in row.evidence]]
+            for row in sheet.ranked
+        ],
+        "unranked": [
+            [row.name.key, row.name.name, [[item.criterion, item.code] for item in row.reasons]]
+            for row in sheet.unranked
+        ],
+        "inventory": [
+            [
+                item.claim_id,
+                item.claim.issuer,
+                stated[item.claim_id].period_kind,  # PD-20: the stated kind, not the evidence's
+                _iso(stated[item.claim_id].period_end),
+                item.claim.status,
+            ]
+            for item in sheet.inventory
+        ],
+        "issuers": [
+            {
+                "key": part.key,
+                "digest": claims.content_digest(part.sheet, part.inventory),
+                "stated": [
+                    [
+                        row.claim.id,
+                        row.metric,
+                        row.period_kind,
+                        _iso(row.period_end),
+                    ]
+                    for row in part.stated
+                ],
+            }
+            for part in evaluated.parts
+        ],
+    }
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
