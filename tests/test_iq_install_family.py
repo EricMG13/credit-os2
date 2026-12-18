@@ -179,6 +179,7 @@ _BUILDS = {
     "if-not-exists": lambda: ("CREATE TABLE IF NOT EXISTS probe_a (x)",),
     "main-schema": lambda: ("CREATE TABLE main.probe_a (x)",),
     "double-space": lambda: ("CREATE TABLE  probe_a (x)",),
+    "leading-space": lambda: ("\n    CREATE TABLE probe_a (x)",),
     "comment-text": lambda: ("CREATE TABLE probe_t (x TEXT -- stored AS VALUES\n)",),
 }
 
@@ -376,7 +377,6 @@ def test_the_check_writes_nothing(install, live, case, wal):
 @pytest.mark.parametrize("first", [False, True], ids=["absent", "installed"])
 def test_the_check_writes_nothing_when_it_accepts(install, live, first, wal):
     _plant(live, first, [])
-
     _check_writes_nothing(install, live, wal, first)
 
 
