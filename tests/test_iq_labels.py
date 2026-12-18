@@ -258,7 +258,7 @@ def test_an_unrecognised_label_is_released_on_a_private_session(store, label):
 def test_another_messages_hold_is_refused(store):
     with store.write() as db:
         session_id, message_id, _ = _started(db)
-        _, _, foreign = _started(db, session=chat.session(db, session_id))
+        _, _, foreign = _started(db)
         before = _rows(db)
         with pytest.raises(chat.Missing, match=r"^The hold does not belong to the message\.$"):
             release(db, session_id, message_id, Labelled("Example P", "public"), foreign)
