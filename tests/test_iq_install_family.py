@@ -72,6 +72,32 @@ _INK_3 = [
         ["CREATE TRIGGER probe_items_extra AFTER INSERT ON probe_items BEGIN SELECT 1; END"],
         "not_this_build",
     ),
+    (
+        "h",
+        False,
+        ["CREATE TABLE elsewhere (x)", "CREATE INDEX probe_notes_by_item ON elsewhere(x)"],
+        "not_this_build",
+    ),
+    (
+        "i",
+        False,
+        ["CREATE TABLE elsewhere (x)", "CREATE INDEX PROBE_NOTES_BY_ITEM ON elsewhere(x)"],
+        "not_this_build",
+    ),
+    (
+        "j",
+        True,
+        ["CREATE TRIGGER probe_extra AFTER INSERT ON PROBE_ITEMS BEGIN SELECT 1; END"],
+        "not_this_build",
+    ),
+    ("k", True, [f"DELETE FROM meta WHERE key = '{PROBE_VERSION_KEY}'"], "not_this_build"),
+    (
+        "l",
+        False,
+        [f"INSERT INTO meta VALUES ('{PROBE_HASH_KEY}', '{PROBE_SHA256}')"],
+        "not_this_build",
+    ),
+    ("m", True, ["ALTER TABLE probe_notes ADD COLUMN extra TEXT"], "not_this_build"),
 ]
 _INK_4 = [
     (
@@ -87,6 +113,15 @@ _INK_4 = [
         "unknown_version",
     ),
     ("c", False, [f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '2')"], "unknown_version"),
+    (
+        "d",
+        False,
+        [
+            "UPDATE meta SET value = 'other-hash' WHERE key = 'schema_hash'",
+            f"INSERT INTO meta VALUES ('{PROBE_VERSION_KEY}', '2')",
+        ],
+        "not_this_build",
+    ),
 ]
 _INK_5 = [
     (
@@ -100,12 +135,21 @@ _INK_5 = [
 _META_TRIGGER = (
     "CREATE TRIGGER meta_watch AFTER INSERT ON meta BEGIN UPDATE inputs SET rev = rev + 1; END"
 )
+_META_TRIGGER_UPPER = _META_TRIGGER.replace("ON meta", "ON META")
 _VIEW = "CREATE VIEW inputs_view AS SELECT id FROM inputs"
+_UPPER_TYPE = (
+    "PRAGMA writable_schema = ON",
+    "UPDATE sqlite_master SET type = upper(type) WHERE name IN ('meta_watch', 'inputs_view')",
+)
 _INK_11 = [
     ("a", False, [_META_TRIGGER], "not_this_build"),
     ("b", True, [_META_TRIGGER], "not_this_build"),
     ("c", False, [_VIEW], "not_this_build"),
     ("d", True, [_VIEW], "not_this_build"),
+    ("e", False, [_META_TRIGGER_UPPER], "not_this_build"),
+    ("f", True, [_META_TRIGGER_UPPER], "not_this_build"),
+    ("g", False, [_META_TRIGGER, *_UPPER_TYPE], "not_this_build"),
+    ("h", True, [_VIEW, *_UPPER_TYPE], "not_this_build"),
 ]
 _REFUSALS = [
     pytest.param(first, statements, reason, id=f"{row}-{case}")
@@ -149,6 +193,23 @@ _UNBUILDABLE = [
         id="index-on-a-foreign-table",
     ),
     pytest.param("probe", 1, ("CREATE INDEX probe_i ON probe_a(x)",), id="index-and-no-table"),
+    pytest.param("probe", 1, ("CREATE TABLE temp.probe_x (a)",), id="temp-table"),
+    pytest.param(
+        "probe",
+        1,
+        (
+            "CREATE TABLE probe_a (x)",
+            "CREATE TRIGGER temp.probe_t AFTER INSERT ON probe_a BEGIN SELECT 1; END",
+        ),
+        id="temp-trigger",
+    ),
+    pytest.param(
+        "probe",
+        1,
+        ("CREATE TABLE probe_a (x)", "CREATE TABLE IF NOT EXISTS probe_a (x)"),
+        id="duplicate-if-not-exists",
+    ),
+    pytest.param("probe", 1, ("CREATE TABLE probe_y AS SELECT 1",), id="table-as-select"),
     pytest.param("probe", 1, ("CREATE TABLE Probe_Items (x)",), id="upper-case-table"),
     pytest.param("probe", 1, ("CREATE TABLE inputs (x)",), id="slice-0-table-name"),
     pytest.param(
@@ -242,16 +303,36 @@ _EXTRAS = (
 )
 
 
+def _extras(path):
+    with closing(sqlite3.connect(path)) as db:
+        objects = db.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master"
+            " WHERE name LIKE 'elsewhere%' OR name = 'inputs_watch' ORDER BY name"
+        ).fetchall()
+        keys = db.execute(
+            "SELECT key, value FROM meta WHERE key IN ('elsewhere_schema_version', 'probe_unkeyed')"
+            " ORDER BY key"
+        ).fetchall()
+    assert len(objects) == 4
+    assert len(keys) == 2
+    return objects, keys
+
+
 def test_unknown_extras_never_refuse(install, live, tmp_path_factory):
     sql(live, *_EXTRAS)
+    extras = _extras(live)
     assert _check(install, live, probe()) is False
+    assert _extras(live) == extras
     hand_install_probe(live)
     assert _check(install, live, probe()) is True
+    assert _extras(live) == extras
 
     after = make_slice_0(tmp_path_factory.mktemp("after"))
     hand_install_probe(after)
     sql(after, *_EXTRAS)
+    assert _extras(after) == extras
     assert _check(install, after, probe()) is True
+    assert _extras(after) == extras
     with closing(sqlite3.connect(after)) as db:
         keys = dict(db.execute("SELECT key, value FROM meta WHERE key LIKE '%_schema_version'"))
         assert keys["elsewhere_schema_version"] == "9"
@@ -276,18 +357,61 @@ def test_a_meta_trigger_or_a_view_is_refused(install, live, first, statements, r
     assert _refusal(install, live) == reason
 
 
-@pytest.mark.parametrize(("first", "statements", "reason"), _REFUSALS)
-def test_the_check_writes_nothing(install, live, first, statements, reason):
-    _plant(live, first, statements)
-    before = live.read_bytes()
+def _files(live):
+    return {
+        end: (path.stat().st_ino, path.read_bytes()) if path.exists() else None
+        for end in ("", "-wal")
+        for path in [live.with_name(live.name + end)]
+    }
+
+
+def _wal_write(live):
+    with closing(sqlite3.connect(live)) as db:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        with db:
+            db.execute("INSERT INTO meta VALUES ('elsewhere_wal_note', 'x')")
+
+
+def _check_writes_nothing(install, live, wal, expected):
+    if wal:
+        _wal_write(live)
+    before = _files(live)
+    assert (before["-wal"] is not None) == wal
 
     with install.connect(live, preserve_wal=True) as db, db:
         db.execute("BEGIN")
-        with pytest.raises(StoreRefused):
-            install.installed(db, live, probe())
+        if isinstance(expected, bool):
+            assert install.installed(db, live, probe()) is expected
+        else:
+            with pytest.raises(StoreRefused):
+                install.installed(db, live, probe())
         assert db.total_changes == 0
 
-    assert live.read_bytes() == before
+    after = _files(live)
+    assert after[""] == before[""]
+    if wal:
+        assert after["-wal"] == before["-wal"]
+    else:
+        assert after["-wal"] is None or after["-wal"][1] == b""
+    with closing(sqlite3.connect(live, timeout=0, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("ROLLBACK")
+
+
+@pytest.mark.parametrize("wal", [False, True], ids=["no-wal", "wal"])
+@pytest.mark.parametrize(("first", "statements", "reason"), _REFUSALS)
+def test_the_check_writes_nothing(install, live, first, statements, reason, wal):
+    _plant(live, first, statements)
+
+    _check_writes_nothing(install, live, wal, reason)
+
+
+@pytest.mark.parametrize("wal", [False, True], ids=["no-wal", "wal"])
+@pytest.mark.parametrize("first", [False, True], ids=["absent", "installed"])
+def test_the_check_writes_nothing_when_it_accepts(install, live, first, wal):
+    _plant(live, first, [])
+
+    _check_writes_nothing(install, live, wal, first)
 
 
 def test_no_slice_0_store_is_refused(install, tmp_path, monkeypatch):
@@ -306,6 +430,12 @@ def test_no_slice_0_store_is_refused(install, tmp_path, monkeypatch):
     before = path.read_bytes()
     assert _refusal(install, path) == "not_this_build"
     assert path.read_bytes() == before
+    path.unlink()
+
+    path.write_bytes(b"")
+    path.chmod(0o600)
+    assert _refusal(install, path) == "not_this_build"
+    assert path.read_bytes() == b""
     path.unlink()
 
     slice_0 = make_slice_0(tmp_path)
@@ -334,3 +464,32 @@ def test_connect_refuses_what_the_chat_store_refuses(install, live, tmp_path):
     with install.connect(live, mode="ro") as db:
         assert isinstance(db.execute("SELECT key FROM meta").fetchone(), sqlite3.Row)
         assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
+def _file_at_644(live):
+    live.chmod(0o644)
+    return live
+
+
+def _folder_at_750(live):
+    live.parent.chmod(0o750)
+    return live
+
+
+def _folder_symlink(live):
+    link = live.parent.with_name(live.parent.name + "-link")
+    link.symlink_to(live.parent)
+    return link / FILE
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes and symlinks")
+@pytest.mark.parametrize("break_privacy", [_file_at_644, _folder_at_750, _folder_symlink])
+def test_connect_refuses_what_is_not_private(install, live, break_privacy):
+    path = break_privacy(live)
+    listing = sorted(os.listdir(live.parent))
+
+    with pytest.raises(StoreRefused) as caught, install.connect(path):
+        pass
+
+    assert caught.value.reason == "not_private"
+    assert sorted(os.listdir(live.parent)) == listing
