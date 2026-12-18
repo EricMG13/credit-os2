@@ -19,17 +19,17 @@ from typing import Any, Final, Literal, Protocol, cast
 from deploy_workflow.model import adapter, pricing
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot_adapter import (
+    _FORCE_S,
+    _JOIN_S,
+    _STOP_S,
     ClientOptions,
     SessionLike,
     ToolDef,
     _attempt,
     _default_price_problem,
-    _FORCE_S,
-    _JOIN_S,
     _positive_limit,
     _SdkClient,
     _seat_catalogue,
-    _STOP_S,
     reject_permission,
     runtime_environment,
 )
@@ -289,7 +289,7 @@ class _SdkIqClient:
             await self._sdk.start()
         except (RuntimeUnavailable, SeatUnavailable, SessionNotFound):
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 -- fail closed: RuntimeDied, no raw text
             # The SDK also flattens process loss into RuntimeError with raw stderr in it.
             raise RuntimeDied("The IQ runtime could not start.") from None
         self._require_active()

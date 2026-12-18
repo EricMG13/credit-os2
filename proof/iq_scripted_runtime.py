@@ -191,9 +191,13 @@ class ScriptedSession:
         return unsubscribe
 
     def _emit(self, kind: str, /, *, agent: str | None = None, **data: Any) -> None:
-        wire: dict[str, Any] = dict(
-            id=str(uuid4()), timestamp=TIMESTAMP.isoformat(), parentId=None, type=kind, data=data
-        )
+        wire: dict[str, Any] = {
+            "id": str(uuid4()),
+            "timestamp": TIMESTAMP.isoformat(),
+            "parentId": None,
+            "type": kind,
+            "data": data,
+        }
         if agent is not None:
             wire["agentId"] = agent
         event = SessionEvent.from_dict(wire)
@@ -236,7 +240,7 @@ class ScriptedSession:
         if any(isinstance(step, Dies) for step in script.steps):
             try:
                 await playback
-            except Exception:
+            except Exception:  # noqa: BLE001 -- fail closed: RuntimeDied, no raw text
                 raise RuntimeDied("The scripted runtime connection closed.") from None
         return message_id
 
@@ -274,7 +278,7 @@ class ScriptedSession:
             try:
                 self._emit("abort", reason="user_initiated")
                 self._emit("session.idle")
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 -- fail closed: playback failure path
                 self._playback_failure(error)
 
     async def _call(self, step: ToolStep, turn: str | None) -> None:
@@ -283,9 +287,9 @@ class ScriptedSession:
                 for call in step.calls:
                     group.create_task(self._call(call, turn))
             return
-        args = {"arguments": step.arguments} if isinstance(step, Call) else {}
+        args: dict[str, Any] = {"arguments": step.arguments} if isinstance(step, Call) else {}
         turn = step.turn if step.turn is not None else turn
-        details = dict(toolCallId=step.call_id, toolName=step.name)
+        details: dict[str, Any] = {"toolCallId": step.call_id, "toolName": step.name}
         if isinstance(step, Announce) or step.announced:
             self._emit("tool.execution_start", turnId=turn, **details, **args)
         if isinstance(step, Announce):
@@ -303,14 +307,19 @@ class ScriptedSession:
             try:
                 result = hook(data, {"session_id": self.session_id})
                 decision = await result if isawaitable(result) else result
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 -- fail closed: logs type name only
                 LOG.warning("Scripted pre-tool hook failed (%s).", type(error).__name__)
                 decision = None
             self.hook_outputs.append(decision)
         if self.aborted != aborts or self._client._closed:
             return
         request_id = f"q-{step.call_id}"
-        external = dict(requestId=request_id, sessionId=self.session_id, **details, **args)
+        external: dict[str, Any] = {
+            "requestId": request_id,
+            "sessionId": self.session_id,
+            **details,
+            **args,
+        }
         self._emit("external_tool.requested", **external)
         tools = {tool.name: tool for tool in self.options.get("tools", ())}
         invocation = SimpleNamespace(
@@ -349,6 +358,20 @@ class ScriptedSession:
         finally:
             playback.waiting_for_tool = False
 
+    def _play_event(self, step: Step) -> None:
+        """Emit the steps that are a single event (or close the client)."""
+        match step:
+            case Delta(text, message):
+                self._emit("assistant.message_delta", deltaContent=text, messageId=message)
+            case AgentEvent(kind, agent):
+                self._emit(kind, agent=agent, **_AGENT_DATA[kind])
+            case Idle():
+                self._emit("session.idle")
+            case Fail(error_type, message):
+                self._emit("session.error", errorType=error_type, message=message)
+            case Exit():
+                self._client._close()
+
     async def _play(self, steps: list[Step], send_number: int, playback: _Playback) -> None:
         turn: str | None = None
         for step in steps:
@@ -357,11 +380,9 @@ class ScriptedSession:
             if self.aborted != playback.aborts and not isinstance(step, (Charge, Barrier)):
                 continue
             match step:
-                case Delta(text, message):
-                    self._emit("assistant.message_delta", deltaContent=text, messageId=message)
                 case TurnStart(turn, agent, interaction):
                     identity = f"i{send_number}" if interaction is None else interaction
-                    data = dict(turnId=turn, interactionId=identity)
+                    data = {"turnId": turn, "interactionId": identity}
                     self._emit("assistant.turn_start", agent=agent, **data)
                 case Call() | Announce() | Calls():
                     await self._play_tool(step, turn, playback)
@@ -369,18 +390,12 @@ class ScriptedSession:
                     self._charge(step)
                     playback.charges -= 1
                     self._ack_when_drained()
-                case AgentEvent(kind, agent):
-                    self._emit(kind, agent=agent, **_AGENT_DATA[kind])
                 case Barrier(name):
                     await self._client._wait(name)
-                case Idle():
-                    self._emit("session.idle")
-                case Fail(error_type, message):
-                    self._emit("session.error", errorType=error_type, message=message)
-                case Exit():
-                    self._client._close()
                 case Dies():
                     raise RuntimeDied("The scripted runtime connection closed.")
+                case _:
+                    self._play_event(step)
 
 
 class ScriptedClient:
@@ -477,7 +492,7 @@ class ScriptedClient:
         for handler in tuple(self._on_close):
             try:
                 handler()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 -- fail closed: logs type name only
                 LOG.warning("Scripted close handler failed (%s).", type(error).__name__)
 
     async def stop(self) -> None:

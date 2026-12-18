@@ -45,8 +45,7 @@ type BudgetReply = {
 type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
 type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
 type ContinueReply =
-  | { messageId: number; rev: number; lastSeq: number }
-  | { id: string; label: Label; rev: number };
+  { messageId: number; rev: number; lastSeq: number } | { id: string; label: Label; rev: number };
 
 class IqApiError extends Error implements Failure {
   declare readonly status: number;

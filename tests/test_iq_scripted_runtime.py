@@ -1,7 +1,7 @@
 """Frozen wire and scheduling examples for the proof-only IQ runtime."""
 
-import asyncio
 import ast
+import asyncio
 import json
 from collections.abc import Callable, Coroutine
 from datetime import datetime
@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from copilot.generated.session_events import SessionEvent
 
+import proof.iq_scripted_runtime as scripted
 from deploy_workflow.iq.runtime import ClientRequest, RuntimeDied, Seat, seat
 from deploy_workflow.model.copilot_adapter import ToolDef
-import proof.iq_scripted_runtime as scripted
 
 LUNA = "copilot-luna-xhigh"
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +59,13 @@ def test_wire_fixtures_parse_as_sdk_events() -> None:
     for index, (kind, data) in enumerate(fixtures, 1):
         agent = "a1" if index in (10, 11) else None
         event_id = f"00000000-0000-4000-8000-{index:012x}"
-        wire = dict(id=event_id, timestamp=TIMESTAMP, parentId=None, type=kind, data=data)
+        wire = {
+            "id": event_id,
+            "timestamp": TIMESTAMP,
+            "parentId": None,
+            "type": kind,
+            "data": data,
+        }
         if agent is not None:
             wire["agentId"] = agent
         event = SessionEvent.from_dict(wire)
@@ -416,7 +422,9 @@ async def test_in_flight_usage_arrives_before_abort_acknowledgement() -> None:
     await events.wait()
 
     assert [event.type.value for event in events.events][-3:] == [
-        "assistant.usage", "abort", "session.idle"
+        "assistant.usage",
+        "abort",
+        "session.idle",
     ]
 
 
