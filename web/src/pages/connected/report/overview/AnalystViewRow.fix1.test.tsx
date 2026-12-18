@@ -21,7 +21,7 @@ const empty: InputsReply = {
 };
 const generic = "The request failed. Try again.";
 
-function serve(code: string) {
+function serve(code: string, reply: InputsReply = empty) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -29,7 +29,7 @@ function serve(code: string) {
         const account = { id: 1, display_name: "Z", profile_type: "analyst" };
         return Promise.resolve(Response.json({ account }));
       }
-      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(empty));
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(reply));
       return Promise.resolve(Response.json({ error: code }, { status: 403 }));
     }),
   );
@@ -65,5 +65,58 @@ describe("a refused write", () => {
     expect(await screen.findByText(generic)).toBeVisible();
     expect(screen.queryByText(/invalid_note/)).not.toBeInTheDocument();
     expect(dialog.getByRole("textbox", { name: /^Note\*?$/ })).toHaveValue("Spoke to management");
+  });
+});
+
+describe("the Reviewed toggle", () => {
+  const mark = (mine: boolean) => ({
+    id: "r1" as const,
+    rev: 1,
+    mine,
+    author: { id: 1, name: "Analyst A", initials: "AA" },
+    committedAt: "2026-12-17T10:00:00Z",
+  });
+
+  it("is not pressed when the signed-in analyst has not reviewed this run", async () => {
+    serve("forbidden", { ...empty, reviewed: [{ ...mark(false), id: "r2" as const }] });
+    render(<AnalystViewRow folder="P2" />);
+    expect(await screen.findByRole("button", { name: "Reviewed" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("is pressed when the signed-in analyst has reviewed this run", async () => {
+    serve("forbidden", { ...empty, reviewed: [mark(true)] });
+    render(<AnalystViewRow folder="P2" />);
+    expect(await screen.findByRole("button", { name: "Reviewed" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+});
+
+describe("a dialog opens with its text box focused", () => {
+  it("focuses the Note box", async () => {
+    serve("forbidden");
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("textbox", { name: /^Note\*?$/ })).toHaveFocus();
+  });
+
+  it("focuses the Reason box", async () => {
+    const mine = {
+      id: "r1" as const,
+      rev: 1,
+      mine: true,
+      author: { id: 1, name: "Analyst A", initials: "AA" },
+      committedAt: "2026-12-17T10:00:00Z",
+    };
+    serve("forbidden", { ...empty, reviewed: [mine] });
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("textbox", { name: /^Reason\*?$/ })).toHaveFocus();
   });
 });

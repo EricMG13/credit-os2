@@ -310,8 +310,10 @@ describe("Add note", () => {
     fireEvent.change(form.text, { target: { value: "Leverage is 6.2x" } });
     fireEvent.click(form.tick);
     fireEvent.click(form.save);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
     expect(await screen.findByText("Leverage is 6.2x")).toBeVisible();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(writesSeen()).toEqual([
       {
         url: "/connected/iq/inputs",

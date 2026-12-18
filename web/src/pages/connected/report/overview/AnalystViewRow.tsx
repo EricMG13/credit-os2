@@ -203,7 +203,12 @@ function Block({ folder }: { folder: string }) {
           {reply.canWrite || reply.canNote ? (
             <div className="flex flex-wrap gap-3">
               {reply.canWrite ? (
-                <Button color="secondary" size="sm" onPress={review}>
+                <Button
+                  color="secondary"
+                  size="sm"
+                  aria-pressed={reply.reviewed.some((mark) => mark.mine)}
+                  onPress={review}
+                >
                   Reviewed
                 </Button>
               ) : null}

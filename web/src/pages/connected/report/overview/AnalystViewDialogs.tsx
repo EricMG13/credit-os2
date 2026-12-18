@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
@@ -88,6 +88,10 @@ export function NoteDialog({
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
   const [confirmed, setConfirmed] = useState(false);
   const valid = text.length >= 1 && text.length <= NOTE_LIMIT && confirmed;
   return (
@@ -101,6 +105,7 @@ export function NoteDialog({
     >
       <TextArea
         label="Note"
+        textAreaRef={box}
         hint="Plain text, 1 to 2,000 characters."
         rows={5}
         value={text}
@@ -136,6 +141,10 @@ export function WithdrawDialog({
   onClose: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
   const trimmed = reason.trim();
   return (
     <WriteDialog
@@ -148,6 +157,7 @@ export function WithdrawDialog({
     >
       <Input
         label="Reason"
+        ref={box}
         hint={reasonOptional ? "Optional." : "A reason is needed."}
         value={reason}
         onChange={setReason}

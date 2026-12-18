@@ -16,7 +16,19 @@ async function open(context, endpoint, folder) {
   await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   const block = page.getByRole("region", { name: "Analyst view", exact: true });
   await block.waitFor();
+  // A new page's pointer rests at the top left, which opens the navigation rail over the block;
+  // park it clear of the rail so the block's buttons can be pressed.
+  const { width } = page.viewportSize();
+  await page.mouse.move(width - 2, 2);
+  await page.locator("nav.cs-rail[data-expanded='false']").waitFor();
   return { page, block };
+}
+
+/** Brings the "Analyst view" region into frame, then captures the page. */
+async function show(page, artifacts, name) {
+  const block = page.getByRole("region", { name: "Analyst view", exact: true });
+  await block.scrollIntoViewIfNeeded();
+  await artifacts.capture(page, name);
 }
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -25,7 +37,7 @@ const item = (block, text) => block.getByRole("listitem").filter({ hasText: text
 async function addNote(page, block, text) {
   await button(block, "Add note").click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Note", { exact: true }).fill(text);
+  await dialog.getByRole("textbox", { name: "Note", exact: true }).fill(text);
   const save = button(dialog, "Save");
   assert.equal(await save.isDisabled(), true, "Save waits for the public-information tick");
   await dialog.getByRole("checkbox", { name: PUBLIC_TICK, exact: true }).check();
@@ -39,13 +51,13 @@ async function checkEmpty(reader, analyst, endpoint, artifacts) {
   await asReader.block.getByText(EMPTY, { exact: true }).waitFor();
   assert.equal(await button(asReader.block, "Reviewed").count(), 0);
   assert.equal(await button(asReader.block, "Add note").count(), 0);
-  await artifacts.capture(asReader.page, "s0-1-reader");
+  await show(asReader.page, artifacts, "s0-1-reader");
   await asReader.page.close();
   const asAnalyst = await open(analyst, endpoint, "P2");
   await asAnalyst.block.getByText(EMPTY, { exact: true }).waitFor();
   await button(asAnalyst.block, "Reviewed").waitFor();
   await button(asAnalyst.block, "Add note").waitFor();
-  await artifacts.capture(asAnalyst.page, "s0-1-analyst");
+  await show(asAnalyst.page, artifacts, "s0-1-analyst");
   return asAnalyst;
 }
 
@@ -55,7 +67,7 @@ async function checkReviewed({ page, block }, artifacts) {
   await line.waitFor();
   assert.match(await line.innerText(), /^Analyst A reviewed this run on /u);
   assert.equal(await block.getByText(EMPTY, { exact: true }).count(), 0);
-  await artifacts.capture(page, "s0-2-reviewed");
+  await show(page, artifacts, "s0-2-reviewed");
 }
 
 async function checkOlderNote(authorB, analyst, endpoint, artifacts) {
@@ -64,14 +76,14 @@ async function checkOlderNote(authorB, analyst, endpoint, artifacts) {
   const own = item(onP1.block, "Spoke to management");
   await own.getByText("Analyst B", { exact: true }).waitFor();
   await own.getByText("written on the run of 30 June 2025", { exact: true }).waitFor();
-  await artifacts.capture(onP1.page, "s0-4-on-p1");
+  await show(onP1.page, artifacts, "s0-4-on-p1");
   await onP1.page.close();
   await analyst.page.reload();
   await analyst.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   const seen = item(analyst.block, "Spoke to management");
   await seen.getByText("Analyst B", { exact: true }).waitFor();
   await seen.getByText("written on the run of 30 June 2025", { exact: true }).waitFor();
-  await artifacts.capture(analyst.page, "s0-4-on-p2");
+  await show(analyst.page, artifacts, "s0-4-on-p2");
 }
 
 async function checkFigures(authorB, endpoint, artifacts) {
@@ -79,7 +91,7 @@ async function checkFigures(authorB, endpoint, artifacts) {
   await addNote(onP2.page, onP2.block, "Leverage is 6.2x");
   const note = item(onP2.block, "Leverage is 6.2x");
   await note.getByText("figures not checked", { exact: true }).waitFor();
-  await artifacts.capture(onP2.page, "s0-5-figures");
+  await show(onP2.page, artifacts, "s0-5-figures");
   return onP2;
 }
 
@@ -89,13 +101,13 @@ async function checkWithdrawn({ page, block }, artifacts) {
   const dialog = page.getByRole("dialog");
   const confirm = button(dialog, "Withdraw");
   assert.equal(await confirm.isDisabled(), true, "Withdraw waits for a reason");
-  await dialog.getByLabel("Reason", { exact: true }).fill("wrong issuer");
+  await dialog.getByRole("textbox", { name: "Reason", exact: true }).fill("wrong issuer");
   await confirm.click();
   await dialog.waitFor({ state: "detached" });
   await block.getByText("wrong issuer", { exact: true }).waitFor();
   assert.equal(await block.getByText("Spoke to management", { exact: true }).count(), 0);
   assert.equal(await block.getByText("Leverage is 6.2x", { exact: true }).count(), 1);
-  await artifacts.capture(page, "s0-9-withdrawn");
+  await show(page, artifacts, "s0-9-withdrawn");
 }
 
 await using resources = new AsyncDisposableStack();
