@@ -28,6 +28,7 @@ it("J5-010 retains exact approved summary limits in the public run contract", as
     vi.fn(() =>
       Promise.resolve(
         Response.json({
+          modules: [],
           approved_summary_limits: [
             {
               id: "quotes-none",
