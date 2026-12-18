@@ -55,7 +55,10 @@ _UNREADABLE_FORMS = re.compile(
     r"|(?<![\d.,])\d+,\d{1,2}(?![\d,.])"
 )
 # A token that can sit in a line's trailing run of value cells.
-_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]")
+_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]|\([$€£]")
+_OPEN_SIGN = re.compile(r"\([$€£]")
+# A note-reference cell (`5`, `5,6`, `12,13`) in the notes position, before the value columns.
+_NOTE_REF = re.compile(r"\d{1,2}(?:,\d{1,2})*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _DAY = r"\d\d?"
 _WORD = re.compile(r"[A-Za-z]+")
@@ -135,6 +138,25 @@ def _split(tokens: list[str]) -> tuple[int, list[str]]:
     return index, values
 
 
+def _cells(tokens: list[str]) -> list[str]:
+    """`tokens` grouped into cells: a bare currency sign, `(` or `(£` joins the token to its right
+    and a bare `)` the cell to its left."""
+    cells: list[str] = []
+    pending: list[str] = []
+    for token in tokens:
+        if token in _CURRENCY or token == "(" or _OPEN_SIGN.fullmatch(token):
+            pending.append(token)
+            continue
+        if token == ")" and cells and not pending:
+            cells[-1] = f"{cells[-1]} )"
+            continue
+        cells.append(" ".join([*pending, token]))
+        pending = []
+    if pending:
+        cells.append(" ".join(pending))
+    return cells
+
+
 def _value_columns(header: str) -> int | None:
     """The number of period columns a header line ends in (its trailing run of bare years), or
     None when it ends in fewer than two: the table's value columns, so that cells before them
@@ -151,18 +173,20 @@ def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
     order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
 
-    `columns` is the table's value-column count from its header. The cells of the run before the
-    last `columns` are in the notes position (`5,6`, `12,13` note references), so the European
-    decimal forms are not looked for there (ANALYTICAL-Q-006-r2)."""
+    `columns` cells (not tokens) are the table's value columns, from its header. A cell before
+    them that is wholly a note reference (`_NOTE_REF`) is not checked; every other cell is checked
+    against all `_UNREADABLE_FORMS` (ANALYTICAL-Q-006-r2, r3)."""
     tokens = line.split(" ")
     _, values = _split(tokens)
     found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
     start = len(tokens)
     while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
         start -= 1
-    if columns is not None:
-        start = max(start, len(tokens) - columns) if len(tokens) - start > columns else start
-    run = " ".join(tokens[start:])
+    cells = _cells(tokens[start:])
+    notes = len(cells) - columns if columns is not None else 0
+    run = " ".join(
+        cell for i, cell in enumerate(cells) if not (i < notes and _NOTE_REF.fullmatch(cell))
+    )
     found += [m.group() for m in _UNREADABLE_FORMS.finditer(run) if m.group() not in found]
     return found
 
