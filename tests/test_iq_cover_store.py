@@ -28,6 +28,9 @@ def at(day, hour=0, minute=0, second=0):
     return datetime(2026, 12, day, hour, minute, second, tzinfo=UTC)
 
 
+COVER_SET_AT = at(12)
+
+
 class recorded_stale:
     """Recorded-form fixture: synthetic values written by hand, not read from any live feed.
     Scope: unit test only.
@@ -125,7 +128,7 @@ def raise_alert(kit, db, monitor, when):
     return alert
 
 
-def add_cover(kit, db, *, now=at(12), actor=1, **given):
+def add_cover(kit, db, *, now=COVER_SET_AT, actor=1, **given):
     new = kit.covers.NewCover(
         given.get("owner", 1),
         given.get("cover", 2),
