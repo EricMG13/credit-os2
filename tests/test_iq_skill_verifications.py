@@ -296,6 +296,7 @@ def test_vs3_the_admin_check_comes_first(tmp_path: Path) -> None:
 
     sv = deploy_workflow.iq.skill_verifications
     with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
         seen: list[str] = []
         db.set_trace_callback(seen.append)
         analyst = _account(11, "analyst")
@@ -305,7 +306,8 @@ def test_vs3_the_admin_check_comes_first(tmp_path: Path) -> None:
         with pytest.raises(sv.Forbidden):
             sv.withdraw(db, analyst, sv.WithdrawalRequest(SKILL, 9, REASON), now=NOW)
         assert seen == []
-        assert _rows(db) == []
+        db.set_trace_callback(None)
+        assert sv.records(db) == (_expected(),)
 
 
 def _live(sv, db) -> None:
@@ -914,11 +916,12 @@ def test_vs8_two_withdrawals_at_once_keep_the_first(tmp_path: Path) -> None:
 
 
 def test_vs9_stored_records_give_the_ll1_states_through_resolve(tmp_path: Path) -> None:
-    import deploy_workflow.iq.method_skills
-    import deploy_workflow.iq.plugins
     import deploy_workflow.iq.skill_verifications
 
     sv = deploy_workflow.iq.skill_verifications
+    import deploy_workflow.iq.method_skills
+    import deploy_workflow.iq.plugins
+
     ms = deploy_workflow.iq.method_skills
     plugins = deploy_workflow.iq.plugins
     skills, texts = tmp_path / "skills", tmp_path / "texts"
@@ -1138,25 +1141,291 @@ def test_numbers_count_from_one_without_gap_or_repeat(steps) -> None:
     skills = (SKILL, OTHER)
     with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
         sv.create_tables(db)
-        counts, withdrawn, rows = [0, 0], set(), 0
+        counts: list[int] = [0, 0]
+        withdrawn: set[tuple[str, int]] = set()
         for action, which, n in steps:
             skill = skills[which]
-            try:
-                if action == "approve":
-                    sv.record(db, ADMIN, _approval(sv, skill=skill), now=NOW)
-                    counts[which] += 1
-                elif action == "refuse":
+            if action == "approve":
+                sv.record(db, ADMIN, _approval(sv, skill=skill), now=NOW)
+                counts[which] += 1
+            elif action == "refuse":
+                with pytest.raises(EvidenceRefused) as refused:
                     sv.record(db, ADMIN, _approval(sv, skill=skill, key_author=11), now=NOW)
+                assert refused.value.code == "self_authored"
+            else:
+                request = sv.WithdrawalRequest(skill, n, REASON)
+                if n == 0 or n > counts[which]:
+                    with pytest.raises(sv.Missing):
+                        sv.withdraw(db, ADMIN, request, now=LATER)
+                elif (skill, n) in withdrawn:
+                    with pytest.raises(sv.AlreadyWithdrawn):
+                        sv.withdraw(db, ADMIN, request, now=LATER)
                 else:
-                    sv.withdraw(db, ADMIN, sv.WithdrawalRequest(skill, n, REASON), now=LATER)
+                    sv.withdraw(db, ADMIN, request, now=LATER)
                     withdrawn.add((skill, n))
-            except (EvidenceRefused, sv.Missing, sv.AlreadyWithdrawn):
-                pass
-            assert len(_rows(db)) >= rows
-            rows = len(_rows(db))
-        stored = _rows(db)
-        for which, skill in enumerate(skills):
-            assert [row[1] for row in stored if row[0] == skill] == list(
-                range(1, counts[which] + 1)
-            )
-        assert {(row[0], row[1]) for row in stored if row[16] is not None} == withdrawn
+            assert len(_rows(db)) == sum(counts)
+            for index, name in enumerate(skills):
+                stored = sv.records(db, name)
+                assert [v.n for v in stored] == list(range(1, counts[index] + 1))
+                for v in stored:
+                    assert ((v.skill, v.n) in withdrawn) is (v.withdrawn is not None)
+                latest_live = counts[index] > 0 and (name, counts[index]) not in withdrawn
+                state = decide(Pair(SD, MD), stored)
+                assert state == ("verified" if latest_live else "not_verified")
+
+
+# Fix round 1: the lock span, refusal order, crafted values, ranges, reprs.
+
+
+def _locked_to_the_write(path: Path, call: Callable) -> None:
+    """Run `call`; from its first BEGIN IMMEDIATE to its INSERT or UPDATE the lock is held."""
+    seen: list[tuple[str, bool]] = []
+    state = {"began": False, "done": False}
+
+    def trace(statement: str) -> None:
+        if state["done"]:
+            return
+        if not state["began"]:
+            state["began"] = statement == "BEGIN IMMEDIATE"
+            return
+        with _db(path, timeout=0) as probe:
+            try:
+                probe.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                held = "database is locked" in str(exc)
+            else:
+                probe.execute("ROLLBACK")
+                held = False
+        seen.append((statement.split()[0], held))
+        state["done"] = statement.startswith(("INSERT", "UPDATE"))
+
+    with _db(path) as db:
+        db.set_trace_callback(trace)
+        call(db)
+    assert seen
+    assert seen[-1][0] in ("INSERT", "UPDATE")
+    assert [word for word, held in seen if not held] == []
+
+
+def test_record_reads_the_number_and_inserts_under_one_lock(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    path = _made(sv, tmp_path)
+    _locked_to_the_write(path, lambda db: sv.record(db, ADMIN, _approval(sv), now=NOW))
+    _locked_to_the_write(path, lambda db: sv.record(db, ADMIN, _approval(sv), now=NOW))
+    with _db(path) as db:
+        assert sv.records(db) == (_expected(), _expected(n=2))
+
+
+def test_withdraw_reads_the_row_and_updates_it_under_one_lock(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    path = _made(sv, tmp_path)
+    with _db(path) as db:
+        _live(sv, db)
+    request = sv.WithdrawalRequest(SKILL, 1, "Withdrawn.")
+    _locked_to_the_write(path, lambda db: sv.withdraw(db, ADMIN, request, now=LATER))
+    with _db(path) as db:
+        withdrawal = Withdrawal(7, LATER_AT, "Withdrawn.")
+        assert sv.records(db) == (replace(_expected(), withdrawn=withdrawal),)
+
+
+def test_record_refuses_in_the_ruled_order_when_two_things_are_wrong(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    two_faults = [
+        ({"skill": "Bad", "reason": " "}, "skill"),
+        ({"pair": Pair("a" * 63, MD), "skill_author": 2**63}, "pair"),
+        ({"skill_author": 2**63, "reason": " "}, "account"),
+        ({"skill_author": 7, "reason": " "}, "reason"),
+        ({"key_author": 7, "reason": None}, "reason"),
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        with pytest.raises(sv.Forbidden):
+            sv.record(db, _account(11, "analyst"), None, now=NOW)
+        for over, code in two_faults:
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, ADMIN, _approval(sv, **over), now=NOW)
+            assert refused.value.code == code
+        assert seen == []
+        db.set_trace_callback(None)
+        assert _rows(db) == []
+
+
+def test_withdraw_refuses_in_the_ruled_order_when_two_things_are_wrong(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        sv.withdraw(db, ADMIN, sv.WithdrawalRequest(SKILL, 1, REASON), now=LATER)
+        before = _rows(db)
+        with pytest.raises(sv.Forbidden):
+            sv.withdraw(db, _account(11, "analyst"), None, now=LATER)
+        for n in (9, 1):  # no such record; already withdrawn
+            with pytest.raises(sv.Refused) as refused:
+                sv.withdraw(db, ADMIN, sv.WithdrawalRequest(SKILL, n, " "), now=LATER)
+            assert refused.value.code == "reason"
+        assert _rows(db) == before
+
+
+def test_records_of_a_skill_that_cannot_be_an_id_is_empty(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        for skill in ("\ud800", "Bad/Id", "a/b/c", "no-slash", ""):
+            assert sv.records(db, skill) == ()
+        assert sv.records(db, SKILL) == (_expected(),)
+
+
+def test_withdraw_of_a_skill_that_cannot_be_an_id_is_missing_before_any_statement(
+    tmp_path: Path,
+) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        seen: list[str] = []
+        db.set_trace_callback(seen.append)
+        for skill in ("\ud800", "Bad/Id", "a/b/c", ""):
+            with pytest.raises(sv.Missing):
+                sv.withdraw(db, ADMIN, sv.WithdrawalRequest(skill, 1, REASON), now=LATER)
+        assert seen == []
+        db.set_trace_callback(None)
+        assert sv.records(db) == (_expected(),)
+
+
+class _Liar(int):
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    __hash__ = int.__hash__
+
+
+class _Strips(str):
+    def strip(self, chars: str | None = None) -> str:
+        return "x"
+
+
+class _Hides(str):
+    def __contains__(self, item: object) -> bool:
+        return False
+
+
+def _drifting(first: int, then: int) -> Account:
+    """An Admin whose `id` reads `first` once and `then` on every later read."""
+    reads = iter([first])
+
+    class Drifting(Account):
+        def __getattribute__(self, name: str):
+            value = super().__getattribute__(name)
+            return next(reads, then) if name == "id" else value
+
+    return Drifting(7, "example-7", "Example P", "p@example.test", None, None, "admin", NOW, False)
+
+
+def test_record_refuses_crafted_values_under_their_code(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    crafted = [
+        (ADMIN, {"skill_author": _Liar(7)}, "approver_is_author"),
+        (ADMIN, {"key_author": _Liar(7)}, "approver_is_author"),
+        (ADMIN, {"reason": _Strips("   ")}, "reason"),
+        (ADMIN, {"reason": _Hides("a\x00b")}, "reason"),
+        (_drifting(11, 7), {}, "approver_is_author"),
+    ]
+    with _db(_made(sv, tmp_path)) as db:
+        for actor, over, code in crafted:
+            with pytest.raises(sv.Refused) as refused:
+                sv.record(db, actor, _approval(sv, **over), now=NOW)
+            assert refused.value.code == code
+        assert _rows(db) == []
+        stored = sv.record(db, _drifting(7, 11), _approval(sv), now=NOW)
+        assert stored == _expected()
+        assert [row[13] for row in _rows(db)] == [7]
+
+
+def test_withdraw_refuses_a_crafted_reason_and_reads_the_admin_once(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        for reason in (_Strips("   "), _Hides("a\x00b")):
+            with pytest.raises(sv.Refused) as refused:
+                sv.withdraw(db, ADMIN, sv.WithdrawalRequest(SKILL, 1, reason), now=LATER)
+            assert refused.value.code == "reason"
+        assert sv.records(db) == (_expected(),)
+        request = sv.WithdrawalRequest(SKILL, 1, REASON)
+        done = sv.withdraw(db, _drifting(7, 11), request, now=LATER)
+        assert done.withdrawn == Withdrawal(7, LATER_AT, REASON)
+        assert [row[16] for row in _rows(db)] == [7]
+
+
+def test_record_refuses_an_author_id_outside_sqlites_range_as_account(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for value in (2**63, 2**64, -(2**63) - 1, -(2**64)):
+            for field in ("skill_author", "key_author"):
+                with pytest.raises(sv.Refused) as refused:
+                    sv.record(db, ADMIN, _approval(sv, **{field: value}), now=NOW)
+                assert refused.value.code == "account"
+        with pytest.raises(EvidenceRefused):  # in range, so the evidence decides
+            sv.record(db, ADMIN, _approval(sv, skill_author=-(2**63)), now=NOW)
+        assert _rows(db) == []
+
+
+EXTREME = [
+    datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+    datetime(9999, 12, 31, 23, 30, tzinfo=timezone(timedelta(hours=-1))),
+]
+
+
+def test_record_at_an_extreme_time_is_a_value_error(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        for now in EXTREME:
+            with pytest.raises(ValueError):
+                sv.record(db, ADMIN, _approval(sv), now=now)
+        assert _rows(db) == []
+
+
+def test_withdraw_at_an_extreme_time_is_a_value_error(tmp_path: Path) -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    with _db(_made(sv, tmp_path)) as db:
+        _live(sv, db)
+        for now in EXTREME:
+            with pytest.raises(ValueError):
+                sv.withdraw(db, ADMIN, sv.WithdrawalRequest(SKILL, 1, REASON), now=now)
+        assert sv.records(db) == (_expected(),)
+
+
+def test_an_approval_repr_holds_no_reason_and_no_digest() -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    text = repr(_approval(sv, reason=f"Reason {MARKER}."))
+    assert not any(word in text for word in (MARKER, SD, MD, KS, OS))
+
+
+def test_a_withdrawal_request_repr_holds_no_reason() -> None:
+    import deploy_workflow.iq.skill_verifications
+
+    sv = deploy_workflow.iq.skill_verifications
+    text = repr(sv.WithdrawalRequest(SKILL, 1, f"Reason {MARKER}."))
+    assert MARKER not in text
