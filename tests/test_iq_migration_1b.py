@@ -368,6 +368,36 @@ def test_a_reopened_migrated_store_equals_a_fresh_install(tmp_path, monkeypatch)
     assert not (folder / BACKUP).exists()
 
 
+def _copy_refused(tmp_path, monkeypatch) -> None:
+    folder = _fresh(tmp_path, "two")
+    live = folder / FILE
+
+    def refusing(path, name):
+        raise install.CopyFailed("the copy failed")
+
+    monkeypatch.setattr(install, "verified_copy", refusing)
+    with pytest.raises(install.CopyFailed):
+        _install(folder)
+    assert _in_eight(live) == {}
+    assert VERSION_KEY not in _meta(live)
+    with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("ROLLBACK")
+
+
+def _stale_backup_refused(tmp_path) -> None:
+    folder = _fresh(tmp_path, "three")
+    live = folder / FILE
+    install.verified_copy(live, BACKUP)
+    _sql(live, "UPDATE meta SET value = 'x' WHERE key = 'chat_schema_sha256'")
+    kept = _held(folder, BACKUP)
+    with pytest.raises(install.CopyFailed):
+        _install(folder)
+    after = _held(folder, BACKUP)
+    assert after[FILE] == kept[FILE]
+    assert after[BACKUP] == kept[BACKUP]
+
+
 def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch):
     prefixes = ("CREATE TABLE ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
     assert all(statement.startswith(prefixes) for statement in schema_1b.DDL)
@@ -386,9 +416,11 @@ def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch):
         assert "BEGIN IMMEDIATE" in seen
         assert not any(s.lstrip().upper().startswith(("CREATE", "INSERT")) for s in seen)
         assert not {t for (kind, t) in _rows(live) if kind == "table"} & EIGHT
-        with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as other:
-            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-                other.execute("BEGIN IMMEDIATE")
+        with (
+            closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as other,
+            pytest.raises(sqlite3.OperationalError, match="database is locked"),
+        ):
+            other.execute("BEGIN IMMEDIATE")
         return real(path, name)
 
     monkeypatch.setattr(install, "verified_copy", wrapper)
@@ -407,32 +439,9 @@ def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch):
     assert _held(folder, CHAT_BACKUP)[CHAT_BACKUP] == chat_held
 
     monkeypatch.undo()
-    folder = _fresh(tmp_path, "two")
-    live = folder / FILE
-
-    def refusing(path, name):
-        raise install.CopyFailed("the copy failed")
-
-    monkeypatch.setattr(install, "verified_copy", refusing)
-    with pytest.raises(install.CopyFailed):
-        _install(folder)
-    assert _in_eight(live) == {}
-    assert VERSION_KEY not in _meta(live)
-    with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as other:
-        other.execute("BEGIN IMMEDIATE")
-        other.execute("ROLLBACK")
-
+    _copy_refused(tmp_path, monkeypatch)
     monkeypatch.undo()
-    folder = _fresh(tmp_path, "three")
-    live = folder / FILE
-    install.verified_copy(live, BACKUP)
-    _sql(live, "UPDATE meta SET value = 'x' WHERE key = 'chat_schema_sha256'")
-    kept = _held(folder, BACKUP)
-    with pytest.raises(install.CopyFailed):
-        _install(folder)
-    after = _held(folder, BACKUP)
-    assert after[FILE] == kept[FILE]
-    assert after[BACKUP] == kept[BACKUP]
+    _stale_backup_refused(tmp_path)
 
 
 def test_two_openers_migrate_once(tmp_path):
