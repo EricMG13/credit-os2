@@ -307,7 +307,7 @@ class ScriptedSession:
             try:
                 result = hook(data, {"session_id": self.session_id})
                 decision = await result if isawaitable(result) else result
-            except Exception as error:  # noqa: BLE001 -- fail closed: logs type name only
+            except Exception as error:  # noqa: BLE001 -- recorded as no decision, logs type name only
                 LOG.warning("Scripted pre-tool hook failed (%s).", type(error).__name__)
                 decision = None
             self.hook_outputs.append(decision)
@@ -492,7 +492,7 @@ class ScriptedClient:
         for handler in tuple(self._on_close):
             try:
                 handler()
-            except Exception as error:  # noqa: BLE001 -- fail closed: logs type name only
+            except Exception as error:  # noqa: BLE001 -- client already closed, logs type name only
                 LOG.warning("Scripted close handler failed (%s).", type(error).__name__)
 
     async def stop(self) -> None:
