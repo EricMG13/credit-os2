@@ -92,7 +92,18 @@ def test_digit_only_and_single_e_session_ids_round_trip_unchanged() -> None:
 
 
 def _refused_values() -> list[Any]:
-    return [5, 1.5, "5", "a" * 31, "a" * 33, "A" * 32, "g" * 32, b"a" * 32, "a" * 31 + "\x00"]
+    return [
+        5,
+        1.5,
+        "5",
+        "a" * 31,
+        "a" * 33,
+        "A" * 32,
+        "g" * 32,
+        b"a" * 32,
+        "a" * 31 + "\x00",
+        "a" * 32 + "\x00a",
+    ]
 
 
 def test_a_session_column_refuses_every_other_form() -> None:
@@ -157,9 +168,19 @@ def test_a_session_id_is_exactly_32_lower_case_hex_and_typed_str() -> None:
     for good in (sid(1), A, E, "abcdef0123456789" * 2):
         assert iq.is_session_id(good) is True
     bad_values: list[Any] = [
-        1, True, 1.0, None, b"a" * 32, "a" * 31, "a" * 33, "A" * 32, "g" * 32,
-        "a" * 31 + "\n", " " + "a" * 31, _StrSubclass("a" * 32),
-    ]  # fmt: skip
+        1,
+        True,
+        1.0,
+        None,
+        b"a" * 32,
+        "a" * 31,
+        "a" * 33,
+        "A" * 32,
+        "g" * 32,
+        "a" * 31 + "\n",
+        " " + "a" * 31,
+        _StrSubclass("a" * 32),
+    ]
     with iq_db() as db:
         add_session(db, sid(2))
         db.commit()
@@ -246,7 +267,7 @@ def test_outbound_rows_of_all_digit_sessions_stay_apart(caplog: pytest.LogCaptur
         rows = db.execute("SELECT session_id, label, typeof(session_id) FROM outbound_log")
         assert [tuple(row) for row in rows] == [(A, "public", "text"), (B, "private", "text")]
         notice = db.execute("SELECT session_id, typeof(session_id) FROM outbound_notice")
-        assert [tuple(row) for row in notice if row[0] == A] == [(A, "text")]
+        assert [tuple(row) for row in notice] == [(A, "text"), (B, "text")]
         before = db.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
         caplog.clear()
         with caplog.at_level(logging.WARNING), pytest.raises(iq.OutboundRefused) as missing:
