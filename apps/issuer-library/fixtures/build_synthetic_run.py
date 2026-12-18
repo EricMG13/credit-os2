@@ -21,6 +21,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
+from deploy_workflow.model.record import CallRecord
 from deploy_workflow.owners.cpos import request_fingerprint
 from deploy_workflow.owners.cpos_launch import METHOD_MARK, method_text
 
@@ -111,19 +112,47 @@ def write_delivery(
     return manifest_sha, receipt_sha
 
 
-def write_calls(run_dir: Path, modules: tuple[str, ...]) -> None:
-    calls = [
-        {
+def write_calls(run_dir: Path, run: dict[str, Any], modules: tuple[str, ...]) -> None:
+    """One complete ``model-call/1`` record per module, marked ``synthetic`` as the reader
+    (``library_index.synthetic_run``) requires and bound to the run by its identity."""
+    calls = []
+    for i, module in enumerate(modules):
+        stamp = f"2026-11-10T10:0{i}:00Z"
+        record = {
+            "schema_version": "model-call/1",
+            "run_id": run["run_id"],
+            "case_id": run["issuer_id"],
+            "pathway": run["pathway"],
             "module_id": module,
+            "step_id": "step-1",
             "attempt": 1,
+            "call_index": 0,
+            "config_id": run["run_id"],
+            "provider": "synthetic",
             "requested_model": "synthetic",
             "reported_model": "synthetic",
             "requested_effort": "none",
-            "started_at": f"2026-11-10T10:0{i}:00Z",
+            "invocation_digest": sha(f"synthetic-fixture:{module}".encode()),
+            "request_id": "synthetic",
+            "http_status": None,
+            "started_at": stamp,
+            "first_byte_at": stamp,
+            "finished_at": stamp,
+            "input_tokens": 0,
+            "cached_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "reserved_usd": "0",
             "settled_usd": SETTLED[i],
+            "cost_status": "computed",
+            "tool_calls": [],
+            "submit_sha256": None,
+            "error_class": None,
+            "error": None,
         }
-        for i, module in enumerate(modules)
-    ]
+        CallRecord.model_validate_json(json.dumps(record))  # the schema the reader validates against
+        calls.append(record)
     put(run_dir / "live/calls.jsonl", "".join(json.dumps(c) + "\n" for c in calls).encode())
     put(run_dir / "live/loop.json", json.dumps({"config": "synthetic-fixture"}).encode())
 
@@ -163,7 +192,7 @@ def build(workspace: Path, folder: str, *, extra: bool = False) -> Path:
     }
     raw = json.dumps(completion, indent=2).encode()
     put(run_dir / f"completed-{sha(raw)}.json", raw)
-    write_calls(run_dir, modules)
+    write_calls(run_dir, run, modules)
     return run_dir
 
 
