@@ -2,17 +2,18 @@
 
 import argparse
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 from proof import DUMMY_KEY, launcher_command
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--web", type=Path)
     parser.add_argument("--port", type=int, default=0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.root.exists() and (not args.root.is_dir() or any(args.root.iterdir())):
         parser.error("the synthetic proof requires an empty, separate run root")
@@ -30,13 +31,16 @@ def main() -> None:
     ):
         os.environ.pop(key, None)
 
-    serve(
-        args.root,
-        web=args.web,
-        port=args.port,
-        launcher=launcher_command(),
-        synthetic=True,
-    )
+    try:
+        serve(
+            args.root,
+            web=args.web,
+            port=args.port,
+            launcher=launcher_command(),
+            synthetic=True,
+        )
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"{error}\n")
 
 
 if __name__ == "__main__":
