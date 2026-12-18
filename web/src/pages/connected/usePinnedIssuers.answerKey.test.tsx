@@ -339,7 +339,17 @@ const library = (extras: Partial<LibraryReply> = {}) => {
           {
             folder: id,
             issuerKey: key,
-            pathway: "full_credit_assessment",
+            // A Delivered full assessment (owner, 2026-12-18): a verified standard-scope run with a
+            // usable CP-2 lead, so ruling design-grill-2/F-3 draws no state pill in its name cell.
+            pathway: "credit_snapshot",
+            assessmentScope: "standard",
+            lead: {
+              module: "CP-2",
+              output: `${id}/CP-2.md`,
+              sha256: "a".repeat(64),
+              line: 1,
+              text: "Stable.",
+            },
             publicationVerified: true,
             publishedAt: "2026-12-01T09:00:00Z",
           },
