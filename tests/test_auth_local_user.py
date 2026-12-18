@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 
 import pytest
-from signal_app import PAGE, short_folder, start_serving
+from signal_app import local_user_dirs
+from signal_app import served as _served
 
 import react_frontend
 from deploy_workflow.accounts import store as acct_store
@@ -21,20 +22,7 @@ from react_frontend import make_server, serve
 
 @pytest.fixture
 def dirs() -> Iterator[tuple[Path, Path, Path]]:
-    with short_folder() as name:
-        r, w, a = (Path(name) / d for d in ("root", "web", "accounts"))
-        r.mkdir(), w.mkdir(), (w / "index.html").write_text(PAGE, encoding="utf-8")
-        yield r, w, a
-
-
-@contextmanager
-def _served(r: Path, w: Path, **kw: Any) -> Iterator[Any]:
-    with make_server(r, web=w, environ=kw.pop("environ", {}), **kw) as s:
-        t = start_serving(s, daemon=False)
-        try:
-            yield s
-        finally:
-            s.shutdown(), t.join()
+    yield from local_user_dirs()
 
 
 def _req(srv: Any, path: str, method: str = "GET", body: Any = None) -> tuple[int, Any]:
