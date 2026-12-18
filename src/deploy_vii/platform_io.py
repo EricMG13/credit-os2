@@ -118,10 +118,13 @@ def regular_open(path: Path, options: int, mode: int = 0o600) -> int:
     """Refuse a final symlink/reparse point; web uploads reside in a private job tree."""
     if os.name == "nt" and path.exists():
         before = path.lstat()
-        if before.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError("reparse points are not accepted")
     fd = os.open(path, options | flags("O_BINARY"), mode)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+    except BaseException:
         os.close(fd)
-        raise OSError("not a regular file")
+        raise
     return fd
