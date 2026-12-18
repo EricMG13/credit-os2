@@ -11,6 +11,7 @@ import { readAccount } from "../pages/connected/account";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
+import { UnmatchedInputs } from "./UnmatchedInputs";
 
 type ContextSnapshot = {
   copilotModels?: Record<string, string[]>;
@@ -215,6 +216,8 @@ export function AdminConsole({
           </div>
         </dl>
       </section>
+
+      <UnmatchedInputs />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <section aria-label="Configured pathways" className="cs-ops-card lg:col-span-7">
