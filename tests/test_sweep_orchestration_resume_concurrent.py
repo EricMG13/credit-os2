@@ -11,6 +11,7 @@ from test_run_fault_resume import _make_stopped_run
 from deploy_workflow.inbox.runs import load_all
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos_launch import update_library_at
+from deploy_workflow.run_start import submissions
 
 pytest_plugins = ["inbox_fixtures"]
 
@@ -28,7 +29,7 @@ def test_concurrent_resume_of_one_digest_replays_one_run(
             outcomes.append(
                 ("ok", scheduler.resume(old.id, digest, actor=None, submitted_by="Alex M").id)
             )
-        except Exception as error:  # recorded and asserted below
+        except submissions.Refused as error:  # the false refusal under test
             outcomes.append(("err", str(error)))
 
     threads = [threading.Thread(target=go) for _ in range(4)]
