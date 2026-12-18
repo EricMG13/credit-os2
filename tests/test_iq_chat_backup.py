@@ -379,4 +379,4 @@ def test_the_live_file_is_only_opened_read_only(live, monkeypatch, existing):
     assert all(target.endswith("?mode=ro") for target in to_live)
     read_write = [target for target in opened if target.endswith("?mode=rw")]
     assert read_write
-    assert all(BACKUP in target.rpartition('/')[2] for target in read_write)
+    assert all(BACKUP in target.rpartition("/")[2] for target in read_write)
