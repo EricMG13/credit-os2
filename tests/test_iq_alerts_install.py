@@ -1,7 +1,7 @@
 """Slice 5's tables as an installer family (plan 2026-12-14-iq-slice-5, Task 10, rows B1 to B10).
 
 Expected values are typed from the plan's answer key; none is taken from `install`, and B9's dump
-is the test's own. B5 (chat beside slice 5) waits for slice 1a's task 50 and is not here.
+is the test's own. B5 needs slice 1a's task 50 (`ChatStore` on the installer).
 """
 
 import hashlib
@@ -462,3 +462,86 @@ def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
     assert _slice_5_objects(live) == []
     assert not [row for row in _meta(live) if row[0].startswith("alerts_")]
     _zero_timeout_lock(live)
+
+
+_CHAT_TABLES = frozenset({"sessions", "messages"})
+_CHAT_KEYS = ("chat_schema_version", "chat_schema_sha256")
+_ALERTS_KEYS = ("alerts_schema_version", "alerts_schema_sha256")
+
+
+def _names(path: Path) -> list[str]:
+    """Every object name of the file's sqlite_master, as listed (so a repeat shows)."""
+    with closing(sqlite3.connect(path)) as db:
+        return [r[0] for r in db.execute("SELECT name FROM sqlite_master")]
+
+
+def _keys(path: Path, *wanted: str) -> list[str]:
+    return [k for k, _ in _meta(path) if k in wanted]
+
+
+def _holds(path: Path, *, chat: bool, alerts: bool) -> None:
+    """Which family's tables and keys `path` holds, each object once when it holds it."""
+    names = _names(path)
+    for table in _CHAT_TABLES:
+        assert names.count(table) == (1 if chat else 0)
+    assert _keys(path, *_CHAT_KEYS) == (sorted(_CHAT_KEYS) if chat else [])
+    wanted = {*_TABLES, *_GUARDS, _INDEX}
+    assert sorted(n for n in names if n in wanted) == (sorted(wanted) if alerts else [])
+    assert _keys(path, *_ALERTS_KEYS) == (sorted(_ALERTS_KEYS) if alerts else [])
+
+
+def test_b5_chat_first_or_alerts_first(tmp_path, monkeypatch):
+    from deploy_workflow.iq import alerts_schema, chat_store, install
+
+    family = alerts_schema.ALERTS
+    chat_backup, alerts_backup = "iq.db.before-chat-1", _BACKUP
+
+    def second_pair_writes_nothing(folder: Path, *tracked: Path):
+        before = [_file(p) for p in tracked]
+        with _traced(install, monkeypatch) as seen:
+            chat_store.ChatStore(folder)
+            install.ensure(folder, family)
+        _assert_writes_nothing(seen)
+        assert [_file(p) for p in tracked] == before
+
+    # (a) the slice 0 file, chat, then slice 5
+    one = tmp_path / "one"
+    one.mkdir()
+    live_a = make_slice_0(one)
+    chat_store.ChatStore(one)
+    chat_kept = _file(one / chat_backup)
+    assert chat_kept is not None
+    install.ensure(one, family)
+    _holds(live_a, chat=True, alerts=True)
+    assert _file(one / chat_backup) == chat_kept
+    _holds(one / chat_backup, chat=False, alerts=False)
+    _holds(one / alerts_backup, chat=True, alerts=False)
+    assert _CHAT_TABLES <= {n for n in _names(one / alerts_backup)}
+    assert _keys(one / alerts_backup, *_CHAT_KEYS) == sorted(_CHAT_KEYS)
+    assert not [
+        n
+        for n in os.listdir(one)
+        if n.startswith("iq.db.before-") and n not in (chat_backup, alerts_backup)
+    ]
+    second_pair_writes_nothing(one, live_a, one / chat_backup, one / alerts_backup)
+    _holds(live_a, chat=True, alerts=True)
+
+    # (b) the other order, on a second folder
+    two = tmp_path / "two"
+    two.mkdir()
+    live_b = make_slice_0(two)
+    install.ensure(two, family)
+    alerts_kept = _file(two / alerts_backup)
+    assert alerts_kept is not None
+    chat_store.ChatStore(two)
+    _holds(live_b, chat=True, alerts=True)
+    assert _file(two / alerts_backup) == alerts_kept
+    _holds(two / alerts_backup, chat=False, alerts=False)
+    _holds(two / chat_backup, chat=False, alerts=True)
+    assert not [
+        n
+        for n in os.listdir(two)
+        if n.startswith("iq.db.before-") and n not in (chat_backup, alerts_backup)
+    ]
+    second_pair_writes_nothing(two, live_b, two / chat_backup, two / alerts_backup)
+    _holds(live_b, chat=True, alerts=True)
