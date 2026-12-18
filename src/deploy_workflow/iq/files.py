@@ -2,7 +2,9 @@
 
 The bytes reach their content address before the row's transaction commits, so a reader of
 a committed row always finds them. A refusal or a failed commit leaves the content file in
-place for the start-up sweep, which is the only thing that removes one.
+place for the sweep, which is the only thing that removes one. The sweep and the row's
+transaction both hold the store's write lock, and the transaction re-checks the content file
+before it inserts the row, so a committed row never points at a missing file.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import errno
 import re
 import sqlite3
 import stat
@@ -27,16 +30,19 @@ from deploy_workflow.iq.spend import LabelWouldRise
 
 MAX_BYTES = 10 * 1024 * 1024
 FILES = "iq-files"
-FILE_REPLACED = "file replaced"
+REPLACED_FLAG = "file replaced"
 REPLACED_NOTICE = "A file this chat cited was replaced."
 
 _TEMP_SUFFIX = ".part"
 _MAX_NAME = 255
-_BAD_NAME_CHAR = re.compile(r"[/\\:\x00-\x1f\x7f\ud800-\udfff]")
+_BAD_NAME_CHAR = re.compile(
+    r"[/\\:\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\ud800-\udfff]"
+)
 _RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE | re.ASCII)
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _NOT_STORED = "The file could not be stored."
+_NOT_SWEPT = "The stored files could not be swept."
 _DAMAGED = "The stored file is damaged."
 
 
@@ -98,8 +104,19 @@ def _check_name(name: str) -> None:
         raise ValueError("The file name is not allowed.")
     if _BAD_NAME_CHAR.search(name) or not name.strip(". "):
         raise ValueError("The file name is not allowed.")
+    if name.startswith(" ") or name.endswith((" ", ".")) or name.rpartition(".")[0].endswith(" "):
+        raise ValueError("The file name is not allowed.")
     if _RESERVED_NAME.fullmatch(name.partition(".")[0]):
         raise ValueError("The file name is not allowed.")
+
+
+def _check_types(rev: object, replaces: object, accept_private: object) -> None:
+    if type(rev) is not int:
+        raise TypeError("The chat revision must be an integer.")
+    if replaces is not None and type(replaces) is not int:
+        raise TypeError("The file to replace must be an integer id.")
+    if type(accept_private) is not bool:
+        raise TypeError("The private accept must be true or false.")
 
 
 def _check_input(session_id: str, name: str, data: bytes) -> None:
@@ -166,14 +183,13 @@ def _write_temporary(folder: Path, data: bytes) -> Path:
 def _publish(folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     """Put the bytes at their content address and sync the folder."""
     files = folder / FILES
-    made = _make_private_folder(files) if not files.exists() else False
-    if made:
-        platform_io.fsync_directory(folder)
+    if not files.exists():
+        _make_private_folder(files)
     _require_directory(files)
     place = _session_folder(folder, session_id)
-    made_place = _make_private_folder(place)
-    if made_place:
-        platform_io.fsync_directory(files)
+    _make_private_folder(place)
+    platform_io.fsync_directory(folder)
+    platform_io.fsync_directory(files)
     final = place / sha256
     staged = _write_temporary(place, data)
     try:
@@ -214,12 +230,23 @@ def _flag_answers(db: sqlite3.Connection, session_id: str, replaced: int, at: da
         if not any(cite.get("file_id") == replaced for cite in json.loads(row["cites"])):
             continue
         flags = json.loads(row["flags"])
-        if FILE_REPLACED not in flags:
-            flags.append(FILE_REPLACED)
+        if REPLACED_FLAG not in flags:
+            flags.append(REPLACED_FLAG)
             db.execute("UPDATE messages SET flags = ? WHERE id = ?", (json.dumps(flags), row["id"]))
         flagged = True
     if flagged:
         chat._append_event(db, session_id, (None, "notice", REPLACED_NOTICE), utc_text(at))
+
+
+def _require_stored(folder: Path, session_id: str, sha256: str) -> None:
+    """Inside the row's transaction: the content file is still there and is a regular file."""
+    try:
+        mode = os.lstat(_session_folder(folder, session_id) / sha256).st_mode
+    except OSError as error:
+        # The system's message names the path; callers get fixed text and the errno.
+        raise OSError(error.errno, _NOT_STORED) from None
+    if not stat.S_ISREG(mode):
+        raise OSError(_NOT_STORED)
 
 
 def _record(
@@ -263,10 +290,12 @@ def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
 ) -> StoredFile:
     """Attach bytes to a chat: checks, bytes in place, then one transaction (Q-10)."""
     checked = _check_mark(mark)
+    _check_types(rev, replaces, accept_private)
     _check_input(session_id, name, data)
     sha256 = hashlib.sha256(data).hexdigest()
     _store_bytes(folder, session_id, data, sha256)
     with store.write() as db:
+        _require_stored(folder, session_id, sha256)
         request = _Request(rev, (name, sha256, len(data), checked, replaces), accept_private)
         return _record(db, session_id, request, now)
 
@@ -286,12 +315,11 @@ def stored_bytes(folder: Path, f: StoredFile) -> bytes:
         raise OSError(error.errno, _DAMAGED) from None
 
 
-def _named_by_a_row(store: ChatStore) -> set[tuple[str, str]]:
-    with store.read() as db:
-        return {
-            (row["session_id"], row["sha256"])
-            for row in db.execute("SELECT session_id, sha256 FROM files")
-        }
+def _named_by_a_row(db: sqlite3.Connection) -> set[tuple[str, str]]:
+    return {
+        (row["session_id"], row["sha256"])
+        for row in db.execute("SELECT session_id, sha256 FROM files")
+    }
 
 
 def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> int:
@@ -302,23 +330,54 @@ def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> 
                 continue
             temporary = entry.name.endswith(_TEMP_SUFFIX)
             unnamed = _SHA256.fullmatch(entry.name) and (session_id, entry.name) not in named
-            if temporary or unnamed:
+            if not (temporary or unnamed):
+                continue
+            try:
                 os.unlink(entry.path)
-                removed += 1
+            except FileNotFoundError:
+                # Another sweep removed it first: that is the outcome wanted, so it is not
+                # counted here and is not an error.
+                continue
+            removed += 1
     if removed:
         platform_io.fsync_directory(place)
     return removed
 
 
-def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
-    """At start-up only: remove temporary files and content files no row names."""
-    root = folder / FILES
-    if not root.is_dir() or root.is_symlink():
-        return 0
-    named = _named_by_a_row(store)
+def _remove_if_empty(place: Path) -> bool:
+    try:
+        os.rmdir(place)  # refuses a folder that is not empty and never follows a symlink
+    except OSError as error:
+        if error.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+            return False  # kept: something is in it, or it is already gone
+        raise
+    return True
+
+
+def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
     removed = 0
+    gone = False
     with os.scandir(root) as sessions:
         for entry in list(sessions):
             if entry.is_dir(follow_symlinks=False) and _SESSION_ID.fullmatch(entry.name):
                 removed += _sweep_folder(Path(entry.path), entry.name, named)
+                gone = _remove_if_empty(Path(entry.path)) or gone
+    if gone:
+        platform_io.fsync_directory(root)
     return removed
+
+
+def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
+    """Remove temporary files and content files no row names, under the write lock.
+
+    Holding the lock keeps the sweep from running between an attach's check and its commit.
+    """
+    root = folder / FILES
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    try:
+        with store.write() as db:
+            return _sweep_root(root, _named_by_a_row(db))
+    except OSError as error:
+        # The system's message names the path; callers get fixed text and the errno.
+        raise OSError(error.errno, _NOT_SWEPT) from None
