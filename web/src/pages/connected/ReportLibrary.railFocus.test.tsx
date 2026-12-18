@@ -92,3 +92,59 @@ it("focuses the deliverable tile after a Resources rail link opens Deliverables"
     document.removeEventListener("click", follow);
   }
 });
+
+function stubSnapshot() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(
+        url === "/connected/snapshot?run=acme"
+          ? Response.json(snapshot)
+          : Response.json({ error: "not found" }, { status: 404 }),
+      ),
+    ),
+  );
+}
+
+function goTo(hash: string) {
+  window.history.pushState(null, "", `/report/acme${hash}`);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+const staleState = { reportDeliverableFocusId: "credit-snapshot" };
+
+it("does not focus a tile when a non-link rail click precedes opening Deliverables by the tab", async () => {
+  stubSnapshot();
+  window.history.replaceState(staleState, "", "/report/acme#overview");
+  render(<ReportReader id="acme" mode="live" />);
+  const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+  (rail.closest("aside") ?? rail).click();
+  goTo("#deliverables");
+  await waitFor(() => {
+    expect(document.querySelector("[data-deliverable-id]")).not.toBeNull();
+  });
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("drops an armed rail id when navigation does not reach Deliverables", async () => {
+  stubSnapshot();
+  window.history.replaceState(null, "", "/report/acme#overview");
+  render(<ReportReader id="acme" mode="live" />);
+  const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+  const link = within(rail).getByRole("link", { name: /Credit Snapshot/ });
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+  };
+  document.addEventListener("click", stop);
+  try {
+    link.click();
+  } finally {
+    document.removeEventListener("click", stop);
+  }
+  goTo("#modules");
+  goTo("#deliverables");
+  await waitFor(() => {
+    expect(document.querySelector("[data-deliverable-id]")).not.toBeNull();
+  });
+  expect(document.activeElement).toBe(document.body);
+});
