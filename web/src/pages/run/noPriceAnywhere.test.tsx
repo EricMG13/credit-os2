@@ -14,18 +14,18 @@ describe("the price pattern itself", () => {
   ])("catches %s", (text) => {
     expect(priceMatches(text)).not.toEqual([]);
   });
-  it.each(["no-cost test", "Capital structure", "Market cap rank", "Run limit reached"])(
-    "lets %s through",
-    (text) => {
-      expect(priceMatches(text.replace("Market cap", "Market value"))).toEqual([]);
-    },
-  );
+  it.each(["no-cost test", "Capital structure", "Run limit reached"])("lets %s through", (text) => {
+    expect(priceMatches(text)).toEqual([]);
+  });
+  it("flags Market cap (cap is a price word)", () => {
+    expect(priceMatches("Market cap rank")).toEqual(["cap"]);
+  });
 });
 
 const drafts = (fixture.params["/run/start/:draft"] ?? []).map((p) => p["draft"]);
 const runs = (fixture.params["/run/activity/:run"] ?? []).map((p) => p["run"]);
 
-describe("Start run, Review & Submit included", () => {
+describe("Fixture run-start pages (/run/start/:draft); the connected Review is covered in ReviewStep.cost.audit", () => {
   it("the start entry draws no price, spend or cap", () => {
     showFixture("/run/start");
     expect(pricesDrawn()).toEqual([]);
