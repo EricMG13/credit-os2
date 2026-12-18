@@ -414,7 +414,11 @@ def _page_text(headers: Mapping[str, str], body: bytes) -> str:
     names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
     content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
     if (header := _CHARSET.search(content_type)) and _accepted_codec(header.group(1)):
-        names.append(header.group(1))
+        declared = header.group(1)
+        # A declared UTF-16/32 page with no BOM and no NUL byte is ASCII-range text, not wide.
+        wide = codecs.lookup(declared).name in _WIDE_CODECS
+        if not wide or names or b"\x00" in body:
+            names.append(declared)
     for name in names:
         try:
             return body.decode(name, errors="replace")

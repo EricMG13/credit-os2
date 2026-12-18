@@ -85,3 +85,9 @@ def test_deep_open_stack_then_implied_end_is_linear(opener: bytes, item: bytes) 
     assert found == (date(2027, 1, 5), webfetch.SOURCE_BODY)
     assert elapsed < 2.0, f"{elapsed:.2f}s"
 
+
+@pytest.mark.parametrize("charset", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_declared_wide_charset_without_bom_or_nul_is_ignored(charset: str) -> None:
+    body = b"<html><body>\n<p>\nPublished: 2027-01-05\n</p></body></html>"
+    headers = {"Content-Type": f"text/html; charset={charset}"}
+    assert webfetch.locate_published(headers, body) == (date(2027, 1, 5), webfetch.SOURCE_BODY)
